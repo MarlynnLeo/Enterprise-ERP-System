@@ -175,6 +175,8 @@ const request = (processId, quantity, id) => ({
   body: {
     taskId: 42,
     processId,
+    // Simulate the quantity read when opening this scope's reporting form.
+    expectedReportedQuantity: reports.filter(row => (row.process_id ?? null) === (processId ?? null)).reduce((sum, row) => sum + Number(row.completed_quantity), 0),
     completedQuantity: quantity,
     qualifiedQuantity: quantity,
     workHours: 2,
@@ -182,6 +184,20 @@ const request = (processId, quantity, id) => ({
 });
 const create = async (processId, quantity) =>
   controller.createReport(request(processId, quantity), {});
+test('a retried partial report with the original scope snapshot cannot create a second record', async () => {
+  const originalRequest = request(1, 10);
+  await controller.createReport(originalRequest, {});
+  await controller.createReport(originalRequest, {});
+  expect(reports).toHaveLength(1);
+  expect(ResponseHandler.error.mock.calls.at(-1).slice(2, 4)).toEqual(['CONFLICT', 409]);
+});
+test('missing scope snapshot is rejected without generating a report', async () => {
+  const unsafeRequest = request(1, 10);
+  delete unsafeRequest.body.expectedReportedQuantity;
+  await controller.createReport(unsafeRequest, {});
+  expect(reports).toHaveLength(0);
+  expect(ResponseHandler.error.mock.calls.at(-1).slice(2, 4)).toEqual(['VALIDATION_ERROR', 400]);
+});
 test('100 pieces can pass through both processes without double-counting finished products', async () => {
   await create(1, 100);
   expect(ResponseHandler.error).not.toHaveBeenCalled();

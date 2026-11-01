@@ -85,13 +85,14 @@
     </div>
 
     <!-- 委外加工单列表 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="委外加工管理" :loading="loading" :batch-actions="batchActions" :batch-refresh="fetchProcessingList"
+        ref="processingTableRef"
         :data="processingList"
         border
         class="table-row-click w-full"
         v-loading="loading"
-        @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleViewProcessing(row))"
+        @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleViewProcessing(row))"
       >
         <el-table-column prop="processingNo" label="加工单号" min-width="150" />
         <el-table-column prop="processingDate" label="创建日期" min-width="120">
@@ -117,8 +118,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="180" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="scope">
+        <template #actions="scope">
             <el-button
               v-if="scope.row.status === 'pending'"
               size="small"
@@ -147,7 +147,7 @@
               删除
             </el-button>
             <el-button
-              v-if="['in_progress', 'confirmed', 'completed', 'cancelled'].includes(scope.row.status)"
+              v-if="!scope.detail && ['in_progress', 'confirmed', 'completed', 'cancelled'].includes(scope.row.status)"
               size="small"
               type="info"
               @click.stop="handleViewProcessing(scope.row)"
@@ -155,8 +155,7 @@
               查看
             </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -182,8 +181,11 @@
       title="委外加工单详情"
       mode="view"
       width="850px"
+      :detail-source="processingTableRef"
+      :detail-record="viewData"
+      :detail-loading="viewDialogLoading || resubmittingProcessing"
     >
-      <div v-loading="viewDialogLoading" class="processing-view">
+      <div :aria-busy="viewDialogLoading" class="processing-view">
         <el-descriptions border :column="2" class="purchase-view-desc">
           <el-descriptions-item label="加工单号">{{ viewData.processingNo || '-' }}</el-descriptions-item>
           <el-descriptions-item label="创建日期">{{ formatDate(viewData.processingDate) }}</el-descriptions-item>
@@ -262,14 +264,14 @@
     </AppDialog>
 
     <!-- 委外加工单新建/编辑对话框 -->
-    <AppDialog
+    <AppDialog :loading="processingDialogLoading || processing"
       v-model="processingDialogVisible"
       :title="processingDialogMode === 'create' ? '新建委外加工单' : '编辑委外加工单'"
       mode="form"
       width="850px"
       :before-close="handleCloseProcessingDialog"
     >
-      <div v-loading="processingDialogLoading">
+      <div :aria-busy="processingDialogLoading">
         <el-form ref="processingFormRef" :model="processingForm" :rules="processingRules" label-width="100px" class="form-container">
           <!-- 基本信息 -->
           <el-card class="data-card">
@@ -505,6 +507,7 @@
     <!-- 物料选择对话框 -->
     <AppDialog
       v-model="materialDialogVisible"
+      :loading="materialPickerLoading"
       title="选择物料"
       mode="form"
       width="850px"
@@ -549,6 +552,7 @@
     <!-- 成品选择对话框 -->
     <AppDialog
       v-model="productDialogVisible"
+      :loading="productPickerLoading"
       title="选择成品"
       mode="form"
       width="850px"
@@ -593,6 +597,7 @@
 </template>
 
 <script setup>
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -635,6 +640,7 @@ const searchForm = reactive({
 
 // 委外加工列表数据
 const processingList = ref([]);
+const processingTableRef = ref(null);
 const loading = ref(false);
 
 // 分页数据
@@ -658,6 +664,7 @@ const processingStats = reactive({
 const viewDialogVisible = ref(false);
 const viewDialogLoading = ref(false);
 let viewRequestSequence = 0;
+let detailLoadedForSession = false;
 const resubmittingProcessing = ref(false);
 const viewData = reactive({
   id: null,
@@ -678,6 +685,8 @@ const viewData = reactive({
 // 编辑/新建对话框状态
 const processingDialogVisible = ref(false);
 const processingDialogLoading = ref(false);
+const processingEditor = useDialogLoadSession(processingDialogVisible, processingDialogLoading);
+onDeactivated(() => { processingDialogVisible.value = false; processingEditor.invalidate(); });
 const processingDialogMode = ref('create');
 const selectedProcessingId = ref(null);
 const processing = ref(false);
@@ -710,6 +719,7 @@ let supplierRequestId = 0;
 
 // 物料选择相关状态
 const materialDialogVisible = ref(false);
+const materialPickerLoading = ref(false);
 const materialSearchKeyword = ref('');
 const materialList = ref([]);
 let materialSearchTimer = null;
@@ -717,6 +727,7 @@ let materialRequestId = 0;
 
 // 成品选择相关状态
 const productDialogVisible = ref(false);
+const productPickerLoading = ref(false);
 const productSearchKeyword = ref('');
 const productList = ref([]);
 let productSearchTimer = null;
@@ -787,6 +798,7 @@ const handleSupplierChange = (supplierId) => {
 // 加载物料列表
 const loadMaterials = async () => {
   const currentRequestId = ++materialRequestId;
+  materialPickerLoading.value = true;
   try {
     const keyword = materialSearchKeyword.value.trim();
     const options = keyword
@@ -796,6 +808,8 @@ const loadMaterials = async () => {
     materialList.value = options;
   } catch (error) {
     console.error('加载物料列表失败:', error);
+  } finally {
+    if (currentRequestId === materialRequestId) materialPickerLoading.value = false;
   }
 };
 
@@ -813,6 +827,7 @@ const filteredMaterials = computed(() => {
 // 加载成品列表
 const loadProducts = async () => {
   const currentRequestId = ++productRequestId;
+  productPickerLoading.value = true;
   try {
     const keyword = productSearchKeyword.value.trim();
     const options = keyword
@@ -822,6 +837,8 @@ const loadProducts = async () => {
     productList.value = options;
   } catch (error) {
     console.error('加载成品列表失败:', error);
+  } finally {
+    if (currentRequestId === productRequestId) productPickerLoading.value = false;
   }
 };
 
@@ -841,10 +858,9 @@ const handleViewProcessing = async (row) => {
   const id = row.id;
   if (!id) return;
   const request = ++viewRequestSequence;
+  const keepDetail = detailLoadedForSession;
   viewDialogVisible.value = true;
   viewDialogLoading.value = true;
-  Object.keys(viewData).forEach(key => { delete viewData[key]; });
-  Object.assign(viewData, { materials: [], products: [] });
   try {
     const response = await purchaseApi.outsourcedProcessing.getDetail(id);
     if (request !== viewRequestSequence || !viewDialogVisible.value) return;
@@ -865,16 +881,18 @@ const handleViewProcessing = async (row) => {
       materials: data.materials || [],
       products: data.products || []
     });
+    detailLoadedForSession = true;
   } catch (error) {
     if (request !== viewRequestSequence || !viewDialogVisible.value) return;
     console.error('获取加工单详情失败:', error);
     ElMessage.error('获取加工单详情失败');
+    if (!keepDetail) viewDialogVisible.value = false;
   } finally {
     if (request === viewRequestSequence) viewDialogLoading.value = false;
   }
 };
 
-watch(viewDialogVisible, visible => { if (!visible) viewRequestSequence += 1; });
+watch(viewDialogVisible, visible => { if (!visible) { detailLoadedForSession = false; viewRequestSequence += 1; viewDialogLoading.value = false; } }, { flush: 'sync' });
 onUnmounted(() => { viewRequestSequence += 1; });
 onDeactivated(() => { viewRequestSequence += 1; viewDialogVisible.value = false; });
 
@@ -909,6 +927,8 @@ const handleProcessingApprovalChanged = async () => {
 
 // 新建委外加工单
 const handleAddProcessing = () => {
+  if (processing.value) return;
+  processingEditor.invalidate();
   processingDialogMode.value = 'create';
   selectedProcessingId.value = null;
   resetProcessingForm();
@@ -920,13 +940,17 @@ const handleAddProcessing = () => {
 
 // 编辑委外加工单
 const handleEditProcessing = async (row) => {
+  if (processing.value) return;
+  const session = processingEditor.begin();
+  if (!session) return;
   processingDialogMode.value = 'edit';
   selectedProcessingId.value = row.id;
-  processingDialogVisible.value = true;
-  processingDialogLoading.value = true;
   try {
     const response = await purchaseApi.outsourcedProcessing.getDetail(row.id);
+    if (!session.isCurrent()) return;
     const data = response.data || {};
+    await loadSuppliers(data.supplierName || '');
+    if (!session.isCurrent()) return;
     Object.assign(processingForm, {
       processingDate: data.processingDate || formatLocalDate(new Date()),
       supplierId: data.supplierId || '',
@@ -938,14 +962,15 @@ const handleEditProcessing = async (row) => {
       materials: data.materials || [],
       products: data.products || []
     });
-    await loadSuppliers(data.supplierName || '');
     loadMaterials();
     loadProducts();
   } catch (error) {
+    if (!session.isCurrent()) return;
     console.error('加载加工单详情失败:', error);
     ElMessage.error('加载加工单详情失败');
+    processingDialogVisible.value = false;
   } finally {
-    processingDialogLoading.value = false;
+    session.finish();
   }
 };
 
@@ -969,6 +994,7 @@ const resetProcessingForm = () => {
 
 // 关闭表单弹窗
 const handleCloseProcessingDialog = () => {
+  if (processing.value) return;
   processingDialogVisible.value = false;
 };
 
@@ -1050,13 +1076,17 @@ const calculateTotal = () => {
 
 // 提交加工单
 const handleProcessingSubmit = async () => {
-  if (processing.value) return;
-
-  processingFormRef.value.validate(async (valid) => {
-    if (!valid) {
-      ElMessage.error('请填写完整的加工单信息');
-      return;
-    }
+  if (
+    !processingDialogVisible.value ||
+    !processingFormRef.value ||
+    processingDialogLoading.value ||
+    processing.value
+  )
+    return;
+  processing.value = true;
+  try {
+    const valid = await processingFormRef.value.validate().catch(() => false);
+    if (!valid) return;
 
     if (processingForm.materials.length === 0) {
       ElMessage.error('请至少添加一种发料物料');
@@ -1065,6 +1095,28 @@ const handleProcessingSubmit = async () => {
 
     if (processingForm.products.length === 0) {
       ElMessage.error('请至少添加一种加工成品');
+      return;
+    }
+    const invalidMaterial = processingForm.materials.findIndex(
+      (m) => !m.materialId || !Number.isFinite(Number(m.quantity)) || Number(m.quantity) <= 0
+    );
+    if (invalidMaterial >= 0) {
+      ElMessage.error(`第 ${invalidMaterial + 1} 行发料物料及数量无效，请选择物料并填写正数数量`);
+      return;
+    }
+    const invalidProduct = processingForm.products.findIndex(
+      (p) =>
+        !p.productId ||
+        !Number.isFinite(Number(p.quantity)) ||
+        Number(p.quantity) <= 0 ||
+        p.unitPrice === null ||
+        p.unitPrice === undefined ||
+        p.unitPrice === '' ||
+        !Number.isFinite(Number(p.unitPrice)) ||
+        Number(p.unitPrice) < 0
+    );
+    if (invalidProduct >= 0) {
+      ElMessage.error(`第 ${invalidProduct + 1} 行加工成品无效，请检查产品、数量和单价`);
       return;
     }
 
@@ -1076,7 +1128,7 @@ const handleProcessingSubmit = async () => {
       contactPerson: processingForm.contactPerson,
       contactPhone: processingForm.contactPhone,
       remarks: processingForm.remarks,
-      materials: processingForm.materials.map(m => ({
+      materials: processingForm.materials.map((m) => ({
         materialId: m.materialId,
         materialCode: m.materialCode,
         materialName: m.materialName,
@@ -1086,7 +1138,7 @@ const handleProcessingSubmit = async () => {
         quantity: Number(m.quantity || 0),
         remark: m.remark || ''
       })),
-      products: processingForm.products.map(p => ({
+      products: processingForm.products.map((p) => ({
         productId: p.productId,
         productCode: p.productCode,
         productName: p.productName,
@@ -1095,29 +1147,26 @@ const handleProcessingSubmit = async () => {
         unitId: p.unitId,
         quantity: Number(p.quantity || 0),
         unitPrice: Number(p.unitPrice || 0),
-        totalPrice: Number(p.totalPrice || 0),
+        totalPrice: Number(p.quantity) * Number(p.unitPrice),
         remark: p.remark || ''
       }))
     };
 
-    processing.value = true;
-    try {
-      if (processingDialogMode.value === 'create') {
-        await purchaseApi.outsourcedProcessing.create(submitData);
-        ElMessage.success('创建委外加工单成功');
-      } else {
-        await purchaseApi.outsourcedProcessing.update(selectedProcessingId.value, submitData);
-        ElMessage.success('更新委外加工单成功');
-      }
-      processingDialogVisible.value = false;
-      fetchProcessingList();
-    } catch (error) {
-      console.error('保存委外加工单失败:', error);
-      ElMessage.error('保存委外加工单失败: ' + (getApiErrorMessage(error, '未知错误')));
-    } finally {
-      processing.value = false;
+    if (processingDialogMode.value === 'create') {
+      await purchaseApi.outsourcedProcessing.create(submitData);
+      ElMessage.success('创建委外加工单成功');
+    } else {
+      await purchaseApi.outsourcedProcessing.update(selectedProcessingId.value, submitData);
+      ElMessage.success('更新委外加工单成功');
     }
-  });
+    processingDialogVisible.value = false;
+    fetchProcessingList();
+  } catch (error) {
+    console.error('保存委外加工单失败:', error);
+    ElMessage.error('保存委外加工单失败: ' + getApiErrorMessage(error, '未知错误'));
+  } finally {
+    processing.value = false;
+  }
 };
 
 // 获取加工单列表
@@ -1176,6 +1225,17 @@ const handleCurrentChange = (val) => {
   fetchProcessingList();
 };
 
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'purchase:processing:delete',
+    canRun: row => row.status === 'pending', execute: row => purchaseApi.outsourcedProcessing.delete(row.id) },
+  { key: 'issue', label: '发料并下推委外入库', type: 'success', permission: 'purchase:processing:update',
+    canRun: row => row.status === 'pending',
+    description: '每张加工单生成待财务审核的发料记录和委外入库单；审核通过后正式扣减库存。',
+    execute: row => purchaseApi.outsourcedProcessing.updateStatus(row.id, 'in_progress') },
+  { key: 'resubmit', label: '重新提交财务审核', type: 'warning', permission: 'purchase:processing:update',
+    canRun: row => ['in_progress', 'confirmed', 'completed'].includes(row.status) && row.financeStatus === 'rejected',
+    execute: row => purchaseApi.outsourcedProcessing.updateStatus(row.id, row.status) }
+];
 // 更新加工单状态
 const updateProcessingStatus = async (row, status) => {
   try {

@@ -5,6 +5,7 @@
     :title="`价格调整历史 - ${materialName}`"
     mode="form"
     width="600px"
+    :loading="loading"
   >
     <div v-if="history.length > 0" class="history-timeline">
       <el-timeline>
@@ -57,6 +58,7 @@ import { formatDateTime as _formatDateTime } from '@/utils/helpers/dateUtils'
 
 const props = defineProps({
   modelValue: Boolean,
+  loading: Boolean,
   history: {
     type: Array,
     default: () => []

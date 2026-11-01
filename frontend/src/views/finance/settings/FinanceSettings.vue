@@ -161,6 +161,7 @@
               <el-button v-permission="'finance:settings:update'" size="small" type="primary" :icon="Plus" @click="addPaymentMethod">添加</el-button>
             </div>
             <el-table :data="settings.bank.paymentMethods" border class="w-full" height="400">
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="显示名称 (Label)" prop="label">
                 <template #default="scope">
                   <el-input v-model="scope.row.label" placeholder="显示名称" />
@@ -187,6 +188,7 @@
               <h4>交易类型 (系统核心)</h4>
             </div>
             <el-table :data="settings.bank.transactionTypes" border class="w-full">
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="显示名称" prop="label" />
               <el-table-column label="代码值" prop="value" />
             </el-table>
@@ -412,7 +414,7 @@ const loadSettings = async () => {
 }
 
 const handleSave = async () => {
-  if (loading.value || saving.value || resetting.value || !canViewSettings.value) return
+  if (loading.value || saving.value || resetting.value || !canViewSettings.value || !authStore.hasPermission('finance:settings:update')) return
   if (!settingsLoaded.value) return ElMessage.warning('请先成功加载设置后再保存')
   saving.value = true
   try {
@@ -427,7 +429,7 @@ const handleSave = async () => {
 }
 
 const handleReset = async () => {
-  if (loading.value || saving.value || resetting.value || !canViewSettings.value) return
+  if (loading.value || saving.value || resetting.value || !canViewSettings.value || !authStore.hasPermission('finance:settings:update')) return
   resetting.value = true
   try {
     await ElMessageBox.confirm('确定要重置为默认配置吗？', '警告', {

@@ -51,3 +51,11 @@ test('an unavailable source fails the options request instead of reporting an in
   db.pool.execute.mockRejectedValueOnce(new Error('temporary database failure'));
   await expect(getEntryOptions()).rejects.toThrow('temporary database failure');
 });
+
+test('numeric customer status keeps enabled options and excludes disabled and deleted rows', async () => {
+  fixture.exec("UPDATE customers SET status = CASE status WHEN 'active' THEN 1 ELSE 0 END");
+  const options = await getEntryOptions();
+  expect(options.customers).toHaveLength(121);
+  expect(options.customers.map(row => row.id)).not.toContain(122);
+  expect(options.customers.map(row => row.id)).not.toContain(123);
+});

@@ -65,7 +65,7 @@
           <template #header>
             <div class="card-header">
               <span>生产趋势</span>
-              <div style="display: flex; gap: 10px;">
+              <div class="chart-controls">
                 <el-radio-group v-model="productionTrendType" size="small">
                   <el-radio-button value="quantity">生产数量</el-radio-button>
                   <el-radio-button value="plan">计划数量</el-radio-button>
@@ -118,6 +118,7 @@
             v-loading="taskLoading"
             border
             @row-click="(row, column, event) => handleTableRowView(row, column, event, () => router.push('/production/task'))">
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column label="任务编号" prop="code" min-width="130" show-overflow-tooltip />
             <el-table-column label="产品名称" prop="productName" min-width="130" show-overflow-tooltip />
             <el-table-column label="物料编码" prop="productCode" min-width="120" show-overflow-tooltip />

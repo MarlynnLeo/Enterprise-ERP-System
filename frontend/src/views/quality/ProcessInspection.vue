@@ -66,15 +66,16 @@
       </template>
     </FinanceQueryCard>
 
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <!-- 检验单列表 -->
-      <el-table
+      <BusinessTable title="过程检验管理" :loading="loading"
+        ref="inspectionTableRef"
         :data="inspectionList"
         border
         class="table-row-click w-full"
         v-loading="loading"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <el-table-column prop="inspectionNo" label="检验单号" min-width="140" />
         <el-table-column prop="referenceNo" label="工单号" min-width="150" />
         <el-table-column prop="processName" label="工序名称" min-width="150" />
@@ -102,10 +103,8 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" min-width="320" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
-            
+        <template #actions="scope">
+
             <el-button
               v-if="!['passed', 'failed', 'partial', 'conditional'].includes(scope.row.status) && !['completed', 'warehousing'].includes(scope.row.taskStatus) && canInspect"
               size="small"
@@ -139,8 +138,7 @@
               打印
             </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -249,8 +247,13 @@
       mode="view"
       content-width="wide"
       :detail-navigation="processInspectionViewNavigation"
+      :detail-source="inspectionTableRef"
+      :detail-record="viewData.id ? viewData : null"
+      :detail-loading="processDetailBusy"
+      :loading="viewLoading"
+      @closed="clearClosedInspection"
     >
-      <div v-loading="viewLoading" class="detail-container">
+      <div :aria-busy="viewLoading" class="detail-container">
         <!-- 基本信息 -->
         <el-descriptions title="基本信息" :column="2" border>
           <el-descriptions-item label="检验单号">{{ viewData.inspectionNo }}</el-descriptions-item>
@@ -332,7 +335,7 @@ const router = useRouter()
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, onMounted, defineAsyncComponent, computed } from 'vue'
+import { ref, reactive, onMounted, defineAsyncComponent, computed, watch } from 'vue'
 import { Plus, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import dayjs from 'dayjs'
@@ -343,6 +346,7 @@ import { productionApi } from '@/api/production'
 import printService from '@/services/printService'
 import { parseResponseData } from '@/utils/responseParser'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import FinanceQueryCard from '@/components/common/FinanceQueryCard.vue'
 import AttachmentUpload from '@/components/AttachmentUpload.vue'
@@ -352,6 +356,16 @@ const RulesDialog = defineAsyncComponent(() => import('./components/ProcessInspe
 
 // 权限store
 const authStore = useAuthStore()
+const pageRequests = usePageRequestScope({
+  onResume: () => fetchData(),
+  onLeave: () => {
+    loading.value = false
+    viewDialogVisible.value = false
+    judgeDialogVisible.value = false
+    judgeLoading.value = false
+    createDialogVisible.value = false
+  }
+})
 
 // 权限计算
 const canCreate = computed(() => authStore.hasPermission('quality:inspections:create') || authStore.isAdmin)
@@ -365,6 +379,7 @@ const searchForm = computed(() => ({ keyword: searchKeyword.value, status: statu
 
 // 表格数据相关
 const loading = ref(false)
+const inspectionTableRef = ref(null)
 const inspectionList = ref([])
 const {
   previousItem: previousViewInspection,
@@ -432,6 +447,8 @@ onMounted(() => {
 
 // 获取检验单列表
 const fetchData = async () => {
+  const isCurrent = pageRequests.start('list')
+  if (!isCurrent()) return
   loading.value = true
 
   try {
@@ -445,6 +462,7 @@ const fetchData = async () => {
     }
 
     const response = await qualityApi.getProcessInspections(params)
+    if (!isCurrent()) return
 
     // 解析响应数据
     const responseData = parseResponseData(response, {})
@@ -454,19 +472,23 @@ const fetchData = async () => {
     // 更新统计数据
     await updateStats()
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取过程检验列表失败:', error)
     ElMessage.error('获取过程检验列表失败')
     inspectionList.value = []
     pagination.total = 0
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
 // 更新统计数据
 const updateStats = async () => {
+  const isCurrent = pageRequests.start('stats')
+  if (!isCurrent()) return
   try {
     const response = await qualityApi.getProcessInspectionStats()
+    if (!isCurrent()) return
     const data = parseResponseData(response, {})
     inspectionStats.value.total = Number(data.total) || 0
     inspectionStats.value.pending = Number(data.pending) || 0
@@ -474,6 +496,7 @@ const updateStats = async () => {
     inspectionStats.value.failed = Number(data.failed) || 0
     inspectionStats.value.rework = Number(data.rework) || 0
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取过程检验统计失败:', error)
     inspectionStats.value.total = inspectionList.value.length
     inspectionStats.value.pending = inspectionList.value.filter(item => item.status === 'pending').length
@@ -690,50 +713,82 @@ const submitForm = async () => {
 const viewData = ref({})
 const punchRecords = ref([])
 const viewLoading = ref(false)
+let viewRequestSequence = 0
+let viewReady = false
+const punchLoading = ref(false)
+const printLoading = ref(false)
+const judgeLoading = ref(false)
+const processDetailBusy = computed(() => viewLoading.value || loading.value ||
+  createDialogVisible.value || judgeDialogVisible.value || judgeLoading.value ||
+  judgeSubmitting.value || punchLoading.value || printLoading.value)
 
 // 查看详情
 const handleView = async (row) => {
-  viewData.value = { ...row }
-  setCurrentViewInspection(row)
+  if (!row?.id) return
+  const request = ++viewRequestSequence
+  const onPage = pageRequests.start('detail')
+  if (!onPage()) return
+  const isCurrent = () => onPage() && request === viewRequestSequence && viewDialogVisible.value
   viewDialogVisible.value = true
   viewLoading.value = true
 
   try {
     const detailRes = await qualityApi.getProcessInspection(row.id)
+    if (!isCurrent()) return
     const detail = parseResponseData(detailRes, null)
-    if (detail && typeof detail === 'object') viewData.value = { ...viewData.value, ...detail }
+    if (!detail || typeof detail !== 'object') throw new Error('检验单详情为空')
     const res = await qualityApi.getProcessInspectionPunchList({
       inspection_id: row.id,
       page: 1,
       pageSize: 50
     })
+    if (!isCurrent()) return
+    viewData.value = { ...row, ...detail }
+    viewReady = true
     punchRecords.value = res.data?.list || []
+    setCurrentViewInspection(viewData.value)
+    const listRow = inspectionList.value.find(item => String(item.id) === String(row.id))
+    if (listRow) {
+      Object.assign(listRow, viewData.value)
+      inspectionTableRef.value?.setCurrentRow?.(listRow)
+    }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取打卡记录失败:', error)
     ElMessage.error('获取打卡记录失败')
+    if (!viewReady) viewDialogVisible.value = false
   } finally {
-    viewLoading.value = false
+    if (isCurrent()) viewLoading.value = false
   }
+}
+watch(viewDialogVisible, visible => {
+  if (!visible) { viewRequestSequence += 1; viewLoading.value = false; viewReady = false }
+}, { flush: 'sync' })
+const clearClosedInspection = () => {
+  if (!viewDialogVisible.value) { viewData.value = {}; punchRecords.value = [] }
 }
 
 const handleViewPrevious = () => {
-  if (previousViewInspection.value) handleView(previousViewInspection.value)
+  if (!processDetailBusy.value && previousViewInspection.value) handleView(previousViewInspection.value)
 }
 
 const handleViewNext = () => {
-  if (nextViewInspection.value) handleView(nextViewInspection.value)
+  if (!processDetailBusy.value && nextViewInspection.value) handleView(nextViewInspection.value)
 }
 
 const processInspectionViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewInspection.value,
   hasNext: hasNextViewInspection.value,
-  loading: viewLoading.value,
+  loading: processDetailBusy.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }))
 
 // 打卡（10分钟内不允许重复打卡）
 const handlePunchIn = async (row) => {
+  if (punchLoading.value || !canInspect.value) return
+  const id = row.id
+  punchLoading.value = true
   try {
     await qualityApi.punchProcessInspection(row.id, {
       inspectorId: authStore.userId,
@@ -741,7 +796,8 @@ const handlePunchIn = async (row) => {
       // punch_time removed: backend uses NOW()
     })
     ElMessage.success('打卡成功')
-    fetchData() // 刷新列表
+    await fetchData()
+    if (viewDialogVisible.value && String(viewData.value.id) === String(id)) await handleView({ id })
   } catch (error) {
     console.error('打卡失败:', error)
     // 处理10分钟限制的错误提示
@@ -751,16 +807,26 @@ const handlePunchIn = async (row) => {
     } else {
       ElMessage.error(errorMessage)
     }
+  } finally {
+    punchLoading.value = false
   }
 }
 
 // 独立录入各项实测和判断，提交时保留测量快照。
 const judgeDialogVisible = ref(false)
+watch(judgeDialogVisible, visible => { if (!visible) pageRequests.start('judge') }, { flush: 'sync' })
 const judgeSubmitting = ref(false)
 const judgeForm = reactive({ id: null, quantity: 0, qualifiedQuantity: 0, unqualifiedQuantity: 0, items: [] })
 const handleJudge = async (row) => {
+  const onPage = pageRequests.start('judge')
+  if (!onPage()) return
+  const context = viewRequestSequence
+  const fromDetail = viewDialogVisible.value && String(viewData.value.id) === String(row.id)
+  const isCurrent = () => onPage() && (!fromDetail || (viewDialogVisible.value && context === viewRequestSequence))
+  judgeLoading.value = true
   try {
     const response = await qualityApi.getProcessInspection(row.id)
+    if (!isCurrent()) return
     const detail = response?.data || response
     if (!detail?.items?.length) {
       ElMessage.warning('该检验单没有检验项目，请先配置检验模板/项目后再判定')
@@ -774,7 +840,8 @@ const handleJudge = async (row) => {
       items: detail.items.map(item => ({ ...item, actualValue: item.actualValue ?? '', result: item.result || '' }))
     })
     judgeDialogVisible.value = true
-  } catch (error) { ElMessage.error(getApiErrorMessage(error, '读取过程检验详情失败')) }
+  } catch (error) { if (isCurrent()) ElMessage.error(getApiErrorMessage(error, '读取过程检验详情失败')) }
+  finally { if (onPage()) judgeLoading.value = false }
 }
 const judgeMeasurement = (item) => {
   if (item.type !== 'dimension' || item.dimensionValue == null || item.actualValue == null || String(item.actualValue).trim() === '') return
@@ -814,7 +881,8 @@ const submitJudge = async () => {
     })
     ElMessage.success('过程检验结果已保存')
     judgeDialogVisible.value = false
-    fetchData()
+    await fetchData()
+    if (viewDialogVisible.value && String(viewData.value.id) === String(judgeForm.id)) await handleView({ id: judgeForm.id })
   } catch (error) { ElMessage.error(getApiErrorMessage(error, '保存过程检验失败')) }
   finally { judgeSubmitting.value = false }
 }
@@ -835,6 +903,13 @@ const handleRework = (row) => {
 
 // 打印报告
 const handlePrint = async (row) => {
+  if (printLoading.value) return
+  const onPage = pageRequests.start('print')
+  if (!onPage()) return
+  const context = viewRequestSequence
+  const fromDetail = viewDialogVisible.value && String(viewData.value.id) === String(row.id)
+  const isCurrent = () => onPage() && (!fromDetail || (viewDialogVisible.value && context === viewRequestSequence))
+  printLoading.value = true
   try {
     // 业务 camel；printService 自动展开 snake 模板占位
     const inspectionNo = row.inspectionNo || '-'
@@ -876,12 +951,16 @@ const handlePrint = async (row) => {
       }))
     })
 
+    if (!isCurrent()) return
     printService.previewDocument(html)
 
     ElMessage.success('打印预览已打开')
   } catch (error) {
+    if (!isCurrent()) return
     console.error('打印失败:', error)
     ElMessage.error('打印失败')
+  } finally {
+    printLoading.value = false
   }
 }
 useInspectionDeepLink(router, '/quality/process', handleJudge)

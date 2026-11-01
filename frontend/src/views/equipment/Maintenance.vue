@@ -23,7 +23,7 @@ const activeTab = ref('maintenance')
 const columns = [
   { prop: 'equipmentCode', label: '设备编号', minWidth: 130 },
   { prop: 'equipmentName', label: '设备名称', minWidth: 160 },
-  { prop: 'maintenanceType', label: '维护类型', minWidth: 120 },
+  { prop: 'maintenanceType', label: '维护类型', minWidth: 120, labels: { routine: '日常保养', preventive: '预防性维护', corrective: '纠正性维护' } },
   { prop: 'maintenanceDate', label: '维护日期', type: 'date', minWidth: 120 },
   { prop: 'maintenancePerson', label: '维护人员', minWidth: 120 },
   { prop: 'completedDate', label: '完成日期', type: 'date', minWidth: 120 },

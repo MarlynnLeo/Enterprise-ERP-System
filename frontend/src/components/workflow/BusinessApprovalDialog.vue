@@ -4,8 +4,9 @@
     :title="title"
     mode="form"
     width="500px"
+    :loading="loading"
   >
-    <div v-loading="loading">
+    <div :aria-busy="loading">
       <el-descriptions v-if="summaryItems.length" border :column="1">
         <el-descriptions-item
           v-for="item in summaryItems"
@@ -58,6 +59,6 @@ const comment = computed({
 })
 
 const submit = (action) => {
-  emit(action)
+  if (!props.loading) emit(action)
 }
 </script>

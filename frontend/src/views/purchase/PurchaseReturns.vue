@@ -76,14 +76,15 @@
     </div>
 
     <!-- 退货单列表 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="采购退货管理" :loading="loading" :batch-actions="batchActions" :batch-refresh="loadReturns"
+        ref="returnTableRef"
         v-loading="loading"
         :data="returnList"
         border
         class="table-row-click w-full"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewReturn(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewReturn(row))">
         <template #empty>
           <EmptyState description="暂无退货单数据" />
         </template>
@@ -102,9 +103,7 @@
             <el-tag :type="getStatusType(scope.row.status)">{{ getStatusText(scope.row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="360" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
               <el-popconfirm
                 v-if="scope.row.status === 'completed' && scope.row.canResubmitInventory"
@@ -115,7 +114,7 @@
                   <el-button size="small" type="warning" v-permission="'purchase:returns:update'">重新提交审批</el-button>
                 </template>
               </el-popconfirm>
-              
+
               <el-button
                 v-if="scope.row.status === 'draft'"
                 size="small"
@@ -172,8 +171,7 @@
               </el-popconfirm>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -197,8 +195,11 @@
       mode="view"
       width="850px"
       :detail-navigation="purchaseReturnViewNavigation"
+      :detail-source="returnTableRef"
+      :detail-record="viewDialog.return"
+      :detail-loading="viewDialog.loading"
     >
-      <div v-loading="viewDialog.loading" class="return-view">
+      <div :aria-busy="viewDialog.loading" class="return-view">
         <el-descriptions border :column="2" class="purchase-view-desc">
           <el-descriptions-item label="退货单号">{{ viewDialog.return.returnNumber }}</el-descriptions-item>
           <el-descriptions-item label="退货日期">{{ formatDate(viewDialog.return.returnDate) }}</el-descriptions-item>
@@ -251,13 +252,13 @@
     </AppDialog>
 
     <!-- 新建/编辑退货单对话框 -->
-    <AppDialog
+    <AppDialog :loading="returnDialog.loading || submitLoading"
       v-model="returnDialog.show"
       :title="returnDialog.isEdit ? '编辑退货单' : '新建退货单'"
       mode="form"
       width="850px"
     >
-      <div v-loading="returnDialog.loading">
+      <div :aria-busy="returnDialog.loading">
       <el-form ref="returnForm" :model="returnDialog.form" :rules="returnRules" label-width="100px">
         <el-row :gutter="16">
           <el-col :span="12">
@@ -378,13 +379,13 @@
         </AppDialog>
 
     <!-- 状态更新确认对话框 -->
-    <AppDialog
+    <AppDialog :loading="statusDialog.loading"
       v-model="statusDialog.visible"
       :title="statusDialog.title"
       mode="form"
       width="500px"
     >
-      <div v-loading="statusDialog.loading">
+      <div :aria-busy="statusDialog.loading">
         <div>您确定要{{ statusDialog.description }}吗？</div>
       </div>
       <template #footer>
@@ -401,12 +402,15 @@
   </div>
 </template>
 <script setup>
+import { toRef } from 'vue';
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
 import { buildPurchaseReturnItems, purchaseReturnLineAmount, purchaseReturnTotal } from '@/utils/purchaseReturns';
 import { parseListData, parsePaginatedData } from '@/utils/responseParser';
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue';
+const returnTableRef = ref(null);
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Plus, Edit, Delete, Check, Close, Finished } from '@element-plus/icons-vue';
 
@@ -483,12 +487,20 @@ const returnDialog = reactive({
     items: []
   }
 });
+const returnEditor = useDialogLoadSession(toRef(returnDialog, 'show'), toRef(returnDialog, 'loading'));
+onDeactivated(() => { returnDialog.show = false; returnEditor.invalidate(); });
 // 查看退货单详情对话框
 const viewDialog = reactive({
   show: false,
   loading: false,
   return: {}
 });
+let detailRequestSequence = 0;
+let detailLoadedForSession = false;
+const invalidateReturnDetail = () => { detailLoadedForSession = false; detailRequestSequence += 1; viewDialog.loading = false; };
+watch(() => viewDialog.show, visible => { if (!visible) invalidateReturnDetail(); }, { flush: 'sync' });
+onBeforeUnmount(invalidateReturnDetail);
+onDeactivated(() => { viewDialog.show = false; invalidateReturnDetail(); });
 // 状态更新对话框
 const statusDialog = reactive({
   visible: false,
@@ -670,6 +682,8 @@ function formatDate(date) {
 }
 // 方法：打开创建退货单对话框
 function showAddDialog() {
+  if (submitLoading.value) return;
+  returnEditor.invalidate();
   returnDialog.isEdit = false;
   returnDialog.form = {
     id: null,
@@ -685,15 +699,19 @@ function showAddDialog() {
 }
 // 方法：关闭退货单对话框
 function closeReturnDialog() {
+  if (submitLoading.value) return;
   returnDialog.show = false;
 }
 // 方法：查看退货单详情
 async function viewReturn(returnItem) {
+  const request = ++detailRequestSequence;
+  const keepDetail = detailLoadedForSession;
   viewDialog.show = true;
   viewDialog.loading = true;
   try {
     // 调用API获取完整的退货单详情（包括退货物料）
     const response = await purchaseApi.getReturn(returnItem.id);
+    if (request !== detailRequestSequence || !viewDialog.show) return;
     const returnData = response.data || response;
     // 设置详情数据
     viewDialog.return = {
@@ -723,12 +741,14 @@ async function viewReturn(returnItem) {
       }))
     };
     setCurrentViewReturn(returnItem);
+    detailLoadedForSession = true;
   } catch (error) {
+    if (request !== detailRequestSequence || !viewDialog.show) return;
     console.error('获取退货单详情失败:', error);
     ElMessage.error('获取退货单详情失败');
-    viewDialog.show = false;
+    if (!keepDetail) viewDialog.show = false;
   } finally {
-    viewDialog.loading = false;
+    if (request === detailRequestSequence) viewDialog.loading = false;
   }
 }
 
@@ -749,12 +769,14 @@ const purchaseReturnViewNavigation = computed(() => ({
 }));
 // 方法：编辑退货单
 async function editReturn(returnItem) {
+  if (submitLoading.value) return;
+  const session = returnEditor.begin();
+  if (!session) return;
   returnDialog.isEdit = true;
-  returnDialog.show = true;
-  returnDialog.loading = true;
   try {
     // 获取完整的退货单详情
     const response = await purchaseApi.getReturn(returnItem.id);
+    if (!session.isCurrent()) return;
     const returnData = response.data || response;
     returnDialog.form = {
       id: returnData.id,
@@ -785,15 +807,17 @@ async function editReturn(returnItem) {
       await handleReceiptChange(returnDialog.form.receiptId);
     }
   } catch (error) {
+    if (!session.isCurrent()) return;
     console.error('获取退货单详情失败:', error);
     ElMessage.error('获取退货单详情失败');
     returnDialog.show = false;
   } finally {
-    returnDialog.loading = false;
+    session.finish();
   }
 }
 // 方法：处理收货单选择变更
 async function handleReceiptChange(receiptId) {
+  const form = returnDialog.form;
   if (!receiptId) {
     returnDialog.form.items = [];
     returnDialog.form.warehouseId = null;
@@ -803,6 +827,7 @@ async function handleReceiptChange(receiptId) {
   try {
     // 获取收货单详情以获取物料信息
     const response = await purchaseApi.getReceipt(receiptId);
+    if (!returnDialog.show || returnDialog.form !== form || String(form.receiptId) !== String(receiptId)) return;
     // 兼容不同数据结构
     let receiptData = {};
     if (response.data) {
@@ -830,37 +855,36 @@ async function handleReceiptChange(receiptId) {
 }
 // 方法：提交退货单
 async function submitReturn() {
+  if (!returnDialog.show || !returnForm.value || returnDialog.loading || submitLoading.value) return;
+  submitLoading.value = true;
   try {
-    await returnForm.value.validate();
-  } catch {
-    return;
-  }
-  // 检查是否有退货物料
-  if (!hasReturnItems.value) {
-    ElMessage.warning('请至少选择一种物料进行退货');
-    return;
-  }
-  // 验证退货数量
-  for (const item of returnDialog.form.items) {
-    if (item.returnQuantity < 0 || item.returnQuantity > item.returnableQuantity) {
-      ElMessage.warning(`物料 ${item.materialName} 的退货数量必须在0至可退数量之间`);
+    const valid = await returnForm.value.validate().catch(() => false);
+    if (!valid) return;
+    // 检查是否有退货物料
+    if (!hasReturnItems.value) {
+      ElMessage.warning('请至少选择一种物料进行退货');
       return;
     }
+    // 验证退货数量
+    for (const item of returnDialog.form.items) {
+      if (
+        !Number.isFinite(Number(item.returnQuantity)) ||
+        item.returnQuantity < 0 ||
+        item.returnQuantity > item.returnableQuantity
+      ) {
+        ElMessage.warning(`物料 ${item.materialName} 的退货数量必须在0至可退数量之间`);
+        return;
+      }
 
-    if (item.returnQuantity > 0 && !item.returnReason) {
-      ElMessage.warning(`请为退货物料 ${item.materialName} 选择退货原因`);
-      return;
+      if (item.returnQuantity > 0 && !item.returnReason) {
+        ElMessage.warning(`请为退货物料 ${item.materialName} 选择退货原因`);
+        return;
+      }
     }
-
-
-  }
-  try {
-    submitLoading.value = true;
-
     // 筛选出退货数量大于0的物料
     const returnItems = returnDialog.form.items
-      .filter(item => item.returnQuantity > 0)
-      .map(item => ({
+      .filter((item) => item.returnQuantity > 0)
+      .map((item) => ({
         receiptItemId: item.receiptItemId,
         taxRate: item.taxRate,
         materialId: item.materialId,
@@ -881,7 +905,7 @@ async function submitReturn() {
       id: returnDialog.form.id,
       receiptId: returnDialog.form.receiptId,
       returnDate: returnDialog.form.returnDate,
-      operator: returnDialog.form.operator || authStore.realName || authStore.username || '系统用户',  // ✅ 使用operator
+      operator: returnDialog.form.operator || authStore.realName || authStore.username || '系统用户', // ✅ 使用operator
       warehouseId: returnDialog.form.warehouseId,
       reason: returnDialog.form.reason || '',
       status: 'draft',
@@ -898,11 +922,26 @@ async function submitReturn() {
     returnDialog.show = false;
     loadReturns();
   } catch (error) {
-    ElMessage.error('提交退货单失败: ' + (getApiErrorMessage(error, '未知错误')));
+    ElMessage.error('提交退货单失败: ' + getApiErrorMessage(error, '未知错误'));
   } finally {
     submitLoading.value = false;
   }
 }
+
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'purchase:returns:delete',
+    canRun: row => row.status === 'draft', execute: row => purchaseApi.deleteReturn(row.id) },
+  ...[
+    { key: 'confirm', label: '确认', status: 'confirmed', states: ['draft'] },
+    { key: 'complete', label: '完成退货', status: 'completed', states: ['confirmed'] },
+    { key: 'cancel', label: '取消', status: 'cancelled', states: ['draft', 'confirmed'], type: 'warning' }
+  ].map(action => ({ ...action, type: action.type || 'success', permission: 'purchase:returns:update',
+    canRun: row => action.states.includes(row.status),
+    execute: row => purchaseApi.updateReturnStatus(row.id, { newStatus: action.status }) })),
+  { key: 'resubmit', label: '重新提交审批', type: 'warning', permission: 'purchase:returns:update',
+    canRun: row => row.status === 'completed' && Boolean(row.canResubmitInventory),
+    execute: row => purchaseApi.updateReturnStatus(row.id, { newStatus: 'completed' }) }
+];
 // 处理下拉菜单命令
 const handleCommand = (command, row) => {
   switch (command) {

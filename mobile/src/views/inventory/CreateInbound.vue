@@ -133,6 +133,8 @@
 </template>
 
 <script setup>
+import { getBusinessDate } from '@/utils/format'
+
   import { ref, reactive, onMounted } from 'vue'
   import { useRouter } from 'vue-router'
   import {
@@ -296,7 +298,7 @@
         referenceNo: form.referenceNo || null,
         remarks: form.remarks,
         status: 'draft',
-        inboundDate: new Date().toISOString().slice(0, 10),
+        inboundDate: getBusinessDate(),
         items: form.items.map((i) => ({
           materialId: parseInt(i.materialId, 10),
           quantity: parseFloat(i.quantity),

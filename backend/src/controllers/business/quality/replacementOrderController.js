@@ -11,6 +11,8 @@ const pool = db.pool;
 const businessConfig = require('../../../config/businessConfig');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const QualityIntegrationService = require('../../../services/business/QualityIntegrationService');
+const BusinessError = require('../../../utils/BusinessError');
+const { receiptQuantity, receiptDate } = require('../../../utils/quality/replacementReceipt');
 
 // 从统一配置获取状态常量
 const STATUS = {
@@ -167,6 +169,7 @@ const updateReplacementOrder = async (req, res) => {
 
     const { id } = req.params;
     const { expected_date, note } = mapKeysToSnake(req.body || {});
+    const expectedDate = receiptDate(expected_date, { optional: true, future: true });
 
     // 检查换货单是否存在
     const [checkResult] = await connection.query(
@@ -192,7 +195,7 @@ const updateReplacementOrder = async (req, res) => {
       `UPDATE replacement_orders
        SET expected_date = ?, note = ?, updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
-      [expected_date, note, id]
+      [expectedDate, note ?? null, id]
     );
 
     await connection.commit();
@@ -200,7 +203,7 @@ const updateReplacementOrder = async (req, res) => {
   } catch (error) {
     await connection.rollback();
     logger.error('更新换货单失败:', error);
-    return ResponseHandler.error(res, '更新换货单失败', 'OPERATION_ERROR', 500, error);
+    return BusinessError.handleError(res, error, '更新换货单失败', ResponseHandler);
   } finally {
     connection.release();
   }
@@ -215,13 +218,16 @@ const confirmReceipt = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
-    const { received_quantity, actual_date, note } = mapKeysToSnake(req.body || {});
-
-    const receiveQty = parseFloat(received_quantity);
-    if (!Number.isFinite(receiveQty) || receiveQty <= 0) {
-      await connection.rollback();
-      return ResponseHandler.error(res, '收货数量必须大于0', 'VALIDATION_ERROR', 400);
-    }
+    const body = mapKeysToSnake(req.body || {});
+    const { received_quantity, actual_date, note } = body;
+    const receiveAmount = receiptQuantity(received_quantity, '本次收货数量');
+    const expectedAmount = receiptQuantity(
+      body.expected_received_quantity,
+      '确认前已收货数量',
+      true
+    );
+    const receiveQty = receiveAmount.toNumber();
+    const actualDate = receiptDate(actual_date);
 
     // 获取换货单信息
     const [orders] = await connection.query(
@@ -245,17 +251,27 @@ const confirmReceipt = async (req, res) => {
     }
 
     // 计算新的已收货数量
-    const newReceivedQty = parseFloat(order.received_quantity || 0) + receiveQty;
-    const totalQty = parseFloat(order.quantity);
+    const previousAmount = receiptQuantity(order.received_quantity ?? 0, '已收货数量', true);
+    if (!previousAmount.eq(expectedAmount)) {
+      throw new BusinessError(
+        '已收货数量已变化，请重新加载换货单后确认，避免重复收货',
+        null,
+        'CONFLICT',
+        409
+      );
+    }
+    const nextAmount = previousAmount.plus(receiveAmount);
+    const totalAmount = receiptQuantity(order.quantity, '换货数量');
+    const newReceivedQty = nextAmount.toNumber();
 
-    if (newReceivedQty > totalQty) {
+    if (nextAmount.gt(totalAmount)) {
       await connection.rollback();
       return ResponseHandler.error(res, '收货数量超过换货数量', 'VALIDATION_ERROR', 400);
     }
 
     // 确定新状态
     let newStatus = 'partial';
-    if (newReceivedQty >= totalQty) {
+    if (nextAmount.eq(totalAmount)) {
       newStatus = 'completed';
     }
 
@@ -263,7 +279,7 @@ const confirmReceipt = async (req, res) => {
       {
         replacementOrder: order,
         receivedQuantity: receiveQty,
-        actualDate: actual_date,
+        actualDate,
         note,
         user: req.user,
       },
@@ -275,7 +291,7 @@ const confirmReceipt = async (req, res) => {
       `UPDATE replacement_orders
        SET received_quantity = ?, actual_date = ?, status = ?, note = ?, updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
-      [newReceivedQty, actual_date || new Date().toISOString().slice(0, 10), newStatus, note, id]
+      [newReceivedQty, actualDate, newStatus, note, id]
     );
 
     await connection.commit();
@@ -291,7 +307,7 @@ const confirmReceipt = async (req, res) => {
   } catch (error) {
     await connection.rollback();
     logger.error('换货收货确认失败:', error);
-    return ResponseHandler.error(res, '换货收货确认失败', 'OPERATION_ERROR', 500, error);
+    return BusinessError.handleError(res, error, '换货收货确认失败', ResponseHandler);
   } finally {
     connection.release();
   }

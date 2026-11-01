@@ -43,7 +43,20 @@ export const performanceApi = {
   updatePeriodStatus: (id, status) => api.put(`/enhanced/performance/periods/${id}/status`, { status }),
   getEvaluations: (params) => api.get('/enhanced/performance/evaluations', { params }),
   getEvaluationById: (id) => api.get(`/enhanced/performance/evaluations/${id}`),
-  createEvaluation: (data) => api.post('/enhanced/performance/evaluations', data),
+  // The creation controller reads database field names directly.
+  createEvaluation: (data) => api.post('/enhanced/performance/evaluations', {
+    period_id: data.periodId,
+    employee_id: data.employeeId,
+    employee_name: data.employeeName,
+    department_id: data.departmentId ?? null,
+    evaluator_id: data.evaluatorId ?? null,
+    items: (data.items || []).map(item => ({
+      indicator_id: item.indicatorId,
+      indicator_name: item.indicatorName,
+      weight: item.weight,
+      target_value: item.targetValue ?? null,
+    })),
+  }),
   scoreEvaluation: (id, data) => api.put(`/enhanced/performance/evaluations/${id}/score`, data),
 }
 

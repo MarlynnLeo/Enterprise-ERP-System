@@ -5,6 +5,8 @@
  */
 import dayjs from 'dayjs'
 
+export const getBusinessDate = (date = new Date()) => dayjs(date).format('YYYY-MM-DD')
+
 /**
  * 格式化时间
  * @param {String|Date} date - 时间字符串或对象

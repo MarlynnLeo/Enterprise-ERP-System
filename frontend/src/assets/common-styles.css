@@ -6,8 +6,9 @@
  */
 
 :root {
-  --module-section-gap: 16px;
-  --module-panel-padding: 20px;
+  --module-section-gap: 12px;
+  --module-panel-padding: 14px 16px;
+  --module-action-gap: 8px;
 }
 
 /* Element Plus renders an empty suffix box even when an input has no suffix. */
@@ -176,6 +177,18 @@
   font-size: 14px !important;
   color: var(--color-text-secondary) !important;
   line-height: 1.4 !important;
+}
+
+.module-page :is(.page-header-actions, .action-section, .tab-switch-header) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--module-action-gap);
+  min-width: 0;
+}
+
+.module-page :is(.page-header-actions, .action-section, .tab-switch-header) > .el-button + .el-button {
+  margin-left: 0 !important;
 }
 
 .module-page .search-form {
@@ -358,6 +371,22 @@
   .pagination-container {
     justify-content: flex-start;
   }
+
+  /* Several fixed identity columns can cover the entire phone viewport.
+     Keep every column reachable through the table's own horizontal scroll. */
+  .business-journal .el-table .el-table__cell:is(
+    .el-table-fixed-column--left, .el-table-fixed-column--right
+  ) {
+    position: static !important;
+    left: auto !important;
+    right: auto !important;
+  }
+
+  .business-journal .el-table .el-table__cell:is(
+    .el-table-fixed-column--left, .el-table-fixed-column--right
+  )::before {
+    display: none;
+  }
 }
 
 /* Keep all Element Plus fixed table columns opaque while horizontal scrolling. */
@@ -507,8 +536,281 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--module-action-gap);
   min-width: 0;
+}
+
+/* Business lists use the finance journal layout across every module/theme. */
+.business-journal {
+  width: 100%;
+  min-width: 0;
+}
+
+.module-page :is(.journal-toolbar, .journal-heading, .journal-actions, .journal-selection) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--module-action-gap);
+  min-width: 0;
+}
+
+/* Integrated ERP Journal Command Bar (对标金蝶云苍穹 / SAP Fiori 序时簿一体式顶栏命令区) */
+.module-page .journal-toolbar {
+  box-sizing: border-box;
+  justify-content: flex-start;
+  align-items: center !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  gap: 12px;
+  min-height: 40px;
+  padding: 5px 12px !important;
+  margin-bottom: 0 !important;
+  background: linear-gradient(180deg, var(--color-bg-base) 0%, var(--color-bg-light, #F8FAFC) 100%);
+  border: 1px solid var(--color-border-base);
+  border-bottom: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md, 6px) var(--radius-md, 6px) 0 0;
+}
+
+.module-page .journal-heading {
+  flex: 0 0 auto;
+  flex-wrap: nowrap !important;
+  gap: 8px;
+  padding-right: 12px;
+  border-right: 1px solid var(--color-border-base);
+}
+
+/* Selecting a record must not move the row before a double click completes. */
+.module-page .journal-toolbar > .journal-actions {
+  flex: 1 1 auto;
+  width: auto;
+  height: 30px;
+  min-height: 30px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+
+.module-page .journal-toolbar > .journal-actions,
+.module-page .journal-toolbar > .journal-actions :is(.journal-actions, .table-actions, .operation-buttons, .operation-btns, .row-actions) {
+  flex-wrap: nowrap !important;
+  gap: 6px !important;
+}
+
+.module-page .journal-toolbar > .journal-actions > *,
+.module-page .journal-toolbar > .journal-actions .el-button {
+  flex-shrink: 0;
+}
+
+/* Visual divider between read action (查看详情) and record workflow/mutation actions */
+.module-page .journal-toolbar .business-table__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px !important;
+  padding-left: 8px;
+  margin-left: 2px;
+  border-left: 1px solid var(--color-border-base);
+}
+
+/* ERP Command Bar Button Hierarchy (四级语义分层：核心流转实心强调、常规编辑浅色描边、审核琥珀、删除克制警示) */
+.module-page .journal-toolbar .journal-actions .el-button:not(.is-link) {
+  height: 26px !important;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  border-radius: var(--radius-sm, 4px) !important;
+}
+
+/* 1. Core Workflow Action (提交 / 提交审核 / 到货 / 确认): Crisp solid primary/emerald CTA */
+.module-page .journal-toolbar .journal-actions .el-button--success:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+  --el-button-bg-color: var(--color-primary);
+  --el-button-border-color: var(--color-primary);
+  --el-button-text-color: var(--color-on-primary);
+  --el-button-hover-bg-color: var(--color-primary-hover-fill, var(--color-primary-dark-2));
+  --el-button-hover-border-color: var(--color-primary-hover-fill, var(--color-primary-dark-2));
+  --el-button-hover-text-color: var(--color-on-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-primary) 20%, transparent);
+}
+
+/* 2. Routine Record Edit Action (编辑): Soft primary tinted command button, solid on hover */
+.module-page .journal-toolbar .business-table__actions .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+  --el-button-bg-color: var(--color-primary-light-9);
+  --el-button-border-color: color-mix(in srgb, var(--color-primary) 36%, var(--color-border-base));
+  --el-button-text-color: var(--color-primary-text, var(--color-primary-dark-2));
+  --el-button-hover-bg-color: var(--color-primary);
+  --el-button-hover-border-color: var(--color-primary);
+  --el-button-hover-text-color: var(--color-on-primary);
+  --theme-button-image: none;
+}
+
+/* 3. Approval / Caution Action (审核 / 锁定): Soft amber command button, solid on hover */
+.module-page .journal-toolbar .journal-actions .el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+  --el-button-bg-color: var(--color-warning-light);
+  --el-button-border-color: color-mix(in srgb, var(--color-warning) 42%, var(--color-border-base));
+  --el-button-text-color: var(--color-warning-text, var(--color-warning-dark));
+  --el-button-hover-bg-color: var(--color-warning);
+  --el-button-hover-border-color: var(--color-warning);
+  --el-button-hover-text-color: var(--color-on-warning);
+  --theme-button-image: none;
+}
+
+/* 4. Destructive Action (删除 / 作废): Restrained outline danger command button, solid red on hover */
+.module-page .journal-toolbar .journal-actions .el-button--danger:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+  --el-button-bg-color: var(--color-bg-base);
+  --el-button-border-color: color-mix(in srgb, var(--color-danger) 34%, var(--color-border-base));
+  --el-button-text-color: var(--color-danger-text, var(--color-danger));
+  --el-button-hover-bg-color: var(--color-danger);
+  --el-button-hover-border-color: var(--color-danger);
+  --el-button-hover-text-color: var(--color-on-danger);
+  --theme-button-image: none;
+}
+
+.module-page .journal-heading strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+
+.module-page .journal-heading strong::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.module-page .journal-heading .journal-hint {
+  font-size: 11px;
+  color: var(--color-text-muted, var(--color-text-secondary));
+  background: var(--color-bg-section);
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-light);
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.module-page :is(.journal-hint, .journal-selection, .journal-pagination-note) {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.module-page .journal-selection {
+  box-sizing: border-box;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 12px;
+  flex-wrap: nowrap !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  line-height: 20px;
+  scrollbar-width: thin;
+  margin-bottom: 0;
+  background: var(--color-bg-section, #F8FAFC);
+  border-left: 1px solid var(--color-border-base);
+  border-right: 1px solid var(--color-border-base);
+  border-bottom: 0;
+}
+
+.module-page .journal-selection :is(.business-table__selection-label, .business-table__checked-label) strong {
+  color: var(--color-primary-text, var(--color-primary));
+  font-weight: 600;
+}
+
+.module-page .journal-selection > * {
+  flex-shrink: 0;
+}
+
+.module-page .journal-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.module-page .journal-actions,
+.module-page .journal-actions :is(.table-actions, .operation-buttons, .operation-btns, .row-actions) {
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+
+.module-page .journal-actions .el-button,
+.module-page .journal-actions .el-button + .el-button {
+  margin-left: 0 !important;
+}
+
+.module-page .journal-table.el-table {
+  border-radius: 0 0 var(--radius-md, 6px) var(--radius-md, 6px) !important;
+  font-variant-numeric: tabular-nums;
+  --erp-table-fixed-current-bg: color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-base));
+}
+
+.module-page .journal-table.el-table .el-table__header th.el-table__cell {
+  padding: 6px 0 !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: var(--color-text-regular, var(--color-text-primary)) !important;
+}
+
+.module-page .journal-table.el-table .el-table__body td.el-table__cell {
+  padding: 5px 0 !important;
+  font-size: 13px !important;
+  color: var(--color-text-primary) !important;
+  transition: background-color 0.12s ease;
+}
+
+.module-page .journal-table.el-table .cell {
+  padding: 0 8px;
+  line-height: 22px;
+}
+
+.module-page .business-journal .el-table__row {
+  cursor: pointer;
+}
+
+.module-page .journal-table.el-table .el-table__body tr.current-row > td.el-table__cell {
+  background: var(--erp-table-fixed-current-bg, var(--color-primary-light-9)) !important;
+  color: var(--color-text-primary) !important;
+}
+
+.module-page .journal-table.el-table .el-table__body tr.current-row > td.el-table__cell:first-child {
+  box-shadow: inset 3px 0 0 var(--color-primary) !important;
+}
+
+.module-page .journal-table.el-table tr.current-row :is(.el-link, .el-button.is-link, .el-button.is-text) {
+  color: var(--color-primary-text, var(--color-primary)) !important;
+}
+
+.business-journal:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+}
+
+@media (max-width: 768px) {
+  .module-page .journal-toolbar {
+    align-items: flex-start !important;
+    flex-direction: column !important;
+    height: auto;
+  }
+
+  .module-page .journal-heading {
+    border-right: 0;
+    padding-right: 0;
+  }
+
+  .module-page .journal-actions {
+    width: 100%;
+  }
 }
 
 .table-actions .el-button,

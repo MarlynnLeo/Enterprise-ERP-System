@@ -58,13 +58,13 @@
     </div>
 
     <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="detailTableRef" title="产品单位管理" :loading="loading" :batch-actions="batchActions" :batch-loading="detailActionLoading" :batch-refresh="refreshBatchData"
         v-loading="loading"
         :data="tableData"
         border
         class="table-row-click w-full"
-        @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))"
+        @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))"
       >
         <template #empty>
           <EmptyState description="暂无单位数据" />
@@ -79,16 +79,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="remark" label="备注"></el-table-column>
-        <el-table-column
-          label="操作"
-          min-width="72"
-          fixed="right"
-          align="left"
-          header-align="left"
-          class-name="operation-column"
-          header-class-name="operation-column-header"
-        >
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions" @click.stop>
               <el-popconfirm
                 v-if="canUpdate && String(scope.row.status) !== '1'"
@@ -136,8 +127,7 @@
               </template>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -161,6 +151,9 @@
       :mode="dialogReadonly ? 'view' : 'form'"
       width="500px"
       :detail-navigation="dialogReadonly ? unitViewNavigation : null"
+      :detail-source="dialogReadonly ? detailTableRef : null"
+      :detail-record="dialogReadonly ? form : null"
+      :detail-loading="loading || detailActionLoading"
     >
       <el-descriptions v-if="dialogReadonly" :column="2" border>
         <el-descriptions-item label="单位名称">{{ form.name || '-' }}</el-descriptions-item>
@@ -226,6 +219,8 @@ const parsePagedResponse = (response) => {
 
 // ==================== 响应式数据 ====================
 const loading = ref(false);
+const detailTableRef = ref(null);
+const detailActionLoading = ref(false);
 const tableData = ref([]);
 const total = ref(0);
 const currentPage = ref(1);
@@ -390,17 +385,17 @@ const handleView = (row) => {
 };
 
 const handleViewPrevious = () => {
-  if (previousViewUnit.value) handleView(previousViewUnit.value);
+  if (!loading.value && !detailActionLoading.value && previousViewUnit.value) handleView(previousViewUnit.value);
 };
 
 const handleViewNext = () => {
-  if (nextViewUnit.value) handleView(nextViewUnit.value);
+  if (!loading.value && !detailActionLoading.value && nextViewUnit.value) handleView(nextViewUnit.value);
 };
 
 const unitViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewUnit.value,
   hasNext: hasNextViewUnit.value,
-  loading: false,
+  loading: loading.value || detailActionLoading.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }));
@@ -417,30 +412,42 @@ const handleEdit = (row) => {
 
 // 删除单位
 const handleDelete = async (row) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await baseDataApi.deleteUnit(row.id);
     ElMessage.success('删除成功');
-    fetchData();
+    if (dialogReadonly.value && String(form.id) === String(row.id)) dialogVisible.value = false;
+    await fetchData();
     fetchStats();
   } catch (error) {
     console.error('删除单位失败:', error);
     ElMessage.error(getApiErrorMessage(error, '删除单位失败'));
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
 // 切换启用/禁用状态
 const handleToggleStatus = async (row) => {
+  if (detailActionLoading.value) return;
   const newStatus = String(row.status) === '1' ? 0 : 1;
   const action = newStatus === 1 ? '启用' : '禁用';
 
+  detailActionLoading.value = true;
   try {
     await baseDataApi.updateUnit(row.id, { status: newStatus });
     ElMessage.success(`${action}成功`);
-    fetchData();
+    await fetchData();
+    if (dialogVisible.value && dialogReadonly.value && String(form.id) === String(row.id)) {
+      Object.assign(form, { ...row, status: newStatus, ...tableData.value.find(item => String(item.id) === String(row.id)) });
+    }
     fetchStats();
   } catch (error) {
     console.error(`${action}单位失败:`, error);
     ElMessage.error(getApiErrorMessage(error, `${action}单位失败`));
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
@@ -459,8 +466,10 @@ const resetForm = () => {
 
 // 提交表单
 const submitForm = () => {
+  if (detailActionLoading.value || !formRef.value) return;
   formRef.value.validate(async (valid) => {
-    if (valid) {
+    if (valid && !detailActionLoading.value) {
+      detailActionLoading.value = true;
       try {
         const submitData = { ...form };
         delete submitData.createdAt;
@@ -479,8 +488,16 @@ const submitForm = () => {
       } catch (error) {
         console.error('保存单位失败:', error);
         ElMessage.error(getApiErrorMessage(error, '保存单位失败'));
+      } finally {
+        detailActionLoading.value = false;
       }
     }
   });
 };
+const refreshBatchData = () => Promise.all([fetchData(), fetchStats()])
+const batchActions = [
+  { key: 'enable', label: '启用', type: 'success', permission: 'basedata:units:update', canRun: row => String(row.status) !== '1', execute: row => baseDataApi.updateUnit(row.id, { status: 1 }) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: 'basedata:units:update', canRun: row => String(row.status) === '1', execute: row => baseDataApi.updateUnit(row.id, { status: 0 }) },
+  { key: 'delete', label: '删除', type: 'danger', permission: 'basedata:units:delete', canRun: row => String(row.status) === '0', execute: row => baseDataApi.deleteUnit(row.id) }
+]
 </script>

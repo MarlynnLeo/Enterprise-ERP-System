@@ -106,10 +106,18 @@ const budgetController = {
         offset,
       });
 
-      const total = await budgetModel.getBudgetsCount(filters);
+      const summary = await budgetModel.getBudgetsSummary(filters);
       const mapped = (budgets || []).map((b) => toBudgetApi(b));
 
-      return ResponseHandler.paginated(res, mapped, total, safePage, safePageSize);
+      return ResponseHandler.paginated(
+        res,
+        mapped,
+        summary.totalCount,
+        safePage,
+        safePageSize,
+        '查询成功',
+        { summary }
+      );
     } catch (error) {
       logger.error('获取预算列表失败:', error);
       return ResponseHandler.error(res, '获取预算列表失败', 'SERVER_ERROR', 500, error);

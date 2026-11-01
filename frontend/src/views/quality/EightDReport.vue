@@ -31,7 +31,7 @@
         <div class="stat-label">紧急</div>
       </el-card>
     </div>
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
 
       <!-- 搜索栏 -->
       <FinanceQueryCard :model="searchForm" @search="handleSearch" @reset="handleReset">
@@ -64,8 +64,8 @@
         </template>
       </FinanceQueryCard>
       <!-- 表格 -->
-      <el-table :data="tableData" border v-loading="loading" class="table-row-click w-full mt-md"
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+      <BusinessTable ref="detailTableRef" title="8D问题解决报告" :loading="loading" :data="tableData" border v-loading="loading" class="table-row-click w-full mt-md" :batch-actions="batchActions" :batch-loading="submitLoading || detailActionLoading" :batch-refresh="refreshBatchData"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <el-table-column prop="reportNo" label="报告编号" width="140" show-overflow-tooltip />
         <el-table-column prop="title" label="标题" min-width="160" show-overflow-tooltip />
         <el-table-column prop="ncpNo" label="关联NCP" width="120" show-overflow-tooltip />
@@ -101,10 +101,8 @@
         <el-table-column prop="createdAt" label="创建时间" width="100">
           <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" min-width="420" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
-            
+        <template #actions="{ row }">
+
             <el-button v-permission="'quality:8d:view'" size="small" @click="_viewLogs(row)">日志</el-button>
             <el-button v-permission="'quality:8d:view'" size="small" @click="_printCustomerReport(row)">打印</el-button>
             <el-button size="small" type="primary" @click="handleEdit(row)" v-if="canEditReport(row)"
@@ -117,8 +115,7 @@
             <el-button v-permission="'quality:8d:update'" size="small" type="info" @click="handleClose(row)" v-if="row.status === 'completed'">归档</el-button>
             <el-button v-permission="'quality:8d:delete'" size="small" type="danger" @click="handleDelete(row)" v-if="row.status === 'draft'">删除</el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
       <!-- 分页 -->
       <el-pagination v-model:current-page="pagination.current" v-model:page-size="pagination.pageSize"
         :page-sizes="[10, 20, 25, 50]" :total="pagination.total"
@@ -427,6 +424,12 @@
       title="8D报告详情"
       mode="view"
       content-width="wide"
+      :loading="detailLoading"
+      :detail-navigation="detailNavigation"
+      :detail-source="detailTableRef"
+      :detail-record="detailData"
+      :detail-loading="detailBusy"
+      @closed="!detailDialogVisible && (detailData = null)"
     >
       <div v-if="detailData" id="pdf-detail-content" class="detail-print-area">
         <!-- 角色信息卡片 -->
@@ -532,7 +535,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="detailDialogVisible = false">关闭</el-button>
-          <el-button type="success" @click="exportDetailToPdf" :loading="exportPdfLoading">
+          <el-button type="success" @click="exportDetailToPdf" :loading="exportPdfLoading" :disabled="detailLoading || !detailData">
             <el-icon class="mr-sm"><Download /></el-icon> 导出 PDF
           </el-button>
         </span>
@@ -665,7 +668,7 @@
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onDeactivated, onBeforeUnmount, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, MagicStick, Download, List } from '@element-plus/icons-vue'
@@ -680,6 +683,7 @@ import { loadHtml2Pdf } from '@/utils/lazyVendors'
 import { parseResponseData } from '@/utils/responseParser'
 import { loadUserListOptions } from '@/utils/optionLoaders'
 import FinanceQueryCard from '@/components/common/FinanceQueryCard.vue'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 // 响应式状态
 const logsDialogVisible = ref(false)
 const isPrintMode = ref(false)
@@ -791,6 +795,22 @@ const currentRow = ref(null)
 const tableData = ref([])
 const statistics = ref({})
 const detailData = ref(null)
+const detailTableRef = ref(null)
+const detailLoading = ref(false)
+const detailActionLoading = ref(false)
+let detailRequest = 0
+let detailReady = false
+const { previousItem: previousReport, nextItem: nextReport, hasPrevious, hasNext, setCurrentItem } = useListDetailNavigation(tableData)
+const detailBusy = computed(() => loading.value || detailLoading.value || detailActionLoading.value || exportPdfLoading.value || formDialogVisible.value || reviewDialogVisible.value || logsDialogVisible.value)
+const detailNavigation = computed(() => ({
+  hasPrevious: hasPrevious.value, hasNext: hasNext.value, loading: detailBusy.value,
+  previous: () => { if (!detailBusy.value && previousReport.value) handleView(previousReport.value) },
+  next: () => { if (!detailBusy.value && nextReport.value) handleView(nextReport.value) }
+}))
+const invalidateDetail = () => { detailRequest += 1; detailLoading.value = false; detailReady = false }
+watch(detailDialogVisible, visible => { if (!visible) invalidateDetail() }, { flush: 'sync' })
+onDeactivated(() => { detailDialogVisible.value = false; invalidateDetail() })
+onBeforeUnmount(invalidateDetail)
 const dateRange = ref([])
 const ncpList = ref([])
 const userList = ref([])
@@ -1096,6 +1116,7 @@ const formatList = (value) => {
 }
 // ===================== CRUD 操作 =====================
 const handleCreate = () => {
+  detailDialogVisible.value = false
   isEdit.value = false
   activeTab.value = 'basic'
   Object.keys(formData).forEach(key => {
@@ -1110,6 +1131,7 @@ const handleCreate = () => {
   formDialogVisible.value = true
 }
 const handleEdit = async (row) => {
+  detailDialogVisible.value = false
   isEdit.value = true
   activeTab.value = 'basic'
   currentRow.value = row
@@ -1191,72 +1213,95 @@ const submitForm = async () => {
   }
 }
 const handleView = async (row) => {
+  if (row?.id == null) return
+  const request = ++detailRequest
+  detailLoading.value = true
+  detailDialogVisible.value = true
   try {
     const response = await eightDReportApi.getReportById(row.id)
-    detailData.value = parseResponseData(response)
-    detailDialogVisible.value = true
+    if (request !== detailRequest || !detailDialogVisible.value) return
+    detailData.value = { ...row, ...parseResponseData(response, {}) }
+    detailReady = true
+    setCurrentItem(detailData.value)
+    tableData.value = tableData.value.map(item => String(item.id) === String(row.id) ? { ...item, ...detailData.value } : item)
   } catch {
-    ElMessage.error('获取详情失败')
+    if (request === detailRequest && detailDialogVisible.value) {
+      ElMessage.error('获取详情失败')
+      if (!detailReady) detailDialogVisible.value = false
+    }
+  } finally {
+    if (request === detailRequest) detailLoading.value = false
+  }
+}
+const refreshAfterAction = async (id) => {
+  await Promise.all([fetchData(), fetchStatistics()])
+  if (detailDialogVisible.value && String(detailData.value?.id) === String(id)) {
+    await handleView({ id })
   }
 }
 // ===================== 流程操作 =====================
 const handleSubmitReview = async (row) => {
+  if (detailActionLoading.value) return
+  detailActionLoading.value = true
   try {
     await ElMessageBox.confirm('确定提交D1-D3初审吗？系统将校验必填项。', '提交初审', { type: 'warning' })
     await eightDReportApi.submitReview(row.id)
     ElMessage.success('已提交初审')
-    fetchData()
-    fetchStatistics()
+    await refreshAfterAction(row.id)
   } catch (error) {
     if (error !== 'cancel') {
       const msg = getApiErrorMessage(error, '提交初审失败')
       ElMessage.error(msg)
     }
-  }
+  } finally { detailActionLoading.value = false }
 }
 const handleSubmitPhase2 = async (row) => {
+  if (detailActionLoading.value) return
+  detailActionLoading.value = true
   try {
     await ElMessageBox.confirm('确定提交D4-D7结案审核吗？系统将校验必填项。', '提交结案审核', { type: 'warning' })
     await eightDReportApi.submitPhase2Review(row.id)
     ElMessage.success('已提交结案审核')
-    fetchData()
-    fetchStatistics()
+    await refreshAfterAction(row.id)
   } catch (error) {
     if (error !== 'cancel') {
       const msg = getApiErrorMessage(error, '提交结案审核失败')
       ElMessage.error(msg)
     }
-  }
+  } finally { detailActionLoading.value = false }
 }
 const handleComplete = async (row) => {
+  if (detailActionLoading.value) return
+  detailActionLoading.value = true
   try {
     await ElMessageBox.confirm('确定完成此8D报告吗？请确认D8总结已填写。', '完成报告', { type: 'warning' })
     await eightDReportApi.completeReport(row.id)
     ElMessage.success('8D报告已完成')
-    fetchData()
-    fetchStatistics()
+    await refreshAfterAction(row.id)
   } catch (error) {
     if (error !== 'cancel') {
       const msg = getApiErrorMessage(error, '完成报告失败')
       ElMessage.error(msg)
     }
-  }
+  } finally { detailActionLoading.value = false }
 }
 const handleClose = async (row) => {
+  if (detailActionLoading.value) return
+  detailActionLoading.value = true
   try {
     await ElMessageBox.confirm('确定归档关闭此8D报告吗？归档后将不可再编辑。', '归档报告', { type: 'warning' })
     await eightDReportApi.closeReport(row.id)
     ElMessage.success('8D报告已归档')
-    fetchData()
-    fetchStatistics()
+    await refreshAfterAction(row.id)
   } catch (error) {
     if (error !== 'cancel') {
       const msg = getApiErrorMessage(error, '归档报告失败')
       ElMessage.error(msg)
     }
-  }
+  } finally { detailActionLoading.value = false }
 }
 const handleReview = (row) => {
+  detailDialogVisible.value = false
   currentRow.value = row
   reviewForm.approved = true
   reviewForm.comments = ''
@@ -1277,15 +1322,18 @@ const submitReview = async () => {
   }
 }
 const handleDelete = async (row) => {
+  if (detailActionLoading.value) return
+  detailActionLoading.value = true
   try {
     await ElMessageBox.confirm('确定删除这条8D报告吗？', '提示', { type: 'warning' })
     await eightDReportApi.deleteReport(row.id)
     ElMessage.success('删除成功')
+    if (detailDialogVisible.value && String(detailData.value?.id) === String(row.id)) detailDialogVisible.value = false
     fetchData()
     fetchStatistics()
   } catch (error) {
     if (error !== 'cancel') ElMessage.error('删除失败')
-  }
+  } finally { detailActionLoading.value = false }
 }
 const handleSearch = () => {
   pagination.current = 1
@@ -1340,6 +1388,17 @@ onMounted(() => {
   fetchUsers()
   fetchNcpList()
 })
+const refreshBatchData = () => Promise.all([fetchData(), fetchStatistics()])
+const batchReviewFields = [{ key: 'comments', label: '审核意见', type: 'textarea' }]
+const batchActions = [
+  { key: 'submit-review', label: '提交初审', type: 'warning', permission: 'quality:8d:update', canRun: row => ['draft', 'in_progress'].includes(row.status) && ['draft', 'd1_d3'].includes(row.currentPhase), execute: row => eightDReportApi.submitReview(row.id) },
+  { key: 'submit-phase2', label: '提交结案', type: 'warning', permission: 'quality:8d:update', canRun: row => row.status === 'in_progress' && row.currentPhase === 'd4_d7', execute: row => eightDReportApi.submitPhase2Review(row.id) },
+  { key: 'approve', label: '审核通过', type: 'success', permission: 'quality:8d:approve', canRun: row => row.status === 'review', fields: batchReviewFields, execute: (row, values) => eightDReportApi.reviewReport(row.id, { approved: true, comments: values.comments || '' }) },
+  { key: 'reject', label: '审核退回', type: 'warning', permission: 'quality:8d:approve', canRun: row => row.status === 'review', fields: batchReviewFields, execute: (row, values) => eightDReportApi.reviewReport(row.id, { approved: false, comments: values.comments || '' }) },
+  { key: 'complete', label: '完成', type: 'success', permission: 'quality:8d:update', canRun: row => row.currentPhase === 'd8' && row.status === 'in_progress', execute: row => eightDReportApi.completeReport(row.id) },
+  { key: 'close', label: '归档', type: 'info', permission: 'quality:8d:update', canRun: row => row.status === 'completed', execute: row => eightDReportApi.closeReport(row.id) },
+  { key: 'delete', label: '删除', type: 'danger', permission: 'quality:8d:delete', canRun: row => row.status === 'draft', execute: row => eightDReportApi.deleteReport(row.id) }
+]
 </script>
 <style scoped>
 .search-container {

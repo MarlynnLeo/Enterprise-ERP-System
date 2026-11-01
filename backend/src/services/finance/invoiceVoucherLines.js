@@ -180,7 +180,7 @@ async function loadInvoiceLineMetadata(connection, invoice, kind) {
   if (Array.isArray(invoice.items) || !invoice.id) return invoice;
   if (!['ar', 'ap'].includes(kind)) throw new Error('Unsupported invoice metadata source');
   const [items] = await connection.execute(
-    `SELECT ii.* FROM ${kind}_invoice_items ii WHERE ii.invoice_id = ? ORDER BY ii.id`,
+    `SELECT ${kind === 'ar' ? 'ii.id, ii.invoice_id, ii.product_id, ii.description, ii.quantity, ii.unit_price, ii.amount, ii.created_at' : 'ii.id, ii.invoice_id, ii.material_id, ii.description, ii.quantity, ii.unit_price, ii.amount, ii.created_at, ii.updated_at'} FROM ${kind}_invoice_items ii WHERE ii.invoice_id = ? ORDER BY ii.id`,
     [invoice.id]
   );
   // Reconfirmation must not replace a historical unit with today's material
@@ -192,14 +192,14 @@ async function loadInvoiceLineMetadata(connection, invoice, kind) {
     invoice.source_id
   ) {
     [sourceItems] = await connection.execute(
-      `SELECT si.*, u.name AS unit_name, h.supplier_id AS source_party_id
+      `SELECT si.id, si.receipt_id, si.order_item_id, si.material_id, si.material_code, si.material_name, si.specification, si.unit, si.unit_id, si.ordered_quantity, si.quantity, si.received_quantity, si.qualified_quantity, si.batch_number, si.price, si.tax_rate, si.amount_excluding_tax, si.tax_amount, si.total_amount, si.remarks, si.from_inspection, si.created_at, si.updated_at, u.name AS unit_name, h.supplier_id AS source_party_id
          FROM purchase_receipt_items si JOIN purchase_receipts h ON h.id = si.receipt_id
          LEFT JOIN units u ON u.id = si.unit_id WHERE si.receipt_id = ?`,
       [invoice.source_id]
     );
   } else if (kind === 'ar' && invoice.source_type === 'sales_outbound' && invoice.source_id) {
     [sourceItems] = await connection.execute(
-      `SELECT si.*, u.name AS unit_name, so.customer_id AS source_party_id
+      `SELECT si.id, si.outbound_id, si.product_id, si.unit_id, si.quantity, si.price, si.amount, si.remarks, si.source_order_id, si.source_order_no, u.name AS unit_name, so.customer_id AS source_party_id
          FROM sales_outbound_items si JOIN sales_outbound h ON h.id = si.outbound_id
          LEFT JOIN sales_orders so ON so.id = COALESCE(si.source_order_id, h.order_id)
          LEFT JOIN units u ON u.id = si.unit_id WHERE si.outbound_id = ?`,

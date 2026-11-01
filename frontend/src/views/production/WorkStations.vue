@@ -8,48 +8,49 @@
       </template>
     </PageHeader>
 
-    <!-- 筛选 -->
-    <el-card class="data-card">
-      <el-form :inline="true" class="mb-md">
+    <FinanceQueryCard :model="filters" :loading="loading" @search="handleSearch" @reset="resetSearch">
+      <template #basic>
+        <el-form-item label="关键字">
+          <el-input v-model="filters.keyword" placeholder="编号/名称" clearable @clear="handleSearch" />
+        </el-form-item>
         <el-form-item label="产线">
-          <el-select v-model="filters.lineCode" placeholder="全部产线" clearable class="form-control-md" @change="loadList">
-            <el-option v-for="l in lines" :key="l.line_code" :label="l.lineName || l.lineCode" :value="l.line_code" />
+          <el-select v-model="filters.lineCode" placeholder="全部产线" clearable @change="handleSearch">
+            <el-option v-for="l in lines" :key="l.lineCode" :label="l.lineName || l.lineCode" :value="l.lineCode" />
           </el-select>
         </el-form-item>
+      </template>
+      <template #advanced>
         <el-form-item label="类型">
-          <el-select v-model="filters.stationType" placeholder="全部类型" clearable class="form-control-sm" @change="loadList">
+          <el-select v-model="filters.stationType" placeholder="全部类型" clearable @change="handleSearch">
             <el-option label="装配" value="assembly" />
             <el-option label="测试" value="test" />
             <el-option label="包装" value="pack" />
             <el-option label="其他" value="other" />
           </el-select>
         </el-form-item>
-        <el-form-item label="关键字">
-          <el-input v-model="filters.keyword" placeholder="编号/名称" clearable class="form-control-md" @keyup.enter="loadList" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="loadList">查询</el-button>
-        </el-form-item>
-      </el-form>
+      </template>
+    </FinanceQueryCard>
 
+    <el-card class="data-card journal-card">
       <!-- 工位状态概览 -->
       <div class="station-overview" v-if="statusList.length">
-        <div v-for="s in statusList" :key="s.id" class="station-card" :class="s.current_status">
+        <div v-for="s in statusList" :key="s.id" class="station-card" :class="s.currentStatus">
           <div class="station-code">{{ s.code }}</div>
           <div class="station-name">{{ s.name }}</div>
-          <el-tag :type="s.current_status === 'busy' ? 'danger' : 'success'" size="small">
-            {{ s.current_status === 'busy' ? '忙碌' : '空闲' }}
+          <el-tag :type="s.currentStatus === 'busy' ? 'danger' : 'success'" size="small">
+            {{ s.currentStatus === 'busy' ? '忙碌' : '空闲' }}
           </el-tag>
-          <div class="station-info" v-if="s.current_status === 'busy'">
-            <div>{{ s.current_task_code }}</div>
-            <div>{{ s.current_step_name }}</div>
-            <div>{{ s.current_operator }}</div>
+          <div class="station-info" v-if="s.currentStatus === 'busy'">
+            <div>{{ s.currentTaskCode }}</div>
+            <div>{{ s.currentStepName }}</div>
+            <div>{{ s.currentOperator }}</div>
           </div>
         </div>
       </div>
 
       <!-- 工位列表 -->
-      <el-table :data="list" v-loading="loading" border stripe>
+      <BusinessTable title="工位管理" :loading="loading" :data="list" v-loading="loading" border stripe
+        :batch-actions="batchActions" :batch-refresh="refreshStations" :batch-loading="saving">
         <el-table-column prop="code" label="工位编号" width="120" />
         <el-table-column prop="name" label="工位名称" width="150" />
         <el-table-column prop="lineName" label="产线" width="120">
@@ -72,8 +73,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="sortOrder" label="排序" width="70" align="center" />
-        <el-table-column label="操作" min-width="200" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
+        <template #actions="{ row }">
             <el-button type="primary" size="small" v-permission="'production:stations:update'" @click="openDialog(row)">
               <el-icon><Edit /></el-icon> 编辑
             </el-button>
@@ -85,15 +85,15 @@
               </template>
             </el-popconfirm>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <el-pagination :page-sizes="PAGE_SIZE_OPTIONS"
         v-if="total > 0"
-        :current-page="page" :page-size="pageSize" :total="total"
-        layout="total, prev, pager, next"
+        v-model:current-page="page" v-model:page-size="pageSize" :total="total"
+        layout="total, sizes, prev, pager, next"
         class="pagination-bar"
-        @current-change="p => { page = p; loadList() }"
+        @size-change="handleSearch"
+        @current-change="loadList"
       />
     </el-card>
 
@@ -152,6 +152,7 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { parseListData } from '@/utils/responseParser'
 import { ref, reactive, onMounted } from 'vue'
 import { Plus, Edit, Delete } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -168,13 +169,18 @@ const pageSize = ref(getThemeDefaultPageSize(20))
 const lines = ref([])
 const statusList = ref([])
 const filters = reactive({ lineCode: '', stationType: '', keyword: '' })
+const batchActions = [{
+  key: 'delete', label: '删除', type: 'danger', permission: 'production:stations:delete',
+  execute: row => workStationApi.delete(row.id)
+}]
 
 const dialogVisible = ref(false)
 const editId = ref(null)
-const form = reactive({
-  code: '', name: '', line_code: '', line_name: '',
-  stationType: 'assembly', capacity: 1, sort_order: 0, description: ''
+const emptyForm = () => ({
+  code: '', name: '', lineCode: '', lineName: '', equipmentId: null,
+  stationType: 'assembly', capacity: 1, sortOrder: 0, description: ''
 })
+const form = reactive(emptyForm())
 
 const loadList = async () => {
   loading.value = true
@@ -192,37 +198,53 @@ const loadList = async () => {
   }
 }
 
+const handleSearch = () => {
+  page.value = 1
+  return loadList()
+}
+
+const resetSearch = () => {
+  Object.assign(filters, { lineCode: '', stationType: '', keyword: '' })
+  return handleSearch()
+}
+
 const loadLines = async () => {
   try {
-    const { data } = await workStationApi.getLines()
-    lines.value = data?.data || []
+    lines.value = parseListData(await workStationApi.getLines(), { enableLog: false })
   } catch {}
 }
 
 const loadStatus = async () => {
   try {
-    const { data } = await workStationApi.getStatus()
-    statusList.value = data?.data || []
+    statusList.value = parseListData(await workStationApi.getStatus(), { enableLog: false })
   } catch {}
 }
 
+const refreshStations = () => Promise.all([loadList(), loadStatus()])
+
 const openDialog = (row) => {
+  if (saving.value) return
   editId.value = row?.id || null
-  Object.assign(form, row || {
-    code: '', name: '', line_code: '', line_name: '',
-    stationType: 'assembly', capacity: 1, sort_order: 0, description: ''
-  })
+  Object.assign(form, emptyForm(), row || {})
   dialogVisible.value = true
 }
 
 const handleSave = async () => {
+  if (saving.value) return
   if (!form.code || !form.name) return ElMessage.warning('请填写编号和名称')
   saving.value = true
   try {
+    const payload = {
+      code: form.code, name: form.name,
+      line_code: form.lineCode, line_name: form.lineName,
+      station_type: form.stationType, capacity: form.capacity,
+      equipment_id: form.equipmentId, sort_order: form.sortOrder,
+      description: form.description
+    }
     if (editId.value) {
-      await workStationApi.update(editId.value, form)
+      await workStationApi.update(editId.value, payload)
     } else {
-      await workStationApi.create(form)
+      await workStationApi.create(payload)
     }
     ElMessage.success('保存成功')
     dialogVisible.value = false
@@ -237,13 +259,16 @@ const handleSave = async () => {
 }
 
 const handleDelete = async (id) => {
+  if (saving.value) return
+  saving.value = true
   try {
     await workStationApi.delete(id)
     ElMessage.success('删除成功')
-    loadList()
-    loadStatus()
+    await Promise.all([loadList(), loadStatus()])
   } catch (e) {
     ElMessage.error(getApiErrorMessage(e, '删除失败'))
+  } finally {
+    saving.value = false
   }
 }
 

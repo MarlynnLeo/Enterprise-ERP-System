@@ -27,7 +27,8 @@
           <el-descriptions-item label="BOM 物料数">{{ result.totalItems }}</el-descriptions-item>
         </el-descriptions>
 
-        <el-table :data="result.details" border stripe>
+        <el-table class="journal-table" :data="result.details" border stripe>
+          <el-table-column type="selection" width="45" fixed="left" />
           <el-table-column prop="materialCode" label="物料编码" width="140" />
           <el-table-column prop="materialName" label="物料名称" min-width="180" />
           <el-table-column prop="unit" label="单位" width="60" align="center" />

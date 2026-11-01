@@ -81,13 +81,13 @@
     </div>
 
     <!-- 委外入库单列表 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="receiptTableRef" title="委外入库管理" :loading="loading" :batch-actions="batchActions" :batch-loading="detailActionLoading || arrivalDialogLoading" :batch-refresh="fetchReceiptList"
         :data="receiptList"
         border
         class="table-row-click w-full"
         v-loading="loading"
-        @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleViewReceipt(row))"
+        @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleViewReceipt(row))"
       >
         <el-table-column prop="receiptNo" label="入库单号" min-width="150" />
         <el-table-column prop="processingNo" label="加工单号" min-width="150" />
@@ -106,15 +106,14 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="220" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="scope">
+        <template #actions="scope">
             <el-button
               v-if="['confirmed', 'completed'].includes(scope.row.status) && scope.row.approvalStatus === 'rejected'"
               size="small" type="warning" v-permission="'purchase:processing-receipts:edit'"
               @click.stop="updateReceiptStatus(scope.row, scope.row.status)"
             >重新提交审批</el-button>
             <el-button
-              v-if="authStore.canViewInventoryApproval && scope.row.approvalStatus"
+              v-if="!scope.detail && authStore.canViewInventoryApproval && scope.row.approvalStatus"
               size="small"
               type="warning"
               @click.stop="handleViewReceipt(scope.row)"
@@ -179,7 +178,7 @@
               完成入库
             </el-button>
             <el-button
-              v-if="['arrived', 'confirmed', 'completed', 'cancelled'].includes(scope.row.status)"
+              v-if="!scope.detail && ['arrived', 'confirmed', 'completed', 'cancelled'].includes(scope.row.status)"
               size="small"
               type="info"
               @click.stop="handleViewReceipt(scope.row)"
@@ -187,8 +186,7 @@
               查看
             </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -210,22 +208,26 @@
 
     <!-- 入库单对话框 -->
     <ReceiptDialog
+      ref="receiptDialogRef"
       v-model:visible="receiptDialogVisible"
       :mode="receiptDialogMode"
       :processing-id="selectedProcessingId"
       :receipt-id="selectedReceiptId"
+      :detail-source="receiptDetailSource"
+      :detail-loading="loading || detailActionLoading || arrivalDialogLoading"
+      @loaded="handleReceiptLoaded"
       @success="fetchReceiptList"
     />
 
     <!-- 到货并自动生成来料检验单 -->
-    <AppDialog
+    <AppDialog :loading="arrivalDialogLoading"
       v-model="arrivalDialogVisible"
       title="确认到货"
       mode="form"
       width="1200px"
       :close-on-click-modal="false"
     >
-      <div v-loading="arrivalDialogLoading">
+      <div :aria-busy="arrivalDialogLoading">
         <el-alert
           title="提示"
           type="info"
@@ -298,7 +300,7 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { useRoute } from 'vue-router';
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatDate } from '@/utils/helpers/dateUtils'
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onDeactivated, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Plus } from '@element-plus/icons-vue'
 import { purchaseApi, createIdempotencyKey } from '@/api/purchase';
@@ -338,6 +340,9 @@ const searchForm = reactive({
 // 入库单列表数据
 const receiptList = ref([]);
 const loading = ref(false);
+const receiptTableRef = ref(null);
+const receiptDialogRef = ref(null);
+const detailActionLoading = ref(false);
 
 // 分页数据
 const pagination = reactive({
@@ -360,11 +365,17 @@ const receiptDialogVisible = ref(false);
 const receiptDialogMode = ref('view');
 const selectedReceiptId = ref(null);
 const selectedProcessingId = ref(null);
+const receiptDetailSource = computed(() => receiptDialogMode.value === 'view' && receiptList.value.some(row => String(row.id) === String(selectedReceiptId.value))
+  ? receiptTableRef.value : null);
 
 // 到货对话框
 const arrivalDialogVisible = ref(false);
 const arrivalDialogLoading = ref(false);
 let arrivalAttempt = null;
+const batchArrivalAttempts = new Map();
+let arrivalRequest = 0;
+const invalidateArrivalRequest = () => { arrivalRequest += 1; arrivalDialogLoading.value = false; };
+watch(arrivalDialogVisible, visible => { if (!visible) invalidateArrivalRequest(); }, { flush: 'sync' });
 const arrivalForm = reactive({
   receiptId: null,
   receiptNo: '',
@@ -462,10 +473,18 @@ const handleCurrentChange = (val) => {
 
 // 查看委外入库单
 const handleViewReceipt = (row) => {
+  if (detailActionLoading.value || arrivalDialogLoading.value) return;
+  if (receiptDialogVisible.value && receiptDialogMode.value === 'view' && String(selectedReceiptId.value) === String(row.id)) {
+    return receiptDialogRef.value?.reload();
+  }
   selectedReceiptId.value = row.id;
   selectedProcessingId.value = row.processingId;
   receiptDialogMode.value = 'view';
   receiptDialogVisible.value = true;
+};
+
+const handleReceiptLoaded = (record) => {
+  receiptList.value = receiptList.value.map(row => String(row.id) === String(record.id) ? { ...row, ...record } : row);
 };
 
 // 编辑委外入库单
@@ -477,6 +496,9 @@ const handleEditReceipt = (row) => {
 };
 
 const formatQuantity = (value) => Number(value || 0).toFixed(2);
+const pendingArrivalQuantity = item => Math.max(0, Number((
+  Number(item.expectedQuantity || 0) - Number(item.arrivedQuantity ?? item.actualQuantity ?? 0)
+).toFixed(2)));
 
 const totalArrivalQuantity = () => arrivalForm.items.reduce(
   (sum, item) => sum + Number(item.receiveQuantity || 0),
@@ -494,11 +516,15 @@ const handleArrivalQuantityChange = (row) => {
 };
 
 const handleArrive = async (row) => {
+  if (detailActionLoading.value || arrivalDialogLoading.value) return;
+  if (receiptDialogMode.value === 'view') receiptDialogVisible.value = false;
   arrivalAttempt = null;
   arrivalDialogVisible.value = true;
+  const request = ++arrivalRequest;
   arrivalDialogLoading.value = true;
   try {
     const response = await purchaseApi.outsourcedReceipts.getDetail(row.id);
+    if (request !== arrivalRequest || !arrivalDialogVisible.value) return;
     const data = response.data || response;
     arrivalForm.receiptId = data.id || row.id;
     arrivalForm.receiptNo = data.receiptNo || row.receiptNo || '';
@@ -507,7 +533,7 @@ const handleArrive = async (row) => {
     arrivalForm.items = (data.items || []).map((item) => {
       const expectedQuantity = Number(item.expectedQuantity || 0);
       const arrivedQuantity = Number(item.arrivedQuantity ?? item.actualQuantity ?? 0);
-      const pendingQuantity = Math.max(expectedQuantity - arrivedQuantity, 0);
+      const pendingQuantity = pendingArrivalQuantity(item);
       return {
         ...item,
         expectedQuantity,
@@ -521,15 +547,23 @@ const handleArrive = async (row) => {
       arrivalDialogVisible.value = false;
     }
   } catch (error) {
+    if (request !== arrivalRequest || !arrivalDialogVisible.value) return;
     console.error('打开到货对话框失败:', error);
     ElMessage.error(`打开到货对话框失败: ${getApiErrorMessage(error, '未知错误')}`);
     arrivalDialogVisible.value = false;
   } finally {
-    arrivalDialogLoading.value = false;
+    if (request === arrivalRequest) arrivalDialogLoading.value = false;
   }
 };
 
 const confirmArrival = async () => {
+  if (!arrivalDialogVisible.value || arrivalDialogLoading.value || detailActionLoading.value ||
+    !authStore.hasPermission('purchase:processing-receipts:edit')) return;
+  if (arrivalForm.items.some(item => !Number.isFinite(Number(item.receiveQuantity)) ||
+    Number(item.receiveQuantity) < 0 || Number(item.receiveQuantity) > item.pendingQuantity)) {
+    ElMessage.warning('到货数量必须在 0 和待到货数量之间');
+    return;
+  }
   const items = arrivalForm.items
     .filter((item) => Number(item.receiveQuantity || 0) > 0)
     .map((item) => ({
@@ -564,15 +598,62 @@ const confirmArrival = async () => {
   }
 };
 
+const batchActions = [
+  { key: 'arrive', label: '到货下推检验单', type: 'primary', permission: 'purchase:processing-receipts:edit',
+    retrySafe: true,
+    canRun: row => ['pending', 'arrived'].includes(row.status) && Boolean(row.arrivalRequired) && !row._batchArrivalEmpty,
+    skipReason: row => row._batchArrivalEmpty ? '入库单明细已全部到货，无需再次下推' : '当前单据不需要到货下推',
+    prepare: async row => {
+      const response = await purchaseApi.outsourcedReceipts.getDetail(row.id)
+      const data = response.data || response
+      const items = (data.items || []).map(item => {
+        const pendingQuantity = pendingArrivalQuantity(item)
+        return { ...item, pendingQuantity, receiveQuantity: Number(pendingQuantity.toFixed(2)) }
+      }).filter(item => item.pendingQuantity > 0)
+      return { ...data, items, _batchArrivalEmpty: items.length === 0 }
+    },
+    quantityItems: row => row.items || [], quantityKey: 'receiveQuantity', maxQuantity: item => item.pendingQuantity,
+    execute: async row => {
+      const items = row.items.filter(item => Number(item.receiveQuantity) > 0)
+        .map(item => ({ productId: item.productId, receiveQuantity: Number(item.receiveQuantity) }));
+      const payload = JSON.stringify(items);
+      const receiptKey = String(row.id);
+      let attempt = batchArrivalAttempts.get(receiptKey);
+      if (attempt?.payload !== payload) {
+        attempt = { payload, key: createIdempotencyKey(`outsourced-arrival:${row.id}`) };
+        batchArrivalAttempts.set(receiptKey, attempt);
+      }
+      const response = await purchaseApi.outsourcedReceipts.receiveWithInspection(row.id, items, attempt.key);
+      batchArrivalAttempts.delete(receiptKey);
+      return response;
+    } },
+  { key: 'confirm', label: '确认入库', type: 'success', permission: 'purchase:processing-receipts:edit',
+    canRun: row => row.status === 'arrived' || (row.status === 'pending' && !row.arrivalRequired),
+    execute: row => purchaseApi.outsourcedReceipts.updateStatus(row.id, 'confirmed') },
+  { key: 'complete', label: '完成入库', type: 'success', permission: 'purchase:processing-receipts:edit',
+    canRun: row => row.status === 'confirmed', execute: row => purchaseApi.outsourcedReceipts.updateStatus(row.id, 'completed') },
+  { key: 'cancel', label: '取消', type: 'warning', permission: 'purchase:processing-receipts:edit',
+    canRun: row => row.status === 'pending', execute: row => purchaseApi.outsourcedReceipts.updateStatus(row.id, 'cancelled') },
+  { key: 'resubmit', label: '重新提交审批', type: 'warning', permission: 'purchase:processing-receipts:edit',
+    canRun: row => ['confirmed', 'completed'].includes(row.status) && row.approvalStatus === 'rejected',
+    execute: row => purchaseApi.outsourcedReceipts.updateStatus(row.id, row.status) }
+];
 // 更新入库单状态
 const updateReceiptStatus = async (row, status) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await purchaseApi.outsourcedReceipts.updateStatus(row.id, status);
     ElMessage.success('入库单状态更新成功');
-    fetchReceiptList();
+    await fetchReceiptList();
+    if (receiptDialogVisible.value && receiptDialogMode.value === 'view' && String(selectedReceiptId.value) === String(row.id)) {
+      await receiptDialogRef.value?.reload?.();
+    }
   } catch (error) {
     console.error('更新入库单状态失败:', error);
     ElMessage.error('更新入库单状态失败: ' + (getApiErrorMessage(error, '未知错误')));
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
@@ -592,6 +673,12 @@ useInventoryPostingSourceLink({
   open: ({ id }) => handleViewReceipt({ id }),
   setSearch: (sourceNo) => { searchForm.keyword = sourceNo },
 })
+onDeactivated(() => {
+  receiptDialogVisible.value = false;
+  arrivalDialogVisible.value = false;
+  invalidateArrivalRequest();
+});
+onBeforeUnmount(invalidateArrivalRequest);
 </script>
 
 <style scoped>

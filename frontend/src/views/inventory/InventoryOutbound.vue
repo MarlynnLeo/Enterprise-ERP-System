@@ -86,7 +86,7 @@
     </div>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <InventoryBatchApproval
         :selected-rows="selectedOutbounds"
         source-type="outbound"
@@ -95,9 +95,9 @@
         @clear="clearSelection"
         @changed="handleApprovalChanged"
       />
-      <el-table ref="outboundTableRef" :data="outboundList" row-key="id" border class="table-row-click w-full" v-loading="loading"
+      <BusinessTable title="出库管理" :loading="loading" :batch-actions="batchActions" :batch-loading="outboundDetailBusy" :batch-refresh="fetchOutboundList" ref="outboundTableRef" :data="outboundList" row-key="id" border class="table-row-click w-full" v-loading="loading"
         @selection-change="handleSelectionChange"
-      @row-click="(row, column, event) => column?.type !== 'selection' && handleTableRowView(row, column, event, () => handleView(row))">
+      @row-open="(row, column, event) => column?.type !== 'selection' && handleTableRowView(row, column, event, () => handleView(row))">
         <template #empty>
           <EmptyState description="暂无出库单数据" />
         </template>
@@ -173,12 +173,10 @@
           </template>
         </el-table-column>
         <el-table-column prop="remarks" label="备注" min-width="200" show-overflow-tooltip></el-table-column>
-        <el-table-column label="操作" column-key="operations" :width="outboundColumnWidths.operations" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
             <TableRowActions>
             <!-- 详情/审核按钮 -->
-            <el-button size="small" type="primary"
+            <el-button v-if="!scope.detail" size="small" type="primary"
               v-permission="'inventory:outbound:view'"
               @click="handleView(scope.row)">
               <el-icon><ViewIcon /></el-icon> {{ ['completed', 'partial_completed'].includes(scope.row.status) && scope.row.financeStatus === 'pending' ? '审核' : '详情' }}
@@ -217,7 +215,7 @@
                 </el-button>
               </template>
             </el-popconfirm>
-            <el-popconfirm v-if="['draft', 'confirmed'].includes(scope.row.status)" title="确定要取消该出库单吗？" @confirm="handleUpdateStatus(scope.row, 'cancelled')">
+            <el-popconfirm v-if="['draft', 'confirmed'].includes(scope.row.status) && authStore.hasPermission('inventory:outbound:update')" title="确定要取消该出库单吗？" @confirm="handleUpdateStatus(scope.row, 'cancelled')">
               <template #reference>
                 <el-button v-permission="'inventory:outbound:cancel'" size="small" type="warning" :loading="updatingOutboundId === scope.row.id" :disabled="updatingOutboundId !== null">
                   <el-icon><Close /></el-icon> 取消
@@ -231,18 +229,17 @@
               :disabled="cancellingOutboundId === scope.row.id"
               :loading="cancellingOutboundId === scope.row.id"
               :title="scope.row.financeStatus === 'approved' ? '已完成财务审核，提交撤销申请需经财务审批' : '未完成财务审核，直接撤销出库并冲回库存'"
-              @click="handleCancelOutbound(scope.row)">
+              @click="handleCancelOutbound(scope.detail ? currentOutbound : scope.row)">
               <el-icon><RefreshLeft /></el-icon> 撤销
             </el-button>
 
             <!-- 非草稿状态显示打印按钮 -->
-            <el-button v-if="scope.row.status !== 'draft'" size="small" type="success" v-permission="'inventory:outbound:view'" @click="handlePrint(scope.row)">
+            <el-button v-if="!scope.detail && scope.row.status !== 'draft'" size="small" type="success" v-permission="'inventory:outbound:view'" @click="handlePrint(scope.row)">
               <el-icon><Printer /></el-icon> 打印
             </el-button>
             </TableRowActions>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -253,13 +250,13 @@
     </el-card>
 
     <!-- 新增/编辑/补发出库单对话框 -->
-    <AppDialog
+    <AppDialog :loading="editLoading"
       v-model="dialogVisible"
       :title="dialogType === 'add' ? '新增出库单' : dialogType === 'supplement' ? '补发出库单' : '编辑出库单'"
       mode="form"
       width="1020px"
     >
-      <div v-loading="editLoading" class="min-h-form">
+      <div :aria-busy="editLoading" class="min-h-form">
       <el-form ref="outboundFormRef" :model="outboundForm" :rules="outboundRules" :disabled="submitting" label-width="120px">
         <el-row :gutter="20">
           <el-col :span="8">
@@ -449,8 +446,11 @@
       mode="view"
       width="1020px"
       :detail-navigation="outboundViewNavigation"
+      :detail-source="outboundTableRef"
+      :detail-record="currentOutbound.id ? currentOutbound : null"
+      :detail-loading="outboundDetailBusy"
     >
-      <div v-loading="viewLoading" class="min-h-form">
+      <div :aria-busy="viewLoading" class="min-h-form">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="出库单号">{{ currentOutbound.outboundNo }}</el-descriptions-item>
         <el-descriptions-item label="出库类型">
@@ -539,17 +539,9 @@
       </div>
       <template #footer>
         <div class="dialog-footer">
-          <el-button v-if="['draft', 'confirmed'].includes(currentOutbound.status)" v-permission="'inventory:outbound:update'" @click="handleEdit(currentOutbound)">编辑</el-button>
-          <el-popconfirm v-if="currentOutbound.status === 'draft'" title="确定要删除该出库单吗？此操作无法恢复。" @confirm="handleDelete(currentOutbound)">
-            <template #reference>
-              <el-button v-permission="'inventory:outbound:delete'" type="danger">删除</el-button>
-            </template>
-          </el-popconfirm>
-          <el-button v-if="currentOutbound.status === 'partial_completed'" v-permission="'inventory:outbound:update'" type="warning" @click="handleSupplementIssue(currentOutbound)">补发</el-button>
-          <el-button v-if="currentOutbound.financeStatus === 'approved' && ['completed', 'partial_completed'].includes(currentOutbound.status)" v-permission="'inventory:outbound:cancel'" type="danger" :loading="cancellingOutboundId === currentOutbound.id" @click="handleCancelOutbound(currentOutbound)">申请撤销</el-button>
-          <el-button v-if="canResubmitOutbound" type="warning" :loading="resubmittingOutbound" @click="handleResubmitOutbound('completed')">重新提交审核</el-button>
+          <el-button v-if="canResubmitOutbound" type="warning" :loading="resubmittingOutbound" :disabled="outboundDetailBusy && !resubmittingOutbound" @click="handleResubmitOutbound('completed')">重新提交审核</el-button>
           <el-button @click="viewDialogVisible = false">关闭</el-button>
-          <el-button v-if="currentOutbound.id" v-permission="'inventory:outbound:view'" type="primary" :loading="printLoading" @click="handlePrintDetail">打印</el-button>
+          <el-button v-if="currentOutbound.id" v-permission="'inventory:outbound:view'" type="primary" :loading="printLoading" :disabled="outboundDetailBusy" @click="handlePrintDetail">打印</el-button>
         </div>
       </template>
     </AppDialog>
@@ -557,6 +549,7 @@
     <!-- 选择物料对话框 -->
     <AppDialog
       v-model="materialDialogVisible"
+      :loading="loadingMaterials"
       title="选择物料"
       mode="form"
       wide
@@ -574,7 +567,7 @@
       </div>
 
       <el-table :data="materialList" border class="w-full" height="400px" @row-click="handleSelectMaterial"
-        v-loading="loadingMaterials">
+        :aria-busy="loadingMaterials">
         <el-table-column prop="code" label="物料编码" width="120" />
         <el-table-column prop="name" label="物料名称" />
         <el-table-column prop="specification" label="规格" width="240" />
@@ -837,6 +830,7 @@ export default {
     const viewLoading = ref(false)
     const editLoading = ref(false)
     let viewRequestSequence = 0
+    let detailLoadedForSession = false
     let editRequestSequence = 0
     let pageActive = true
     const currentOutbound = reactive({
@@ -1231,29 +1225,37 @@ export default {
       const id = row.id
       if (!id) return
       const request = ++viewRequestSequence
+      const keepDetail = detailLoadedForSession
       viewDialogVisible.value = true
       viewLoading.value = true
-      clearOutboundDetail()
       try {
         const res = await inventoryApi.getOutbound(id)
         if (request !== viewRequestSequence || !viewDialogVisible.value) return
         const outboundData = parseResponseData(res, {})
+        clearOutboundDetail()
         Object.assign(currentOutbound, outboundData, { items: outboundData.items || [] })
         setCurrentViewOutbound({ id })
+        detailLoadedForSession = true
+        const listRow = outboundList.value.find(item => String(item.id) === String(id))
+        if (listRow) {
+          Object.assign(listRow, outboundData)
+          outboundTableRef.value?.setCurrentRow?.(listRow)
+        }
       } catch (error) {
         if (request !== viewRequestSequence || !viewDialogVisible.value) return
         console.error('获取出库单详情失败:', error)
         ElMessage.error(getApiErrorMessage(error, '获取出库单详情失败'))
+        if (!keepDetail) viewDialogVisible.value = false
       } finally {
         if (request === viewRequestSequence) viewLoading.value = false
       }
     }
 
     watch(viewDialogVisible, visible => {
-      if (!visible) { viewRequestSequence += 1; clearOutboundDetail() }
-    })
-    watch(dialogVisible, visible => { if (!visible) editRequestSequence += 1 })
-    const invalidateDetails = () => { viewRequestSequence += 1; editRequestSequence += 1 }
+      if (!visible) { detailLoadedForSession = false; viewRequestSequence += 1; viewLoading.value = false }
+    }, { flush: 'sync' })
+    watch(dialogVisible, visible => { if (!visible) { editRequestSequence += 1; editLoading.value = false } }, { flush: 'sync' })
+    const invalidateDetails = () => { viewRequestSequence += 1; editRequestSequence += 1; viewLoading.value = false; editLoading.value = false; clearOutboundDetail() }
     onBeforeUnmount(() => { clearSelection(); pageActive = false; invalidateDetails() })
     onActivated(() => { pageActive = true })
     onDeactivated(() => {
@@ -1265,17 +1267,17 @@ export default {
     })
 
     const handleViewPrevious = () => {
-      if (previousViewOutbound.value) handleView(previousViewOutbound.value)
+      if (!outboundDetailBusy.value && previousViewOutbound.value) handleView(previousViewOutbound.value)
     }
 
     const handleViewNext = () => {
-      if (nextViewOutbound.value) handleView(nextViewOutbound.value)
+      if (!outboundDetailBusy.value && nextViewOutbound.value) handleView(nextViewOutbound.value)
     }
 
     const outboundViewNavigation = computed(() => ({
       hasPrevious: hasPreviousViewOutbound.value,
       hasNext: hasNextViewOutbound.value,
-      loading: viewLoading.value,
+      loading: outboundDetailBusy.value,
       previous: handleViewPrevious,
       next: handleViewNext
     }))
@@ -1442,6 +1444,27 @@ export default {
       }
     }
 
+    const batchActions = [
+      { key: 'delete', label: '删除', type: 'danger', permission: 'inventory:outbound:delete',
+        canRun: row => row.status === 'draft', executeBatch: rows => inventoryApi.batchDeleteOutbound(rows.map(row => row.id)) },
+      { key: 'confirm', label: '确认', type: 'success', permission: 'inventory:outbound:update',
+        canRun: row => row.status === 'draft', execute: row => inventoryApi.updateOutboundStatus(row.id, 'confirmed') },
+      { key: 'complete', label: '完成出库', type: 'primary', permission: 'inventory:outbound:update',
+        canRun: row => row.status === 'confirmed', description: '系统逐单校验库存并提交出库，最终可出数量由后端库存事务决定。',
+        execute: row => inventoryApi.updateOutboundStatus(row.id, 'completed') },
+      { key: 'cancel', label: '取消', type: 'warning', permission: 'inventory:outbound:cancel',
+        visible: () => authStore.hasPermission('inventory:outbound:update'),
+        canRun: row => ['draft', 'confirmed'].includes(row.status),
+        execute: row => inventoryApi.updateOutboundStatus(row.id, 'cancelled') },
+      { key: 'resubmit', label: '重新提交审核', type: 'warning', permission: 'inventory:outbound:update',
+        canRun: row => ['completed', 'partial_completed'].includes(row.status) && row.financeStatus === 'rejected',
+        execute: row => inventoryApi.updateOutboundStatus(row.id, 'completed') },
+      { key: 'revoke', label: '撤销出库', type: 'danger', permission: 'inventory:outbound:cancel',
+        canRun: row => ['completed', 'partial_completed'].includes(row.status),
+        description: '已财务审核的单据提交反审核申请；尚未财务审核的单据直接冲回库存。需要强制撤销的记录将列为失败，须在详情中核对生产消耗后办理。',
+        execute: row => inventoryApi.cancelOutbound(row.id, { force: false }),
+        successMessage: response => parseResponseData(response, {}).directCancelled ? '出库已撤销，库存已冲回' : '撤销申请已提交，等待财务审核' }
+    ]
     // 处理删除
     const handleDelete = async (row) => {
       const id = row.id
@@ -1521,6 +1544,10 @@ export default {
 
     const inventoryApprovalPanelRef = ref(null)
     const resubmittingOutbound = ref(false)
+    const outboundDetailBusy = computed(() => viewLoading.value || loading.value ||
+      editLoading.value || dialogVisible.value || submitting.value || printLoading.value ||
+      printDialogVisible.value || resubmittingOutbound.value || updatingOutboundId.value !== null ||
+      deletingOutboundId.value !== null || cancellingOutboundId.value !== null)
     const canResubmitOutbound = computed(() =>
       viewDialogVisible.value && !viewLoading.value && Boolean(currentOutbound.id) &&
       authStore.hasPermission('inventory:outbound:update') &&
@@ -2110,7 +2137,9 @@ export default {
       }
     }
     const printOutbound = () => printOutboundDocument(printData.value)
-    const handlePrintDetail = () => printOutboundDocument(currentOutbound)
+    const handlePrintDetail = () => {
+      if (!outboundDetailBusy.value) return printOutboundDocument(currentOutbound)
+    }
 
     // 辅助函数：获取BOM数据
     const fetchBomData = async (productId) => {
@@ -2511,8 +2540,10 @@ export default {
       handleAdd,
       handleView,
       outboundViewNavigation,
+      outboundDetailBusy,
       handleEdit,
       handleDelete,
+      batchActions,
       handleUpdateStatus,
       handleCancelOutbound,
       handleAddItem,

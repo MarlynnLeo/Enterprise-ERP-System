@@ -27,6 +27,8 @@
         </template>
       </div>
 
+      <slot name="stats-feedback" />
+
       <!-- 快捷操作 — 4 宫格 -->
       <div class="quick-section" v-if="visibleActions.length">
         <div class="section-title">快捷操作</div>

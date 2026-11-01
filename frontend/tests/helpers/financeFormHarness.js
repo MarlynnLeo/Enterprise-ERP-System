@@ -63,13 +63,18 @@ const FormItem = defineComponent({
   },
 })
 const Table = defineComponent({
-  props: ['data'], emits: ['selection-change', 'row-click'],
+  props: ['data'], emits: ['selection-change', 'row-click', 'row-dblclick', 'current-change'],
   setup(props, { emit, expose, slots }) {
     const selected = ref([])
     provide('financeTestTable', { rows: toRef(props, 'data'), selected, select(row, checked) {
       selected.value = checked ? [...selected.value, row] : selected.value.filter(item => item !== row)
       emit('selection-change', selected.value)
-    }, view: row => emit('row-click', row, {}, { target: { closest: () => null } }) })
+    },
+    selectCurrent: row => {
+      emit('current-change', row)
+      emit('row-click', row, {}, { target: { closest: () => null } })
+    },
+    view: row => emit('row-dblclick', row, {}, { target: { closest: () => null } }) })
     expose({ clearSelection() { selected.value = []; emit('selection-change', []) } })
     return () => h('div', { 'data-table': '' }, slots.default?.())
   },
@@ -81,7 +86,7 @@ const Column = defineComponent({
     return () => h('div', { 'data-column': props.label || props.type }, (table.rows.value || []).map((row, index) =>
       h('div', { 'data-row': index }, props.type === 'selection'
         ? h('input', { type: 'checkbox', checked: table.selected.value.includes(row), onChange: event => table.select(row, event.target.checked) })
-        : slots.default ? slots.default({ row, $index: index }) : h('span', { onClick: () => table.view(row) }, String(row[props.prop] ?? '')))))
+        : slots.default ? slots.default({ row, $index: index }) : h('span', { onClick: () => table.selectCurrent(row), onDblclick: () => table.view(row) }, String(row[props.prop] ?? '')))))
   },
 })
 const Tabs = defineComponent({

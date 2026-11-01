@@ -31,14 +31,14 @@
       <div class="route-card">
         <div class="route-side">
           <span class="route-label">调出仓库</span>
-          <span class="route-name from">{{ detail.fromLocation || '—' }}</span>
+          <span class="route-name from">{{ detail.fromLocationName || '—' }}</span>
         </div>
         <div class="route-arrow">
           <Icon name="arrow" size="20" color="var(--text-tertiary)" />
         </div>
         <div class="route-side">
           <span class="route-label">调入仓库</span>
-          <span class="route-name to">{{ detail.toLocation || '—' }}</span>
+          <span class="route-name to">{{ detail.toLocationName || '—' }}</span>
         </div>
       </div>
 
@@ -106,7 +106,7 @@
     <!-- 底部操作栏 -->
     <div
       class="bottom-bar"
-      v-if="detail && (detail.status === 'draft' || detail.status === 'approved')"
+      v-if="detail && ['draft', 'pending', 'approved'].includes(detail.status)"
     >
       <VanButton
         v-if="detail.status === 'draft'"
@@ -119,7 +119,7 @@
         >提交审批</VanButton
       >
       <VanButton
-        v-if="detail.status === 'approved'"
+        v-if="['pending', 'approved'].includes(detail.status)"
         v-permission="'inventory:transfer:update'"
         type="warning"
         block
@@ -133,7 +133,7 @@
 </template>
 
 <script setup>
-  import { ref, onMounted } from 'vue'
+  import { ref, watch, onBeforeUnmount } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
   import {
     NavBar,
@@ -146,24 +146,33 @@
   } from 'vant'
   import { inventoryApi } from '@/api'
   import dayjs from 'dayjs'
+  import { getApiErrorMessage } from '@/utils/errorHandler'
 
   const route = useRoute()
   const router = useRouter()
-  const id = route.params.id
   const loading = ref(true)
   const submitting = ref(false)
   const detail = ref(null)
+  let detailRequest = 0
+  let disposed = false
+  const isCurrentOrder = id => !disposed && String(route.params.id) === String(id)
 
   const fetchDetail = async () => {
+    const id = route.params.id
+    const request = ++detailRequest
+    const isCurrent = () => isCurrentOrder(id) && request === detailRequest
     loading.value = true
+    detail.value = null
     try {
       const res = await inventoryApi.getTransferDetail(id)
+      if (!isCurrent()) return
       detail.value = res.data || res
     } catch (e) {
+      if (!isCurrent()) return
       console.error('获取调拨单详情失败:', e)
       showToast('加载失败')
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
   }
 
@@ -194,37 +203,46 @@
     })[s] || ''
 
   const handleSubmit = async () => {
+    if (submitting.value || loading.value || !detail.value?.id) return
+    const id = detail.value.id
+    submitting.value = true
     try {
       await showConfirmDialog({ title: '提交审批', message: '确定要提交该调拨单审批吗？' })
-      submitting.value = true
+      if (!isCurrentOrder(id)) return
       await inventoryApi.updateTransferStatus(id, 'pending')
+      if (!isCurrentOrder(id)) return
       showToast({ type: 'success', message: '已提交' })
-      fetchDetail()
+      await fetchDetail()
     } catch (e) {
-      if (e !== 'cancel') showToast('操作失败')
+      if (isCurrentOrder(id) && e !== 'cancel' && e !== 'close') showToast(getApiErrorMessage(e, '操作失败'))
     } finally {
       submitting.value = false
     }
   }
 
   const handleComplete = async () => {
+    if (submitting.value || loading.value || !detail.value?.id) return
+    const id = detail.value.id
+    submitting.value = true
     try {
       await showConfirmDialog({
         title: '执行调拨',
-        message: '确认执行该调拨单？\n库存将从调出仓库转移至调入仓库。'
+        message: '确认执行该调拨单并提交财务审核？审核通过后将更新正式库存。'
       })
-      submitting.value = true
+      if (!isCurrentOrder(id)) return
       await inventoryApi.updateTransferStatus(id, 'completed')
-      showToast({ type: 'success', message: '调拨成功' })
-      fetchDetail()
+      if (!isCurrentOrder(id)) return
+      showToast({ type: 'success', message: '调拨已提交，待财务审核后更新正式库存' })
+      await fetchDetail()
     } catch (e) {
-      if (e !== 'cancel') showToast('操作失败')
+      if (isCurrentOrder(id) && e !== 'cancel' && e !== 'close') showToast(getApiErrorMessage(e, '操作失败'))
     } finally {
       submitting.value = false
     }
   }
 
-  onMounted(() => fetchDetail())
+  watch(() => route.params.id, fetchDetail, { immediate: true })
+  onBeforeUnmount(() => { disposed = true; detailRequest += 1 })
 </script>
 
 <style lang="scss" scoped>

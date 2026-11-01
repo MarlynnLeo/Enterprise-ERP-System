@@ -18,6 +18,7 @@ const { accountingConfig } = require('../../config/accountingConfig');
 const { DOCUMENT_TYPES } = require('../../constants/financeConstants');
 const { roundMoney } = require('../../utils/money');
 const { currentDateString, toLocalDateString } = require('../../utils/dateUtils');
+const { pickLineMetadata } = require('../finance/voucherLineMetadata');
 
 function validationError(message) {
   const error = new Error(message);
@@ -492,7 +493,12 @@ class TaxAccountingService {
         return { skipped: true, message: 'No VAT amount to post' };
       }
 
-      const entryId = await financeModel.createEntry(entryData, entryItems, connection);
+      const auxiliary = { ...pickLineMetadata(invoice), invoice_number: invoice.invoice_number };
+      const entryId = await financeModel.createEntry(
+        entryData,
+        entryItems.map((item) => ({ ...auxiliary, ...item })),
+        connection
+      );
 
       // 7. 更新税务发票的关联会计分录ID
       await connection.execute('UPDATE tax_invoices SET gl_entry_id = ? WHERE id = ?', [
@@ -669,7 +675,12 @@ class TaxAccountingService {
         return { skipped: true, message: 'No VAT amount to post' };
       }
 
-      const entryId = await financeModel.createEntry(entryData, entryItems, connection);
+      const auxiliary = { ...pickLineMetadata(invoice), invoice_number: invoice.invoice_number };
+      const entryId = await financeModel.createEntry(
+        entryData,
+        entryItems.map((item) => ({ ...auxiliary, ...item })),
+        connection
+      );
 
       // 7. 更新税务发票的关联会计分录ID
       await connection.execute('UPDATE tax_invoices SET gl_entry_id = ? WHERE id = ?', [

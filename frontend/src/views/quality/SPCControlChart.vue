@@ -108,7 +108,8 @@
               <div class="chart-info">
                 UCL={{ chartData.xbarChart.ucl }} | CL={{ chartData.xbarChart.cl }} | LCL={{ chartData.xbarChart.lcl }}
               </div>
-              <el-table :data="chartData.xbarChart.data" border size="small" max-height="200">
+              <el-table class="journal-table" :data="chartData.xbarChart.data" border size="small" max-height="200">
+                <el-table-column type="selection" width="45" fixed="left" />
                 <el-table-column prop="subgroup" label="子组#" width="80" />
                 <el-table-column prop="value" label="X̄ 值">
                   <template #default="scope">
@@ -129,7 +130,8 @@
               <div class="chart-info">
                 UCL={{ chartData.rChart.ucl }} | CL={{ chartData.rChart.cl }} | LCL={{ chartData.rChart.lcl }}
               </div>
-              <el-table :data="chartData.rChart.data" border size="small" max-height="200">
+              <el-table class="journal-table" :data="chartData.rChart.data" border size="small" max-height="200">
+                <el-table-column type="selection" width="45" fixed="left" />
                 <el-table-column prop="subgroup" label="子组#" width="80" />
                 <el-table-column prop="value" label="R 值">
                   <template #default="scope">

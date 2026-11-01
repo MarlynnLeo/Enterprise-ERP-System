@@ -94,16 +94,16 @@
       </el-card>
     </div>
     <!-- 采购申请列表 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="采购申请管理" :loading="loading" :batch-actions="batchActions" :batch-loading="batchLoading || submittingIds.length > 0 || requisitionDialog.loading" :batch-refresh="loadRequisitions"
         ref="requisitionTableRef"
         v-loading="loading"
         :data="requisitions"
         border
         class="table-row-click w-full"
         @selection-change="handleSelectionChange"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewRequisition(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewRequisition(row))">
         <el-table-column type="selection" width="55" fixed="left"></el-table-column>
         <el-table-column prop="requisitionNumber" label="申请单号" min-width="120" show-overflow-tooltip></el-table-column>
         <el-table-column prop="contractCode" label="合同编码" min-width="130" show-overflow-tooltip>
@@ -134,10 +134,18 @@
             {{ formatDate(row.createdAt) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="360" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
-            
+        <template #actions="{ row }">
+            <el-button
+              v-if="canSubmitRequisition(row)"
+              size="small"
+              type="success"
+              v-permission="'purchase:requisitions:update'"
+              :loading="submittingIds.includes(row.id)"
+              :disabled="batchLoading"
+              @click="submitRequisition(row)"
+            >
+              {{ row.isPartiallyOrdered ? '生成剩余订单' : '提交' }}
+            </el-button>
             <el-button
               v-if="canEditRequisition(row)"
               size="small"
@@ -156,20 +164,8 @@
             >
               删除
             </el-button>
-            <el-button
-              v-if="canSubmitRequisition(row)"
-              size="small"
-              type="success"
-              v-permission="'purchase:requisitions:update'"
-              :loading="submittingIds.includes(row.id)"
-              :disabled="batchLoading"
-              @click="submitRequisition(row)"
-            >
-              {{ row.isPartiallyOrdered ? '生成剩余订单' : '提交' }}
-            </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
       <!-- 分页 -->
       <div class="pagination-container">
         <el-pagination
@@ -187,13 +183,13 @@
       </div>
     </el-card>
     <!-- 创建/编辑申请对话框 -->
-    <AppDialog
+    <AppDialog :loading="requisitionDialog.loading"
       v-model="requisitionDialog.visible"
       :title="requisitionDialog.isEdit ? '编辑采购申请' : '新建采购申请'"
       mode="form"
       width="850px"
     >
-      <div v-loading="requisitionDialog.loading">
+      <div :aria-busy="requisitionDialog.loading">
         <el-form
           ref="requisitionFormRef"
           :model="requisitionForm"
@@ -245,6 +241,7 @@
                   clearable
                   :fetch-suggestions="(query, callback) => fetchMaterialSuggestions(query, callback, $index)"
                   @select="(item) => handleMaterialSelect(item, $index)"
+                  @input="(value) => handleMaterialInput(value, $index)"
                   @keydown.enter="handleMaterialEnter($index)"
                   class="w-full"
                   :trigger-on-focus="false"
@@ -319,8 +316,11 @@
       mode="view"
       width="850px"
       :detail-navigation="requisitionViewNavigation"
+      :detail-source="requisitionTableRef"
+      :detail-record="viewData"
+      :detail-loading="viewDialog.loading || batchLoading"
     >
-      <div v-loading="viewDialog.loading" class="requisition-view">
+      <div :aria-busy="viewDialog.loading" class="requisition-view">
         <el-descriptions border :column="2" class="requisition-view-desc">
         <el-descriptions-item label="申请单号">{{ viewData.requisitionNumber || '未知' }}</el-descriptions-item>
         <el-descriptions-item label="申请日期">{{ formatDate(viewData.requestDate) }}</el-descriptions-item>
@@ -397,11 +397,13 @@
   </div>
 </template>
 <script setup>
+import { toRef } from 'vue';
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, onMounted, onActivated, nextTick, computed } from 'vue';
+import { ref, reactive, onMounted, onActivated, nextTick, computed, watch, onBeforeUnmount, onDeactivated } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -459,6 +461,8 @@ const requisitionDialog = reactive({
   isEdit: false,
   loading: false
 });
+const requisitionEditor = useDialogLoadSession(toRef(requisitionDialog, 'visible'), toRef(requisitionDialog, 'loading'));
+onDeactivated(() => { requisitionDialog.visible = false; requisitionEditor.invalidate(); });
 // 申请单表单
 
 const requisitionFormRef = ref(null);
@@ -489,6 +493,12 @@ const viewDialog = reactive({
   visible: false,
   loading: false
 });
+let detailRequestSequence = 0;
+let detailLoadedForSession = false;
+const invalidateRequisitionDetail = () => { detailLoadedForSession = false; detailRequestSequence += 1; viewDialog.loading = false; };
+watch(() => viewDialog.visible, visible => { if (!visible) invalidateRequisitionDetail(); }, { flush: 'sync' });
+onBeforeUnmount(invalidateRequisitionDetail);
+onDeactivated(() => { viewDialog.visible = false; invalidateRequisitionDetail(); });
 // 查看详情数据
 
 const viewData = reactive({
@@ -597,6 +607,15 @@ const getStatusType = (status) => status === 'completed' ? 'success' : status ==
 
 const canSubmitRequisition = (row) => !row.isFullyOrdered && ['draft', 'submitted', 'pending', 'approved', 'rejected', 'completed'].includes(row.status);
 const canEditRequisition = (row) => !row.isFullyOrdered && !row.isPartiallyOrdered && ['draft', 'submitted', 'pending', 'approved', 'rejected'].includes(row.status);
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'purchase:requisitions:delete',
+    canRun: row => row.status === 'draft', getLabel: row => row.requisitionNumber,
+    execute: row => purchaseApi.deleteRequisition(row.id) },
+  { key: 'submit', label: '提交并生成采购订单', type: 'success', permission: 'purchase:requisitions:update',
+    canRun: canSubmitRequisition, getLabel: row => row.requisitionNumber,
+    description: '按各申请单的待采购数量生成采购订单；已生成的数量不会重复生成。',
+    execute: row => purchaseApi.submitRequisition(row.id) }
+];
 
 const notifyOrdersGenerated = (response) => {
   const result = parseDataObject(response, { enableLog: false }) || {};
@@ -617,6 +636,7 @@ const getRequisitionErrorMessage = (error, fallback) => {
 // 显示创建对话框
 
 const showCreateDialog = () => {
+  requisitionEditor.invalidate();
   requisitionDialog.isEdit = false;
   requisitionForm.id = null;
   requisitionForm.requestDate = formatLocalDate(new Date());
@@ -629,9 +649,27 @@ const showCreateDialog = () => {
 };
 
 const firstQueryValue = (value) => Array.isArray(value) ? value[0] : value;
+let quickPurchasePageActive = true;
+let lastQuickPurchaseQuery = '';
+onDeactivated(() => { quickPurchasePageActive = false; lastQuickPurchaseQuery = ''; });
 
 const openQuickPurchaseDialogFromQuery = () => {
+  if (!quickPurchasePageActive) return;
+  const queryKey = JSON.stringify(route.query);
+  if (queryKey === lastQuickPurchaseQuery) return;
+  lastQuickPurchaseQuery = queryKey;
   if (firstQueryValue(route.query.source) !== 'quick_purchase') return;
+  if (firstQueryValue(route.query.materials)) {
+    let materials;
+    try { materials = JSON.parse(firstQueryValue(route.query.materials)); } catch { ElMessage.error('批量申购物料格式无效'); return; }
+    if (!Array.isArray(materials) || !materials.length || materials.some(item => !Number.isInteger(Number(item.materialId)) || Number(item.materialId) <= 0 || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0)) {
+      ElMessage.error('请核对批量申购物料与数量'); return;
+    }
+    showCreateDialog();
+    requisitionForm.remarks = '库存批量申购，请核对申请数量';
+    requisitionForm.materials = materials.map(item => ({ ...item, materialId: Number(item.materialId), quantity: Number(item.quantity) }));
+    return;
+  }
 
   const materialId = firstQueryValue(route.query.materialId);
   const materialCode = firstQueryValue(route.query.materialCode);
@@ -654,14 +692,16 @@ const openQuickPurchaseDialogFromQuery = () => {
     quantity: Number(shortageQty.toFixed(2))
   });
 };
+watch(() => route.query, openQuickPurchaseDialogFromQuery, { flush: 'post' });
 // 编辑申请单
 
 const editRequisition = async (row) => {
+  const session = requisitionEditor.begin();
+  if (!session) return;
   requisitionDialog.isEdit = true;
-  requisitionDialog.visible = true;
-  requisitionDialog.loading = true;
   try {
     const response = await purchaseApi.getRequisition(row.id);
+    if (!session.isCurrent()) return;
     const detail = parseDataObject(response, { enableLog: false }) || {};
 
     requisitionForm.id = detail.id;
@@ -682,11 +722,12 @@ const editRequisition = async (row) => {
 
     requisitionDialog.isEdit = true;
   } catch (error) {
+    if (!session.isCurrent()) return;
     console.error('获取采购申请详情失败:', error);
     ElMessage.error(`获取采购申请详情失败：${getApiErrorMessage(error, '请稍后重试')}`);
     requisitionDialog.visible = false;
   } finally {
-    requisitionDialog.loading = false;
+    session.finish();
   }
 };
 // 提交表单
@@ -700,6 +741,15 @@ const submitForm = async (submitImmediately = false) => {
   try {
     const valid = await requisitionFormRef.value.validate().catch(() => false);
     if (!valid) return;
+    if (!requisitionForm.materials.length) {
+      ElMessage.error('请至少添加一项申请物料');
+      return;
+    }
+    const invalidLine = requisitionForm.materials.findIndex(item => !item.materialId || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0);
+    if (invalidLine >= 0) {
+      ElMessage.error(`第 ${invalidLine + 1} 行请选择物料并填写有效的正数数量`);
+      return;
+    }
 
     // 先尝试获取最新的用户信息
     try {
@@ -871,11 +921,18 @@ const _handleMaterialChange = (materialCode, index) => {
 // 处理物料编码Enter键
 
 const handleMaterialEnter = (index) => {
-  // 如果有搜索结果，自动选择第一个
-  if (filteredProducts.value.length > 0) {
-    const firstMaterial = filteredProducts.value[0];
-    handleMaterialSelect(firstMaterial, index);
-  }
+  const row = requisitionForm.materials[index];
+  if (!row || requisitionDialog.loading) return;
+  const query = String(row.materialCode || '').trim().toLowerCase();
+  const matches = filteredProducts.value.filter(item => query && [item.code, item.specs, item.name]
+    .some(value => String(value || '').toLowerCase() === query));
+  if (matches.length === 1) handleMaterialSelect(matches[0], index);
+  else ElMessage.warning('请从搜索结果中选择确切的物料');
+};
+const handleMaterialInput = (value, index) => {
+  const row = requisitionForm.materials[index];
+  if (!row || requisitionDialog.loading) return;
+  Object.assign(row, { materialId: null, materialCode: value, materialName: '', specification: '', unit: '', unitId: null });
 };
 // 处理数量Enter键
 
@@ -895,6 +952,8 @@ const handleQuantityEnter = (_index) => {
 // 查看采购申请详情
 
 const viewRequisition = async (row) => {
+  const request = ++detailRequestSequence;
+  const keepDetail = detailLoadedForSession;
   viewDialog.visible = true;
   viewDialog.loading = true;
   try {
@@ -902,6 +961,7 @@ const viewRequisition = async (row) => {
     try {
       response = await purchaseApi.getRequisition(row.id);
     } catch (err) {
+      if (request !== detailRequestSequence || !viewDialog.visible) return;
       console.error('获取申请详情失败:', err);
       // 使用行数据作为备用
       response = {
@@ -909,6 +969,7 @@ const viewRequisition = async (row) => {
         materials: []
       };
     }
+    if (request !== detailRequestSequence || !viewDialog.visible) return;
 
     // 清空之前的数据
     Object.keys(viewData).forEach(key => {
@@ -926,13 +987,15 @@ const viewRequisition = async (row) => {
     const detail = parseDataObject(response, { enableLog: false }) || {};
     Object.assign(viewData, detail);
     setCurrentViewRequisition(row);
+    detailLoadedForSession = true;
 
   } catch (error) {
+    if (request !== detailRequestSequence || !viewDialog.visible) return;
     console.error('获取采购申请详情失败:', error);
     ElMessage.error(`获取采购申请详情失败：${getApiErrorMessage(error, '请稍后重试')}`);
-    viewDialog.visible = false;
+    if (!keepDetail) viewDialog.visible = false;
   } finally {
-    viewDialog.loading = false;
+    if (request === detailRequestSequence) viewDialog.loading = false;
   }
 };
 
@@ -1076,6 +1139,8 @@ onMounted(async () => {
 });
 // 页面激活时刷新数据（从其他页面返回时）
 onActivated(async () => {
+  quickPurchasePageActive = true;
+  openQuickPurchaseDialogFromQuery();
   // 刷新申请单列表和统计数据
   try {
     await loadRequisitions();

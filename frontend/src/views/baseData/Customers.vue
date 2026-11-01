@@ -72,14 +72,14 @@
     </div>
 
     <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="detailTableRef" :title="$t('page.baseData.customers.title')" :loading="loading" :batch-actions="batchActions" :batch-loading="detailActionLoading" :batch-refresh="refreshCustomers"
         v-loading="loading"
         :data="tableData"
         border
         class="table-row-click w-full"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <template #empty>
           <EmptyState description="暂无客户数据" />
         </template>
@@ -142,9 +142,7 @@
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
             <el-popconfirm
               v-if="canUpdate"
               :title="scope.row.status === 1 ? '确定要禁用该客户吗？' : '确定要启用该客户吗？'"
@@ -159,7 +157,7 @@
                 </el-button>
               </template>
             </el-popconfirm>
-            
+
             <template v-if="scope.row.status !== 1">
               <el-button
                 v-if="canUpdate"
@@ -182,8 +180,7 @@
               </el-popconfirm>
             </template>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -207,7 +204,9 @@
       :title="dialogTitle"
       :readonly="dialogReadonly"
       :detail-navigation="dialogReadonly ? customerViewNavigation : null"
-      @success="fetchData"
+      :detail-source="dialogReadonly ? detailTableRef : null"
+      :detail-loading="loading || detailActionLoading"
+      @success="refreshCustomers"
     />
   </div>
 </template>
@@ -238,6 +237,8 @@ const canExport = computed(() => authStore.hasPermission('basedata:customers:exp
 
 // 数据加载状态
 const loading = ref(false);
+const detailTableRef = ref(null);
+const detailActionLoading = ref(false);
 
 // 表格数据
 const tableData = ref([]);
@@ -358,6 +359,10 @@ const fetchData = async () => {
   }
 };
 
+const refreshCustomers = async () => {
+  await Promise.all([fetchData(), fetchStats()]);
+};
+
 // 搜索
 const handleSearch = () => {
   currentPage.value = 1;
@@ -403,17 +408,17 @@ const handleView = (row) => {
 };
 
 const handleViewPrevious = () => {
-  if (previousViewCustomer.value) handleView(previousViewCustomer.value);
+  if (!loading.value && !detailActionLoading.value && previousViewCustomer.value) handleView(previousViewCustomer.value);
 };
 
 const handleViewNext = () => {
-  if (nextViewCustomer.value) handleView(nextViewCustomer.value);
+  if (!loading.value && !detailActionLoading.value && nextViewCustomer.value) handleView(nextViewCustomer.value);
 };
 
 const customerViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewCustomer.value,
   hasNext: hasNextViewCustomer.value,
-  loading: false,
+  loading: loading.value || detailActionLoading.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }));
@@ -428,10 +433,13 @@ const handleEdit = (row) => {
 
 // 删除客户
 const handleDelete = async (row) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await baseDataApi.deleteCustomer(row.id);
     ElMessage.success('删除成功');
-    fetchData();
+    if (dialogReadonly.value && String(currentEditData.value?.id) === String(row.id)) dialogVisible.value = false;
+    await refreshCustomers();
   } catch (error) {
     console.error('删除客户失败:', error);
 
@@ -454,25 +462,39 @@ const handleDelete = async (row) => {
     }
 
     ElMessage.error(errorMessage);
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
 // 切换启用/禁用状态
 const handleToggleStatus = async (row) => {
+  if (detailActionLoading.value) return;
   const currentStatus = row.status;
   const newStatus = currentStatus === 1 ? 0 : 1;
   const action = newStatus === 1 ? '启用' : '禁用';
 
+  detailActionLoading.value = true;
   try {
     await baseDataApi.updateCustomer(row.id, { status: newStatus });
     ElMessage.success(`${action}成功`);
-    fetchData();
+    await refreshCustomers();
+    if (dialogVisible.value && dialogReadonly.value && String(currentEditData.value?.id) === String(row.id)) {
+      currentEditData.value = { ...row, status: newStatus, ...tableData.value.find(item => String(item.id) === String(row.id)) };
+    }
   } catch (error) {
     console.error(`${action}客户失败:`, error);
     ElMessage.error(getApiErrorMessage(error, `${action}客户失败`));
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
+const batchActions = [
+  { key: 'enable', label: '启用', type: 'success', permission: 'basedata:customers:update', canRun: row => row.status !== 1, execute: row => baseDataApi.updateCustomer(row.id, { status: 1 }) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: 'basedata:customers:update', canRun: row => row.status === 1, execute: row => baseDataApi.updateCustomer(row.id, { status: 0 }) },
+  { key: 'delete', label: '删除', type: 'danger', permission: 'basedata:customers:delete', canRun: row => row.status !== 1, execute: row => baseDataApi.deleteCustomer(row.id) }
+]
 </script>
 
 <style scoped>

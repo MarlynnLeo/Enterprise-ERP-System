@@ -11,6 +11,7 @@ jest.mock('../../src/config/accountingConfig', () => ({
 jest.mock('../../src/services/business/DocumentLinkService', () => ({ tryAutoLink: jest.fn() }));
 jest.mock('../../src/services/business/BudgetControlService', () => ({
   executeBudgetControl: jest.fn(),
+  checkBudgetAvailability: jest.fn().mockResolvedValue({ available: false, budget: null }),
 }));
 jest.mock('../../src/utils/codeGenerator', () => ({
   CodeGenerators: {
@@ -70,6 +71,7 @@ function fixture(currency = 'CNY', paymentGate = null) {
     if (sql.includes('FROM gl_accounts'))
       return [[{ id: values[0] === 'BANK_DEPOSIT' ? 1002 : 6602 }]];
     if (sql.includes('FROM gl_periods')) return [[{ id: 1 }]];
+    if (sql.includes('FROM cost_centers')) return [[{ department_id: 21 }]];
     if (sql.startsWith('SELECT entry_number')) return [[{ entry_number: 'GL-901' }]];
     if (sql.includes('INSERT INTO bank_transactions')) {
       journals.push({ amount: values[4], type: values[3] });
@@ -174,4 +176,26 @@ test('CNY expense payment posts equal expense and bank amounts', async () => {
     expect.objectContaining({ account_id: 6602, debit_amount: 100, credit_amount: 0 }),
     expect.objectContaining({ account_id: 1002, debit_amount: 0, credit_amount: 100 }),
   ]);
+});
+
+test.each([
+  [{ cost_center_id: 31 }, 21],
+  [{ cost_center_id: 31, department_id: 22 }, 22],
+])('expense GL carries the same resolved department used for budget control', async (dimensions, department) => {
+  fixture();
+  await expenseModel.payExpense(11, { ...paymentData, ...dimensions });
+  const [, lines] = financeModel.createEntry.mock.calls[0];
+  expect(lines[0]).toMatchObject({ cost_center_id: 31, department_id: department, debit_amount: 100 });
+  const BudgetControl = require('../../src/services/business/BudgetControlService');
+  expect(BudgetControl.executeBudgetControl.mock.calls[0][0].departmentId).toBe(department);
+});
+
+test('a department budget prompts for its cost center before generic GL auxiliary validation', async () => {
+  const state = fixture();
+  const BudgetControl = require('../../src/services/business/BudgetControlService');
+  BudgetControl.checkBudgetAvailability.mockResolvedValueOnce({ available: false, budget: { id: 1 }, reason: '该科目存在部门预算，请选择费用归属成本中心' });
+  await expect(expenseModel.payExpense(11, paymentData)).rejects.toThrow('成本中心');
+  expect(financeModel.createEntry).not.toHaveBeenCalled();
+  expect(state.connections[0].rollback).toHaveBeenCalledTimes(1);
+  expect(state.connections[0].commit).not.toHaveBeenCalled();
 });

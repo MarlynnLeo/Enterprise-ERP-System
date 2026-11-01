@@ -52,180 +52,269 @@
       </template>
     </FinanceQueryCard>
 
-    <!-- 统计卡片 -->
-    <el-row :gutter="16" class="stats-row">
-      <el-col :span="6">
-        <el-card class="stat-card" shadow="hover">
-          <div class="stat-content">
-            <div class="stat-info">
-              <div class="stat-label">发票总数</div>
-              <div class="stat-value">{{ stats.total }}</div>
-            </div>
-            <el-icon class="stat-icon total"><Document /></el-icon>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card class="stat-card" shadow="hover">
-          <div class="stat-content">
-            <div class="stat-info">
-              <div class="stat-label">待认证</div>
-              <div class="stat-value pending">{{ stats.pending }}</div>
-            </div>
-            <el-icon class="stat-icon pending"><Clock /></el-icon>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card class="stat-card" shadow="hover">
-          <div class="stat-content">
-            <div class="stat-info">
-              <div class="stat-label">进项税额</div>
-              <div class="stat-value success">{{ formatMoney(stats.inputTax) }}</div>
-            </div>
-            <el-icon class="stat-icon success"><Download /></el-icon>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card class="stat-card" shadow="hover">
-          <div class="stat-content">
-            <div class="stat-info">
-              <div class="stat-label">销项税额</div>
-              <div class="stat-value warning">{{ formatMoney(stats.outputTax) }}</div>
-            </div>
-            <el-icon class="stat-icon warning"><Upload /></el-icon>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
+    <!-- 4联统计指标卡片（对标 Entries.vue 序时簿风格） -->
+    <div class="statistics-row">
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ stats.total }}</div>
+        <div class="stat-label">发票总数</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value pending">{{ stats.pending }}</div>
+        <div class="stat-label">待认证发票</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value success">{{ formatMoney(stats.inputTax) }}</div>
+        <div class="stat-label">进项税额总计</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value warning">{{ formatMoney(stats.outputTax) }}</div>
+        <div class="stat-label">销项税额总计</div>
+      </el-card>
+    </div>
 
-    <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
-        :data="tableData"
-        v-loading="loading"
-        border
-        stripe
-        class="w-full"
-      >
-        <el-table-column type="index" label="序号" width="60" />
-        <el-table-column prop="invoiceType" label="类型" width="80">
-          <template #default="{ row }">
-            <el-tag :type="row.invoiceType === '进项' ? 'success' : 'warning'" size="small">
-              {{ row.invoiceType }}
+    <!-- 序时簿主体卡片 -->
+    <el-card class="data-card journal-card" shadow="never">
+      <!-- 序时簿工具栏 -->
+      <div class="journal-toolbar">
+        <div class="journal-heading">
+          <strong>税务发票序时台账</strong>
+          <span class="journal-hint">序时管理进项与销项税务发票、认证与抵扣全生命周期，单击选中行办理业务</span>
+        </div>
+        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+          <el-button
+            v-if="canCreateTaxInvoice"
+            type="primary"
+            size="small"
+            :icon="Plus"
+            @click="handleCreate"
+          >
+            例外发票录入
+          </el-button>
+          <el-button
+            v-if="selectedTaxInvoice"
+            size="small"
+            :icon="View"
+            @click="handleCommand('view', selectedTaxInvoice)"
+          >
+            查看详情
+          </el-button>
+          <el-button
+            v-if="selectedTaxInvoice && canUpdateTaxInvoice && selectedTaxInvoice.status === '未认证'"
+            type="success"
+            plain
+            size="small"
+            :icon="Check"
+            :disabled="actionPending"
+            @click="handleCommand('certify', selectedTaxInvoice)"
+          >
+            认证发票
+          </el-button>
+          <el-button
+            v-if="selectedTaxInvoice && canUpdateTaxInvoice && selectedTaxInvoice.status === '已认证' && selectedTaxInvoice.invoiceType === '进项'"
+            type="primary"
+            plain
+            size="small"
+            :icon="Discount"
+            :disabled="actionPending"
+            @click="handleCommand('deduct', selectedTaxInvoice)"
+          >
+            抵扣发票
+          </el-button>
+          <el-button
+            v-if="selectedTaxInvoice && canUpdateTaxInvoice && selectedTaxInvoice.status === '未认证' && !selectedTaxInvoice.glEntryId"
+            type="warning"
+            plain
+            size="small"
+            :icon="EditPen"
+            :disabled="actionPending"
+            @click="handleCommand('editNumber', selectedTaxInvoice)"
+          >
+            补录/修改票号
+          </el-button>
+          <el-button
+            v-if="selectedTaxInvoice && canUpdateTaxInvoice && canChangeDocumentLink(selectedTaxInvoice) && !selectedTaxInvoice.linkedDocumentNumber"
+            type="info"
+            plain
+            size="small"
+            :icon="Link"
+            :disabled="actionPending"
+            @click="handleCommand('link', selectedTaxInvoice)"
+          >
+            关联单据
+          </el-button>
+          <el-button
+            v-if="selectedTaxInvoice && canUpdateTaxInvoice && canChangeDocumentLink(selectedTaxInvoice) && selectedTaxInvoice.linkedDocumentNumber"
+            type="info"
+            plain
+            size="small"
+            :icon="Unlink"
+            :disabled="actionPending"
+            @click="handleCommand('unlink', selectedTaxInvoice)"
+          >
+            取消关联
+          </el-button>
+          <el-button
+            v-if="selectedTaxInvoice && canUpdateTaxInvoice && ['未认证', '已认证', '已抵扣'].includes(selectedTaxInvoice.status)"
+            type="danger"
+            plain
+            size="small"
+            :icon="Delete"
+            :disabled="actionPending"
+            @click="handleCommand('void', selectedTaxInvoice)"
+          >
+            作废发票
+          </el-button>
+          <el-button
+            size="small"
+            :icon="Refresh"
+            :disabled="loading"
+            @click="loadData"
+          >
+            刷新
+          </el-button>
+        </div>
+        <BatchActionBar
+          v-show="checkedRows.length > 1"
+          :rows="checkedRows"
+          :actions="batchActions"
+          :refresh="loadData"
+          :loading="loading || actionPending || submitting || editNumberSubmitting || linkSubmitting"
+          @complete="handleBatchComplete"
+          @busy-change="onBatchBusyChange"
+        >
+          <template #default="{ busy }">
+            <span>已勾选 {{ checkedRows.length }} 条</span>
+            <el-button size="small" :disabled="(loading || actionPending || submitting || editNumberSubmitting || linkSubmitting) || busy" @click="loadData">刷新</el-button>
+          </template>
+        </BatchActionBar>
+      </div>
+
+      <!-- 单据选中指示条 -->
+      <div class="journal-selection" aria-live="polite">
+        <template v-if="selectedTaxInvoice">
+          <span>已选发票：<strong>{{ selectedTaxInvoice.invoiceNumber }}</strong></span>
+          <span>
+            类型：
+            <el-tag :type="selectedTaxInvoice.invoiceType === '进项' ? 'success' : 'warning'" size="small">
+              {{ selectedTaxInvoice.invoiceType }}
             </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="invoiceNumber" label="发票号码" width="190">
-          <template #default="{ row }">
-            <template v-if="row.invoiceNumber && row.invoiceNumber.startsWith('待补录-')">
-              <span class="text-italic-disabled">
-                <el-icon class="icon-mid-mr2"><Clock /></el-icon>
-                {{ row.invoiceNumber }}
-              </span>
-            </template>
-            <span v-else>{{ row.invoiceNumber }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="invoiceDate" label="开票日期" width="110" />
-        <el-table-column prop="supplierOrCustomerName" label="供应商/客户" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="amountExcludingTax" label="不含税金额" width="120">
-          <template #default="{ row }">
-            {{ formatAmount(row.amountExcludingTax) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="taxRate" label="税率" width="90">
-          <template #default="{ row }">
-            {{ formatTaxRate(row.taxRate) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="taxAmount" label="税额" width="100">
-          <template #default="{ row }">
-            {{ formatAmount(row.taxAmount) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="totalAmount" label="价税合计" width="120">
-          <template #default="{ row }">
-            <span class="amount-highlight">{{ formatAmount(row.totalAmount) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag :type="getStatusType(row.status)" size="small">
-              {{ row.status }}
+          </span>
+          <span>往来单位：<strong>{{ selectedTaxInvoice.supplierOrCustomerName || '-' }}</strong></span>
+          <span>不含税：<strong>{{ formatAmount(selectedTaxInvoice.amountExcludingTax) }}</strong></span>
+          <span>税额：<strong class="text-warning">{{ formatAmount(selectedTaxInvoice.taxAmount) }}</strong></span>
+          <span>价税合计：<strong class="text-danger">{{ formatAmount(selectedTaxInvoice.totalAmount) }}</strong></span>
+          <span>
+            状态：
+            <el-tag :type="getStatusType(selectedTaxInvoice.status)" size="small">
+              {{ selectedTaxInvoice.status }}
             </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="关联单据" width="220">
-          <template #default="{ row }">
-            <template v-if="row.linkedDocumentNumber">
-              <el-tag :type="getDocTypeTagType(row.relatedDocumentType)" size="small" effect="plain">
-                {{ getDocTypeLabel(row.relatedDocumentType) }}: {{ row.linkedDocumentNumber }}
+          </span>
+        </template>
+        <span v-else class="journal-hint">请从下方表格中选择一张税务发票办理业务</span>
+        <span class="journal-count">共 {{ pagination.total }} 张发票</span>
+      </div>
+
+      <!-- 主表格（无可见操作列） -->
+      <div class="table-container">
+        <el-table
+          ref="taxInvoiceTableRef"
+          :data="tableData"
+          v-loading="loading"
+          border
+          stripe
+          highlight-current-row
+          class="journal-table table-row-click w-full"
+          @current-change="handleRowSelect"
+          @row-click="handleRowClick"
+          @row-dblclick="handleRowDblClick"
+          @selection-change="onBatchSelectionChange"
+        >
+          <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
+          <el-table-column type="index" label="序号" width="60" />
+          <el-table-column prop="invoiceType" label="类型" width="80" align="center">
+            <template #default="{ row }">
+              <el-tag :type="row.invoiceType === '进项' ? 'success' : 'warning'" size="small">
+                {{ row.invoiceType }}
               </el-tag>
             </template>
-            <span v-else-if="row.relatedDocumentType" class="text-muted-sm">{{ row.relatedDocumentType }}</span>
-            <span v-else class="text-disabled text-sm">未关联</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" min-width="100" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
-            <el-dropdown trigger="click" @command="(cmd) => handleCommand(cmd, row)">
-              <el-button type="primary" size="small" v-permission="'finance:tax:view'">
-                操作 <el-icon class="el-icon--right"><ArrowDown /></el-icon>
-              </el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="view" :icon="View">查看详情</el-dropdown-item>
-                  <el-dropdown-item
-                    v-if="canUpdateTaxInvoice && row.status === '未认证'"
-                    command="certify"
-                    :icon="Check"
-                  >认证发票</el-dropdown-item>
-                  <el-dropdown-item
-                    v-if="canUpdateTaxInvoice && row.status === '已认证' && row.invoiceType === '进项'"
-                    command="deduct"
-                    :icon="Discount"
-                  >抵扣发票</el-dropdown-item>
-                  <el-dropdown-item
-                    v-if="canUpdateTaxInvoice && ['未认证', '已认证', '已抵扣'].includes(row.status)"
-                    command="void"
-                    :icon="Delete"
-                    divided
-                  >作废发票</el-dropdown-item>
-                  <el-dropdown-item
-                    v-if="canUpdateTaxInvoice && row.status === '未认证' && !row.glEntryId"
-                    command="editNumber"
-                    :icon="EditPen"
-                    divided
-                  >编辑发票号</el-dropdown-item>
-                  <el-dropdown-item
-                    v-if="canUpdateTaxInvoice && canChangeDocumentLink(row) && !row.linkedDocumentNumber"
-                    command="link"
-                    :icon="Link"
-                  >关联AP/AR单据</el-dropdown-item>
-                  <el-dropdown-item
-                    v-if="canUpdateTaxInvoice && canChangeDocumentLink(row) && row.linkedDocumentNumber"
-                    command="unlink"
-                    :icon="Unlink"
-                  >取消关联</el-dropdown-item>
-                </el-dropdown-menu>
+          </el-table-column>
+          <el-table-column prop="invoiceNumber" label="发票号码" width="190">
+            <template #default="{ row }">
+              <template v-if="row.invoiceNumber && row.invoiceNumber.startsWith('待补录-')">
+                <span class="text-italic-disabled">
+                  <el-icon class="icon-mid-mr2"><Clock /></el-icon>
+                  {{ row.invoiceNumber }}
+                </span>
               </template>
-            </el-dropdown>
-          </template>
-        </el-table-column>
-      </el-table>
+              <span v-else>{{ row.invoiceNumber }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="invoiceDate" label="开票日期" width="110" align="center" />
+          <el-table-column prop="supplierOrCustomerName" label="供应商/客户" min-width="160" show-overflow-tooltip />
+          <el-table-column prop="amountExcludingTax" label="不含税金额" width="120" align="right">
+            <template #default="{ row }">
+              {{ formatAmount(row.amountExcludingTax) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="taxRate" label="税率" width="90" align="center">
+            <template #default="{ row }">
+              {{ formatTaxRate(row.taxRate) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="taxAmount" label="税额" width="110" align="right">
+            <template #default="{ row }">
+              {{ formatAmount(row.taxAmount) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="totalAmount" label="价税合计" width="120" align="right">
+            <template #default="{ row }">
+              <span class="amount-highlight">{{ formatAmount(row.totalAmount) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="status" label="状态" width="100" align="center">
+            <template #default="{ row }">
+              <el-tag :type="getStatusType(row.status)" size="small">
+                {{ row.status }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="关联单据" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">
+              <template v-if="row.linkedDocumentNumber">
+                <el-tag :type="getDocTypeTagType(row.relatedDocumentType)" size="small" effect="plain">
+                  {{ getDocTypeLabel(row.relatedDocumentType) }}: {{ row.linkedDocumentNumber }}
+                </el-tag>
+              </template>
+              <span v-else-if="row.relatedDocumentType" class="text-muted-sm">{{ row.relatedDocumentType }}</span>
+              <span v-else class="text-disabled text-sm">未关联</span>
+            </template>
+          </el-table-column>
 
-      <el-pagination
-        v-model:current-page="pagination.page"
-        v-model:page-size="pagination.pageSize"
-        :page-sizes="[10, 20, 25, 100, 200]"
-        :total="pagination.total"
-        layout="total, sizes, prev, pager, next, jumper"
-        @size-change="handleSizeChange"
-        @current-change="handlePageChange"
-        class="pagination-end"
-      />
+        </el-table>
+      </div>
+
+      <!-- 动态合计栏 -->
+      <div class="journal-totals">
+        <span>本页发票汇总：</span>
+        <span>本页发票 <strong>{{ pageTotals.count }} 张</strong></span>
+        <span>不含税金额 <strong>{{ formatAmount(pageTotals.amountExcludingTax) }}</strong></span>
+        <span>税额合计 <strong>{{ formatAmount(pageTotals.taxAmount) }}</strong></span>
+        <span>价税合计 <strong>{{ formatAmount(pageTotals.totalAmount) }}</strong></span>
+        <span class="journal-pagination-note">单击行选中发票，双击查看发票详情并办理业务</span>
+      </div>
+
+      <!-- 分页 -->
+      <div class="pagination-wrapper">
+        <el-pagination
+          v-model:current-page="pagination.page"
+          v-model:page-size="pagination.pageSize"
+          :page-sizes="[10, 20, 25, 100, 200]"
+          :total="pagination.total"
+          layout="total, sizes, prev, pager, next, jumper"
+          @size-change="handleSizeChange"
+          @current-change="handlePageChange"
+        />
+      </div>
     </el-card>
 
     <!-- 查看详情对话框 -->
@@ -234,6 +323,9 @@
       title="发票详情"
       mode="view"
       content-width="wide"
+      :detail-navigation="taxInvoiceDetailNavigation"
+      :detail-loading="loading"
+      :detail-record="currentInvoice"
     >
       <el-descriptions :column="2" border v-if="currentInvoice">
         <el-descriptions-item label="发票类型">
@@ -285,6 +377,38 @@
         <el-descriptions-item label="更新时间">{{ currentInvoice.updatedAt }}</el-descriptions-item>
       </el-descriptions>
       <template #footer>
+        <el-button
+          v-if="canUpdateTaxInvoice && currentInvoice?.status === '未认证'"
+          type="success"
+          :disabled="actionPending"
+            @click="handleCommand('certify', currentInvoice)"
+        >
+          认证发票
+        </el-button>
+        <el-button
+          v-if="canUpdateTaxInvoice && currentInvoice?.status === '已认证' && currentInvoice?.invoiceType === '进项'"
+          type="primary"
+          :disabled="actionPending"
+            @click="handleCommand('deduct', currentInvoice)"
+        >
+          抵扣发票
+        </el-button>
+        <el-button
+          v-if="canUpdateTaxInvoice && currentInvoice?.status === '未认证' && !currentInvoice?.glEntryId"
+          type="warning"
+          :disabled="actionPending"
+            @click="handleCommand('editNumber', currentInvoice)"
+        >
+          补录/修改发票号
+        </el-button>
+        <el-button
+          v-if="canUpdateTaxInvoice && ['未认证', '已认证', '已抵扣'].includes(currentInvoice?.status)"
+          type="danger"
+          :disabled="actionPending"
+            @click="handleCommand('void', currentInvoice)"
+        >
+          作废发票
+        </el-button>
         <el-button @click="detailDialogVisible = false">关闭</el-button>
       </template>
     </AppDialog>
@@ -292,15 +416,18 @@
     <!-- 新增发票对话框 -->
     <AppDialog
       v-model="createDialogVisible"
+      :close-on-click-modal="!submitting"
+      :close-on-press-escape="!submitting"
+      :show-close="!submitting"
       title="例外发票录入"
       mode="form"
       width="650px"
     >
-      <el-form :model="createForm" :rules="createRules" ref="createFormRef" label-width="100px">
+      <el-form :model="createForm" :rules="createRules" ref="createFormRef" label-width="100px" :disabled="submitting">
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="发票类型" prop="invoiceType">
-              <el-select v-model="createForm.invoiceType" placeholder="请选择" class="w-full">
+              <el-select v-model="createForm.invoiceType" placeholder="请选择" class="w-full" @change="handlePartyTypeChange">
                 <el-option label="进项" value="进项" />
                 <el-option label="销项" value="销项" />
               </el-select>
@@ -330,8 +457,19 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <el-form-item label="供应商/客户" prop="supplierOrCustomerName">
-          <el-input v-model="createForm.supplierOrCustomerName" placeholder="请输入供应商或客户名称" />
+        <el-form-item :label="createForm.invoiceType === '进项' ? '供应商' : '客户'" prop="partyId">
+          <el-select
+            v-model="createForm.partyId"
+            filterable
+            remote
+            :remote-method="searchPartyOptions"
+            :loading="partyLoading"
+            placeholder="请选择真实供应商或客户"
+            class="w-full"
+            @change="selectParty"
+          >
+            <el-option v-for="party in partyOptions" :key="party.id" :value="party.id" :label="party.name" />
+          </el-select>
         </el-form-item>
         <el-form-item label="税号">
           <el-input v-model="createForm.supplierTaxNumber" placeholder="请输入税号" />
@@ -382,7 +520,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="createDialogVisible = false">取消</el-button>
+        <el-button @click="createDialogVisible = false" :disabled="submitting">取消</el-button>
         <el-button v-if="canCreateTaxInvoice" type="primary" @click="submitCreate" :loading="submitting">确认</el-button>
       </template>
         </AppDialog>
@@ -390,11 +528,15 @@
     <!-- 关联 AP/AR 单据对话框 -->
     <AppDialog
       v-model="linkDialogVisible"
+      :close-on-click-modal="!linkSubmitting"
+      :close-on-press-escape="!linkSubmitting"
+      :show-close="!linkSubmitting"
       title="关联 AP/AR 单据"
+      :loading="linkLoading"
       mode="form"
       width="600px"
     >
-      <el-form :model="linkForm" label-width="100px">
+      <el-form :model="linkForm" label-width="100px" :disabled="linkSubmitting">
         <el-form-item label="单据类型">
           <el-radio-group v-model="linkForm.documentType" @change="handleLinkTypeChange">
             <el-radio value="ap_invoice">应付发票 (AP)</el-radio>
@@ -411,7 +553,7 @@
           />
           <el-table
             :data="availableDocuments"
-            v-loading="linkLoading"
+            :aria-busy="linkLoading"
             border
             stripe
             max-height="300"
@@ -438,14 +580,17 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="linkDialogVisible = false">取消</el-button>
-        <el-button v-if="canUpdateTaxInvoice" type="primary" @click="submitLink" :loading="linkSubmitting" :disabled="!linkForm.selectedId">确认关联</el-button>
+        <el-button @click="linkDialogVisible = false" :disabled="linkSubmitting">取消</el-button>
+        <el-button v-if="canUpdateTaxInvoice" type="primary" @click="submitLink" :loading="linkSubmitting" :disabled="!linkForm.selectedId || linkLoading">确认关联</el-button>
       </template>
         </AppDialog>
 
     <!-- 编辑发票号对话框 -->
     <AppDialog
       v-model="editNumberDialogVisible"
+      :close-on-click-modal="!editNumberSubmitting"
+      :close-on-press-escape="!editNumberSubmitting"
+      :show-close="!editNumberSubmitting"
       title="编辑发票号码"
       mode="form"
       width="480px"
@@ -468,7 +613,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="editNumberDialogVisible = false">取消</el-button>
+        <el-button @click="editNumberDialogVisible = false" :disabled="editNumberSubmitting">取消</el-button>
         <el-button v-if="canUpdateTaxInvoice" type="primary" @click="submitEditInvoiceNumber" :loading="editNumberSubmitting">确认</el-button>
       </template>
         </AppDialog>
@@ -476,16 +621,22 @@
 </template>
 
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { ref, reactive, computed, onMounted, onActivated, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated, onBeforeUnmount, nextTick } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatAmount, formatLocalDate } from '@/utils/format'
-import { Plus, View, Check, Discount, Delete, ArrowDown, Document, Clock, Download, Upload, Link, CircleClose as Unlink, EditPen } from '@element-plus/icons-vue';
+import { Plus, View, Check, Discount, Delete, Clock, Link, CircleClose as Unlink, EditPen, Refresh } from '@element-plus/icons-vue';
 import { financeApi } from '@/api/finance';
 import { useAuthStore } from '@/stores/auth';
 import { useFinanceStore } from '@/stores/finance';
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
+import { parseListData } from '@/utils/responseParser';
+
 
 const authStore = useAuthStore();
 const financeStore = useFinanceStore();
@@ -511,6 +662,9 @@ const dateRange = ref([]);
 const showAdvancedSearch = ref(false);
 const loading = ref(false);
 const tableData = ref([]);
+const taxInvoiceTableRef = ref(null);
+const selectedTaxInvoice = ref(null);
+const actionPending = ref(false);
 
 // 统计数据
 const stats = reactive({
@@ -527,9 +681,51 @@ const pagination = reactive({
   total: 0
 });
 
+// 本页动态合计
+const pageTotals = computed(() => {
+  const list = tableData.value || [];
+  return list.reduce((acc, row) => {
+    acc.count += 1;
+    acc.amountExcludingTax += Number(row.amountExcludingTax || 0);
+    acc.taxAmount += Number(row.taxAmount || 0);
+    acc.totalAmount += Number(row.totalAmount || 0);
+    return acc;
+  }, { count: 0, amountExcludingTax: 0, taxAmount: 0, totalAmount: 0 });
+});
+
+// 行选择与交互
+const handleRowSelect = (row) => {
+  selectedTaxInvoice.value = row || null;
+};
+
+const handleRowClick = (row) => {
+  selectedTaxInvoice.value = row || null;
+};
+
+const handleRowDblClick = (row) => {
+  selectedTaxInvoice.value = row || null;
+  if (row) {
+    handleCommand('view', row);
+  }
+};
+
 // 查看详情对话框
 const detailDialogVisible = ref(false);
 const currentInvoice = ref(null);
+const {
+  previousItem: previousTaxInvoice,
+  nextItem: nextTaxInvoice,
+  hasPrevious: hasPreviousTaxInvoice,
+  hasNext: hasNextTaxInvoice,
+  setCurrentItem: setCurrentTaxInvoice,
+} = useListDetailNavigation(tableData)
+const taxInvoiceDetailNavigation = computed(() => ({
+  hasPrevious: hasPreviousTaxInvoice.value,
+  hasNext: hasNextTaxInvoice.value,
+  loading: loading.value,
+  previous: () => previousTaxInvoice.value && handleView(previousTaxInvoice.value),
+  next: () => nextTaxInvoice.value && handleView(nextTaxInvoice.value),
+}))
 
 // 新增发票对话框
 const createDialogVisible = ref(false);
@@ -541,6 +737,9 @@ const createForm = reactive({
   invoiceNumber: '',
   invoiceCode: '',
   supplierOrCustomerName: '',
+  partyId: null,
+  supplierId: null,
+  customerId: null,
   supplierTaxNumber: '',
   amountExcludingTax: 0,
   taxRate: defaultTaxRatePercent.value,
@@ -562,9 +761,44 @@ const createRules = {
   invoiceType: [{ required: true, message: '请选择发票类型', trigger: 'change' }],
   invoiceDate: [{ required: true, message: '请选择开票日期', trigger: 'change' }],
   invoiceNumber: [{ required: true, message: '请输入发票号码', trigger: 'blur' }],
-  supplierOrCustomerName: [{ required: true, message: '请输入供应商/客户名称', trigger: 'blur' }],
+  partyId: [{ required: true, message: '请选择真实供应商或客户', trigger: 'change' }],
   amountExcludingTax: [{ validator: validatePositiveAmount, trigger: 'blur' }],
   taxRate: [{ required: true, message: '请选择税率', trigger: 'change' }]
+};
+
+const partyOptions = ref([]);
+const partyLoading = ref(false);
+let partySearchSequence = 0;
+const searchPartyOptions = async (keyword = '') => {
+  const sequence = ++partySearchSequence;
+  const invoiceType = createForm.invoiceType;
+  partyLoading.value = true;
+  try {
+    const response = await financeApi.tax.getPartyOptions({ invoiceType, keyword, page: 1, limit: 50 });
+    if (sequence !== partySearchSequence || invoiceType !== createForm.invoiceType) return;
+    const options = parseListData(response, { enableLog: false });
+    const selected = partyOptions.value.find(party => String(party.id) === String(createForm.partyId));
+    partyOptions.value = selected && !options.some(party => String(party.id) === String(selected.id)) ? [selected, ...options] : options;
+  } catch (error) {
+    if (sequence !== partySearchSequence) return;
+    partyOptions.value = partyOptions.value.filter(party => String(party.id) === String(createForm.partyId));
+    ElMessage.error(getApiErrorMessage(error, '加载供应商/客户失败，请重新搜索重试'));
+  } finally {
+    if (sequence === partySearchSequence) partyLoading.value = false;
+  }
+};
+const selectParty = id => {
+  const party = partyOptions.value.find(item => String(item.id) === String(id));
+  createForm.supplierId = createForm.invoiceType === '进项' && party ? party.id : null;
+  createForm.customerId = createForm.invoiceType === '销项' && party ? party.id : null;
+  createForm.supplierOrCustomerName = party?.name || '';
+  createForm.supplierTaxNumber = party?.taxNumber || '';
+};
+const handlePartyTypeChange = () => {
+  createForm.partyId = null;
+  selectParty(null);
+  partyOptions.value = [];
+  searchPartyOptions();
 };
 
 // 计算税额
@@ -680,6 +914,15 @@ const loadData = async () => {
       pagination.total = 0;
     }
 
+    if (selectedTaxInvoice.value) {
+      const found = tableData.value.find(item => item.id === selectedTaxInvoice.value.id);
+      selectedTaxInvoice.value = found || null;
+    }
+    if (currentInvoice.value?.id) {
+      const found = tableData.value.find(item => item.id === currentInvoice.value.id);
+      if (found) currentInvoice.value = found;
+    }
+
     // 计算统计数据
     if (data?.stats) {
       Object.assign(stats, {
@@ -734,6 +977,9 @@ const handleCreate = async () => {
     invoiceNumber: '',
     invoiceCode: '',
     supplierOrCustomerName: '',
+    partyId: null,
+    supplierId: null,
+    customerId: null,
     supplierTaxNumber: '',
     amountExcludingTax: 0,
     taxRate: defaultTaxRatePercent.value,
@@ -742,6 +988,8 @@ const handleCreate = async () => {
     remark: ''
   });
   createDialogVisible.value = true;
+  partyOptions.value = [];
+  searchPartyOptions();
   await nextTick();
   createFormRef.value?.clearValidate();
   await nextTick();
@@ -751,11 +999,12 @@ const handleCreate = async () => {
 // 提交新增
 const submitCreate = async () => {
   if (submitting.value || !createFormRef.value) return;
+  submitting.value = true;
   try {
     if (!(await createFormRef.value.validate().catch(() => false))) return;
-    submitting.value = true;
 
-    await financeApi.tax.createInvoice(createForm);
+    const { partyId: _partyId, ...payload } = createForm;
+    await financeApi.tax.createInvoice(payload);
 
     ElMessage.success('发票创建成功');
     createDialogVisible.value = false;
@@ -799,12 +1048,16 @@ const handleCommand = (command, row) => {
 
 // 查看详情
 const handleView = (row) => {
+  if (!row?.id) return;
+  setCurrentTaxInvoice(row)
   currentInvoice.value = row;
   detailDialogVisible.value = true;
 };
 
 // 认证发票
 const handleCertify = async (row) => {
+  if (actionPending.value || !row?.id || !canUpdateTaxInvoice.value || row.status !== '未认证') return;
+  actionPending.value = true;
   try {
     await ElMessageBox.confirm(
       `确认认证发票 ${row.invoiceNumber} 吗？`,
@@ -819,19 +1072,24 @@ const handleCertify = async (row) => {
     await financeApi.tax.certifyInvoice(row.id, {
       certificationDate: formatLocalDate(new Date())
     });
+    row.status = '已认证';
 
     ElMessage.success('发票认证成功');
     loadData();
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('认证发票失败:', error);
       ElMessage.error(getApiErrorMessage(error, '认证失败'));
     }
+  } finally {
+    actionPending.value = false;
   }
 };
 
 // 抵扣发票
 const handleDeduct = async (row) => {
+  if (actionPending.value || !row?.id || !canUpdateTaxInvoice.value || row.status !== '已认证' || row.invoiceType !== '进项') return;
+  actionPending.value = true;
   try {
     await ElMessageBox.confirm(
       `确认抵扣发票 ${row.invoiceNumber} 吗？`,
@@ -846,19 +1104,24 @@ const handleDeduct = async (row) => {
     await financeApi.tax.deductInvoice(row.id, {
       deductionDate: formatLocalDate(new Date())
     });
+    row.status = '已抵扣';
 
     ElMessage.success('发票抵扣成功');
     loadData();
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('抵扣发票失败:', error);
       ElMessage.error(getApiErrorMessage(error, '抵扣失败'));
     }
+  } finally {
+    actionPending.value = false;
   }
 };
 
 // 作废发票
 const handleVoid = async (row) => {
+  if (actionPending.value || !row?.id || !canUpdateTaxInvoice.value || !['未认证', '已认证', '已抵扣'].includes(row.status)) return;
+  actionPending.value = true;
   try {
     await ElMessageBox.confirm(
       `确认作废发票 ${row.invoiceNumber} 吗？此操作不可恢复。`,
@@ -871,14 +1134,17 @@ const handleVoid = async (row) => {
     );
 
     await financeApi.tax.voidInvoice(row.id);
+    row.status = '已作废';
 
     ElMessage.success('发票已作废');
     loadData();
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('作废发票失败:', error);
       ElMessage.error(getApiErrorMessage(error, '作废失败'));
     }
+  } finally {
+    actionPending.value = false;
   }
 };
 
@@ -894,6 +1160,7 @@ const handleEditInvoiceNumber = (row) => {
 };
 
 const submitEditInvoiceNumber = async () => {
+  if (editNumberSubmitting.value || !editNumberForm.id || !canUpdateTaxInvoice.value) return;
   if (!editNumberForm.invoiceNumber.trim()) {
     ElMessage.warning('请输入发票号码');
     return;
@@ -952,23 +1219,34 @@ const linkForm = reactive({
 
 // 防抖搜索
 let searchTimer = null;
+let documentSearchSequence = 0;
 const debounceSearchDocuments = () => {
   clearTimeout(searchTimer);
+  documentSearchSequence += 1;
+  linkForm.selectedId = null;
+  linkForm.selectedNumber = '';
+  availableDocuments.value = [];
   searchTimer = setTimeout(() => searchAvailableDocuments(), 300);
 };
+onBeforeUnmount(() => { clearTimeout(searchTimer); documentSearchSequence += 1; partySearchSequence += 1; });
 
 // 搜索可关联单据
 const searchAvailableDocuments = async () => {
+  const sequence = ++documentSearchSequence;
+  linkForm.selectedId = null;
+  linkForm.selectedNumber = '';
   linkLoading.value = true;
   try {
     const type = linkForm.documentType === 'ap_invoice' ? 'ap' : 'ar';
     const response = await financeApi.tax.getAvailableDocuments({ type, keyword: linkForm.keyword });
-    availableDocuments.value = response.data || [];
+    if (sequence !== documentSearchSequence) return;
+    availableDocuments.value = parseListData(response, { enableLog: false });
   } catch (error) {
+    if (sequence !== documentSearchSequence) return;
     console.error('搜索单据失败:', error);
     availableDocuments.value = [];
   } finally {
-    linkLoading.value = false;
+    if (sequence === documentSearchSequence) linkLoading.value = false;
   }
 };
 
@@ -1001,7 +1279,7 @@ const handleLink = (row) => {
 
 // 提交关联
 const submitLink = async () => {
-  if (!linkForm.selectedId) return;
+  if (!linkForm.selectedId || linkSubmitting.value || linkLoading.value || !canUpdateTaxInvoice.value) return;
   linkSubmitting.value = true;
   try {
     await financeApi.tax.linkInvoice(linkingInvoiceId.value, {
@@ -1021,6 +1299,8 @@ const submitLink = async () => {
 
 // 取消关联
 const handleUnlink = async (row) => {
+  if (actionPending.value || !row?.id || !canUpdateTaxInvoice.value || !canChangeDocumentLink(row)) return;
+  actionPending.value = true;
   try {
     await ElMessageBox.confirm(
       `确认取消发票 ${row.invoiceNumber} 与 ${row.linkedDocumentNumber} 的关联吗？`,
@@ -1031,17 +1311,131 @@ const handleUnlink = async (row) => {
     ElMessage.success('已取消关联');
     loadData();
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('取消关联失败:', error);
       ElMessage.error(getApiErrorMessage(error, '操作失败'));
     }
+  } finally {
+    actionPending.value = false;
   }
 };
+
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(tableData, taxInvoiceTableRef)
+const batchActions = createFinanceBatchActions('taxInvoices', financeApi, { canChangeDocumentLink })
 </script>
 
 <style scoped>
 .tax-invoices-container {
-  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 序时簿风格统一样式 */
+.statistics-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 0;
+}
+
+.stat-card {
+  text-align: center;
+  padding: 12px 0;
+}
+
+.stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+  line-height: 1.3;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  margin-top: 4px;
+}
+
+.journal-card {
+  margin-bottom: 16px;
+}
+
+.journal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  margin-bottom: 12px;
+  gap: 12px;
+}
+
+.journal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.journal-heading strong {
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+}
+
+.journal-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.journal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.journal-selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 12px;
+  background: #f0f7ff;
+  border-left: 4px solid var(--el-color-primary);
+  border-radius: 0 4px 4px 0;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.journal-count {
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.journal-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--el-fill-color-lighter);
+  border-radius: 4px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.journal-pagination-note {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.pagination-wrapper {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
 .header-card {

@@ -5,8 +5,9 @@
     title="BOM成本明细"
     mode="view"
     content-width="wide"
+    :loading="loading"
   >
-    <div v-loading="loading">
+    <div :aria-busy="loading">
       <div v-if="data.hasBom">
 
         <!-- BOM状态信息 -->
@@ -104,10 +105,10 @@
         <div v-if="product.strategies && product.strategies.length > 0" class="strategy-summary mt-4">
           <el-divider content-position="left">定价策略字段</el-divider>
           <div class="strategy-grid">
-            <div v-for="strategy in product.strategies" :key="strategy.field_id" class="strategy-item">
-              <span class="strategy-label">{{ strategy.field_label }}:</span>
+            <div v-for="strategy in product.strategies" :key="strategy.fieldId" class="strategy-item">
+              <span class="strategy-label">{{ strategy.fieldLabel }}:</span>
               <span class="strategy-value">
-                {{ strategy.field_value }}{{ strategy.unit }}
+                {{ strategy.fieldValue }}{{ strategy.unit }}
               </span>
             </div>
           </div>

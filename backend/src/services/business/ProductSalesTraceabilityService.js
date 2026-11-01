@@ -500,10 +500,11 @@ class ProductSalesTraceabilityService {
         params.push(productCode);
       }
 
-      // ✅ 使用 batch_number 进行关联查询
+      // 批号只在物料内唯一；历史追溯从关系和台账读取，不依赖当前剩余库存。
       const [traceabilityData] = await connection.execute(
         `
         SELECT
+          pst.id as traceability_id,
           pst.customer_name,
           pst.outbound_no,
           pst.delivery_date,
@@ -511,28 +512,43 @@ class ProductSalesTraceabilityService {
           pst.product_name,
           pst.product_batch_number,
           pst.allocated_quantity,
-          m.code as raw_material_code,
+          br.parent_material_code as raw_material_code,
           m.name as raw_material_name,
           br.parent_batch_number as raw_material_batch,
-          vbs.supplier_name,
-          vbs.receipt_date,
+          (SELECT COALESCE(NULLIF(il_s.supplier_name, ''), s.name)
+           FROM inventory_ledger il_s
+           LEFT JOIN suppliers s ON il_s.supplier_id = s.id
+           WHERE il_s.material_id = m.id
+             AND il_s.batch_number = br.parent_batch_number
+             AND il_s.quantity > 0
+           ORDER BY il_s.created_at ASC, il_s.id ASC
+           LIMIT 1) as supplier_name,
+          (SELECT il_dt.created_at
+           FROM inventory_ledger il_dt
+           WHERE il_dt.material_id = m.id
+             AND il_dt.batch_number = br.parent_batch_number
+             AND il_dt.quantity > 0
+           ORDER BY il_dt.created_at ASC, il_dt.id ASC
+           LIMIT 1) as receipt_date,
           br.consumed_quantity as consumed_quantity
         FROM product_sales_traceability pst
-        LEFT JOIN batch_relationships br ON pst.product_batch_number = br.child_batch_number AND br.relationship_type = 'consume'
-        LEFT JOIN v_batch_stock vbs ON br.parent_batch_number = vbs.batch_number
-        LEFT JOIN materials m ON vbs.material_id = m.id
+        LEFT JOIN batch_relationships br
+          ON pst.product_batch_number = br.child_batch_number
+          AND pst.product_code = br.child_material_code
+          AND br.relationship_type = 'consume'
+        LEFT JOIN materials m ON br.parent_material_code = m.code
         WHERE pst.customer_id = ? ${productFilter}
-        ORDER BY pst.delivery_date DESC, vbs.receipt_date ASC
+        ORDER BY pst.delivery_date DESC, pst.id ASC, receipt_date ASC
           `,
         params
       );
 
-      // 按出库单分组整理数据
-      const groupedData = {};
+      // 一个出库单可有多个产品/批次，保留每条销售分配的身份和数量。
+      const groupedData = new Map();
       traceabilityData.forEach((record) => {
-        const key = record.outbound_no;
-        if (!groupedData[key]) {
-          groupedData[key] = {
+        const key = record.traceability_id;
+        if (!groupedData.has(key)) {
+          groupedData.set(key, {
             outbound_no: record.outbound_no,
             customer_name: record.customer_name,
             delivery_date: record.delivery_date,
@@ -541,10 +557,11 @@ class ProductSalesTraceabilityService {
             product_batch_number: record.product_batch_number,
             allocated_quantity: record.allocated_quantity,
             raw_materials: [],
-          };
+          });
         }
 
-        groupedData[key].raw_materials.push({
+        if (record.raw_material_batch == null) return;
+        groupedData.get(key).raw_materials.push({
           material_code: record.raw_material_code,
           material_name: record.raw_material_name,
           batch_number: record.raw_material_batch,
@@ -556,7 +573,7 @@ class ProductSalesTraceabilityService {
 
       return {
         success: true,
-        data: Object.values(groupedData),
+        data: [...groupedData.values()],
       };
     } catch (error) {
       logger.error('获取客户原材料追溯失败:', error);

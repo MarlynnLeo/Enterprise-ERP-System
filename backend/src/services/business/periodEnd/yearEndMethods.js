@@ -6,6 +6,15 @@
 const runtime = require('./runtime');
 const { logger, db, financeModel, DOCUMENT_TYPE_MAPPING, accountingConfig, resolveActorUserId } =
   runtime;
+const BusinessError = require('../../../utils/BusinessError');
+
+function parseFiscalYear(value) {
+  const text = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  if (!/^\d{4}$/.test(text) || Number(text) < 1000) {
+    throw new BusinessError('会计年度必须为四位整数');
+  }
+  return Number(text);
+}
 
 module.exports = {
   /**
@@ -16,22 +25,19 @@ module.exports = {
    * @returns {Object} 结转结果
    */
   async yearEndTransfer(yearData) {
+    const year = parseFiscalYear(yearData?.year);
+    const transferred_by = yearData.transferred_by;
     const connection = await db.pool.getConnection();
     try {
       await connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       await connection.beginTransaction();
 
-      const { year, transferred_by } = yearData;
-
-      if (!year) {
-        throw new Error('会计年度不能为空');
-      }
       // 与反结账持有同一期间锁；锁后读取最新余额，串行化同年度重复结转。
       const [yearPeriods] = await connection.execute(
         'SELECT id FROM gl_periods WHERE fiscal_year = ? ORDER BY id FOR UPDATE',
         [year]
       );
-      if (!yearPeriods.length) throw new Error(`${year}年度没有会计期间`);
+      if (!yearPeriods.length) throw new BusinessError(`${year}年度没有会计期间`);
 
       // 1. 检查该年度所有期间是否已关闭
       const [openPeriods] = await connection.execute(
@@ -41,7 +47,7 @@ module.exports = {
       );
 
       if (openPeriods[0].count > 0) {
-        throw new Error(
+        throw new BusinessError(
           `${year}年度还有 ${openPeriods[0].count} 个未关闭的会计期间，请先关闭所有期间`
         );
       }
@@ -55,7 +61,9 @@ module.exports = {
       );
 
       if (unpostedEntries[0].count > 0) {
-        throw new Error(`${year}年度还有 ${unpostedEntries[0].count} 条未过账分录，请先过账`);
+        throw new BusinessError(
+          `${year}年度还有 ${unpostedEntries[0].count} 条未过账分录，请先过账`
+        );
       }
 
       // 3. 检查是否已经执行过年度结转
@@ -77,7 +85,7 @@ module.exports = {
       );
 
       if (existingTransfer[0].count > 0) {
-        throw new Error(`${year}年度已执行过年度结转`);
+        throw new BusinessError(`${year}年度已执行过年度结转`);
       }
 
       // 4. 获取本年利润科目余额
@@ -102,7 +110,7 @@ module.exports = {
       );
 
       if (lastPeriod.length === 0) {
-        throw new Error(`${year}年度没有会计期间`);
+        throw new BusinessError(`${year}年度没有会计期间`);
       }
 
       const periodId = lastPeriod[0].id;
@@ -112,7 +120,7 @@ module.exports = {
       );
 
       if ((parseInt(laterClosedPeriods[0].count, 10) || 0) > 0) {
-        throw new Error('存在已关闭的后续会计期间，不能再执行上一年度结转');
+        throw new BusinessError('存在已关闭的后续会计期间，不能再执行上一年度结转');
       }
 
       // 6. 创建年度结转分录
@@ -216,7 +224,8 @@ module.exports = {
    * @param {number} year 会计年度
    * @returns {Object} 年度结转状态信息
    */
-  async getYearEndStatus(year) {
+  async getYearEndStatus(yearInput) {
+    const year = parseFiscalYear(yearInput);
     try {
       // 获取期间状态
       const [periods] = await db.pool.execute(

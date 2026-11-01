@@ -1,7 +1,7 @@
 <!--
   DashboardTodoList — 仪表盘待办列表
 
-  仪表盘只展示少量只读数据，不需要 Element Plus Table 的排序、固定列和
+  仪表盘展示少量摘要数据并支持勾选，不需要 Element Plus Table 的排序、固定列和
   虚拟滚动能力。使用原生表格可以避免列宽测量和 ResizeObserver 链，保证
   首屏及菜单交互保持可响应；完整待办仍由“查看全部”进入个人中心处理。
 -->
@@ -44,7 +44,11 @@
 
       <div v-else class="todo-table-scroll">
         <table class="dashboard-native-table todo-table">
+          <caption v-if="selectionCount">
+            <NativeTableSelectionSummary :count="selectionCount" @clear="clearSelection" />
+          </caption>
           <colgroup>
+            <col class="native-table-selection-column" style="width: 45px">
             <col class="todo-column-type">
             <col class="todo-column-title">
             <col class="todo-column-date">
@@ -53,6 +57,13 @@
           </colgroup>
           <thead>
             <tr>
+              <NativeTableSelectionCell
+                header
+                :model-value="allSelected"
+                :indeterminate="indeterminate"
+                label="全选当前事项"
+                @update:model-value="toggleAllSelection"
+              />
               <th scope="col">{{ labels.type }}</th>
               <th scope="col">{{ labels.title }}</th>
               <th scope="col" class="todo-column-date">{{ dateLabel }}</th>
@@ -62,6 +73,11 @@
           </thead>
           <tbody>
             <tr v-for="(task, index) in tasks" :key="task.id ?? index">
+              <NativeTableSelectionCell
+                :model-value="isRowSelected(task)"
+                :label="'选择事项 ' + (task.title || (index + 1))"
+                @update:model-value="toggleRowSelection(task, $event)"
+              />
               <td>
                 <span class="event-type" :class="getEventTypeClass(task.type)">
                   {{ task.type }}
@@ -96,6 +112,9 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { DocumentRemove } from '@element-plus/icons-vue'
+import NativeTableSelectionCell from '@/components/common/NativeTableSelectionCell.vue'
+import NativeTableSelectionSummary from '@/components/common/NativeTableSelectionSummary.vue'
+import { useNativeTableSelection } from '@/composables/useNativeTableSelection'
 
 const props = defineProps({
   tasks: {
@@ -112,8 +131,15 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['switch-tab', 'go-to-all', 'view'])
+const emit = defineEmits(['switch-tab', 'go-to-all', 'view', 'selection-change'])
 const { t, te } = useI18n()
+const {
+  selectionCount, isRowSelected, allSelected, indeterminate,
+  toggleRowSelection, toggleAllSelection, clearSelection
+} = useNativeTableSelection(() => props.tasks, {
+  scope: () => props.tab,
+  onChange: rows => emit('selection-change', rows)
+})
 
 const translate = (key, fallback) => (te(key) ? t(key) : fallback)
 const isPending = computed(() => props.tab === 'pending')

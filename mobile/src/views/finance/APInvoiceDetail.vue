@@ -28,17 +28,17 @@
         <div class="amount-row">
           <div class="amount-item">
             <span class="amount-label">发票金额</span>
-            <span class="amount-value primary">¥{{ formatMoney(invoice.totalAmount) }}</span>
+            <span class="amount-value primary">{{ formatMoney(invoice.totalAmount) }}</span>
           </div>
           <div class="amount-item">
             <span class="amount-label">已付金额</span>
-            <span class="amount-value success">¥{{ formatMoney(invoice.paidAmount) }}</span>
+            <span class="amount-value success">{{ formatMoney(invoice.paidAmount) }}</span>
           </div>
         </div>
         <div class="amount-row">
           <div class="amount-item">
             <span class="amount-label">未付余额</span>
-            <span class="amount-value danger">¥{{ formatMoney(invoice.balanceAmount) }}</span>
+            <span class="amount-value danger">{{ formatMoney(invoice.balanceAmount) }}</span>
           </div>
           <div class="amount-item">
             <span class="amount-label">币种</span>
@@ -83,14 +83,14 @@
               <div class="payment-date">{{ formatDate(p.paymentDate) }}</div>
               <div class="payment-method">{{ p.paymentMethod || '—' }}</div>
             </div>
-            <div class="payment-amount">¥{{ formatMoney(p.amount || p.totalAmount) }}</div>
+            <div class="payment-amount">{{ formatMoney(p.amount ?? p.totalAmount) }}</div>
           </div>
         </div>
       </div>
 
       <!-- 操作按钮 -->
-      <div class="action-section" v-if="invoice.status === '草稿'" v-permission="'finance:ap:approve'">
-        <VanButton round block type="primary" @click="handleConfirm" :loading="actionLoading">
+      <div class="action-section" v-if="canAct || actionLoading" v-permission="'finance:ap:approve'">
+        <VanButton round block type="primary" @click="handleConfirm" :loading="actionLoading" :disabled="actionLoading">
           确认发票
         </VanButton>
         <VanButton
@@ -100,7 +100,7 @@
           type="danger"
           plain
           @click="handleVoid"
-          :loading="actionLoading"
+          :loading="actionLoading" :disabled="actionLoading"
         >
           作废发票
         </VanButton>
@@ -110,31 +110,28 @@
     <div class="loading-state" v-else-if="loading">
       <Loading size="24px" /><span>加载中...</span>
     </div>
-    <Empty v-else description="发票不存在或加载失败" />
+    <Empty v-else :description="errorMessage || '发票不存在'"><VanButton plain type="primary" @click="loadDetail">重新加载</VanButton></Empty>
   </div>
 </template>
 
 <script setup>
-  import { ref, computed, onMounted } from 'vue'
+  import { computed } from 'vue'
   import { useRoute } from 'vue-router'
-  import { NavBar, Loading, Empty, Button as VanButton, showToast, showConfirmDialog } from 'vant'
+  import { NavBar, Loading, Empty, Button as VanButton } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { financeApi } from '@/api'
   import dayjs from 'dayjs'
-  import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
+  import { useFinanceDetail } from './useFinanceDetail'
+  import { useFinanceAction } from './useFinanceAction'
 
   const route = useRoute()
-  const invoice = ref(null)
-  const loading = ref(true)
-  const actionLoading = ref(false)
+  const detail = useFinanceDetail(route, id => financeApi.getAPInvoiceById(id), { scope: path => /^\/finance\/ap\/invoices\/\d+$/.test(path) })
+  const { record: invoice, loading, errorMessage, reload: loadDetail } = detail
+  const { busy: actionLoading, canAct, run } = useFinanceAction(route, detail, 'finance:ap:approve', record => record?.status === '草稿')
 
   const formatDate = (d) => (d ? dayjs(d).format('YYYY-MM-DD') : '—')
-  const formatMoney = (v) => {
-    const n = Number(v)
-    return isNaN(n)
-      ? '0.00'
-      : n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  }
+  const formatMoney = value => formatFinanceMoney(value, financeCurrency(invoice.value))
 
   const statusMap = {
     草稿: { text: '草稿', cls: 'default' },
@@ -149,54 +146,14 @@
   )
   const statusClass = computed(() => statusMap[invoice.value?.status]?.cls || 'default')
 
-  const loadDetail = async () => {
-    try {
-      const res = await financeApi.getAPInvoiceById(route.params.id)
-      const d = res.data || res
-      invoice.value = d.data || d
-    } catch (e) {
-      console.error('加载发票详情失败:', e)
-      showToast('加载失败')
-    } finally {
-      loading.value = false
-    }
-  }
-
-  // 确认发票
-  const handleConfirm = async () => {
-    if (actionLoading.value || !invoice.value?.id) return
-    const recordId = invoice.value.id
-    actionLoading.value = true
-    try {
-      await showConfirmDialog({ title: '确认', message: '确定确认此应付发票？' })
-      await financeApi.updateAPInvoiceStatus(recordId, '已确认')
-      showToast('发票已确认')
-      await loadDetail()
-    } catch (e) {
-      if (e !== 'cancel') showToast(getApiErrorMessage(e, '操作失败'))
-    } finally {
-      actionLoading.value = false
-    }
-  }
-
-  // 作废发票
-  const handleVoid = async () => {
-    if (actionLoading.value || !invoice.value?.id) return
-    const recordId = invoice.value.id
-    actionLoading.value = true
-    try {
-      await showConfirmDialog({ title: '作废确认', message: '确定作废此应付发票？此操作不可撤销。' })
-      await financeApi.updateAPInvoiceStatus(recordId, '已取消')
-      showToast('发票已作废')
-      await loadDetail()
-    } catch (e) {
-      if (e !== 'cancel') showToast(getApiErrorMessage(e, '操作失败'))
-    } finally {
-      actionLoading.value = false
-    }
-  }
-
-  onMounted(loadDetail)
+  const handleConfirm = () => run({
+    title: '确认', message: '确定确认此应付发票？',
+    request: id => financeApi.updateAPInvoiceStatus(id, '已确认'), success: '发票已确认'
+  })
+  const handleVoid = () => run({
+    title: '作废确认', message: '确定作废此应付发票？',
+    request: id => financeApi.updateAPInvoiceStatus(id, '已取消'), success: '发票已作废'
+  })
 </script>
 
 <style lang="scss" scoped>

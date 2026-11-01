@@ -17,15 +17,16 @@
             format="YYYY-MM-DD"
             value-format="YYYY-MM-DD"
             class="form-control-150-mr"
+            :disabled="saving"
             @change="loadPreview"
           />
-          <el-button @click="loadPreview" :loading="loading">
+          <el-button @click="loadPreview" :loading="loading" :disabled="saving">
             <el-icon><Refresh /></el-icon> 重新读取业务数据
           </el-button>
           <el-button
             v-permission="'finance:accounts:update'"
             type="primary"
-            :disabled="hasImportedOpening"
+            :disabled="hasImportedOpening || loading || !previewReady || !isBalanced"
             :loading="saving"
             @click="handleBatchSave"
           >
@@ -137,6 +138,7 @@
         v-loading="loading"
         row-key="id"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="accountCode" label="科目编码" width="150" />
         <el-table-column prop="accountName" label="科目名称" width="200" />
         <el-table-column prop="accountType" label="科目类型" width="100">
@@ -168,6 +170,7 @@
               :precision="2"
               :min="0"
               :controls="false"
+              :disabled="loading || saving || hasImportedOpening"
               placeholder="期初余额"
               class="w-full"
             />
@@ -235,6 +238,8 @@ import FinanceQueryCard from '@/components/common/FinanceQueryCard.vue'
 
 const loading = ref(false)
 const saving = ref(false)
+const previewReady = ref(false)
+let previewVersion = 0
 const accountList = ref([])
 const warnings = ref([])
 const balanceDate = ref(formatLocalDate(new Date()))
@@ -330,8 +335,8 @@ const getAccountTypeTag = (type) => {
 const getSourceTag = (type) => type === 'system' ? 'success' : 'info'
 
 const sourceDetailText = (account) => {
-  if (!account.source_details) return ''
-  return JSON.stringify(account.source_details).slice(0, 500)
+  if (!account.sourceDetails) return ''
+  return JSON.stringify(account.sourceDetails).slice(0, 500)
 }
 
 const toAmount = (value) => {
@@ -340,7 +345,7 @@ const toAmount = (value) => {
 }
 
 const isDebitAccount = (account) => {
-  return account.is_debit === true || account.is_debit === 1 || account.is_debit === '1'
+  return [true, 1, '1'].includes(account.isDebit)
 }
 
 const getDefaultDirection = (account) => {
@@ -348,34 +353,49 @@ const getDefaultDirection = (account) => {
 }
 
 const getOpeningDebit = (account) => {
-  return account.opening_direction === 'debit' ? toAmount(account.opening_amount) : 0
+  return account.openingDirection === 'debit' ? toAmount(account.openingAmount) : 0
 }
 
 const getOpeningCredit = (account) => {
-  return account.opening_direction === 'credit' ? toAmount(account.opening_amount) : 0
+  return account.openingDirection === 'credit' ? toAmount(account.openingAmount) : 0
 }
 
 // 从业务子模块重新生成预览，系统来源金额由后端统一计算。
 const loadPreview = async () => {
+  if (saving.value) return;
+  if (!balanceDate.value) { previewReady.value = false; return ElMessage.warning('请选择期初日期'); }
+  const date = balanceDate.value;
+  const version = ++previewVersion;
+  previewReady.value = false;
   loading.value = true
   try {
-    const res = await financeApi.openingBalances.preview({ balanceDate: balanceDate.value })
+    const res = await financeApi.openingBalances.preview({ balanceDate: date })
+    if (version !== previewVersion || balanceDate.value !== date) return;
     const preview = parseDataObject(res, { enableLog: false }) || {}
+    if (!Array.isArray(preview.rows)) throw new Error('期初预览数据不完整');
     warnings.value = preview.warnings || []
     accountList.value = (preview.rows || []).map(item => ({
       ...item,
-      opening_amount: parseFloat(item.openingAmount) || 0,
-      opening_direction: item.openingDirection || getDefaultDirection(item)
+      openingAmount: Number(item.openingAmount) || 0,
+      openingDirection: item.openingDirection || getDefaultDirection(item)
     }))
+    previewReady.value = true;
   } catch (error) {
+    if (version !== previewVersion) return;
+    accountList.value = [];
+    warnings.value = [];
     ElMessage.error('加载期初余额预览失败: ' + (getApiErrorMessage(error, '未知错误')))
   } finally {
-    loading.value = false
+    if (version === previewVersion) loading.value = false
   }
 }
 
 // 系统来源在后端重新计算，前端只提交允许补录的余额。
 const handleBatchSave = async () => {
+  if (saving.value || loading.value || !previewReady.value || hasImportedOpening.value) return;
+  if (accountList.value.some(acc => acc.manualAllowed && (!Number.isFinite(Number(acc.openingAmount)) || Number(acc.openingAmount) < 0))) {
+    return ElMessage.warning('期初余额必须是大于等于零的有效金额');
+  }
   if (!isBalanced.value) {
     ElMessage.warning('借贷不平衡，请检查数据')
     return
@@ -384,10 +404,10 @@ const handleBatchSave = async () => {
   saving.value = true
   try {
     const manualBalances = accountList.value
-      .filter(acc => acc.manual_allowed)
+      .filter(acc => acc.manualAllowed)
       .map(acc => ({
         accountId: acc.id,
-        amount: acc.opening_amount || 0
+        amount: Number(acc.openingAmount) || 0
       }))
 
     await financeApi.openingBalances.initialize({
@@ -396,12 +416,13 @@ const handleBatchSave = async () => {
     })
 
     ElMessage.success('期初余额完成')
-    loadPreview()
+    previewReady.value = false;
   } catch (error) {
     ElMessage.error('初始化失败: ' + (getApiErrorMessage(error, '未知错误')))
   } finally {
     saving.value = false
   }
+  if (!previewReady.value) await loadPreview();
 }
 
 onMounted(() => {

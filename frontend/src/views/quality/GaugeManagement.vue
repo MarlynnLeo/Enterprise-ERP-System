@@ -48,7 +48,7 @@
       </el-col>
     </el-row>
 
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
 
 
       <!-- 搜索 -->
@@ -75,7 +75,7 @@
       </FinanceQueryCard>
 
       <!-- 表格 -->
-      <el-table v-loading="loading" :data="tableData" border class="w-full mt-md">
+      <BusinessTable title="量具台账" :loading="loading" v-loading="loading" :data="tableData" border class="w-full mt-md" :batch-actions="batchActions" :batch-loading="submitting" :batch-refresh="fetchData">
         <el-table-column prop="gaugeNo" label="量具编号" width="130" />
         <el-table-column prop="gaugeName" label="量具名称" width="150" show-overflow-tooltip />
         <el-table-column prop="gaugeType" label="类型" width="100" />
@@ -103,8 +103,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" min-width="300" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
               <el-button v-permission="'quality:gauges:create'" size="small" type="primary" @click.stop="handleCalibrate(scope.row)">
                 <el-icon><Odometer /></el-icon> 校准
@@ -117,8 +116,7 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <div class="pagination-container">
         <el-pagination v-model:current-page="currentPage" v-model:page-size="pageSize"
@@ -134,7 +132,7 @@
       :title="isEdit ? '编辑量具' : '新增量具'"
       mode="form"
       width="650px"
-      @close="resetForm"
+      @closed="!dialogVisible && resetForm()"
     >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px">
         <el-row :gutter="20">
@@ -353,17 +351,25 @@ const handleAdd = () => { isEdit.value = false; resetForm(); dialogVisible.value
 const handleEdit = (row) => { isEdit.value = true; form.value = { ...row }; dialogVisible.value = true; };
 
 const handleDelete = (row) => {
+  if (submitting.value) return;
   ElMessageBox.confirm(`确定要删除量具 ${row.gaugeNo} 吗？`, '警告', { type: 'warning' })
     .then(async () => {
-      await qualityApi.deleteGauge(row.id);
-      ElMessage.success('删除成功');
-      fetchData();
+      if (submitting.value) return;
+      submitting.value = true;
+      try {
+        await qualityApi.deleteGauge(row.id);
+        ElMessage.success('删除成功');
+        fetchData();
+      } finally {
+        submitting.value = false;
+      }
     }).catch(() => {});
 };
 
 const handleSubmit = () => {
+  if (submitting.value) return;
   formRef.value?.validate(async (valid) => {
-    if (!valid) return;
+    if (!valid || submitting.value) return;
     submitting.value = true;
     try {
       if (isEdit.value) {
@@ -391,8 +397,9 @@ const handleCalibrate = (row) => {
 };
 
 const handleCalSubmit = () => {
+  if (submitting.value) return;
   calFormRef.value?.validate(async (valid) => {
-    if (!valid) return;
+    if (!valid || submitting.value) return;
     submitting.value = true;
     try {
       const { _gaugeName, ...submitData } = calForm.value;
@@ -416,6 +423,9 @@ const resetForm = () => {
 };
 
 onMounted(fetchData);
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'quality:gauges:delete', execute: row => qualityApi.deleteGauge(row.id) }
+]
 </script>
 
 <style scoped>

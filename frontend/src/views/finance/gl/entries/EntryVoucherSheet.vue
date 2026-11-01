@@ -1,5 +1,12 @@
 <template>
-  <section class="voucher-sheet" aria-label="会计凭证">
+    <section class="voucher-sheet" aria-label="会计凭证">
+    <!-- 专业财务电子印章 (已过账/已冲销) -->
+    <div v-if="entry.isPosted" class="voucher-stamp voucher-stamp-posted" aria-label="已过账印章">
+      已过账
+    </div>
+    <div v-else-if="entry.isReversed" class="voucher-stamp voucher-stamp-reversed" aria-label="已冲销印章">
+      已冲销
+    </div>
     <div class="voucher-info">
       <strong class="voucher-type">{{ voucherType }}</strong>
       <span>第 <b class="voucher-value">{{ entry.voucherNumber || entry.entryNumber }}</b> 号</span>
@@ -9,6 +16,7 @@
     </div>
     <div class="voucher-origin entry-description">
       <span class="voucher-description" :title="entry.description">摘要：{{ entry.description || '—' }}</span>
+      <span v-if="entry.documentTypeLabel || entry.documentType" :title="entry.documentTypeLabel || formatDocumentType(entry.documentType)">业务类型：{{ entry.documentTypeLabel || formatDocumentType(entry.documentType) }}</span>
       <span v-if="entry.documentNumber" :title="entry.documentNumber">业务票据：{{ entry.documentNumber }}</span>
     </div>
 
@@ -32,7 +40,10 @@
             :class="{ 'selected-line': selectedIndex === index }"
             :aria-selected="selectedIndex === index"
             :tabindex="selectedIndex === index ? 0 : -1"
-            @click="selectedIndex = index"
+            title="点击行查看科目辅助核算"
+            @click="handleRowClick(item, index)"
+            @keydown.enter.prevent="handleRowClick(item, index)"
+            @keydown.space.prevent="handleRowClick(item, index)"
             @keydown.down.prevent="focusLine(index + 1)"
             @keydown.up.prevent="focusLine(index - 1)"
             @keydown.home.prevent="focusLine(0)"
@@ -51,7 +62,14 @@
         </tbody>
         <tfoot>
           <tr>
-            <th colspan="3" scope="row">合　计</th>
+            <th colspan="3" scope="row">
+              <div class="voucher-total-header">
+                <span class="total-caption">合　计</span>
+                <span class="total-chinese">大写：人民币 {{ chineseAmount }}</span>
+                <span v-if="isBalanced" class="balance-tag is-balanced">✓ 借贷平衡</span>
+                <span v-else class="balance-tag is-unbalanced">⚠ 借贷不平(差: {{ formatAmount(Math.abs(totals.debit - totals.credit)) }})</span>
+              </div>
+            </th>
             <td class="amount" aria-label="借方合计">{{ formatAmount(totals.debit) }}</td>
             <td class="amount" aria-label="贷方合计">{{ formatAmount(totals.credit) }}</td>
           </tr>
@@ -109,15 +127,25 @@
       <button v-if="entry.reversalEntryId" type="button" @click="$emit('open-entry', entry.reversalEntryId)">查看冲销凭证 #{{ entry.reversalEntryId }}</button>
       <button v-if="entry.reversalOfEntryId" type="button" @click="$emit('open-entry', entry.reversalOfEntryId)">查看原凭证 #{{ entry.reversalOfEntryId }}</button>
     </div>
+
+    <!-- 科目辅助核算对话框 (老 A3 风格) -->
+    <AccountAuxDialog
+      v-model="auxDialogVisible"
+      :item="selectedAuxItem"
+      :entry="entry"
+      :line-index="selectedAuxIndex"
+    />
   </section>
 </template>
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { formatJournalAmount } from './journalGrid'
-import { postingMethodLabel, settlementMethodLabel, voucherStatus } from './voucherPresentation'
 
-defineEmits(['open-entry'])
+import { postingMethodLabel, settlementMethodLabel, voucherStatus, digitUppercase } from './voucherPresentation'
+import AccountAuxDialog from './AccountAuxDialog.vue'
+
+const emit = defineEmits(['open-entry', 'select-line'])
 
 const props = defineProps({
   entry: { type: Object, required: true },
@@ -126,8 +154,13 @@ const props = defineProps({
 
 const lineTable = ref(null)
 const selectedIndex = ref(-1)
+const auxDialogVisible = ref(false)
+const selectedAuxItem = ref(null)
+const selectedAuxIndex = ref(0)
+
 watch(() => [props.entry.id, props.items], () => {
   selectedIndex.value = props.items.length ? 0 : -1
+  emit('select-line', props.items[0] || null)
 }, { immediate: true })
 
 const selectedItem = computed(() => props.items[selectedIndex.value] || null)
@@ -151,16 +184,85 @@ const totals = computed(() => props.items.reduce((sum, item) => ({
   credit: sum.credit + (Number(item.creditAmount) || 0),
 }), { debit: 0, credit: 0 }))
 
+const chineseAmount = computed(() => digitUppercase(totals.value.debit || totals.value.credit || 0))
+const isBalanced = computed(() => Math.abs((totals.value.debit || 0) - (totals.value.credit || 0)) < 0.005)
+
 const focusLine = async index => {
   if (!props.items.length) return
   selectedIndex.value = Math.max(0, Math.min(index, props.items.length - 1))
   await nextTick()
   lineTable.value?.querySelector(`[data-line-index="${selectedIndex.value}"]`)?.focus()
 }
+
+const handleRowClick = (item, index) => {
+  selectedIndex.value = index
+  selectedAuxItem.value = item || {}
+  selectedAuxIndex.value = index
+  auxDialogVisible.value = true
+  emit('select-line', item || null)
+}
+
 </script>
 
 <style scoped>
-.voucher-sheet {
+
+.voucher-stamp {
+  position: absolute;
+  top: 14px;
+  right: 28px;
+  border: 2px solid #ef4444;
+  color: #ef4444;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  letter-spacing: 2px;
+  transform: rotate(-8deg);
+  opacity: 0.85;
+  user-select: none;
+  pointer-events: none;
+  background: rgba(254, 242, 242, 0.4);
+}
+
+.voucher-stamp-reversed {
+  border-color: #f59e0b;
+  color: #f59e0b;
+}
+
+.voucher-total-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding-right: 12px;
+  box-sizing: border-box;
+}
+
+.total-chinese {
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--color-text-secondary, #64748b);
+  letter-spacing: 0.5px;
+}
+
+.balance-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-weight: 500;
+}
+
+.balance-tag.is-balanced {
+  color: #16a34a;
+  background: #f0fdf4;
+}
+
+.balance-tag.is-unbalanced {
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+.voucher-sheet { position: relative;
   border: 1px solid var(--color-border-base);
   background: var(--color-bg-base);
   color: var(--color-text-primary);
@@ -234,17 +336,32 @@ const focusLine = async index => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-decoration: none;
 }
 
 .voucher-lines th:last-child,
 .voucher-lines td:last-child { border-right: 0; }
 .voucher-lines th { font-weight: 400; text-align: center; }
 .voucher-lines thead { background: var(--color-bg-section); }
-.voucher-lines tbody tr[data-line-index] { cursor: pointer; color: var(--color-primary-text, var(--color-primary)); }
-.voucher-lines tbody tr[data-line-index]:hover { background: var(--color-bg-hover); }
-.voucher-lines tbody tr.selected-line { background: var(--color-primary); color: var(--color-on-primary); }
-.voucher-lines tbody tr.selected-line:hover { background: var(--color-primary); }
-.voucher-lines tbody tr:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.voucher-lines tbody tr[data-line-index] {
+  cursor: pointer;
+  color: var(--color-text-primary);
+  transition: background-color 0.12s ease;
+}
+.voucher-lines tbody tr[data-line-index]:hover {
+  background: var(--color-bg-hover, #f0f7ff);
+}
+.voucher-lines tbody tr.selected-line {
+  background: var(--color-primary);
+  color: var(--color-on-primary, #ffffff);
+}
+.voucher-lines tbody tr.selected-line:hover {
+  background: var(--color-primary);
+}
+.voucher-lines tbody tr:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
 .voucher-lines .line-number { text-align: center; }
 .voucher-lines .amount { text-align: right; }
 .voucher-lines tfoot th { letter-spacing: 6px; }

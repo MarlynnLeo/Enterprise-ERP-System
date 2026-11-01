@@ -18,7 +18,7 @@ module.exports = {
   getCostCenters: async (req, res) => {
     try {
       const [centers] = await db.pool.execute(`
-                SELECT cc.*, d.name as department_name, cc.manager as manager_name
+                SELECT cc.id, cc.code, cc.name, cc.type, cc.parent_id, cc.department_id, cc.manager, cc.description, cc.is_active, cc.created_at, cc.updated_at, cc.deleted_at, d.name as department_name, cc.manager as manager_name
                 FROM cost_centers cc
                 LEFT JOIN departments d ON cc.department_id = d.id
                 WHERE cc.is_active = 1

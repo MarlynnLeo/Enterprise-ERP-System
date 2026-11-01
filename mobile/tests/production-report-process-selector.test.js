@@ -13,13 +13,13 @@ beforeEach(() => {
     { id: 1, sequence: 1, processName: '前道', status: 'completed' },
     { id: 2, sequence: 2, processName: '末道', status: 'in_progress' },
   ] })
-  productionApi.getTaskReportStats.mockResolvedValue({ data: { reporting_mode: 'process', report_count: 1, remaining_quantity: 100 } })
+  productionApi.getTaskReportStats.mockResolvedValue({ data: { reporting_mode: 'process', report_count: 1, remaining_quantity: 100, reported_quantity: 0 } })
 })
 afterEach(() => wrapper?.unmount())
 test('selects the active process and keeps its identity ready for both mobile report forms', async () => {
   wrapper = mount(Selector, { props: { taskId: 42 } })
   await flushPromises()
-  expect(wrapper.emitted('change').at(-1)[0]).toEqual({ ready: true, processId: 2, processName: '末道' })
+  expect(wrapper.emitted('change').at(-1)[0]).toEqual({ ready: true, taskId: 42, processId: 2, processName: '末道', remainingQuantity: 100, reportedQuantity: 0 })
   expect(productionApi.getTaskReportStats).toHaveBeenLastCalledWith(42, { processId: '2' })
   expect(wrapper.find('option[value=""]').element.disabled).toBe(true)
   expect(wrapper.text()).toContain('本工序剩余可报工：100')

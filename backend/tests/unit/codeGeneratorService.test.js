@@ -1,9 +1,10 @@
 /* global jest, beforeEach, afterEach, describe, test, expect */
-jest.mock('../../src/config/db', () => ({ pool: { query: jest.fn() } }));
+jest.mock('../../src/config/db', () => ({ pool: { query: jest.fn(), getConnection: jest.fn() } }));
 
 const { pool } = require('../../src/config/db');
 const CodeGeneratorService = require('../../src/services/business/CodeGeneratorService');
 const { mapKeysToCamel } = require('../../src/utils/fieldMap');
+let connection;
 
 const makeRule = (overrides = {}) => ({
   id: 10,
@@ -22,6 +23,11 @@ const makeRule = (overrides = {}) => ({
 
 beforeEach(() => {
   pool.query.mockReset();
+  pool.getConnection.mockReset();
+  connection = {
+    query: jest.fn(), beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn(),
+  };
+  pool.getConnection.mockResolvedValue(connection);
   jest.useFakeTimers().setSystemTime(new Date(2026, 8, 12, 10, 0, 0));
 });
 
@@ -44,20 +50,25 @@ describe('compact document numbering', () => {
   });
 
   test('continues the allocated sequence and returns the atomic result without reading another pool connection', async () => {
-    pool.query
+    connection.query
       .mockResolvedValueOnce([[makeRule()]])
       .mockResolvedValueOnce([{ affectedRows: 2, insertId: 2 }]);
 
     await expect(CodeGeneratorService.nextCode('inventory_outbound')).resolves.toBe('OUT260912002');
-    expect(pool.query).toHaveBeenLastCalledWith(expect.stringContaining('LAST_INSERT_ID(current_value + ?)'), ['inventory_outbound', '20260912', 1, 1]);
-    expect(pool.query).toHaveBeenCalledTimes(2);
+    expect(connection.query).toHaveBeenLastCalledWith(expect.stringContaining('LAST_INSERT_ID(current_value + ?)'), ['inventory_outbound', '20260912', 1, 1]);
+    expect(connection.query).toHaveBeenCalledTimes(2);
+    expect(connection.query.mock.calls[0][0]).toContain('FOR UPDATE');
+    expect(connection.commit).toHaveBeenCalledTimes(1);
+    expect(connection.release).toHaveBeenCalledTimes(1);
+    expect(pool.query).not.toHaveBeenCalled();
   });
 
   test('uses the configured start for a new period, not the sequence table primary key', async () => {
     const rule = makeRule({ initial_value: 7, step: 2 });
-    pool.query
+    connection.query
       .mockResolvedValueOnce([[rule]])
-      .mockResolvedValueOnce([{ affectedRows: 1, insertId: 412 }])
+      .mockResolvedValueOnce([{ affectedRows: 1, insertId: 412 }]);
+    pool.query
       .mockResolvedValueOnce([[rule]])
       .mockResolvedValueOnce([[]]);
 
@@ -74,7 +85,7 @@ describe('compact document numbering', () => {
   });
 
   test('retains overflow digits instead of wrapping or truncating to a duplicate code', async () => {
-    pool.query
+    connection.query
       .mockResolvedValueOnce([[makeRule()]])
       .mockResolvedValueOnce([{ affectedRows: 2, insertId: 1000 }]);
 
@@ -83,13 +94,13 @@ describe('compact document numbering', () => {
 
   test('keeps the date and counter period consistent when allocation crosses midnight', async () => {
     jest.setSystemTime(new Date(2026, 8, 12, 23, 59, 59));
-    pool.query.mockResolvedValueOnce([[makeRule()]]).mockImplementationOnce(async () => {
+    connection.query.mockResolvedValueOnce([[makeRule()]]).mockImplementationOnce(async () => {
       jest.setSystemTime(new Date(2026, 8, 13, 0, 0, 0));
       return [{ affectedRows: 2, insertId: 2 }];
     });
 
     await expect(CodeGeneratorService.nextCode('inventory_outbound')).resolves.toBe('OUT260912002');
-    expect(pool.query.mock.calls[1][1][1]).toBe('20260912');
+    expect(connection.query.mock.calls[1][1][1]).toBe('20260912');
   });
 
   test('uses the caller transaction when supplied', async () => {
@@ -102,29 +113,30 @@ describe('compact document numbering', () => {
   });
 
   test('does not allocate when the rule is missing or disabled', async () => {
-    pool.query.mockResolvedValueOnce([[]]);
+    connection.query.mockResolvedValueOnce([[]]);
 
     await expect(CodeGeneratorService.nextCode('inventory_outbound')).rejects.toThrow('编码规则未配置');
-    expect(pool.query).toHaveBeenCalledTimes(1);
+    expect(connection.query).toHaveBeenCalledTimes(1);
+    expect(connection.rollback).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('coding rule configuration and API previews', () => {
   test('creates compact daily rules by default', async () => {
-    pool.query.mockResolvedValueOnce([{ insertId: 10 }]).mockResolvedValueOnce([[makeRule()]]);
+    connection.query.mockResolvedValueOnce([{ insertId: 10 }]).mockResolvedValueOnce([[]]).mockResolvedValueOnce([[makeRule()]]);
 
     await CodeGeneratorService.createRule({ business_type: 'inventory_outbound', name: '出库单', prefix: 'OUT' });
 
-    expect(pool.query.mock.calls[0][1]).toEqual(['inventory_outbound', '出库单', 'OUT', 'YYMMDD', '', 3, 'daily', 1, 1, null, 1]);
+    expect(connection.query.mock.calls[0][1]).toEqual(['inventory_outbound', '出库单', 'OUT', 'YYMMDD', '', 3, 'daily', 1, 1, null, 1]);
   });
 
   test('preserves an empty separator, no date and a zero start on save', async () => {
     const rule = makeRule({ date_format: '', initial_value: 0, reset_cycle: 'none' });
-    pool.query.mockResolvedValueOnce([{ affectedRows: 1 }]).mockResolvedValueOnce([[rule]]);
+    connection.query.mockResolvedValueOnce([[rule]]).mockResolvedValueOnce([[]]).mockResolvedValueOnce([{ affectedRows: 1 }]).mockResolvedValueOnce([[rule]]);
 
     await CodeGeneratorService.updateRule(10, rule);
 
-    expect(pool.query.mock.calls[0][1]).toEqual(['出库单', 'OUT', '', '', 3, 'none', 0, 1, null, 1, 10]);
+    expect(connection.query.mock.calls[2][1]).toEqual(['出库单', 'OUT', '', '', 3, 'none', 0, 1, null, 1, 10]);
   });
 
   test('returns visible previews across the HTTP field mapping and honors the requested page size', async () => {

@@ -67,7 +67,7 @@ const request = (method, urlString, options = {}) => {
         });
       }
 
-      const body = data ? JSON.stringify(data) : null;
+      const body = data ? (typeof data === 'string' ? data : JSON.stringify(data)) : null;
       const isHttps = url.protocol === 'https:';
       const transport = isHttps ? https : http;
       const safeRequestTarget = `${url.origin}${url.pathname}`;
@@ -78,7 +78,11 @@ const request = (method, urlString, options = {}) => {
 
       const requestHeaders = { ...headers };
       if (body) {
-        requestHeaders['Content-Type'] = requestHeaders['Content-Type'] || 'application/json';
+        requestHeaders['Content-Type'] =
+          requestHeaders['Content-Type'] ||
+          (typeof data === 'string'
+            ? 'application/x-www-form-urlencoded; charset=UTF-8'
+            : 'application/json');
         requestHeaders['Content-Length'] = Buffer.byteLength(body);
       }
 

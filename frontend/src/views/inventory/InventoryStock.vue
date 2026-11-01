@@ -144,17 +144,18 @@
     </div>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="库存明细" :loading="loading"
         ref="tableRef"
         :data="tableData"
+        :row-key="stockRecordKey"
         border
         class="table-row-click w-full"
         v-loading="loading"
         @selection-change="handleSelectionChange"
         @sort-change="handleSortChange"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleViewDetail(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleViewDetail(row))">
         <template #empty>
           <EmptyState description="暂无库存数据" />
         </template>
@@ -177,11 +178,9 @@
             {{ formatDateTime(scope.row.updatedAt, 'YYYY-MM-DD HH:mm') }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="180" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
-              
+
               <el-button
                 v-if="isLowStock(scope.row)"
                 size="small"
@@ -192,8 +191,11 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+        <template #batch-actions="{ rows }">
+          <el-button size="small" type="warning" v-permission="'purchase:requisitions:create'"
+            :disabled="!rows.some(isLowStock)" @click="handleBatchQuickPurchase(rows)">批量申购</el-button>
+        </template>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -218,6 +220,9 @@
       mode="view"
       :loading="detailLoading"
       :detail-navigation="stockViewNavigation"
+      :detail-source="tableRef"
+      :detail-record="currentDetail.materialId ? currentDetail : null"
+      :detail-loading="stockDetailBusy"
     >
       <div class="stock-detail-dialog">
       <el-descriptions :column="2" border class="stock-detail-meta">
@@ -242,7 +247,7 @@
             :data="batchInventory"
             class="table-row-click"
             border
-            v-loading="batchLoading"
+            :aria-busy="batchLoading"
             @row-click="(row, column, event) => handleTableRowView(row, column, event, () => showBatchTransactions(row.batchNumber))"
           >
             <el-table-column prop="batchNumber" label="批次号" width="200" show-overflow-tooltip>
@@ -355,7 +360,7 @@
 
         <!-- 采购历史标签页 -->
         <el-tab-pane label="采购历史" name="purchase" v-if="authStore.hasPermission('purchase:receipts:view')">
-          <el-table :data="purchaseHistory" border v-loading="purchaseLoading">
+          <el-table :data="purchaseHistory" border :aria-busy="purchaseLoading">
             <el-table-column prop="receiptNo" label="入库单号" width="120" />
             <el-table-column prop="supplierName" label="供应商" width="230" />
             <el-table-column prop="quantity" label="数量" width="100">
@@ -404,7 +409,7 @@
 
         <!-- 销售历史标签页 -->
         <el-tab-pane label="销售历史" name="sales" v-if="authStore.hasPermission('sales:outbound:view')">
-          <el-table :data="salesHistory" border v-loading="salesLoading">
+          <el-table :data="salesHistory" border :aria-busy="salesLoading">
             <el-table-column prop="outboundNo" label="出库单号" width="130" />
             <el-table-column prop="customerName" label="客户" width="240" />
             <el-table-column prop="quantity" label="数量" width="77">
@@ -495,7 +500,7 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { parseListData, parseResponseData } from '@/utils/responseParser';
-import { ref, onMounted, reactive, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, onDeactivated, reactive, computed, watch } from 'vue'
 import { Download, Plus, ArrowDown, Document, Close, Printer, Select, ShoppingCart } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { inventoryApi, baseDataApi } from '@/api'
@@ -535,6 +540,7 @@ const sortOrder = ref('DESC') // 排序方向
 const locations = ref([])
 const categories = ref([])
 const tableData = ref([])
+const stockRecordKey = item => `${item?.materialId}:${item?.locationId}`
 const {
   previousItem: previousViewStock,
   nextItem: nextViewStock,
@@ -542,7 +548,7 @@ const {
   hasNext: hasNextViewStock,
   setCurrentItem: setCurrentViewStock
 } = useListDetailNavigation(tableData, {
-  getItemKey: (item) => `${item?.materialId}:${item?.locationId}`
+  getItemKey: stockRecordKey
 })
 const loading = ref(false)
 const tableRef = ref(null) // 表格引用
@@ -560,6 +566,10 @@ const statistics = reactive({
 // 明细相关
 const detailDialogVisible = ref(false)
 const detailLoading = ref(false)
+let detailRequestSequence = 0
+let detailLoadedForSession = false
+let purchaseRequestSequence = 0
+let salesRequestSequence = 0
 const currentDetail = ref({})
 const detailRecords = ref([])
 const stockAddDialogVisible = ref(false)
@@ -574,6 +584,8 @@ const purchaseHistory = ref([])
 const salesHistory = ref([])
 const purchaseLoading = ref(false)
 const salesLoading = ref(false)
+const stockDetailBusy = computed(() => detailLoading.value || purchaseLoading.value ||
+  salesLoading.value || loading.value || batchLoading.value)
 // F5: 采购/销售历史分页
 const purchasePagination = reactive({ currentPage: 1, pageSize: getThemeDefaultPageSize(10), total: 0 })
 const salesPagination = reactive({ currentPage: 1, pageSize: getThemeDefaultPageSize(10), total: 0 })
@@ -872,42 +884,45 @@ const handleBatchPrint = async () => {
 
 // 快速申购
 const handleQuickPurchase = (row) => {
+  if (detailDialogVisible.value && stockRecordKey(currentDetail.value) === stockRecordKey(row)) {
+    detailDialogVisible.value = false
+  }
   // 跳转到采购申请页面,并预填物料信息
   router.push({
     path: '/purchase/requisitions',
     query: {
       source: 'quick_purchase',
-      material_id: row.materialId,
-      material_code: row.materialCode,
-      material_name: row.materialName,
+      materialId: row.materialId,
+      materialCode: row.materialCode,
+      materialName: row.materialName,
       current_stock: row.quantity,
-      min_stock: row.minStock,
+      minStock: row.minStock,
       unit: row.unit
     }
   })
 }
+const handleBatchQuickPurchase = rows => {
+  if (!authStore.hasPermission('purchase:requisitions:create')) return
+  const materials = new Map()
+  for (const row of rows.filter(isLowStock)) {
+    if (!row.materialId) continue
+    const quantity = Math.max(1, Number(row.minStock || 0) - Number(row.quantity || 0))
+    const previous = materials.get(String(row.materialId))
+    if (previous) previous.quantity += quantity
+    else materials.set(String(row.materialId), { materialId: Number(row.materialId), materialCode: row.materialCode || '',
+      materialName: row.materialName || '', quantity, unit: row.unit || row.unitName || '' })
+  }
+  if (!materials.size) return
+  detailDialogVisible.value = false
+  router.push({ path: '/purchase/requisitions', query: { source: 'quick_purchase', materials: JSON.stringify([...materials.values()]) } })
+}
 
 // 查看明细
 const handleViewDetail = async (row) => {
+  const request = ++detailRequestSequence
   const materialId = row.materialId
   const locationId = row.locationId
-  currentDetail.value = {
-    ...row,
-    materialId,
-    locationId,
-    materialCode: row.materialCode,
-    materialName: row.materialName,
-    unitName: row.unitName,
-    locationName: row.locationName,
-    categoryName: row.categoryName,
-  }
-  detailRecords.value = [] // 先清空旧数据
-  batchInventory.value = [] // 清空批次库存数据
-  purchaseHistory.value = [] // 清空采购历史
-  salesHistory.value = [] // 清空销售历史
-  activeTab.value = 'batch' // 默认显示批次库存标签页
-  setCurrentViewStock(row)
-
+  const keepDetail = detailLoadedForSession
   detailDialogVisible.value = true
   detailLoading.value = true
 
@@ -917,51 +932,93 @@ const handleViewDetail = async (row) => {
     }
 
     // 并行获取流水记录、批次库存、采购历史、销售历史
-    const tasks = [
+    const results = await Promise.allSettled([
       inventoryApi.getMaterialRecords(materialId, { locationId }),
-      loadBatchInventory(locationId)
-    ]
-    if (authStore.hasPermission('purchase:receipts:view')) {
-      tasks.push(loadPurchaseHistory(materialId))
+      inventoryApi.getBatchInventory({ materialId, locationId }),
+      authStore.hasPermission('purchase:receipts:view')
+        ? inventoryApi.getPurchaseHistory(materialId, { page: 1, pageSize: purchasePagination.pageSize, sortField: 'receiptDate', sortOrder: 'DESC' })
+        : Promise.resolve(null),
+      authStore.hasPermission('sales:outbound:view')
+        ? inventoryApi.getSalesHistory(materialId, { page: 1, pageSize: salesPagination.pageSize, sortField: 'outboundDate', sortOrder: 'DESC' })
+        : Promise.resolve(null)
+    ])
+    if (!isCurrentStockDetail(request)) return
+    if (results[0].status === 'rejected') throw results[0].reason
+    const listResult = result => result.status === 'fulfilled' && result.value
+      ? parseListData(result.value, { enableLog: false }) : []
+    const historyResult = result => {
+      if (result.status !== 'fulfilled' || !result.value) return { list: [], total: 0 }
+      const data = parseResponseData(result.value, {})
+      const list = data.list || data.items || parseListData(result.value, { enableLog: false })
+      return { list, total: Number(data.total) || list.length }
     }
-    if (authStore.hasPermission('sales:outbound:view')) {
-      tasks.push(loadSalesHistory(materialId))
-    }
-    const [recordsResponse] = await Promise.all(tasks)
+    const purchase = historyResult(results[2])
+    const sales = historyResult(results[3])
 
-    // 解析流水记录
-    detailRecords.value = parseListData(recordsResponse, { enableLog: false })
+    // 完整数据一次提交，切换记录期间保留原来的内容和尺寸。
+    currentDetail.value = { ...row, materialId, locationId }
+    detailRecords.value = listResult(results[0])
+    batchInventory.value = listResult(results[1])
+    purchaseHistory.value = purchase.list
+    salesHistory.value = sales.list
+    purchaseLoading.value = false
+    salesLoading.value = false
+    Object.assign(purchasePagination, { currentPage: 1, total: purchase.total })
+    Object.assign(salesPagination, { currentPage: 1, total: sales.total })
+    currentBatchFilter.value = ''
+    recordsDisplayLimit.value = 20
+    activeTab.value = 'batch'
+    setCurrentViewStock(row)
+    detailLoadedForSession = true
+    tableRef.value?.setCurrentRow?.(row)
+    if (results[1].status === 'rejected') ElMessage.error('获取批次库存失败')
   } catch (error) {
+    if (!isCurrentStockDetail(request)) return
     console.error('获取明细失败:', error)
     ElMessage.error(`获取明细失败：${getApiErrorMessage(error, '请稍后重试')}`)
-    detailRecords.value = []
-    batchInventory.value = []
-    purchaseHistory.value = []
-    salesHistory.value = []
+    if (!keepDetail) detailDialogVisible.value = false
   } finally {
-    detailLoading.value = false
+    if (isCurrentStockDetail(request)) detailLoading.value = false
   }
 }
 
+const isCurrentStockDetail = request => detailDialogVisible.value && request === detailRequestSequence
+const clearStockDetail = () => {
+  detailLoadedForSession = false
+  detailRequestSequence += 1
+  purchaseRequestSequence += 1
+  salesRequestSequence += 1
+  detailLoading.value = false
+  purchaseLoading.value = false
+  salesLoading.value = false
+}
+watch(detailDialogVisible, visible => { if (!visible) clearStockDetail() }, { flush: 'sync' })
+onBeforeUnmount(clearStockDetail)
+onDeactivated(() => { detailDialogVisible.value = false; clearStockDetail() })
+
 const handleViewPrevious = () => {
-  if (previousViewStock.value) handleViewDetail(previousViewStock.value)
+  if (!stockDetailBusy.value && previousViewStock.value) handleViewDetail(previousViewStock.value)
 }
 
 const handleViewNext = () => {
-  if (nextViewStock.value) handleViewDetail(nextViewStock.value)
+  if (!stockDetailBusy.value && nextViewStock.value) handleViewDetail(nextViewStock.value)
 }
 
 const stockViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewStock.value,
   hasNext: hasNextViewStock.value,
-  loading: detailLoading.value,
+  loading: stockDetailBusy.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }))
 
 // 加载采购历史
-const loadPurchaseHistory = async (materialId) => {
+const loadPurchaseHistory = async (materialId, context = detailRequestSequence) => {
+  if (!isCurrentStockDetail(context)) return
+  const request = ++purchaseRequestSequence
+  const isCurrent = () => isCurrentStockDetail(context) && request === purchaseRequestSequence
   if (!authStore.hasPermission('purchase:receipts:view')) {
+    purchaseLoading.value = false
     purchaseHistory.value = []
     purchasePagination.total = 0
     return
@@ -976,24 +1033,30 @@ const loadPurchaseHistory = async (materialId) => {
       sortField: 'receiptDate',
       sortOrder: 'DESC'
     })
+    if (!isCurrent()) return
 
     const responseData = parseResponseData(response, {})
     purchaseHistory.value = responseData.list || responseData.items || parseListData(response, { enableLog: false })
     purchasePagination.total = Number(responseData.total) || purchaseHistory.value.length
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取采购历史失败:', error)
     if (error.response?.status === 404) {
     }
     purchaseHistory.value = []
     purchasePagination.total = 0
   } finally {
-    purchaseLoading.value = false
+    if (isCurrent()) purchaseLoading.value = false
   }
 }
 
 // 加载销售历史
-const loadSalesHistory = async (materialId) => {
+const loadSalesHistory = async (materialId, context = detailRequestSequence) => {
+  if (!isCurrentStockDetail(context)) return
+  const request = ++salesRequestSequence
+  const isCurrent = () => isCurrentStockDetail(context) && request === salesRequestSequence
   if (!authStore.hasPermission('sales:outbound:view')) {
+    salesLoading.value = false
     salesHistory.value = []
     salesPagination.total = 0
     return
@@ -1008,33 +1071,20 @@ const loadSalesHistory = async (materialId) => {
       sortField: 'outboundDate',
       sortOrder: 'DESC'
     })
+    if (!isCurrent()) return
 
     const responseData = parseResponseData(response, {})
     salesHistory.value = responseData.list || responseData.items || parseListData(response, { enableLog: false })
     salesPagination.total = Number(responseData.total) || salesHistory.value.length
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取销售历史失败:', error)
     if (error.response?.status === 404) {
     }
     salesHistory.value = []
     salesPagination.total = 0
   } finally {
-    salesLoading.value = false
-  }
-}
-
-// 加载批次库存
-const loadBatchInventory = async (locationId) => {
-  try {
-    const response = await inventoryApi.getBatchInventory({
-      materialId: currentDetail.value.materialId,
-      locationId: locationId
-    })
-    batchInventory.value = parseListData(response, { enableLog: false })
-  } catch (error) {
-    console.error('获取批次库存失败:', error)
-    ElMessage.error('获取批次库存失败')
-    batchInventory.value = []
+    if (isCurrent()) salesLoading.value = false
   }
 }
 
@@ -1254,9 +1304,8 @@ const isOutOfStock = (row) => {
 }
 
 .stock-detail-meta :deep(.el-descriptions__content) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 :deep(.el-table__cell) {

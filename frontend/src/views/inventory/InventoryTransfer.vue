@@ -111,14 +111,15 @@
     </div>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="库存调拨管理" :loading="loading" :batch-actions="batchActions" :batch-loading="transferDetailBusy" :batch-refresh="() => Promise.all([loadTransferList(), loadTransferStats()])"
+        ref="transferTableRef"
         v-loading="loading"
         :data="transferList"
         border
         class="table-row-click w-full"
         @selection-change="handleSelectionChange"
-        @row-click="
+        @row-open="
           (row, column, event) => handleTableRowView(row, column, event, () => viewTransfer(row.id))
         "
       >
@@ -162,16 +163,7 @@
             {{ scope.row.creatorName || scope.row.creator || '未知' }}
           </template>
         </el-table-column>
-        <el-table-column
-          label="操作"
-          min-width="300"
-          fixed="right"
-          align="left"
-          header-align="left"
-          class-name="operation-column"
-          header-class-name="operation-column-header"
-        >
-          <template #default="scope">
+        <template #actions="scope">
             <TableRowActions>
               <el-dropdown
                 v-if="scope.row.status !== 'cancelled' && scope.row.status !== 'completed'"
@@ -232,8 +224,7 @@
               </el-button>
             </TableRowActions>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -252,13 +243,13 @@
     </el-card>
 
     <!-- 新建/编辑调拨单对话框 -->
-    <AppDialog
+    <AppDialog :loading="editLoading"
       v-model="transferDialogVisible"
       :title="dialogType === 'create' ? '新建调拨单' : '编辑调拨单'"
       mode="form"
       wide
     >
-      <div v-loading="editLoading">
+      <div :aria-busy="editLoading">
         <el-form
           :model="transferForm"
           :rules="transferRules"
@@ -444,8 +435,11 @@
       mode="view"
       content-width="wide"
       :detail-navigation="transferViewNavigation"
+      :detail-source="transferTableRef"
+      :detail-record="transferDetail.id ? transferDetail : null"
+      :detail-loading="transferDetailBusy"
     >
-      <div v-loading="detailLoading" id="print-section">
+      <div :aria-busy="detailLoading" id="print-section">
         <el-descriptions :column="3" border>
           <el-descriptions-item label="调拨单号">{{
             transferDetail.transferNo || '-'
@@ -508,7 +502,7 @@
       </div>
       <template #footer>
         <div class="dialog-footer">
-          <el-button v-if="canResubmitTransfer" type="warning" :loading="resubmittingTransfer" @click="handleResubmitTransfer('completed')">重新提交审核</el-button>
+          <el-button v-if="canResubmitTransfer" type="warning" :disabled="transferDetailBusy && !resubmittingTransfer" :loading="resubmittingTransfer" @click="handleResubmitTransfer('completed')">重新提交审核</el-button>
           <el-button @click="viewDialogVisible = false">关闭</el-button>
         </div>
       </template>
@@ -517,6 +511,7 @@
 </template>
 
 <script setup>
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { handleTableRowView } from '@/utils/tableRowView';
 import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, watch, computed } from 'vue';
@@ -594,6 +589,7 @@ const pagination = reactive({
 
 // 其他状态变量
 const loading = ref(false);
+const transferTableRef = ref(null);
 const transferList = ref([]);
 const {
   previousItem: previousViewTransfer,
@@ -610,8 +606,16 @@ const viewDialogVisible = ref(false); // 查看对话框可见性
 const submitting = ref(false); // 提交中状态
 const detailLoading = ref(false); // 详情加载状态
 let detailRequestSequence = 0;
+let detailLoadedForSession = false;
 const resubmittingTransfer = ref(false);
 const editLoading = ref(false); // 编辑加载状态
+const transferEditor = useDialogLoadSession(transferDialogVisible, editLoading);
+onDeactivated(() => { transferDialogVisible.value = false; transferEditor.invalidate(); });
+const transferActionBusy = ref(false);
+const printLoading = ref(false);
+const transferDetailBusy = computed(() => detailLoading.value || loading.value ||
+  editLoading.value || transferDialogVisible.value || submitting.value ||
+  resubmittingTransfer.value || transferActionBusy.value || printLoading.value);
 
 // 表单引用
 const transferFormRef = ref(null);
@@ -686,55 +690,68 @@ const getStatusType = (status) => {
 const viewTransfer = async (id) => {
   if (!id) return;
   const request = ++detailRequestSequence;
+  const keepDetail = detailLoadedForSession;
   viewDialogVisible.value = true;
   detailLoading.value = true;
-  transferDetail.value = { items: [] };
   try {
     const response = await inventoryApi.getTransferDetail(id);
     if (request !== detailRequestSequence || !viewDialogVisible.value) return;
     // 拦截器已解包，response.data 就是业务数据
     transferDetail.value = { ...response.data, items: response.data?.items || [] };
+    setCurrentViewTransfer({ id });
+    detailLoadedForSession = true;
     const row = transferList.value.find((item) => String(item.id) === String(id));
-    if (row) setCurrentViewTransfer(row);
+    if (row) {
+      Object.assign(row, transferDetail.value);
+      transferTableRef.value?.setCurrentRow?.(row);
+    }
   } catch (error) {
     if (request !== detailRequestSequence || !viewDialogVisible.value) return;
     console.error('获取调拨单详情失败:', error);
     ElMessage.error('获取调拨单详情失败');
+    if (!keepDetail) viewDialogVisible.value = false;
   } finally {
     if (request === detailRequestSequence) detailLoading.value = false;
   }
 };
 
-watch(viewDialogVisible, visible => { if (!visible) detailRequestSequence += 1; });
-onBeforeUnmount(() => { detailRequestSequence += 1; });
-onDeactivated(() => { detailRequestSequence += 1; viewDialogVisible.value = false; });
+const clearTransferDetail = () => {
+  detailLoadedForSession = false;
+  detailRequestSequence += 1;
+  detailLoading.value = false;
+};
+watch(viewDialogVisible, visible => { if (!visible) clearTransferDetail(); }, { flush: 'sync' });
+onBeforeUnmount(clearTransferDetail);
+onDeactivated(() => { viewDialogVisible.value = false; clearTransferDetail(); });
 
 const handleViewPrevious = () => {
-  if (previousViewTransfer.value) viewTransfer(previousViewTransfer.value.id);
+  if (!transferDetailBusy.value && previousViewTransfer.value) viewTransfer(previousViewTransfer.value.id);
 };
 
 const handleViewNext = () => {
-  if (nextViewTransfer.value) viewTransfer(nextViewTransfer.value.id);
+  if (!transferDetailBusy.value && nextViewTransfer.value) viewTransfer(nextViewTransfer.value.id);
 };
 
 const transferViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewTransfer.value,
   hasNext: hasNextViewTransfer.value,
-  loading: detailLoading.value,
+  loading: transferDetailBusy.value,
   previous: handleViewPrevious,
   next: handleViewNext,
 }));
 
 // 编辑调拨单
 const editTransfer = async (id) => {
+  const session = transferEditor.begin();
+  if (!session) return;
   dialogType.value = 'edit';
-  transferDialogVisible.value = true;
-  editLoading.value = true;
   try {
     await fetchMaterials();
     await fetchLocations();
+    if (!session.isCurrent()) return;
 
     const response = await inventoryApi.getTransferDetail(id);
+    if (!session.isCurrent()) return;
     // 拦截器已解包，response.data 就是业务数据
     const transferData = response.data;
 
@@ -744,15 +761,32 @@ const editTransfer = async (id) => {
     fillTransferForm(transferData);
     await handleFromLocationChange();
   } catch (error) {
+    if (!session.isCurrent()) return;
     console.error('获取调拨单详情失败:', error);
     ElMessage.error('获取调拨单详情失败');
+    transferDialogVisible.value = false;
   } finally {
-    editLoading.value = false;
+    session.finish();
   }
 };
 
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'inventory:transfer:delete',
+    canRun: row => row.status === 'draft', executeBatch: rows => inventoryApi.batchDeleteTransfers(rows.map(row => row.id)) },
+  ...[
+    { key: 'submit', label: '提交调拨单', status: 'pending', states: ['draft'] },
+    { key: 'complete', label: '完成调拨', status: 'completed', states: ['pending', 'approved'] },
+    { key: 'cancel', label: '取消调拨', status: 'cancelled', states: ['draft', 'pending', 'approved'], type: 'warning' }
+  ].map(action => ({ ...action, type: action.type || 'success', permission: 'inventory:transfer:update',
+    canRun: row => action.states.includes(row.status), execute: row => inventoryApi.updateTransferStatus(row.id, action.status) })),
+  { key: 'resubmit', label: '重新提交财务审核', type: 'warning', permission: 'inventory:transfer:update',
+    canRun: row => row.status === 'completed' && row.financeStatus === 'rejected',
+    execute: row => inventoryApi.updateTransferStatus(row.id, 'completed') }
+];
 // 更新调拨单状态
 const updateStatus = async (id, status) => {
+  if (transferActionBusy.value) return;
+  transferActionBusy.value = true;
   try {
     await ElMessageBox.confirm(`确定要将调拨单状态更新为"${getStatusText(status)}"吗？`, '提示', {
       confirmButtonText: '确定',
@@ -764,11 +798,14 @@ const updateStatus = async (id, status) => {
     ElMessage.success('状态更新成功');
     await loadTransferList();
     loadTransferStats();
+    if (viewDialogVisible.value && String(transferDetail.value.id) === String(id)) await viewTransfer(id);
   } catch (error) {
     if (error !== 'cancel') {
       console.error('更新调拨单状态失败:', error);
       ElMessage.error('更新调拨单状态失败');
     }
+  } finally {
+    transferActionBusy.value = false;
   }
 };
 
@@ -804,6 +841,8 @@ const handleTransferApprovalChanged = async () => {
 
 // 删除调拨单
 const deleteTransfer = async (id) => {
+  if (transferActionBusy.value) return;
+  transferActionBusy.value = true;
   try {
     await ElMessageBox.confirm('确定要删除该调拨单吗？此操作不可逆。', '警告', {
       confirmButtonText: '确定',
@@ -813,6 +852,7 @@ const deleteTransfer = async (id) => {
 
     await inventoryApi.deleteTransfer(id);
     ElMessage.success('删除成功');
+    if (viewDialogVisible.value && String(transferDetail.value.id) === String(id)) viewDialogVisible.value = false;
     await loadTransferList();
     loadTransferStats();
   } catch (error) {
@@ -820,6 +860,8 @@ const deleteTransfer = async (id) => {
       console.error('删除调拨单失败:', error);
       ElMessage.error('删除调拨单失败');
     }
+  } finally {
+    transferActionBusy.value = false;
   }
 };
 
@@ -855,21 +897,20 @@ const handleCurrentChange = async (current) => {
 
 // 打开新建调拨单对话框
 const openTransferDialog = async () => {
+  const session = transferEditor.begin();
+  if (!session) return;
   dialogType.value = 'create';
   resetTransferForm();
-
-  // 先显示对话框，再加载数据
-  transferDialogVisible.value = true;
-  editLoading.value = true;
 
   try {
     // 异步加载基础数据
     await Promise.all([fetchMaterials(), fetchLocations()]);
   } catch (error) {
+    if (!session.isCurrent()) return;
     console.error('加载基础数据失败:', error);
     ElMessage.error('加载基础数据失败，可能需要重新登录');
   } finally {
-    editLoading.value = false;
+    session.finish();
   }
 };
 
@@ -943,6 +984,9 @@ const handleMaterialChange = async (materialId, index) => {
 
 // 处理源库位变更
 const handleFromLocationChange = async () => {
+  const items = transferForm.items;
+  const locationId = transferForm.from_location_id;
+  const isCurrent = () => transferDialogVisible.value && transferForm.items === items && transferForm.from_location_id === locationId;
   // 清空目标库位
   if (transferForm.to_location_id === transferForm.from_location_id) {
     transferForm.to_location_id = '';
@@ -960,6 +1004,7 @@ const handleFromLocationChange = async () => {
       const stockResults = [];
       for (const chunk of chunkArray(queries, BATCH_STOCK_QUERY_LIMIT)) {
         const response = await inventoryApi.getBatchMaterialStock(chunk);
+        if (!isCurrent()) return;
         stockResults.push(...(response.data || []));
       }
       const stockMap = new Map(
@@ -972,6 +1017,7 @@ const handleFromLocationChange = async () => {
         item.availableStock = stockMap.get(Number(item.materialId)) || 0;
       }
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('获取物料库存失败:', error);
       for (const item of transferForm.items) {
         item.availableStock = 0;
@@ -1033,6 +1079,7 @@ const submitTransferForm = async () => {
     };
 
     // 提交表单
+    const updatedTransferId = dialogType.value === 'edit' ? transferForm.id : null;
     if (dialogType.value === 'create') {
       await inventoryApi.createTransfer(formData);
       ElMessage.success('调拨单创建成功');
@@ -1046,6 +1093,9 @@ const submitTransferForm = async () => {
     resetTransferForm();
     await loadTransferList();
     loadTransferStats();
+    if (updatedTransferId && viewDialogVisible.value && String(transferDetail.value.id) === String(updatedTransferId)) {
+      await viewTransfer(updatedTransferId);
+    }
   } catch (error) {
     console.error('提交调拨单失败:', error);
 
@@ -1205,8 +1255,9 @@ const duplicateTransfer = async (id) => {
 
 // 打印调拨单
 const printTransfer = async (id) => {
+  if (printLoading.value) return;
+  printLoading.value = true;
   try {
-    detailLoading.value = true;
     const response = await inventoryApi.getTransferDetail(id);
     const detail = response.data;
 
@@ -1235,7 +1286,7 @@ const printTransfer = async (id) => {
     console.error('打印调拨单失败:', error);
     ElMessage.error('打印调拨单失败');
   } finally {
-    detailLoading.value = false;
+    printLoading.value = false;
   }
 };
 

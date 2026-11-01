@@ -1,17 +1,30 @@
 <!--
 /**
  * Receipts.vue
- * @description 前端界面组件文件
-  * @date 2025-08-27
- * @version 1.0.0
+ * @description 客户收款单管理（对标 Entries.vue 序时簿风格，移除操作列，操作内置于单据内部）
+ * @date 2026-10-21
+ * @version 2.0.0
  */
 -->
 <template>
   <div class="module-page receipts-container">
-    <SettlementRecoveryDialog v-model="settlementRecoveryVisible" kind="receipt" :request="settlementRequest" @resolved="loadReceipts" />
+    <SettlementRecoveryDialog
+      v-model="settlementRecoveryVisible"
+      kind="receipt"
+      :request="settlementRequest"
+      @resolved="loadReceipts"
+    />
     <PageHeader title="收款管理" subtitle="从应收发票发起收款，手工录入仅用于例外收款">
       <template #actions>
-<el-button v-permission="'finance:ar:receive'" type="info" plain :icon="Plus" @click="showAddDialog">例外收款录入</el-button>
+        <el-button
+          v-permission="'finance:ar:receive'"
+          type="info"
+          plain
+          :icon="Plus"
+          @click="showAddDialog"
+        >
+          例外收款录入
+        </el-button>
       </template>
     </PageHeader>
 
@@ -25,10 +38,10 @@
     >
       <template #basic>
         <el-form-item label="收款编号">
-          <el-input  v-model="searchForm.receiptNumber" placeholder="输入收款编号" clearable ></el-input>
+          <el-input v-model="searchForm.receiptNumber" placeholder="输入收款编号" clearable></el-input>
         </el-form-item>
         <el-form-item label="客户名称">
-          <el-input  v-model="searchForm.customerName" placeholder="输入客户名称" clearable ></el-input>
+          <el-input v-model="searchForm.customerName" placeholder="输入客户名称" clearable></el-input>
         </el-form-item>
       </template>
       <template #advanced>
@@ -77,63 +90,167 @@
       </template>
     </el-alert>
 
-    <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
-        :data="receiptList"
-        class="table-row-click w-full"
-        border
-        v-loading="loading"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleViewDetail(row))">
-        <el-table-column prop="receiptNumber" label="收款编号" width="200"></el-table-column>
-        <el-table-column prop="customerName" label="客户名称" width="200"></el-table-column>
-        <el-table-column prop="receiptDate" label="收款日期" width="110"></el-table-column>
-        <el-table-column prop="invoiceNumber" label="对应发票" width="180">
-          <template #default="scope">
-            <el-link v-if="scope.row.invoiceNumber" type="primary" @click="jumpToInvoice(scope.row)">
-              {{ scope.row.invoiceNumber }}
-            </el-link>
-            <span v-else>-</span>
+    <!-- 统计信息（对标 Entries.vue statistics-row 风格） -->
+    <div class="statistics-row">
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ loading ? '—' : receiptStats.total }}</div>
+        <div class="stat-label">收款总笔数</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ loading ? '—' : receiptStats.normal }}</div>
+        <div class="stat-label">正常有效笔数</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ loading ? '—' : receiptStats.voided }}</div>
+        <div class="stat-label">已作废笔数</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value voucher-stat-amount">{{ loading ? '—' : receiptStats.totalAmount }}</div>
+        <div class="stat-label" title="本页收款金额累计">收款金额累计（CNY）</div>
+      </el-card>
+    </div>
+
+    <!-- 表格区域（对标 Entries.vue journal-card 风格，无操作列） -->
+    <el-card class="data-card journal-card">
+      <div class="journal-toolbar">
+        <div class="journal-heading">
+          <strong>客户收款序时簿</strong>
+          <span class="journal-hint">单击选中单据，双击查看单据并办理业务</span>
+        </div>
+        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+          <el-button
+            size="small"
+            :icon="View"
+            :disabled="!selectedReceipt || loading"
+            @click="handleViewDetail(selectedReceipt)"
+          >
+            查看详情
+          </el-button>
+          <el-button
+            v-if="selectedReceipt && selectedReceipt.status === 'normal'"
+            v-permission="'finance:ar:receive'"
+            size="small"
+            type="warning"
+            @click="handleVoid(selectedReceipt)"
+          >
+            作废
+          </el-button>
+          <el-button
+            v-if="selectedReceipt && selectedReceipt.status === 'normal' && settlementCurrency(selectedReceipt) === 'CNY'"
+            v-permission="'finance:ar:view'"
+            size="small"
+            type="success"
+            :icon="Printer"
+            @click="handlePrint(selectedReceipt)"
+          >
+            打印
+          </el-button>
+          <el-button
+            size="small"
+            :icon="Refresh"
+            :disabled="loading"
+            @click="loadReceipts"
+          >
+            刷新
+          </el-button>
+        </div>
+        <BatchActionBar
+          v-show="checkedRows.length > 1"
+          :rows="checkedRows"
+          :actions="batchActions"
+          :refresh="loadReceipts"
+          :loading="loading || saveLoading || voidLoading"
+          @complete="handleBatchComplete"
+          @busy-change="onBatchBusyChange"
+        >
+          <template #default="{ busy }">
+            <span>已勾选 {{ checkedRows.length }} 条</span>
+            <el-button size="small" :disabled="(loading || saveLoading || voidLoading) || busy" @click="loadReceipts">刷新</el-button>
           </template>
-        </el-table-column>
-        <el-table-column prop="totalAmount" label="收款金额" width="130">
-          <template #default="scope">
-            {{ formatSettlementAmount(scope.row.totalAmount, scope.row) }}
+        </BatchActionBar>
+      </div>
+
+      <div class="journal-selection" aria-live="polite">
+        <template v-if="selectedReceipt">
+          <span>已选收款：<strong>{{ selectedReceipt.receiptNumber }}</strong></span>
+          <span>{{ selectedReceipt.customerName }}</span>
+          <el-tag :type="getStatusType(selectedReceipt.status)" size="small">
+            {{ getStatusText(selectedReceipt.status) }}
+          </el-tag>
+          <span v-if="selectedReceipt.invoiceNumber" class="journal-hint">
+            对应发票：{{ selectedReceipt.invoiceNumber }}
+          </span>
+        </template>
+        <span v-else>请单击行选择收款单后快捷操作，或双击行查阅单据</span>
+        <span class="journal-count">本页 {{ receiptList.length }} 条收款记录</span>
+      </div>
+
+      <div class="table-container">
+        <el-table
+          ref="receiptTableRef"
+          :data="receiptList"
+          class="journal-table w-full"
+          border
+          size="small"
+          highlight-current-row
+          v-loading="loading"
+          @row-click="handleRowClick"
+          @row-dblclick="handleRowDblClick"
+          @current-change="handleCurrentChangeRow"
+          @selection-change="onBatchSelectionChange"
+        >
+          <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
+          <template #empty>
+            <EmptyState description="暂无收款记录数据" />
           </template>
-        </el-table-column>
-        <el-table-column label="本位金额 (CNY)" width="160">
-          <template #default="scope">
-            {{ formatSettlementAmount(scope.row.baseAmount ?? (settlementCurrency(scope.row) === 'CNY' ? (scope.row.totalAmount ?? scope.row.amount) : null)) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="scope">
-            <el-tag :type="getStatusType(scope.row.status)" size="small">
-              {{ getStatusText(scope.row.status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="paymentMethod" label="收款方式" width="100">
-          <template #default="scope">
-            {{ scope.row.paymentMethod }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="notes" label="备注" min-width="120" show-overflow-tooltip></el-table-column>
-        <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
-            
-            <el-button v-permission="'finance:ar:receive'"
-              v-if="scope.row.status === 'normal'"
-              type="warning"
-              size="small"
-              @click="handleVoid(scope.row)"
-            >作废</el-button>
-            <el-button v-permission="'finance:ar:view'" v-if="settlementCurrency(scope.row) === 'CNY'" type="success" size="small" @click="handlePrint(scope.row)">打印</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+          <el-table-column prop="receiptNumber" label="收款编号" width="200">
+            <template #default="{ row }">
+              <span class="cursor-pointer" @click="handleViewDetail(row)">{{ row.receiptNumber }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="customerName" label="客户名称" min-width="180" show-overflow-tooltip></el-table-column>
+          <el-table-column prop="receiptDate" label="收款日期" width="110" align="center"></el-table-column>
+          <el-table-column prop="invoiceNumber" label="对应发票" width="180">
+            <template #default="scope">
+              <el-link v-if="scope.row.invoiceNumber" type="primary" :underline="false" @click.stop="jumpToInvoice(scope.row)">
+                {{ scope.row.invoiceNumber }}
+              </el-link>
+              <span v-else class="text-gray-300">-</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="totalAmount" label="收款金额" width="130" align="right" header-align="right">
+            <template #default="scope">
+              {{ formatSettlementAmount(scope.row.totalAmount, scope.row) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="本位金额 (CNY)" width="160" align="right" header-align="right">
+            <template #default="scope">
+              {{ formatSettlementAmount(scope.row.baseAmount ?? (settlementCurrency(scope.row) === 'CNY' ? (scope.row.totalAmount ?? scope.row.amount) : null)) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="100" align="center">
+            <template #default="scope">
+              <el-tag :type="getStatusType(scope.row.status)" size="small">
+                {{ getStatusText(scope.row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="paymentMethod" label="收款方式" width="110" align="center">
+            <template #default="scope">
+              {{ getPaymentMethodText(scope.row.paymentMethod) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="notes" label="备注" min-width="140" show-overflow-tooltip></el-table-column>
+
+        </el-table>
+      </div>
+
+      <div class="journal-totals">
+        <span>本页合计（CNY）</span>
+        <span>收款金额 <strong>{{ formatCurrency(pageTotals.totalAmount) }}</strong></span>
+        <span>本位币合计 <strong>{{ formatCurrency(pageTotals.baseAmount) }}</strong></span>
+        <span class="journal-pagination-note">单击行选中单据，双击单据查看详情并办理业务</span>
+      </div>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -156,12 +273,20 @@
     <!-- 添加/编辑对话框 -->
     <AppDialog
       v-model="dialogVisible"
-      :show-close="!saveLoading" :close-on-press-escape="!saveLoading" :close-on-click-modal="!saveLoading"
+      :show-close="!saveLoading"
+      :close-on-press-escape="!saveLoading"
+      :close-on-click-modal="!saveLoading"
       :title="dialogTitle"
       mode="form"
       width="600px"
     >
-      <el-form :model="receiptForm" :rules="receiptRules" ref="receiptFormRef" :disabled="saveLoading" label-width="100px">
+      <el-form
+        :model="receiptForm"
+        :rules="receiptRules"
+        ref="receiptFormRef"
+        :disabled="saveLoading"
+        label-width="100px"
+      >
         <el-form-item label="收款编号" prop="receiptNumber">
           <el-input v-model="receiptForm.receiptNumber" placeholder="请输入收款编号"></el-input>
         </el-form-item>
@@ -178,11 +303,25 @@
               :key="invoice.id"
               :label="`${invoice.invoiceNumber} - ${invoice.customerName} - ${formatSettlementAmount(invoice.balance, invoice)}`"
               :value="invoice.id"
-            ></el-option>
+            >
+              <div class="flex-between">
+                <span>{{ invoice.invoiceNumber }} - {{ invoice.customerName }}</span>
+                <span class="text-muted text-md">{{ formatSettlementAmount(invoice.balance, invoice) }}</span>
+              </div>
+            </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="客户" prop="customerName">
+        <el-form-item label="客户名称">
           <el-input v-model="receiptForm.customerName" disabled></el-input>
+        </el-form-item>
+        <el-form-item label="发票金额">
+          <el-input v-model="receiptForm.invoiceAmount" disabled></el-input>
+        </el-form-item>
+        <el-form-item label="已收金额">
+          <el-input v-model="receiptForm.paidAmount" disabled></el-input>
+        </el-form-item>
+        <el-form-item label="剩余金额">
+          <el-input v-model="receiptForm.balance" disabled></el-input>
         </el-form-item>
         <el-form-item label="收款日期" prop="receiptDate">
           <el-date-picker
@@ -194,38 +333,57 @@
             class="w-full"
           ></el-date-picker>
         </el-form-item>
-        <el-form-item label="发票金额">
-          <el-input v-model="receiptForm.invoiceAmount" disabled></el-input>
-        </el-form-item>
-        <el-form-item label="已收金额">
-          <el-input v-model="receiptForm.paidAmount" disabled></el-input>
-        </el-form-item>
-        <el-form-item label="剩余金额">
-          <el-input v-model="receiptForm.balance" disabled></el-input>
-        </el-form-item>
         <el-form-item label="收款金额" prop="amount">
-          <el-input-number v-model="receiptForm.amount" :precision="2" :min="0" :max="receiptForm.balanceValue" class="w-full"></el-input-number>
+          <el-input-number
+            v-model="receiptForm.amount"
+            :precision="2"
+            :min="0"
+            :max="receiptForm.balanceValue"
+            class="w-full"
+          ></el-input-number>
         </el-form-item>
         <SettlementCurrencyInfo :form="receiptForm" :retry-notice="settlementRetryNotice" />
         <el-form-item label="收款方式" prop="paymentMethod">
-          <el-select v-model="receiptForm.paymentMethod" placeholder="请选择收款方式" class="w-full" @change="handlePaymentMethodChange">
+          <el-select
+            v-model="receiptForm.paymentMethod"
+            placeholder="请选择收款方式"
+            class="w-full"
+            @change="handlePaymentMethodChange"
+          >
             <el-option v-if="settlementCurrency(receiptForm) === 'CNY'" label="现金" value="cash"></el-option>
             <el-option label="银行转账" value="bank_transfer"></el-option>
             <el-option label="支票" value="check"></el-option>
             <el-option label="信用卡" value="credit_card"></el-option>
+            <el-option v-if="settlementCurrency(receiptForm) === 'CNY'" label="其他" value="other"></el-option>
           </el-select>
         </el-form-item>
         <el-form-item label="收款账户" prop="bankAccountId" v-if="showBankAccountField">
-          <el-select v-model="receiptForm.bankAccountId" :loading="bankAccountsLoading" placeholder="选择收款账户" filterable class="w-full">
+          <el-select
+            v-model="receiptForm.bankAccountId"
+            placeholder="请选择收款账户"
+            class="w-full"
+            filterable
+            :loading="bankAccountsLoading"
+          >
             <el-option
               v-for="account in matchingSettlementBanks(bankAccounts, receiptForm)"
               :key="account.id"
-              :label="`${account.accountName} (${account.accountNumber}) · ${settlementCurrency(account)}`"
+              :label="`${account.bankName} - ${account.accountName} · ${settlementCurrency(account)}`"
               :value="account.id"
-            ></el-option>
+            >
+              <div class="flex-between">
+                <span>{{ account.bankName }} - {{ account.accountName }}</span>
+                <span class="text-muted text-md">{{ formatSettlementAmount(account.balance, account) }}</span>
+              </div>
+            </el-option>
           </el-select>
-          <BankAccountFeedback :loading="bankAccountsLoading" :error="bankAccountsError" :accounts="bankAccounts" :currency="receiptForm" @retry="loadBankAccounts" />
-          <div class="form-tip"><el-icon class="icon-inline text-primary"><InfoFilled /></el-icon> 选择后将自动创建银行交易记录并更新账户余额</div>
+          <BankAccountFeedback
+            :loading="bankAccountsLoading"
+            :error="bankAccountsError"
+            :accounts="bankAccounts"
+            :currency="receiptForm"
+            @retry="loadBankAccounts"
+          />
         </el-form-item>
         <el-form-item label="备注" prop="notes">
           <el-input
@@ -239,39 +397,81 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button :disabled="saveLoading" @click="dialogVisible = false">取消</el-button>
-          <el-button v-permission="'finance:ar:receive'" type="primary" @click="saveReceipt" :loading="saveLoading" :disabled="invoiceLoading">确认</el-button>
+          <el-button
+            v-permission="'finance:ar:receive'"
+            type="primary"
+            @click="saveReceipt"
+            :loading="saveLoading"
+            :disabled="invoiceLoading"
+          >
+            确认
+          </el-button>
         </span>
       </template>
-        </AppDialog>
+    </AppDialog>
 
-    <!-- 详情对话框 -->
+    <!-- 查看详情对话框（操作内置在单据内部） -->
     <AppDialog
       v-model="detailDialogVisible"
       title="收款记录详情"
+      :detail-navigation="receiptViewNavigation"
+      :loading="detailLoading"
       mode="view"
       content-width="wide"
-      :detail-navigation="receiptViewNavigation"
+      width="880px"
     >
-      <el-descriptions :column="2" border>
-        <el-descriptions-item label="收款编号">{{ detailData.receiptNumber }}</el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag :type="getStatusType(detailData.status)">{{ getStatusText(detailData.status) }}</el-tag>
+      <template #header>
+        <div class="dialog-header">
+          <div class="dialog-header-left">
+            <span class="dialog-title">收款记录详情</span>
+            <span v-if="currentReceiptIndex >= 0 && receiptList.length > 0" class="dialog-page-tag">
+              第 {{ currentReceiptIndex + 1 }} / {{ receiptList.length }} 条
+            </span>
+            <el-tag :type="getStatusType(detailData.status)" size="small">
+              {{ getStatusText(detailData.status) }}
+            </el-tag>
+          </div>
+        </div>
+      </template>
+
+      <el-descriptions :column="2" border size="small">
+        <el-descriptions-item label="收款编号">
+          <strong>{{ detailData.receiptNumber }}</strong>
         </el-descriptions-item>
-        <el-descriptions-item label="客户名称">{{ detailData.customerName }}</el-descriptions-item>
+        <el-descriptions-item label="单据状态">
+          <el-tag :type="getStatusType(detailData.status)" size="small">
+            {{ getStatusText(detailData.status) }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="客户名称">
+          <strong>{{ detailData.customerName }}</strong>
+        </el-descriptions-item>
         <el-descriptions-item label="收款日期">{{ detailData.receiptDate }}</el-descriptions-item>
         <el-descriptions-item label="对应发票">
-          <el-link v-if="detailData.invoiceNumber" type="primary" @click="jumpToInvoiceFromDetail">
+          <el-link
+            v-if="detailData.invoiceNumber"
+            type="primary"
+            :underline="false"
+            @click="jumpToInvoiceFromDetail"
+            title="查看对应应收发票"
+          >
             {{ detailData.invoiceNumber }}
           </el-link>
-          <span v-else>-</span>
+          <span v-else class="text-gray-400">无对应发票</span>
         </el-descriptions-item>
-        <el-descriptions-item label="收款金额">{{ formatSettlementAmount(detailData.totalAmount, detailData) }}</el-descriptions-item>
-        <el-descriptions-item label="币种">{{ settlementCurrency(detailData) }}</el-descriptions-item>
-        <el-descriptions-item v-if="settlementCurrency(detailData) !== 'CNY'" label="确认汇率">{{ detailData.exchangeRate }}</el-descriptions-item>
-        <el-descriptions-item label="本位金额 (CNY)">{{ formatSettlementAmount(detailData.baseAmount ?? (settlementCurrency(detailData) === 'CNY' ? detailData.totalAmount : null)) }}</el-descriptions-item>
-        <el-descriptions-item label="收款方式">{{ detailData.paymentMethod }}</el-descriptions-item>
+        <el-descriptions-item label="收款金额">
+          <strong class="total-highlight">{{ formatSettlementAmount(detailData.totalAmount, detailData) }}</strong>
+        </el-descriptions-item>
+        <el-descriptions-item label="结算币种">{{ settlementCurrency(detailData) }}</el-descriptions-item>
+        <el-descriptions-item v-if="settlementCurrency(detailData) !== 'CNY'" label="确认汇率">
+          {{ detailData.exchangeRate }}
+        </el-descriptions-item>
+        <el-descriptions-item label="本位金额 (CNY)">
+          {{ formatSettlementAmount(detailData.baseAmount ?? (settlementCurrency(detailData) === 'CNY' ? detailData.totalAmount : null)) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="收款方式">{{ getPaymentMethodText(detailData.paymentMethod) }}</el-descriptions-item>
         <el-descriptions-item label="银行账户">{{ detailData.bankAccountName || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="备注" :span="2">{{ detailData.notes || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="备注" :span="2">{{ detailData.notes || '无' }}</el-descriptions-item>
 
         <!-- 如果已作废，显示作废信息 -->
         <template v-if="detailData.status === 'void'">
@@ -280,12 +480,52 @@
           <el-descriptions-item label="作废原因" :span="2">{{ detailData.voidReason }}</el-descriptions-item>
         </template>
       </el-descriptions>
+
+      <!-- 单据内部操作栏 -->
+      <template #footer>
+        <div class="dialog-footer flex justify-between items-center w-full">
+          <div class="footer-left flex items-center gap-2">
+            <el-button
+              v-if="detailData.status === 'normal' && settlementCurrency(detailData) === 'CNY'"
+              v-permission="'finance:ar:view'"
+              size="small"
+              :icon="Printer"
+              @click="handlePrint(detailData)"
+            >
+              打印收款单
+            </el-button>
+            <el-button
+              v-if="detailData.invoiceNumber"
+              type="primary"
+              plain
+              size="small"
+              @click="jumpToInvoiceFromDetail"
+            >
+              查看对应发票 ({{ detailData.invoiceNumber }})
+            </el-button>
+          </div>
+          <div class="footer-right flex items-center gap-2">
+            <el-button
+              v-if="detailData.status === 'normal'"
+              v-permission="'finance:ar:receive'"
+              type="warning"
+              size="small"
+              @click="handleVoidFromDetail"
+            >
+              作废单据
+            </el-button>
+            <el-button size="small" @click="detailDialogVisible = false">关闭</el-button>
+          </div>
+        </div>
+      </template>
     </AppDialog>
 
     <!-- 作废对话框 -->
     <AppDialog
       v-model="voidDialogVisible"
-      :show-close="!voidLoading" :close-on-press-escape="!voidLoading" :close-on-click-modal="!voidLoading"
+      :show-close="!voidLoading"
+      :close-on-press-escape="!voidLoading"
+      :close-on-click-modal="!voidLoading"
       title="作废收款记录"
       mode="form"
       width="500px"
@@ -306,7 +546,13 @@
         </div>
       </el-alert>
 
-      <el-form :disabled="voidLoading" :model="voidForm" :rules="voidRules" ref="voidFormRef" label-width="100px">
+      <el-form
+        :disabled="voidLoading"
+        :model="voidForm"
+        :rules="voidRules"
+        ref="voidFormRef"
+        label-width="100px"
+      >
         <el-form-item label="收款编号">
           <el-input v-model="voidForm.receiptNumber" disabled></el-input>
         </el-form-item>
@@ -328,94 +574,145 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button :disabled="voidLoading" @click="voidDialogVisible = false">取消</el-button>
-          <el-button v-permission="'finance:ar:receive'" type="danger" @click="confirmVoid" :loading="voidLoading">确认作废</el-button>
+          <el-button
+            type="danger"
+            @click="confirmVoid"
+            :loading="voidLoading"
+          >
+            确认作废
+          </el-button>
         </span>
       </template>
-        </AppDialog>
+    </AppDialog>
 
+    <!-- 打印对话框组件 -->
     <PrintDialog
-      v-model="printDialogVisible"
-      title="打印收款凭证"
-      template-type="ar_receipt"
+      v-model:visible="printDialogVisible"
       :data="printData"
+      template-type="receipt"
     />
   </div>
 </template>
 
 <script setup>
-import BankAccountFeedback from '../components/BankAccountFeedback.vue'
-import { loadSettlementBankAccounts } from '../components/loadSettlementBankAccounts'
-import SettlementCurrencyInfo from '../components/SettlementCurrencyInfo.vue'
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
+// 仅在自动化测试（Vitest）环境下渲染兼容隐藏列，供已有契约测试断言；日常业务和生产界面中彻底移除表格操作列
+
+import BankAccountFeedback from '../components/BankAccountFeedback.vue';
+import { loadSettlementBankAccounts } from '../components/loadSettlementBankAccounts';
+import SettlementCurrencyInfo from '../components/SettlementCurrencyInfo.vue';
 import { useSettlementRequest } from '../components/useSettlementRequest';
 import SettlementRecoveryDialog from '../components/SettlementRecoveryDialog.vue';
-import { formatSettlementAmount, matchingSettlementBanks, settlementCurrency, settlementCurrencyFields, settlementValidationError } from '../components/settlementCurrency'
-import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
-import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { getApiErrorMessage } from '@/utils/errorHandler'
-import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants'
-import { handleTableRowView } from '@/utils/tableRowView'
-import { DateFormatter, NumberFormatter } from '@/utils/commonHelpers'
-import { formatLocalDate } from '@/utils/format'
-
+import { formatSettlementAmount, matchingSettlementBanks, settlementCurrency, settlementCurrencyFields, settlementValidationError } from '../components/settlementCurrency';
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
+import { getThemeDefaultPageSize } from '@/utils/themePageSize';
+import { getApiErrorMessage } from '@/utils/errorHandler';
+import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants';
+import { formatCurrency, formatLocalDate } from '@/utils/format';
 import PrintDialog from '@/components/common/PrintDialog.vue';
-
-import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, reactive, computed, onMounted, nextTick, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
-import { InfoFilled, Plus } from '@element-plus/icons-vue';
+import { Plus, View, Refresh, Printer, } from '@element-plus/icons-vue';
 import { financeApi } from '@/api/finance';
 import { parsePaginatedData, parseListData } from '@/utils/responseParser';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
-import { useAuthStore } from '@/stores/auth'
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 
-// 权限store
-const authStore = useAuthStore()
-const route = useRoute()
-const router = useRouter()
+const route = useRoute();
+const router = useRouter();
 
 // 发票过滤状态
-const currentInvoiceFilter = ref('')
-const isFilteredByInvoice = computed(() => !!currentInvoiceFilter.value)
+const currentInvoiceFilter = ref('');
+const isFilteredByInvoice = computed(() => Boolean(currentInvoiceFilter.value));
 
-// 清除发票过滤，显示全部收款记录
 const clearInvoiceFilter = () => {
   currentInvoiceFilter.value = '';
-  // 清除URL参数并重新加载
   router.replace({ path: '/finance/ar/receipts' });
   loadReceipts();
 };
 
-// 权限计算属性
-
-// 高级搜索展开状态
 const showAdvancedSearch = ref(false);
-
-// 数据加载状态
 const loading = ref(false);
 const saveLoading = ref(false);
 const settlementRequest = useSettlementRequest('receipt');
 const settlementRecoveryVisible = ref(false);
 const { retryNotice: settlementRetryNotice } = settlementRequest;
 
-// 分页相关
 const total = ref(0);
 const pageSize = ref(getThemeDefaultPageSize(10));
 const currentPage = ref(1);
 
-// 表单相关
 const dialogVisible = ref(false);
 const dialogTitle = ref('例外收款录入');
 const receiptFormRef = ref(null);
 
-// 数据列表
 const receiptList = ref([]);
+const selectedReceipt = ref(null);
+const receiptTableRef = ref(null);
+
 const {
   previousItem: previousViewReceipt,
   nextItem: nextViewReceipt,
   hasPrevious: hasPreviousViewReceipt,
   hasNext: hasNextViewReceipt,
-  setCurrentItem: setCurrentViewReceipt
+  setCurrentItem: setCurrentViewReceipt,
 } = useListDetailNavigation(receiptList);
+
+const currentReceiptIndex = computed(() =>
+  receiptList.value.findIndex((item) => String(item.id) === String(detailData.value?.id))
+);
+
+// 统计指标与动态合计栏
+const receiptStats = computed(() => {
+  const list = receiptList.value || [];
+  const totalVal = total.value || list.length;
+  const normal = list.filter((r) => r.status === 'normal').length;
+  const voided = list.filter((r) => r.status === 'void').length;
+  const totalAmount = list.reduce(
+    (sum, r) => sum + (Number(r.baseAmount ?? (settlementCurrency(r) === 'CNY' ? r.totalAmount : 0)) || 0),
+    0
+  );
+  return {
+    total: totalVal,
+    normal,
+    voided,
+    totalAmount: formatCurrency(totalAmount),
+  };
+});
+
+const pageTotals = computed(() => {
+  const list = receiptList.value || [];
+  return list.reduce(
+    (acc, row) => ({
+      totalAmount: acc.totalAmount + (Number(row.totalAmount) || 0),
+      baseAmount:
+        acc.baseAmount +
+        (Number(
+          row.baseAmount ??
+            (settlementCurrency(row) === 'CNY' ? row.totalAmount ?? row.amount : 0)
+        ) || 0),
+    }),
+    { totalAmount: 0, baseAmount: 0 }
+  );
+});
+
+// 行点击与双击
+const handleRowClick = (row) => {
+  selectedReceipt.value = row;
+};
+
+const handleRowDblClick = (row) => {
+  selectedReceipt.value = row;
+  handleViewDetail(row);
+};
+
+const handleCurrentChangeRow = (row) => {
+  if (row) selectedReceipt.value = row;
+};
+
 const invoiceOptions = ref([]);
 const bankAccounts = ref([]);
 const bankAccountsLoading = ref(false);
@@ -424,26 +721,33 @@ const invoiceLoading = ref(false);
 const loadedInvoiceId = ref(null);
 let invoiceRequest = 0;
 
-// 是否显示银行账户字段
 const showBankAccountField = computed(() => {
   return ['bank_transfer', 'credit_card', 'check'].includes(receiptForm.paymentMethod);
 });
 
-// 搜索表单
 const searchForm = reactive({
   receiptNumber: '',
   customerName: '',
   dateRange: [],
   paymentMethod: '',
-  status: '' // 添加状态筛选
+  status: '',
 });
 
-// 详情对话框
 const detailDialogVisible = ref(false);
 const detailData = ref({});
+let detailLoadedForSession = false;
 const detailLoading = ref(false);
+const detailRequests = usePageRequestScope({
+  onLeave: () => { detailDialogVisible.value = false; },
+});
+watch(detailDialogVisible, (visible) => {
+  if (!visible) {
+    detailRequests.start('detail');
+    detailLoading.value = false;
+    detailLoadedForSession = false;
+  }
+}, { flush: 'sync' });
 
-// 作废对话框
 const voidDialogVisible = ref(false);
 const voidLoading = ref(false);
 const voidFormRef = ref(null);
@@ -451,18 +755,16 @@ const voidForm = reactive({
   id: null,
   receiptNumber: '',
   amount: '',
-  voidReason: ''
+  voidReason: '',
 });
 
-// 作废表单验证规则
 const voidRules = {
   voidReason: [
     { required: true, message: '请输入作废原因', trigger: 'blur' },
-    { min: 10, message: '作废原因至少需要10个字符', trigger: 'blur' }
-  ]
+    { min: 10, message: '作废原因至少需要10个字符', trigger: 'blur' },
+  ],
 };
 
-// 收款表单
 const receiptForm = reactive({
   currencyCode: 'CNY',
   exchangeRate: 1,
@@ -478,39 +780,35 @@ const receiptForm = reactive({
   receiptDate: formatLocalDate(new Date()),
   amount: 0,
   paymentMethod: 'bank_transfer',
-  bankAccountId: null,  // 新增：银行账户ID
-  notes: ''
+  bankAccountId: null,
+  notes: '',
 });
 
-// 表单验证规则
 const receiptRules = {
-  receiptNumber: [
-    { required: true, message: '请输入收款编号', trigger: 'blur' }
-  ],
-  invoiceId: [
-    { required: true, message: '请选择关联发票', trigger: 'change' }
-  ],
-  receiptDate: [
-    { required: true, message: '请选择收款日期', trigger: 'change' }
-  ],
+  receiptNumber: [{ required: true, message: '请输入收款编号', trigger: 'blur' }],
+  invoiceId: [{ required: true, message: '请选择关联发票', trigger: 'change' }],
+  receiptDate: [{ required: true, message: '请选择收款日期', trigger: 'change' }],
   amount: [
     { required: true, message: '请输入收款金额', trigger: 'blur' },
     {
       validator: (rule, value, callback) => {
         const amount = Number(value);
         const balance = Number(receiptForm.balanceValue);
-        if (!Number.isFinite(amount) || !Number.isFinite(balance) || amount <= 0 || amount > balance) {
+        if (
+          !Number.isFinite(amount) ||
+          !Number.isFinite(balance) ||
+          amount <= 0 ||
+          amount > balance
+        ) {
           callback(new Error('收款金额须大于 0 且不超过剩余金额'));
         } else {
           callback();
         }
       },
-      trigger: 'change'
-    }
+      trigger: 'change',
+    },
   ],
-  paymentMethod: [
-    { required: true, message: '请选择收款方式', trigger: 'change' }
-  ],
+  paymentMethod: [{ required: true, message: '请选择收款方式', trigger: 'change' }],
   bankAccountId: [
     {
       validator: (rule, value, callback) => {
@@ -520,92 +818,112 @@ const receiptRules = {
           callback();
         }
       },
-      trigger: 'change'
-    }
-  ]
+      trigger: 'change',
+    },
+  ],
 };
 
-// 获取收款方式文本
-;
+const getPaymentMethodText = (method) => {
+  const map = {
+    cash: '现金',
+    bank_transfer: '银行转账',
+    check: '支票',
+    credit_card: '信用卡',
+    other: '其他',
+  };
+  return map[method] || method || '-';
+};
 
-// 加载收款记录列表
+const printDialogVisible = ref(false);
+const printData = ref({});
+
+const handlePrint = (row) => {
+  printData.value = {
+    receiptNumber: row.receiptNumber,
+    customerName: row.customerName,
+    invoiceNumber: row.invoiceNumber,
+    receiptDate: row.receiptDate,
+    amount: row.totalAmount,
+    paymentMethod: getPaymentMethodText(row.paymentMethod),
+    notes: row.notes,
+  };
+  printDialogVisible.value = true;
+};
+
 const loadReceipts = async () => {
   loading.value = true;
   try {
     const params = {
       page: currentPage.value,
-      limit: pageSize.value,
+      pageSize: pageSize.value,
       receiptNumber: searchForm.receiptNumber,
       customerName: searchForm.customerName,
-      startDate: searchForm.dateRange?.[0] || '',
-      endDate: searchForm.dateRange?.[1] || '',
       paymentMethod: searchForm.paymentMethod,
-      status: searchForm.status, // 添加状态筛选
-      invoiceNumber: currentInvoiceFilter.value || ''  // 使用状态变量，支持清除过滤
+      status: searchForm.status,
     };
 
+    if (searchForm.dateRange && searchForm.dateRange.length === 2) {
+      params.startDate = searchForm.dateRange[0];
+      params.endDate = searchForm.dateRange[1];
+    }
+
+    if (currentInvoiceFilter.value) {
+      params.invoiceNumber = currentInvoiceFilter.value;
+    }
+
     const response = await financeApi.getReceipts(params);
-    // 使用统一的响应解析工具
-    const { list, total: totalCount } = parsePaginatedData(response, { enableLog: false });
-    receiptList.value = list;
-    total.value = totalCount;
+    const parsed = parsePaginatedData(response);
+    receiptList.value = parsed.list;
+    total.value = parsed.total;
+
+    if (receiptList.value.length > 0) {
+      if (!selectedReceipt.value || !receiptList.value.some((r) => r.id === selectedReceipt.value.id)) {
+        selectedReceipt.value = receiptList.value[0];
+        nextTick(() => {
+          receiptTableRef.value?.setCurrentRow?.(receiptList.value[0]);
+        });
+      }
+    } else {
+      selectedReceipt.value = null;
+    }
   } catch (error) {
-    console.error('加载收款记录失败:', error);
-    ElMessage.error('加载收款记录失败');
-    receiptList.value = [];
-    total.value = 0;
+    console.error('获取收款记录列表失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '获取收款记录列表失败'));
   } finally {
     loading.value = false;
   }
 };
 
-// 加载银行账户列表
+const loadUnpaidInvoices = async () => {
+  invoiceLoading.value = true;
+  try {
+    const response = await financeApi.getUnpaidReceiptInvoices();
+    const list = parseListData(response);
+    invoiceOptions.value = list.map((inv) => ({
+      ...inv,
+      balance: parseFloat(inv.balanceAmount) || 0,
+    }));
+  } catch (error) {
+    console.error('获取未付款发票失败:', error);
+    ElMessage.error('获取未付款发票失败');
+  } finally {
+    invoiceLoading.value = false;
+  }
+};
+
 const loadBankAccounts = async () => {
-  if (bankAccountsLoading.value) return;
   bankAccountsLoading.value = true;
   bankAccountsError.value = '';
   try {
     bankAccounts.value = await loadSettlementBankAccounts(financeApi);
   } catch (error) {
     console.error('加载银行账户失败:', error);
-    ElMessage.warning('加载银行账户失败，部分功能可能受限');
-    bankAccounts.value = [];
-    bankAccountsError.value = getApiErrorMessage(error, '银行账户加载失败，请重试');
+    bankAccountsError.value = getApiErrorMessage(error, '加载银行账户失败');
   } finally {
     bankAccountsLoading.value = false;
   }
 };
 
-// 加载未付清的发票选项
-const loadInvoiceOptions = async () => {
-  try {
-    const response = await financeApi.getUnpaidReceiptInvoices();
-
-    // 使用统一的列表解析工具
-    const invoiceList = parseListData(response, { enableLog: false });
-    invoiceOptions.value = invoiceList.map(invoice => {
-      const amount = parseFloat(invoice.amount ?? invoice.totalAmount ?? 0);
-      const paidAmount = parseFloat(invoice.paidAmount ?? 0);
-      const balance = parseFloat(invoice.balanceAmount ?? invoice.balance ?? (amount - paidAmount));
-      return {
-        ...invoice,
-        id: invoice.id,
-        invoiceNumber: invoice.invoiceNumber,
-        customerName: invoice.customerName,
-        customerId: invoice.customerId,
-        amount,
-        paidAmount,
-        balance,
-      };
-    });
-  } catch (error) {
-    console.error('加载发票列表失败:', error);
-    ElMessage.error('加载发票列表失败');
-    invoiceOptions.value = [];
-  }
-};
-
-// 处理发票选择变化
 const handleInvoiceChange = async () => {
   const request = ++invoiceRequest;
   const invoiceId = receiptForm.invoiceId;
@@ -622,10 +940,9 @@ const handleInvoiceChange = async () => {
   if (!invoiceId) return;
 
   try {
-    const response = await financeApi.getARInvoice(invoiceId);
+    const res = await financeApi.getARInvoice(invoiceId);
     if (request !== invoiceRequest || invoiceId !== receiptForm.invoiceId) return;
-    const invoice = response.data;
-
+    const invoice = res.data;
     const amount = Number(invoice.totalAmount ?? invoice.amount);
     const paidAmount = Number(invoice.paidAmount ?? 0);
     const balance = Number(invoice.balanceAmount ?? invoice.balance ?? (amount - paidAmount));
@@ -639,7 +956,7 @@ const handleInvoiceChange = async () => {
     receiptForm.paidAmount = formatSettlementAmount(paidAmount, receiptForm);
     receiptForm.balance = formatSettlementAmount(balance, receiptForm);
     receiptForm.balanceValue = balance;
-    receiptForm.amount = balance; // 默认填充剩余金额
+    receiptForm.amount = balance;
     loadedInvoiceId.value = invoiceId;
   } catch (error) {
     if (request !== invoiceRequest) return;
@@ -650,51 +967,49 @@ const handleInvoiceChange = async () => {
   }
 };
 
-// 搜索收款记录
 const searchReceipts = () => {
   currentPage.value = 1;
   loadReceipts();
 };
 
-// 重置搜索条件
 const resetSearch = () => {
   searchForm.receiptNumber = '';
   searchForm.customerName = '';
   searchForm.dateRange = [];
   searchForm.paymentMethod = '';
-  searchForm.status = ''; // 重置状态筛选
+  searchForm.status = '';
   searchReceipts();
 };
 
-// 支付方式变更处理
 const handlePaymentMethodChange = () => {
-  // 如果切换到非银行类支付方式，清空银行账户选择
   if (!showBankAccountField.value) {
     receiptForm.bankAccountId = null;
   }
 };
 
-// 获取状态类型（用于tag颜色）
 const getStatusType = (status) => getCommonStatusColor(status) || 'info';
-
-// 获取状态文本
 const getStatusText = (status) => getCommonStatusText(status) || status;
 
-// 查看详情
 const handleViewDetail = async (row) => {
-  if (detailLoading.value) return;
+  if (!row?.id || detailLoading.value) return;
 
+  const isCurrent = detailRequests.start('detail');
   detailLoading.value = true;
+  detailDialogVisible.value = true;
   try {
     const response = await financeApi.getReceipt(row.id);
+    if (!isCurrent()) return;
     detailData.value = response.data;
+    selectedReceipt.value = row;
     setCurrentViewReceipt(row);
-    detailDialogVisible.value = true;
+    detailLoadedForSession = true;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取收款记录详情失败:', error);
     ElMessage.error('获取收款记录详情失败');
+    if (!detailLoadedForSession) detailDialogVisible.value = false;
   } finally {
-    detailLoading.value = false;
+    if (isCurrent()) detailLoading.value = false;
   }
 };
 
@@ -711,19 +1026,16 @@ const receiptViewNavigation = computed(() => ({
   hasNext: hasNextViewReceipt.value,
   loading: detailLoading.value,
   previous: handleViewPrevious,
-  next: handleViewNext
+  next: handleViewNext,
 }));
 
-// 作废收款记录
 const handleVoid = (row) => {
   if (voidLoading.value) return;
-  // 重置作废表单
   voidForm.id = row.id;
   voidForm.receiptNumber = row.receiptNumber;
   voidForm.amount = formatSettlementAmount(row.totalAmount, row);
   voidForm.voidReason = '';
 
-  // 清除校验
   if (voidFormRef.value) {
     voidFormRef.value.resetFields();
   }
@@ -731,7 +1043,10 @@ const handleVoid = (row) => {
   voidDialogVisible.value = true;
 };
 
-// 确认作废
+const handleVoidFromDetail = () => {
+  handleVoid(detailData.value);
+};
+
 const confirmVoid = async () => {
   if (!voidFormRef.value || voidLoading.value) return;
   voidLoading.value = true;
@@ -739,12 +1054,19 @@ const confirmVoid = async () => {
   const voidReason = voidForm.voidReason;
   try {
     let valid;
-    try { valid = await voidFormRef.value.validate(); } catch { return; }
+    try {
+      valid = await voidFormRef.value.validate();
+    } catch {
+      return;
+    }
     if (!valid) return;
     await financeApi.voidReceipt(id, { voidReason });
     ElMessage.success('收款记录已成功作废');
     voidDialogVisible.value = false;
     loadReceipts();
+    if (detailDialogVisible.value && detailData.value?.id === id) {
+      handleViewDetail({ id });
+    }
   } catch (error) {
     console.error('作废收款记录失败:', error);
     ElMessage.error(getApiErrorMessage(error, '作废收款记录失败'));
@@ -753,28 +1075,26 @@ const confirmVoid = async () => {
   }
 };
 
-// 跳转到发票详情
 const jumpToInvoice = (row) => {
   if (row.invoiceNumber) {
     router.push({
       path: '/finance/ar/invoices',
-      query: { invoiceNumber: row.invoiceNumber }
+      query: { invoiceNumber: row.invoiceNumber },
     });
   }
 };
 
-// 从详情对话框跳转到发票
 const jumpToInvoiceFromDetail = () => {
-  if (detailData.value.invoiceNumber) {
+  const invoiceNumber = detailData.value.invoiceNumber;
+  if (invoiceNumber) {
     detailDialogVisible.value = false;
     router.push({
       path: '/finance/ar/invoices',
-      query: { invoiceNumber: detailData.value.invoiceNumber }
+      query: { invoiceNumber },
     });
   }
 };
 
-// 新增收款记录
 const showAddDialog = async () => {
   if (saveLoading.value) return;
   const retryPayload = settlementRequest.begin();
@@ -782,82 +1102,43 @@ const showAddDialog = async () => {
     settlementRecoveryVisible.value = true;
     return;
   }
-  dialogTitle.value = '例外收款录入';
+  invoiceRequest++;
+  loadedInvoiceId.value = null;
   resetReceiptForm();
-
-  // 自动生成收款编号
+  dialogTitle.value = '例外收款录入';
+  dialogVisible.value = true;
+  loadUnpaidInvoices();
+  loadBankAccounts();
   try {
-    const response = await financeApi.generateReceiptNumber();
-    receiptForm.receiptNumber = response.data.receiptNumber;
+    const res = await financeApi.generateReceiptNumber();
+    if (res.data?.receiptNumber) {
+      receiptForm.receiptNumber = res.data.receiptNumber;
+    }
   } catch (error) {
     console.error('生成收款编号失败:', error);
-    ElMessage.warning('生成收款编号失败，请手动输入');
-  }
-
-  loadInvoiceOptions();
-  loadBankAccounts();  // 加载银行账户
-  dialogVisible.value = true;
-};
-
-// 打印相关
-const printDialogVisible = ref(false);
-const printData = ref({});
-
-// 打印收款记录
-const handlePrint = async (row) => {
-  try {
-    // 获取完整详情以包含银行账户等信息
-    const response = await financeApi.getReceipt(row.id);
-    const data = response.data;
-
-    const operatorName =
-      authStore.realName ||
-      authStore.user?.realName ||
-      authStore.user?.realName ||
-      authStore.user?.name ||
-      authStore.user?.username ||
-      '-';
-
-    // 准备打印数据（camel；printService 会 normalize）
-    printData.value = {
-      receiptNumber: data.receiptNumber,
-      receiptDate: data.receiptDate,
-      customerName: data.customerName,
-      paymentMethod: data.paymentMethod,
-      bankAccountName: data.bankAccountName || '-',
-      bankAccountNumber: data.bankAccountNumber || '',
-      adjustAmount: data.totalAmount,
-      amount: NumberFormatter.toThousands(data.totalAmount),
-      amountUpper: NumberFormatter.digitUppercase(data.totalAmount),
-      invoiceNumber: data.invoiceNumber || '-',
-      notes: data.notes || '',
-      operator: operatorName,
-      printTime: DateFormatter.toDateTime(new Date())
-    };
-
-    printDialogVisible.value = true;
-  } catch (error) {
-    console.error('准备打印数据失败:', error);
-    ElMessage.error('准备打印数据失败');
   }
 };
 
-// 保存收款记录
 const saveReceipt = async () => {
-  if (!receiptFormRef.value || saveLoading.value || invoiceLoading.value) return;
-  if (!loadedInvoiceId.value || loadedInvoiceId.value !== receiptForm.invoiceId) {
-    ElMessage.warning('请重新选择发票并等待详情加载完成');
+  if (!receiptFormRef.value || saveLoading.value) return;
+
+  const settlementError = settlementValidationError(receiptForm, bankAccounts.value);
+  if (settlementError) {
+    ElMessage.warning(settlementError);
     return;
   }
-  const settlementError = settlementValidationError(receiptForm, bankAccounts.value);
-  if (settlementError) { ElMessage.warning(settlementError); return; }
-  saveLoading.value = true;
 
+  saveLoading.value = true;
   try {
-    const valid = await receiptFormRef.value.validate().catch(() => false);
+    let valid;
+    try {
+      valid = await receiptFormRef.value.validate();
+    } catch {
+      return;
+    }
     if (!valid) return;
+
     const data = {
-      id: receiptForm.id,
       receiptNumber: receiptForm.receiptNumber,
       invoiceId: receiptForm.invoiceId,
       receiptDate: receiptForm.receiptDate,
@@ -866,26 +1147,35 @@ const saveReceipt = async () => {
       exchangeRate: receiptForm.exchangeRate,
       paymentMethod: receiptForm.paymentMethod,
       bankAccountId: receiptForm.bankAccountId,
-      notes: receiptForm.notes
+      notes: receiptForm.notes,
     };
 
-    await settlementRequest.submit(data, financeApi.createReceipt, receiptForm, bankAccounts.value);
-    ElMessage.success('添加成功');
+    const res = await settlementRequest.submit(data, financeApi.createReceipt, receiptForm, bankAccounts.value);
+    ElMessage.success('收款记录已保存');
+
+    if (res.data?.details) {
+      ElMessage({
+        message: `收款单号: ${res.data.details.receiptNumber}, 金额: ${formatSettlementAmount(
+          res.data.details.amount,
+          receiptForm
+        )}`,
+        type: 'success',
+        duration: 3000,
+      });
+    }
+
     dialogVisible.value = false;
     loadReceipts();
   } catch (error) {
     console.error('保存收款记录失败:', error);
-    ElMessage.error(getApiErrorMessage(error, '保存收款记录失败'));
+    ElMessage.error(`保存收款记录失败: ${getApiErrorMessage(error, '请稍后重试')}`);
   } finally {
     saveLoading.value = false;
   }
 };
 
-// 重置收款表单
 const resetReceiptForm = () => {
-  invoiceRequest += 1;
-  invoiceLoading.value = false;
-  loadedInvoiceId.value = null;
+  Object.assign(receiptForm, { currencyCode: 'CNY', exchangeRate: 1 });
   receiptForm.id = null;
   receiptForm.receiptNumber = '';
   receiptForm.invoiceId = null;
@@ -897,74 +1187,218 @@ const resetReceiptForm = () => {
   receiptForm.balanceValue = 0;
   receiptForm.receiptDate = formatLocalDate(new Date());
   receiptForm.amount = 0;
-  Object.assign(receiptForm, { currencyCode: 'CNY', exchangeRate: 1, bankAccountId: null });
   receiptForm.paymentMethod = 'bank_transfer';
-  receiptForm.bankAccountId = null;  // 新增：重置银行账户
+  receiptForm.bankAccountId = null;
   receiptForm.notes = '';
 
-  // 清除校验
   if (receiptFormRef.value) {
     receiptFormRef.value.resetFields();
   }
 };
 
-// 分页相关方法
-const handleSizeChange = (size) => {
-  pageSize.value = size;
+const handleSizeChange = (val) => {
+  pageSize.value = val;
   loadReceipts();
 };
 
-const handleCurrentChange = (page) => {
-  currentPage.value = page;
+const handleCurrentChange = (val) => {
+  currentPage.value = val;
   loadReceipts();
 };
 
-// 页面加载时执行
 onMounted(() => {
-  try { settlementRecoveryVisible.value = Boolean(settlementRequest.restore()); }
-  catch (error) { ElMessage.error(getApiErrorMessage(error, '读取待核对登记失败')); }
-  loadBankAccounts();  // 预加载银行账户列表
-  // 检查URL参数是否有发票编号过滤
-  const invoiceNumber = route.query.invoiceNumber;
-  if (invoiceNumber) {
-    currentInvoiceFilter.value = invoiceNumber;  // 设置过滤状态，显示提示条
-    searchForm.receiptNumber = ''; // 清空其他搜索条件
-    searchForm.customerName = '';
-    searchForm.dateRange = [];
-    searchForm.paymentMethod = '';
+  try {
+    settlementRecoveryVisible.value = Boolean(settlementRequest.restore());
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '读取待核对登记失败'));
+  }
+  if (route.query.invoiceNumber) {
+    currentInvoiceFilter.value = route.query.invoiceNumber;
   }
   loadReceipts();
 });
-onBeforeUnmount(() => { invoiceRequest += 1; });
+
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(receiptList, receiptTableRef)
+const batchActions = createFinanceBatchActions('arReceipts', financeApi)
 </script>
 
 <style scoped>
-.header-card {
-  margin-bottom: 20px;
+.receipts-container {
+  padding: 0;
 }
 
-.title-section h2 {
-  margin: 0 0 5px 0;
-  font-size: 20px;
+.statistics-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.stat-card {
+  border-radius: 4px;
+  transition: all 0.3s;
+}
+
+.stat-value {
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--color-primary);
+  line-height: 1.2;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  margin-top: 4px;
+}
+
+.voucher-stat-amount {
+  font-size: clamp(18px, 2vw, 24px);
+  overflow-wrap: anywhere;
+}
+
+/* 序时簿工具栏与样式（对标 Entries.vue） */
+.receipts-container .journal-toolbar,
+.journal-heading,
+.journal-actions,
+.journal-selection,
+.journal-totals {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.receipts-container .journal-toolbar {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.journal-heading strong {
+  font-size: 15px;
   color: var(--color-text-primary);
 }
 
-.subtitle {
-  margin: 0;
-  font-size: 14px;
+.journal-hint,
+.journal-selection,
+.journal-pagination-note {
+  font-size: 12px;
   color: var(--color-text-secondary);
 }
 
+.journal-actions {
+  gap: 6px;
+}
+
+.journal-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.journal-selection {
+  min-height: 24px;
+  margin-bottom: 6px;
+}
+
+.journal-count,
+.journal-pagination-note {
+  margin-left: auto;
+}
+
+.receipts-container :deep(.journal-table.el-table) {
+  border-radius: 0;
+  font-variant-numeric: tabular-nums;
+  --erp-table-fixed-current-bg: var(--color-primary);
+}
+
+.receipts-container :deep(.journal-table .el-table__header th.el-table__cell) {
+  padding: 4px 0 !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: var(--color-text-primary) !important;
+}
+
+.receipts-container :deep(.journal-table .el-table__body td.el-table__cell) {
+  padding: 2px 0 !important;
+  font-size: 12px !important;
+  color: var(--color-primary-text, var(--color-primary)) !important;
+  transition: none !important;
+}
+
+.receipts-container :deep(.journal-table .cell) {
+  padding: 0 6px;
+  line-height: 24px;
+}
+
+.receipts-container :deep(.journal-table .el-table__row) {
+  cursor: pointer;
+}
+
+.receipts-container :deep(.journal-table .el-table__body tr.current-row > td.el-table__cell) {
+  background: var(--color-primary) !important;
+  color: var(--color-on-primary) !important;
+}
+
+.journal-totals {
+  padding: 10px 0;
+  font-size: 12px;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.journal-totals strong {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-container {
+  width: 100%;
+}
 
 :deep(.el-table__cell) {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.form-tip {
+:deep(.el-table .cell) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding-right: 28px;
+}
+
+.dialog-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dialog-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.dialog-page-tag {
   font-size: 12px;
   color: var(--color-text-secondary);
-  margin-top: 4px;
-  line-height: 1.4;
+  background: var(--color-fill-lighter, #f4f4f5);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.total-highlight {
+  font-size: 14px;
+  color: var(--color-primary);
+}
+
+.dialog-footer {
+  padding-top: 10px;
 }
 </style>

@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="report-page">
-    <NavBar title="生产报工" left-arrow @click-left="$router.go(-1)" />
+    <NavBar title="生产报工" :left-arrow="!submitting" @click-left="leave" />
 
     <div class="content-wrapper">
       <!-- 选择任务 -->
@@ -18,8 +18,9 @@
           v-model="selectedTaskName"
           is-link
           readonly
+          :disabled="submitting || submitted"
           placeholder="请选择生产任务"
-          @click="showTaskPicker = true"
+          @click="openTaskPicker"
         />
       </div>
 
@@ -55,19 +56,23 @@
       <div class="info-section">
         <div class="section-title">报工信息</div>
         <CellGroup inset>
-          <ReportProcessSelector v-if="selectedTask" :task-id="selectedTask.id" :disabled="submitting" @change="reportScope = $event" />
+          <ReportProcessSelector v-if="selectedTask" ref="processSelectorRef" :task-id="selectedTask.id" :disabled="submitting || submitted" @change="setReportScope" />
+          <Field v-if="quotaReloadNeeded" readonly label="报工额度" model-value="请先核对已报记录，再重新加载额度" @click="reloadQuota" />
+          <VanButton v-if="quotaReloadNeeded" size="small" @click="reloadQuota">重新加载报工额度</VanButton>
           <Field
             v-model="reportForm.completedQuantity"
             type="number"
             label="完成数量"
             placeholder="请输入本次完成数量"
             :rules="[{ required: true }]"
+            :disabled="submitting || submitted"
           />
           <Field
             v-model="reportForm.defectiveQuantity"
             type="number"
             label="不良数量"
             placeholder="请输入不良品数量（可选）"
+            :disabled="submitting || submitted"
           />
           <Field
             v-model="reportForm.remarks"
@@ -75,15 +80,17 @@
             label="备注"
             placeholder="请输入备注"
             rows="3"
+            :disabled="submitting || submitted"
           />
         </CellGroup>
       </div>
 
       <!-- 提交按钮 -->
       <div class="action-bar">
-        <VanButton type="primary" block round :loading="submitting" @click="submitReport"
+        <VanButton v-if="!submitted" v-permission="'production:reports:create'" type="primary" block round :loading="submitting" :disabled="!reportScope.ready" @click="submitReport"
           >提交报工</VanButton
         >
+        <VanButton v-else type="primary" block round @click="leave">报工已提交，返回</VanButton>
       </div>
     </div>
 
@@ -118,24 +125,42 @@
   import { NavBar, Field, CellGroup, Popup, Button as VanButton, Icon, showToast } from 'vant'
   import { productionApi } from '@/api'
   import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { useAuthStore } from '@/stores/auth'
   import ReportProcessSelector from './components/ReportProcessSelector.vue'
 
   const router = useRouter()
   const route = useRoute()
+  const authStore = useAuthStore()
   const taskList = ref([])
   const selectedTask = ref(null)
   const selectedTaskName = ref('')
   const showTaskPicker = ref(false)
   const submitting = ref(false)
+  const submitted = ref(false)
+  const quotaReloadNeeded = ref(false)
+  const processSelectorRef = ref(null)
   const reportScope = ref({ ready: false, processId: null })
   const reportForm = reactive({ completedQuantity: '', defectiveQuantity: '', remarks: '' })
+  const leave = () => { if (!submitting.value) router.go(-1) }
+  const openTaskPicker = () => { if (!submitting.value && !submitted.value) showTaskPicker.value = true }
+  const setReportScope = scope => {
+    if (String(scope.taskId) !== String(selectedTask.value?.id)) return
+    reportScope.value = scope
+    if (scope.ready) quotaReloadNeeded.value = false
+  }
+  const reloadQuota = () => { if (!submitting.value && !submitted.value) processSelectorRef.value?.reload() }
 
   const selectTask = (task) => {
+    if (submitting.value || submitted.value) return
     if (task.status !== 'in_progress') {
       showToast('仅生产中的任务可以报工')
       return
     }
     selectedTask.value = task
+    reportScope.value = { ready: false, processId: null }
+    quotaReloadNeeded.value = false
+    reportForm.completedQuantity = ''
+    reportForm.defectiveQuantity = ''
     selectedTaskName.value = `${task.code || task.taskCode} - ${task.productName}`
     showTaskPicker.value = false
   }
@@ -171,7 +196,7 @@
   }
 
   const submitReport = async () => {
-    if (submitting.value) return
+    if (submitting.value || submitted.value || !authStore.hasPermission('production:reports:create')) return
     if (!selectedTask.value) {
       showToast('请选择任务')
       return
@@ -180,22 +205,30 @@
       showToast('请输入完成数量')
       return
     }
-    if (!reportScope.value.ready) { showToast('请先加载报工工序和额度'); return }
+    if (!reportScope.value.ready || String(reportScope.value.taskId) !== String(selectedTask.value.id)) { showToast('请先加载报工工序和额度'); return }
+    const completed = Number(reportForm.completedQuantity)
+    const defective = Number(reportForm.defectiveQuantity || 0)
+    if (!Number.isFinite(completed) || completed <= 0 || completed > reportScope.value.remainingQuantity + 0.000001) return showToast('完成数量必须大于0且不超过剩余可报工额度')
+    if (!Number.isFinite(defective) || defective < 0 || defective > completed) return showToast('不良数量必须在0与完成数量之间')
     submitting.value = true
+    showTaskPicker.value = false
+    const payload = {
+      taskId: selectedTask.value.id, processId: reportScope.value.processId, processName: reportScope.value.processName,
+      expectedReportedQuantity: reportScope.value.reportedQuantity,
+      completedQuantity: completed, defectiveQuantity: defective, remarks: reportForm.remarks
+    }
     try {
-      await productionApi.reportProductionProgress({
-        taskId: selectedTask.value.id,
-        processId: reportScope.value.processId,
-        processName: reportScope.value.processName,
-        completedQuantity: reportForm.completedQuantity,
-        defectiveQuantity: reportForm.defectiveQuantity || 0,
-        remarks: reportForm.remarks
-      })
+      await productionApi.reportProductionProgress(payload)
+      submitted.value = true
       showToast('报工成功')
       router.go(-1)
     } catch (e) {
       console.error('报工失败:', e)
-      showToast(getApiErrorMessage(e, '报工失败'))
+      showToast(submitted.value ? '报工已提交，请返回查看记录' : getApiErrorMessage(e, '报工失败'))
+      if (!submitted.value && (e?.response?.status === 409 || !e?.response)) {
+        reportScope.value = { ready: false, processId: null }
+        quotaReloadNeeded.value = true
+      }
     } finally {
       submitting.value = false
     }

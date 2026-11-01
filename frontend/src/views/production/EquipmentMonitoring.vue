@@ -77,7 +77,7 @@
     </el-row>
 
     <!-- 设备列表 -->
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <template #header>
         <div class="card-header">
           <span>设备列表</span>
@@ -118,13 +118,16 @@
       </div>
 
       <!-- 设备表格 -->
-      <el-table
+      <BusinessTable ref="tableRef" title="设备监控" :loading="loading"
         :data="equipmentList"
+        :batch-actions="batchActions"
+        :batch-refresh="refreshData"
+        :batch-loading="statusChanging"
         v-loading="loading"
         stripe
         border
         class="table-row-click cursor-pointer"
-        @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
+        @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
         <el-table-column prop="equipmentCode" label="设备编码" width="120" />
         <el-table-column prop="equipmentName" label="设备名称" min-width="150" />
         <el-table-column prop="equipmentType" label="设备类型" width="100">
@@ -149,14 +152,12 @@
             {{ formatDateTime(row.updatedAt) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
-            
+        <template #actions="{ row }">
+
             <el-button size="small" @click.stop="viewRealTimeData(row)">
               实时数据
             </el-button>
-            <el-dropdown @command="(command) => handleStatusChange(row, command)" @click.stop>
+            <el-dropdown v-permission="'production:equipment:update'" @command="(command) => handleStatusChange(row, command)" @click.stop>
               <el-button size="small">
                 状态 <el-icon><ArrowDown /></el-icon>
               </el-button>
@@ -171,8 +172,7 @@
               </template>
             </el-dropdown>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -191,13 +191,22 @@
     <!-- 设备详情对话框 -->
     <AppDialog
       v-model="detailDialogVisible"
+      :loading="detailLoading || detailRefreshing"
       title="设备详情"
       mode="view"
       content-width="wide"
+      :detail-source="tableRef"
+      :detail-record="selectedEquipment"
+      :detail-loading="statusChanging || realTimeDialogVisible"
     >
       <EquipmentDetail
         v-if="selectedEquipment"
+        :key="selectedEquipment.id"
         :equipment-id="selectedEquipment.id"
+        :initial-data="detailSnapshot.equipment"
+        :initial-health="detailSnapshot.health"
+        :active="detailDialogVisible"
+        @loading="detailRefreshing = $event"
         @close="detailDialogVisible = false"
       />
     </AppDialog>
@@ -205,15 +214,19 @@
     <!-- 实时数据对话框 -->
     <AppDialog
       v-model="realTimeDialogVisible"
+      :loading="realTimeLoading"
       title="实时数据监控"
       mode="view"
       content-width="wide"
       :before-close="handleRealTimeClose"
     >
       <EquipmentRealTimeData
-        v-if="selectedEquipment"
-        :equipment-id="selectedEquipment.id"
-        :equipment-name="selectedEquipment.equipment_name"
+        v-if="realTimeEquipment"
+        :key="realTimeEquipment.id"
+        :equipment-id="realTimeEquipment.id"
+        :equipment-name="realTimeEquipment.equipmentName"
+        :initial-data="realTimeSnapshot"
+        :active="realTimeDialogVisible"
         @close="realTimeDialogVisible = false"
       />
         </AppDialog>
@@ -226,7 +239,8 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { parsePaginatedData, parseResponseData } from '@/utils/responseParser';
 
-import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, onDeactivated, watch } from 'vue'
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -239,11 +253,42 @@ import { equipmentMonitoringAPI } from '@/api/modules/business/equipmentMonitori
 import { formatDateTime } from '@/utils/helpers/dateUtils'
 // 响应式数据
 const loading = ref(false)
+const statusChanging = ref(false)
+const equipmentStatusOptions = [
+  { value: 'normal', label: '在线' }, { value: 'offline', label: '离线' },
+  { value: 'maintenance', label: '维护' }, { value: 'repair', label: '故障维修' },
+  { value: 'idle', label: '空闲' }
+]
+const batchActions = [{
+  key: 'status', label: '修改状态', permission: 'production:equipment:update',
+  fields: [
+    { key: 'status', label: '设备状态', type: 'select', required: true, options: equipmentStatusOptions },
+    { key: 'reason', label: '变更原因', type: 'textarea' }
+  ],
+  validate: values => equipmentStatusOptions.some(option => option.value === values.status) ? '' : '请选择有效的设备状态',
+  execute: (row, values) => equipmentMonitoringAPI.updateEquipmentStatus(row.id, {
+    status: values.status, reason: values.reason?.trim() || ''
+  }),
+  onComplete: ({ successes }) => {
+    if (detailDialogVisible.value && successes.some(result => String(result.row.id) === String(selectedEquipment.value?.id))) detailDialogVisible.value = false
+  }
+}]
+const tableRef = ref(null)
 const equipmentList = ref([])
 const statistics = ref({})
 const selectedEquipment = ref(null)
+const realTimeEquipment = ref(null)
 const detailDialogVisible = ref(false)
 const realTimeDialogVisible = ref(false)
+const { loading: detailLoading, begin: beginDetail } = useDialogLoadSession(detailDialogVisible)
+const { loading: realTimeLoading, begin: beginRealTime } = useDialogLoadSession(realTimeDialogVisible)
+const detailRefreshing = ref(false)
+const detailSnapshot = ref({ equipment: {}, health: {} })
+const realTimeSnapshot = ref({})
+let detailHasContent = false
+let realTimeHasContent = false
+watch(detailDialogVisible, open => { if (!open) detailHasContent = false }, { flush: 'sync' })
+watch(realTimeDialogVisible, open => { if (!open) realTimeHasContent = false }, { flush: 'sync' })
 
 // 筛选条件
 const filters = reactive({
@@ -260,9 +305,11 @@ const pagination = reactive({
 
 // 自动刷新定时器
 let refreshTimer = null
+let listRequest = 0
 
 // 方法
 const fetchEquipmentList = async () => {
+  const request = ++listRequest
   try {
     loading.value = true
     const params = {
@@ -272,14 +319,15 @@ const fetchEquipmentList = async () => {
     }
 
     const response = await equipmentMonitoringAPI.getEquipmentList(params)
+    if (request !== listRequest) return
     // 使用统一解析器
     const { list, total } = parsePaginatedData(response, { enableLog: false })
     equipmentList.value = list
     pagination.total = total
   } catch (error) {
-    ElMessage.error(`获取设备列表失败：${getApiErrorMessage(error, '请稍后重试')}`)
+    if (request === listRequest) ElMessage.error(`获取设备列表失败：${getApiErrorMessage(error, '请稍后重试')}`)
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -335,22 +383,51 @@ const handleCurrentChange = (page) => {
   fetchEquipmentList()
 }
 
-const viewDetail = (equipment) => {
-  selectedEquipment.value = equipment
-  detailDialogVisible.value = true
+const viewDetail = async (equipment) => {
+  if (statusChanging.value || realTimeDialogVisible.value) return
+  const session = beginDetail()
+  if (!session) return
+  try {
+    const [detail, health] = await Promise.all([
+      equipmentMonitoringAPI.getEquipmentDetail(equipment.id),
+      equipmentMonitoringAPI.getEquipmentHealth(equipment.id)
+    ])
+    if (!session.isCurrent()) return
+    detailSnapshot.value = { equipment: parseResponseData(detail, {}), health: parseResponseData(health, {}) }
+    selectedEquipment.value = equipment
+    detailHasContent = true
+  } catch (error) {
+    if (session.isCurrent()) {
+      if (!detailHasContent) detailDialogVisible.value = false
+      ElMessage.error(`获取设备详情失败：${getApiErrorMessage(error, '请稍后重试')}`)
+    }
+  } finally { session.finish() }
 }
 
-const viewRealTimeData = (equipment) => {
-  selectedEquipment.value = equipment
-  realTimeDialogVisible.value = true
+const viewRealTimeData = async (equipment) => {
+  const session = beginRealTime()
+  if (!session) return
+  try {
+    const response = await equipmentMonitoringAPI.getEquipmentRealTimeData(equipment.id, '1h')
+    if (!session.isCurrent()) return
+    realTimeSnapshot.value = parseResponseData(response, {})
+    realTimeEquipment.value = equipment
+    realTimeHasContent = true
+  } catch (error) {
+    if (session.isCurrent()) {
+      if (!realTimeHasContent) realTimeDialogVisible.value = false
+      ElMessage.error(`获取实时数据失败：${getApiErrorMessage(error, '请稍后重试')}`)
+    }
+  } finally { session.finish() }
 }
 
 const handleRealTimeClose = () => {
   realTimeDialogVisible.value = false
-  selectedEquipment.value = null
 }
 
 const handleStatusChange = async (equipment, newStatus) => {
+  if (statusChanging.value) return
+  statusChanging.value = true
   try {
     const { value: reason } = await ElMessageBox.prompt(
       `确定要将设备 ${equipment.equipmentName} 状态改为 ${getStatusText(newStatus)} 吗？`,
@@ -367,12 +444,13 @@ const handleStatusChange = async (equipment, newStatus) => {
     })
 
     ElMessage.success('设备状态更新成功')
+    if (String(selectedEquipment.value?.id) === String(equipment.id)) detailDialogVisible.value = false
     await refreshData()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(`更新设备状态失败：${getApiErrorMessage(error, '请稍后重试')}`)
     }
-  }
+  } finally { statusChanging.value = false }
 }
 
 import { getEquipmentStatusText, getEquipmentStatusColor, getAssetTypeText } from '@/constants/systemConstants'
@@ -410,10 +488,12 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  listRequest++
   if (refreshTimer) {
     clearInterval(refreshTimer)
   }
 })
+onDeactivated(() => { detailDialogVisible.value = false; realTimeDialogVisible.value = false })
 </script>
 
 <style scoped>

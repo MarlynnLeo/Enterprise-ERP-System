@@ -135,7 +135,7 @@
   // KeepAlive 需要组件名称
   defineOptions({ name: 'Home' })
 
-  import { ref, computed, onMounted } from 'vue'
+  import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import { useAuthStore } from '@/stores/auth'
   import { inventoryApi, productionApi, salesApi, systemApi } from '@/api'
@@ -164,6 +164,8 @@
 
   const router = useRouter()
   const authStore = useAuthStore()
+  let disposed = false
+  onBeforeUnmount(() => { disposed = true })
 
   const notificationCount = ref(0)
   const showAllModules = ref(false)
@@ -272,7 +274,7 @@
   const firstNumber = (...values) => {
     const found = values.find((value) => value !== undefined && value !== null && value !== '')
     const number = Number(found)
-    return Number.isFinite(number) ? number : 0
+    return found !== undefined && Number.isFinite(number) ? number : '--'
   }
 
   const loadHomeStats = async () => {
@@ -288,15 +290,16 @@
         canProd ? productionApi.getDashboardStatistics() : Promise.resolve(null),
         canSales ? salesApi.getSalesStatistics() : Promise.resolve(null)
       ])
+      if (disposed) return
       if (canStock && results[0].status === 'fulfilled' && results[0].value) {
         const d = unwrapData(results[0].value)
         dashboardStats.value[0].value = String(firstNumber(d.total, d.totalCount, d.pagination?.total, Array.isArray(d) ? d.length : undefined))
-        dashboardStats.value[0].trend = '↑'
       }
       if (canProd && results[1].status === 'fulfilled' && results[1].value) {
         const d = unwrapData(results[1].value)
-        dashboardStats.value[1].value = String(firstNumber(d?.tasks?.inProgress, d?.tasks?.in_progress, d?.tasks?.pending, d?.tasks?.total))
+        dashboardStats.value[1].value = String(firstNumber(d?.tasks?.total))
       }
+      if (disposed) return
       if (canSales && results[2].status === 'fulfilled' && results[2].value) {
         const d = unwrapData(results[2].value)
         dashboardStats.value[2].value = String(firstNumber(d.pending_orders, d.pendingOrders, d.orders?.pending, d.pending))
@@ -317,11 +320,15 @@
         }
       }
       // 刷新用户信息（用 cookie 验证后端会话是否有效）
+      if (disposed) return
       authStore.fetchUserProfile().catch(() => {})
       loadHomeStats()
       // 加载未读通知数
       systemApi.getUnreadCount().then(res => {
-        notificationCount.value = res.data?.count || res.data || 0
+        if (disposed) return
+        const data = extractApiData(res)
+        const count = Number(data.count ?? data)
+        notificationCount.value = Number.isFinite(count) ? count : 0
       }).catch(() => {})
     }
   })

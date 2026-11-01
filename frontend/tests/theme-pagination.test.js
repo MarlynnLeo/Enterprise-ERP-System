@@ -14,16 +14,16 @@ afterEach(() => {
 })
 
 describe('theme pagination defaults', () => {
-  test('uses the applied palette instead of stale or inaccessible persisted settings', () => {
+  test('uses classic density even when applied or persisted theme values are stale', () => {
     localStorage.setItem('theme_settings', JSON.stringify({ preset: 'workspace' }))
     document.documentElement.dataset.theme = 'kacon'
-    expect(getThemeDefaultPageSize(20)).toBe(20)
+    expect(getThemeDefaultPageSize(20)).toBe(25)
     document.documentElement.dataset.theme = 'workspace'
     localStorage.setItem('theme_settings', 'invalid JSON')
     expect(getThemeDefaultPageSize()).toBe(25)
     expect(PAGE_SIZE_OPTIONS).toEqual(expect.arrayContaining([10, 20, 25, 50, 100]))
     document.documentElement.dataset.theme = 'invalid-preset'
-    expect(getThemeDefaultPageSize(20)).toBe(20)
+    expect(getThemeDefaultPageSize(20)).toBe(25)
   })
 
   test('theme density initializes new lists without resetting current queries or explicit sizes', async () => {
@@ -39,7 +39,7 @@ describe('theme pagination defaults', () => {
       document.documentElement.dataset.theme = 'dark'
       expect(list.pagination.pageSize).toBe(50)
       expect(loader).toHaveBeenCalledTimes(1)
-      expect(scope.run(() => usePaginatedFetching(loader)).pagination.pageSize).toBe(10)
+      expect(scope.run(() => usePaginatedFetching(loader)).pagination.pageSize).toBe(25)
     } finally {
       scope.stop()
     }

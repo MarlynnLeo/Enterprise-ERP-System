@@ -215,7 +215,13 @@ const materialController = {
       ResponseHandler.success(res, newMaterial, '创建成功', 201);
     } catch (error) {
       logger.error('创建物料失败:', error);
-      ResponseHandler.error(res, error.message, 'SERVER_ERROR', 500, error);
+      ResponseHandler.error(
+        res,
+        error.message,
+        error.statusCode === 400 ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
+        error.statusCode || 500,
+        error
+      );
     }
   },
 
@@ -228,7 +234,13 @@ const materialController = {
       ResponseHandler.success(res, updatedMaterial, '更新物料成功');
     } catch (error) {
       logger.error('更新物料失败:', error);
-      ResponseHandler.error(res, error.message, 'SERVER_ERROR', 500, error);
+      ResponseHandler.error(
+        res,
+        error.message,
+        error.statusCode === 400 ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
+        error.statusCode || 500,
+        error
+      );
     }
   },
 
@@ -238,7 +250,17 @@ const materialController = {
       ResponseHandler.success(res, null, '删除物料成功', 204);
     } catch (error) {
       logger.error('删除物料失败:', error);
-      ResponseHandler.error(res, error.message, 'SERVER_ERROR', 500, error);
+      ResponseHandler.error(
+        res,
+        error.message,
+        error.statusCode === 409
+          ? 'CONFLICT'
+          : error.statusCode === 404
+            ? 'NOT_FOUND'
+            : 'SERVER_ERROR',
+        error.statusCode || 500,
+        error
+      );
     }
   },
 

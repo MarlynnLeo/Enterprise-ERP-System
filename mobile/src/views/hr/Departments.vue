@@ -5,7 +5,7 @@
  */
 -->
 <template>
-  <UniversalListPage :config="pageConfig" :api-function="loadDepartments" />
+  <UniversalListPage :config="pageConfig" :api-function="loadDepartments" @item-click="item => router.push(`/hr/departments/${item.id}`)" />
 </template>
 
 <script setup>
@@ -13,6 +13,8 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { systemApi } from '@/api'
+  import { extractApiList, filterByKeyword } from '@/utils/apiHelper'
+  import { flattenTree } from '@/utils/treeData'
 
   const router = useRouter()
 
@@ -28,21 +30,20 @@
 
       details: [
         { label: '负责人', field: 'managerName' },
-        { label: '部门人数', field: 'user_count', suffix: '人' },
+        { label: '部门人数', field: 'userCount', suffix: '人' },
         { label: '联系电话', field: 'phone' }
       ]
     },
 
     headerActions: [
-      { icon: 'plus', label: '新增部门', action: 'create', handler: () => router.push('/hr/departments/create') }
+      { icon: 'plus', label: '新增部门', action: 'create', permission: 'system:departments:create', handler: () => router.push('/hr/departments/create') }
     ]
   }))
 
   const loadDepartments = async (params = {}) => {
-    return systemApi.getDepartments({
-      name: params.search,
-      page: params.page,
-      pageSize: params.pageSize
-    })
+    const response = await systemApi.getDepartments()
+    const rows = filterByKeyword(flattenTree(extractApiList(response)), params.search, ['name', 'code', 'managerName'])
+    const start = (params.page - 1) * params.pageSize
+    return { data: { list: rows.slice(start, start + params.pageSize), total: rows.length } }
   }
 </script>

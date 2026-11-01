@@ -57,11 +57,18 @@ function entryListFilter(filters) {
     conditions.push('e.entry_date <= ?');
     params.push(filters.end_date);
   }
-  for (const key of ['document_type', 'voucher_word']) {
-    if (filters[key]) {
-      conditions.push(`e.${key} = ?`);
-      params.push(filters[key]);
+  if (filters.document_type) {
+    if (Array.isArray(filters.document_type)) {
+      conditions.push(`e.document_type IN (${filters.document_type.map(() => '?').join(', ')})`);
+      params.push(...filters.document_type);
+    } else {
+      conditions.push('e.document_type = ?');
+      params.push(filters.document_type);
     }
+  }
+  if (filters.voucher_word) {
+    conditions.push('e.voucher_word = ?');
+    params.push(filters.voucher_word);
   }
   if (filters.period_id) {
     conditions.push('e.period_id = ?');
@@ -81,7 +88,12 @@ function entryListFilter(filters) {
 
 function entryItemsQuery(placeholders) {
   return `
-    SELECT ei.*,
+    SELECT ei.id, ei.entry_id, ei.line_number, ei.account_id, ei.debit_amount, ei.credit_amount,
+           ei.description, ei.cost_center_id, ei.project_id, ei.created_at, ei.updated_at,
+           ei.currency_code, ei.exchange_rate, ei.customer_id, ei.supplier_id, ei.employee_id,
+           ei.department_id, ei.quantity, ei.unit_name, ei.unit_price, ei.foreign_amount,
+           ei.base_rounding_adjustment, ei.settlement_method, ei.invoice_number, ei.project_name,
+           ei.employee_source,
            a.account_code,
            a.account_name,
            a.is_active AS account_is_active,
@@ -123,7 +135,7 @@ module.exports = {
     try {
       const [entries] = await db.pool.execute(
         `SELECT
-          e.*,
+          e.id, e.entry_number, e.entry_date, e.posting_date, e.document_type, e.document_number, e.period_id, e.description, e.status, e.is_posted, e.created_by, e.approved_by, e.created_at, e.updated_at, e.voucher_word, e.voucher_number, e.attachment_count, e.approval_comment, e.posted_by, e.posted_at, e.posting_method, e.is_reversed, e.reversal_entry_id, e.reversed_at, e.reversed_by, e.transaction_type, e.transaction_id, e.approved_at,
           p.period_name,
           p.fiscal_year,
           creator.real_name AS creator_name,
@@ -193,7 +205,7 @@ module.exports = {
       const [entries] = await connection.execute(
         `
         SELECT
-          e.*,
+          e.id, e.entry_number, e.entry_date, e.posting_date, e.document_type, e.document_number, e.period_id, e.description, e.status, e.is_posted, e.created_by, e.approved_by, e.created_at, e.updated_at, e.voucher_word, e.voucher_number, e.attachment_count, e.approval_comment, e.posted_by, e.posted_at, e.posting_method, e.is_reversed, e.reversal_entry_id, e.reversed_at, e.reversed_by, e.transaction_type, e.transaction_id, e.approved_at,
           p.period_name,
           p.fiscal_year,
           u.real_name as creator_name,
@@ -352,10 +364,13 @@ module.exports = {
   /**
    * 删除会计分录（仅允许删除未过账且未冲销的凭证）
    */
-  deleteEntry: async (id) => {
-    const connection = await db.pool.getConnection();
+  deleteEntry: async (id, externalConnection = null) => {
+    const shouldManageTransaction = !externalConnection;
+    const connection = externalConnection || (await db.pool.getConnection());
     try {
-      await connection.beginTransaction();
+      if (shouldManageTransaction) {
+        await connection.beginTransaction();
+      }
 
       const [entries] = await connection.execute(
         'SELECT id, is_posted, is_reversed, entry_number FROM gl_entries WHERE id = ? FOR UPDATE',
@@ -379,30 +394,39 @@ module.exports = {
       await connection.execute('DELETE FROM gl_entry_items WHERE entry_id = ?', [id]);
       const [result] = await connection.execute('DELETE FROM gl_entries WHERE id = ?', [id]);
 
-      await connection.commit();
+      if (shouldManageTransaction) {
+        await connection.commit();
+      }
 
       logger.info(`凭证删除成功: ID=${id}, 编号=${entry.entry_number}`);
       return result.affectedRows > 0;
     } catch (error) {
-      await connection.rollback();
+      if (shouldManageTransaction) {
+        await connection.rollback();
+      }
       logger.error('删除会计分录失败:', error);
       throw error;
     } finally {
-      connection.release();
+      if (shouldManageTransaction) {
+        connection.release();
+      }
     }
   },
 
   /**
    * 过账会计分录
    */
-  postEntry: async (id, userId) => {
+  postEntry: async (id, userId, externalConnection = null) => {
     const normalizedUserId = Number.parseInt(userId, 10);
     if (!Number.isInteger(normalizedUserId) || normalizedUserId <= 0) {
       throw new BusinessError('无法识别当前过账用户');
     }
-    const connection = await db.pool.getConnection();
+    const shouldManageTransaction = !externalConnection;
+    const connection = externalConnection || (await db.pool.getConnection());
     try {
-      await connection.beginTransaction();
+      if (shouldManageTransaction) {
+        await connection.beginTransaction();
+      }
 
       const [entries] = await connection.execute(
         `SELECT e.id, e.is_posted, e.is_reversed, e.entry_date, e.posting_date, e.period_id,
@@ -489,7 +513,7 @@ module.exports = {
       // Re-read the stored voucher under the posting lock. Draft-time checks
       // cannot establish that its currency evidence and masters are still valid.
       const [storedItems] = await connection.execute(
-        `SELECT ei.*, a.id AS active_account_id, a.account_code, a.currency_code AS account_currency_code,
+        `SELECT ei.id, ei.entry_id, ei.line_number, ei.account_id, ei.debit_amount, ei.credit_amount, ei.description, ei.cost_center_id, ei.project_id, ei.created_at, ei.updated_at, ei.currency_code, ei.exchange_rate, ei.customer_id, ei.supplier_id, ei.employee_id, ei.department_id, ei.quantity, ei.unit_name, ei.unit_price, ei.foreign_amount, ei.base_rounding_adjustment, ei.settlement_method, ei.invoice_number, ei.project_name, ei.employee_source, a.id AS active_account_id, a.account_code, a.currency_code AS account_currency_code,
                 a.has_customer, a.has_supplier, a.has_employee, a.has_department, a.has_project
          FROM gl_entry_items ei
          LEFT JOIN gl_accounts a ON a.id = ei.account_id AND a.is_active = 1
@@ -532,14 +556,20 @@ module.exports = {
         [resolvedPeriodId, String(normalizedUserId), normalizedUserId, id]
       );
 
-      await connection.commit();
+      if (shouldManageTransaction) {
+        await connection.commit();
+      }
       return result.affectedRows > 0;
     } catch (error) {
-      await connection.rollback();
+      if (shouldManageTransaction) {
+        await connection.rollback();
+      }
       logger.error('过账会计分录失败:', error);
       throw error;
     } finally {
-      connection.release();
+      if (shouldManageTransaction) {
+        connection.release();
+      }
     }
   },
 
@@ -549,6 +579,103 @@ module.exports = {
    * @param {Object} reversalData 冲销参数
    * @param {Object|null} connection 可选：复用外层事务连接
    */
+
+  /**
+   * 批量过账会计分录（复刻老 A3 经典月结一键记账）
+   * @param {Array<number>} ids 凭证 ID 数组
+   * @param {number} userId 过账用户 ID
+   */
+  batchPostEntries: async (ids = [], userId, externalConnection = null) => {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      throw new BusinessError('请提供至少一张待过账凭证');
+    }
+    const successList = [];
+    const failedList = [];
+
+    for (const rawId of ids) {
+      const id = parseInt(rawId, 10);
+      if (Number.isNaN(id) || id <= 0) continue;
+
+      try {
+        await getSelf().postEntry(id, userId, externalConnection);
+        successList.push({ id });
+      } catch (err) {
+        failedList.push({
+          id,
+          reason: err.message || '过账失败',
+        });
+      }
+    }
+
+    return {
+      total: ids.length,
+      successCount: successList.length,
+      failedCount: failedList.length,
+      successList,
+      failedList,
+    };
+  },
+
+  /**
+   * 批量审核会计分录
+   * @param {Array<number>} ids 凭证 ID 数组
+   * @param {number} userId 审核人 ID
+   */
+  batchApproveEntries: async (ids = [], userId, externalConnection = null) => {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      throw new BusinessError('请提供至少一张待审核凭证');
+    }
+    const successList = [];
+    const failedList = [];
+
+    for (const rawId of ids) {
+      const id = parseInt(rawId, 10);
+      if (Number.isNaN(id) || id <= 0) continue;
+
+      const shouldManageTx = !externalConnection;
+      const conn = externalConnection || (await db.pool.getConnection());
+      try {
+        if (shouldManageTx) await conn.beginTransaction();
+        const [entries] = await conn.execute(
+          'SELECT id, is_posted, is_reversed, status FROM gl_entries WHERE id = ? FOR UPDATE',
+          [id]
+        );
+        if (entries.length === 0) {
+          throw new Error('凭证不存在');
+        }
+        if (entries[0].is_reversed) {
+          throw new Error('已冲销凭证不能审核');
+        }
+        if (entries[0].is_posted) {
+          throw new Error('已过账凭证无需重复审核');
+        }
+
+        await conn.execute(
+          `UPDATE gl_entries
+           SET approved_by = ?,
+               approved_at = NOW()
+           WHERE id = ?`,
+          [String(userId), id]
+        );
+        if (shouldManageTx) await conn.commit();
+        successList.push({ id });
+      } catch (err) {
+        if (shouldManageTx) await conn.rollback();
+        failedList.push({ id, reason: err.message || '审核失败' });
+      } finally {
+        if (shouldManageTx) conn.release();
+      }
+    }
+
+    return {
+      total: ids.length,
+      successCount: successList.length,
+      failedCount: failedList.length,
+      successList,
+      failedList,
+    };
+  },
+
   reverseEntry: async (id, reversalData, connection = null) => {
     const shouldManageTransaction = !connection;
     const conn = connection || (await db.pool.getConnection());
@@ -558,9 +685,10 @@ module.exports = {
         await conn.beginTransaction();
       }
 
-      const [entries] = await conn.execute('SELECT * FROM gl_entries WHERE id = ? FOR UPDATE', [
-        id,
-      ]);
+      const [entries] = await conn.execute(
+        'SELECT id, entry_number, entry_date, posting_date, document_type, document_number, active_document_number, period_id, is_posted, is_reversed, reversal_entry_id, description, created_by, approved_by, created_at, updated_at, voucher_word, voucher_number, status, transaction_type, transaction_id, posted_by, posted_at, posting_method, approved_at, attachment_count, approval_comment FROM gl_entries WHERE id = ? FOR UPDATE',
+        [id]
+      );
       if (entries.length === 0) {
         throw new Error('找不到要冲销的分录');
       }
@@ -625,7 +753,7 @@ module.exports = {
       );
 
       const [items] = await conn.execute(
-        'SELECT * FROM gl_entry_items WHERE entry_id = ? ORDER BY line_number, id FOR UPDATE',
+        'SELECT id, entry_id, line_number, account_id, debit_amount, credit_amount, description, cost_center_id, project_id, created_at, updated_at, currency_code, exchange_rate, customer_id, supplier_id, employee_id, department_id, quantity, unit_name, unit_price, foreign_amount, base_rounding_adjustment, settlement_method, invoice_number, project_name, employee_source FROM gl_entry_items WHERE entry_id = ? ORDER BY line_number, id FOR UPDATE',
         [id]
       );
 
@@ -709,8 +837,8 @@ module.exports = {
       );
 
       await conn.execute(
-        "UPDATE gl_entries SET is_reversed = true, reversal_entry_id = ?, status = 'reversed' WHERE id = ?",
-        [reversalEntryId, id]
+        "UPDATE gl_entries SET is_reversed = true, reversal_entry_id = ?, status = 'reversed', reversed_at = NOW(), reversed_by = ? WHERE id = ?",
+        [reversalEntryId, actorId, id]
       );
 
       if (shouldManageTransaction) {

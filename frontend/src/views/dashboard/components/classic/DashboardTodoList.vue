@@ -47,7 +47,11 @@
 
       <div v-else class="todo-table-content">
         <table class="dashboard-native-table todo-table">
+          <caption v-if="selectionCount">
+            <NativeTableSelectionSummary :count="selectionCount" @clear="clearSelection" />
+          </caption>
           <colgroup>
+            <col class="native-table-selection-column" style="width: 45px">
             <col class="todo-column-type">
             <col class="todo-column-title">
             <col class="todo-column-date">
@@ -56,6 +60,13 @@
           </colgroup>
           <thead>
             <tr>
+              <NativeTableSelectionCell
+                header
+                :model-value="allSelected"
+                :indeterminate="indeterminate"
+                label="全选当前事项"
+                @update:model-value="toggleAllSelection"
+              />
               <th scope="col">{{ labels.type }}</th>
               <th scope="col">{{ labels.title }}</th>
               <th scope="col" class="todo-column-date">{{ dateLabel }}</th>
@@ -65,6 +76,11 @@
           </thead>
           <tbody>
             <tr v-for="(task, index) in tasks" :key="task.id ?? index" class="todo-row">
+              <NativeTableSelectionCell
+                :model-value="isRowSelected(task)"
+                :label="'选择事项 ' + (task.title || (index + 1))"
+                @update:model-value="toggleRowSelection(task, $event)"
+              />
               <td>
                 <span class="event-badge" :class="getEventTypeClass(task.type)">
                   {{ task.type }}
@@ -100,6 +116,9 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { DocumentRemove, ArrowRight } from '@element-plus/icons-vue'
+import NativeTableSelectionCell from '@/components/common/NativeTableSelectionCell.vue'
+import NativeTableSelectionSummary from '@/components/common/NativeTableSelectionSummary.vue'
+import { useNativeTableSelection } from '@/composables/useNativeTableSelection'
 
 const props = defineProps({
   tasks: {
@@ -116,8 +135,15 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['switch-tab', 'go-to-all', 'view'])
+const emit = defineEmits(['switch-tab', 'go-to-all', 'view', 'selection-change'])
 const { t, te } = useI18n()
+const {
+  selectionCount, isRowSelected, allSelected, indeterminate,
+  toggleRowSelection, toggleAllSelection, clearSelection
+} = useNativeTableSelection(() => props.tasks, {
+  scope: () => props.tab,
+  onChange: rows => emit('selection-change', rows)
+})
 
 const translate = (key, fallback) => (te(key) ? t(key) : fallback)
 const isPending = computed(() => props.tab === 'pending')
@@ -194,13 +220,14 @@ const handleAction = (task) => {
   box-sizing: border-box;
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
-  border-radius: 8px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+  border-radius: var(--radius-md, 6px);
+  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
   transition: all var(--transition-base) ease;
 }
 
 .dashboard-todo-list:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 25%, var(--color-border-base));
+  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-base));
+  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
 }
 
 /* 顶部操作区与分段切换器 */
@@ -212,7 +239,9 @@ const handleAction = (task) => {
   min-width: 0;
   padding: 0 14px;
   box-sizing: border-box;
+  background: linear-gradient(180deg, var(--color-bg-light) 0%, var(--color-bg-base) 100%);
   border-bottom: 1px solid var(--color-border-lighter);
+  border-radius: var(--radius-md, 6px) var(--radius-md, 6px) 0 0;
 }
 
 .todo-segmented-control {
@@ -369,12 +398,12 @@ const handleAction = (task) => {
   white-space: nowrap;
 }
 
-.badge-primary { background: #EEF2FF; color: #4338CA; border: 1px solid #C7D2FE; }
-.badge-success { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
-.badge-warning { background: #FFFBEB; color: #B45309; border: 1px solid #FDE68A; }
-.badge-danger { background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; }
-.badge-info { background: #F1F5F9; color: #475569; border: 1px solid #E2E8F0; }
-.badge-default { background: #F8FAFC; color: #64748B; border: 1px solid #E2E8F0; }
+.badge-primary { background: var(--color-primary-light-9); color: var(--color-primary-dark-2); border: 1px solid var(--color-primary-light-7); }
+.badge-success { background: var(--color-success-light); color: var(--color-success-dark); border: 1px solid color-mix(in srgb, var(--color-success) 25%, transparent); }
+.badge-warning { background: var(--color-warning-light); color: var(--color-warning-dark); border: 1px solid color-mix(in srgb, var(--color-warning) 25%, transparent); }
+.badge-danger { background: var(--color-danger-light); color: var(--color-danger-dark); border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent); }
+.badge-info { background: var(--color-info-light); color: var(--color-info-dark); border: 1px solid var(--color-border-base); }
+.badge-default { background: var(--color-bg-light); color: var(--color-text-secondary); border: 1px solid var(--color-border-base); }
 
 /* 状态药丸 */
 .status-pill {

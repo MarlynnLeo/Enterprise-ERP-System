@@ -9,7 +9,7 @@ async function getEntryOptions() {
       is_active, currency_code, has_customer, has_supplier, has_employee, has_department, has_project
       FROM gl_accounts WHERE is_active = 1 ORDER BY account_code, id`),
     db.pool.execute(
-      "SELECT id, code, name FROM customers WHERE status = 'active' AND deleted_at IS NULL ORDER BY code, id"
+      "SELECT id, code, name FROM customers WHERE CAST(status AS CHAR) IN ('1','active') AND deleted_at IS NULL ORDER BY code, id"
     ),
     db.pool.execute(
       'SELECT id, code, name FROM suppliers WHERE status = 1 AND deleted_at IS NULL ORDER BY code, id'

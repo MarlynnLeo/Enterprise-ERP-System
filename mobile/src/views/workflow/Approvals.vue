@@ -7,8 +7,8 @@
     <van-nav-bar title="我的审批" left-arrow @click-left="$router.back()" fixed placeholder />
 
     <van-tabs v-model:active="activeTab" sticky offset-top="46" @change="onTabChange">
-      <van-tab title="待我审批" name="pending" />
-      <van-tab title="我发起的" name="initiated" />
+      <van-tab title="待我审批" name="pending" :disabled="actionBusy" />
+      <van-tab title="我发起的" name="initiated" :disabled="actionBusy" />
     </van-tabs>
 
     <van-pull-refresh v-model="refreshing" @refresh="onRefresh">
@@ -18,6 +18,7 @@
         finished-text="没有更多了"
         @load="loadMore"
       >
+        <van-button v-if="loadError" block :loading="loading" @click="fetchPage(true)">加载失败，点击重试</van-button>
         <van-empty v-if="!loading && list.length === 0" description="暂无数据" />
 
         <div
@@ -34,19 +35,19 @@
           <div class="card-meta">
             <span v-if="activeTab === 'pending'">发起人：{{ row.initiatorName || '-' }}</span>
             <span v-else>
-              状态：{{ sLabel[row.instanceStatus] || row.status || '-' }}
+              状态：{{ sLabel[row.instanceStatus || row.status] || row.instanceStatus || row.status || '-' }}
             </span>
           </div>
           <div v-if="activeTab === 'pending'" class="card-actions" @click.stop>
-            <van-button size="small" type="success" @click="openAction(row, 'approve')">
+            <van-button v-permission="'system:workflow:use'" :disabled="actionBusy || loading" size="small" type="success" @click="openAction(row, 'approve')">
               通过
             </van-button>
-            <van-button size="small" type="danger" plain @click="openAction(row, 'reject')">
+            <van-button v-permission="'system:workflow:use'" :disabled="actionBusy || loading" size="small" type="danger" plain @click="openAction(row, 'reject')">
               拒绝
             </van-button>
           </div>
           <div v-else-if="canWithdraw(row)" class="card-actions" @click.stop>
-            <van-button size="small" type="warning" plain @click="onWithdraw(row)">
+            <van-button v-permission="'system:workflow:use'" :disabled="actionBusy || loading" size="small" type="warning" plain @click="onWithdraw(row)">
               撤回
             </van-button>
           </div>
@@ -83,6 +84,7 @@
       :before-close="onSubmitAction"
     >
       <van-field
+        :disabled="saving"
         v-model="comment"
         rows="3"
         autosize
@@ -94,14 +96,16 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showSuccessToast, showConfirmDialog } from 'vant'
 import { workflowApi } from '@/api/modules/workflow'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
 const router = useRouter()
+const authStore = useAuthStore()
 
 const activeTab = ref('pending')
 const list = ref([])
@@ -118,6 +122,13 @@ const actionType = ref('approve')
 const actionRow = ref(null)
 const comment = ref('')
 const saving = ref(false)
+const withdrawing = ref(false)
+const actionBusy = computed(() => saving.value || withdrawing.value)
+const loadError = ref(false)
+let listVersion = 0
+let listRequestRunning = false
+let detailVersion = 0
+let deepLinkVersion = 0
 
 const btLabel = {
   purchase_order: '采购订单',
@@ -201,6 +212,11 @@ function extractList(body) {
 }
 
 async function fetchPage(reset = false) {
+  if (!reset && listRequestRunning) return false
+  const version = ++listVersion
+  const tab = activeTab.value
+  listRequestRunning = true
+  loadError.value = false
   if (reset) {
     page.value = 1
     finished.value = false
@@ -210,20 +226,29 @@ async function fetchPage(reset = false) {
   try {
     const params = { page: page.value, pageSize }
     const res =
-      activeTab.value === 'pending'
+      tab === 'pending'
         ? await workflowApi.getMyPending(params)
         : await workflowApi.getMyInitiated(params)
-    const { items } = extractList(res.data)
+    if (version !== listVersion || tab !== activeTab.value) return false
+    const { items, total } = extractList(res.data)
+    if (!Array.isArray(items)) throw new Error('审批列表响应不完整')
     if (reset) list.value = items
     else list.value = list.value.concat(items)
-    if (items.length < pageSize) finished.value = true
+    if (items.length < pageSize || (total > 0 && list.value.length >= total)) finished.value = true
     else page.value += 1
+    return true
   } catch (e) {
+    if (version !== listVersion || tab !== activeTab.value) return false
+    loadError.value = true
     showToast(getApiErrorMessage(e, '加载失败'))
     finished.value = true
+    return false
   } finally {
-    loading.value = false
-    refreshing.value = false
+    if (version === listVersion) {
+      listRequestRunning = false
+      loading.value = false
+      refreshing.value = false
+    }
   }
 }
 
@@ -237,49 +262,74 @@ function onRefresh() {
 }
 
 function onTabChange() {
+  detailVersion += 1
+  deepLinkVersion += 1
+  actionVis.value = false
+  actionRow.value = null
+  detailVis.value = false
+  detail.value = null
   fetchPage(true)
 }
 
 async function openDetail(row) {
+  if (actionBusy.value) return false
   const instanceId = instanceIdOf(row)
-  if (!instanceId) return
+  if (!instanceId) return false
+  detail.value = null
+  detailVis.value = false
+  const version = ++detailVersion
   try {
     const res = await workflowApi.getInstanceById(instanceId)
     // client 已解包，res.data 即为实例对象
-    detail.value = res.data?.data || res.data
+    if (version !== detailVersion) return false
+    const record = res.data?.data || res.data
+    if (String(record?.id) !== String(instanceId)) throw new Error('审批详情与所选实例不一致')
+    detail.value = record
     detailVis.value = true
+    return true
   } catch (e) {
+    if (version !== detailVersion) return false
     showToast(getApiErrorMessage(e, '加载详情失败'))
+    return false
   }
 }
 
 function openAction(row, type) {
-  actionRow.value = row
+  if (actionBusy.value || loading.value || activeTab.value !== 'pending' || !authStore.hasPermission('system:workflow:use')) return
+  if (!['approve', 'reject'].includes(type) || !instanceIdOf(row) || !nodeIdOf(row)) return
+  actionRow.value = { ...row, instanceId: instanceIdOf(row), nodeId: nodeIdOf(row) }
   actionType.value = type
   comment.value = ''
   actionVis.value = true
 }
 
 async function onSubmitAction(action) {
+  if (actionBusy.value) return false
   if (action === 'cancel') return true
-  if (saving.value) return false
+  if (!authStore.hasPermission('system:workflow:use') || activeTab.value !== 'pending') return false
   const row = actionRow.value
   if (!row) return true
-  const instanceId = instanceIdOf(row)
-  const nodeId = nodeIdOf(row)
+  const instanceId = row.instanceId
+  const nodeId = row.nodeId
   if (!instanceId || !nodeId) {
     showToast('缺少审批节点信息')
     return false
   }
   saving.value = true
+  const type = actionType.value
+  const submittedComment = comment.value
   try {
     await workflowApi.approveNode(instanceId, {
-      action: actionType.value === 'approve' ? 'approve' : 'reject',
-      comment: comment.value || undefined,
+      action: type,
+      comment: submittedComment || undefined,
       nodeId,
     })
-    showSuccessToast(actionType.value === 'approve' ? '已通过' : '已拒绝')
+    showSuccessToast(type === 'approve' ? '已通过' : '已拒绝')
     actionVis.value = false
+    actionRow.value = null
+    detailVersion += 1
+    detail.value = null
+    detailVis.value = false
     await fetchPage(true)
     return true
   } catch (e) {
@@ -291,38 +341,54 @@ async function onSubmitAction(action) {
 }
 
 async function onWithdraw(row) {
+  if (actionBusy.value || activeTab.value !== 'initiated' || !canWithdraw(row) || !authStore.hasPermission('system:workflow:use')) return
+  const instanceId = row.id || row.instanceId
+  if (!instanceId) return
+  withdrawing.value = true
   try {
     await showConfirmDialog({ title: '确认撤回', message: '撤回后需重新发起审批' })
-    const instanceId = instanceIdOf(row)
-    if (!instanceId) {
-      showToast('缺少实例信息')
-      return
-    }
     await workflowApi.withdrawWorkflow(instanceId)
     showSuccessToast('已撤回')
+    detailVersion += 1
+    detail.value = null
+    detailVis.value = false
     await fetchPage(true)
   } catch (e) {
-    if (e !== 'cancel') showToast(getApiErrorMessage(e, '撤回失败'))
+    if (e !== 'cancel' && e !== 'close') showToast(getApiErrorMessage(e, '撤回失败'))
+  } finally {
+    withdrawing.value = false
   }
 }
 
 /** 从通知 deep link 进入：?instanceId=&action=approve|reject */
 async function handleDeepLinkQuery() {
+  const version = ++deepLinkVersion
   const instanceId = route.query.instanceId || route.query.id
-  if (!instanceId) return
+  if (!instanceId) { await fetchPage(true); return }
   const wantAction = route.query.action === 'reject' ? 'reject' : route.query.action === 'approve' ? 'approve' : null
   activeTab.value = 'pending'
   await fetchPage(true)
+  if (version !== deepLinkVersion) return
   let row = list.value.find((r) => String(instanceIdOf(r)) === String(instanceId))
   if (!row) {
     // 不在当前页待审列表时，仍打开详情
+    detailVis.value = false
+    detail.value = null
+    const detailRequest = ++detailVersion
     try {
       const res = await workflowApi.getInstanceById(instanceId)
-      detail.value = res.data?.data || res.data
+      if (version !== deepLinkVersion || detailRequest !== detailVersion) return
+      const record = res.data?.data || res.data
+      if (String(record?.id) !== String(instanceId)) throw new Error('审批详情与所选实例不一致')
+      detail.value = record
       detailVis.value = true
       // 构造可操作行（若有当前节点）
       const nodes = detail.value?.nodes || []
-      const current = nodes.find((n) => n.status === 'in_progress' || n.status === 'pending')
+      const userId = authStore.user?.id || authStore.user?.userId
+      const current = nodes.find(n => n.status === 'in_progress' && userId && (
+        (n.approvers || []).some(item => String(item.approverId) === String(userId) && item.status === 'pending')
+        || (!(n.approvers || []).length && String(n.approverId) === String(userId))
+      ))
       if (current && wantAction) {
         row = {
           id: current.id || current.nodeId,
@@ -332,22 +398,30 @@ async function handleDeepLinkQuery() {
         }
       }
     } catch (e) {
+      if (version !== deepLinkVersion || detailRequest !== detailVersion) return
       showToast(getApiErrorMessage(e, '未找到审批实例'))
       return
     }
   } else {
     await openDetail(row)
   }
+  if (version !== deepLinkVersion) return
   if (row && wantAction) {
     openAction(row, wantAction)
   }
   // 清掉 query，避免返回时重复弹窗
-  router.replace({ path: route.path, query: {} })
+  const query = { ...route.query }
+  delete query.instanceId
+  delete query.id
+  delete query.action
+  await router.replace({ path: route.path, query }).catch(() => {})
 }
 
-onMounted(() => {
-  handleDeepLinkQuery()
-})
+watch(() => [route.query.instanceId || route.query.id, route.query.action], (value, previous) => {
+  if (!previous || value[0]) handleDeepLinkQuery()
+}, { immediate: true })
+watch(detailVis, visible => { if (!visible) detailVersion += 1 }, { flush: 'sync' })
+onBeforeUnmount(() => { listVersion += 1; detailVersion += 1; deepLinkVersion += 1 })
 </script>
 
 <style scoped>

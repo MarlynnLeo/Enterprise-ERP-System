@@ -88,7 +88,7 @@
         <div class="info-grid">
           <div class="info-item">
             <span class="label">安全库存</span>
-            <span class="value">{{ material.minStock || 0 }} {{ material.unitName }}</span>
+            <span class="value">{{ material.safetyStock || 0 }} {{ material.unitName }}</span>
           </div>
           <div class="info-item">
             <span class="label">最大库存</span>
@@ -96,7 +96,7 @@
           </div>
           <div class="info-item">
             <span class="label">当前库存</span>
-            <span class="value highlight">{{ material.currentStock || 0 }} {{ material.unitName }}</span>
+            <span class="value highlight">{{ material.stockQuantity || 0 }} {{ material.unitName }}</span>
           </div>
           <div class="info-item">
             <span class="label">库存状态</span>
@@ -112,23 +112,19 @@
         <h3 class="section-title">价格信息</h3>
         <div class="info-grid">
           <div class="info-item">
-            <span class="label">标准成本</span>
-            <span class="value">¥{{ material.standardCost || 0 }}</span>
+            <span class="label">成本单价</span>
+            <span class="value">{{ material.costPrice == null ? '--' : `¥${material.costPrice}` }}</span>
           </div>
           <div class="info-item">
-            <span class="label">最新采购价</span>
-            <span class="value">¥{{ material.latestPrice || 0 }}</span>
-          </div>
-          <div class="info-item">
-            <span class="label">平均成本</span>
-            <span class="value">¥{{ material.averageCost || 0 }}</span>
+            <span class="label">参考单价</span>
+            <span class="value">{{ material.price == null ? '--' : `¥${material.price}` }}</span>
           </div>
         </div>
       </div>
 
       <div class="info-section">
         <h3 class="section-title">图片附件</h3>
-        <MaterialImages :material-id="route.params.id" :editable="canUploadImages" immediate />
+        <MaterialImages :key="material.id" :material-id="material.id" :editable="canUploadImages" immediate />
       </div>
 
       <!-- 其他信息 -->
@@ -153,16 +149,18 @@
 
     <!-- 错误状态 -->
     <div v-else class="error-container">
-      <van-empty description="物料信息不存在" />
+      <van-empty :description="errorMessage || '物料信息不存在'">
+        <van-button v-if="errorMessage" type="primary" @click="loadMaterialDetail">重试</van-button>
+      </van-empty>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { baseDataApi } from '@/api'
-import { showToast } from 'vant'
+import { useRecordDetail } from '@/composables/useRecordDetail'
 import dayjs from 'dayjs'
 import MaterialImages from '@/components/MaterialImages.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -172,39 +170,7 @@ const route = useRoute()
 const authStore = useAuthStore()
 const canUploadImages = computed(() => authStore.hasPermission('basedata:materials:update'))
 
-const loading = ref(false)
-const material = ref(null)
-
-// 加载物料详情
-const loadMaterialDetail = async () => {
-  const materialId = route.params.id
-  if (!materialId) {
-    showToast('物料信息不存在或已被删除')
-    router.back()
-    return
-  }
-
-  loading.value = true
-  try {
-    // 加载物料详情
-    const response = await baseDataApi.getMaterial(materialId)
-
-
-    // 处理响应数据
-    if (response.data) {
-      material.value = response.data
-    } else if (response) {
-      material.value = response
-    }
-
-
-  } catch (error) {
-    console.error('加载物料详情失败:', error)
-    showToast('加载失败，请重试')
-  } finally {
-    loading.value = false
-  }
-}
+const { record: material, loading, errorMessage, load: loadMaterialDetail } = useRecordDetail(() => route.params.id, id => baseDataApi.getMaterial(id))
 
 // 格式化日期
 const formatDate = (date) => {
@@ -257,7 +223,7 @@ const getMaterialTypeText = (type) => {
 
 // 获取库存等级类名
 const getStockLevelClass = (material) => {
-  const qty = material.currentStock || 0
+  const qty = material.stockQuantity || 0
   const min = material.minStock || 0
 
   if (qty === 0) return 'stock-empty'
@@ -268,7 +234,7 @@ const getStockLevelClass = (material) => {
 
 // 获取库存等级文本
 const getStockLevelText = (material) => {
-  const qty = material.currentStock || 0
+  const qty = material.stockQuantity || 0
   const min = material.minStock || 0
 
   if (qty === 0) return '无库存'
@@ -288,9 +254,6 @@ const handleEdit = () => {
 }
 
 // 页面加载时获取数据
-onMounted(() => {
-  loadMaterialDetail()
-})
 </script>
 
 <style lang="scss" scoped>

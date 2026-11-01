@@ -1,3 +1,4 @@
+import './helpers/registerBusinessTable'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -106,13 +107,21 @@ const AlertStub = defineComponent({
 // bubble into the table's row-click event just as they do in Element Plus.
 const TableStub = defineComponent({
   props: { data: { type: Array, default: () => [] } },
-  emits: ['row-click'],
+  emits: ['row-click', 'row-dblclick'],
   setup(props, { emit, slots }) {
+    const collectColumns = nodes => nodes.flatMap(node => {
+      if (node.props?.label) return [node]
+      // BusinessTable now wraps the page columns in a functional component to
+      // inject its selection column. Render that boundary like the real table.
+      if (typeof node.type === 'function' && node.type.name === 'TableColumns') return collectColumns(node.type())
+      return Array.isArray(node.children) ? collectColumns(node.children) : []
+    })
     return () => {
-      const columns = (slots.default?.() || []).filter(column => column.props?.label)
+      const columns = collectColumns(slots.default?.() || [])
       return h('table', [h('tbody', props.data.map((row, index) => h('tr', {
         'data-row-id': row.id ?? index,
         onClick: event => emit('row-click', row, null, event),
+        onDblclick: event => emit('row-dblclick', row, null, event),
       }, columns.map(column => h('td', { 'data-column': column.props.prop || column.props.label },
         column.children?.default
           ? column.children.default({ row, $index: index })
@@ -170,7 +179,7 @@ const openMaterials = async () => {
 const codeCell = (wrapper, id = 1) => wrapper.findComponent(MaterialTable).get(`[data-row-id="${id}"] [data-column="code"]`)
 const detailCode = wrapper => wrapper.get('[data-testid="material-detail-code"]')
 const openMaterialDetail = async (wrapper, id = 1) => {
-  await codeCell(wrapper, id).trigger('click')
+  await codeCell(wrapper, id).trigger('dblclick')
   await flushPromises()
 }
 const clickDetailCode = async wrapper => {
@@ -223,9 +232,14 @@ describe('Materials BOM location shortcut', () => {
     expect(wrapper.find('[data-testid="material-detail"]').exists()).toBe(true)
   })
 
-  test('clicking another cell still opens the ordinary material detail', async () => {
+  test('clicking another cell selects the material and double-clicking opens its ordinary detail', async () => {
     const wrapper = await openMaterials()
     await wrapper.findComponent(MaterialTable).get('[data-row-id="1"] [data-column="name"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.getMaterial).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="material-detail"]').exists()).toBe(false)
+    await wrapper.findComponent(MaterialTable).get('[data-row-id="1"] [data-column="name"]').trigger('dblclick')
     await flushPromises()
 
     expect(mocks.getMaterial).toHaveBeenCalledExactlyOnceWith(1)

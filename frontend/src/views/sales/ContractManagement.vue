@@ -42,9 +42,9 @@
     </FinanceQueryCard>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table :data="tableData" v-loading="loading" border stripe class="table-row-click w-full"
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="contractTableRef" title="合同管理" :loading="loading" :batch-actions="batchActions" :batch-refresh="fetchList" :data="tableData" v-loading="loading" border stripe class="table-row-click w-full"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
       <el-table-column prop="code" label="合同编号" width="160" />
       <el-table-column prop="name" label="合同名称" min-width="200" show-overflow-tooltip />
       <el-table-column prop="type" label="类型" width="100">
@@ -63,9 +63,7 @@
       </el-table-column>
       <el-table-column prop="effectiveDate" label="生效日期" width="110" />
       <el-table-column prop="expiryDate" label="到期日期" width="110" />
-      <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-        <template #default="{ row }">
+      <template #actions="{ row }">
           <el-button v-if="row.status === 'draft'" type="success" size="small" v-permission="'contract:edit'" @click="submitContract(row)">
             提交审批
           </el-button>
@@ -83,8 +81,7 @@
             </template>
           </el-popconfirm>
         </template>
-      </el-table-column>
-    </el-table>
+    </BusinessTable>
 
       <div class="pagination-container">
         <el-pagination v-model:current-page="page" v-model:page-size="pageSize"
@@ -95,6 +92,7 @@
     <!-- 合同表单对话框 -->
     <AppDialog
       v-model="formVisible"
+      :loading="saving"
       :title="formData.id ? '编辑合同' : '新建合同'"
       mode="form"
       width="800px"
@@ -166,6 +164,9 @@
       mode="view"
       content-width="wide"
       :detail-navigation="contractViewNavigation"
+      :detail-source="contractTableRef"
+      :detail-record="detailData"
+      :detail-loading="detailLoading || saving"
     >
       <template v-if="detailData">
         <el-descriptions :column="2" border>
@@ -227,10 +228,11 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Edit, Delete } from '@element-plus/icons-vue'
 import { contractApi } from '@/api/contract'
+import { batchBusinessApprovalActions } from '@/utils/batchBusinessActions'
 import BusinessApprovalDialog from '@/components/workflow/BusinessApprovalDialog.vue'
 import { useBusinessApproval } from '@/composables/useBusinessApproval'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
@@ -263,7 +265,13 @@ const formVisible = ref(false)
 const detailVisible = ref(false)
 const formData = ref({})
 const detailData = ref(null)
+const contractTableRef = ref(null)
 const detailLoading = ref(false)
+let detailRequest = 0
+const invalidateDetail = () => { detailRequest += 1; detailLoading.value = false }
+watch(detailVisible, visible => { if (!visible) invalidateDetail() }, { flush: 'sync' })
+onBeforeUnmount(invalidateDetail)
+onDeactivated(() => { detailVisible.value = false; invalidateDetail() })
 
 const formatAmount = (v) => v != null ? Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2 }) : '--'
 
@@ -288,6 +296,13 @@ const submitContract = async (row) => {
     ElMessage.error(getApiErrorMessage(error, '提交审批失败'))
   }
 }
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'contract:delete',
+    canRun: row => ['draft', 'rejected', 'cancelled'].includes(row.status), execute: row => contractApi.delete(row.id) },
+  { key: 'submit', label: '提交审批', type: 'success', permission: 'contract:edit',
+    canRun: row => row.status === 'draft', execute: row => contractApi.updateStatus(row.id, 'pending_approval') },
+  ...batchBusinessApprovalActions({ businessType: 'contract', permission: 'contract:approve', canRun: row => row.status === 'pending_approval' })
+]
 const fetchList = async () => {
   loading.value = true
   try {
@@ -308,11 +323,13 @@ const resetSearch = () => {
 }
 
 const openForm = (row) => {
+  if (saving.value) return
   formData.value = row ? { ...row } : { type: 'purchase', totalAmount: 0 }
   formVisible.value = true
 }
 
 const handleSave = async () => {
+  if (!formVisible.value || saving.value) return
   saving.value = true
   try {
     if (formData.value.id) {
@@ -337,17 +354,18 @@ const handleDelete = async (id) => {
 
 const viewDetail = async (row) => {
   if (detailLoading.value) return
-
+  const request = ++detailRequest
   detailLoading.value = true
   try {
     const res = await contractApi.getById(row.id)
+    if (request !== detailRequest) return
     detailData.value = res.data || res
     setCurrentViewContract(row)
     detailVisible.value = true
   } catch {
-    ElMessage.error('获取合同详情失败')
+    if (request === detailRequest) ElMessage.error('获取合同详情失败')
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
   }
 }
 

@@ -19,7 +19,7 @@ function monthRange(period) {
 async function calculate(connection, period, baseline = {}) {
   const range = monthRange(period);
   const [prior] = await connection.execute(
-    `SELECT * FROM tax_returns WHERE return_type = '增值税' AND status <> '已作废'
+    `SELECT id, return_period, return_type, sales_amount, sales_output_tax, purchase_amount, purchase_input_tax, input_tax_deduction, tax_payable, tax_paid, tax_balance, total_revenue, total_cost, total_expense, taxable_income, income_tax_rate, income_tax_payable, status, declaration_date, payment_date, gl_entry_id, remark, created_by, created_at, updated_at, opening_input_credit, closing_input_credit, opening_credit_note, previous_vat_return_id, previous_vat_snapshot_version, vat_snapshot_version FROM tax_returns WHERE return_type = '增值税' AND status <> '已作废'
      AND return_period < ? ORDER BY return_period DESC, id DESC LIMIT 2`,
     [period]
   );

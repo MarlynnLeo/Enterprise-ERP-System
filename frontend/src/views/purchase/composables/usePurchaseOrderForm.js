@@ -4,7 +4,7 @@ import { formatLocalDate } from '@/utils/format';
  * @description 采购订单表单逻辑的组合式函数（从 PurchaseOrders.vue 抽取）
  * 包含：表单数据、物料操作、供应商选择、提交逻辑
  */
-import { ref, reactive, nextTick } from 'vue'
+import { ref, reactive, nextTick, watch, onScopeDispose } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { ElLoading } from 'element-plus/es/components/loading/index'
@@ -88,7 +88,7 @@ const toNumberOrNull = (value) => {
   if (isBlankAmount(value)) return null
   const normalized = typeof value === 'string' ? value.replace(/,/g, '') : value
   const number = Number(normalized)
-  return Number.isNaN(number) ? null : number
+  return Number.isFinite(number) ? number : null
 }
 const normalizeTaxRate = (rate, fallback = DEFAULT_PURCHASE_VAT_RATE) => {
   const number = toNumberOrNull(rate)
@@ -150,7 +150,16 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
 
   // 对话框控制
   const orderFormRef = ref(null)
-  const orderDialog = reactive({ visible: false, isEdit: false, editId: null, loading: false })
+  const orderDialog = reactive({ visible: false, isEdit: false, editId: null, loading: false, saving: false })
+  let formRequest = 0
+  const rowPriceRequests = new WeakMap()
+  watch(() => orderDialog.visible, visible => {
+    if (!visible) {
+      formRequest++
+      orderDialog.loading = false
+    }
+  }, { flush: 'sync' })
+  onScopeDispose(() => { formRequest++ }, true)
 
   // 表单数据
   const orderForm = reactive({
@@ -160,6 +169,28 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
     requisitionId: null, requisitionNumber: '', status: 'draft',
     taxRate: DEFAULT_PURCHASE_VAT_RATE, subtotal: 0, taxAmount: 0, items: []
   })
+
+  const requestRowPrice = (row) => {
+    const request = { form: formRequest, materialId: row.materialId, supplierId: orderForm.supplierId, price: row.price }
+    rowPriceRequests.set(row, request)
+    return request
+  }
+  const canApplyRowPrice = (row, request) => orderDialog.visible && !orderDialog.saving &&
+    formRequest === request.form && rowPriceRequests.get(row) === request && orderForm.items.includes(row) &&
+    String(row.materialId) === String(request.materialId) &&
+    String(orderForm.supplierId) === String(request.supplierId) && Object.is(row.price, request.price)
+
+  const applyRowPrice = (row, priceInfo) => {
+    row.price = priceInfo?.price ?? null
+    row.priceSource = priceInfo?.source || null
+    row.metalSymbol = priceInfo?.metalSymbol || null
+    row.metalPrice = priceInfo?.metalPrice ?? null
+    row.metalPriceMin = priceInfo?.metalPriceMin ?? null
+    row.metalPriceMax = priceInfo?.metalPriceMax ?? null
+    row.metalPriceBandLabel = priceInfo?.metalPriceBandLabel || null
+    row.metalPriceSchemeId = priceInfo?.metalPriceSchemeId || null
+    row.metalPriceItemId = priceInfo?.metalPriceItemId || null
+  }
 
   const orderRules = {
     orderDate: [{ required: true, message: '请选择订单日期', trigger: 'blur' }],
@@ -238,7 +269,7 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
     if (localMatches.length > 0) {
       filteredSuppliers.value = localMatches
     }
-    
+
     // 同时远端精准搜索补充
     supplierLoading.value = true
     try {
@@ -273,6 +304,7 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
   }
 
   const handleSupplierChange = async (supplierId) => {
+    if (!orderDialog.visible || orderDialog.loading || orderDialog.saving) return
     let supplier = suppliers.value.find(s => String(s.id) === String(supplierId))
     if (!supplier) supplier = filteredSuppliers.value.find(s => String(s.id) === String(supplierId))
     if (supplier) {
@@ -283,21 +315,15 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
     }
     const materialIds = [...new Set(orderForm.items.map(item => item.materialId).filter(Boolean))]
     if (materialIds.length > 0) {
+      const candidates = orderForm.items.filter(item => item.materialId).map(item => ({ item, request: requestRowPrice(item) }))
       let updatedCount = 0
       try {
         const priceMap = await getLatestPricesInChunks(materialIds, supplierId)
-        orderForm.items.forEach(item => {
+        candidates.forEach(({ item, request }) => {
+          if (!canApplyRowPrice(item, request)) return
           const priceInfo = priceMap[String(item.materialId)]
           if (canRefreshForSupplier(priceInfo)) {
-            item.price = priceInfo.price
-            item.priceSource = priceInfo.source
-            item.metalSymbol = priceInfo.metalSymbol || null
-            item.metalPrice = priceInfo.metalPrice ?? null
-            item.metalPriceMin = priceInfo.metalPriceMin ?? null
-            item.metalPriceMax = priceInfo.metalPriceMax ?? null
-            item.metalPriceBandLabel = priceInfo.metalPriceBandLabel || null
-            item.metalPriceSchemeId = priceInfo.metalPriceSchemeId || null
-            item.metalPriceItemId = priceInfo.metalPriceItemId || null
+            applyRowPrice(item, priceInfo)
             recalculatePrice(item)
             updatedCount++
           }
@@ -321,17 +347,15 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
 
   const recalculatePrice = (item) => {
     const quantity = toNumberOrNull(item.quantity)
-    if (quantity === null || quantity <= 0) { ElMessage.warning('数量必须大于0'); item.quantity = 0.01 }
-    const normalizedQuantity = toNumberOrNull(item.quantity) ?? 0.01
     const price = toNumberOrNull(item.price)
-    if (price === null) {
+    if (quantity === null || quantity <= 0 || price === null) {
       item.totalPrice = null
       item.taxAmount = null
       calculateTotalAmount()
       return
     }
     item.price = price
-    item.totalPrice = normalizedQuantity * price
+    item.totalPrice = quantity * price
     item.taxAmount = item.totalPrice * normalizeTaxRate(item.taxRate, defaultVATRate.value)
     calculateTotalAmount()
   }
@@ -370,38 +394,49 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
   }
 
   const handleMaterialSelect = async (item, index) => {
-    assignMaterialFields(orderForm.items[index], item)
-    if (item.taxRate !== undefined && item.taxRate !== null) orderForm.items[index].taxRate = parseFloat(item.taxRate)
+    const row = orderForm.items[index]
+    if (!row || !orderDialog.visible || orderDialog.loading || orderDialog.saving) return
+    assignMaterialFields(row, item)
+    if (item.taxRate !== undefined && item.taxRate !== null) row.taxRate = parseFloat(item.taxRate)
+    if (!orderForm.supplierId && item.supplierId) orderForm.supplierId = item.supplierId
+    applyRowPrice(row, null)
+    row.totalPrice = null
+    row.taxAmount = null
+    calculateTotalAmount()
+    const request = requestRowPrice(row)
     try {
       const res = await purchaseApi.getLatestPrice({
         materialId: item.id,
         supplierId: orderForm.supplierId || item.supplierId || '',
       })
+      if (!canApplyRowPrice(row, request)) return
       const priceInfo = parseResponseData(res, {})
       if (canAutoFillPurchasePrice(priceInfo)) {
-        orderForm.items[index].price = priceInfo.price
-        orderForm.items[index].priceSource = priceInfo.source
-        orderForm.items[index].metalSymbol = priceInfo.metalSymbol || null
-        orderForm.items[index].metalPrice = priceInfo.metalPrice ?? null
-        orderForm.items[index].metalPriceMin = priceInfo.metalPriceMin ?? null
-        orderForm.items[index].metalPriceMax = priceInfo.metalPriceMax ?? null
-        orderForm.items[index].metalPriceBandLabel = priceInfo.metalPriceBandLabel || null
-        orderForm.items[index].metalPriceSchemeId = priceInfo.metalPriceSchemeId || null
-        orderForm.items[index].metalPriceItemId = priceInfo.metalPriceItemId || null
+        applyRowPrice(row, priceInfo)
         ElMessage({ message: getPurchasePriceMessage(priceInfo), type: 'success', duration: 2000 })
-      } else { orderForm.items[index].price = null }
+      }
     } catch (e) {
+      if (!canApplyRowPrice(row, request)) return
       console.error('获取实时指导价抛出异常，执行降级策略:', e)
       const defaultPrice = toNumberOrNull(item.costPrice)
-      orderForm.items[index].price = defaultPrice && defaultPrice > 0 ? defaultPrice : ''
+      row.price = defaultPrice && defaultPrice > 0 ? defaultPrice : ''
     }
-    recalculatePrice(orderForm.items[index])
-    if (!orderForm.supplierId && item.supplierId) orderForm.supplierId = item.supplierId
-    nextTick(() => { const quantityInput = quantityInputRefs.value[index]; if (quantityInput) quantityInput.focus() })
+    recalculatePrice(row)
+    nextTick(() => {
+      if (!orderDialog.visible || formRequest !== request.form || !orderForm.items.includes(row)) return
+      const quantityInput = quantityInputRefs.value[orderForm.items.indexOf(row)]
+      if (quantityInput) quantityInput.focus()
+    })
   }
 
   const handleMaterialEnter = (index) => {
-    if (filteredProducts.value.length > 0) handleMaterialSelect(filteredProducts.value[0], index)
+    const row = orderForm.items[index]
+    if (!row || row.materialId || !orderDialog.visible || orderDialog.loading || orderDialog.saving) return
+    const query = String(row.materialDisplay || '').trim().toLowerCase()
+    const matches = filteredProducts.value.filter(item => query && [item.code, item.name, item.specs]
+      .some(value => String(value || '').toLowerCase() === query))
+    if (matches.length === 1) return handleMaterialSelect(matches[0], index)
+    ElMessage.warning('请从搜索结果中选择确切的物料')
   }
 
   const handleQuantityEnter = () => {
@@ -462,12 +497,14 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
 
   // formatDate 使用 @/utils/helpers/dateUtils 公共实现（已通过 import 引入）
 
-  const loadOrderDetails = async (id) => {
+  const loadOrderDetails = async (id, request = ++formRequest) => {
     orderDialog.loading = true
     try {
       const res = await purchaseApi.getOrder(id)
+      if (request !== formRequest) return false
       if (res.data) {
         const data = parseResponseData(res)
+        if (!data?.id || String(data.id) !== String(id)) throw new Error('采购订单详情不完整，请重新打开')
         const processedItems = (data.items || []).map(item => {
           const taxRate = normalizeTaxRate(item.taxRate, defaultVATRate.value)
           const quantity = toNumberOrNull(item.quantity) ?? 0
@@ -498,25 +535,62 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
           items: processedItems
         })
         await ensureSupplierExists(data.supplierId)
+        return request === formRequest
       }
-    } catch (error) { console.error('获取采购订单详情失败:', error); ElMessage.error('获取采购订单详情失败') }
-    finally { orderDialog.loading = false }
+      throw new Error('采购订单详情不完整，请重新打开')
+    } catch (error) {
+      if (request !== formRequest) return false
+      console.error('获取采购订单详情失败:', error)
+      ElMessage.error(getApiErrorMessage(error, '获取采购订单详情失败'))
+      resetOrderForm()
+      orderDialog.editId = null
+      orderDialog.visible = false
+      return false
+    } finally { if (request === formRequest) orderDialog.loading = false }
   }
 
   const openOrderDialog = async (id) => {
-    await loadSuppliers()
-    if (id) { orderDialog.isEdit = true; orderDialog.editId = id; await loadOrderDetails(id) }
-    else { orderDialog.isEdit = false; orderDialog.editId = null; resetOrderForm() }
+    if (orderDialog.saving) return
+    const request = ++formRequest
+    resetOrderForm()
+    orderDialog.isEdit = Boolean(id)
+    orderDialog.editId = id || null
     orderDialog.visible = true
+    orderDialog.loading = true
+    try {
+      await loadSuppliers()
+      if (request !== formRequest) return false
+      if (id) return await loadOrderDetails(id, request)
+      return true
+    } finally { if (request === formRequest) orderDialog.loading = false }
   }
 
   const handleCreate = () => { openOrderDialog() }
   const editOrder = (id) => { openOrderDialog(id) }
 
   const submitOrderForm = async () => {
+    if (!orderDialog.visible || !orderFormRef.value || orderDialog.loading || orderDialog.saving) return
     if (orderForm.items.length === 0) { ElMessage.warning('请至少添加一个物料'); return }
+    orderDialog.saving = true
     try {
-      await orderFormRef.value.validate()
+      let valid
+      try { valid = await orderFormRef.value.validate() } catch { return }
+      if (!valid) return
+      const invalidMaterialRows = orderForm.items
+        .map((item, index) => !item.materialId ? index + 1 : null).filter(Boolean)
+      if (invalidMaterialRows.length) {
+        ElMessage.error(`第 ${invalidMaterialRows.join(', ')} 行物料未选择，请补全明细后再提交`)
+        return
+      }
+      const invalidQuantityRows = orderForm.items
+        .map((item, index) => {
+          const quantity = toNumberOrNull(item.quantity)
+          return quantity === null || quantity <= 0 ? index + 1 : null
+        }).filter(Boolean)
+      if (invalidQuantityRows.length) {
+        ElMessage.error(`第 ${invalidQuantityRows.join(', ')} 行采购数量必须为有效的正数`)
+        return
+      }
       const invalidPriceRows = orderForm.items
         .map((item, index) => ({ item, index }))
         .filter(({ item }) => item.materialId && (toNumberOrNull(item.price) === null || toNumberOrNull(item.price) <= 0))
@@ -588,12 +662,15 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
       if (orderDialog.isEdit) { await purchaseApi.updateOrder(orderDialog.editId, formDataToSubmit); ElMessage.success('采购订单更新成功') }
       else { await purchaseApi.createOrder(formDataToSubmit); ElMessage.success('采购订单创建成功') }
       orderDialog.visible = false
-      if (loadOrdersCallback) loadOrdersCallback()
+      if (loadOrdersCallback) {
+        try { await loadOrdersCallback() }
+        catch { ElMessage.warning('订单已保存，列表刷新失败，请手动刷新页面') }
+      }
     } catch (error) {
       console.error('提交表单失败:', error)
       const errorMsg = getApiErrorMessage(error, '提交失败，请检查表单')
       ElMessage.error(errorMsg)
-    }
+    } finally { orderDialog.saving = false }
   }
 
   // ========== 采购申请相关 ==========
@@ -631,22 +708,26 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
   }
 
   const confirmMaterialSelection = async () => {
+    if (!orderDialog.visible || orderDialog.loading || orderDialog.saving) return
     if (!selectedMaterials.value || selectedMaterials.value.length === 0) { ElMessage.warning('请选择至少一个物料'); return }
+    const selected = selectedMaterials.value.map(item => ({ ...item }))
+    const request = formRequest
+    orderDialog.saving = true
     try {
       let keepExistingItems = true
       if (orderForm.items.length > 0) {
-        keepExistingItems = await ElMessageBox.confirm('是否保留当前已添加的物料？', '提示', { confirmButtonText: '是', cancelButtonText: '否', type: 'warning' }).then(() => true).catch(() => false)
-        if (!keepExistingItems) orderForm.items = []
+        try {
+          await ElMessageBox.confirm('是否保留当前已添加的物料？', '提示', { confirmButtonText: '保留并添加', cancelButtonText: '替换明细', distinguishCancelAndClose: true, type: 'warning' })
+        } catch (action) {
+          if (action !== 'cancel') return
+          keepExistingItems = false
+        }
       }
-      if (selectedMaterials.value.length > 0) {
-        const firstMaterial = selectedMaterials.value[0]
-        orderForm.requisitionId = firstMaterial.requisitionId
-        orderForm.requisitionNumber = firstMaterial.requisitionNumber
-      }
+      if (request !== formRequest || !orderDialog.visible) return
       const loadingInstance = ElLoading.service({ lock: true, text: '正在同步最新物料价格和税率...', background: 'color-mix(in srgb, var(--ds-black) 70%, transparent)' })
       try {
         let addedCount = 0
-        const selectedMaterialIds = [...new Set(selectedMaterials.value.map(item => item.materialId).filter(Boolean))]
+        const selectedMaterialIds = [...new Set(selected.map(item => item.materialId).filter(Boolean))]
         const detailMap = {}
         let priceMap = {}
         try {
@@ -661,7 +742,11 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
         } catch (error) {
           console.warn('批量同步物料详情或价格失败，将使用请购单数据降级处理:', error)
         }
-        const materialsWithDetails = selectedMaterials.value.map(item => {
+        if (request !== formRequest || !orderDialog.visible) return
+        if (!keepExistingItems) orderForm.items = []
+        orderForm.requisitionId = selected[0].requisitionId
+        orderForm.requisitionNumber = selected[0].requisitionNumber
+        const materialsWithDetails = selected.map(item => {
           const detail = detailMap[String(item.materialId)] || null
           const priceInfo = priceMap[String(item.materialId)] || {}
           const latestPrice = canAutoFillPurchasePrice(priceInfo)
@@ -677,9 +762,9 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
             if (!orderForm.supplierId && item.latestDetail.supplierId) orderForm.supplierId = item.latestDetail.supplierId
           }
           if (existingIndex >= 0) {
-            orderForm.items[existingIndex].quantity += parseFloat(item.quantity)
+            orderForm.items[existingIndex].quantity = (toNumberOrNull(orderForm.items[existingIndex].quantity) ?? 0) + Number(item.quantity)
             if (toNumberOrNull(orderForm.items[existingIndex].price) === null && item.latestPrice > 0) orderForm.items[existingIndex].price = item.latestPrice
-            if (!orderForm.items[existingIndex].taxRate && latestTaxRate > 0) orderForm.items[existingIndex].taxRate = latestTaxRate
+            if (toNumberOrNull(orderForm.items[existingIndex].taxRate) === null) orderForm.items[existingIndex].taxRate = latestTaxRate
             recalculatePrice(orderForm.items[existingIndex])
           } else {
             const specs = item.materialSpecs || item.specification || item.specs || ''
@@ -693,6 +778,7 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
         ElMessage.success(`成功添加 ${addedCount} 个物料`)
       } finally { loadingInstance.close() }
     } catch (error) { console.error('添加物料失败:', error); ElMessage.error(`添加物料失败：${getApiErrorMessage(error, '请稍后重试')}`) }
+    finally { orderDialog.saving = false }
   }
 
   return {

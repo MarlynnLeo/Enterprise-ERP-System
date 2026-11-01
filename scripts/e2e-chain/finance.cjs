@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { clickRecordAction, openRecord } = require('./ui-record-actions.cjs');
 
 const dataOf = body => body?.data?.data ?? body?.data ?? body;
 const dialog = page => page.locator('.el-dialog:visible').last();
@@ -78,10 +79,10 @@ async function approveInventoryPosting(ctx, sourceNo) {
   assert.ok(route, `No UI approval mapping for source type ${posting.source_type}`);
   await ctx.asActor('finance');
   assert.notEqual(Number(ctx.actors.finance.id), Number(posting.business_approved_by_id), 'Independent inventory reviewer');
-  await ctx.page.goto(`${ctx.baseUrl}${route[0]}`);
+  await ctx.navigate(`${ctx.baseUrl}${route[0]}`);
   if (route[1]) await search(ctx, route[1], sourceNo);
   else await dataRow(ctx.page, sourceNo).waitFor({ state: 'visible', timeout: 30000 });
-  await dataRow(ctx.page, sourceNo).getByText(sourceNo, { exact: true }).first().click();
+  await openRecord(ctx.page, dataRow(ctx.page, sourceNo));
   const panel = dialog(ctx.page).locator('.inventory-approval-panel');
   await panel.getByRole('button', { name: '财务审核', exact: true }).waitFor();
   await snapshot(ctx, `inventory-${posting.id}-before`);
@@ -112,7 +113,7 @@ async function createMatch(ctx, receipt) {
   }
   if (match) assert.equal(match.status, 'matched', 'Existing three-way match needs review; do not create another or force a variance');
   await ctx.asActor('finance');
-  await ctx.page.goto(`${ctx.baseUrl}/finance/ap/three-way-match`);
+  await ctx.navigate(`${ctx.baseUrl}/finance/ap/three-way-match`);
   if (!match) {
     await ctx.page.getByRole('button', { name: '从入库单创建', exact: true }).click();
     const d = dialog(ctx.page);
@@ -134,7 +135,7 @@ async function createMatch(ctx, receipt) {
   await dataRow(ctx.page, match.match_no).waitFor();
   await snapshot(ctx, `match-${match.id}-matched`);
   await action(ctx, 'POST', `/api/finance/integration/three-way-match/${match.id}/confirm`, async () => {
-    await dataRow(ctx.page, match.match_no).getByRole('button', { name: '确认匹配', exact: true }).click();
+    await clickRecordAction(ctx.page, dataRow(ctx.page, match.match_no), '确认匹配');
     await confirmMessage(ctx);
   });
   const [confirmed] = await query(ctx, 'SELECT status FROM ap_match_headers WHERE id = ?', [match.id]);
@@ -156,7 +157,7 @@ async function generateVouchers(ctx, type, sources) {
     await ctx.record?.(`${side.toUpperCase()} 已有来源发票`, { sourceIds: ids, invoiceIds: existing.map(row => row.id), source: 'database' });
     return;
   }
-  await ctx.page.goto(`${ctx.baseUrl}/finance/gl/entries`);
+  await ctx.navigate(`${ctx.baseUrl}/finance/gl/entries`);
   await ctx.page.getByRole('button', { name: '录入凭证', exact: true }).click();
   const d = dialog(ctx.page);
   const sourceLabel = type === 'purchase_receipt' ? '采购入库单' : '销售出库单';
@@ -205,7 +206,7 @@ async function ensureSalesCostVouchers(ctx, outbounds) {
       const taxesBefore = await query(ctx,
         "SELECT id FROM tax_invoices WHERE related_document_type = 'sales_outbound' AND related_document_id = ? AND status <> '已作废' ORDER BY id", [outbound.id]);
       await ctx.asActor('finance');
-      await ctx.page.goto(`${ctx.baseUrl}/finance/settings?tab=automation`);
+      await ctx.navigate(`${ctx.baseUrl}/finance/settings?tab=automation`);
       const panel = ctx.page.locator('.repair-panel');
       await panel.waitFor({ state: 'visible' });
       await panel.getByText('采购入库单 -> 应付发票/凭证（主路径）', { exact: true }).click();
@@ -273,11 +274,11 @@ async function assertInvoiceAndGl(ctx, side, invoices, sources) {
 async function postVoucher(ctx, entry) {
   await ctx.asActor('reviewer');
   assert.notEqual(Number(ctx.actors.reviewer.id), Number(entry.created_by), 'Voucher maker/poster segregation');
-  await ctx.page.goto(`${ctx.baseUrl}/finance/gl/entries`);
+  await ctx.navigate(`${ctx.baseUrl}/finance/gl/entries`);
   await search(ctx, '输入凭证编号', entry.entry_number);
   await snapshot(ctx, `voucher-${entry.id}-unposted`);
   await action(ctx, 'PATCH', `/api/finance/entries/${entry.id}/post`, async () => {
-    await dataRow(ctx.page, entry.entry_number).getByRole('button', { name: '过账', exact: true }).click();
+    await clickRecordAction(ctx.page, dataRow(ctx.page, entry.entry_number), '过账');
     await confirmMessage(ctx, '确认');
   });
   const [posted] = await query(ctx, 'SELECT is_posted, approved_by FROM gl_entries WHERE id = ?', [entry.id]);
@@ -290,18 +291,18 @@ async function settleInvoice(ctx, side, invoice, amount, suffix) {
   const [before] = await query(ctx, `SELECT status, balance_amount FROM ${side}_invoices WHERE id = ?`, [invoice.id]);
   assert.ok(before && cents(before.balance_amount) >= cents(amount) && cents(amount) > 0, 'Settlement amount must fit the latest remaining invoice balance');
   await ctx.asActor('finance');
-  await ctx.page.goto(`${ctx.baseUrl}/finance/${side}/invoices`);
+  await ctx.navigate(`${ctx.baseUrl}/finance/${side}/invoices`);
   await search(ctx, side === 'ar' ? '输入发票编号' : '系统编号', invoice.invoice_number);
   let row = dataRow(ctx.page, invoice.invoice_number);
   const [current] = await query(ctx, `SELECT status FROM ${side}_invoices WHERE id = ?`, [invoice.id]);
   if (current.status === '草稿') {
     await action(ctx, 'PUT', `/api/finance/${side}/invoices/${invoice.id}/status`, async () => {
-      await row.getByRole('button', { name: '确认', exact: true }).click();
+      await clickRecordAction(ctx.page, row, '确认');
       await confirmMessage(ctx);
     });
     row = dataRow(ctx.page, invoice.invoice_number);
   }
-  await row.getByRole('button', { name: side === 'ar' ? /^(收款|记录收款)$/ : /^(付款|记录付款)$/ }).click();
+  await clickRecordAction(ctx.page, row, side === 'ar' ? /^(收款|记录收款)$/ : /^(付款|记录付款)$/);
   const d = dialog(ctx.page);
   const amountItem = d.locator('.el-form-item').filter({ hasText: side === 'ar' ? '收款金额' : '付款金额' });
   await amountItem.getByRole('spinbutton').fill(String(amount));
@@ -449,7 +450,7 @@ async function auditReports(ctx, invoices, settlements, outbounds) {
       assert.equal(cents(current.paid_amount), cents(current.total_amount));
       assert.equal(current.status, '已付款');
     }
-    await ctx.page.goto(`${ctx.baseUrl}/finance/${side}/settlement`);
+    await ctx.navigate(`${ctx.baseUrl}/finance/${side}/settlement`);
     await snapshot(ctx, `${side}-settlement-dashboard`);
   }
   for (const outbound of outbounds) {
@@ -470,8 +471,8 @@ async function auditReports(ctx, invoices, settlements, outbounds) {
       && url.searchParams.get('period_id') === String(finance.period.id);
   }, { timeout: 45000 });
   trialResponse.catch(() => {});
-  await ctx.page.goto(`${ctx.baseUrl}/finance/gl/trial-balance`);
-  await ctx.page.getByRole('combobox', { name: '会计期间', exact: true }).press('Enter');
+  await ctx.navigate(`${ctx.baseUrl}/finance/gl/trial-balance`);
+  await ctx.page.locator('.el-form-item').filter({ has: ctx.page.getByText('会计期间', { exact: true }) }).locator('.el-select').click();
   await ctx.page.getByRole('option', { name: finance.period.name, exact: true }).click();
   await ctx.page.getByRole('button', { name: /^(查询|搜索)$/ }).first().click();
   const response = await trialResponse;
@@ -482,8 +483,8 @@ async function auditReports(ctx, invoices, settlements, outbounds) {
   await ctx.page.getByText('试算平衡：借贷平衡', { exact: true }).waitFor();
   await snapshot(ctx, 'trial-balance');
   ctx.record?.('试算平衡/UI + API', trial.summary);
-  await ctx.page.goto(`${ctx.baseUrl}/finance/gl/period-closing`);
-  await ctx.page.getByRole('combobox', { name: '待结转期间', exact: true }).press('Enter');
+  await ctx.navigate(`${ctx.baseUrl}/finance/gl/period-closing`);
+  await ctx.page.locator('.el-form-item').filter({ has: ctx.page.getByText('待结转期间', { exact: true }) }).locator('.el-select').click();
   await ctx.page.getByRole('option').filter({ hasText: finance.period.name }).first().click();
   const closing = await action(ctx, 'GET', `/api/finance/gl/closing/preview/${finance.period.id}`,
     () => ctx.page.getByRole('button', { name: '下一步', exact: true }).click());
@@ -572,10 +573,10 @@ async function confirmInvoiceIfDraft(ctx, side, invoice) {
   assert.ok(current, 'Invoice must exist before settlement');
   if (current.status !== '草稿') return;
   await ctx.asActor('finance');
-  await ctx.page.goto(`${ctx.baseUrl}/finance/${side}/invoices`);
+  await ctx.navigate(`${ctx.baseUrl}/finance/${side}/invoices`);
   await search(ctx, side === 'ar' ? '输入发票编号' : '系统编号', invoice.invoice_number);
   await action(ctx, 'PUT', `/api/finance/${side}/invoices/${invoice.id}/status`, async () => {
-    await dataRow(ctx.page, invoice.invoice_number).getByRole('button', { name: '确认', exact: true }).click();
+    await clickRecordAction(ctx.page, dataRow(ctx.page, invoice.invoice_number), '确认');
     await confirmMessage(ctx);
   });
   const [confirmed] = await query(ctx, `SELECT status FROM ${side}_invoices WHERE id = ?`, [invoice.id]);

@@ -172,9 +172,10 @@
       <el-table
         :data="reportData"
         border
-        class="w-full"
+        class="w-full journal-table"
         v-loading="loading"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="materialCode" label="物料编码" width="170" />
         <el-table-column prop="materialName" label="物料名称" min-width="220" />
         <el-table-column prop="specification" label="规格" min-width="200" />
@@ -224,11 +225,12 @@
       <el-table
         :data="reportData"
         border
-        class="w-full"
+        class="w-full journal-table"
         v-loading="loading"
         show-summary
         :summary-method="getPeriodSummary"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="materialCode" label="物料编码" width="120" />
         <el-table-column prop="materialName" label="物料名称" width="200" />
         <el-table-column prop="specification" label="规格" width="220" />
@@ -321,9 +323,10 @@
       <el-table
         :data="reportData"
         border
-        class="w-full"
+        class="w-full journal-table"
         v-loading="loading"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="date" label="日期" width="100">
           <template #default="scope">
             {{ formatDate(scope.row.date) }}
@@ -402,10 +405,11 @@
       <el-table
         :data="reportData"
         border
-        class="w-full"
+        class="w-full journal-table"
         v-loading="loading"
         :default-sort="{prop: 'turnoverRate', order: 'descending'}"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="materialCode" label="物料编码" width="150" />
         <el-table-column prop="materialName" label="物料名称" width="200" />
         <el-table-column prop="specification" label="规格" width="240" />
@@ -478,10 +482,11 @@
       <el-table
         :data="reportData"
         border
-        class="w-full"
+        class="w-full journal-table"
         v-loading="loading"
         :default-sort="{prop: 'agingDays', order: 'descending'}"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="materialCode" label="物料编码" width="150" />
         <el-table-column prop="materialName" label="物料名称" width="230" />
         <el-table-column prop="specification" label="规格" width="320" />
@@ -547,9 +552,10 @@
       <el-table
         :data="reportData"
         border
-        class="w-full"
+        class="w-full journal-table"
         v-loading="loading"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="materialCode" label="物料编码" width="150" />
         <el-table-column prop="materialName" label="物料名称" width="250" />
         <el-table-column prop="specification" label="规格" width="300" />
@@ -591,9 +597,10 @@
       <el-table
         :data="reportData"
         border
-        class="w-full"
+        class="w-full journal-table"
         v-loading="loading"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="categoryName" label="物料类别" width="250" />
         <el-table-column prop="materialCount" label="物料数量" width="250" />
         <el-table-column prop="totalQuantity" label="总库存量" width="250">
@@ -644,9 +651,10 @@
       <el-table
         :data="reportData"
         border
-        class="w-full"
+        class="w-full journal-table"
         v-loading="loading"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="materialCode" label="物料编码" width="170" />
         <el-table-column prop="materialName" label="物料名称" width="180" />
         <el-table-column prop="specification" label="规格" width="260" />

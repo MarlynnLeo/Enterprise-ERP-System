@@ -12,7 +12,7 @@
       <template #right>
         <div class="nav-right-btns">
           <Icon name="chat-o" size="20" @click="$router.push('/chat')" />
-          <Icon name="setting-o" size="18" @click="showSettings" />
+
         </div>
       </template>
     </NavBar>
@@ -20,17 +20,17 @@
     <div class="content-container">
       <!-- 消息统计 -->
       <div class="message-stats">
-        <div class="stats-item" @click="filterByType('')">
+        <div class="stats-item" @click="filterByType('all')">
           <div class="stats-number">{{ totalCount }}</div>
-          <div class="stats-label">全部消息</div>
+          <div class="stats-label">当前筛选总数</div>
         </div>
         <div class="stats-item" @click="filterByType('unread')">
           <div class="stats-number unread">{{ unreadCount }}</div>
-          <div class="stats-label">未读消息</div>
+          <div class="stats-label">已加载未读</div>
         </div>
         <div class="stats-item" @click="filterByType('urgent')">
           <div class="stats-number urgent">{{ urgentCount }}</div>
-          <div class="stats-label">紧急消息</div>
+          <div class="stats-label">已加载紧急</div>
         </div>
       </div>
 
@@ -46,7 +46,6 @@
           >
             <Icon :name="filter.icon" size="14" />
             <span class="chip-text">{{ filter.label }}</span>
-            <Badge v-if="filter.count > 0" :content="filter.count" />
           </div>
         </div>
       </div>
@@ -54,10 +53,10 @@
       <!-- 操作栏 -->
       <div class="action-bar" v-if="filteredMessages.length > 0">
         <div class="action-left">
-          <Checkbox v-model="selectAll" @change="handleSelectAll">全选</Checkbox>
+          <Checkbox :disabled="batchBusy" v-model="selectAll" @change="handleSelectAll">全选</Checkbox>
         </div>
         <div class="action-right">
-          <Button size="small" type="default" @click="markAsRead" :disabled="selectedMessages.length === 0">
+          <Button size="small" type="default" @click="markAsRead" :disabled="batchBusy || selectedMessages.length === 0">
             标记已读
           </Button>
           <Button
@@ -65,7 +64,7 @@
             size="small"
             type="danger"
             @click="deleteMessages"
-            :disabled="selectedMessages.length === 0"
+            :disabled="batchBusy || selectedMessages.length === 0"
           >
             删除
           </Button>
@@ -77,6 +76,8 @@
         <PullRefresh v-model="refreshing" @refresh="onRefresh">
           <List
             v-model:loading="loading"
+            v-model:error="error"
+            error-text="加载失败，点击重试"
             :finished="finished"
             finished-text="没有更多了"
             @load="onLoad"
@@ -89,7 +90,7 @@
               @click="viewMessage(message)"
             >
               <div class="message-checkbox" @click.stop>
-                <Checkbox v-model="selectedMessages" :name="message.id" />
+                <Checkbox :disabled="batchBusy" v-model="selectedMessages" :name="message.id" />
               </div>
 
               <div class="message-icon">
@@ -136,7 +137,7 @@
       </div>
 
       <!-- 空状态 -->
-      <div class="empty-messages" v-if="filteredMessages.length === 0 && !loading">
+      <div class="empty-messages" v-if="filteredMessages.length === 0 && !loading && !error">
         <Empty description="暂无消息">
           <Button type="primary" size="small" @click="onRefresh">
             刷新
@@ -145,56 +146,7 @@
       </div>
     </div>
 
-    <!-- 消息设置弹窗 -->
-    <Popup v-model:show="showSettingsDialog" position="bottom" :style="{ height: '60%' }">
-      <div class="settings-dialog">
-        <div class="dialog-header">
-          <span>消息设置</span>
-          <Icon name="cross" @click="showSettingsDialog = false" />
-        </div>
-        <div class="dialog-content">
-          <div class="setting-section">
-            <div class="section-title">推送设置</div>
-            <Cell title="任务提醒" is-link>
-              <template #right-icon>
-                <Switch v-model="settings.taskReminder" />
-              </template>
-            </Cell>
-            <Cell title="审批通知" is-link>
-              <template #right-icon>
-                <Switch v-model="settings.approvalNotification" />
-              </template>
-            </Cell>
-            <Cell title="异常报警" is-link>
-              <template #right-icon>
-                <Switch v-model="settings.exceptionAlert" />
-              </template>
-            </Cell>
-            <Cell title="系统通知" is-link>
-              <template #right-icon>
-                <Switch v-model="settings.systemNotification" />
-              </template>
-            </Cell>
-          </div>
 
-          <div class="setting-section">
-            <div class="section-title">免打扰设置</div>
-            <Field v-model="settings.quietHours.start" label="开始时间" placeholder="HH:mm" />
-            <Field v-model="settings.quietHours.end" label="结束时间" placeholder="HH:mm" />
-            <Cell title="周末免打扰" is-link>
-              <template #right-icon>
-                <Switch v-model="settings.weekendQuiet" />
-              </template>
-            </Cell>
-          </div>
-        </div>
-        <div class="dialog-actions">
-          <Button block type="primary" @click="saveSettings">
-            保存设置
-          </Button>
-        </div>
-      </div>
-    </Popup>
   </div>
 </template>
 
@@ -202,69 +154,49 @@
 // KeepAlive 需要组件名称
 defineOptions({ name: 'Notifications' })
 
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onActivated, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import {
-  NavBar, Icon, Badge, Checkbox, Button, PullRefresh, List, Empty,
-  Popup, Cell, Field, Switch, showToast, showConfirmDialog
+  NavBar, Icon, Checkbox, Button, PullRefresh, List, Empty,
+  showToast, showConfirmDialog
 } from 'vant';
-import { productionApi, systemApi } from '@/api';
+import { systemApi } from '@/api';
 import { navigateMobileDeepLink } from '@/utils/deepLink';
+import { usePagination } from '@/composables/usePagination';
+import { extractApiPaginated } from '@/utils/apiHelper';
 
 const router = useRouter();
 
-// 响应式数据
-const messages = ref([]);
 const selectedMessages = ref([]);
 const selectAll = ref(false);
 const activeFilter = ref('all');
-const loading = ref(false);
-const finished = ref(false);
-const refreshing = ref(false);
-const showSettingsDialog = ref(false);
-
-// 消息设置
-const settings = reactive({
-  taskReminder: true,
-  approvalNotification: true,
-  exceptionAlert: true,
-  systemNotification: true,
-  quietHours: {
-    start: '22:00',
-    end: '08:00'
-  },
-  weekendQuiet: false
-});
-
-// 消息筛选器
-const messageFilters = ref([
-  { key: 'all', label: '全部', icon: 'records', count: 0 },
-  { key: 'task', label: '任务', icon: 'todo-list-o', count: 0 },
-  { key: 'approval', label: '审批', icon: 'passed', count: 0 },
-  { key: 'exception', label: '异常', icon: 'warning-o', count: 0 },
-  { key: 'system', label: '系统', icon: 'setting-o', count: 0 }
+const batchBusy = ref(false);
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; });
+const { list: messages, loading, finished, refreshing, error, total: responseTotal,
+  onLoad: loadPage, onRefresh: resetPage } = usePagination(async params => {
+    const parsed = extractApiPaginated(await systemApi.getNotifications(params), { totalFallback: -1 });
+    const list = parsed.list.map(item => {
+      let meta = item.meta || item.metadata;
+      if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { meta = null; } }
+      return { ...item, type: item.type === 'alert' ? 'exception' : item.type,
+        read: [true, 1, '1'].includes(item.read ?? item.isRead),
+        priority: item.priority === 'urgent' || Number(item.priority) === 2 ? 'urgent' : 'normal',
+        meta, actions: item.actions || meta?.actions };
+    });
+    return { data: { list, total: parsed.total } };
+  }, { immediate: false });
+const messageFilters = computed(() => [
+  { key: 'all', label: '全部', icon: 'records' },
+  { key: 'task', label: '任务', icon: 'todo-list-o' },
+  { key: 'approval', label: '审批', icon: 'passed' },
+  { key: 'exception', label: '异常', icon: 'warning-o' },
+  { key: 'system', label: '系统', icon: 'setting-o' }
 ]);
-
-// 计算属性
-const totalCount = computed(() => messages.value.length);
+const totalCount = computed(() => responseTotal.value >= 0 ? responseTotal.value : '--');
 const unreadCount = computed(() => messages.value.filter(m => !m.read).length);
 const urgentCount = computed(() => messages.value.filter(m => m.priority === 'urgent').length);
-
-const filteredMessages = computed(() => {
-  let filtered = messages.value;
-
-  if (activeFilter.value !== 'all') {
-    if (activeFilter.value === 'unread') {
-      filtered = filtered.filter(m => !m.read);
-    } else if (activeFilter.value === 'urgent') {
-      filtered = filtered.filter(m => m.priority === 'urgent');
-    } else {
-      filtered = filtered.filter(m => m.type === activeFilter.value);
-    }
-  }
-
-  return filtered.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-});
+const filteredMessages = computed(() => [...messages.value]);
 
 // 获取消息图标
 const getMessageIcon = (type) => {
@@ -301,120 +233,31 @@ const formatTime = (timestamp) => {
   return date.toLocaleDateString('zh-CN');
 };
 
-// 分页状态
-const currentPage = ref(1);
-const pageSize = 20;
-
-// 加载消息
-const loadMessages = async (isRefresh = false) => {
-  if (isRefresh) {
-    messages.value = [];
-    currentPage.value = 1;
-    finished.value = false;
-  }
-
+const query = () => ({
+  type: activeFilter.value === 'exception' ? 'exception,alert' : ['all', 'unread', 'urgent'].includes(activeFilter.value) ? undefined : activeFilter.value,
+  isRead: activeFilter.value === 'unread' ? false : undefined,
+  priority: activeFilter.value === 'urgent' ? 2 : undefined
+});
+const loadMessages = (refresh = false) => refresh ? resetPage(query()) : loadPage(query());
+const onLoad = () => loadMessages();
+const onRefresh = () => loadMessages(true);
+const selectFilter = filter => {
+  if (batchBusy.value) return;
+  const next = filter || 'all';
+  if (next === activeFilter.value) return;
+  activeFilter.value = next;
+};
+const filterByType = selectFilter;
+watch(activeFilter, () => { selectedMessages.value = []; selectAll.value = false; loadMessages(true); });
+const handleSelectAll = checked => { if (!batchBusy.value) selectedMessages.value = checked ? filteredMessages.value.map(item => item.id) : []; };
+const viewMessage = async message => {
+  if (batchBusy.value) return;
+  batchBusy.value = true;
   try {
-    const params = {
-      page: currentPage.value,
-      pageSize,
-    };
-    // 按类型筛选
-    if (activeFilter.value && activeFilter.value !== 'all' && activeFilter.value !== 'unread' && activeFilter.value !== 'urgent') {
-      params.type = activeFilter.value;
-    }
-    if (activeFilter.value === 'unread') {
-      params.isRead = false;
-    }
-
-    const response = await systemApi.getNotifications(params);
-    const data = response.data;
-    const list = data?.list || data?.rows || (Array.isArray(data) ? data : []);
-
-    // 规范化字段名（HTTP camel → 列表 UI 使用 read）
-    const normalized = list.map(item => ({
-      ...item,
-      read: item.read ?? item.isRead ?? false,
-      priority: item.priority || 'normal',
-      sourceId: item.sourceId,
-      sourceType: item.sourceType,
-      createdAt: item.createdAt,
-    }));
-
-    if (isRefresh) {
-      messages.value = normalized;
-    } else {
-      // 按 id 去重，防止分页边界导致重复 key
-      const existingIds = new Set(messages.value.map(m => m.id));
-      const newItems = normalized.filter(m => !existingIds.has(m.id));
-      messages.value.push(...newItems);
-    }
-
-    finished.value = normalized.length < pageSize;
-    currentPage.value++;
-
-    // 更新筛选器计数
-    updateFilterCounts();
-
-  } catch (error) {
-    console.error('加载消息失败:', error);
-    showToast('加载失败，请重试');
-  } finally {
-    loading.value = false;
-    refreshing.value = false;
-  }
-};
-
-// 更新筛选器计数
-const updateFilterCounts = () => {
-  messageFilters.value.forEach(filter => {
-    if (filter.key === 'all') {
-      filter.count = messages.value.length;
-    } else {
-      filter.count = messages.value.filter(m => m.type === filter.key).length;
-    }
-  });
-};
-
-// 事件处理
-const onLoad = () => {
-  loading.value = true;
-  loadMessages();
-};
-
-const onRefresh = () => {
-  refreshing.value = true;
-  loadMessages(true);
-};
-
-const filterByType = (type) => {
-  activeFilter.value = type;
-  selectedMessages.value = [];
-  selectAll.value = false;
-};
-
-const selectFilter = (filterKey) => {
-  activeFilter.value = filterKey;
-  selectedMessages.value = [];
-  selectAll.value = false;
-};
-
-const handleSelectAll = (checked) => {
-  if (checked) {
-    selectedMessages.value = filteredMessages.value.map(m => m.id);
-  } else {
-    selectedMessages.value = [];
-  }
-};
-
-const viewMessage = (message) => {
-  // 标记为已读
-  if (!message.read) {
-    message.read = true;
-    updateFilterCounts();
-  }
-
-  // 跳转到详情页或相关页面
-  router.push(`/system/notifications/${message.id}`);
+    if (!message.read) { await systemApi.markNotificationRead(message.id); if (!disposed) message.read = true; }
+  } catch { if (!disposed) showToast('标记已读失败，可在详情中重试'); }
+  finally { batchBusy.value = false; }
+  if (!disposed) router.push(`/system/notifications/${message.id}`);
 };
 
 const resolveMessageTarget = (message) => {
@@ -436,6 +279,7 @@ const resolveMessageTarget = (message) => {
 };
 
 const handleAction = async (message, action) => {
+  if (disposed || batchBusy.value) return;
   try {
     switch (action.key) {
       case 'view': {
@@ -449,13 +293,9 @@ const handleAction = async (message, action) => {
       }
       case 'complete': {
         const taskId = message.sourceId || message.meta?.任务ID || message.meta?.taskId;
-        if (taskId) {
-          await productionApi.updateProductionTaskStatus(taskId, 'completed');
-          message.read = true;
-          showToast('任务已完成');
-        } else {
-          router.push('/production/tasks');
-        }
+        if (taskId) router.push(`/production/tasks/${taskId}`);
+        else router.push('/production/tasks');
+        showToast('请在任务详情核对并完成任务');
         break;
       }
       case 'approve':
@@ -478,7 +318,7 @@ const handleAction = async (message, action) => {
         if (!message.read) {
           try {
             await systemApi.markNotificationRead(message.id);
-            message.read = true;
+            if (!disposed) message.read = true;
           } catch {
             /* 忽略已读失败 */
           }
@@ -497,78 +337,40 @@ const handleAction = async (message, action) => {
         }
       }
     }
-  } catch {
-    // 用户取消
-  }
+  } catch { if (!disposed) showToast('操作失败，请重试'); }
 };
 
 const markAsRead = async () => {
+  if (batchBusy.value || !selectedMessages.value.length) return;
+  const ids = [...selectedMessages.value];
+  batchBusy.value = true;
   try {
-    // 逐个调用后端标记已读
-    await Promise.all(
-      selectedMessages.value.map(id => systemApi.markNotificationRead(id))
-    );
-    selectedMessages.value.forEach(id => {
-      const message = messages.value.find(m => m.id === id);
-      if (message) message.read = true;
-    });
-    selectedMessages.value = [];
-    selectAll.value = false;
-    updateFilterCounts();
-    showToast('已标记为已读');
-  } catch {
-    showToast('标记失败，请重试');
-  }
+    await systemApi.markAllNotificationsRead(ids);
+    if (disposed) return;
+    selectedMessages.value = []; selectAll.value = false;
+    await loadMessages(true);
+    if (!disposed) showToast('已标记为已读');
+  } catch { if (!disposed) showToast('标记失败，请重试'); }
+  finally { batchBusy.value = false; }
 };
-
 const deleteMessages = async () => {
+  if (batchBusy.value || !selectedMessages.value.length) return;
+  const ids = [...selectedMessages.value];
+  batchBusy.value = true;
   try {
-    await showConfirmDialog({
-      title: '确认删除',
-      message: `确定要删除选中的 ${selectedMessages.value.length} 条消息吗？`
-    });
-
-    // 调用后端逐个删除
-    await Promise.all(
-      selectedMessages.value.map(id => systemApi.deleteNotification(id))
-    );
-    messages.value = messages.value.filter(m => !selectedMessages.value.includes(m.id));
-    selectedMessages.value = [];
-    selectAll.value = false;
-    updateFilterCounts();
-    showToast('删除成功');
-  } catch (error) {
-    if (error !== 'cancel') {
-      showToast('删除失败，请重试');
-    }
-  }
+    await showConfirmDialog({ title: '确认删除', message: `确定要删除选中的 ${ids.length} 条消息吗？` });
+    if (disposed) return;
+    await systemApi.batchDeleteNotifications(ids);
+    if (disposed) return;
+    selectedMessages.value = []; selectAll.value = false;
+    await loadMessages(true);
+    if (!disposed) showToast('删除成功');
+  } catch (error) { if (!disposed && !['cancel', 'close'].includes(error)) showToast('删除失败，请重试'); }
+  finally { batchBusy.value = false; }
 };
-
-const showSettings = () => {
-  showSettingsDialog.value = true;
-};
-
-const saveSettings = () => {
-  // 保存设置到本地存储
-  localStorage.setItem('notification_settings', JSON.stringify(settings));
-  showSettingsDialog.value = false;
-  showToast('设置已保存');
-};
-
-// 初始化
-onMounted(() => {
-  loadMessages(true);
-
-  // 加载设置
-  try {
-    const savedSettings = localStorage.getItem('notification_settings');
-    if (savedSettings) {
-      Object.assign(settings, JSON.parse(savedSettings));
-    }
-  } catch (error) {
-    console.error('加载设置失败:', error);
-  }
-});
+let activated = false;
+onMounted(() => loadMessages(true));
+onActivated(() => { if (activated) loadMessages(true); activated = true; });
 </script>
 
 <style lang="scss" scoped>

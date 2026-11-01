@@ -93,11 +93,12 @@
       <el-table
         :data="balanceList"
         border
-        class="w-full"
+        class="w-full journal-table"
         v-loading="listLoading"
         show-summary
         :summary-method="getYearEndSummary"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="materialCode" label="物料编码" width="140" />
         <el-table-column prop="materialName" label="物料名称" width="200" />
         <el-table-column prop="specification" label="规格" width="200" />
@@ -177,6 +178,7 @@
 
     <AppDialog
       v-model="showPreviewDialog"
+      :loading="previewLoading"
       title="年度库存结存预览"
       mode="view"
       content-width="wide"
@@ -246,7 +248,7 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import dayjs from 'dayjs'
@@ -265,6 +267,12 @@ const unfreezeLoading = ref(false)
 const listLoading = ref(false)
 const showPreviewDialog = ref(false)
 const previewData = ref(null)
+let previewRequest = 0
+let previewLoadedForSession = false
+const invalidatePreview = () => { previewLoadedForSession = false; previewRequest += 1; previewLoading.value = false }
+watch(showPreviewDialog, visible => { if (!visible) invalidatePreview() }, { flush: 'sync' })
+onBeforeUnmount(invalidatePreview)
+onDeactivated(() => { showPreviewDialog.value = false; invalidatePreview() })
 
 const toBoolean = (value) => value === true || value === 1 || value === '1' || value === 'true'
 
@@ -362,21 +370,27 @@ const handlePreview = async (openDialog = true) => {
     return null
   }
 
+  const request = ++previewRequest
+  const year = selectedYear.value
+  const keepPreview = previewLoadedForSession
+  const isCurrent = () => request === previewRequest && year === selectedYear.value
   previewLoading.value = true
+  if (openDialog) showPreviewDialog.value = true
   try {
-    const response = await inventoryApi.previewYearEnd(selectedYear.value)
+    const response = await inventoryApi.previewYearEnd(year)
+    if (!isCurrent()) return null
     const data = parseResponseData(response, {})
     previewData.value = normalizePreviewData(data)
-    if (openDialog) {
-      showPreviewDialog.value = true
-    }
+    previewLoadedForSession = true
     return previewData.value
   } catch (error) {
+    if (!isCurrent()) return null
     console.error('获取年度库存结存预览失败:', error)
     ElMessage.error(getApiErrorMessage(error, '获取年度库存结存预览失败'))
+    if (openDialog && !keepPreview) showPreviewDialog.value = false
     return null
   } finally {
-    previewLoading.value = false
+    if (isCurrent()) previewLoading.value = false
   }
 }
 
@@ -392,6 +406,7 @@ const handleExecute = async () => {
         ? previewData.value
         : await handlePreview(false)
 
+    if (!preview) return
     if (!preview?.canExecute) {
       showPreviewDialog.value = true
       ElMessage.warning('预览检查未通过，请先处理后再执行')
@@ -519,9 +534,9 @@ const handleExport = async () => {
 
 // 年度变更
 const handleYearChange = () => {
+  invalidatePreview()
   statusLoaded.value = false
   statusInfo.value = createEmptyStatusInfo()
-  previewData.value = null
   showPreviewDialog.value = false
   balanceList.value = []
   pagination.currentPage = 1

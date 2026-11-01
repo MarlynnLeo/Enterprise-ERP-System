@@ -44,7 +44,7 @@ describe('payment approval transaction integrity', () => {
     ).toBe(false);
     expect(connection.execute).toHaveBeenCalledTimes(1);
     expect(connection.execute.mock.calls[0][0]).toContain(
-      'SELECT * FROM finance_payment_approvals'
+      'SELECT id, payment_ref, amount, threshold, approval_no, workflow_status, approved_by, skip_approval, remark, created_at, status, payment_id, supplier_id, invoice_id, invoice_ids, approved_at, created_by, used_at FROM finance_payment_approvals'
     );
   });
 
@@ -97,7 +97,7 @@ describe('payment approval transaction integrity', () => {
 
     expect(connection.execute).toHaveBeenCalledTimes(1);
     expect(connection.execute.mock.calls[0][0]).toContain(
-      'SELECT * FROM finance_payment_approvals'
+      'SELECT id, payment_ref, amount, threshold, approval_no, workflow_status, approved_by, skip_approval, remark, created_at, status, payment_id, supplier_id, invoice_id, invoice_ids, approved_at, created_by, used_at FROM finance_payment_approvals'
     );
   });
 

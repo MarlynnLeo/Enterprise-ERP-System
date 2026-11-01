@@ -1,3 +1,4 @@
+import './helpers/registerBusinessTable'
 import { defineComponent, h, inject, provide, toRef } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -20,10 +21,18 @@ const Button = {
   template: '<button :disabled="loading || disabled" @click="$emit(\'click\')"><slot /></button>',
 }
 const Table = defineComponent({
-  props: ['data'], emits: ['selection-change'],
-  setup(props, { slots }) {
+  props: ['data'], emits: ['selection-change', 'row-click', 'row-dblclick'],
+  setup(props, { slots, emit, expose }) {
     provide('tableRows', toRef(props, 'data'))
-    return () => h('div', slots.default?.())
+    expose({ clearSelection: () => emit('selection-change', []) })
+    return () => h('div', [
+      ...(props.data || []).map((row, index) => h('div', {
+        'data-record': index,
+        onClick: event => emit('row-click', row, {}, event),
+        onDblclick: event => emit('row-dblclick', row, {}, event),
+      }, row.orderNo)),
+      slots.default?.(),
+    ])
   },
 })
 const Column = defineComponent({
@@ -87,6 +96,11 @@ const openBatch = async () => {
   await click('批量发货')
 }
 
+const selectRecord = async (index = 0) => {
+  await wrapper.get(`.business-table [data-record="${index}"]`).trigger('click')
+  await flushPromises()
+}
+
 describe('delivery statistics shipping', () => {
   test('partial delivery status is shown in Chinese', async () => {
     mocks.get.mockResolvedValue({ data: { list: [{ ...rows[0], deliveryStatus: 'partial', orderedQuantity: 12, shippedQuantity: 7 }], total: 1 } })
@@ -95,6 +109,8 @@ describe('delivery statistics shipping', () => {
   })
   test('single shipping initializes quantity and preserves the order and date in the HTTP payload', async () => {
     await openPage()
+    expect(wrapper.find('.business-table__actions').exists()).toBe(false)
+    await selectRecord()
     await click('发货')
     expect(wrapper.get('input[type="number"]').element.value).toBe('2000')
     await click('确认生成出库单')
@@ -139,6 +155,7 @@ describe('delivery statistics shipping', () => {
       message: '销售出库单缺少有效的关联订单', error: { message: '销售出库单缺少有效的关联订单' },
     } } })
     await openPage()
+    await selectRecord()
     await click('发货')
     await click('确认生成出库单')
     expect(mocks.error).toHaveBeenCalledWith('创建出库单失败: 销售出库单缺少有效的关联订单')

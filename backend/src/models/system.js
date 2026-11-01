@@ -890,9 +890,11 @@ const systemModel = {
 
   async getDepartmentById(id) {
     const [rows] = await pool.execute(
-      `SELECT d.*, u.real_name as manager_name
+      `SELECT d.*, u.real_name as manager_name, p.name AS parent_name,
+              (SELECT COUNT(DISTINCT eu.id) FROM users eu WHERE eu.department_id = d.id AND eu.status = 1) AS user_count
        FROM departments d
        LEFT JOIN users u ON d.manager_id = u.id
+       LEFT JOIN departments p ON p.id = d.parent_id
        WHERE d.id = ?`,
       [id]
     );
@@ -1010,6 +1012,66 @@ const systemModel = {
       );
       if (users[0].count > 0) {
         throw new Error(`BLOCK_DELETE:该部门下还挂载着 ${users[0].count} 名用户，无法直接删除`);
+      }
+
+      // 防幽灵孤儿：3. 检查是否有固定资产归属于该部门
+      try {
+        const [assets] = await connection.execute(
+          'SELECT COUNT(*) as count FROM fixed_assets WHERE department_id = ?',
+          [id]
+        );
+        if (assets[0]?.count > 0) {
+          throw new Error(
+            `BLOCK_DELETE:该部门名下尚有 ${assets[0].count} 项固定资产，请先办理资产调拨`
+          );
+        }
+      } catch (err) {
+        if (err.message && err.message.startsWith('BLOCK_DELETE:')) throw err;
+      }
+
+      // 防幽灵孤儿：4. 检查是否有成本中心归属于该部门
+      try {
+        const [costCenters] = await connection.execute(
+          'SELECT COUNT(*) as count FROM cost_centers WHERE department_id = ?',
+          [id]
+        );
+        if (costCenters[0]?.count > 0) {
+          throw new Error(
+            `BLOCK_DELETE:该部门已关联 ${costCenters[0].count} 个成本中心，请先调整成本中心映射`
+          );
+        }
+      } catch (err) {
+        if (err.message && err.message.startsWith('BLOCK_DELETE:')) throw err;
+      }
+
+      // 防幽灵孤儿：5. 检查是否有在编预算指标归属于该部门
+      try {
+        const [budgets] = await connection.execute(
+          'SELECT COUNT(*) as count FROM budgets WHERE department_id = ?',
+          [id]
+        );
+        if (budgets[0]?.count > 0) {
+          throw new Error(
+            `BLOCK_DELETE:该部门存在 ${budgets[0].count} 笔预算编制记录，请先归档或调整预算`
+          );
+        }
+      } catch (err) {
+        if (err.message && err.message.startsWith('BLOCK_DELETE:')) throw err;
+      }
+
+      // 防幽灵孤儿：6. 检查是否有人事档案员工归属于该部门
+      try {
+        const [employees] = await connection.execute(
+          'SELECT COUNT(*) as count FROM hr_employees WHERE department_id = ? AND employment_status != "left"',
+          [id]
+        );
+        if (employees[0]?.count > 0) {
+          throw new Error(
+            `BLOCK_DELETE:该部门下尚有 ${employees[0].count} 名在职员工档案，请先办理部门调动`
+          );
+        }
+      } catch (err) {
+        if (err.message && err.message.startsWith('BLOCK_DELETE:')) throw err;
       }
 
       const [result] = await connection.execute('DELETE FROM departments WHERE id = ?', [id]);
@@ -1190,7 +1252,7 @@ const systemModel = {
         // ignore
       }
 
-      return { id: roleId, ...data, data_scope: dataScope, menuIds };
+      return { ...data, id: roleId, data_scope: dataScope, menuIds };
     } catch (error) {
       await connection.rollback();
       throw error;

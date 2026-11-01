@@ -22,6 +22,7 @@ const { currentDateString } = require('../../../../utils/dateUtils');
 const { safeParseId } = require('../../../../utils/safeParseId');
 const ScopeGuard = require('../../../../authorization/ScopeGuard');
 const db = require('../../../../config/db');
+const { CASH_METADATA_FIELDS } = require('../../../../services/finance/cashVoucherMetadata');
 
 /**
  * 安全的 parseFloat，返回 NaN 时抛出明确错误
@@ -32,6 +33,16 @@ const db = require('../../../../config/db');
 const { sendCashBusinessError } = require('./helpers');
 
 const cashTransactionController = {
+  getCashTransactionOptions: async (_req, res) => {
+    try {
+      const {
+        getCashEntryOptions,
+      } = require('../../../../services/finance/CashEntryOptionsService');
+      return ResponseHandler.success(res, await getCashEntryOptions(), '获取现金辅助核算选项成功');
+    } catch (error) {
+      return sendCashBusinessError(res, error, '获取现金辅助核算选项失败');
+    }
+  },
   /**
    * 获取现金交易列表
    */
@@ -126,6 +137,12 @@ const cashTransactionController = {
         counterparty: body.counterparty,
         description: body.description,
         reference_number: body.reference_number,
+        ...Object.fromEntries(
+          CASH_METADATA_FIELDS.filter((field) => body[field] !== undefined).map((field) => [
+            field,
+            body[field],
+          ])
+        ),
         ...ScopeGuard.stampOwner(req, 'cash_transaction'),
       };
 
@@ -142,7 +159,7 @@ const cashTransactionController = {
         201
       );
     } catch (error) {
-      return ResponseHandler.error(res, '创建现金交易失败', 'SERVER_ERROR', 500, error);
+      return sendCashBusinessError(res, error, '创建现金交易失败');
     }
   },
 
@@ -184,6 +201,12 @@ const cashTransactionController = {
         counterparty: body.counterparty,
         description: body.description,
         reference_number: body.reference_number,
+        ...Object.fromEntries(
+          CASH_METADATA_FIELDS.filter((field) => body[field] !== undefined).map((field) => [
+            field,
+            body[field],
+          ])
+        ),
         updated_by: getAuthenticatedUserId(req),
       };
 

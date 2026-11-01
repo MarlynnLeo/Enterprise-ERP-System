@@ -647,7 +647,8 @@ class QualityInspection {
         it.template_name,
         it.description AS template_description,
         aql.name AS aql_standard_name,
-        inspector_user.signature_code AS inspector_signature_code
+        inspector_user.signature_code AS inspector_signature_code,
+        COALESCE((SELECT COUNT(*) FROM process_inspection_punch_records WHERE inspection_id = qi.id), 0) AS punch_count
           `;
 
         // 根据选项添加额外字段
@@ -1317,6 +1318,45 @@ class QualityInspection {
         const effectiveStatus = Object.prototype.hasOwnProperty.call(data, 'status')
           ? data.status
           : inspection.status;
+        if (
+          inspection.inspection_type === 'first_article' &&
+          ['status', 'first_article_result', 'production_can_continue'].some((field) =>
+            Object.prototype.hasOwnProperty.call(data, field)
+          )
+        ) {
+          const result = {
+            passed: 'passed',
+            completed: 'passed',
+            failed: 'failed',
+            partial: 'conditional',
+            pending: 'pending',
+            in_progress: 'pending',
+          }[effectiveStatus];
+          if (result) {
+            if (data.first_article_result !== undefined && data.first_article_result !== result) {
+              throw this._createValidationError('首检结果必须与检验状态一致');
+            }
+            const canContinue =
+              result === 'passed'
+                ? 1
+                : result === 'conditional' && inspection.status === effectiveStatus
+                  ? Number(inspection.production_can_continue) === 1
+                    ? 1
+                    : 0
+                  : 0;
+            if (
+              data.production_can_continue !== undefined &&
+              Number(data.production_can_continue) !== canContinue
+            ) {
+              throw this._createValidationError(
+                '首检生产放行必须与检验结果一致，条件放行请使用首检结果入口'
+              );
+            }
+            // 通用检验入口也必须同步首检列表和生产放行事实。
+            data.first_article_result = result;
+            data.production_can_continue = canContinue;
+          }
+        }
         if (inspection.inspection_type === 'incoming') {
           for (const field of [
             'reference_id',

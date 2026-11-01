@@ -1,7 +1,9 @@
+import './helpers/registerBusinessTable'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { computed, defineComponent, h, inject, provide } from 'vue'
 import InventoryInbound from '@/views/inventory/InventoryInbound.vue'
+import AppDialog from '@/components/ui/AppDialog.vue'
 import { getInboundOutboundStatusText } from '@/constants/systemConstants'
 
 const mocks = vi.hoisted(() => ({
@@ -33,7 +35,7 @@ const formStub = defineComponent({
 })
 const buttonStub = { props: ['loading', 'disabled'], emits: ['click'], template: '<button :disabled="loading || disabled" @click="$emit(\'click\')"><slot /></button>' }
 const tableStub = defineComponent({
-  props: ['data'],
+  props: ['data', 'rowKey'],
   emits: ['selection-change', 'row-click'],
   setup(props, { slots, emit, expose }) {
     expose({ clearSelection: () => emit('selection-change', []) })
@@ -90,11 +92,12 @@ afterEach(() => wrapper?.unmount())
 const openPage = async () => {
   wrapper = mount(InventoryInbound, {
     global: {
+      components: { AppDialog },
       stubs: {
         PageHeader: { template: '<div><slot name="actions" /></div>' },
         FinanceQueryCard: { template: '<div><slot name="basic" /><slot name="advanced" /></div>' },
         EmptyState: true, TableRowActions: slotStub, InventoryBatchApproval: true,
-        AppDialog: { props: ['modelValue', 'title'], template: '<section v-if="modelValue" :data-dialog="title"><slot /><footer><slot name="footer" /></footer></section>' },
+        ElDialog: { props: ['modelValue', 'title'], template: '<section v-if="modelValue" :data-dialog="title"><slot /><footer><slot name="footer" /></footer></section>' },
         ElTable: tableStub, ElTableColumn: columnStub, ElPagination: true,
         ElRow: slotStub, ElCol: slotStub, ElCard: slotStub, ElButton: buttonStub,
         ElIcon: true, ElTag: slotStub, ElInput: true, ElAutocomplete: true, ElTooltip: slotStub,
@@ -121,11 +124,12 @@ const chooseTask = async () => {
 }
 
 describe('inbound workflows', () => {
-  test('offers batch selection only for completed inbounds awaiting financial approval', async () => {
+  test('allows general batch selection while financial approval only receives eligible inbounds', async () => {
     await openPage()
     const table = wrapper.findComponent(tableStub)
     const selection = table.findAllComponents(columnStub).find(column => column.props('type') === 'selection')
-    expect(table.attributes('row-key')).toBe('id')
+    expect(wrapper.findComponent({ name: 'BusinessTable' }).props('rowKey')).toBe('id')
+    expect(table.props('rowKey')(table.props('data')[0])).toBe(String(inbound.id))
     const selectable = selection.props('selectable')
     expect(selectable({ status: 'completed', financeStatus: 'pending' })).toBe(true)
     expect(selectable({ status: 'completed' })).toBe(true)
@@ -133,7 +137,10 @@ describe('inbound workflows', () => {
       { status: 'draft' }, { status: 'confirmed' }, { status: 'reversed' },
       { status: 'completed', financeStatus: 'approved' },
       { status: 'completed', financeStatus: 'rejected' },
-    ]) expect(selectable(row)).toBe(false)
+    ]) {
+      expect(selectable(row)).toBe(true)
+      expect(wrapper.vm.canSelectInbound(row)).toBe(false)
+    }
     const selected = [{ ...inbound, status: 'completed', financeStatus: 'pending' }]
     table.vm.$emit('selection-change', selected)
     await flushPromises()
@@ -146,11 +153,16 @@ describe('inbound workflows', () => {
     expect(wrapper.vm.selectedInbounds).toEqual([])
   })
 
-  test.each(['canViewInventoryApproval', 'canApproveInventoryApproval'])('hides inbound checkboxes without %s', async permission => {
+  test.each(['canViewInventoryApproval', 'canApproveInventoryApproval'])('keeps general selection but excludes financial approval without %s', async permission => {
     mocks.auth[permission] = false
     await openPage()
     const table = wrapper.findComponent(tableStub)
-    expect(table.findAllComponents(columnStub).some(column => column.props('type') === 'selection')).toBe(false)
+    expect(table.findAllComponents(columnStub).some(column => column.props('type') === 'selection')).toBe(true)
+    table.vm.$emit('selection-change', [{ ...inbound, status: 'completed', financeStatus: 'pending' }])
+    await flushPromises()
+    expect(wrapper.vm.selectedInbounds).toEqual([])
+    expect(wrapper.findComponent({ name: 'InventoryBatchApproval' }).props('selectedRows')).toEqual([])
+    expect(wrapper.vm.canSelectInbound({ status: 'completed', financeStatus: 'pending' })).toBe(false)
   })
 
   test('clears inbound selections on filter changes, replacement data, loading, and leaving the page', async () => {
@@ -194,16 +206,15 @@ describe('inbound workflows', () => {
     }
   })
 
-  test('clears all prior details and blocks printing while another inbound loads', async () => {
+  test('preserves the displayed inbound and blocks printing while another inbound loads', async () => {
     await openPage()
     await wrapper.vm.handleView(11)
+    const previous = { ...wrapper.vm.currentInbound }
     let finish
     mocks.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const view = wrapper.vm.handleView(12)
     await flushPromises()
-    expect(wrapper.vm.currentInbound.id).toBeNull()
-    expect(wrapper.vm.currentInbound.remarks).toBeUndefined()
-    expect(wrapper.vm.currentInbound.operator).toBeUndefined()
+    expect(wrapper.vm.currentInbound).toMatchObject(previous)
     await wrapper.vm.handlePrintInbound()
     expect(mocks.generateByDefaultTemplate).not.toHaveBeenCalled()
     finish({ data: { id: 12, inboundNo: 'IN-12', status: 'draft', items: [] } })

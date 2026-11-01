@@ -5,7 +5,9 @@ const {createRuntime}=require('./runtime.cjs');
 async function main(){
   const ctx=await createRuntime(process.env.CHAIN_MOBILE==='1'?'mobile-page-smoke':'page-smoke'),results=[];
   try{
-    const routes=await ctx.page.evaluate(async()=>{
+    const routes=process.env.CHAIN_ROUTE_INVENTORY
+      ? JSON.parse(fs.readFileSync(process.env.CHAIN_ROUTE_INVENTORY,'utf8')).results.map(({path,title,permission})=>({path,title,permission}))
+      : await ctx.page.evaluate(async()=>{
       const router=(await import('/src/router/index.js')).default;
       return [...new Map(router.getRoutes().filter(r=>r.components?.default&&!r.redirect&&!r.path.includes(':')).map(r=>[r.path,{path:r.path,title:r.meta.title||r.name,permission:r.meta.permission}])).values()];
     });
@@ -20,7 +22,7 @@ async function main(){
       ctx.page.on('pageerror',onError);ctx.page.on('response',onResponse);
       let result={...route};
       try{
-        await ctx.page.goto(ctx.baseUrl+route.path,{waitUntil:'domcontentloaded'});
+        await ctx.navigate(ctx.baseUrl+route.path,{waitUntil:'domcontentloaded'});
         await ctx.page.waitForLoadState('networkidle',{timeout:12000}).catch(()=>{});
         const info=await ctx.page.evaluate(()=>({url:location.pathname,textLength:document.body.innerText.length,buttons:[...document.querySelectorAll('button')].filter(b=>b.getBoundingClientRect().width>0).map(b=>({text:b.innerText.trim(),disabled:b.disabled})),alerts:[...document.querySelectorAll('.el-message--error,.el-notification--error')].filter(e=>e.getBoundingClientRect().width>0).map(e=>e.innerText)}));
         result={...result,...info,errors,responses,status:errors.length||responses.length||info.alerts.length||['/404','/403','/login','/force-password'].includes(info.url)||info.textLength<40?'FAIL':'PASS'};

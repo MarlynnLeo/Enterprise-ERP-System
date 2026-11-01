@@ -25,7 +25,9 @@ const extraMethods = {
     try {
       await connection.beginTransaction();
 
-      const [accounts] = await connection.execute('SELECT id, account_name FROM bank_accounts');
+      const [accounts] = await connection.execute(
+        'SELECT id, account_name FROM bank_accounts ORDER BY id'
+      );
 
       logger.info(`开始重新计算 ${accounts.length} 个银行账户的余额...`);
 

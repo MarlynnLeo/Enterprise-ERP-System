@@ -10,9 +10,9 @@
   <div class="module-page report-container">
     <PageHeader title="现金流量表（间接法）" subtitle="经营活动间接法 · 期末现金与总账勾稽">
       <template #actions>
-<el-button type="primary" @click="generateReport" v-permission="'finance:reports:standard-cash-flow:view'">生成报表</el-button>
-          <el-button v-permission="'finance:reports:standard-cash-flow:view'" @click="printReport" :disabled="!reportData.items?.length">打印报表</el-button>
-          <el-button v-permission="'finance:reports:standard-cash-flow:view'" @click="exportExcel" :disabled="!reportData.items?.length">导出Excel</el-button>
+<el-button type="primary" :loading="loading" @click="generateReport" v-permission="'finance:reports:standard-cash-flow:view'">生成报表</el-button>
+          <el-button v-permission="'finance:reports:standard-cash-flow:view'" @click="printReport" :loading="printing" :disabled="loading || !reportData.items?.length">打印报表</el-button>
+          <el-button v-permission="'finance:reports:standard-cash-flow:view'" @click="exportExcel" :loading="exporting" :disabled="loading || !reportData.items?.length">导出Excel</el-button>
       </template>
     </PageHeader>
 
@@ -21,6 +21,7 @@
       :model="queryParams"
       :expanded="showAdvancedSearch"
       :loading="loading"
+      :search-loading="loading"
       @update:expanded="showAdvancedSearch = $event"
       @search="generateReport"
       @reset="resetQuery"
@@ -64,31 +65,31 @@
     <div class="statistics-row" v-if="reportData.summary">
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value" :class="{'positive': reportData.summary.operatingCashFlow > 0, 'negative': reportData.summary.operatingCashFlow < 0}">
-          {{ formatCurrency(reportData.summary.operatingCashFlow) }}
+          {{ formatAmount(reportData.summary.operatingCashFlow) }}
         </div>
-        <div class="stat-label">经营活动现金流</div>
+        <div class="stat-label">经营活动现金流（{{ unitText }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value" :class="{'positive': reportData.summary.investingCashFlow > 0, 'negative': reportData.summary.investingCashFlow < 0}">
-          {{ formatCurrency(reportData.summary.investingCashFlow) }}
+          {{ formatAmount(reportData.summary.investingCashFlow) }}
         </div>
-        <div class="stat-label">投资活动现金流</div>
+        <div class="stat-label">投资活动现金流（{{ unitText }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value" :class="{'positive': reportData.summary.financingCashFlow > 0, 'negative': reportData.summary.financingCashFlow < 0}">
-          {{ formatCurrency(reportData.summary.financingCashFlow) }}
+          {{ formatAmount(reportData.summary.financingCashFlow) }}
         </div>
-        <div class="stat-label">筹资活动现金流</div>
+        <div class="stat-label">筹资活动现金流（{{ unitText }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value" :class="{'positive': reportData.summary.netCashIncrease > 0, 'negative': reportData.summary.netCashIncrease < 0}">
-          {{ formatCurrency(reportData.summary.netCashIncrease) }}
+          {{ formatAmount(reportData.summary.netCashIncrease) }}
         </div>
-        <div class="stat-label">现金净增加额</div>
+        <div class="stat-label">现金净增加额（{{ unitText }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(reportData.summary.endingCash) }}</div>
-        <div class="stat-label">期末现金余额</div>
+        <div class="stat-value">{{ formatAmount(reportData.summary.endingCash) }}</div>
+        <div class="stat-label">期末现金余额（{{ unitText }}）</div>
       </el-card>
     </div>
 
@@ -105,8 +106,18 @@
       <!-- 报表主体 -->
       <div class="report-body" v-if="reportData.items?.length">
         <table class="cash-flow-table">
+          <caption v-if="selectionCount">
+            <NativeTableSelectionSummary :count="selectionCount" @clear="clearSelection" />
+          </caption>
           <thead>
             <tr>
+              <NativeTableSelectionCell
+                header
+                :model-value="allSelected"
+                :indeterminate="indeterminate"
+                label="全选当前报表行"
+                @update:model-value="toggleAllSelection"
+              />
               <th class="row-num-column">行次</th>
               <th class="item-column">项目</th>
               <th class="amount-column">本期金额</th>
@@ -123,6 +134,11 @@
                 'detail-row': item.level === 1
               }"
             >
+              <NativeTableSelectionCell
+                :model-value="isRowSelected(item)"
+                :label="'选择报表行 ' + item.name"
+                @update:model-value="toggleRowSelection(item, $event)"
+              />
               <td class="row-num">{{ item.rowNum }}</td>
               <td class="item-name" :class="{'indent': item.level === 1}">{{ item.name }}</td>
               <td class="amount-cell" :class="{'negative': item.amount < 0}">
@@ -143,197 +159,116 @@
 </template>
 
 <script setup>
-import { ReportHelper } from '@/utils/commonHelpers';
-import CashFlowReconciliationNotice from './CashFlowReconciliationNotice.vue';
-import { formatCurrency, formatAmount, formatLocalDate } from '@/utils/format'
-import { ref, reactive, computed, onMounted } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index';
-import { financeApi } from '@/api';
-import printService from '@/services/printService';
-import { loadExcelJS } from '@/utils/lazyVendors';
+import { ref, reactive, computed, onMounted } from 'vue'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { ReportHelper } from '@/utils/commonHelpers'
+import CashFlowReconciliationNotice from './CashFlowReconciliationNotice.vue'
+import { formatLocalDate } from '@/utils/format'
+import { financeApi } from '@/api'
+import printService from '@/services/printService'
+import { loadExcelJS } from '@/utils/lazyVendors'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { useGeneratedReport, formatReportAmount as formatAmount, validReportRange, downloadReportWorkbook } from './useGeneratedReport'
+import NativeTableSelectionCell from '@/components/common/NativeTableSelectionCell.vue'
+import NativeTableSelectionSummary from '@/components/common/NativeTableSelectionSummary.vue'
+import { useNativeTableSelection } from '@/composables/useNativeTableSelection'
 
-// 查询参数
-const queryParams = reactive({
-  startDate: formatLocalDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1)),
-  endDate: formatLocalDate(new Date()),
-  unit: 1
-});
-
-// 报表数据
-const reportData = ref({});
-const loading = ref(false);
-const showAdvancedSearch = ref(false);
-const companyName = ref('');
-
-// 计算金额单位显示文本
-const unitText = computed(() => ReportHelper.getUnitText(queryParams.unit));
-
-// 是否有对比数据
-const hasCompareData = computed(() => {
-  return reportData.value.items?.some(item => item.compareAmount !== null);
-});
-
-// 生成报表
+const defaultQuery = () => ({ startDate: formatLocalDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1)), endDate: formatLocalDate(new Date()), unit: 1 })
+const queryParams = reactive(defaultQuery())
+const showAdvancedSearch = ref(false)
+const companyName = ref('')
+const { reportData, reportQuery, loading, printing, exporting, clearReport, loadReport, withSnapshot, isActive } = useGeneratedReport(() => ({}))
+const {
+  selectionCount, isRowSelected, allSelected, indeterminate,
+  toggleRowSelection, toggleAllSelection, clearSelection
+} = useNativeTableSelection(() => reportData.value.items || [])
+const unitText = computed(() => ReportHelper.getUnitText(reportQuery.value.unit))
+const hasCompareData = computed(() => reportData.value.items?.some(item => item.compareAmount != null))
 const generateReport = async () => {
-  if (!queryParams.startDate || !queryParams.endDate) {
-    ElMessage.warning('请选择报表开始和结束日期');
-    return;
+  if (!validReportRange(queryParams.startDate, queryParams.endDate)) {
+    ElMessage.warning('请选择有效的报表期间，开始日期不能晚于结束日期')
+    return
   }
-
-  loading.value = true;
   try {
-    const response = await financeApi.reports.getStandardCashFlow({
-      startDate: queryParams.startDate,
-      endDate: queryParams.endDate,
-      unit: queryParams.unit
-    });
-
-    // axios 拦截器已解包 ResponseHandler 格式
-    // response.data 直接就是业务数据对象 { reportInfo, summary, items }
-    const data = response.data;
-    if (data && data.items && data.items.length > 0) {
-      reportData.value = data;
-      ElMessage.success('现金流量表（间接法）生成成功');
-    } else {
-      reportData.value = data || {};
-      ElMessage.warning('未查询到数据，请检查日期范围');
+    const accepted = await loadReport(queryParams, params => financeApi.reports.getStandardCashFlow(params), data => {
+      if (!Array.isArray(data?.items) || !data?.summary) throw new Error('现金流量表数据不完整')
+      return data
+    })
+    if (accepted) {
+      if (reportData.value.items.length) ElMessage.success('现金流量表（间接法）生成成功')
+      else ElMessage.warning('未查询到数据，请检查日期范围')
     }
   } catch (error) {
-    console.error('生成报表失败:', error);
-    ElMessage.error('生成报表失败: ' + (getApiErrorMessage(error, '未知错误')));
-  } finally {
-    loading.value = false;
+    console.error('生成报表失败:', error)
+    ElMessage.error('生成报表失败: ' + getApiErrorMessage(error, '未知错误'))
   }
-};
-
-const resetQuery = () => {
-  queryParams.startDate = formatLocalDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-  queryParams.endDate = formatLocalDate(new Date());
-  queryParams.unit = 1;
-  reportData.value = {};
-};
-
-// 格式化报表期间
-const formatReportPeriod = () => {
-  if (!queryParams.startDate || !queryParams.endDate) return '';
-  return `${queryParams.startDate} 至 ${queryParams.endDate}`;
-};
-
-// 打印报表
+}
+const resetQuery = () => { clearReport(); Object.assign(queryParams, defaultQuery()) }
+const formatReportPeriod = (query = reportQuery.value) => query.startDate && query.endDate ? `${query.startDate} 至 ${query.endDate}` : ''
 const printReport = async () => {
-  if (!reportData.value.items?.length) {
-    ElMessage.warning('没有可打印的数据');
-    return;
-  }
-
+  if (loading.value || !reportData.value.items?.length) return
   try {
-    const html = await printService.generateByDefaultTemplate('finance', 'standard_cash_flow', {
-      report_period: formatReportPeriod(),
-      unit_text: unitText.value,
-      operating_cash_flow: formatAmount(reportData.value.summary?.operatingCashFlow),
-      investing_cash_flow: formatAmount(reportData.value.summary?.investingCashFlow),
-      financing_cash_flow: formatAmount(reportData.value.summary?.financingCashFlow),
-      net_cash_increase: formatAmount(reportData.value.summary?.netCashIncrease),
-      ending_cash: formatAmount(reportData.value.summary?.endingCash),
-      print_time: new Date().toLocaleString(),
-      items: reportData.value.items.map((item, index) => ({
-        index: index + 1,
-        row_num: item.rowNum || '',
-        name: item.name || '',
-        amount: formatAmount(item.amount),
-        compare_amount: hasCompareData.value ? formatAmount(item.compareAmount) : ''
-      }))
-    });
-    printService.previewDocument(html);
-    ElMessage.success('打印预览已打开');
+    await withSnapshot('print', async ({ data, query }) => {
+      const hasCompare = data.items.some(item => item.compareAmount != null)
+      const html = await printService.generateByDefaultTemplate('finance', 'standard_cash_flow', {
+        report_period: formatReportPeriod(query), unit_text: ReportHelper.getUnitText(query.unit),
+        operating_cash_flow: formatAmount(data.summary.operatingCashFlow), investing_cash_flow: formatAmount(data.summary.investingCashFlow),
+        financing_cash_flow: formatAmount(data.summary.financingCashFlow), net_cash_increase: formatAmount(data.summary.netCashIncrease), ending_cash: formatAmount(data.summary.endingCash),
+        print_time: new Date().toLocaleString(),
+        items: data.items.map((item, index) => ({ index: index + 1, row_num: item.rowNum || '', name: item.name || '', amount: formatAmount(item.amount), compare_amount: hasCompare ? formatAmount(item.compareAmount) : '' }))
+      })
+      if (isActive()) { printService.previewDocument(html); ElMessage.success('打印预览已打开') }
+    })
   } catch (error) {
-    console.error('打印现金流量表（间接法）失败:', error);
-    ElMessage.error('打印现金流量表（间接法）失败');
+    console.error('打印现金流量表（间接法）失败:', error)
+    if (isActive()) ElMessage.error('打印现金流量表（间接法）失败')
   }
-};
-
-// 导出Excel
+}
 const exportExcel = async () => {
-  if (!reportData.value.items?.length) {
-    ElMessage.warning('暂无数据可导出');
-    return;
-  }
-
+  if (loading.value || !reportData.value.items?.length) return
+  const company = companyName.value
   try {
-    const ExcelJS = await loadExcelJS();
-    const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet('现金流量表（间接法）');
-
-    // 设置列宽
-    worksheet.columns = [
-      { header: '行次', key: 'rowNum', width: 8 },
-      { header: '项目', key: 'name', width: 50 },
-      { header: '本期金额', key: 'amount', width: 18 }
-    ];
-
-    // 添加标题
-    worksheet.insertRow(1, [companyName.value || '']);
-    worksheet.insertRow(2, ['现金流量表（间接法）']);
-    worksheet.insertRow(3, [`报表期间：${formatReportPeriod()}`]);
-    worksheet.insertRow(4, [`单位：${unitText.value}`]);
-    worksheet.insertRow(5, []);
-
-    // 合并标题单元格
-    worksheet.mergeCells('A1:C1');
-    worksheet.mergeCells('A2:C2');
-    worksheet.mergeCells('A3:C3');
-    worksheet.mergeCells('A4:C4');
-
-    // 样式设置
-    worksheet.getRow(1).font = { bold: true, size: 16 };
-    worksheet.getRow(2).font = { bold: true, size: 14 };
-    worksheet.getRow(1).alignment = { horizontal: 'center' };
-    worksheet.getRow(2).alignment = { horizontal: 'center' };
-    worksheet.getRow(3).alignment = { horizontal: 'center' };
-    worksheet.getRow(4).alignment = { horizontal: 'center' };
-
-    // 添加数据
-    reportData.value.items.forEach(item => {
-      const row = worksheet.addRow({
-        rowNum: item.rowNum,
-        name: item.name,
-        amount: item.amount
-      });
-
-      if (item.isHeader || item.isTotal) {
-        row.font = { bold: true };
+    await withSnapshot('export', async ({ data, query }) => {
+      const ExcelJS = await loadExcelJS()
+      if (!isActive()) return
+      const workbook = new ExcelJS.Workbook()
+      const worksheet = workbook.addWorksheet('现金流量表（间接法）')
+      const hasCompare = data.items.some(item => item.compareAmount != null)
+      worksheet.columns = [{ key: 'rowNum', width: 8 }, { key: 'name', width: 50 }, { key: 'amount', width: 18 }, ...(hasCompare ? [{ key: 'compareAmount', width: 18 }] : [])]
+      worksheet.addRow([company])
+      worksheet.addRow(['现金流量表（间接法）'])
+      worksheet.addRow([`报表期间：${formatReportPeriod(query)}`])
+      worksheet.addRow([`单位：${ReportHelper.getUnitText(query.unit)}`])
+      for (let row = 1; row <= 4; row++) {
+        worksheet.mergeCells(`A${row}:${hasCompare ? 'D' : 'C'}${row}`)
+        worksheet.getRow(row).alignment = { horizontal: 'center' }
       }
-      if (item.level === 1) {
-        row.getCell('name').alignment = { indent: 2 };
-      }
-    });
-
-    // 导出文件
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `现金流量表（间接法）_${queryParams.startDate}_${queryParams.endDate}.xlsx`;
-    link.click();
-
-    ElMessage.success('导出成功');
+      worksheet.getRow(1).font = { bold: true, size: 16 }
+      worksheet.getRow(2).font = { bold: true, size: 14 }
+      worksheet.addRow([])
+      worksheet.addRow(hasCompare ? ['行次', '项目', '本期金额', '上期金额'] : ['行次', '项目', '本期金额'])
+      data.items.forEach(item => {
+        const values = { rowNum: item.rowNum, name: item.name, amount: item.amount }
+        if (hasCompare) values.compareAmount = item.compareAmount
+        const row = worksheet.addRow(values)
+        if (item.isHeader || item.isTotal) row.font = { bold: true }
+        if (item.level === 1) row.getCell('name').alignment = { indent: 2 }
+      })
+      await downloadReportWorkbook(workbook, `现金流量表（间接法）_${query.startDate}_${query.endDate}.xlsx`, isActive)
+      if (isActive()) ElMessage.success('导出成功')
+    })
   } catch (error) {
-    console.error('导出失败:', error);
-    ElMessage.error('导出失败');
+    console.error('导出失败:', error)
+    if (isActive()) ElMessage.error('导出失败')
   }
-};
-
-// 组件挂载时自动生成报表
+}
 onMounted(async () => {
   try {
-    const info = await printService.getCompanyInfo();
-    companyName.value = info.company_name || '';
-  } catch {
-    companyName.value = '';
-  }
-  generateReport();
-});
+    const info = await printService.getCompanyInfo()
+    if (isActive()) companyName.value = info.company_name || ''
+  } catch { if (isActive()) companyName.value = '' }
+  if (isActive()) generateReport()
+})
 </script>
 
 <style scoped>
@@ -437,8 +372,14 @@ onMounted(async () => {
   margin-top: 4px;
 }
 
+.report-body {
+  min-width: 0;
+  overflow-x: auto;
+}
+
 .cash-flow-table {
   width: 100%;
+  min-width: 640px;
   border-collapse: collapse;
   font-size: 14px;
 }
@@ -485,7 +426,9 @@ onMounted(async () => {
 
 .amount-cell {
   text-align: right;
+  white-space: nowrap;
   font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
 }
 

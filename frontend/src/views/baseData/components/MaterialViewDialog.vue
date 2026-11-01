@@ -5,6 +5,10 @@
     width="700px"
     :model-value="modelValue"
     :detail-navigation="detailNavigation"
+    :detail-source="detailSource"
+    :detail-record="viewData"
+    :loading="detailLoading"
+    :detail-loading="detailLoading"
     @update:model-value="val => emit('update:modelValue', val)"
   >
     <div v-if="viewData" class="material-view-content">
@@ -138,7 +142,9 @@ const props = defineProps({
   canViewCost: { type: Boolean, default: false },
   canViewPrice: { type: Boolean, default: false },
   canLocateBom: { type: Boolean, default: false },
-  detailNavigation: { type: Object, default: null }
+  detailNavigation: { type: Object, default: null },
+  detailSource: { type: Object, default: null },
+  detailLoading: { type: Boolean, default: false }
 })
 const emit = defineEmits(['update:modelValue', 'locate'])
 const imagePreviewVisible = ref(false)

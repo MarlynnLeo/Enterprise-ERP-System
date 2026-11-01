@@ -1,5 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
+const {clickRecordAction}=require('./ui-record-actions.cjs');
 const rowBy=(page,no)=>page.locator('.el-table__body-wrapper tr.el-table__row:visible').filter({hasText:no}).first();
 async function completeInventoryDocument(ctx,kind,doc){
   assert(['inbound','outbound'].includes(kind));
@@ -9,7 +10,7 @@ async function completeInventoryDocument(ctx,kind,doc){
   await ctx.step(`仓库${kind==='inbound'?'入库':'出库'}确认并完成 ${no}`,async()=>{
     const [[current]]=await ctx.db.query(`SELECT status FROM ${table} WHERE id=?`,[doc.id]);
     if(current.status==='completed'){await ctx.record('恢复：业务单据已完成',{id:doc.id,no});return;}
-    await ctx.page.goto(`${ctx.baseUrl}/inventory/${kind}`);
+    await ctx.navigate(`${ctx.baseUrl}/inventory/${kind}`);
     await ctx.page.getByRole('button',{name:'高级筛选',exact:true}).click();
     const input=ctx.page.getByPlaceholder(kind==='inbound'?'入库单号':'出库单号',{exact:true});
     await input.fill(no);
@@ -20,7 +21,7 @@ async function completeInventoryDocument(ctx,kind,doc){
       const endpoint=kind==='inbound'?`/api/inventory/inbound/status/${doc.id}`:`/api/inventory/outbound/${doc.id}/status`;
       const wait=ctx.page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname===endpoint);
       wait.catch(()=>{});
-      await rowBy(ctx.page,no).getByRole('button',{name:button,exact:true}).click();
+      await clickRecordAction(ctx.page,rowBy(ctx.page,no),button);
       const pop=ctx.page.locator('.el-popconfirm:visible');await pop.waitFor();
       await pop.getByRole('button',{name:/确\s*定|确\s*认/}).click();
       const response=await wait,body=await response.json();

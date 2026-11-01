@@ -1,4 +1,4 @@
-﻿<!--
+<!--
 /**
  * Reconciliation.vue
  * @description 前端界面组件文件
@@ -33,7 +33,7 @@
     >
       <template #basic>
           <el-form-item label="选择账户">
-            <el-select v-model="selectedAccount" placeholder="请选择银行账户" @change="handleAccountChange">
+            <el-select v-model="selectedAccount" placeholder="请选择银行账户" @change="handleAccountChange" :disabled="matchSaving || uploading || cancelLoading || batchBusy">
               <el-option
                 v-for="item in accountOptions"
                 :key="item.id"
@@ -53,7 +53,7 @@
               end-placeholder="结束日期"
               format="YYYY-MM-DD"
               value-format="YYYY-MM-DD"
-              :disabled="!selectedAccount"
+              :disabled="!selectedAccount || batchBusy || cancelLoading || matchSaving"
             ></el-date-picker>
           </el-form-item>
       </template>
@@ -95,6 +95,7 @@
         </el-descriptions-item>
       </el-descriptions>
       <el-table :data="balanceSheet.outstandingItems || []" border size="small" max-height="280">
+        <el-table-column type="selection" width="45" fixed="left" />
         <template #empty>
           <EmptyState description="无未对账流水" :image-size="48" />
         </template>
@@ -152,24 +153,46 @@
       <!-- 标签页 -->
       <el-tabs v-model="activeTab" class="reconciliation-tabs">
         <el-tab-pane label="账面未达账项" name="unreconciled">
-          <div class="tab-toolbar">
-            <el-button
-              v-permission="'finance:cash:reconcile'"
-              type="info"
-              size="small"
-              disabled
-            >
-              <el-icon class="mr-1"><Check /></el-icon>
-              批量对账 ({{ selectedUnreconciled.length }})
-            </el-button>
-            <span class="tab-info">共 {{ unreconciledTotal }} 条未对账</span>
+          <div class="journal-toolbar">
+            <div class="journal-heading">
+              <strong>账面未达流水</strong>
+              <span class="journal-hint">先选择账面流水，再选择对应的银行明细确认匹配</span>
+            </div>
+            <div class="journal-actions">
+              <el-button
+                v-if="selectedUnreconciledItem"
+                v-permission="'finance:cash:reconcile'"
+                type="primary"
+                size="small"
+                :icon="Check"
+                @click="markAsReconciled(selectedUnreconciledItem)"
+              >
+                对账所选
+              </el-button>
+              <el-button
+                v-permission="'finance:cash:reconcile'"
+                type="info"
+                size="small"
+                :disabled="selectedUnreconciled.length === 0"
+                @click="prepareSelectedMatches"
+              >
+                <el-icon class="mr-1"><Check /></el-icon>
+                选择银行明细匹配 ({{ selectedUnreconciled.length }})
+              </el-button>
+              <span class="tab-info">共 {{ unreconciledTotal }} 条未对账</span>
+            </div>
           </div>
           <el-table
             :data="unreconciledItems"
             border
-            class="w-full"
+            stripe
+            highlight-current-row
+            class="journal-table table-row-click w-full"
             v-loading="loading"
             @selection-change="handleUnreconciledSelect"
+            @current-change="handleUnreconciledRowSelect"
+            @row-click="handleUnreconciledRowClick"
+            @row-dblclick="handleUnreconciledRowDblClick"
           >
             <el-table-column type="selection" width="55"></el-table-column>
             <el-table-column prop="transactionNumber" label="交易编号" width="170" show-overflow-tooltip />
@@ -184,7 +207,7 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="amount" label="金额" width="120">
+            <el-table-column prop="amount" label="金额" width="120" align="right">
               <template #default="scope">
                 <span :class="getAmountClass(scope.row.type)">
                   {{ formatCurrency(scope.row.amount) }}
@@ -194,11 +217,7 @@
             <el-table-column prop="counterparty" label="交易对方" min-width="120" show-overflow-tooltip></el-table-column>
             <el-table-column prop="description" label="交易描述" min-width="180" show-overflow-tooltip></el-table-column>
             <el-table-column prop="referenceNumber" label="参考号" width="110" show-overflow-tooltip></el-table-column>
-            <el-table-column label="操作" min-width="100" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-              <template #default="scope">
-                <el-button v-permission="'finance:cash:reconcile'" type="primary" size="small" @click="markAsReconciled(scope.row)">对账</el-button>
-              </template>
-            </el-table-column>
+
           </el-table>
 
           <div class="pagination-container" v-if="unreconciledTotal > 0">
@@ -228,14 +247,43 @@
               <template #trigger>
                 <el-button type="primary">选择文件</el-button>
               </template>
-              <el-button v-permission="'finance:cash:reconcile'" class="ml-sm" type="success" @click="uploadFile" :loading="uploading">上传</el-button>
+              <el-button v-permission="'finance:cash:reconcile'" class="ml-sm" type="success" @click="uploadFile" :loading="uploading" :disabled="batchBusy || cancelLoading || matchSaving">上传</el-button>
               <template #tip>
                 <div class="el-upload__tip">支持.xlsx, .csv格式，请选择符合模板的银行对账单文件</div>
               </template>
             </el-upload>
           </div>
 
-          <el-table v-if="importedStatement.length" :data="importedStatement" row-key="id" border class="w-full">
+          <div v-if="importedStatement.length" class="journal-toolbar mt-sm">
+            <div class="journal-heading">
+              <strong>银行对账单记录</strong>
+              <span class="journal-hint">单击行选中对账单流水，点击右侧匹配按钮或双击办理核对</span>
+            </div>
+            <div class="journal-actions">
+              <el-button
+                v-if="selectedStatementRow"
+                v-permission="'finance:cash:reconcile'"
+                :type="selectedStatementRow.status === 'matched' ? 'info' : 'primary'"
+                size="small"
+                @click="matchTransaction(selectedStatementRow)"
+              >
+                {{ selectedStatementRow.status === 'matched' ? '查看匹配' : '手动匹配' }}
+              </el-button>
+            </div>
+          </div>
+
+          <el-table
+            v-if="importedStatement.length"
+            :data="importedStatement"
+            row-key="id"
+            border
+            stripe
+            highlight-current-row
+            class="journal-table table-row-click w-full"
+            @current-change="handleStatementRowSelect"
+            @row-click="handleStatementRowClick"
+            @row-dblclick="handleStatementRowDblClick"
+          >
             <el-table-column type="selection" width="55"></el-table-column>
             <el-table-column prop="referenceNumber" label="银行流水号" width="170" show-overflow-tooltip />
             <el-table-column prop="transactionDate" label="交易日期" width="120"></el-table-column>
@@ -248,7 +296,7 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="amount" label="金额" width="120">
+            <el-table-column prop="amount" label="金额" width="120" align="right">
               <template #default="scope">
                 <span :class="getAmountClass(scope.row.type)">
                   {{ formatCurrency(scope.row.amount) }}
@@ -256,30 +304,19 @@
               </template>
             </el-table-column>
             <el-table-column prop="summary" label="摘要" min-width="200"></el-table-column>
-            <el-table-column prop="balance" label="余额" width="120">
+            <el-table-column prop="balance" label="余额" width="120" align="right">
               <template #default="scope">
                 {{ formatCurrency(scope.row.balance) }}
               </template>
             </el-table-column>
-            <el-table-column prop="status" label="状态" width="100">
+            <el-table-column prop="status" label="状态" width="100" align="center">
               <template #default="scope">
                 <el-tag :type="scope.row.status === 'matched' ? 'success' : 'info'">
                   {{ scope.row.status === 'matched' ? '已匹配' : '未匹配' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" min-width="180" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-              <template #default="scope">
-                <el-button
-                  v-permission="'finance:cash:reconcile'"
-                  :type="scope.row.status === 'matched' ? 'info' : 'primary'"
-                  size="small"
-                  @click="matchTransaction(scope.row)"
-                >
-                  {{ scope.row.status === 'matched' ? '查看匹配' : '手动匹配' }}
-                </el-button>
-              </template>
-            </el-table-column>
+
           </el-table>
           <el-pagination
             v-if="statementTotal > 0" v-model:current-page="statementPage" v-model:page-size="statementPageSize"
@@ -289,7 +326,48 @@
         </el-tab-pane>
 
         <el-tab-pane label="已对账项目" name="reconciled">
-          <el-table :data="reconciledItems" border class="w-full" v-loading="loading">
+          <div class="journal-toolbar">
+            <div class="journal-heading">
+              <strong>已完成对账流水</strong>
+              <span class="journal-hint">展示已核对完成的银行交易，单击行选中或双击可取消对账</span>
+            </div>
+            <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+              <el-button
+                v-if="selectedReconciledItem"
+                v-permission="'finance:cash:reconcile'"
+                type="warning"
+                size="small"
+                @click="cancelReconciliation(selectedReconciledItem)"
+              >
+                取消对账
+              </el-button>
+              <span class="tab-info">共 {{ reconciledTotal }} 条已对账</span>
+            </div>
+            <BatchActionBar
+              v-show="checkedRows.length > 1"
+              :rows="checkedRows"
+              :actions="batchActions"
+              :refresh="searchReconciliation"
+              :loading="loading || cancelLoading || matchSaving || uploading"
+              @complete="handleBatchComplete"
+              @busy-change="onBatchBusyChange"
+            />
+          </div>
+          <el-table
+            ref="reconciledTableRef"
+            :data="reconciledItems"
+            row-key="id"
+            border
+            stripe
+            highlight-current-row
+            class="journal-table table-row-click w-full"
+            v-loading="loading"
+            @current-change="handleReconciledRowSelect"
+            @row-click="handleReconciledRowClick"
+            @row-dblclick="handleReconciledRowDblClick"
+            @selection-change="onBatchSelectionChange"
+          >
+            <el-table-column type="selection" width="45" fixed="left" :selectable="() => !loading && !batchBusy && !cancelLoading && !matchSaving" />
             <el-table-column prop="transactionNumber" label="交易编号" width="170" show-overflow-tooltip />
             <el-table-column prop="transactionDate" label="交易日期" width="120"></el-table-column>
             <el-table-column label="交易类型" width="100">
@@ -301,7 +379,7 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="amount" label="金额" width="120">
+            <el-table-column prop="amount" label="金额" width="120" align="right">
               <template #default="scope">
                 <span :class="getAmountClass(scope.row.type)">
                   {{ formatCurrency(scope.row.amount) }}
@@ -311,11 +389,7 @@
             <el-table-column prop="counterparty" label="交易对方" min-width="150"></el-table-column>
             <el-table-column prop="description" label="交易描述" min-width="200"></el-table-column>
             <el-table-column prop="reconciliationDate" label="对账日期" width="120"></el-table-column>
-            <el-table-column label="操作" min-width="180" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-              <template #default="scope">
-                <el-button v-permission="'finance:cash:reconcile'" type="warning" size="small" @click="cancelReconciliation(scope.row)">取消对账</el-button>
-              </template>
-            </el-table-column>
+
           </el-table>
 
           <div class="pagination-container" v-if="reconciledTotal > 0">
@@ -340,7 +414,11 @@
     <!-- 匹配交易对话框 -->
     <AppDialog
       v-model="matchDialogVisible"
+      :close-on-click-modal="!matchSaving"
+      :close-on-press-escape="!matchSaving"
+      :show-close="!matchSaving"
       title="匹配交易记录"
+      :loading="matchingLoading"
       mode="view"
       content-width="wide"
     >
@@ -358,7 +436,7 @@
 
         <div class="matching-transactions">
           <h4>{{ selectedStatementItem.status === 'matched' ? '已匹配的账面交易' : '可匹配的账面交易' }}</h4>
-          <el-table :data="matchingTransactions" border class="w-full" @selection-change="handleSelectionChange">
+          <el-table ref="matchingTableRef" :data="matchingTransactions" border class="w-full" :aria-busy="matchingLoading" @selection-change="handleSelectionChange">
             <el-table-column v-if="selectedStatementItem.status !== 'matched'" type="selection" width="55"></el-table-column>
             <el-table-column prop="transactionNumber" label="交易单号" min-width="200" show-overflow-tooltip />
             <el-table-column prop="transactionDate" label="交易日期" width="120"></el-table-column>
@@ -385,8 +463,8 @@
       </div>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="matchDialogVisible = false">{{ selectedStatementItem.status === 'matched' ? '关闭' : '取消' }}</el-button>
-          <el-button v-if="selectedStatementItem.status !== 'matched'" v-permission="'finance:cash:reconcile'" type="primary" @click="confirmMatch" :disabled="selectedTransactions.length === 0">确认匹配</el-button>
+          <el-button @click="matchDialogVisible = false" :disabled="matchSaving">{{ selectedStatementItem.status === 'matched' ? '关闭' : '取消' }}</el-button>
+          <el-button v-if="selectedStatementItem.status !== 'matched'" v-permission="'finance:cash:reconcile'" type="primary" @click="confirmMatch" :loading="matchSaving" :disabled="matchingLoading || selectedTransactions.length === 0">确认匹配</el-button>
         </span>
       </template>
         </AppDialog>
@@ -394,18 +472,66 @@
 </template>
 
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 
 import { formatCurrency, formatLocalDate } from '@/utils/format'
 
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, onMounted, nextTick, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Check } from '@element-plus/icons-vue'
 
 import { financeApi } from '@/api/finance';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection';
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions';
+
+
+const selectedUnreconciledItem = ref(null);
+const selectedStatementRow = ref(null);
+const selectedReconciledItem = ref(null);
+
+const handleUnreconciledRowSelect = (row) => {
+  selectedUnreconciledItem.value = row || null;
+};
+const handleUnreconciledRowClick = (row) => {
+  selectedUnreconciledItem.value = row || null;
+};
+const handleUnreconciledRowDblClick = (row) => {
+  selectedUnreconciledItem.value = row || null;
+  if (row) {
+    markAsReconciled(row);
+  }
+};
+
+const handleStatementRowSelect = (row) => {
+  selectedStatementRow.value = row || null;
+};
+const handleStatementRowClick = (row) => {
+  selectedStatementRow.value = row || null;
+};
+const handleStatementRowDblClick = (row) => {
+  selectedStatementRow.value = row || null;
+  if (row) {
+    matchTransaction(row);
+  }
+};
+
+const handleReconciledRowSelect = (row) => {
+  selectedReconciledItem.value = row || null;
+};
+const handleReconciledRowClick = (row) => {
+  selectedReconciledItem.value = row || null;
+};
+const handleReconciledRowDblClick = (row) => {
+  selectedReconciledItem.value = row || null;
+  if (row) {
+    cancelReconciliation(row);
+  }
+};
 
 const route = useRoute();
 // 权限计算属性
@@ -445,6 +571,7 @@ const statementTotal = ref(0);
 // 对账数据
 const unreconciledItems = ref([]);
 const reconciledItems = ref([]);
+const reconciledTableRef = ref(null);
 const reconciliationStats = reactive({
   bookBalance: 0,
   bankBalance: 0,
@@ -460,6 +587,30 @@ const matchDialogVisible = ref(false);
 const selectedStatementItem = ref({});
 const matchingTransactions = ref([]);
 const selectedTransactions = ref([]);
+const matchingTableRef = ref(null);
+const matchingLoading = ref(false);
+const matchSaving = ref(false);
+const cancelLoading = ref(false);
+const matchAccountId = ref(null);
+let matchingSequence = 0;
+const clearMatching = () => {
+  matchingSequence += 1;
+  matchingLoading.value = false;
+  matchDialogVisible.value = false;
+  selectedStatementItem.value = {};
+  matchingTransactions.value = [];
+  selectedTransactions.value = [];
+  matchAccountId.value = null;
+};
+const matchingRequests = usePageRequestScope({ onLeave: clearMatching });
+watch(matchDialogVisible, (visible) => {
+  if (!visible) {
+    matchingSequence++;
+    matchingLoading.value = false;
+    matchingTransactions.value = [];
+    selectedTransactions.value = [];
+  }
+}, { flush: 'sync' });
 
 // 余额调节表
 const loadBalanceSheet = async () => {
@@ -514,6 +665,7 @@ const getAmountClass = (type) => {
 // 处理未对账项选择
 const handleUnreconciledSelect = (selection) => {
   selectedUnreconciled.value = selection;
+  if (selection.length === 1) selectedUnreconciledItem.value = selection[0];
 };
 
 // 加载账户选项
@@ -530,6 +682,11 @@ const loadAccountOptions = async () => {
 
 // 处理账户变更
 const handleAccountChange = () => {
+  clearMatching();
+  selectedUnreconciledItem.value = null;
+  selectedStatementRow.value = null;
+  selectedReconciledItem.value = null;
+  selectedUnreconciled.value = [];
   // 账户变更时重置对账状态
   isReconciling.value = false;
   importedStatement.value = [];
@@ -543,6 +700,11 @@ const handleAccountChange = () => {
 };
 
 const resetSearch = () => {
+  if (matchSaving.value || uploading.value || cancelLoading.value || batchBusy.value) return;
+  clearMatching();
+  selectedUnreconciledItem.value = null;
+  selectedStatementRow.value = null;
+  selectedReconciledItem.value = null;
   selectedAccount.value = null;
   dateRange.value = null;
   isReconciling.value = false;
@@ -675,6 +837,7 @@ const handleFileChange = (file) => {
 
 // 上传文件
 const uploadFile = async () => {
+  if (uploading.value || batchBusy.value || cancelLoading.value || matchSaving.value) return;
   if (fileList.value.length === 0) {
     ElMessage.warning('请选择要上传的文件');
     return;
@@ -711,12 +874,20 @@ const uploadFile = async () => {
 // 标记为已对账
 const markAsReconciled = async (transaction) => {
   selectedUnreconciled.value = [transaction];
+  prepareSelectedMatches();
+};
+
+const prepareSelectedMatches = () => {
+  if (!selectedUnreconciled.value.length) return;
   activeTab.value = 'bank_statement';
-  ElMessage.warning('请先在银行对账单中选择匹配明细，再确认匹配，不能直接标记为已对账');
+  ElMessage.info('请在银行对账单中选择对应明细，核对已选账面流水后确认匹配');
 };
 
 // 取消对账
 const cancelReconciliation = async (transaction) => {
+  if (!transaction?.id || !selectedAccount.value || cancelLoading.value || matchSaving.value || batchBusy.value) return;
+  const accountId = selectedAccount.value;
+  cancelLoading.value = true;
   try {
     await ElMessageBox.confirm(
       `确定取消交易「${transaction.transactionNumber}」的对账标记吗？`,
@@ -730,54 +901,59 @@ const cancelReconciliation = async (transaction) => {
 
     await financeApi.reconciliation.cancelReconciliation({
       transactionId: transaction.id,
-      accountId: selectedAccount.value
+      accountId
     });
 
     ElMessage.success('已取消对账标记');
 
     // 刷新对账数据
-    searchReconciliation();
+    await searchReconciliation();
   } catch (error) {
     if (error === 'cancel' || error === 'close') return;
     console.error('取消对账失败:', error);
     ElMessage.error(getApiErrorMessage(error, '取消对账失败'));
+  } finally {
+    cancelLoading.value = false;
   }
 };
 
 // 匹配银行对账单明细与账面交易
 const matchTransaction = async (statementItem) => {
+  if (!statementItem?.id || !selectedAccount.value || matchSaving.value || batchBusy.value) return;
+  const sequence = ++matchingSequence;
+  const accountId = selectedAccount.value;
+  const inActivation = matchingRequests.start('match');
+  const isCurrent = () => inActivation() && sequence === matchingSequence && accountId === selectedAccount.value;
   selectedStatementItem.value = statementItem;
-
-  if (statementItem.status === 'matched') {
-    // 查看已匹配的交易
-    try {
-      const response = await financeApi.reconciliation.getMatchedTransaction({
-        statementItemId: statementItem.id
-      });
-
-      matchingTransactions.value = response.data || [];
-      selectedTransactions.value = [...matchingTransactions.value];
-    } catch (error) {
-      console.error('获取匹配交易失败:', error);
-      ElMessage.error('获取匹配交易失败');
-    }
-  } else {
-    // 查找可能匹配的交易
-    try {
-      const response = await financeApi.reconciliation.getPossibleMatches({
-        statementItemId: statementItem.id,
-        accountId: selectedAccount.value
-      });
-
-      matchingTransactions.value = response.data || [];
-      selectedTransactions.value = [];
-    } catch (error) {
-      console.error('获取可能匹配的交易失败:', error);
-      ElMessage.error('获取可能匹配的交易失败');
-    }
-  }
-
+  matchAccountId.value = accountId;
+  matchingTransactions.value = [];
+  selectedTransactions.value = [];
+  matchingLoading.value = true;
   matchDialogVisible.value = true;
+  try {
+    const response = statementItem.status === 'matched'
+      ? await financeApi.reconciliation.getMatchedTransaction({ statementItemId: statementItem.id })
+      : await financeApi.reconciliation.getPossibleMatches({ statementItemId: statementItem.id, accountId });
+    if (!isCurrent()) return;
+    matchingTransactions.value = Array.isArray(response.data) ? response.data : [];
+    if (statementItem.status === 'matched') selectedTransactions.value = [...matchingTransactions.value];
+    else {
+      const selectedIds = new Set(selectedUnreconciled.value.map(item => String(item.id)));
+      const candidates = matchingTransactions.value.filter(item => selectedIds.has(String(item.id)));
+      await nextTick();
+      if (!isCurrent()) return;
+      matchingTableRef.value?.clearSelection?.();
+      for (const candidate of candidates) matchingTableRef.value?.toggleRowSelection?.(candidate, true);
+      selectedTransactions.value = candidates;
+    }
+  } catch (error) {
+    if (!isCurrent()) return;
+    matchingTransactions.value = [];
+    selectedTransactions.value = [];
+    ElMessage.error(getApiErrorMessage(error, '加载匹配交易失败，请重新选择对账单明细重试'));
+  } finally {
+    if (isCurrent()) matchingLoading.value = false;
+  }
 };
 
 // 处理选择变更
@@ -787,6 +963,12 @@ const handleSelectionChange = (selection) => {
 
 // 确认匹配
 const confirmMatch = async () => {
+  if (matchSaving.value || matchingLoading.value || selectedStatementItem.value.status === 'matched') return;
+  if (!matchAccountId.value || selectedAccount.value !== matchAccountId.value) {
+    clearMatching();
+    ElMessage.warning('对账账户已变化，请重新选择银行对账单明细');
+    return;
+  }
   if (selectedTransactions.value.length === 0) {
     ElMessage.warning('请选择要匹配的交易');
     return;
@@ -796,12 +978,14 @@ const confirmMatch = async () => {
     return;
   }
 
-  try {
-    await financeApi.reconciliation.confirmMatch({
+  const matchData = {
       statementItemId: selectedStatementItem.value.id,
       transactionIds: selectedTransactions.value.map(t => t.id),
-      accountId: selectedAccount.value
-    });
+      accountId: matchAccountId.value
+  };
+  matchSaving.value = true;
+  try {
+    await financeApi.reconciliation.confirmMatch(matchData);
 
     ElMessage.success('交易匹配成功');
     matchDialogVisible.value = false;
@@ -815,13 +999,20 @@ const confirmMatch = async () => {
     activeTab.value = 'bank_statement';
   } catch (error) {
     console.error('确认匹配失败:', error);
-    ElMessage.error('确认匹配失败');
+    ElMessage.error(getApiErrorMessage(error, '确认匹配失败'));
+  } finally {
+    matchSaving.value = false;
   }
 };
 
 // 页面加载时执行
 onMounted(async () => {
   await loadAccountOptions();
+
+  if (route.query.accountId) {
+    const parsedId = Number(route.query.accountId);
+    selectedAccount.value = Number.isFinite(parsedId) && parsedId > 0 ? parsedId : route.query.accountId;
+  }
 
   // 从期末结转页面跳转过来时，自动设置对账期间的日期范围
   const periodId = route.query.periodId;
@@ -844,6 +1035,9 @@ onMounted(async () => {
     }
   }
 });
+
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(reconciledItems, reconciledTableRef);
+const batchActions = createFinanceBatchActions('reconciliation', financeApi, { getAccountId: () => selectedAccount.value });
 </script>
 
 <style scoped>
@@ -967,6 +1161,40 @@ onMounted(async () => {
 .start-guide {
   margin: 60px 0;
   text-align: center;
+}
+
+.journal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  margin-bottom: 12px;
+  gap: 12px;
+}
+
+.journal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.journal-heading strong {
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+}
+
+.journal-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.journal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .empty-statement {

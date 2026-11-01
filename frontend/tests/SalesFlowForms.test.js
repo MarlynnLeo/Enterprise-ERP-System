@@ -1,3 +1,4 @@
+import './helpers/registerBusinessTable'
 import { defineComponent, h, inject, provide, toRef } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -65,13 +66,15 @@ const Select = {
 }
 const Option = { props: ['value', 'label'], template: '<option :value="value">{{ label }}</option>' }
 const Table = defineComponent({
-  props: ['data'], emits: ['selection-change', 'row-click'],
+  props: ['data'], emits: ['selection-change', 'row-click', 'row-dblclick'],
   setup(props, { slots, emit }) {
     provide('table', { rows: toRef(props, 'data'), select: row => emit('selection-change', [row]) })
     return () => h('div', { class: 'table' }, [
-      ...(props.data || []).map(row => h('button', {
-        class: 'view-record', onClick: event => emit('row-click', row, { property: 'id' }, event),
-      }, `查看记录:${row.id}`)),
+      ...(props.data || []).map(row => h('div', {
+        class: 'table-record', 'data-record': row.id,
+        onClick: event => emit('row-click', row, { property: 'id' }, event),
+        onDblclick: event => emit('row-dblclick', row, { property: 'id' }, event),
+      }, `记录:${row.id}`)),
       slots.default?.(),
     ])
   },
@@ -163,9 +166,45 @@ const click = async label => {
   await button.trigger('click'); await flushPromises()
 }
 
+const selectRecord = async id => {
+  await wrapper.get(`.business-table [data-record="${id}"]`).trigger('click')
+  await flushPromises()
+}
+
+const openRecord = async id => {
+  await selectRecord(id)
+  await click('查看详情')
+}
+
+describe.each([
+  { name: '出库', component: SalesOutbound, edit: 'showEditDialog', api: 'getOutbound', form: 'outboundForm', record: outbound },
+  { name: '换货', component: SalesExchanges, edit: 'handleEdit', api: 'getExchange', form: 'exchangeForm', record: exchange },
+])('$name 编辑请求隔离', page => {
+  test.each(['resolve', 'reject'])('关闭并重新打开后忽略旧请求的 %s', async settle => {
+    await open(page.component)
+    let resolveOld, rejectOld
+    const old = new Promise((resolve, reject) => { resolveOld = resolve; rejectOld = reject })
+    mocks.sales[page.api].mockReturnValueOnce(old)
+    const request = wrapper.vm[page.edit]({ id: page.record.id })
+    wrapper.vm.dialogVisible = false
+    expect(wrapper.vm.dialogLoading).toBe(false)
+    mocks.sales[page.api].mockResolvedValueOnce({ data: { ...copy(page.record), id: 99 } })
+    await wrapper.vm[page.edit]({ id: 99 })
+    if (settle === 'resolve') resolveOld({ data: copy(page.record) })
+    else rejectOld(new Error('旧读取失败'))
+    await request
+    expect(wrapper.vm[page.form].id).toBe(99)
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    expect(wrapper.vm.dialogLoading).toBe(false)
+    expect(mocks.message.error).not.toHaveBeenCalled()
+  })
+})
+
 describe('销售出库页面回归', () => {
   test('编辑保留来源、四位单价，加载真实库存且数量可以增加', async () => {
-    await open(SalesOutbound); await click('编辑')
+    await open(SalesOutbound)
+    expect(wrapper.find('.business-table__actions').exists()).toBe(false)
+    await selectRecord(7); await click('编辑')
     const form = wrapper.get('[data-dialog="编辑出库单"]')
     expect(form.text()).toContain('1234')
     await form.get('[data-column="发货数量"] input').setValue('7')
@@ -180,13 +219,14 @@ describe('销售出库页面回归', () => {
     const detail = copy(outbound)
     detail.items = [1, 2].map(id => ({ ...detail.items[0], id, quantity: 3, remainingQuantity: 5, orderedQuantity: 5 }))
     mocks.sales.getOutbound.mockResolvedValue({ data: detail })
-    await open(SalesOutbound); await click('编辑'); await click('确认')
+    await open(SalesOutbound); await selectRecord(7); await click('编辑'); await click('确认')
     expect(mocks.sales.updateOutbound).not.toHaveBeenCalled()
     expect(mocks.message.warning).toHaveBeenCalledWith(expect.stringContaining('发货合计超过剩余数量'))
   })
   test('状态按钮只发送状态并重新加载全部单据统计', async () => {
     await open(SalesOutbound)
     mocks.sales.getOutboundStats.mockClear()
+    await selectRecord(7)
     await click('开始处理')
     expect(mocks.sales.updateOutbound).toHaveBeenCalledWith(7, { status: 'processing' })
     expect(mocks.sales.getOutboundStats).toHaveBeenCalledTimes(1)
@@ -204,10 +244,13 @@ describe('销售退货页面回归', () => {
       items: [{ productId: 100, quantity: 1, reason: '' }],
     }))
   })
-  test('列表显示退款金额，点击主表打开正确单据并保留详情抬头', async () => {
+  test('列表显示退款金额，单击选中后双击打开正确单据并保留详情抬头', async () => {
     await open(SalesReturns)
     expect(wrapper.text()).toContain('30.12')
-    await click('查看记录:20')
+    await selectRecord(20)
+    expect(mocks.sales.getReturnDetails).not.toHaveBeenCalled()
+    await wrapper.get('.business-table [data-record="20"]').trigger('dblclick')
+    await flushPromises()
     expect(mocks.sales.getReturnDetails).toHaveBeenCalledWith(20)
     const detail = wrapper.get('[data-dialog="退货单详情"]')
     expect(detail.text()).toContain('SRT-20')
@@ -217,7 +260,7 @@ describe('销售退货页面回归', () => {
   })
   test('手工生成红字应收错误显示业务原因且允许重试', async () => {
     mocks.creditNote.mockRejectedValueOnce({ response: { data: { message: '请先完成财务审核' } } })
-    await open(SalesReturns); await click('生成红字应收')
+    await open(SalesReturns); await selectRecord(20); await click('生成红字应收')
     expect(mocks.message.error).toHaveBeenCalledWith('请先完成财务审核')
     await click('生成红字应收')
     expect(mocks.creditNote).toHaveBeenCalledTimes(2)
@@ -232,7 +275,7 @@ describe('销售换货页面回归', () => {
     Object.assign(detail.items[0], { unitPrice: 35.1234, taxPercent: 0.13 })
     Object.assign(detail.items[1], { unitPrice: 50, taxPercent: 0.06 })
     mocks.sales.getExchange.mockResolvedValue({ data: detail })
-    await open(SalesExchanges); await click('编辑')
+    await open(SalesExchanges); await selectRecord(30); await click('编辑')
     const total = wrapper.get('[data-field="含税金额汇总"]')
     for (const amount of ['39.69', '53.00', '+￥13.31']) expect(total.text()).toContain(amount)
     await click('保存')
@@ -247,7 +290,7 @@ describe('销售换货页面回归', () => {
     Object.assign(detail.items[0], { quantity: 2, amount: 60, taxAmount: 7.8, totalAmount: 67.8 })
     Object.assign(detail.items[1], { quantity: 3, amount: 60, taxAmount: 3.6, totalAmount: 63.6 })
     mocks.sales.getExchange.mockResolvedValue({ data: detail })
-    await open(SalesExchanges); await click('查看记录:30')
+    await open(SalesExchanges); await openRecord(30)
     expect(wrapper.get('[data-column="退回数量"]').text()).toBe('2')
     expect(wrapper.get('[data-column="换出数量"]').text()).toBe('3')
     const amounts = wrapper.findAll('[data-column="含税金额"]').map(column => column.text()).join(' ')
@@ -265,12 +308,12 @@ describe('销售换货页面回归', () => {
     }))
   })
   test('状态按钮使用状态专用接口，不把缺失日期回写', async () => {
-    await open(SalesExchanges); await click('开始处理')
+    await open(SalesExchanges); await selectRecord(30); await click('开始处理')
     expect(mocks.sales.updateExchangeStatus).toHaveBeenCalledWith(30, 'processing')
     expect(mocks.sales.updateExchange).not.toHaveBeenCalled()
   })
   test('编辑保留退回和换出两类明细、原因、单位与价格', async () => {
-    await open(SalesExchanges); await click('编辑')
+    await open(SalesExchanges); await selectRecord(30); await click('编辑')
     const form = wrapper.get('[data-dialog="编辑换货单"]')
     expect(form.get('[data-field="换货原因"] input').element.value).toBe('更换规格')
     expect(form.get('[data-column="可退换数量"]').text()).toBe('4')
@@ -313,7 +356,7 @@ describe('销售报价页面回归', () => {
     expect(mocks.materialSearch).toHaveBeenCalledWith('P-101')
   })
   test('确认报价保留标准字段和四位小数明细单价', async () => {
-    await open(SalesQuotations); await click('确认')
+    await open(SalesQuotations); await selectRecord(40); await click('确认')
     expect(mocks.sales.updateQuotation).toHaveBeenCalledWith(40, {
       quotation: expect.objectContaining({ customerId: 9, status: 'accepted', validityDate: '2026-10-14' }),
       items: quotation.items,
@@ -321,13 +364,13 @@ describe('销售报价页面回归', () => {
   })
   test('一次转订单操作只调用专用转换接口一次', async () => {
     mocks.sales.getQuotations.mockResolvedValue({ data: { list: [{ ...copy(quotation), status: 'accepted' }], total: 1 } })
-    await open(SalesQuotations); await click('转订单')
+    await open(SalesQuotations); await selectRecord(40); await click('转订单')
     expect(mocks.sales.convertQuotationToOrder).toHaveBeenCalledExactlyOnceWith(40)
     expect(mocks.sales.createOrder).not.toHaveBeenCalled()
     expect(mocks.push).toHaveBeenCalledWith('/sales/orders?id=50')
   })
   test('报价详情显示实际单号、客户和日期', async () => {
-    await open(SalesQuotations); await click('查看记录:40')
+    await open(SalesQuotations); await openRecord(40)
     const detail = wrapper.get('[data-dialog="报价单详情"]')
     expect(detail.text()).toContain('SQ-40')
     expect(detail.text()).toContain('测试客户')

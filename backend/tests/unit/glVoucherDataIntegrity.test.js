@@ -72,6 +72,25 @@ describe('voucher original and base currency integrity', () => {
 });
 
 describe('voucher master data references', () => {
+  test.each([['active', true], [1, true], ['inactive', false], [0, false]])(
+    'customer reference validation accepts storage status %s only when enabled',
+    async (status, enabled) => {
+      const { DatabaseSync } = require('node:sqlite');
+      const fixture = new DatabaseSync(':memory:');
+      fixture.exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY, status ${typeof status === 'number' ? 'INTEGER' : 'TEXT'})`);
+      fixture.prepare('INSERT INTO customers VALUES (?, ?)').run(9, status);
+      const connection = { query: jest.fn(async (sql, values) => [fixture.prepare(sql.replace(/LOCK IN SHARE MODE/g, '')).all(...values)]) };
+      try {
+        const validation = assertEntryAuxiliaries(connection, normalizeEntryItems(pair({ customer_id: 9 })), [{ id: 1, has_customer: 1 }]);
+        if (enabled) await expect(validation).resolves.toBeUndefined();
+        else await expect(validation).rejects.toThrow('客户不存在或已停用');
+        expect(connection.query.mock.calls[0][1]).toEqual([9]);
+      } finally {
+        fixture.close();
+      }
+    }
+  );
+
   test.each([
     ['has_customer', '客户'], ['has_supplier', '供应商'], ['has_department', '部门'],
     ['has_employee', '员工'], ['has_project', '项目名称'],

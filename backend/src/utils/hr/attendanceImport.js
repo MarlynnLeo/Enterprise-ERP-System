@@ -82,4 +82,49 @@ function createEmployeeResolver(employees) {
   };
 }
 
-module.exports = { buildAttendanceColumnMap, createEmployeeResolver };
+function normalizeAttendanceImportRow(row, rowNumber) {
+  const result = {};
+  const numericFields = COLUMNS.filter(
+    ([key]) => !['employee_no', 'name', 'dept', 'remark'].includes(key)
+  );
+  for (const [key, aliases] of numericFields) {
+    const raw = row[key];
+    const value = raw === undefined || raw === null || text(raw) === '' ? 0 : Number(raw);
+    const count = ['late_count', 'missing_punch_count', 'total_violation_count'].includes(key);
+    const maximum =
+      key.endsWith('_days') || key === 'absent_from_position' ? 31 : count ? 10000 : 999.99;
+    if (
+      typeof raw === 'boolean' ||
+      !Number.isFinite(value) ||
+      value < 0 ||
+      value > maximum ||
+      (count && !Number.isInteger(value))
+    ) {
+      throw invalid(
+        `第 ${rowNumber} 行“${aliases[0]}”必须为0至${maximum}的${count ? '整数' : '有效数值'}`
+      );
+    }
+    result[key] = value;
+  }
+  result.total_leave_days = result.personal_leave_days + result.sick_leave_days;
+  if (result.total_leave_days > 31) throw invalid(`第 ${rowNumber} 行请假天数合计不能超过31天`);
+  result.total_violation_count = result.late_count + result.missing_punch_count;
+  result.leave_days = result.total_leave_days;
+  result.vacation_days = result.public_holiday_days;
+  result.overtime_hours =
+    result.normal_overtime + result.saturday_overtime + result.weekend_overtime;
+  if (result.overtime_hours > 999.99) throw invalid(`第 ${rowNumber} 行加班小时合计超出有效范围`);
+  result.days_in_month = 21.75;
+  result.full_attendance =
+    result.late_count === 0 &&
+    result.missing_punch_count === 0 &&
+    result.leave_days === 0 &&
+    result.absent_from_position === 0
+      ? 1
+      : 0;
+  result.remark = text(row.remark) || null;
+  if (result.remark?.length > 1000) throw invalid(`第 ${rowNumber} 行备注不能超过1000个字符`);
+  return result;
+}
+
+module.exports = { buildAttendanceColumnMap, createEmployeeResolver, normalizeAttendanceImportRow };

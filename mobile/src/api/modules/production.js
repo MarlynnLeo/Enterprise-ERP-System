@@ -101,6 +101,7 @@ export const productionApi = {
       quantity,
       remarks,
       remark,
+      expectedReportedQuantity,
     } = data || {}
     const id = Number(taskId ?? taskIdSnake)
     const completed = Number(completedQuantity ?? completedQuantitySnake ?? quantity)
@@ -119,8 +120,12 @@ export const productionApi = {
     if (!Number.isFinite(defective) || defective < 0 || defective > completed) {
       throw new Error('不良数量必须在0与完成数量之间')
     }
+    if (!['number', 'string'].includes(typeof expectedReportedQuantity) || String(expectedReportedQuantity).trim() === '' || !Number.isFinite(Number(expectedReportedQuantity)) || Number(expectedReportedQuantity) < 0) {
+      throw new Error('请先重新读取当前已报工数量后再提交')
+    }
     return api.post('/production/reports', {
       taskId: id,
+      expectedReportedQuantity: Number(expectedReportedQuantity),
       ...(process === null ? {} : { processId: process, processName: processName || '' }),
       completedQuantity: completed,
       qualifiedQuantity: completed - defective,

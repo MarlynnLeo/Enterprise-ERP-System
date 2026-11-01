@@ -48,7 +48,7 @@
 
       <!-- 操作按钮 -->
       <div class="detail-actions">
-        <Button v-if="!notification.isRead" type="primary" block round @click="markAsRead">
+        <Button v-if="!notification.isRead" type="primary" block round :loading="actionBusy" @click="markAsRead">
           标记为已读
         </Button>
         <Button
@@ -56,6 +56,7 @@
           type="default"
           block
           round
+          :disabled="actionBusy"
           @click="deleteNotification"
         >
           删除消息
@@ -64,23 +65,31 @@
     </div>
 
     <div v-else class="empty-container">
-      <Empty description="消息不存在或已被删除" />
+      <Empty :description="loadError ? '加载失败，请重试' : '消息不存在或已被删除'">
+        <Button v-if="loadError" type="primary" @click="loadNotification">重试</Button>
+      </Empty>
     </div>
   </div>
 </template>
 
 <script setup>
-  import { ref, onMounted } from 'vue'
+  import { ref, watch, onBeforeUnmount } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
-  import { NavBar, Icon, Cell, Button, Loading, Empty, showToast } from 'vant'
+  import { NavBar, Icon, Cell, Button, Loading, Empty, showToast, showConfirmDialog } from 'vant'
   import { systemApi } from '@/api'
   import { navigateMobileDeepLink } from '@/utils/deepLink'
+  import { extractApiData } from '@/utils/apiHelper'
 
   const route = useRoute()
   const router = useRouter()
 
   const loading = ref(true)
   const notification = ref(null)
+  const loadError = ref(false)
+  const actionBusy = ref(false)
+  let requestId = 0
+  let disposed = false
+  onBeforeUnmount(() => { disposed = true; requestId++ })
 
   const getTypeIcon = (type) => {
     const icons = {
@@ -128,37 +137,52 @@
   }
 
   const loadNotification = async () => {
+    const request = ++requestId
+    const id = route.params.id
+    notification.value = null
+    loadError.value = false
     loading.value = true
     try {
-      const id = route.params.id
       const response = await systemApi.getNotificationDetail(id)
-      notification.value = response.data || response
-    } catch (error) {
-      console.error('加载消息详情失败:', error)
+      if (disposed || request !== requestId) return
+      notification.value = extractApiData(response, null)
+    } catch {
+      if (disposed || request !== requestId) return
+      loadError.value = true
       notification.value = null
     } finally {
-      loading.value = false
+      if (request === requestId) loading.value = false
     }
   }
 
   const markAsRead = async () => {
+    if (actionBusy.value || loading.value || !notification.value?.id) return
+    const current = notification.value
+    const request = requestId
+    actionBusy.value = true
     try {
-      await systemApi.markNotificationRead(route.params.id)
-      if (notification.value) notification.value.isRead = true
+      await systemApi.markNotificationRead(current.id)
+      if (disposed || request !== requestId) return
+      current.isRead = true
       showToast('已标记为已读')
-    } catch {
-      showToast('操作失败')
-    }
+    } catch { if (!disposed && request === requestId) showToast('操作失败') }
+    finally { actionBusy.value = false }
   }
 
   const deleteNotification = async () => {
+    if (actionBusy.value || loading.value || !notification.value?.id) return
+    const current = notification.value
+    const request = requestId
+    actionBusy.value = true
     try {
-      await systemApi.deleteNotification(route.params.id)
+      await showConfirmDialog({ title: '删除消息', message: '确定删除当前消息吗？' })
+      if (disposed || request !== requestId) return
+      await systemApi.deleteNotification(current.id)
+      if (disposed || request !== requestId) return
       showToast('已删除')
       router.back()
-    } catch {
-      showToast('删除失败')
-    }
+    } catch (error) { if (!disposed && request === requestId && !['cancel', 'close'].includes(error)) showToast('删除失败') }
+    finally { actionBusy.value = false }
   }
 
   const navigateToRelated = () => {
@@ -173,9 +197,7 @@
     })
   }
 
-  onMounted(() => {
-    loadNotification()
-  })
+  watch(() => route.params.id, loadNotification, { immediate: true })
 </script>
 
 <style scoped>

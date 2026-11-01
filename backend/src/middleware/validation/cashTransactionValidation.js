@@ -6,6 +6,8 @@
  */
 
 const { body, param, query } = require('express-validator');
+const { currentDateString } = require('../../utils/dateUtils');
+const { validateBusinessDate } = require('../../utils/finance/businessDate');
 
 /**
  * 现金交易验证规则
@@ -15,17 +17,13 @@ const { body, param, query } = require('express-validator');
 const createCashTransactionValidation = [
   body('type').isIn(['income', 'expense']).withMessage('交易类型必须是 income 或 expense'),
 
-  body('transactionDate')
-    .isISO8601()
-    .withMessage('交易日期格式不正确')
-    .custom((value) => {
-      const date = new Date(value);
-      const today = new Date();
-      if (date > today) {
-        throw new Error('交易日期不能是未来日期');
-      }
-      return true;
-    }),
+  body('transactionDate').custom((value) => {
+    const date = validateBusinessDate(value, '交易日期');
+    if (date > currentDateString()) {
+      throw new Error('交易日期不能是未来日期');
+    }
+    return true;
+  }),
 
   body('amount')
     .isFloat({ min: 0.01 })

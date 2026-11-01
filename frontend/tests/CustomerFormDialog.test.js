@@ -15,7 +15,7 @@ const Container = defineComponent({ template: '<div><slot/><slot name="footer"/>
 const Form = defineComponent({
   props: ['model', 'rules'],
   setup(_props, { expose }) {
-    expose({ validate: (callback) => callback(true), resetFields: () => {} })
+    expose({ validate: async (callback) => callback ? callback(true) : true, resetFields: () => {} })
   },
   template: '<form><slot/></form>',
 })

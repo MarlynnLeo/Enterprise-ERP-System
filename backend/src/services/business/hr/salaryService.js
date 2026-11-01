@@ -2,6 +2,7 @@ const db = require('../../../config/db');
 const pool = db.pool;
 const { logger } = require('../../../utils/logger');
 const { resolveActorUserId } = require('../../../utils/userUtils');
+const { attendanceRuleValue } = require('./attendanceRuleInput');
 
 class SalaryService {
   static async assertReusableSalaryVoucher(connection, salary, entry, gross) {
@@ -76,11 +77,7 @@ class SalaryService {
       );
       const ruleMap = {};
       for (const r of rulesRows) {
-        try {
-          ruleMap[r.rule_key] = JSON.parse(r.rule_value);
-        } catch {
-          ruleMap[r.rule_key] = {};
-        }
+        ruleMap[r.rule_key] = attendanceRuleValue(r.rule_value, { ruleKey: r.rule_key });
       }
 
       // 从规则表读取关键参数（提供默认值兜底）
@@ -162,6 +159,7 @@ class SalaryService {
         // [修复 L4] 从考勤表读取迟到次数，按规则梯度扣款
         const lateCount = parseInt(att.late_count) || 0;
         const missingCount = parseInt(att.missing_punch_count) || 0;
+        const absentFromPosition = Number(att.absent_from_position ?? 0);
         // 注意：目前 Excel 只导入了「迟到次数」，无具体分钟数，暂按最低档罚款计算
         // 后续如有分钟级数据可按梯度细化
         const lateFine = lateCount > 0 ? -(lateCount * (lateTiers[0]?.fine ?? 10)) : 0;
@@ -175,16 +173,17 @@ class SalaryService {
         const teamPerf = 0;
 
         // --- E. 满勤判断 ---
-        // [修复 L1] 基于实际迟到/缺卡数据判断，不依赖 Excel 中的 full_attendance 标记
+        // 以实际迟到、缺卡、请假及不在职天数判断，避免导入标记覆盖异常。
         let fullAttendance = 0;
-        if (lateCount === 0 && missingCount === 0 && leaveDays === 0) {
+        if (lateCount === 0 && missingCount === 0 && leaveDays === 0 && absentFromPosition === 0) {
           // 完全无异常：发满勤奖
           fullAttendance = fullAttBonus;
         } else if (
           lateCount > 0 &&
           lateCount <= lateMaxCount &&
           missingCount === 0 &&
-          leaveDays === 0
+          leaveDays === 0 &&
+          absentFromPosition === 0
         ) {
           // 迟到在允许次数内：根据 cancelOnLate 规则决定是否发满勤
           fullAttendance = cancelOnLate ? 0 : fullAttBonus;
@@ -315,7 +314,7 @@ class SalaryService {
       await connection.beginTransaction();
 
       const [rows] = await connection.execute(
-        `SELECT s.*, e.name AS employee_name, e.employee_no
+        `SELECT s.*, e.name AS employee_name, e.employee_no, e.department_id AS employee_department_id
          FROM hr_salary_records s
          LEFT JOIN hr_employees e ON e.id = s.employee_id
          WHERE s.id = ?
@@ -404,6 +403,7 @@ class SalaryService {
           credit_amount: 0,
           employee_id: salary.employee_id,
           employee_source: 'hr',
+          department_id: salary.employee_department_id || null,
           description: `工资费用-${salary.employee_name || salary.employee_id}`,
         },
         {
@@ -412,30 +412,19 @@ class SalaryService {
           credit_amount: gross,
           employee_id: salary.employee_id,
           employee_source: 'hr',
+          department_id: salary.employee_department_id || null,
           description: `应付职工薪酬-${salary.employee_name || salary.employee_id}`,
         },
       ];
 
       const entryId = await financeModel.createEntry(entryData, entryItems, connection);
 
-      // gl_entry_id 列可能不存在，兼容
-      try {
-        await connection.execute(
-          `UPDATE hr_salary_records
-           SET status = 'approved', gl_entry_id = ?, approved_by = ?, approved_at = NOW(), updated_at = NOW()
-           WHERE id = ?`,
-          [entryId, approverId, salaryId]
-        );
-      } catch (colErr) {
-        if (/Unknown column 'gl_entry_id'/i.test(colErr.message || '')) {
-          await connection.execute(
-            `UPDATE hr_salary_records SET status = 'approved', approved_by = ?, approved_at = NOW() WHERE id = ?`,
-            [approverId, salaryId]
-          );
-        } else {
-          throw colErr;
-        }
-      }
+      await connection.execute(
+        `UPDATE hr_salary_records
+         SET status = 'approved', gl_entry_id = ?, approved_by = ?, approved_at = NOW(), updated_at = NOW()
+         WHERE id = ?`,
+        [entryId, approverId, salaryId]
+      );
 
       await connection.commit();
       logger.info(`[薪酬] 工资单 ${salaryId} 已确认并生成凭证 entryId=${entryId}`);

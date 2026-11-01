@@ -232,7 +232,7 @@ const getCheckDetail = async (req, res) => {
       FROM inventory_checks c
       LEFT JOIN locations l ON c.location_id = l.id
       LEFT JOIN users u ON c.created_by = u.id
-      WHERE c.id = ?`,
+      WHERE c.id = ? AND c.deleted_at IS NULL`,
       [id]
     );
 
@@ -260,9 +260,12 @@ const getCheckDetail = async (req, res) => {
     // 出参仅 camel（inventoryCheckMap）
     const processedItems = items.map((item) => ({
       ...item,
-      system_quantity: parseFloat(item.system_quantity || 0),
-      actual_quantity: parseFloat(item.actual_quantity || 0),
-      difference: parseFloat(item.difference || 0),
+      system_quantity: parseCheckQuantity(item.system_quantity),
+      actual_quantity: parseCheckQuantity(item.actual_quantity),
+      difference:
+        parseCheckQuantity(item.actual_quantity) === null
+          ? null
+          : parseCheckQuantity(item.difference),
       specification: item.material_specs,
     }));
 
@@ -293,13 +296,68 @@ const createCheck = async (req, res) => {
     const mapped = inventoryCheckMap.fromApi(req.body || {});
     const location_id = mapped.location_id;
     const check_date = mapped.check_date;
-    const check_type = mapped.check_type;
+    const check_type = mapped.check_type || 'warehouse';
     const remark = mapped.remark;
 
     // 验证必要参数
     if (!location_id || !check_date) {
       await connection.rollback();
       return ResponseHandler.error(res, '仓库位置和盘点日期为必填项', 'BAD_REQUEST', 400);
+    }
+
+    // 明确传入的录单范围必须完整落库，不能被默认全仓盘点覆盖。
+    // 账面快照始终从服务器台账读取，客户端只能提交实盘数量和备注。
+    const requestedItems = req.body?.items;
+    const selectedItems = [];
+    if (requestedItems !== undefined) {
+      if (!Array.isArray(requestedItems) || requestedItems.length === 0) {
+        await connection.rollback();
+        return ResponseHandler.error(res, '请提供至少一条有效盘点明细', 'VALIDATION_ERROR', 400);
+      }
+      if (!Number.isSafeInteger(Number(location_id)) || Number(location_id) <= 0) {
+        await connection.rollback();
+        return ResponseHandler.error(res, '仓库位置无效', 'VALIDATION_ERROR', 400);
+      }
+      const [locations] = await connection.execute(
+        'SELECT id FROM locations WHERE id = ? AND deleted_at IS NULL',
+        [location_id]
+      );
+      if (locations.length === 0) {
+        await connection.rollback();
+        return ResponseHandler.error(res, '仓库位置不存在，请重新选择', 'VALIDATION_ERROR', 400);
+      }
+      const materialIds = new Set();
+      for (const item of requestedItems) {
+        const materialId = Number(item?.materialId);
+        const actualQuantity = parseCheckQuantity(item?.actualQuantity);
+        const expectedBookQuantity = Object.hasOwn(item || {}, 'bookQuantity')
+          ? parseCheckQuantity(item.bookQuantity)
+          : undefined;
+        if (
+          !['number', 'string'].includes(typeof item?.materialId) ||
+          !Number.isSafeInteger(materialId) ||
+          materialId <= 0 ||
+          materialIds.has(materialId) ||
+          actualQuantity === null ||
+          actualQuantity < 0 ||
+          expectedBookQuantity === null
+        ) {
+          await connection.rollback();
+          return ResponseHandler.error(
+            res,
+            '物料不能重复，实盘数量必须为有效的非负数',
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+        materialIds.add(materialId);
+        selectedItems.push({
+          materialId,
+          actualQuantity,
+          expectedBookQuantity,
+          remark: item.remarks || null,
+        });
+      }
     }
 
     // ===== 年度结存校验 =====
@@ -343,7 +401,72 @@ const createCheck = async (req, res) => {
     const shouldPrepopulate =
       check_type === 'full' || check_type === 'cycle' || check_type === 'warehouse';
 
-    if (shouldPrepopulate) {
+    if (selectedItems.length > 0) {
+      const placeholders = selectedItems.map(() => '?').join(',');
+      const [materials] = await connection.execute(
+        `SELECT m.id as material_id, m.unit_id, COALESCE(s.quantity, 0) as system_quantity
+         FROM materials m
+         LEFT JOIN ${SIMPLE_STOCK_SUBQUERY} s ON s.material_id = m.id AND s.location_id = ?
+         WHERE m.id IN (${placeholders}) AND m.deleted_at IS NULL`,
+        [location_id, ...selectedItems.map((item) => item.materialId)]
+      );
+      if (materials.length !== selectedItems.length) {
+        await connection.rollback();
+        return ResponseHandler.error(res, '盘点物料不存在，请重新选择', 'VALIDATION_ERROR', 400);
+      }
+      const byMaterialId = new Map(materials.map((item) => [Number(item.material_id), item]));
+      if (
+        selectedItems.some(
+          (item) =>
+            item.expectedBookQuantity !== undefined &&
+            Math.abs(
+              Number(byMaterialId.get(item.materialId).system_quantity) - item.expectedBookQuantity
+            ) > 0.000001
+        )
+      ) {
+        await connection.rollback();
+        return ResponseHandler.error(
+          res,
+          '库存已在录入期间发生变动，请刷新库存并重新核对实盘数量后保存',
+          'INVENTORY_CHECK_SNAPSHOT_CHANGED',
+          409
+        );
+      }
+      if (['full', 'warehouse'].includes(check_type)) {
+        const [stockScope] = await connection.execute(
+          `SELECT material_id FROM ${SIMPLE_STOCK_SUBQUERY} s WHERE s.location_id = ?`,
+          [location_id]
+        );
+        if (stockScope.some((item) => !byMaterialId.has(Number(item.material_id)))) {
+          await connection.rollback();
+          return ResponseHandler.error(
+            res,
+            '全仓盘点必须覆盖全部库存物料，请重新加载仓库物料并核对',
+            'INVENTORY_CHECK_SCOPE_CHANGED',
+            409
+          );
+        }
+      }
+      const insertValues = selectedItems.map((item) => {
+        const material = byMaterialId.get(item.materialId);
+        const systemQuantity = Number(material.system_quantity);
+        return [
+          checkId,
+          item.materialId,
+          systemQuantity,
+          item.actualQuantity,
+          material.unit_id,
+          item.actualQuantity - systemQuantity,
+          item.remark,
+        ];
+      });
+      await connection.execute(
+        `INSERT INTO inventory_check_items
+         (check_id, material_id, system_quantity, actual_quantity, unit_id, difference, remark)
+         VALUES ${insertValues.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+        insertValues.flat()
+      );
+    } else if (shouldPrepopulate) {
       // 为该库位的所有物料创建盘点明细条目
       const [stockItems] = await connection.execute(
         `SELECT
@@ -357,27 +480,9 @@ const createCheck = async (req, res) => {
       );
 
       if (stockItems.length > 0) {
-        // 批量查出所有物料在该库位的最新 after_quantity（消除 N+1）
-        const materialIds = stockItems.map((i) => i.material_id);
-        const mPh = materialIds.map(() => '?').join(',');
-        const [latestRecords] = await connection.execute(
-          `SELECT material_id, after_quantity FROM (
-             SELECT material_id, after_quantity,
-                    ROW_NUMBER() OVER (PARTITION BY material_id ORDER BY created_at DESC) as rn
-             FROM inventory_ledger
-             WHERE material_id IN (${mPh}) AND location_id = ?
-           ) t WHERE rn = 1`,
-          [...materialIds, location_id]
-        );
-        const afterQtyMap = new Map(
-          latestRecords.map((r) => [r.material_id, parseFloat(r.after_quantity)])
-        );
-
-        // 批量插入盘点明细
+        // 账面快照以该库位台账合计为准；同秒多笔的 after_quantity 无法确定末笔。
         const insertValues = stockItems.map((item) => {
-          const aq = afterQtyMap.get(item.material_id);
-          const actualSystemQuantity =
-            aq !== undefined && aq !== null ? aq : parseFloat(item.system_quantity || 0);
+          const actualSystemQuantity = parseFloat(item.system_quantity || 0);
           return [
             checkId,
             item.material_id,
@@ -429,6 +534,11 @@ const addCheckItem = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
+    const ScopeGuard = require('../../../authorization/ScopeGuard');
+    if (!(await ScopeGuard.assertAccess(connection, req, 'inventory_check', id))) {
+      await connection.rollback();
+      return ResponseHandler.forbidden(res, '无权修改该盘点单');
+    }
     const { material_id, remark } = mapKeysToSnake(req.body || {});
     const materialId = Number(material_id);
 
@@ -790,6 +900,11 @@ const submitCheckResult = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
+    const ScopeGuard = require('../../../authorization/ScopeGuard');
+    if (!(await ScopeGuard.assertAccess(connection, req, 'inventory_check', id))) {
+      await connection.rollback();
+      return ResponseHandler.forbidden(res, '无权修改该盘点单');
+    }
     const { items } = req.body;
 
     // 检查盘点单是否存在
@@ -962,6 +1077,11 @@ const adjustInventory = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
+    const ScopeGuard = require('../../../authorization/ScopeGuard');
+    if (!(await ScopeGuard.assertAccess(connection, req, 'inventory_check', id))) {
+      await connection.rollback();
+      return ResponseHandler.forbidden(res, '无权调整该盘点单');
+    }
 
     // 检查盘点单是否存在
     const [checkResult] = await connection.execute(
@@ -1027,17 +1147,32 @@ const adjustInventory = async (req, res) => {
       }
     }
 
-    // 处理每个物料的库存调整
+    // 先核对全部快照，再写入任何调整；盘点后的正式收发不能被实盘绝对值覆盖。
+    const adjustments = [];
     for (const item of items) {
       // 只处理有差异的物料
       // 获取当前库存（移除HAVING条件，获取真实库存数量）
       const [stockResult] = await connection.execute(
-        'SELECT material_id, location_id, SUM(il.quantity) as quantity FROM inventory_ledger il JOIN materials mat ON il.material_id = mat.id WHERE il.material_id = ? AND il.location_id = ? AND (mat.location_id IS NULL OR il.location_id = mat.location_id) GROUP BY material_id, location_id FOR UPDATE',
+        'SELECT COALESCE(SUM(quantity), 0) as quantity FROM inventory_ledger WHERE material_id = ? AND location_id = ? FOR UPDATE',
         [item.material_id, check.location_id]
       );
 
       const currentQuantity = stockResult.length > 0 ? parseFloat(stockResult[0].quantity) : 0;
       const newQuantity = parseCheckQuantity(item.actual_quantity);
+      const bookQuantity = parseCheckQuantity(item.system_quantity);
+      if (
+        !Number.isFinite(currentQuantity) ||
+        bookQuantity === null ||
+        Math.abs(currentQuantity - bookQuantity) > 0.000001
+      ) {
+        await connection.rollback();
+        return ResponseHandler.error(
+          res,
+          '盘点后库存已发生正式收发变动，请重新盘点并核对后调整，当前库存未被覆盖',
+          'INVENTORY_CHECK_SNAPSHOT_CHANGED',
+          409
+        );
+      }
       if (newQuantity === null || newQuantity < 0) {
         await connection.rollback();
         return ResponseHandler.error(
@@ -1052,7 +1187,10 @@ const adjustInventory = async (req, res) => {
       if (adjustmentQuantity === 0) {
         continue;
       }
+      adjustments.push({ item, currentQuantity, newQuantity, adjustmentQuantity });
+    }
 
+    for (const { item, currentQuantity, newQuantity, adjustmentQuantity } of adjustments) {
       // 盘盈（入库方向）需要生成调整批次号，盘亏（出库方向）由 FIFO 自动拆批
       let checkBatchNumber = null;
       if (adjustmentQuantity > 0) {

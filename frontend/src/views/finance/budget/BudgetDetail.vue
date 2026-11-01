@@ -5,6 +5,8 @@
         <el-button @click="handleBack">返回</el-button>
       </template>
     </PageHeader>
+    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
+    <el-button v-if="loadError" :loading="loading" @click="fetchBudgetDetail">重新加载</el-button>
 
     <el-card class="data-card" shadow="never" v-loading="loading">
       <template #header>
@@ -43,6 +45,7 @@
       <el-divider content-position="center">预算明细</el-divider>
 
       <el-table :data="budget.details" border stripe>
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="accountCode" label="科目代码" width="120" />
         <el-table-column prop="accountName" label="科目名称" width="180" />
         <el-table-column prop="departmentName" label="部门" width="120" />
@@ -80,16 +83,17 @@
 
       <el-divider content-position="left">执行分析</el-divider>
 
-      <el-button type="primary" @click="handleViewAnalysis"
+      <el-button type="primary" :disabled="loading || !budget.id" @click="handleViewAnalysis"
         v-permission="'finance:budgets:view'">查看执行分析</el-button>
-      <el-button type="success" @click="handleViewExecutions"
+      <el-button type="success" :disabled="loading || !budget.id" @click="handleViewExecutions"
         v-permission="'finance:budgets:view'">查看执行记录</el-button>
     </el-card>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, watch, onBeforeUnmount } from 'vue';
+import { getApiErrorMessage } from '@/utils/errorHandler';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { useRouter, useRoute } from 'vue-router';
 import { financeApi } from '@/api/finance';
@@ -99,21 +103,33 @@ const router = useRouter();
 const route = useRoute();
 
 const loading = ref(false);
+const loadError = ref('');
+let requestVersion = 0;
 const budget = reactive({
   details: []
 });
 
 // 获取预算详情
 const fetchBudgetDetail = async () => {
+  const id = String(route.params.id || '');
+  const version = ++requestVersion;
+  Object.keys(budget).forEach(key => delete budget[key]);
+  budget.details = [];
+  loadError.value = '';
+  if (!id) return;
   loading.value = true;
   try {
-    const response = await financeApi.budgets.getDetail(route.params.id);
+    const response = await financeApi.budgets.getDetail(id);
+    if (version !== requestVersion || id !== String(route.params.id)) return;
+    if (String(response.data?.id) !== id) throw new Error('预算详情与当前单据不一致');
     Object.assign(budget, response.data);
   } catch (error) {
+    if (version !== requestVersion) return;
     console.error('获取预算详情失败:', error);
-    ElMessage.error('获取预算详情失败');
+    loadError.value = getApiErrorMessage(error, '获取预算详情失败，请重新加载');
+    ElMessage.error(loadError.value);
   } finally {
-    loading.value = false;
+    if (version === requestVersion) loading.value = false;
   }
 };
 
@@ -124,11 +140,13 @@ const handleBack = () => {
 
 // 查看执行分析
 const handleViewAnalysis = () => {
+  if (loading.value || !budget.id) return;
   router.push(`/finance/budget/analysis/${route.params.id}`);
 };
 
 // 查看执行记录
 const handleViewExecutions = () => {
+  if (loading.value || !budget.id) return;
   router.push(`/finance/budget/executions/${route.params.id}`);
 };
 
@@ -166,9 +184,8 @@ const getStatusType = (status) => {
   return typeMap[status] || 'info';
 };
 
-onMounted(() => {
-  fetchBudgetDetail();
-});
+watch(() => route.params.id, fetchBudgetDetail, { immediate: true });
+onBeforeUnmount(() => { requestVersion += 1; });
 </script>
 
 <style scoped>

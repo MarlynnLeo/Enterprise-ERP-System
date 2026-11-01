@@ -25,7 +25,6 @@
       </CellGroup>
 
       <CellGroup inset title="商务信息">
-        <Cell title="评级" :value="supplier.rating || supplier.level || '--'" />
         <Cell title="结算周期" :value="supplier.paymentTermDays != null ? `${supplier.paymentTermDays} 天` : '--'" />
         <Cell
           title="合作状态"
@@ -68,46 +67,15 @@
 </template>
 
 <script setup>
-  import { ref, onMounted } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
-  import { NavBar, CellGroup, Cell, Button as VanButton, Icon as VanIcon, Loading, Empty, showToast } from 'vant'
+  import { NavBar, CellGroup, Cell, Button as VanButton, Icon as VanIcon, Loading, Empty } from 'vant'
   import { baseDataApi } from '@/api'
-  import { extractApiData } from '@/utils/apiHelper'
-  import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { useRecordDetail } from '@/composables/useRecordDetail'
 
   const route = useRoute()
   const router = useRouter()
-  const supplier = ref(null)
-  const loading = ref(true)
-  const errorMessage = ref('')
-
-  const isActiveStatus = (status) => status === 1 || status === '1' || status === 'active'
-
-  const loadDetail = async () => {
-    loading.value = true
-    errorMessage.value = ''
-    try {
-      const response = await baseDataApi.getSupplier(route.params.id)
-      supplier.value = extractApiData(response, null)
-      if (!supplier.value) {
-        errorMessage.value = '供应商不存在或已被删除'
-      }
-    } catch (error) {
-      console.error('加载供应商详情失败:', error)
-      supplier.value = null
-      const fallback = error?.response?.status === 403
-        ? '没有权限查看此供应商'
-        : error?.response?.status === 404
-          ? '供应商不存在或已被删除'
-          : '加载失败，请重试'
-      errorMessage.value = error?.response?.status === 403 || error?.response?.status === 404
-        ? fallback
-        : getApiErrorMessage(error, fallback)
-      showToast(errorMessage.value)
-    } finally {
-      loading.value = false
-    }
-  }
+  const { record: supplier, loading, errorMessage, load: loadDetail } = useRecordDetail(() => route.params.id, id => baseDataApi.getSupplier(id))
+  const isActiveStatus = status => [1, '1', 'active'].includes(status)
 
   const goBack = () => router.back()
 
@@ -124,9 +92,6 @@
     router.push(`/basedata/suppliers/${supplier.value.id}/edit`)
   }
 
-  onMounted(() => {
-    loadDetail()
-  })
 </script>
 
 <style lang="scss" scoped>

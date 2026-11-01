@@ -3,6 +3,16 @@
 const InspectionTemplateResolver = require('../../src/services/business/InspectionTemplateResolverService');
 
 describe('InspectionTemplateResolver template code', () => {
+  test('normalizes an explicit material range without dropping any invalid entries', () => {
+    expect(InspectionTemplateResolver.normalizeMaterialIds('[1,"2",1]')).toEqual([1, 2]);
+    expect(InspectionTemplateResolver.normalizeMaterialIds(null)).toEqual([]);
+  });
+
+  test.each(['[1,', '{"id":1}', '1', '[1,0]', '[1,"bad"]', [1, null], [1, -2], [1, 1.2], [true], [[2]], ['1e3']])(
+    'rejects a damaged material range rather than silently widening or removing it: %j', value => {
+      expect(() => InspectionTemplateResolver.normalizeMaterialIds(value)).toThrow(/适用物料/);
+    });
+
   test('trims a manually entered template code', () => {
     expect(InspectionTemplateResolver.validateTemplateCode(' IT-SPRING-001 ')).toBe(
       'IT-SPRING-001'

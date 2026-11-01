@@ -8,7 +8,8 @@ const { pool, softDelete, parsePagination, appendPaginationSQL } = runtime;
 module.exports = {
   /** 获取工作流模板列表 */
   async getTemplates(params = {}) {
-    const { keyword, business_type, is_active, page = 1, pageSize = 20 } = params;
+    const { keyword, business_type, is_active, page = 1 } = params;
+    const pageSize = params.page_size ?? params.pageSize ?? 20;
     const pagination = parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
     let countWhere = "WHERE deleted_at IS NULL AND business_type <> 'purchase_requisition'";
     let listWhere = "WHERE wt.deleted_at IS NULL AND wt.business_type <> 'purchase_requisition'";

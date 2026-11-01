@@ -139,11 +139,16 @@ describe('public reversal preserves business accounting closure', () => {
   });
   test('unlinked manual voucher can still be reversed', async () => {
     const createEntry = jest.spyOn(entries, 'createEntry').mockResolvedValue(77);
-    await expect(entries.reverseEntry(7, data, connectionFor(original))).resolves.toBe(77);
+    const connection = connectionFor(original);
+    await expect(entries.reverseEntry(7, data, connection)).resolves.toBe(77);
     expect(createEntry.mock.calls[0][1]).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ account_id: 1, debit_amount: 0, credit_amount: 100 }),
       ])
+    );
+    expect(connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining('reversed_at = NOW(), reversed_by = ?'),
+      [77, 2, 7]
     );
   });
   test('domain reversal retains the internal transaction path', async () => {

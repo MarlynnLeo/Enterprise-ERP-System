@@ -150,6 +150,7 @@
   /* 外壳与特征卡片扩展 Tokens */
   --shell-header-bg: #FFFFFF;
   --erp-table-fixed-header-bg: #F8FAFC;
+  --erp-table-header-image: linear-gradient(180deg, #F8FAFC 0%, #F0FDF4 100%);
   --theme-dialog-footer-bg: #F8FAFC;
   --theme-feature-card-bg: linear-gradient(145deg, #FFFFFF 0%, #F0FDF4 100%);
   --theme-feature-card-color: #111827;
@@ -171,9 +172,9 @@
 [data-theme="kacon"] body,
 [data-theme="kacon"] .layout-container {
   background:
-    radial-gradient(ellipse 80% 80% at 50% -20%, rgba(37, 99, 235, 0.06), transparent),
+    radial-gradient(ellipse 80% 80% at 50% -20%, rgba(21, 128, 61, 0.06), transparent),
     radial-gradient(ellipse 50% 50% at 80% 50%, color-mix(in srgb, var(--color-primary) 4%, transparent), transparent),
-    radial-gradient(ellipse 50% 50% at 20% 80%, rgba(59, 130, 246, 0.05), transparent),
+    radial-gradient(ellipse 50% 50% at 20% 80%, rgba(217, 119, 6, 0.03), transparent),
     var(--color-bg-page) !important;
 }
 

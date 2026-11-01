@@ -100,15 +100,23 @@ describe('monthly reopening respects completed annual transfer', () => {
 });
 
 describe('year-end transfer serializes with posting and reopening', () => {
+  test.each([null, undefined, true, {}, [], 2025.5, '2025wrong', '0x7e9', '1e3', 999])(
+    'invalid fiscal year %p is a business error before opening a write transaction', async (year) => {
+      db.pool.getConnection.mockClear();
+      await expect(yearEnd.yearEndTransfer({ year, transferred_by: 2 })).rejects.toMatchObject({
+        httpStatus: 400, message: '会计年度必须为四位整数',
+      });
+      await expect(yearEnd.getYearEndStatus(year)).rejects.toMatchObject({ httpStatus: 400 });
+      expect(db.pool.getConnection).not.toHaveBeenCalled();
+    }
+  );
   test('locks the fiscal periods before checking open status and rolls back an open year', async () => {
     const conn = connect((sql) => {
       if (sql.includes('ORDER BY id FOR UPDATE')) return [[{ id: 1 }]];
       if (sql.includes('is_closed = false')) return [[{ count: 1 }]];
       return [[]];
     });
-    await expect(yearEnd.yearEndTransfer({ year: 2026, transferred_by: 2 })).rejects.toThrow(
-      '未关闭'
-    );
+    await expect(yearEnd.yearEndTransfer({ year: 2026, transferred_by: 2 })).rejects.toMatchObject({ httpStatus: 400, message: expect.stringContaining('未关闭') });
     expect(conn.execute.mock.calls[0][0]).toBe('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     expect(conn.execute.mock.calls[1][0]).toContain('ORDER BY id FOR UPDATE');
     expect(conn.execute.mock.calls[2][0]).toContain('is_closed = false');
@@ -121,9 +129,7 @@ describe('year-end transfer serializes with posting and reopening', () => {
       if (sql.includes('FROM operation_logs')) return [[{ count: 1 }]];
       return [[{ count: 0 }]];
     });
-    await expect(yearEnd.yearEndTransfer({ year: 2026, transferred_by: 2 })).rejects.toThrow(
-      '已执行过年度结转'
-    );
+    await expect(yearEnd.yearEndTransfer({ year: 2026, transferred_by: 2 })).rejects.toMatchObject({ httpStatus: 400, message: expect.stringContaining('已执行过年度结转') });
     expect(conn.execute.mock.calls.some(([sql]) => /^\s*(INSERT|UPDATE)/.test(sql))).toBe(false);
     expect(conn.rollback).toHaveBeenCalled();
   });

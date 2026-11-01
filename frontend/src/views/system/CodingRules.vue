@@ -3,7 +3,7 @@
     <!-- 页面头部卡片 -->
     <PageHeader title="编码规则管理" subtitle="配置各业务单据的自动编号规则，默认采用两位年份和三位递增流水号">
       <template #actions>
-<el-button type="primary" :icon="Plus" v-permission="'system:settings:edit'" @click="openForm()">新增规则</el-button>
+<el-button type="primary" :icon="Plus" :disabled="mutationBusy" v-permission="'system:settings:edit'" @click="openForm()">新增规则</el-button>
       </template>
     </PageHeader>
     <!-- 搜索区域 -->
@@ -31,8 +31,8 @@
       <el-button :loading="loading" @click="fetchList">重新加载</el-button>
     </el-alert>
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table :data="filteredData" v-loading="loading" border stripe
+    <el-card class="data-card journal-card">
+      <BusinessTable title="编码规则管理" :loading="loading" :data="filteredData" v-loading="loading" border stripe :batch-actions="batchActions" :batch-loading="mutationBusy" :batch-refresh="fetchList"
         :row-class-name="({row}) => row.isActive ? '' : 'row-disabled'"
         class="w-full">
         <el-table-column prop="businessType" label="业务类型" width="180" sortable>
@@ -68,22 +68,20 @@
           </template>
         </el-table-column>
         <el-table-column prop="description" label="说明" min-width="140" show-overflow-tooltip />
-        <el-table-column label="操作" min-width="260" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
+        <template #actions="{ row }">
             <div class="table-actions">
-              <el-button size="small" type="primary" v-permission="'system:settings:edit'" @click="openForm(row)">
+              <el-button size="small" type="primary" :disabled="mutationBusy" v-permission="'system:settings:edit'" @click="openForm(row)">
                 <el-icon><Edit /></el-icon> 编辑
               </el-button>
-              <el-button size="small" type="warning" v-permission="'system:settings:view'" @click="openSequences(row)">
+              <el-button size="small" type="warning" :disabled="mutationBusy" v-permission="'system:settings:view'" @click="openSequences(row)">
                 <el-icon><List /></el-icon> 序列
               </el-button>
-              <el-button size="small" type="danger" v-permission="'system:settings:edit'" @click="handleDelete(row)">
+              <el-button size="small" type="danger" :disabled="mutationBusy || hasIssuedSequences(row)" :title="hasIssuedSequences(row) ? '已发号规则不能删除，请编辑并停用' : '仅未发号规则可以删除'" v-permission="'system:settings:edit'" @click="handleDelete(row)">
                 <el-icon><Delete /></el-icon> 删除
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
     </el-card>
     <!-- 新增/编辑弹窗 -->
     <AppDialog
@@ -94,6 +92,8 @@
       :title="form.id ? '编辑编码规则' : '新增编码规则'"
       mode="form"
     >
+      <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon />
+      <el-alert v-if="numberingLocked" title="该规则已发号，编号配置和历史流水必须保留。可修改名称、说明或停用；仅未发号规则可以删除。" type="info" :closable="false" show-icon />
       <el-form :model="form" :rules="formRules" ref="formRef" label-width="100px" :disabled="saving" :inert="saving">
         <el-form-item label="业务类型" prop="businessType">
           <el-select
@@ -123,12 +123,13 @@
         <el-row :gutter="16">
           <el-col :xs="24" :sm="12">
             <el-form-item label="前缀" prop="prefix">
-              <el-input v-model="form.prefix" placeholder="PST" />
+              <el-input v-model="form.prefix" :disabled="numberingLocked" placeholder="PST" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12">
             <el-form-item label="日期格式">
-              <el-select v-model="form.dateFormat" :empty-values="[null, undefined]" :value-on-clear="''" class="w-full" clearable placeholder="选择格式">
+              <el-input v-if="numberingLocked" :model-value="form.dateFormat || '无'" disabled />
+              <el-select v-else v-model="form.dateFormat" :empty-values="[null, undefined]" :value-on-clear="''" class="w-full" clearable placeholder="选择格式">
                 <el-option label="无" value="" />
                 <el-option label="YYYYMMDD (20261012)" value="YYYYMMDD" />
                 <el-option label="YYYYMM (202610)" value="YYYYMM" />
@@ -141,7 +142,8 @@
           </el-col>
           <el-col :xs="24" :sm="12">
             <el-form-item label="分隔符">
-              <el-select v-model="form.separator" :empty-values="[null, undefined]" class="w-full">
+              <el-input v-if="numberingLocked" :model-value="form.separator || '无'" disabled />
+              <el-select v-else v-model="form.separator" :empty-values="[null, undefined]" class="w-full">
                 <el-option label="无" value="" />
                 <el-option label="-" value="-" />
                 <el-option label="_" value="_" />
@@ -153,24 +155,28 @@
         <el-row :gutter="16">
           <el-col :xs="24" :sm="12">
             <el-form-item label="流水号位数">
-              <el-input-number v-model="form.sequenceLength" :min="1" :max="10" class="w-full" />
+              <el-input v-if="numberingLocked" :model-value="form.sequenceLength" disabled />
+              <el-input-number v-else v-model="form.sequenceLength" :precision="0" :min="1" :max="10" class="w-full" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12">
             <el-form-item label="重置周期">
-              <el-select v-model="form.resetCycle" class="w-full">
+              <el-input v-if="numberingLocked" :model-value="cycleLabel[form.resetCycle] || form.resetCycle" disabled />
+              <el-select v-else v-model="form.resetCycle" class="w-full">
                 <el-option v-for="(l,k) in cycleLabel" :key="k" :label="l" :value="k" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12">
             <el-form-item label="起始值">
-              <el-input-number v-model="form.initialValue" :min="0" class="w-full" />
+              <el-input v-if="numberingLocked" :model-value="form.initialValue" disabled />
+              <el-input-number v-else v-model="form.initialValue" :precision="0" :min="0" :max="2147483647" class="w-full" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12">
             <el-form-item label="步长">
-              <el-input-number v-model="form.step" :min="1" :max="100" class="w-full" />
+              <el-input v-if="numberingLocked" :model-value="form.step" disabled />
+              <el-input-number v-else v-model="form.step" :precision="0" :min="1" :max="2147483647" class="w-full" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -191,14 +197,17 @@
         <el-button @click="closeForm" :disabled="saving">
           <el-icon><Close /></el-icon> 取消
         </el-button>
-        <el-button type="primary" v-permission="'system:settings:edit'" @click="handleSave" :loading="saving">
+        <el-button type="primary" v-permission="'system:settings:edit'" @click="handleSave" :disabled="formMissing" :loading="saving">
           <el-icon><Check /></el-icon> 保存
         </el-button>
       </template>
     </AppDialog>
     <!-- 序列详情抽屉 -->
-    <el-drawer v-model="seqVis" :title="`序列详情 — ${seqType}`" size="450px">
+    <el-drawer v-model="seqVis" :title="`序列详情 — ${seqType}`" size="450px" append-to-body>
       <div v-if="seqLoading" v-loading="true" style="height:100px" />
+      <el-alert v-else-if="seqError" :title="seqError" type="error" :closable="false" show-icon>
+        <el-button @click="openSequences({ businessType: seqType })">重新加载</el-button>
+      </el-alert>
       <template v-else>
         <EmptyState v-if="!sequences.length" description="暂无序列记录" />
         <el-descriptions v-for="s in sequences" :key="s.id" :column="1" border size="small" class="seq-item">
@@ -214,12 +223,13 @@
           <el-popconfirm title="确定重置该业务类型的所有序列？此操作不可撤销！" confirm-button-text="确认重置"
             cancel-button-text="取消" @confirm="handleResetSeq">
             <template #reference>
-              <el-button type="danger" size="small" v-permission="'system:settings:edit'">
+              <el-button type="danger" size="small" :disabled="seqLoading || resettingSequence || sequences.length > 0" v-permission="'system:settings:edit'">
                 <el-icon><RefreshLeft /></el-icon> 重置全部序列
               </el-button>
             </template>
           </el-popconfirm>
         </div>
+        <el-alert v-if="sequences.length" title="已发号流水必须保留，防止历史单号重复；新周期由编码规则自动起号。" type="info" :closable="false" show-icon />
       </template>
     </el-drawer>
   </div>
@@ -227,6 +237,7 @@
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { useAuthStore } from '@/stores/auth'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -235,15 +246,25 @@ import { codingRuleApi } from '@/api/enhanced'
 import dayjs from 'dayjs'
 
 const loading = ref(false)
+const authStore = useAuthStore()
 const loadError = ref('')
 const saving = ref(false)
+const deleting = ref(false)
+const resettingSequence = ref(false)
+const mutationBusy = computed(() => saving.value || deleting.value || resettingSequence.value)
+let listVersion = 0
+let sequenceVersion = 0
 const tableData = ref([])
 const formVis = ref(false)
 const formRef = ref()
 const form = ref({})
-const { dirty, markSaved, confirmDiscard, beforeClose } = useUnsavedChanges(form, { enabled: () => formVis.value, busy: saving })
+const formError = ref('')
+const formMissing = ref(false)
+const hasIssuedSequences = row => row?.hasIssuedSequences === true || Number(row?.hasIssuedSequences) > 0
+const numberingLocked = computed(() => Boolean(form.value.id) && hasIssuedSequences(form.value))
+const { dirty, markSaved, confirmDiscard, beforeClose } = useUnsavedChanges(form, { enabled: () => formVis.value, busy: mutationBusy })
 let disposed = false
-onBeforeUnmount(() => { disposed = true })
+onBeforeUnmount(() => { disposed = true; listVersion += 1; sequenceVersion += 1 })
 const closeForm = async () => { if (await confirmDiscard()) formVis.value = false }
 const keyword = ref('')
 const filterCycle = ref('')
@@ -258,6 +279,7 @@ const presetGroups = [
       { value: 'inventory_posting_reversal', name: '存货冲销单', prefix: 'RPST', dateFormat: 'YYYYMMDD', separator: '-', sequenceLength: 4, resetCycle: 'daily', description: '存货冲销过账凭证编号' },
       { value: 'ar_invoice', name: '应收发票', prefix: 'AR', dateFormat: 'YYYYMMDD', separator: '-', sequenceLength: 4, resetCycle: 'daily', description: '应收账款发票编号' },
       { value: 'ap_invoice', name: '应付发票', prefix: 'AP', dateFormat: 'YYYYMMDD', separator: '-', sequenceLength: 4, resetCycle: 'daily', description: '应付账款发票编号' },
+      { value: 'ap_match', name: '采购三单匹配', prefix: 'APM', dateFormat: 'YYMMDD', separator: '', sequenceLength: 3, resetCycle: 'daily', description: '采购订单、收货单与应付发票三单匹配编号' },
       { value: 'finance_voucher', name: '记账凭证', prefix: 'V', dateFormat: 'YYMM', separator: '', sequenceLength: 3, resetCycle: 'monthly', description: '财务记账凭证号' },
     ],
   },
@@ -306,7 +328,6 @@ const handlePresetSelect = (value) => {
 const formRules = {
   businessType: [{ required: true, message: '请输入业务类型', trigger: 'blur' }],
   name: [{ required: true, message: '请输入规则名称', trigger: 'blur' }],
-  prefix: [{ required: true, message: '请输入前缀', trigger: 'blur' }],
 }
 // 筛选后的数据
 const filteredData = computed(() => {
@@ -327,7 +348,6 @@ const filteredData = computed(() => {
 // 实时预览
 const livePreview = computed(() => {
   const f = form.value
-  if (!f.prefix) return '--'
   const parts = []
   const sep = f.separator || ''
   if (f.prefix) parts.push(f.prefix)
@@ -343,6 +363,7 @@ const resetSearch = () => {
   filterCycle.value = ''
 }
 const fetchList = async () => {
+  const version = ++listVersion
   loading.value = true
   loadError.value = ''
   try {
@@ -350,6 +371,7 @@ const fetchList = async () => {
     let page = 1
     while (true) {
       const res = await codingRuleApi.getList({ page, pageSize: 100 })
+      if (disposed || version !== listVersion) return
       const d = res.data || res
       const rows = d.list || d || []
       list.push(...rows)
@@ -359,13 +381,17 @@ const fetchList = async () => {
     // 后端随列表返回预览；按页取齐所有规则后再筛选。
     tableData.value = list
   } catch (error) {
+    if (disposed || version !== listVersion) return
+    tableData.value = []
     loadError.value = getApiErrorMessage(error, '编码规则加载失败，请重新加载')
     ElMessage.error(loadError.value)
   }
-  finally { loading.value = false }
+  finally { if (version === listVersion) loading.value = false }
 }
 const openForm = (row) => {
-  if (saving.value || disposed) return
+  if (mutationBusy.value || disposed || !authStore.hasPermission('system:settings:edit')) return
+  formError.value = ''
+  formMissing.value = false
   form.value = row
     ? { ...row }
     : {
@@ -377,63 +403,125 @@ const openForm = (row) => {
   markSaved()
 }
 const handleSave = async () => {
-  if (saving.value || !formVis.value || disposed) return
+  if (mutationBusy.value || formMissing.value || !formVis.value || disposed || !authStore.hasPermission('system:settings:edit')) return
   saving.value = true
+  let submittedForm
   try {
     if (formRef.value) {
       try { await formRef.value.validate() } catch { return }
     }
-    if (disposed) return
-    const submittedForm = JSON.parse(JSON.stringify(form.value))
+    if (disposed || !formVis.value || !authStore.hasPermission('system:settings:edit')) return
+    submittedForm = JSON.parse(JSON.stringify(form.value))
+    if (!numberingLocked.value) {
+      const allowedFormats = {
+        none: ['', 'YYYYMMDD', 'YYMMDD', 'YYYYMM', 'YYMM', 'YYYY', 'YY'],
+        daily: ['YYYYMMDD', 'YYMMDD'],
+        monthly: ['YYYYMMDD', 'YYMMDD', 'YYYYMM', 'YYMM'],
+        yearly: ['YYYYMMDD', 'YYMMDD', 'YYYYMM', 'YYMM', 'YYYY', 'YY']
+      }
+      if (!allowedFormats[submittedForm.resetCycle]?.includes(submittedForm.dateFormat)) {
+        return ElMessage.warning('日期格式必须覆盖重置周期，避免新周期重复使用历史单号')
+      }
+      for (const [field, label, min, max] of [['sequenceLength', '流水号位数', 1, 10], ['initialValue', '起始值', 0, 2147483647], ['step', '步长', 1, 2147483647]]) {
+        const value = submittedForm[field]
+        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) return ElMessage.warning(`${label}必须是${min}至${max}之间的整数`)
+      }
+    }
     if (submittedForm.id) await codingRuleApi.update(submittedForm.id, submittedForm)
     else await codingRuleApi.create(submittedForm)
     if (disposed) return
     ElMessage.success('保存成功')
+    formError.value = ''
     markSaved(submittedForm)
     if (!dirty.value) formVis.value = false
     fetchList()
-  } catch (e) { if (!disposed) ElMessage.error(getApiErrorMessage(e, '保存失败')) }
+  } catch (e) {
+    if (disposed) return
+    formError.value = getApiErrorMessage(e, '保存失败')
+    ElMessage.error(formError.value)
+    const status = e?.response?.status
+    if (status === 404) formMissing.value = true
+    if (status === 404 || status === 409) {
+      await fetchList()
+      if (!disposed && !loadError.value && submittedForm?.id && String(form.value.id) === String(submittedForm.id)) {
+        const latest = tableData.value.find(row => String(row.id) === String(submittedForm.id))
+        if (!latest) formMissing.value = true
+        else {
+          const { name, description, isActive } = form.value
+          form.value = { ...latest, name, description, isActive }
+          markSaved(latest)
+        }
+      }
+    }
+  }
   finally { saving.value = false }
 }
 const handleDelete = async (row) => {
+  if (mutationBusy.value || disposed || !authStore.hasPermission('system:settings:edit')) return
+  if (hasIssuedSequences(row)) return ElMessage.warning('已发号规则不能删除，请编辑并停用，历史编号配置和流水必须保留')
+  deleting.value = true
+  const id = row.id
   try {
-    await ElMessageBox.confirm(`确定删除编码规则「${row.name}」(${row.businessType})？\n关联的序列数据也会一并清除！`, '删除确认', {
+    await ElMessageBox.confirm(`确定删除未发号的编码规则「${row.name}」(${row.businessType})？已发号规则应编辑并停用。`, '删除确认', {
       type: 'warning', confirmButtonText: '确定删除', cancelButtonText: '取消'
     })
-    await codingRuleApi.delete(row.id)
+    if (disposed || !authStore.hasPermission('system:settings:edit')) return
+    await codingRuleApi.delete(id)
+    if (disposed) return
     ElMessage.success('删除成功')
     fetchList()
   } catch (error) {
-    if (error !== 'cancel' && error?.toString() !== 'cancel') {
+    if (!disposed && error !== 'cancel' && error !== 'close') {
       console.error('删除编码规则失败:', error)
       ElMessage.error(getApiErrorMessage(error, '删除失败'))
+      if ([404, 409].includes(error?.response?.status)) await fetchList()
     }
-  }
+  } finally { deleting.value = false }
 }
 // 序列抽屉
 const seqVis = ref(false)
 const seqLoading = ref(false)
+const seqError = ref('')
 const seqType = ref('')
 const sequences = ref([])
 const openSequences = async (row) => {
+  if (mutationBusy.value || disposed || !authStore.hasPermission('system:settings:view')) return
+  const version = ++sequenceVersion
   seqType.value = row.businessType
   seqVis.value = true
   seqLoading.value = true
+  seqError.value = ''
+  sequences.value = []
   try {
     const res = await codingRuleApi.getSequences(row.businessType)
+    if (disposed || version !== sequenceVersion || !seqVis.value) return
     sequences.value = res.data || res || []
-  } catch { sequences.value = [] }
-  finally { seqLoading.value = false }
+  } catch (error) {
+    if (!disposed && version === sequenceVersion && seqVis.value) {
+      sequences.value = []
+      seqError.value = getApiErrorMessage(error, '序列加载失败，请重试')
+    }
+  }
+  finally { if (version === sequenceVersion) seqLoading.value = false }
 }
 const handleResetSeq = async () => {
+  if (mutationBusy.value || seqLoading.value || seqError.value || !seqVis.value || disposed || !authStore.hasPermission('system:settings:edit')) return
+  if (sequences.value.length) return ElMessage.warning('已发号的序列不能重置，避免重复单号')
+  resettingSequence.value = true
+  const businessType = seqType.value
   try {
-    await codingRuleApi.resetSequence({ businessType: seqType.value })
+    await codingRuleApi.resetSequence({ businessType })
+    if (disposed) return
     ElMessage.success('序列已重置')
     sequences.value = []
     fetchList()
-  } catch (e) { ElMessage.error(getApiErrorMessage(e, '重置失败')) }
+  } catch (e) { if (!disposed) ElMessage.error(getApiErrorMessage(e, '重置失败')) }
+  finally { resettingSequence.value = false }
 }
 onMounted(fetchList)
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'system:settings:edit', canRun: row => !hasIssuedSequences(row), skipReason: () => '已发号规则不能删除，请编辑并停用', execute: row => codingRuleApi.delete(row.id) }
+]
 </script>
 <style scoped>
 .code-text {
@@ -446,6 +534,9 @@ onMounted(fetchList)
   align-items: center;
   gap: 2px;
 }
+.business-type-cell { display: flex; flex-direction: column; gap: 2px; }
+.business-type-name { font-weight: 500; color: var(--el-text-color-primary, #303133); }
+.business-type-code { font-size: 11px; color: var(--el-text-color-secondary, #909399); }
 .rule-tag {
   font-family: var(--font-ui);
   letter-spacing: 0.5px;

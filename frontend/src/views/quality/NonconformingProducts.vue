@@ -25,7 +25,7 @@
         <div class="stat-label">已关闭</div>
       </el-card>
     </div>
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
 
       <!-- 搜索表单 -->
       <div class="search-container">
@@ -92,13 +92,14 @@
         </FinanceQueryCard>
       </div>
       <!-- 不合格品列表 -->
-      <el-table
+      <BusinessTable title="不合格品" :loading="loading" :batch-actions="batchActions" :batch-loading="submitLoading || deleteLoading" :batch-refresh="refreshBatchData"
+        ref="ncpTableRef"
         :data="tableData"
         border
         class="table-row-click w-full mt-md"
         v-loading="loading"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <el-table-column prop="ncpNo" label="不合格品编号" width="130" show-overflow-tooltip />
         <el-table-column prop="inspectionNo" label="检验单号" width="130" show-overflow-tooltip />
         <el-table-column prop="materialName" label="物料名称" width="150" show-overflow-tooltip />
@@ -134,10 +135,8 @@
             {{ formatDate(scope.row.createdAt) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="360" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
-            
+        <template #actions="{ row }">
+
             <el-button v-permission="'quality:nonconforming:update'" size="small" type="primary" @click="handleDispose(row)" v-if="row.status === 'pending'">
               处理决策
             </el-button>
@@ -164,8 +163,7 @@
             </el-button>
             <el-button v-permission="'quality:nonconforming:delete'" size="small" type="danger" @click="handleDelete(row)" v-if="row.status === 'pending'">删除</el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
       <!-- 分页 -->
       <el-pagination
         v-model:current-page="currentPage"
@@ -185,6 +183,11 @@
       mode="view"
       content-width="wide"
       :detail-navigation="ncpViewNavigation"
+      :detail-source="ncpTableRef"
+      :detail-record="currentNcp"
+      :detail-loading="ncpDetailBusy"
+      :loading="detailsLoading"
+      @closed="clearClosedNcp"
     >
       <el-descriptions :column="2" border v-if="currentNcp">
         <el-descriptions-item label="不合格品编号">{{ currentNcp.ncpNo }}</el-descriptions-item>
@@ -324,7 +327,7 @@
       </el-form>
       <template #footer>
         <el-button @click="disposeDialogVisible = false">取消</el-button>
-        <el-button v-permission="'quality:nonconforming:update'" type="primary" @click="submitDisposition">提交处理决策</el-button>
+        <el-button v-permission="'quality:nonconforming:update'" type="primary" :loading="submitLoading" @click="submitDisposition">提交处理决策</el-button>
       </template>
         </AppDialog>
     <!-- Complete Dialog -->
@@ -347,7 +350,7 @@
       </el-form>
       <template #footer>
         <el-button @click="completeDialogVisible = false">取消</el-button>
-        <el-button v-permission="'quality:nonconforming:update'" type="primary" @click="submitComplete">确定</el-button>
+        <el-button v-permission="'quality:nonconforming:update'" type="primary" :loading="submitLoading" @click="submitComplete">确定</el-button>
       </template>
         </AppDialog>
   </div>
@@ -357,8 +360,9 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, computed, watch } from 'vue'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { useRoute } from 'vue-router'
@@ -368,7 +372,22 @@ import { searchSupplierOptions } from '@/utils/optionLoaders'
 import dayjs from 'dayjs'
 import { formatDate } from '@/utils/helpers/dateUtils'
 const route = useRoute()
+const pageRequests = usePageRequestScope({
+  onResume: () => { fetchData(); fetchStatistics() },
+  onLeave: () => {
+    loading.value = false
+    detailsDialogVisible.value = false
+    disposeDialogVisible.value = false
+    completeDialogVisible.value = false
+    applyConcessionDialogVisible.value = false
+    approveConcessionDialogVisible.value = false
+    currentNcp.value = null
+    supplierSearchId += 1
+    supplierLoading.value = false
+  }
+})
 const loading = ref(false)
+const ncpTableRef = ref(null)
 const tableData = ref([])
 const {
   previousItem: previousViewNcp,
@@ -397,6 +416,11 @@ const approveConcessionDialogVisible = ref(false)
 const currentNcp = ref(null)
 const detailsLoading = ref(false)
 const submitLoading = ref(false)
+const deleteLoading = ref(false)
+let detailRequestSequence = 0
+const ncpDetailBusy = computed(() => loading.value || detailsLoading.value || submitLoading.value ||
+  deleteLoading.value || disposeDialogVisible.value || completeDialogVisible.value ||
+  applyConcessionDialogVisible.value || approveConcessionDialogVisible.value)
 const applyConcessionForm = reactive({ reason: '' })
 const approveConcessionForm = reactive({ status: 'approved' })
 const disposeForm = reactive({
@@ -413,6 +437,8 @@ const completeForm = reactive({
 })
 // Fetch data
 const fetchData = async () => {
+  const isCurrent = pageRequests.start('list')
+  if (!isCurrent()) return
   try {
     loading.value = true
     const params = {
@@ -428,6 +454,7 @@ const fetchData = async () => {
       params.endDate = dayjs(dateRange.value[1]).format('YYYY-MM-DD')
     }
     const response = await ncpApi.getList(params)
+    if (!isCurrent()) return
     // 拦截器已解包，response.data 就是业务数据
     const responseData = response?.data
     if (responseData && (responseData.items || responseData.list)) {
@@ -441,16 +468,20 @@ const fetchData = async () => {
       total.value = 0
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('❌ Failed to fetch NCP list:', error)
     ElMessage.error('获取不合格品列表失败: ' + (getApiErrorMessage(error, '未知错误')))
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 // Fetch statistics
 const fetchStatistics = async () => {
+  const isCurrent = pageRequests.start('stats')
+  if (!isCurrent()) return
   try {
     const response = await ncpApi.getStatistics()
+    if (!isCurrent()) return
     // 响应拦截器返回的是 response.data,即 { success, message, data }
     if (response && response.data) {
       statistics.value = response.data
@@ -459,6 +490,7 @@ const fetchStatistics = async () => {
       statistics.value = response
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('❌ Failed to fetch statistics:', error)
   }
 }
@@ -481,40 +513,67 @@ const handleCreate = () => {
 }
 // Handle view
 const handleView = async (row) => {
-  if (detailsLoading.value) return
-
+  if (!row?.id) return
+  const request = ++detailRequestSequence
+  const onPage = pageRequests.start('detail')
+  if (!onPage()) return
+  const isCurrent = () => onPage() && request === detailRequestSequence && detailsDialogVisible.value
+  detailsDialogVisible.value = true
   detailsLoading.value = true
   try {
     const response = await ncpApi.getDetails(row.id)
+    if (!isCurrent()) return
     if (response && response.data) {
       currentNcp.value = response.data
-      setCurrentViewNcp(row)
-      detailsDialogVisible.value = true
     } else if (response) {
       currentNcp.value = response
-      setCurrentViewNcp(row)
-      detailsDialogVisible.value = true
+    }
+    setCurrentViewNcp(currentNcp.value)
+    detailReady = true
+    const listRow = tableData.value.find(item => String(item.id) === String(row.id))
+    if (listRow && currentNcp.value) {
+      Object.assign(listRow, currentNcp.value)
+      ncpTableRef.value?.setCurrentRow?.(listRow)
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('Failed to fetch NCP details:', error)
     ElMessage.error('获取详情失败')
+    if (!detailReady) detailsDialogVisible.value = false
   } finally {
+    if (isCurrent()) detailsLoading.value = false
+  }
+}
+let detailReady = false
+watch(detailsDialogVisible, visible => {
+  if (!visible) {
+    detailReady = false
+    detailRequestSequence += 1
     detailsLoading.value = false
   }
+}, { flush: 'sync' })
+const clearClosedNcp = () => {
+  if (!detailsDialogVisible.value && !disposeDialogVisible.value && !completeDialogVisible.value &&
+    !applyConcessionDialogVisible.value && !approveConcessionDialogVisible.value) currentNcp.value = null
+}
+const refreshNcpAfterMutation = async id => {
+  await fetchData()
+  await fetchStatistics()
+  if (detailsDialogVisible.value && String(currentNcp.value?.id) === String(id)) await handleView({ id })
 }
 
 const handleViewPrevious = () => {
-  if (previousViewNcp.value) handleView(previousViewNcp.value)
+  if (!ncpDetailBusy.value && previousViewNcp.value) handleView(previousViewNcp.value)
 }
 
 const handleViewNext = () => {
-  if (nextViewNcp.value) handleView(nextViewNcp.value)
+  if (!ncpDetailBusy.value && nextViewNcp.value) handleView(nextViewNcp.value)
 }
 
 const ncpViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewNcp.value,
   hasNext: hasNextViewNcp.value,
-  loading: detailsLoading.value,
+  loading: ncpDetailBusy.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }))
@@ -537,6 +596,7 @@ const handleDispose = (row) => {
 }
 // Submit disposition
 const submitDisposition = async () => {
+  if (submitLoading.value || !currentNcp.value?.id) return
   if (!disposeForm.disposition || !disposeForm.disposition_reason) {
     ElMessage.warning('请填写处理方式和处理原因')
     return
@@ -556,14 +616,18 @@ const submitDisposition = async () => {
       payload.supplierName = matchedSupplier.name
     }
   }
+  const id = currentNcp.value.id
+  submitLoading.value = true
   try {
-    await ncpApi.updateDisposition(currentNcp.value.id, payload)
+    await ncpApi.updateDisposition(id, payload)
     ElMessage.success('处理成功')
     disposeDialogVisible.value = false
-    fetchData()
+    await refreshNcpAfterMutation(id)
   } catch (error) {
     console.error('Failed to update disposition:', error)
     ElMessage.error(getApiErrorMessage(error, '处理失败'))
+  } finally {
+    submitLoading.value = false
   }
 }
 // Handle complete
@@ -576,14 +640,19 @@ const handleComplete = (row) => {
 }
 // Submit complete
 const submitComplete = async () => {
+  if (submitLoading.value || !currentNcp.value?.id) return
+  const id = currentNcp.value.id
+  submitLoading.value = true
   try {
-    await ncpApi.completeHandling(currentNcp.value.id, completeForm)
+    await ncpApi.completeHandling(id, { ...completeForm })
     ElMessage.success('完成处理成功')
     completeDialogVisible.value = false
-    fetchData()
+    await refreshNcpAfterMutation(id)
   } catch (error) {
     console.error('Failed to complete handling:', error)
     ElMessage.error(getApiErrorMessage(error, '完成处理失败'))
+  } finally {
+    submitLoading.value = false
   }
 }
 // Concession application
@@ -593,16 +662,18 @@ const handleApplyConcession = (row) => {
   applyConcessionDialogVisible.value = true;
 };
 const submitApplyConcession = async () => {
+  if (submitLoading.value || !currentNcp.value?.id) return;
   if (!applyConcessionForm.reason) {
     ElMessage.warning('请填写申请理由');
     return;
   }
   submitLoading.value = true;
+  const id = currentNcp.value.id;
   try {
-    await ncpApi.applyConcession(currentNcp.value.id, { reason: applyConcessionForm.reason });
+    await ncpApi.applyConcession(id, { reason: applyConcessionForm.reason });
     ElMessage.success('特采申请提交成功');
     applyConcessionDialogVisible.value = false;
-    fetchData();
+    await refreshNcpAfterMutation(id);
   } catch {
     ElMessage.error('申请失败');
   } finally {
@@ -615,12 +686,14 @@ const handleApproveConcession = (row) => {
   approveConcessionDialogVisible.value = true;
 };
 const submitApproveConcession = async () => {
+  if (submitLoading.value || !currentNcp.value?.id) return;
   submitLoading.value = true;
+  const id = currentNcp.value.id;
   try {
-    await ncpApi.approveConcession(currentNcp.value.id, { status: approveConcessionForm.status });
+    await ncpApi.approveConcession(id, { status: approveConcessionForm.status });
     ElMessage.success('审批完成');
     approveConcessionDialogVisible.value = false;
-    fetchData();
+    await refreshNcpAfterMutation(id);
   } catch {
     ElMessage.error('审批失败');
   } finally {
@@ -629,6 +702,8 @@ const submitApproveConcession = async () => {
 };
 // Handle delete
 const handleDelete = async (row) => {
+  if (deleteLoading.value) return
+  deleteLoading.value = true
   try {
     await ElMessageBox.confirm('确定要删除这条不合格品记录吗?', '提示', {
       confirmButtonText: '确定',
@@ -637,12 +712,16 @@ const handleDelete = async (row) => {
     })
     await ncpApi.deleteNcp(row.id)
     ElMessage.success('删除成功')
-    fetchData()
+    if (detailsDialogVisible.value && String(currentNcp.value?.id) === String(row.id)) detailsDialogVisible.value = false
+    await fetchData()
+    await fetchStatistics()
   } catch (error) {
     if (error !== 'cancel') {
       console.error('Failed to delete NCP:', error)
       ElMessage.error('删除失败')
     }
+  } finally {
+    deleteLoading.value = false
   }
 }
 import {
@@ -718,9 +797,12 @@ onMounted(() => {
 })
 // 根据检验单ID获取不合格品
 const fetchNcpByInspection = async (inspectionId) => {
+  const isCurrent = pageRequests.start('list')
+  if (!isCurrent()) return
   try {
     loading.value = true
     const response = await ncpApi.getByInspectionId(inspectionId)
+    if (!isCurrent()) return
     if (response && response.data) {
       const data = response.data
       tableData.value = Array.isArray(data) ? data : [data]
@@ -732,12 +814,20 @@ const fetchNcpByInspection = async (inspectionId) => {
       ElMessage.success(`找到 ${tableData.value.length} 条不合格品记录`)
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('Failed to fetch NCP by inspection:', error)
     ElMessage.error('获取不合格品记录失败')
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
+const refreshBatchData = () => Promise.all([fetchData(), fetchStatistics()])
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'quality:nonconforming:delete', canRun: row => row.status === 'pending', execute: row => ncpApi.deleteNcp(row.id) },
+  { key: 'apply-concession', label: '申请特采', permission: 'quality:nonconforming:update', canRun: row => ['pending', 'processing'].includes(row.status) && !['pending', 'approved'].includes(row.concessionStatus), fields: [{ key: 'reason', label: '申请理由', type: 'textarea', required: true }], execute: (row, values) => ncpApi.applyConcession(row.id, { reason: values.reason.trim() }) },
+  { key: 'approve-concession', label: '特采通过', type: 'success', permission: 'quality:nonconforming:approve', canRun: row => row.concessionStatus === 'pending', execute: row => ncpApi.approveConcession(row.id, { status: 'approved' }) },
+  { key: 'reject-concession', label: '特采拒绝', type: 'warning', permission: 'quality:nonconforming:approve', canRun: row => row.concessionStatus === 'pending', execute: row => ncpApi.approveConcession(row.id, { status: 'rejected' }) }
+]
 </script>
 <style scoped>
 .search-container {

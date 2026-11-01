@@ -99,7 +99,13 @@ export const otherRoutes = [
     path: '/hr/departments/create',
     name: 'CreateDepartment',
     component: () => import('@/views/hr/CreateDepartment.vue'),
-    meta: { title: '新增部门', permission: 'system:departments' }
+    meta: { title: '新增部门', permission: 'system:departments:create' }
+  },
+  {
+    path: '/hr/departments/:id',
+    name: 'DepartmentDetail',
+    component: () => import('@/views/common/RecordDetail.vue'),
+    meta: { title: '部门详情', resource: 'systemDepartment', permission: 'system:departments:view' }
   },
   {
     path: '/hr/attendance',
@@ -111,7 +117,7 @@ export const otherRoutes = [
     path: '/hr/attendance/manual',
     name: 'CreateAttendance',
     component: () => import('@/views/hr/CreateAttendance.vue'),
-    meta: { title: '手动补卡', permission: 'hr:attendance:create' }
+    meta: { title: '手动补卡', permission: 'hr:attendance:update' }
   },
   {
     path: '/hr/leave',
@@ -129,19 +135,19 @@ export const otherRoutes = [
     path: '/hr/leave/create',
     name: 'CreateLeave',
     component: () => import('@/views/hr/CreateLeave.vue'),
-    meta: { title: '请假申请', permission: 'hr:attendance:create' }
+    meta: { title: '请假申请', permission: ['hr:attendance:create', 'hr:attendance:update'] }
   },
   {
     path: '/hr/overtime/create',
     name: 'CreateOvertime',
     component: () => import('@/views/hr/CreateOvertime.vue'),
-    meta: { title: '加班申请', permission: 'hr:attendance:create' }
+    meta: { title: '加班申请', permission: ['hr:attendance:create', 'hr:attendance:update'] }
   },
   {
     path: '/hr/schedule',
     name: 'HRSchedule',
     component: () => import('@/views/hr/Schedule.vue'),
-    meta: { title: '排班管理', permission: 'hr:attendance' }
+    meta: { title: '考勤规则与花名册', permission: 'hr:attendance' }
   },
 
   // 扫码功能（需库存/生产/质检任一查看权限，避免任意登录可扫）

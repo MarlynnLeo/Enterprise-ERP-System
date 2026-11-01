@@ -1,6 +1,7 @@
 const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
-const { softDelete } = require('../utils/softDelete');
+const deleteMaterialRecord = require('./materialRecordDeletion');
+const { materialInput, invalid, status: enabledStatus } = require('./masterDataInput');
 
 // 合法 SQL 标识符（列名）白名单校验，防止物料字段被用作列名注入
 const SAFE_COLUMN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -197,6 +198,8 @@ const materialService = {
           m.supplier_id, m.location_id, m.production_group_id, m.manager_id, m.location_detail,
           m.price, m.cost_price, m.safety_stock, m.min_stock, m.max_stock, m.tax_rate,
           m.status, m.remark, m.created_at, m.updated_at,
+          COALESCE((SELECT SUM(il.quantity) FROM inventory_ledger il
+            WHERE il.material_id = m.id AND (m.location_id IS NULL OR il.location_id = m.location_id)), 0) AS stock_quantity,
           c.name as category_name,
           pc.name as product_category_name,
           u.name as unit_name,
@@ -231,10 +234,18 @@ const materialService = {
   async createMaterial(data) {
     try {
       // 过滤非id 字段
-      const materialData = { ...data };
+      const materialData = materialInput(data, true);
       delete materialData.id;
       delete materialData.created_at;
       delete materialData.updated_at;
+
+      if (materialData.unit_id) {
+        const [[unit]] = await pool.query(
+          'SELECT id FROM units WHERE id = ? AND status = 1 AND deleted_at IS NULL',
+          [materialData.unit_id]
+        );
+        if (!unit) invalid('所选单位不存在或已停用');
+      }
 
       // 将空字符串转换为 null
       Object.keys(materialData).forEach((key) => {
@@ -268,9 +279,17 @@ const materialService = {
         throw new Error('物料不存在');
       }
 
-      const materialData = { ...data };
+      const materialData = materialInput(data);
       delete materialData.created_at;
       delete materialData.updated_at;
+
+      if (materialData.unit_id && Number(materialData.unit_id) !== Number(existing[0].unit_id)) {
+        const [[unit]] = await pool.query(
+          'SELECT id FROM units WHERE id = ? AND status = 1 AND deleted_at IS NULL',
+          [materialData.unit_id]
+        );
+        if (!unit) invalid('所选单位不存在或已停用');
+      }
 
       // 将空字符串转换为 null
       Object.keys(materialData).forEach((key) => {
@@ -293,47 +312,8 @@ const materialService = {
     }
   },
 
-  async deleteMaterial(id) {
-    try {
-      // 检查BOM引用
-      const [bomDetails] = await pool.query(
-        'SELECT COUNT(*) as count FROM bom_details WHERE material_id = ?',
-        [id]
-      );
-      if (bomDetails[0].count > 0) {
-        throw new Error('该物料被BOM引用，不能删除');
-      }
-
-      // 检查BOM主表引用 (作为产品)
-      const [bomMasters] = await pool.query(
-        'SELECT COUNT(*) as count FROM bom_masters WHERE product_id = ?',
-        [id]
-      );
-      if (bomMasters[0].count > 0) {
-        throw new Error('该物料有对应的BOM，不能删除');
-      }
-
-      // 检查库存引用
-      const [inventory] = await pool.query(
-        'SELECT COUNT(*) as count FROM inventory_ledger WHERE material_id = ?',
-        [id]
-      );
-      if (inventory[0].count > 0) {
-        throw new Error('该物料有库存记录，不能删除');
-      }
-
-      // ✅ 软删除替代硬删除
-      await softDelete(pool, 'materials', 'id', id);
-      // ✅ 释放物料编码：删除即释放编码，避免占号阻止重新录入或导致发号跳号
-      await pool.execute(
-        'UPDATE materials SET code = CONCAT(code, "_del_", id) WHERE id = ? AND code NOT LIKE "%_del_%"',
-        [id]
-      );
-      return true;
-    } catch (error) {
-      logger.error('deleteMaterial error:', error);
-      throw error;
-    }
+  deleteMaterial(id) {
+    return deleteMaterialRecord(id);
   },
 
   async getLatestMaterialByCategory(categoryId) {
@@ -423,8 +403,16 @@ const materialService = {
       };
 
       for (let i = 0; i < materials.length; i++) {
-        const material = materials[i];
+        let material = materials[i];
         try {
+          material = materialInput(material, true);
+          if (material.unit_id) {
+            const [[unit]] = await connection.query(
+              'SELECT id FROM units WHERE id = ? AND status = 1 AND deleted_at IS NULL',
+              [material.unit_id]
+            );
+            if (!unit) invalid('所选单位不存在或已停用');
+          }
           // 简单验证
           if (!material.code || !material.name) {
             throw new Error('物料编码和名称不能为空');
@@ -552,7 +540,7 @@ const materialService = {
     try {
       const [result] = await pool.execute(
         'UPDATE materials SET status = ? WHERE id = ? AND deleted_at IS NULL',
-        [status, id]
+        [enabledStatus(status), id]
       );
       return result.affectedRows > 0;
     } catch (error) {

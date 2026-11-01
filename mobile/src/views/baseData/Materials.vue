@@ -32,16 +32,17 @@
   // 页面配置
   const pageConfig = computed(() => ({
     title: '物料管理',
+    filterField: 'materialType',
+    filterParam: 'materialType',
     searchPlaceholder: '搜索物料编码或名称',
     tags: [
       { label: '全部', value: 'all' },
-      { label: '原材料', value: 'raw' },
-      { label: '半成品', value: 'semi' },
-      { label: '成品', value: 'finished' }
+      { label: '原材料', value: 'raw_material' },
+      { label: '半成品', value: 'semi_finished' },
+      { label: '成品', value: 'finished_goods' }
     ],
     stats: [
-      { label: '总物料', field: 'total', icon: 'cube', iconClass: 'bg-blue' },
-      { label: '低库存', field: 'lowStock', icon: 'cube', iconClass: 'bg-red' }
+      { label: '总物料', field: 'total', icon: 'cube', iconClass: 'bg-blue' }
     ],
     fields: {
       id: 'id',

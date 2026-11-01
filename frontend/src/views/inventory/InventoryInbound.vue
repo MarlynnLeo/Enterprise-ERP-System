@@ -83,7 +83,7 @@
     </div>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <InventoryBatchApproval
         :selected-rows="selectedInbounds"
         source-type="inbound"
@@ -92,7 +92,7 @@
         @clear="clearInboundSelection"
         @changed="handleApprovalChanged"
       />
-      <el-table
+      <BusinessTable title="入库管理" :loading="loading" :batch-actions="batchActions" :batch-loading="inboundDetailBusy" :batch-refresh="loadInbounds"
         ref="inboundTableRef"
         :data="tableData"
         row-key="id"
@@ -100,11 +100,11 @@
         v-loading="loading"
         border
         @selection-change="handleInboundSelectionChange"
-      @row-click="(row, column, event) => column?.type !== 'selection' && handleTableRowView(row, column, event, () => handleView(row.id))">
+      @row-open="(row, column, event) => column?.type !== 'selection' && handleTableRowView(row, column, event, () => handleView(row.id))">
         <template #empty>
           <EmptyState description="暂无入库单数据" />
         </template>
-        <el-table-column v-if="canBatchApprove" type="selection" width="55" fixed="left" :selectable="canSelectInbound" />
+        <el-table-column type="selection" width="55" fixed="left" :selectable="() => !loading" />
         <el-table-column prop="inboundNo" label="入库单号" width="135" />
         <el-table-column prop="inboundType" label="入库类型" width="110">
           <template #default="{ row }">
@@ -155,11 +155,10 @@
           </template>
         </el-table-column>
         <el-table-column prop="remarks" label="备注" width="180" show-overflow-tooltip />
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
+        <template #actions="{ row, detail }">
             <TableRowActions>
               <el-button
+                v-if="!detail"
                 size="small"
                 type="primary"
                 v-permission="'inventory:inbound:view'"
@@ -167,7 +166,7 @@
               >
                 <el-icon><ViewIcon /></el-icon> {{ row.status === 'completed' && row.financeStatus === 'pending' ? '审核' : '详情' }}
               </el-button>
-              <el-button v-if="canEditInbound(row)" size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
+              <el-button v-if="canEditInbound(row)" size="small" type="primary" @click="handleEdit(detail ? currentInbound : row)">编辑</el-button>
               <el-popconfirm
                 v-if="row.status === 'draft'"
                 title="确定要确认该入库单吗？"
@@ -216,8 +215,7 @@
               </el-popconfirm>
             </TableRowActions>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -457,8 +455,11 @@
       mode="view"
       content-width="wide"
       :detail-navigation="inboundViewNavigation"
+      :detail-source="inboundTableRef"
+      :detail-record="currentInbound.id ? currentInbound : null"
+      :detail-loading="inboundDetailBusy"
     >
-      <div v-loading="viewLoading">
+      <div :aria-busy="viewLoading">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="入库单号">{{ currentInbound.inboundNo }}</el-descriptions-item>
         <el-descriptions-item label="入库日期">{{ currentInbound.inboundDate }}</el-descriptions-item>
@@ -491,14 +492,14 @@
       </div>
       <template #footer>
         <el-button @click="viewDialogVisible = false">关闭</el-button>
-        <el-button v-if="canEditInbound(currentInbound)" type="primary" :disabled="viewLoading" @click="handleEdit(currentInbound)">编辑</el-button>
-        <el-button v-if="canResubmitInbound" type="warning" :loading="resubmittingInbound" @click="handleResubmitInbound('completed')">重新提交审核</el-button>
-        <el-button type="primary" @click="handlePrintInbound" :loading="printLoading" :disabled="viewLoading || !currentInbound.id">打印</el-button>
+        <el-button v-if="canResubmitInbound" type="warning" :loading="resubmittingInbound" :disabled="inboundDetailBusy && !resubmittingInbound" @click="handleResubmitInbound('completed')">重新提交审核</el-button>
+        <el-button type="primary" v-permission="'inventory:inbound:view'" @click="handlePrintInbound" :loading="printLoading" :disabled="inboundDetailBusy || !currentInbound.id">打印</el-button>
       </template>
     </AppDialog>
     <!-- 物料选择对话框 -->
     <AppDialog
       v-model="materialDialogVisible"
+      :loading="materialLoading"
       title="选择物料"
       mode="form"
       wide
@@ -517,7 +518,7 @@
       <el-table
         :data="materialTableData"
         class="w-full"
-        v-loading="materialLoading"
+        :aria-busy="materialLoading"
         @selection-change="handleMaterialSelectionChange"
       >
         <el-table-column type="selection" width="55" />
@@ -554,6 +555,7 @@
     <!-- 生产任务选择对话框 -->
     <AppDialog
       v-model="productionTaskDialogVisible"
+      :loading="taskLoading || taskMaterialLoading"
       :title="form.inboundType === 'production' ? '选择生产任务与终检放行单' : '选择生产任务（生产退料）'"
       mode="form"
       wide
@@ -572,7 +574,7 @@
       </el-form>
       <el-table
         :data="productionTasks"
-        v-loading="taskLoading"
+        :aria-busy="taskLoading"
         border
         class="w-full"
         @row-click="handleTaskRowClick"
@@ -612,7 +614,7 @@
         <el-table
           v-else
           :data="taskMaterialRecords"
-          v-loading="taskMaterialLoading"
+          :aria-busy="taskMaterialLoading"
           border
           class="w-full"
           @selection-change="handleReturnMaterialSelection"
@@ -738,6 +740,17 @@ const canSelectInbound = (row) => !loading.value && canBatchApprove.value && row
 const handleInboundSelectionChange = (selection) => {
   selectedInbounds.value = selection.filter(canSelectInbound)
 }
+const batchActions = [
+  ...[
+    { key: 'confirm', label: '确认', status: 'confirmed', states: ['draft'] },
+    { key: 'complete', label: '完成入库', status: 'completed', states: ['confirmed'] },
+    { key: 'cancel', label: '取消', status: 'cancelled', states: ['draft', 'confirmed'], type: 'danger' }
+  ].map(action => ({ ...action, type: action.type || 'success', permission: 'inventory:inbound:update',
+    canRun: row => action.states.includes(row.status), execute: row => inventoryApi.updateInboundStatus(row.id, action.status) })),
+  { key: 'resubmit', label: '重新提交财务审核', type: 'warning', permission: 'inventory:inbound:update',
+    canRun: row => row.status === 'completed' && row.financeStatus === 'rejected',
+    execute: row => inventoryApi.updateInboundStatus(row.id, 'completed') }
+]
 const clearInboundSelection = () => {
   selectedInbounds.value = []
   inboundTableRef.value?.clearSelection?.()
@@ -756,6 +769,8 @@ const dialogVisible = ref(false)
 const dialogType = ref('create')
 const viewDialogVisible = ref(false)
 const viewLoading = ref(false)
+const editingInbound = ref(false)
+const inboundActionBusy = ref(false)
 const submitLoading = ref(false)
 const formRef = ref(null)
 const form = reactive({
@@ -817,6 +832,7 @@ const selectedInspectionId = ref(null)
 const committedRelease = ref(null)
 let taskSelectionSequence = 0
 let viewRequestSequence = 0
+let detailLoadedForSession = false
 let editRequestSequence = 0
 const taskMaterialRecords = ref([])
 const taskMaterialLoading = ref(false)
@@ -1011,6 +1027,7 @@ const handleEdit = async (row) => {
   const viewContext = viewRequestSequence
   const isCurrent = () => request === editRequestSequence &&
     (!fromDetail || (viewDialogVisible.value && viewContext === viewRequestSequence))
+  editingInbound.value = true
   try {
     const data = parseResponseData(await inventoryApi.getInboundDetail(id))
     if (!isCurrent() || !data || !canEditInbound(data)) return
@@ -1032,12 +1049,17 @@ const handleEdit = async (row) => {
     formRef.value?.clearValidate?.()
   } catch (error) {
     if (isCurrent()) ElMessage.error(getApiErrorMessage(error, '获取待编辑入库单失败'))
+  } finally {
+    if (request === editRequestSequence) editingInbound.value = false
   }
 }
 // ========== 打印功能 ==========
 const printLoading = ref(false)
+const inboundDetailBusy = computed(() => viewLoading.value || loading.value ||
+  editingInbound.value || inboundActionBusy.value || dialogVisible.value ||
+  submitLoading.value || resubmittingInbound.value || printLoading.value)
 const handlePrintInbound = async () => {
-  if (!viewDialogVisible.value || viewLoading.value || !currentInbound.id || printLoading.value || !authStore.hasPermission?.('inventory:inbound:view')) return
+  if (!viewDialogVisible.value || inboundDetailBusy.value || !currentInbound.id || !authStore.hasPermission?.('inventory:inbound:view')) return
   printLoading.value = true
   try {
     // 业务侧只传 camel；printService 展开 snake 模板占位
@@ -1078,7 +1100,7 @@ const clearInboundDetail = () => {
 const handleView = async (id) => {
   if (!id) return
   const request = ++viewRequestSequence
-  clearInboundDetail()
+  const keepDetail = detailLoadedForSession
   viewDialogVisible.value = true
   viewLoading.value = true
   try {
@@ -1086,46 +1108,57 @@ const handleView = async (id) => {
     if (request !== viewRequestSequence || !viewDialogVisible.value) return
     // 后端使用 ResponseHandler.success 返回，统一由 parser 解包
     const inboundData = parseResponseData(res)
+    clearInboundDetail()
     Object.assign(currentInbound, inboundData)
+    setCurrentViewInbound({ id })
+    detailLoadedForSession = true
     const row = tableData.value.find((item) => String(item.id) === String(id))
-    if (row) setCurrentViewInbound(row)
+    if (row) {
+      Object.assign(row, inboundData)
+      inboundTableRef.value?.setCurrentRow?.(row)
+    }
   } catch (error) {
     if (request !== viewRequestSequence) return
     console.error('获取入库单详情失败:', error)
     ElMessage.error('获取入库单详情失败')
+    if (!keepDetail) viewDialogVisible.value = false
   } finally {
     if (request === viewRequestSequence) viewLoading.value = false
   }
 }
 
 const handleViewPrevious = () => {
-  if (previousViewInbound.value) handleView(previousViewInbound.value.id)
+  if (!inboundDetailBusy.value && previousViewInbound.value) handleView(previousViewInbound.value.id)
 }
 
 const handleViewNext = () => {
-  if (nextViewInbound.value) handleView(nextViewInbound.value.id)
+  if (!inboundDetailBusy.value && nextViewInbound.value) handleView(nextViewInbound.value.id)
 }
 
 const inboundViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewInbound.value,
   hasNext: hasNextViewInbound.value,
-  loading: viewLoading.value,
+  loading: inboundDetailBusy.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }))
 // 更新入库单状态
 const handleUpdateStatus = async (id, newStatus) => {
-  if (!canUpdate.value) return
+  if (!canUpdate.value || inboundActionBusy.value) return
+  inboundActionBusy.value = true
   try {
     // 确保使用正确的参数格式
     await inventoryApi.updateInboundStatus(id, { newStatus });
     // 追溯记录由底层 batch_relationships 统一管理，此处只更新入库状态。
     ElMessage.success('状态更新成功');
     // 刷新数据
-    handleSearch();
+    await loadInbounds();
+    if (viewDialogVisible.value && String(currentInbound.id) === String(id)) await handleView(id);
   } catch (error) {
     console.error('状态更新失败:', error);
     ElMessage.error(getApiErrorMessage(error, '状态更新失败'));
+  } finally {
+    inboundActionBusy.value = false
   }
 }
 
@@ -1152,9 +1185,9 @@ const handleApprovalChanged = async () => {
   if (viewDialogVisible.value && currentInbound.id === id) await handleView(id)
 }
 
-watch(viewDialogVisible, visible => { if (!visible) { viewRequestSequence += 1; clearInboundDetail() } })
-watch(dialogVisible, visible => { if (!visible) editRequestSequence += 1 })
-const invalidateInboundRequests = () => { clearInboundSelection(); viewRequestSequence += 1; taskSelectionSequence += 1; editRequestSequence += 1 }
+watch(viewDialogVisible, visible => { if (!visible) { detailLoadedForSession = false; viewRequestSequence += 1; editRequestSequence += 1; viewLoading.value = false; editingInbound.value = false } }, { flush: 'sync' })
+watch(dialogVisible, visible => { if (!visible) { editRequestSequence += 1; editingInbound.value = false } }, { flush: 'sync' })
+const invalidateInboundRequests = () => { clearInboundSelection(); viewRequestSequence += 1; taskSelectionSequence += 1; editRequestSequence += 1; viewLoading.value = false; editingInbound.value = false; clearInboundDetail() }
 onBeforeUnmount(invalidateInboundRequests)
 onDeactivated(() => { invalidateInboundRequests(); viewDialogVisible.value = false; dialogVisible.value = false; productionTaskDialogVisible.value = false })
 // 组件引用管理

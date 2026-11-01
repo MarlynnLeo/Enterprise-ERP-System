@@ -18,8 +18,13 @@
 
 <script setup>
   import { computed } from 'vue'
+  import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { baseDataApi } from '@/api'
+  import { extractApiList, filterByKeyword } from '@/utils/apiHelper'
+  import { flattenTree } from '@/utils/treeData'
+
+  const router = useRouter()
 
   const pageConfig = computed(() => ({
     title: '分类管理',
@@ -31,16 +36,16 @@
       icon: 'label-o',
       details: [
         { label: '分类编码', field: 'code' },
-        { label: '上级分类', field: 'parent_name' },
-        { label: '说明', field: 'description' }
+        { label: '上级分类', field: 'parentName' },
+        { label: '说明', field: 'remark' }
       ],
       tags: [
         {
           field: 'status',
           type: 'status',
           map: {
-            active: { text: '启用', color: 'success' },
-            inactive: { text: '停用', color: 'default' }
+            1: { text: '启用', color: 'success' },
+            0: { text: '停用', color: 'default' }
           }
         }
       ]
@@ -48,11 +53,11 @@
   }))
 
   const loadCategories = async (params) => {
-    const response = await baseDataApi.getCategories(params)
-    return response
+    const response = await baseDataApi.getCategories()
+    const all = filterByKeyword(flattenTree(extractApiList(response)), params.search, ['name', 'code', 'parentName'])
+    const start = (params.page - 1) * params.pageSize
+    return { data: { list: all.slice(start, start + params.pageSize), total: all.length } }
   }
 
-  const handleItemClick = () => {
-    // 分类详情 — 暂不跳转
-  }
+  const handleItemClick = item => router.push(`/basedata/categories/${item.id}`)
 </script>

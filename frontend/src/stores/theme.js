@@ -1,6 +1,6 @@
 /**
  * theme.js
- * @description 多主题预设 + 数据库持久化；主题 CSS 按需加载
+ * @description 统一经典主题与用户字体设置持久化
  * @version 3.1.0
  */
 
@@ -10,7 +10,6 @@ import { userApi } from '@/api/user'
 import logger from '../utils/logger'
 import {
   DEFAULT_THEME_SETTINGS,
-  DEFAULT_THEME_PRESET_ID,
   THEME_PRESET_LIST,
   THEME_PRESETS,
   getAccessibleTextColor,
@@ -275,10 +274,8 @@ export const useThemeStore = defineStore('theme', () => {
     })
   }
 
-  const toggleTheme = () => {
-    const presetId = currentTheme.value === 'light' ? 'dark' : DEFAULT_THEME_PRESET_ID
-    return applyPreset(presetId)
-  }
+  // Compatibility for older callers; alternate themes are currently disabled.
+  const toggleTheme = () => Promise.resolve(false)
 
   const resetTheme = () => {
     return updateAppearance({ ...defaultAppearance })
@@ -295,6 +292,8 @@ export const useThemeStore = defineStore('theme', () => {
       appearance.value = { ...defaultAppearance }
       applyTheme()
     }
+    // Replace stale browser settings even when the account API is unavailable.
+    if (revision === appearanceRevision) persistLocalTheme(appearance.value)
   }
 
   const resetForSession = () => {

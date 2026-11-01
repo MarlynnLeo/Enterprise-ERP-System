@@ -21,6 +21,7 @@
               plain
               @click="startScheduledTasks"
               :loading="taskActionLoading"
+              :disabled="automationBusy"
             >
               <el-icon><VideoPlay /></el-icon>
               启动全部
@@ -31,7 +32,7 @@
               plain
               @click="stopScheduledTasks"
               :loading="taskActionLoading"
-              :disabled="!hasRunningScheduledTask"
+              :disabled="automationBusy || !hasRunningScheduledTask"
             >
               <el-icon><SwitchButton /></el-icon>
               停止全部
@@ -109,12 +110,13 @@
               type="warning"
               plain
               size="small"
+              v-if="failedCheckedRows.length < 2 && !failedBatchBusy"
               @click="retryFailedJobs"
               :loading="retryFailedJobsLoading"
-              :disabled="!canRetryFailedJobs"
+              :disabled="automationBusy || !canRetryFailedJobs"
             >
               <el-icon><Refresh /></el-icon>
-              重试
+              重试待处理队列
             </el-button>
             <el-button type="primary" link @click="loadFailedJobs">
               <el-icon><Refresh /></el-icon>
@@ -132,7 +134,7 @@
           </div>
           <el-form :model="repairForm" class="repair-form" inline>
             <el-form-item label="类型">
-              <el-select v-model="repairForm.type" style="width: 220px">
+              <el-select v-model="repairForm.type" :disabled="automationBusy" style="width: 220px">
                 <el-option
                   v-for="option in repairOptions"
                   :key="option.value"
@@ -144,6 +146,7 @@
             <el-form-item label="来源ID">
               <el-input-number
                 v-model="repairForm.sourceId"
+                :disabled="automationBusy"
                 :min="1"
                 :precision="0"
                 controls-position="right"
@@ -156,6 +159,7 @@
                 type="primary"
                 @click="executeRepairGeneration"
                 :loading="repairLoading"
+                :disabled="automationBusy"
               >
                 补生成
               </el-button>
@@ -170,14 +174,27 @@
               {{ failedJobsTotal }}
             </el-tag>
           </div>
+          <BatchActionBar
+            v-show="failedCheckedRows.length > 1"
+            :rows="failedCheckedRows"
+            :actions="failedJobBatchActions"
+            :refresh="loadFailedJobs"
+            :loading="failedJobsLoading || automationBusy"
+            @complete="handleFailedJobBatchComplete"
+            @busy-change="onFailedJobBatchBusyChange"
+          />
           <el-table
+            ref="failedJobTableRef"
             :data="failedJobs"
+            row-key="id"
             size="small"
             class="w-full"
             max-height="320"
             v-loading="failedJobsLoading"
             empty-text="暂无失败任务"
+            @selection-change="onFailedJobBatchSelectionChange"
           >
+            <el-table-column type="selection" width="45" fixed="left" :selectable="() => !failedJobsLoading && !automationBusy && !failedBatchBusy" />
             <el-table-column prop="taskName" label="任务" min-width="220" show-overflow-tooltip />
             <el-table-column label="来源" min-width="180" show-overflow-tooltip>
               <template #default="{ row }">
@@ -202,7 +219,7 @@
                 {{ formatDateTime(row.next_retry_at) }}
               </template>
             </el-table-column>
-            <el-table-column label="操作" min-width="130" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
+            <el-table-column v-if="failedCheckedRows.length < 2 && !failedBatchBusy" label="操作" min-width="130" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
               <template #default="{ row }">
                 <div class="table-actions">
                   <el-button
@@ -211,7 +228,7 @@
                     size="small"
                     @click="resolveFailedJob(row)"
                     :loading="resolveJobLoadingId === row.id"
-                    :disabled="row.status === 'resolved'"
+                    :disabled="automationBusy || row.status === 'resolved'"
                   >
                     <el-icon><Check /></el-icon> 标记处理
                   </el-button>
@@ -248,6 +265,7 @@
                 <el-form-item label="月份" style="margin-bottom: 0">
                   <el-date-picker
                     v-model="depreciationForm.month"
+                    :disabled="automationBusy"
                     type="month"
                     placeholder="选择月份"
                     format="YYYY-MM"
@@ -257,10 +275,11 @@
                 </el-form-item>
                 <el-form-item style="margin-bottom: 0">
                   <el-button
+                    v-if="canExecuteCostAutomation"
                     type="primary"
                     @click="executeDepreciation"
                     :loading="depreciationLoading"
-                    :disabled="!depreciationForm.month"
+                    :disabled="automationBusy || !depreciationForm.month"
                     v-permission="'finance:automation:execute'"
                   >
                     执行
@@ -313,6 +332,7 @@
                 <el-form-item label="会计年度">
                   <el-select
                     v-model="yearEndForm.year"
+                    :disabled="automationBusy"
                     placeholder="选择年度"
                     class="w-full"
                     @change="loadYearEndStatus"
@@ -341,7 +361,7 @@
                       :class="financeYearStatus.netProfit >= 0 ? 'text-success' : 'text-danger'"
                     >
                       {{ financeYearStatus.netProfit >= 0 ? '+' : ''
-                      }}{{ (financeYearStatus.netProfit || 0).toFixed(2) }}
+                      }}{{ Number(financeYearStatus.netProfit || 0).toFixed(2) }}
                     </span>
                   </div>
                   <div class="status-row" v-if="financeYearStatus.isTransferred">
@@ -354,7 +374,8 @@
                   class="w-full"
                   @click="executeFinanceYearEnd"
                   :loading="financeYearEndLoading"
-                  :disabled="
+                  :disabled="automationBusy || financeYearStatusLoading ||
+                    String(financeStatusYear) !== String(yearEndForm.year) ||
                     !yearEndForm.year ||
                     financeYearStatus.isTransferred ||
                     !financeYearStatus.allPeriodsClosed
@@ -382,6 +403,7 @@
                 <el-form-item label="会计年度">
                   <el-select
                     v-model="inventoryYearEndForm.year"
+                    :disabled="automationBusy"
                     placeholder="选择年度"
                     class="w-full"
                     @change="loadInventoryYearEndStatus"
@@ -417,7 +439,7 @@
                     type="primary"
                     @click="executeInventoryYearEnd"
                     :loading="inventoryYearEndLoading"
-                    :disabled="!inventoryYearEndForm.year || inventoryYearStatus.isFrozen"
+                    :disabled="automationBusy || inventoryYearStatusLoading || String(inventoryStatusYear) !== String(inventoryYearEndForm.year) || !inventoryYearEndForm.year || inventoryYearStatus.isFrozen"
                   >
                     <el-icon><VideoPlay /></el-icon>
                     执行结存
@@ -427,7 +449,8 @@
                     type="warning"
                     @click="freezeInventoryYearEnd"
                     :loading="inventoryFreezeLoading"
-                    :disabled="
+                    :disabled="automationBusy || inventoryYearStatusLoading ||
+                      String(inventoryStatusYear) !== String(inventoryYearEndForm.year) ||
                       !inventoryYearEndForm.year ||
                       !inventoryYearStatus.hasRecords ||
                       inventoryYearStatus.isFrozen
@@ -466,6 +489,7 @@
           <el-form-item label="生产任务">
             <el-select
               v-model="productionForm.taskId"
+              :disabled="automationBusy"
               placeholder="选择已完成的生产任务"
               filterable
               @focus="loadProductionTasks"
@@ -483,7 +507,8 @@
               type="primary"
               @click="executeProductionCost"
               :loading="productionLoading"
-              :disabled="!productionForm.taskId"
+              v-if="canExecuteCostAutomation"
+              :disabled="automationBusy || !productionForm.taskId"
               v-permission="'finance:automation:execute'"
             >
               生成成本分录
@@ -508,6 +533,7 @@
         </div>
       </template>
       <el-table :data="executionHistory" class="w-full" :empty-text="'暂无执行记录'">
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="type" label="任务类型" width="150">
           <template #default="scope">
             <el-tag :type="getTaskTypeColor(scope.row.type)" size="small">
@@ -532,6 +558,7 @@
 </template>
 
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { ref, reactive, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -552,6 +579,10 @@ import { financeApi } from '@/api/finance';
 import { inventoryApi } from '@/api/inventory';
 import { productionApi } from '@/api/production';
 import { parsePaginatedData, parseResponseData } from '@/utils/responseParser';
+import { useAuthStore } from '@/stores/auth';
+import { canMaintainMaterialPrices } from '@/utils/priceVisibility';
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection';
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions';
 
 const formatMoney = (value) => {
   if (value === null || value === undefined || value === '') return '-';
@@ -559,6 +590,9 @@ const formatMoney = (value) => {
   return Number.isNaN(amount) ? '-' : `¥${amount.toFixed(2)}`;
 };
 const router = useRouter();
+const authStore = useAuthStore();
+const canExecuteCostAutomation = computed(() => authStore.hasPermission('finance:automation:execute')
+  && canMaintainMaterialPrices(code => authStore.hasPermission(code)));
 // 响应式数据
 const taskStatus = ref({});
 const depreciationLoading = ref(false);
@@ -574,12 +608,22 @@ const resolveJobLoadingId = ref(null);
 const executionHistory = ref([]);
 const productionTasks = ref([]);
 const failedJobs = ref([]);
+const failedJobTableRef = ref(null);
 const failedJobsTotal = ref(0);
 const failedJobStatus = ref('pending');
+const automationBusy = computed(() => taskActionLoading.value || retryFailedJobsLoading.value || repairLoading.value
+  || resolveJobLoadingId.value !== null || depreciationLoading.value || productionLoading.value
+  || financeYearEndLoading.value || inventoryYearEndLoading.value || inventoryFreezeLoading.value || failedBatchBusy.value);
 
 // 年度结存相关数据
 const financeYearStatus = ref({});
 const inventoryYearStatus = ref({});
+const financeYearStatusLoading = ref(false);
+const inventoryYearStatusLoading = ref(false);
+const financeStatusYear = ref(null);
+const inventoryStatusYear = ref(null);
+let financeStatusVersion = 0;
+let inventoryStatusVersion = 0;
 
 // 可选年度列表
 const availableYears = computed(() => {
@@ -622,6 +666,7 @@ const refreshTaskStatus = async () => {
 };
 
 const startScheduledTasks = async () => {
+  if (automationBusy.value) return;
   taskActionLoading.value = true;
   try {
     await financeApi.automation.startScheduledTasks();
@@ -636,6 +681,8 @@ const startScheduledTasks = async () => {
 };
 
 const stopScheduledTasks = async () => {
+  if (automationBusy.value) return;
+  taskActionLoading.value = true;
   try {
     await ElMessageBox.confirm('确定要停止所有财务自动化定时任务吗？', '停止确认', {
       confirmButtonText: '停止',
@@ -643,12 +690,11 @@ const stopScheduledTasks = async () => {
       type: 'warning',
     });
 
-    taskActionLoading.value = true;
     await financeApi.automation.stopScheduledTasks();
     ElMessage.success('定时任务已停止');
     await refreshTaskStatus();
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('停止定时任务失败:', error);
       ElMessage.error(getApiErrorMessage(error, '停止定时任务失败'));
     }
@@ -713,6 +759,7 @@ const loadFailedJobs = async () => {
 };
 
 const retryFailedJobs = async () => {
+  if (automationBusy.value || !canRetryFailedJobs.value) return;
   retryFailedJobsLoading.value = true;
   try {
     const response = await financeApi.automation.retryFailedJobs({ limit: 20 });
@@ -728,16 +775,17 @@ const retryFailedJobs = async () => {
 };
 
 const resolveFailedJob = async (row) => {
+  if (!row?.id || row.status === 'resolved' || automationBusy.value) return;
+  resolveJobLoadingId.value = row.id;
   try {
     await ElMessageBox.confirm(`确认将任务 ${row.taskName} 标记为已处理吗？`, '标记处理', {
       confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning',
     });
-    resolveJobLoadingId.value = row.id;
     await financeApi.automation.resolveFailedJob(row.id);
     ElMessage.success('已标记为处理');
     await loadFailedJobs();
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('标记自动化失败任务失败:', error);
       ElMessage.error(getApiErrorMessage(error, '标记自动化失败任务失败'));
     }
@@ -747,20 +795,23 @@ const resolveFailedJob = async (row) => {
 };
 
 const executeRepairGeneration = async () => {
+  if (automationBusy.value) return;
   const sourceId = Number(repairForm.sourceId);
   if (!Number.isInteger(sourceId) || sourceId <= 0) {
     ElMessage.warning('请输入有效的来源单据ID');
     return;
   }
 
+  const type = repairForm.type;
+  const selected = repairOptions.find((option) => option.value === type);
+  if (!selected) return ElMessage.warning('请选择有效的补生成业务');
   repairLoading.value = true;
   try {
-    const selected = repairOptions.find((option) => option.value === repairForm.type);
-    if (repairForm.type === 'apFromReceipt') {
+    if (type === 'apFromReceipt') {
       await financeApi.integration.generateAPInvoiceFromPurchaseReceipt(sourceId);
-    } else if (repairForm.type === 'arFromSalesOutbound') {
+    } else if (type === 'arFromSalesOutbound') {
       await financeApi.integration.generateARInvoiceFromSalesOutbound(sourceId);
-    } else if (repairForm.type === 'apFromPurchaseOrder') {
+    } else if (type === 'apFromPurchaseOrder') {
       await financeApi.integration.generateAPInvoiceFromPurchaseOrder(sourceId);
     } else {
       await financeApi.integration.generateARInvoiceFromSalesOrder(sourceId);
@@ -780,33 +831,36 @@ const executeRepairGeneration = async () => {
 
 // 执行手动折旧计提
 const executeDepreciation = async () => {
+  if (automationBusy.value || !canExecuteCostAutomation.value) return;
   if (!depreciationForm.month) {
     ElMessage.warning('请选择折旧月份');
     return;
   }
 
+  const month = depreciationForm.month;
+  depreciationLoading.value = true;
   try {
-    await ElMessageBox.confirm(`确定要执行 ${depreciationForm.month} 的折旧计提吗？`, '确认执行', {
+    await ElMessageBox.confirm(`确定要执行 ${month} 的折旧计提吗？`, '确认执行', {
       confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning',
     });
 
-    depreciationLoading.value = true;
-    const response = await financeApi.automation.executeDepreciation(depreciationForm.month);
+    const response = await financeApi.automation.executeDepreciation(month);
 
     if (response?.data) {
-      const result = response.data;
+      const result = parseResponseData(response, {});
+      const amount = Number(result.totalDepreciation || 0);
       ElMessage.success(
-        `折旧计提执行成功！共计提 ${result.assetCount || 0} 项资产，总金额: ${(result.totalDepreciation || 0).toFixed(2)} 元`
+        `折旧计提执行成功！共计提 ${result.assetCount || 0} 项资产，总金额: ${amount.toFixed(2)} 元`
       );
-      addToHistory('depreciation', depreciationForm.month, 'success',
-        `共计提 ${result.assetCount || 0} 项资产，总金额: ${(result.totalDepreciation || 0).toFixed(2)} 元`
+      addToHistory('depreciation', month, 'success',
+        `共计提 ${result.assetCount || 0} 项资产，总金额: ${amount.toFixed(2)} 元`
       );
       depreciationForm.month = '';
     } else {
       ElMessage.error('折旧计提执行失败');
     }
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('折旧计提执行失败:', error);
       ElMessage.error('折旧计提执行失败');
       addToHistory('depreciation', depreciationForm.month, 'failed', getApiErrorMessage(error, '执行失败'));
@@ -830,7 +884,7 @@ const loadProductionTasks = async () => {
       productionTasks.value = taskList.map((task) => ({
         id: task.id,
         code: task.taskCode,
-        product_name: task.productName,
+        productName: task.productName,
         quantity: task.plannedQuantity,
         status: task.status,
       }));
@@ -847,8 +901,11 @@ const loadProductionTasks = async () => {
 
 // 执行生产成本分录生成
 const executeProductionCost = async () => {
+  if (automationBusy.value || !canExecuteCostAutomation.value) return;
+  const taskId = productionForm.taskId;
+  productionLoading.value = true;
   try {
-    const selectedTask = productionTasks.value.find((task) => task.id === productionForm.taskId);
+    const selectedTask = productionTasks.value.find((task) => task.id === taskId);
     if (!selectedTask) {
       ElMessage.error('请选择有效的生产任务');
       return;
@@ -858,8 +915,7 @@ const executeProductionCost = async () => {
       confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning',
     });
 
-    productionLoading.value = true;
-    const response = await financeApi.automation.executeProductionCost(productionForm.taskId);
+    const response = await financeApi.automation.executeProductionCost(taskId);
 
     if (response?.data) {
       ElMessage.success('生产成本分录生成成功！');
@@ -871,7 +927,7 @@ const executeProductionCost = async () => {
       ElMessage.error('生产成本分录生成失败');
     }
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('生产成本分录生成失败:', error);
       ElMessage.error('生产成本分录生成失败');
       addToHistory('production', productionForm.taskId, 'failed', getApiErrorMessage(error, '执行失败'));
@@ -914,36 +970,51 @@ const getTaskTypeColor = (type) => {
 
 // 加载财务年度结转状态
 const loadYearEndStatus = async () => {
-  if (!yearEndForm.year) { financeYearStatus.value = {}; return; }
+  const version = ++financeStatusVersion;
+  const year = yearEndForm.year;
+  financeYearStatus.value = {};
+  financeStatusYear.value = null;
+  financeYearStatusLoading.value = false;
+  if (!year) return;
+  financeYearStatusLoading.value = true;
   try {
-    const response = await financeApi.automation.getFinanceYearEndStatus(yearEndForm.year);
-    if (response?.data) { financeYearStatus.value = response.data; }
+    const response = await financeApi.automation.getFinanceYearEndStatus(year);
+    if (version !== financeStatusVersion || String(year) !== String(yearEndForm.year)) return;
+    if (response?.data) { financeYearStatus.value = response.data; financeStatusYear.value = year; }
   } catch (error) {
+    if (version !== financeStatusVersion) return;
     console.error('获取年度结转状态失败:', error);
     financeYearStatus.value = {};
+    ElMessage.error(getApiErrorMessage(error, '获取年度结转状态失败，请重新选择年度重试'));
+  } finally {
+    if (version === financeStatusVersion) financeYearStatusLoading.value = false;
   }
 };
 
 // 执行财务年度结转
 const executeFinanceYearEnd = async () => {
+  if (automationBusy.value || financeYearStatusLoading.value || String(financeStatusYear.value) !== String(yearEndForm.year)
+    || financeYearStatus.value.isTransferred || !financeYearStatus.value.allPeriodsClosed) return;
   if (!yearEndForm.year) { ElMessage.warning('请选择会计年度'); return; }
+  const year = yearEndForm.year;
+  financeYearEndLoading.value = true;
   try {
     await ElMessageBox.confirm(
-      `确定要执行 ${yearEndForm.year} 年度的财务结转吗？此操作将把本年利润结转到未分配利润。`,
+      `确定要执行 ${year} 年度的财务结转吗？此操作将把本年利润结转到未分配利润。`,
       '确认执行年度结转',
       { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' }
     );
-    financeYearEndLoading.value = true;
-    const response = await financeApi.automation.executeFinanceYearEnd(yearEndForm.year);
+    const response = await financeApi.automation.executeFinanceYearEnd(year);
     if (response?.data) {
       ElMessage.success(response.data.message || '年度结转执行成功！');
+      financeYearStatus.value.isTransferred = true;
       addToHistory('financeYearEnd', `${yearEndForm.year}年度`, 'success', response.data.message);
       await loadYearEndStatus();
     } else {
       ElMessage.error('年度结转执行失败');
     }
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('年度结转执行失败:', error);
       ElMessage.error(getApiErrorMessage(error, '年度结转执行失败'));
       addToHistory('financeYearEnd', `${yearEndForm.year}年度`, 'failed', getApiErrorMessage(error, '执行失败'));
@@ -955,34 +1026,47 @@ const executeFinanceYearEnd = async () => {
 
 // 加载仓库年度结存状态
 const loadInventoryYearEndStatus = async () => {
-  if (!inventoryYearEndForm.year) { inventoryYearStatus.value = {}; return; }
+  const version = ++inventoryStatusVersion;
+  const year = inventoryYearEndForm.year;
+  inventoryYearStatus.value = {};
+  inventoryStatusYear.value = null;
+  inventoryYearStatusLoading.value = false;
+  if (!year) return;
+  inventoryYearStatusLoading.value = true;
   try {
-    const response = await inventoryApi.getYearEndStatus(inventoryYearEndForm.year);
-    if (response?.data) { inventoryYearStatus.value = response.data; }
+    const response = await inventoryApi.getYearEndStatus(year);
+    if (version !== inventoryStatusVersion || String(year) !== String(inventoryYearEndForm.year)) return;
+    if (response?.data) { inventoryYearStatus.value = response.data; inventoryStatusYear.value = year; }
   } catch (error) {
+    if (version !== inventoryStatusVersion) return;
     console.error('获取仓库年度结存状态失败:', error);
     inventoryYearStatus.value = {};
+    ElMessage.error(getApiErrorMessage(error, '获取仓库年度结存状态失败，请重新选择年度重试'));
+  } finally {
+    if (version === inventoryStatusVersion) inventoryYearStatusLoading.value = false;
   }
 };
 
 // 执行仓库年度结存
 const executeInventoryYearEnd = async () => {
+  if (automationBusy.value || inventoryYearStatusLoading.value || String(inventoryStatusYear.value) !== String(inventoryYearEndForm.year) || inventoryYearStatus.value.isFrozen) return;
   if (!inventoryYearEndForm.year) { ElMessage.warning('请选择会计年度'); return; }
+  const year = inventoryYearEndForm.year;
+  inventoryYearEndLoading.value = true;
   try {
     await ElMessageBox.confirm(
-      `确定要执行 ${inventoryYearEndForm.year} 年度的库存结存吗？系统将统计全年库存收发存数据。`,
+      `确定要执行 ${year} 年度的库存结存吗？系统将统计全年库存收发存数据。`,
       '确认执行库存结存',
       { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' }
     );
-    inventoryYearEndLoading.value = true;
-    const previewResponse = await inventoryApi.previewYearEnd(inventoryYearEndForm.year);
+    const previewResponse = await inventoryApi.previewYearEnd(year);
     const preview = parseResponseData(previewResponse, {});
     if (!preview.canExecute) {
       ElMessage.warning('库存结存预览检查未通过，请到库存年度结存页面处理');
       addToHistory('inventoryYearEnd', `${inventoryYearEndForm.year}年度`, 'failed', '预览检查未通过');
       return;
     }
-    const response = await inventoryApi.executeYearEnd({ year: inventoryYearEndForm.year });
+    const response = await inventoryApi.executeYearEnd({ year });
     if (response?.data) {
       ElMessage.success(response.data.message || '库存结存执行成功！');
       addToHistory('inventoryYearEnd', `${inventoryYearEndForm.year}年度`, 'success', response.data.message);
@@ -991,7 +1075,7 @@ const executeInventoryYearEnd = async () => {
       ElMessage.error('库存结存执行失败');
     }
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('库存结存执行失败:', error);
       ElMessage.error(getApiErrorMessage(error, '库存结存执行失败'));
       addToHistory('inventoryYearEnd', `${inventoryYearEndForm.year}年度`, 'failed', getApiErrorMessage(error, '执行失败'));
@@ -1003,24 +1087,28 @@ const executeInventoryYearEnd = async () => {
 
 // 冻结仓库年度结存
 const freezeInventoryYearEnd = async () => {
+  if (automationBusy.value || inventoryYearStatusLoading.value || String(inventoryStatusYear.value) !== String(inventoryYearEndForm.year)
+    || !inventoryYearStatus.value.hasRecords || inventoryYearStatus.value.isFrozen) return;
   if (!inventoryYearEndForm.year) { ElMessage.warning('请选择会计年度'); return; }
+  const year = inventoryYearEndForm.year;
+  inventoryFreezeLoading.value = true;
   try {
     await ElMessageBox.confirm(
-      `确定要冻结 ${inventoryYearEndForm.year} 年度的库存结存吗？冻结后数据将无法修改，并作为下年度期初余额。`,
+      `确定要冻结 ${year} 年度的库存结存吗？冻结后数据将无法修改，并作为下年度期初余额。`,
       '确认冻结结存',
       { confirmButtonText: '确定冻结', cancelButtonText: '取消', type: 'warning' }
     );
-    inventoryFreezeLoading.value = true;
-    const response = await inventoryApi.freezeYearEnd({ year: inventoryYearEndForm.year });
+    const response = await inventoryApi.freezeYearEnd({ year });
     if (response?.data) {
       ElMessage.success(response.data.message || '结存冻结成功！');
+      inventoryYearStatus.value.isFrozen = true;
       addToHistory('inventoryYearFreeze', `${inventoryYearEndForm.year}年度`, 'success', '结存已冻结');
       await loadInventoryYearEndStatus();
     } else {
       ElMessage.error('结存冻结失败');
     }
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('结存冻结失败:', error);
       ElMessage.error(getApiErrorMessage(error, '结存冻结失败'));
     }
@@ -1050,6 +1138,13 @@ onMounted(() => {
   loadFailedJobs();
   refreshHistory();
 });
+
+const {
+  checkedRows: failedCheckedRows, batchBusy: failedBatchBusy,
+  onBatchSelectionChange: onFailedJobBatchSelectionChange, onBatchBusyChange: onFailedJobBatchBusyChange,
+  handleBatchComplete: handleFailedJobBatchComplete,
+} = useFinanceBatchSelection(failedJobs, failedJobTableRef);
+const failedJobBatchActions = createFinanceBatchActions('failedJobs', financeApi);
 </script>
 
 <style scoped>

@@ -8,7 +8,8 @@ vi.mock('element-plus', () => ({
   ElMessage: { error: vi.fn() }
 }))
 
-vi.mock('@element-plus/icons-vue', () => ({
+vi.mock('@element-plus/icons-vue', async importOriginal => ({
+  ...await importOriginal(),
   View: { template: '<i />' },
   Download: { template: '<i />' }
 }))

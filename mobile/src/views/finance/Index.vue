@@ -16,38 +16,56 @@
     @back="router.back()"
     @add="navigateTo('/finance/gl/entries')"
     @navigate="navigateTo"
-  />
+  >
+    <template #stats-feedback>
+      <div v-if="statisticsStatus" class="statistics-feedback" role="status">
+        <span>{{ statisticsStatus }}</span>
+        <Button v-if="statisticsErrors.length" size="small" plain :loading="statisticsLoading" @click="getFinanceStatistics">重试统计</Button>
+      </div>
+    </template>
+  </ModuleIndexPage>
 </template>
 
 <script setup>
-  import { ref, computed, onMounted } from 'vue'
+  import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+  import { Button } from 'vant'
   import { useRouter } from 'vue-router'
 
   import ModuleIndexPage from '@/components/common/ModuleIndexPage.vue'
   import { financeApi } from '@/api'
   import { useAuthStore } from '@/stores/auth'
+  import { extractApiData } from '@/utils/apiHelper'
+  import { normalizeBalanceSheet, normalizeIncomeStatement } from '@/utils/financeReports'
+  import dayjs from 'dayjs'
 
   const router = useRouter()
   const authStore = useAuthStore()
 
   // ---- 统计数据 ----
   const statistics = ref({
-    totalAssets: 0,
-    totalRevenue: 0,
-    totalExpense: 0,
-    netProfit: 0
+    totalAssets: null,
+    totalRevenue: null,
+    totalExpense: null,
+    netProfit: null
   })
+  const statisticsLoading = ref(false)
+  const statisticsErrors = ref([])
+  const canViewStatistics = computed(() => authStore.hasPermission('finance:reports:view'))
+  const statisticsStatus = computed(() => !canViewStatistics.value ? '当前账号无财务报表查看权限'
+    : statisticsLoading.value ? '正在加载财务统计…'
+      : statisticsErrors.value.join('；'))
+  let statisticsSequence = 0
 
   // 智能缩写金额：亿 / 万 / 原值
   const formatShortMoney = (amount) => {
-    if (!amount) return '¥0'
+    if (amount === null || amount === undefined || !Number.isFinite(Number(amount))) return '—'
     const num = Number(amount)
     if (Math.abs(num) >= 1e8) return '¥' + (num / 1e8).toFixed(2) + '亿'
     if (Math.abs(num) >= 1e4) return '¥' + (num / 1e4).toFixed(1) + '万'
     return '¥' + num.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
   }
 
-  const statsCards = computed(() => [
+  const statsCards = computed(() => !canViewStatistics.value ? [] : [
     {
       label: '总资产',
       value: formatShortMoney(statistics.value.totalAssets),
@@ -61,7 +79,7 @@
       color: 'bg-green'
     },
     {
-      label: '本月支出',
+      label: '本月成本费用',
       value: formatShortMoney(statistics.value.totalExpense),
       icon: 'credit-card',
       color: 'bg-orange'
@@ -75,7 +93,11 @@
   ])
 
   // ---- 快捷操作 ----
-  const quickActions = ref([])
+  const quickActions = ref([
+    { label: '新建收款', path: '/finance/ar/receipts/create', icon: 'cash', permission: 'finance:ar:receive' },
+    { label: '新建付款', path: '/finance/ap/payments/create', icon: 'credit-card', permission: 'finance:ap:pay' },
+    { label: '现金登记', path: '/finance/cash/cash-transactions/create', icon: 'coin', permission: 'finance:cash:create' }
+  ])
 
   // ---- 功能模块 ----
   // 会计期间/关账为 PC L4（见 MOBILE_PRODUCT_LAYER.md），移动端不提供入口
@@ -176,7 +198,7 @@
       desc: '出纳月报表',
       path: '/finance/reports/cash-flow',
       icon: 'chart-bar',
-      permission: ['finance:reports:view', 'finance:reports:cash-flow:view']
+      permission: 'finance:reports:view'
     }
   ])
   const reportModules = ref([
@@ -201,6 +223,7 @@
     { title: '应收管理', icon: 'coin', color: 'text-green-400', items: arModules.value },
     { title: '应付管理', icon: 'credit-card', color: 'text-orange-400', items: apModules.value },
     { title: '出纳管理', icon: 'bank', color: 'text-purple-400', items: cashModules.value },
+    { title: '固定资产', icon: 'briefcase', color: 'text-blue-400', items: [{ title: '固定资产', desc: '资产价值与折旧查询', path: '/finance/assets/list', icon: 'briefcase', permission: 'finance:assets:view' }] },
     { title: '财务报表', icon: 'chart-pie', color: 'text-pink-400', items: reportModules.value }
   ])
 
@@ -214,31 +237,35 @@
 
   // ---- 加载数据 ----
   const getFinanceStatistics = async () => {
-    if (!authStore.hasPermission('finance:reports:view')) {
-      return
-    }
-
+    if (!canViewStatistics.value) return
+    const sequence = ++statisticsSequence
+    statisticsLoading.value = true
+    statisticsErrors.value = []
+    statistics.value = { totalAssets: null, totalRevenue: null, totalExpense: null, netProfit: null }
+    const today = dayjs()
+    const [balanceRes, incomeRes] = await Promise.allSettled([
+      financeApi.getBalanceSheet({ reportDate: today.format('YYYY-MM-DD'), unit: 1 }),
+      financeApi.getIncomeStatement({ startDate: today.startOf('month').format('YYYY-MM-DD'), endDate: today.format('YYYY-MM-DD'), unit: 1 })
+    ])
+    if (sequence !== statisticsSequence) return
     try {
-      const [balanceRes, incomeRes] = await Promise.allSettled([
-        financeApi.getBalanceSheet(),
-        financeApi.getIncomeStatement()
-      ])
-      const balance = balanceRes.status === 'fulfilled' ? (balanceRes.value.data || balanceRes.value) : {}
-      const income = incomeRes.status === 'fulfilled' ? (incomeRes.value.data || incomeRes.value) : {}
-
-      statistics.value = {
-        totalAssets: balance.assetsTotal || 0,
-        totalRevenue: income.totalRevenue || income.revenue || 0,
-        totalExpense: income.totalExpense || income.expense || 0,
-        netProfit: income.netProfit || income.profit || 0
-      }
-    } catch (error) {
-      console.error('获取财务统计数据失败:', error)
-      statistics.value = { totalAssets: 0, totalRevenue: 0, totalExpense: 0, netProfit: 0 }
-    }
+      if (balanceRes.status !== 'fulfilled') throw balanceRes.reason
+      statistics.value.totalAssets = normalizeBalanceSheet(extractApiData(balanceRes.value)).summary.totalAssets
+    } catch { statisticsErrors.value.push('总资产统计加载失败') }
+    try {
+      if (incomeRes.status !== 'fulfilled') throw incomeRes.reason
+      const income = normalizeIncomeStatement(extractApiData(incomeRes.value)).summary
+      Object.assign(statistics.value, { totalRevenue: income.totalRevenue, totalExpense: income.totalExpense, netProfit: income.netProfit })
+    } catch { statisticsErrors.value.push('本月经营统计加载失败') }
+    statisticsLoading.value = false
   }
 
   onMounted(() => {
     getFinanceStatistics()
   })
+  onBeforeUnmount(() => { statisticsSequence++ })
 </script>
+
+<style scoped>
+.statistics-feedback { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-secondary); font-size: 13px; }
+</style>

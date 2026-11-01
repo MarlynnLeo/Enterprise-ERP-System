@@ -88,7 +88,7 @@
   --color-info-gradient-end: #c8c9cc;
   /* 信息色渐变终点 */
   --color-on-primary: #000000;
-  /* 主色上的文字（白色） */
+  /* 主色上的高对比度文字（WCAG AA >= 4.5:1） */
 
   /* ========== 间距系统 ========== */
   --spacing-xs: 4px;
@@ -173,6 +173,7 @@
 
   /* 表格与弹窗语义 Tokens */
   --erp-table-fixed-header-bg: #F5F7FA;
+  --erp-table-header-image: linear-gradient(180deg, #F8FAFC 0%, #F1F5F9 100%);
   --theme-dialog-radius: 8px;
   --theme-dialog-footer-bg: #F8FAFC;
 

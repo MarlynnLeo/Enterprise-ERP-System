@@ -13,6 +13,7 @@
  */
 
 const { logger } = require('../utils/logger');
+const BusinessError = require('../utils/BusinessError');
 
 /**
  * 默认会计科目编码映射
@@ -25,6 +26,7 @@ const DEFAULT_ACCOUNT_CODES = {
   OTHER_MONETARY_ASSETS: process.env.ACCOUNT_OTHER_MONETARY || '1003', // 其他货币资金
   ACCOUNTS_RECEIVABLE: process.env.ACCOUNT_AR || '1122', // 应收账款
   PREPAYMENTS: process.env.ACCOUNT_PREPAYMENTS || '1123', // 预付账款
+  OTHER_RECEIVABLES: process.env.ACCOUNT_OTHER_RECEIVABLES || '1221', // 其他经营性应收款
 
   // 存货类
   MATERIAL_PURCHASE: process.env.ACCOUNT_MATERIAL_PURCHASE || '1401', // 材料采购
@@ -48,6 +50,7 @@ const DEFAULT_ACCOUNT_CODES = {
   ADVANCE_RECEIPTS: process.env.ACCOUNT_ADVANCE_RECEIPTS || '2203', // 预收账款
   EMPLOYEE_PAYABLE: process.env.ACCOUNT_EMPLOYEE_PAYABLE || '2211', // 应付职工薪酬
   TAX_PAYABLE: process.env.ACCOUNT_TAX_PAYABLE || '2221', // 应交税费（总类）
+  OTHER_PAYABLES: process.env.ACCOUNT_OTHER_PAYABLES || '2241', // 其他经营性应付款
   // 进项/销项必须用明细科目，禁止默认落到 2221 总类（否则辅助核算与税务申报不专业）
   VAT_INPUT_TAX: process.env.ACCOUNT_VAT_INPUT_TAX || '222101001', // 应交增值税-进项税额
   VAT_OUTPUT_TAX: process.env.ACCOUNT_VAT_OUTPUT_TAX || '222101005', // 应交增值税-销项税额
@@ -104,6 +107,9 @@ DEFAULT_ACCOUNT_CODES.WIP =
  */
 function normalizeAccountCodes(codes = {}) {
   const next = { ...DEFAULT_ACCOUNT_CODES, ...codes };
+  // 两个历史别名读取同一科目；只有一个别名的旧配置不能被默认值遮住。
+  if (codes.WORK_IN_PROCESS && !codes.WIP) next.WIP = codes.WORK_IN_PROCESS;
+  if (codes.WIP && !codes.WORK_IN_PROCESS) next.WORK_IN_PROCESS = codes.WIP;
   const taxPayable = next.TAX_PAYABLE || DEFAULT_ACCOUNT_CODES.TAX_PAYABLE;
   const rejectCoarse = (key, fallback) => {
     const v = next[key];
@@ -197,27 +203,116 @@ class AccountingConfig {
    * @param {Object} config - 配置对象
    */
   async saveToDatabase(db, config) {
+    let connection;
     try {
+      if (!config || typeof config !== 'object' || Array.isArray(config)) {
+        throw new BusinessError('无效的会计科目配置格式', null, 'VALIDATION_ERROR');
+      }
+      const changes = {};
+      for (const [key, code] of Object.entries(config)) {
+        if (
+          !/^[A-Z][A-Z0-9_]*$/.test(key) ||
+          typeof code !== 'string' ||
+          !code.trim() ||
+          code.trim().length > 50
+        ) {
+          throw new BusinessError('会计科目配置必须填写有效的科目编码', null, 'VALIDATION_ERROR');
+        }
+        changes[key] = code.trim();
+      }
+      if (changes.WORK_IN_PROCESS && changes.WIP && changes.WORK_IN_PROCESS !== changes.WIP) {
+        throw new BusinessError('期末在制品的两项科目配置必须一致', null, 'VALIDATION_ERROR');
+      }
+      if (changes.WORK_IN_PROCESS || changes.WIP) {
+        changes.WORK_IN_PROCESS = changes.WORK_IN_PROCESS || changes.WIP;
+        changes.WIP = changes.WORK_IN_PROCESS;
+      }
+      connection = await db.pool.getConnection();
+      await connection.beginTransaction();
+      const [settings] = await connection.execute(
+        "SELECT `value` FROM system_settings WHERE `key` = 'accounting.account_codes' LIMIT 1 FOR UPDATE"
+      );
+      let stored = {};
+      if (settings[0]?.value) {
+        try {
+          stored =
+            typeof settings[0].value === 'string'
+              ? JSON.parse(settings[0].value)
+              : settings[0].value;
+          if (!stored || typeof stored !== 'object' || Array.isArray(stored))
+            throw new Error('invalid object');
+        } catch {
+          throw new BusinessError(
+            '当前会计科目配置无法解析，请联系管理员检查配置',
+            null,
+            'VALIDATION_ERROR'
+          );
+        }
+      }
       // 写入前规范化：禁止把进项/销项存成总类 2221
-      const normalized = normalizeAccountCodes(config || {});
+      const normalized = normalizeAccountCodes({ ...stored, ...changes });
+      if (normalized.WORK_IN_PROCESS !== normalized.WIP) {
+        throw new BusinessError(
+          '期末在制品的两项科目配置不一致，请重新选择期末在制品科目',
+          null,
+          'VALIDATION_ERROR'
+        );
+      }
+      const codes = [normalized.PRODUCTION_COST, normalized.WORK_IN_PROCESS];
+      const [accounts] = await connection.execute(
+        `SELECT a.id, a.account_code, a.is_active,
+                (SELECT COUNT(*) FROM gl_accounts child WHERE child.parent_id = a.id) AS child_count
+         FROM gl_accounts a WHERE a.account_code IN (?, ?) FOR UPDATE`,
+        codes
+      );
+      const resolved = codes.map((code) =>
+        accounts.find(
+          (account) => String(account.account_code).toLowerCase() === String(code).toLowerCase()
+        )
+      );
+      if (resolved[0] && resolved[1] && Number(resolved[0].id) === Number(resolved[1].id)) {
+        throw new BusinessError(
+          '期末在制品科目不能与生产成本科目相同，请在成本设置的总账映射中分别配置',
+          { route: '/finance/cost/settings', buttonText: '检查结转科目' },
+          'VALIDATION_ERROR'
+        );
+      }
+      if (
+        resolved.some(
+          (account) =>
+            !account || Number(account.is_active) !== 1 || Number(account.child_count) !== 0
+        )
+      ) {
+        throw new BusinessError(
+          '生产成本和期末在制品必须选择启用的明细科目',
+          null,
+          'VALIDATION_ERROR'
+        );
+      }
       const value = JSON.stringify(normalized);
-      await db.pool.execute(
+      await connection.execute(
         `INSERT INTO system_settings (\`key\`, \`value\`, description)
          VALUES ('accounting.account_codes', ?, '会计科目编码映射配置')
          ON DUPLICATE KEY UPDATE \`value\` = ?, updated_at = CURRENT_TIMESTAMP`,
         [value, value]
       );
+      await connection.commit();
 
       this.accountCodes = normalized;
       this.cache = this.accountCodes;
       this.cacheTime = Date.now();
 
+      require('./globalConfig').updateAccountCodes(normalized);
+
       return true;
     } catch (error) {
+      if (connection) await connection.rollback();
       logger.error('保存会计科目配置到数据库失败', {
         error: error.message,
       });
       throw error;
+    } finally {
+      if (connection) connection.release();
     }
   }
 

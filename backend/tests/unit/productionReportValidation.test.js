@@ -33,7 +33,7 @@ describe('production report quantities and authenticated operator', () => {
   let storedReport;
 
   const makeRequest = (body) => ({
-    body,
+    body: { expectedReportedQuantity: 20, ...body },
     params: { id: 9 },
     user: { id: 7, username: 'current-operator' },
   });
@@ -196,7 +196,7 @@ describe('production report quantities and authenticated operator', () => {
       return query(sql, params);
     });
 
-    await createReport(makeRequest(validBody()), {});
+    await createReport(makeRequest({ ...validBody(), expectedReportedQuantity: 35 }), {});
 
     expect(connection.commit).toHaveBeenCalledTimes(1);
     const progressWrite = connection.query.mock.calls.find(([sql]) =>

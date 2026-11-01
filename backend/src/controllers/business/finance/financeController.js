@@ -701,6 +701,43 @@ const financeController = {
    * 过账会计分录
    * 安全校验由模型层统一执行：凭证存在性、已过账、已冲销、期间已关闭
    */
+
+  /**
+   * 批量过账凭证
+   */
+  batchPostEntries: async (req, res) => {
+    try {
+      const { ids } = req.body || {};
+      const userId = getAuthenticatedUserId(req);
+      const result = await financeModel.batchPostEntries(ids, userId);
+      ResponseHandler.success(
+        res,
+        result,
+        `批量过账完成：成功 ${result.successCount} 张，失败 ${result.failedCount} 张`
+      );
+    } catch (error) {
+      ResponseHandler.error(res, error.message, error.statusCode || 400);
+    }
+  },
+
+  /**
+   * 批量审核凭证
+   */
+  batchApproveEntries: async (req, res) => {
+    try {
+      const { ids } = req.body || {};
+      const userId = getAuthenticatedUserId(req);
+      const result = await financeModel.batchApproveEntries(ids, userId);
+      ResponseHandler.success(
+        res,
+        result,
+        `批量审核完成：成功 ${result.successCount} 张，失败 ${result.failedCount} 张`
+      );
+    } catch (error) {
+      ResponseHandler.error(res, error.message, error.statusCode || 400);
+    }
+  },
+
   postEntry: async (req, res) => {
     try {
       const id = safeParseId(req.params.id, '凭证ID');

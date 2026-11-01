@@ -8,6 +8,7 @@
 -->
 <template>
   <UniversalListPage
+    :key="route.query?.customerId || 'all'"
     :config="pageConfig"
     :api-function="loadInvoices"
     :show-add="false"
@@ -18,11 +19,13 @@
 
 <script setup>
   import { computed } from 'vue'
-  import { useRouter } from 'vue-router'
+  import { useRoute, useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
+  import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
 
   const router = useRouter()
+  const route = useRoute()
 
   const pageConfig = computed(() => ({
     title: '应收账款',
@@ -40,8 +43,8 @@
       subtitle: (item) => `${item.invoiceNumber || ''} · ${item.invoiceDate || ''}`,
       icon: 'coin',
       details: [
-        { label: '发票金额', field: 'totalAmount', prefix: '¥', format: 'money' },
-        { label: '已收金额', field: 'paidAmount', prefix: '¥', format: 'money' },
+        { label: '发票金额', field: item => formatFinanceMoney(item.totalAmount, financeCurrency(item)) },
+        { label: '已收金额', field: item => formatFinanceMoney(item.paidAmount, financeCurrency(item)) },
         { label: '到期日', field: 'dueDate', format: 'date' }
       ],
       status: {
@@ -64,6 +67,7 @@
   const loadInvoices = async (params) => {
     const { search, ...query } = params
     if (search?.trim()) query.keyword = search.trim()
+    if (route.query?.customerId) query.customerId = route.query.customerId
     const response = await financeApi.getARInvoices(query)
     return response
   }

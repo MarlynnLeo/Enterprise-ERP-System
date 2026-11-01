@@ -7,6 +7,7 @@ jest.mock('../../src/config/db', () => ({
   pool: {
     query: jest.fn(),
     execute: jest.fn(),
+    getConnection: jest.fn(),
   },
 }));
 
@@ -30,6 +31,7 @@ const { softDelete } = require('../../src/utils/softDelete');
 describe('customerService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    pool.execute.mockResolvedValue([[{ data_type: 'tinyint', column_type: 'tinyint' }]]);
   });
 
   describe('getCustomerById', () => {
@@ -49,6 +51,10 @@ describe('customerService', () => {
   });
 
   describe('createCustomer', () => {
+    beforeEach(() => {
+      pool.getConnection.mockResolvedValue({ beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn(), destroy: jest.fn(),
+        query: jest.fn((sql, params) => sql.includes('GET_LOCK') ? Promise.resolve([[{ acquired: 1 }]]) : sql.includes('RELEASE_LOCK') ? Promise.resolve([[{ released: 1 }]]) : pool.query(sql, params)) });
+    });
     test('有编码时应直接使用', async () => {
       pool.query
         .mockResolvedValueOnce([{ insertId: 10 }])  // INSERT
@@ -64,7 +70,7 @@ describe('customerService', () => {
 
     test('无编码时应自动生成 KH+年月+序号', async () => {
       pool.query
-        .mockResolvedValueOnce([[{ max_seq: 5 }]])  // 查最大序号
+        .mockResolvedValueOnce([[{ max_sequence: '5' }]])  // MySQL may return aggregate values as strings
         .mockResolvedValueOnce([{ insertId: 11 }])  // INSERT
         .mockResolvedValueOnce([[{ id: 11, code: 'KH26060006', name: '新客户' }]]);  // SELECT
 
@@ -129,7 +135,7 @@ describe('customerService', () => {
 
   describe('deleteCustomer', () => {
     test('无关联订单时应软删除', async () => {
-      pool.query.mockResolvedValueOnce([[{ count: 0 }]]);
+      pool.query.mockResolvedValueOnce([[{ count: 0 }]]).mockResolvedValueOnce([[{ count: 0 }]]);
       softDelete.mockResolvedValueOnce();
 
       const result = await customerService.deleteCustomer(1);

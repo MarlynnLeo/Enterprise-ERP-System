@@ -34,6 +34,22 @@ describe('mobile theme runtime', () => {
     expect(api.post).toHaveBeenCalledWith('/auth/theme', {
       preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 14
     }, { signal: expect.any(AbortSignal) })
+    expect(theme.availableThemes.value.map(preset => preset.name)).toEqual(['workspace'])
+    expect(theme.isDark.value).toBe(false)
+    expect(document.documentElement.style.colorScheme).toBe('light')
+  })
+
+  test.each(['kacon', 'dark', 'tech', 'premium', 'nature', 'default', 'business', 'professional', 'vibrant'])('migrates inactive cached %s before displaying the app', preset => {
+    localStorage.setItem('theme_settings', JSON.stringify({ preset, theme: 'dark', primaryColor: '#FF0000', fontSize: 16 }))
+    document.documentElement.classList.add('dark', 'van-theme-dark')
+    themeModule.initTheme()
+    expect(document.documentElement.dataset.theme).toBe('workspace')
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(document.documentElement.classList.contains('van-theme-dark')).toBe(false)
+    expect(document.documentElement.classList.contains('van-theme-light')).toBe(true)
+    expect(JSON.parse(localStorage.getItem('theme_settings'))).toEqual({
+      preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 16
+    })
   })
 
   test('initializes and switches when storage access throws', async () => {
@@ -63,13 +79,13 @@ describe('mobile theme runtime', () => {
     const theme = themeModule.useTheme()
     const first = theme.setTheme('workspace')
     await flushPromises()
-    const second = theme.setTheme('dark')
+    const second = theme.setTheme('workspace', { settings: { fontSize: 16 } })
     await flushPromises()
-    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(document.documentElement.dataset.theme).toBe('workspace')
     expect(api.post).toHaveBeenCalledTimes(1)
     firstResponse.resolve({})
     await Promise.all([first, second])
-    expect(api.post.mock.calls.map(([, settings]) => settings.preset)).toEqual(['workspace', 'dark'])
+    expect(api.post.mock.calls.map(([, settings]) => settings.preset)).toEqual(['workspace', 'workspace'])
   })
 
   test('ignores responses and pending saves from an ended account session', async () => {
@@ -81,7 +97,7 @@ describe('mobile theme runtime', () => {
     api.post.mockReturnValueOnce(firstSave.promise)
     const first = themeModule.useTheme().setTheme('workspace')
     await flushPromises()
-    const second = themeModule.useTheme().setTheme('dark')
+    const second = themeModule.useTheme().setTheme('workspace', { settings: { fontSize: 16 } })
     themeModule.resetThemeForSession()
     response.resolve({ data: { preset: 'premium' } })
     firstSave.resolve({})
@@ -92,18 +108,18 @@ describe('mobile theme runtime', () => {
     expect(localStorage.getItem('theme_settings')).toBeNull()
     expect(api.post.mock.calls[0][2].signal.aborted).toBe(true)
     expect(api.get.mock.calls[0][1].signal.aborted).toBe(true)
-    expect(themeModule.useTheme().currentThemeName.value).toBe('kacon')
-    expect(document.documentElement.dataset.theme).toBe('kacon')
+    expect(themeModule.useTheme().currentThemeName.value).toBe('workspace')
+    expect(document.documentElement.dataset.theme).toBe('workspace')
   })
 
   test('new-account preferences load independently of a canceled old-account save', async () => {
     const oldSave = deferred()
     api.post.mockReturnValueOnce(oldSave.promise)
-    const update = themeModule.useTheme().setTheme('dark', { settings: { primaryColor: '#123456', fontSize: 18 } })
+    const update = themeModule.useTheme().setTheme('workspace', { settings: { primaryColor: '#123456', fontSize: 18 } })
     await flushPromises()
     themeModule.resetThemeForSession()
     expect(document.documentElement.classList.contains('dark')).toBe(false)
-    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#15803D')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#2563EB')
     expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('14px')
     api.get.mockResolvedValueOnce({ data: { preset: 'workspace' } })
     expect(await themeModule.loadThemeFromServer()).toBe(true)
@@ -112,11 +128,11 @@ describe('mobile theme runtime', () => {
     expect(themeModule.useTheme().currentThemeName.value).toBe('workspace')
   })
 
-  test('restores the classic theme and normalizes a shorthand color from local cache', async () => {
+  test('restores the classic theme and discards a custom cached color while preserving font size', async () => {
     localStorage.setItem('theme_settings', JSON.stringify({ preset: 'workspace', primaryColor: '#abc', fontSize: 16 }))
     themeModule.initTheme()
     expect(themeModule.useTheme().currentThemeName.value).toBe('workspace')
-    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#AABBCC')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#2563EB')
     expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('16px')
   })
 
@@ -126,7 +142,7 @@ describe('mobile theme runtime', () => {
     expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('14px')
   })
 
-  test.each(['constructor', 'unknown', ['workspace']])('does not switch or save an unregistered selection %p', async (preset) => {
+  test.each(['default', 'tech', 'business', 'vibrant', 'nature', 'dark', 'premium', 'professional', 'kacon', 'constructor', 'unknown', ['workspace']])('does not switch or save an unregistered selection %p', async (preset) => {
     await themeModule.useTheme().setTheme('workspace', { syncServer: false })
     expect(await themeModule.useTheme().setTheme(preset)).toBe(false)
     expect(themeModule.useTheme().currentThemeName.value).toBe('workspace')
@@ -155,19 +171,19 @@ describe('mobile theme runtime', () => {
     expect(api.get).toHaveBeenCalledTimes(2)
   })
 
-  test('uses the preset mode and preserves server custom colors and font size', async () => {
+  test('forces old server presets and custom colors to classic while preserving font size', async () => {
     api.get.mockResolvedValueOnce({ data: { preset: 'tech', theme: 'light', primaryColor: '#112233', fontSize: 16 } })
     expect(await themeModule.loadThemeFromServer()).toBe(true)
-    expect(themeModule.useTheme().isDark.value).toBe(true)
-    expect(document.documentElement.classList.contains('dark')).toBe(true)
-    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#112233')
+    expect(themeModule.useTheme().isDark.value).toBe(false)
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#2563EB')
     expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('16px')
     expect(document.documentElement.style.getPropertyValue('--color-on-primary')).toBe('#FFFFFF')
   })
 
-  test('uses dark button text for a light custom classic-theme color', async () => {
+  test('cannot change the fixed classic primary color through custom settings', async () => {
     await themeModule.useTheme().setTheme('workspace', { settings: { primaryColor: '#fff' } })
-    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#FFFFFF')
-    expect(document.documentElement.style.getPropertyValue('--color-on-primary')).toBe('#000000')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#2563EB')
+    expect(document.documentElement.style.getPropertyValue('--color-on-primary')).toBe('#FFFFFF')
   })
 })

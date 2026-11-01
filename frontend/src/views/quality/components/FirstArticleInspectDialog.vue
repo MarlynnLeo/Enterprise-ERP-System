@@ -8,9 +8,9 @@
   <AppDialog
     v-model="dialogVisible"
     title="首检检验"
-    mode="view"
+    mode="form"
     width="750px"
-    @close="handleClose"
+    @closed="!dialogVisible && handleClose()"
   >
     <el-descriptions :column="3" border class="mb-20">
       <el-descriptions-item label="检验单号">{{ inspection?.inspectionNo }}</el-descriptions-item>

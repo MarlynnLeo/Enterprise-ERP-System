@@ -168,8 +168,25 @@ const DEFAULT_FINANCE_CONFIG = {
 
   // ==================== 总账配置 ====================
   gl: {
-    // 单据类型
-    documentTypes: ['收款凭证', '付款凭证', '转账凭证'],
+    // 凭证字/凭证类型
+    voucherWords: ['记', '收', '付', '转'],
+    // 单据类型（包含业务源单据与财务单据）
+    documentTypes: [
+      '收款凭证',
+      '付款凭证',
+      '转账凭证',
+      'inventory_inbound',
+      'inventory_outbound',
+      'sales_outbound',
+      'purchase_receipt',
+      'purchase_invoice',
+      'outsourced_issue',
+      'outsourced_receipt',
+      'inventory_transfer',
+      'inventory_check',
+      'profit_loss_transfer',
+      'year_end_transfer',
+    ],
     // 凭证状态
     entryStatuses: [
       { label: '已过账', value: true },

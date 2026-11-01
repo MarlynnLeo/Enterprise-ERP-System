@@ -3,6 +3,7 @@
  * 业务写入银行流水后应调用 syncAccountBalance，避免仅依赖增量加减导致漂移。
  */
 const { logger } = require('../../utils/logger');
+const Decimal = require('decimal.js');
 
 const INCOME_TYPES = [
   '存款',
@@ -63,13 +64,18 @@ class BankBalanceService {
          MAX(transaction_date) AS last_transaction_date
        FROM bank_transactions
        WHERE bank_account_id = ?
-         AND (status IS NULL OR status = 'approved')`,
+         AND (status IS NULL OR status = 'approved')
+       FOR UPDATE`,
       [accountId]
     );
 
-    const opening = parseFloat(accounts[0].opening_balance) || 0;
-    const movement = parseFloat(balanceResult[0]?.movement) || 0;
-    const balance = Math.round((opening + movement) * 100) / 100;
+    // 账户行锁只串行化写入，不会刷新 InnoDB REPEATABLE READ 的一致性快照。
+    // 汇总也必须使用当前读，否则预算等先前 SELECT 建立的旧快照会漏掉已提交流水。
+    // 保持账户 -> 流水的加锁顺序，调用者必须在写入流水前先锁定账户。
+    const balance = new Decimal(accounts[0].opening_balance ?? 0)
+      .plus(balanceResult[0]?.movement ?? 0)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+      .toNumber();
     const lastDate = balanceResult[0]?.last_transaction_date || null;
 
     await connection.execute(

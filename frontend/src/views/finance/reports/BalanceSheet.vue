@@ -10,9 +10,9 @@
   <div class="module-page report-container">
     <PageHeader title="资产负债表" subtitle="查看资产负债状况">
       <template #actions>
-<el-button type="primary" @click="generateReport" v-permission="'finance:reports:view'">生成报表</el-button>
-          <el-button v-permission="'finance:reports:view'" @click="printReport" :disabled="!reportData.summary">打印报表</el-button>
-          <el-button v-permission="'finance:reports:view'" @click="exportExcel" :disabled="!reportData.summary">导出Excel</el-button>
+<el-button type="primary" :loading="loading" @click="generateReport" v-permission="'finance:reports:view'">生成报表</el-button>
+          <el-button v-permission="'finance:reports:view'" @click="printReport" :loading="printing" :disabled="loading || !reportData.summary">打印报表</el-button>
+          <el-button v-permission="'finance:reports:view'" @click="exportExcel" :loading="exporting" :disabled="loading || !reportData.summary">导出Excel</el-button>
       </template>
     </PageHeader>
 
@@ -21,6 +21,7 @@
       :model="queryParams"
       :expanded="showAdvancedSearch"
       :loading="loading"
+      :search-loading="loading"
       @update:expanded="showAdvancedSearch = $event"
       @search="generateReport"
       @reset="resetQuery"
@@ -62,14 +63,14 @@
     <el-card class="data-card" v-loading="loading">
       <div class="report-title" v-if="reportData.summary">
         <h1>资产负债表</h1>
-        <h3>{{ formatDate(queryParams.reportDate) }}</h3>
+        <h3>{{ formatDate(reportQuery.reportDate) }}</h3>
         <h4>单位：{{ unitText }}</h4>
       </div>
 
       <!-- 报表主体 -->
       <div class="report-body" v-if="reportData.summary">
-        <el-row>
-          <el-col :span="12">
+        <el-row :gutter="20">
+          <el-col :xs="24" :lg="12">
             <div class="report-section">
               <h3>资产</h3>
               <el-table
@@ -78,25 +79,29 @@
                 :show-header="true"
                 border
                 row-key="id"
-                :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
               >
-                <el-table-column prop="name" label="资产" width="280"></el-table-column>
-                <el-table-column label="行次" width="60">
+                <el-table-column type="selection" width="45" fixed="left" />
+                <el-table-column prop="name" label="资产" min-width="220">
+                  <template #default="scope">
+                    <div :style="{ paddingLeft: `${scope.row.level * 16}px` }">{{ scope.row.name }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="行次" width="60" align="center">
                   <template #default="scope">
                     {{ scope.row.rowNum }}
                   </template>
                 </el-table-column>
-                <el-table-column prop="amount" label="期末余额">
+                <el-table-column prop="amount" label="期末余额" min-width="140" align="right">
                   <template #default="scope">
                     {{ formatAmount(scope.row.amount) }}
                   </template>
                 </el-table-column>
-                <el-table-column prop="compareAmount" label="期初余额" v-if="queryParams.compareDate">
+                <el-table-column prop="compareAmount" label="期初余额" min-width="140" align="right" v-if="reportQuery.compareDate">
                   <template #default="scope">
                     {{ formatAmount(scope.row.compareAmount) }}
                   </template>
                 </el-table-column>
-                <el-table-column label="变动" v-if="queryParams.compareDate">
+                <el-table-column label="变动" min-width="140" align="right" v-if="reportQuery.compareDate">
                   <template #default="scope">
                     <span :class="getChangeClass(scope.row.change)">
                       {{ formatAmount(scope.row.change) }}
@@ -107,7 +112,7 @@
             </div>
           </el-col>
 
-          <el-col :span="12">
+          <el-col :xs="24" :lg="12">
             <div class="report-section">
               <h3>负债和所有者权益</h3>
               <el-table
@@ -116,25 +121,29 @@
                 :show-header="true"
                 border
                 row-key="id"
-                :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
               >
-                <el-table-column prop="name" label="负债和所有者权益" width="280"></el-table-column>
-                <el-table-column label="行次" width="60">
+                <el-table-column type="selection" width="45" fixed="left" />
+                <el-table-column prop="name" label="负债和所有者权益" min-width="220">
+                  <template #default="scope">
+                    <div :style="{ paddingLeft: `${scope.row.level * 16}px` }">{{ scope.row.name }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="行次" width="60" align="center">
                   <template #default="scope">
                     {{ scope.row.rowNum }}
                   </template>
                 </el-table-column>
-                <el-table-column prop="amount" label="期末余额">
+                <el-table-column prop="amount" label="期末余额" min-width="140" align="right">
                   <template #default="scope">
                     {{ formatAmount(scope.row.amount) }}
                   </template>
                 </el-table-column>
-                <el-table-column prop="compareAmount" label="期初余额" v-if="queryParams.compareDate">
+                <el-table-column prop="compareAmount" label="期初余额" min-width="140" align="right" v-if="reportQuery.compareDate">
                   <template #default="scope">
                     {{ formatAmount(scope.row.compareAmount) }}
                   </template>
                 </el-table-column>
-                <el-table-column label="变动" v-if="queryParams.compareDate">
+                <el-table-column label="变动" min-width="140" align="right" v-if="reportQuery.compareDate">
                   <template #default="scope">
                     <span :class="getChangeClass(scope.row.change)">
                       {{ formatAmount(scope.row.change) }}
@@ -156,258 +165,111 @@
 </template>
 
 <script setup>
-import { formatLocalDate } from '@/utils/format';
+import { ref, reactive, computed } from 'vue'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { financeApi } from '@/api'
+import printService from '@/services/printService'
+import { loadExcelJS } from '@/utils/lazyVendors'
+import { formatLocalDate } from '@/utils/format'
 import { ReportHelper } from '@/utils/commonHelpers'
 import { formatDate } from '@/utils/helpers/dateUtils'
+import { useGeneratedReport, formatReportAmount as formatAmount, validReportDate, downloadReportWorkbook } from './useGeneratedReport'
 
-import { ref, reactive, computed, onMounted } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index';
-import { financeApi } from '@/api';
-import printService from '@/services/printService';
-import { loadExcelJS } from '@/utils/lazyVendors';
-// 查询参数
-const queryParams = reactive({
-  reportDate: formatLocalDate(new Date()), // 默认为今天
-  compareDate: '',
-  unit: 1 // 默认单位为元
-});
+const queryParams = reactive({ reportDate: formatLocalDate(new Date()), compareDate: '', unit: 1 })
+const showAdvancedSearch = ref(false)
+const { reportData, reportQuery, loading, printing, exporting, clearReport, loadReport, withSnapshot, isActive } = useGeneratedReport(() => ({}))
+const assetData = computed(() => flattenBalanceRows(reportData.value.assets?.items || [], '资产'))
+const liabilityEquityData = computed(() => flattenBalanceRows([
+  ...(reportData.value.liabilities?.items || []), ...(reportData.value.equity?.items || [])
+], '负债和所有者权益'))
+const unitText = computed(() => ReportHelper.getUnitText(reportQuery.value.unit))
 
-// 报表数据
-const reportData = ref({});
-const loading = ref(false);
-const showAdvancedSearch = ref(false);
-
-// 计算资产数据和负债权益数据
-// 计算资产数据和负债权益数据
-const assetData = computed(() => {
-  return reportData.value.assets?.items || [];
-});
-
-const liabilityEquityData = computed(() => {
-  const liabilities = reportData.value.liabilities?.items || [];
-  const equity = reportData.value.equity?.items || [];
-  return [...liabilities, ...equity];
-});
-
-// 计算金额单位显示文本（使用公共工具函数）
-const unitText = computed(() => ReportHelper.getUnitText(queryParams.unit));
-
-// 生成报表
 const generateReport = async () => {
-  if (!queryParams.reportDate) {
-    ElMessage.warning('请选择报表日期');
-    return;
+  if (!validReportDate(queryParams.reportDate) || (queryParams.compareDate && !validReportDate(queryParams.compareDate))) {
+    ElMessage.warning('请选择有效的报表日期和比较日期')
+    return
   }
-
-  loading.value = true;
   try {
-    const response = await financeApi.reports.getBalanceSheet({
-      reportDate: queryParams.reportDate,
-      compareDate: queryParams.compareDate,
-      unit: queryParams.unit
-    });
-
-    // 确保 reportData 是对象
-    reportData.value = response.data || {};
+    await loadReport(queryParams, params => financeApi.reports.getBalanceSheet(params), data => {
+      if (!data?.summary || !['assets', 'liabilities', 'equity'].every(key => Array.isArray(data[key]?.items))) {
+        throw new Error('资产负债表数据不完整')
+      }
+      return data
+    })
   } catch (error) {
-    console.error('获取资产负债表数据失败:', error);
-    ElMessage.error('获取资产负债表数据失败');
-    // 出错时也确保 reportData 是对象
-    reportData.value = {};
-  } finally {
-    loading.value = false;
+    console.error('获取资产负债表数据失败:', error)
+    ElMessage.error('获取资产负债表数据失败')
   }
-};
-
+}
 const resetQuery = () => {
-  queryParams.reportDate = formatLocalDate(new Date());
-  queryParams.compareDate = '';
-  queryParams.unit = 1;
-  reportData.value = {};
-};
-
-const flattenBalanceRows = (rows, side, level = 0, result = []) => {
-  rows.forEach((item) => {
-    result.push({ ...item, side, level });
-    if (Array.isArray(item.children) && item.children.length) {
-      flattenBalanceRows(item.children, side, level + 1, result);
-    }
-  });
-  return result;
-};
-
-// 打印报表
+  clearReport()
+  Object.assign(queryParams, { reportDate: formatLocalDate(new Date()), compareDate: '', unit: 1 })
+}
+const flattenBalanceRows = (rows, side, level = 0) => rows.flatMap(({ children, hasChildren: _hasChildren, ...item }) => [
+  { ...item, side, level }, ...flattenBalanceRows(children || [], side, level + 1)
+])
 const printReport = async () => {
-  if (!reportData.value.summary) {
-    ElMessage.warning('没有可打印的数据');
-    return;
-  }
-
+  if (loading.value || !reportData.value.summary) return
   try {
-    const rows = [
-      ...flattenBalanceRows(assetData.value, '资产'),
-      ...flattenBalanceRows(liabilityEquityData.value, '负债和所有者权益')
-    ];
-    const html = await printService.generateByDefaultTemplate('finance', 'balance_sheet', {
-      report_date: formatDate(queryParams.reportDate),
-      compare_date: queryParams.compareDate ? formatDate(queryParams.compareDate) : '',
-      unit_text: unitText.value,
-      total_assets: formatAmount(reportData.value.summary?.totalAssets ?? reportData.value.summary?.assetsTotal ?? 0),
-      total_liabilities_equity: formatAmount(reportData.value.summary?.totalLiabilitiesEquity ?? reportData.value.summary?.liabilitiesEquityTotal ?? 0),
-      print_time: new Date().toLocaleString(),
-      items: rows.map((item, index) => ({
-        index: index + 1,
-        side: item.side,
-        name: `${item.level ? '  '.repeat(item.level) : ''}${item.name || ''}`,
-        row_num: item.rowNum || '',
-        amount: formatAmount(item.amount),
-        compare_amount: queryParams.compareDate ? formatAmount(item.compareAmount) : '',
-        change_amount: queryParams.compareDate ? formatAmount(item.change) : ''
-      }))
-    });
-    printService.previewDocument(html);
-    ElMessage.success('打印预览已打开');
+    await withSnapshot('print', async ({ data, query }) => {
+      const rows = [...flattenBalanceRows(data.assets.items, '资产'), ...flattenBalanceRows([...data.liabilities.items, ...data.equity.items], '负债和所有者权益')]
+      const html = await printService.generateByDefaultTemplate('finance', 'balance_sheet', {
+        report_date: formatDate(query.reportDate),
+        compare_date: query.compareDate ? formatDate(query.compareDate) : '',
+        unit_text: ReportHelper.getUnitText(query.unit),
+        total_assets: formatAmount(data.summary.assetsTotal ?? data.summary.totalAssets),
+        total_liabilities_equity: formatAmount(data.summary.liabilitiesAndEquityTotal ?? data.summary.totalLiabilitiesEquity ?? data.summary.liabilitiesEquityTotal),
+        print_time: new Date().toLocaleString(),
+        items: rows.map((item, index) => ({
+          index: index + 1, side: item.side,
+          name: `${'  '.repeat(item.level)}${item.name || ''}`, row_num: item.rowNum || '',
+          amount: formatAmount(item.amount),
+          compare_amount: query.compareDate ? formatAmount(item.compareAmount) : '',
+          change_amount: query.compareDate ? formatAmount(item.change) : ''
+        }))
+      })
+      if (isActive()) { printService.previewDocument(html); ElMessage.success('打印预览已打开') }
+    })
   } catch (error) {
-    console.error('打印资产负债表失败:', error);
-    ElMessage.error('打印资产负债表失败');
+    console.error('打印资产负债表失败:', error)
+    if (isActive()) ElMessage.error('打印资产负债表失败')
   }
-};
-
-// 导出Excel
+}
 const exportExcel = async () => {
+  if (loading.value || !reportData.value.summary) return
   try {
-    const ExcelJS = await loadExcelJS();
-    const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet('资产负债表');
-
-    // 添加标题
-    worksheet.mergeCells('A1:F1');
-    worksheet.getCell('A1').value = '资产负债表';
-    worksheet.getCell('A1').font = { size: 16, bold: true };
-    worksheet.getCell('A1').alignment = { horizontal: 'center' };
-
-    // 添加报表日期
-    worksheet.mergeCells('A2:F2');
-    worksheet.getCell('A2').value = `报表日期: ${formatDate(queryParams.reportDate)}`;
-    worksheet.getCell('A2').alignment = { horizontal: 'center' };
-
-    // 添加单位
-    worksheet.mergeCells('A3:F3');
-    worksheet.getCell('A3').value = `单位: ${unitText.value}`;
-    worksheet.getCell('A3').alignment = { horizontal: 'center' };
-
-    // 空行
-    worksheet.addRow([]);
-
-    // 添加资产数据
-    const assetRows = prepareExcelData(assetData.value, '资产');
-    assetRows.forEach(row => {
-      worksheet.addRow([row.A, row.B, row.C, row.D, row.E, row.F]);
-    });
-
-    // 空行
-    worksheet.addRow([]);
-
-    // 添加负债和所有者权益数据
-    const liabilityEquityRows = prepareExcelData(liabilityEquityData.value, '负债和所有者权益');
-    liabilityEquityRows.forEach(row => {
-      worksheet.addRow([row.A, row.B, row.C, row.D, row.E, row.F]);
-    });
-
-    // 设置列宽
-    worksheet.columns = [
-      { width: 25 },
-      { width: 10 },
-      { width: 15 },
-      { width: 15 },
-      { width: 15 },
-      { width: 15 }
-    ];
-
-    // 生成并下载文件
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `资产负债表_${queryParams.reportDate}.xlsx`;
-    link.click();
-    window.URL.revokeObjectURL(url);
+    await withSnapshot('export', async ({ data, query }) => {
+      const ExcelJS = await loadExcelJS()
+      if (!isActive()) return
+      const workbook = new ExcelJS.Workbook()
+      const worksheet = workbook.addWorksheet('资产负债表')
+      worksheet.addRow(['资产负债表'])
+      worksheet.addRow([`报表日期: ${formatDate(query.reportDate)}`])
+      worksheet.addRow([`单位: ${ReportHelper.getUnitText(query.unit)}`])
+      if (query.compareDate) worksheet.addRow([`比较日期: ${formatDate(query.compareDate)}`])
+      for (let row = 1; row <= (query.compareDate ? 4 : 3); row++) {
+        worksheet.mergeCells(`A${row}:${query.compareDate ? 'F' : 'C'}${row}`)
+        worksheet.getRow(row).alignment = { horizontal: 'center' }
+      }
+      worksheet.getRow(1).font = { size: 16, bold: true }
+      for (const [title, items] of [['资产', data.assets.items], ['负债和所有者权益', [...data.liabilities.items, ...data.equity.items]]]) {
+        worksheet.addRow([])
+        worksheet.addRow(query.compareDate ? [title, '行次', '期末余额', '期初余额', '变动', '变动率(%)'] : [title, '行次', '期末余额'])
+        flattenBalanceRows(items, title).forEach(item => {
+          const row = [`${'  '.repeat(item.level)}${item.name || ''}`, item.rowNum, formatAmount(item.amount)]
+          if (query.compareDate) row.push(formatAmount(item.compareAmount), formatAmount(item.change), item.changePercent ?? 'N/A')
+          worksheet.addRow(row)
+        })
+      }
+      worksheet.columns = [{ width: 30 }, { width: 10 }, ...Array.from({ length: query.compareDate ? 4 : 1 }, () => ({ width: 18 }))]
+      await downloadReportWorkbook(workbook, `资产负债表_${query.reportDate}.xlsx`, isActive)
+    })
   } catch (error) {
-    console.error('导出Excel失败:', error);
-    ElMessage.error('导出Excel失败');
+    console.error('导出Excel失败:', error)
+    if (isActive()) ElMessage.error('导出Excel失败')
   }
-};
-
-// 准备Excel数据
-const prepareExcelData = (data, sectionTitle) => {
-  const rows = [
-    { A: sectionTitle, B: '行次', C: '期末余额', D: '期初余额', E: '变动', F: '变动率(%)' }
-  ];
-
-  data.forEach(item => {
-    const change = item.change || (item.amount - (item.compareAmount || 0));
-    const changeRate = item.changePercent || (item.compareAmount ? (change / Math.abs(item.compareAmount) * 100).toFixed(2) : 'N/A');
-
-    rows.push({
-      A: item.name,
-      B: item.rowNum,
-      C: formatAmount(item.amount),
-      D: formatAmount(item.compareAmount),
-      E: formatAmount(change),
-      F: changeRate
-    });
-
-    // 处理子项
-    if (item.children && item.children.length) {
-      item.children.forEach(child => {
-        const childChange = child.change || (child.amount - (child.compareAmount || 0));
-        const childChangeRate = child.changePercent || (child.compareAmount ? (childChange / Math.abs(child.compareAmount) * 100).toFixed(2) : 'N/A');
-
-        rows.push({
-          A: '  ' + child.name, // 增加缩进
-          B: child.rowNum,
-          C: formatAmount(child.amount),
-          D: formatAmount(child.compareAmount),
-          E: formatAmount(childChange),
-          F: childChangeRate
-        });
-      });
-    }
-  });
-
-  return rows;
-};
-
-// 格式化日期
-// formatDate 已统一引用公共实现;
-
-// 格式化金额
-const formatAmount = (amount) => {
-  if (amount === undefined || amount === null) return '-';
-
-  // 换算单位
-  const convertedAmount = amount / queryParams.unit;
-
-  // 格式化为千分位
-  return convertedAmount.toLocaleString('zh-CN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
-};
-
-// 获取变动金额的样式
-const getChangeClass = (change) => {
-  if (change > 0) return 'positive-change';
-  if (change < 0) return 'negative-change';
-  return '';
-};
-
-// 页面加载时执行
-onMounted(() => {
-  // 可以选择自动加载报表，也可以等用户点击按钮
-  // generateReport();
-});
+}
+const getChangeClass = change => change > 0 ? 'positive-change' : change < 0 ? 'negative-change' : ''
 </script>
 
 <style scoped>

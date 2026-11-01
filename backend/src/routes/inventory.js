@@ -542,7 +542,7 @@ router.post(
 router.post(
   '/check/:id/adjust',
   authenticateToken,
-  requirePermission('inventory:check:update'),
+  requirePermission('inventory:stock:adjust'),
   inventoryCheckController.adjustInventory
 );
 

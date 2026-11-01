@@ -103,6 +103,14 @@ class GlobalConfigManager {
     return await this.init();
   }
 
+  updateAccountCodes(accountCodes) {
+    if (!this.isInitialized) return;
+    this.config = this._deepFreeze({
+      ...this.config,
+      accounting: { ...this.config.accounting, accounts: { ...accountCodes } },
+    });
+  }
+
   _deepFreeze(obj) {
     Object.keys(obj).forEach((prop) => {
       const val = obj[prop];

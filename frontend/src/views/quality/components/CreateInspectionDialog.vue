@@ -17,7 +17,7 @@
     title="新建来料检验单"
     mode="form"
     width="650px"
-    @close="handleClose"
+    @closed="!dialogVisible && handleClose()"
   >
     <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
       <el-form-item label="采购单号" prop="purchaseOrderNo">

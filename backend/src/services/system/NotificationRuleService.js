@@ -24,7 +24,8 @@ class NotificationRuleService {
    * 获取规则列表（分页/筛选）
    */
   async getRules(params = {}) {
-    const { keyword, event_type, is_active, page = 1, pageSize = 20 } = params;
+    const { keyword, event_type, is_active, page = 1 } = params;
+    const pageSize = params.page_size ?? params.pageSize ?? 20;
     const pagination = parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
 
     const conditions = ['deleted_at IS NULL'];

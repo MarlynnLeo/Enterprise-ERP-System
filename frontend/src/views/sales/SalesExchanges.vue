@@ -78,15 +78,16 @@
       </el-card>
     </div>
     <!-- 换货单表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="销售换货管理" :loading="loading" :batch-actions="batchActions" :batch-refresh="fetchData"
+        ref="exchangeTableRef"
         :data="exchangeRecords"
         border
         class="table-row-click w-full"
         v-loading="loading"
         table-layout="fixed"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <el-table-column prop="exchangeNo" label="换货单号" width="150" fixed />
         <el-table-column prop="orderNo" label="原订单号" width="150" />
         <el-table-column prop="customerName" label="客户名称" min-width="150" />
@@ -121,10 +122,8 @@
             <el-tag :type="getStatusType(scope.row.status)">{{ getStatusText(scope.row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
-            
+        <template #actions="scope">
+
             <!-- 待处理状态：可以开始处理 -->
             <el-button
               v-if="canResubmitExchange(scope.row)"
@@ -173,8 +172,7 @@
               编辑
             </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -194,14 +192,14 @@
       </div>
     </el-card>
     <!-- 创建/编辑换货单对话框 -->
-    <AppDialog
+    <AppDialog :loading="dialogLoading"
       v-model="dialogVisible"
       :title="dialogTitle"
       mode="form"
       wide
       :before-close="handleDialogClose"
     >
-      <div v-loading="dialogLoading">
+      <div :aria-busy="dialogLoading">
       <el-form
         ref="exchangeFormRef"
         :model="exchangeForm"
@@ -414,8 +412,11 @@
       mode="view"
       content-width="wide"
       :detail-navigation="exchangeViewNavigation"
+      :detail-source="exchangeTableRef"
+      :detail-record="currentExchange"
+      :detail-loading="detailDialogLoading || statusUpdating"
     >
-      <div v-loading="detailDialogLoading">
+      <div :aria-busy="detailDialogLoading">
       <el-descriptions :column="3" border v-if="currentExchange">
         <el-descriptions-item label="换货单号">{{ currentExchange.exchangeNo || '未生成换货单号' }}</el-descriptions-item>
         <el-descriptions-item label="原订单号">{{ currentExchange.orderNo }}</el-descriptions-item>
@@ -534,7 +535,6 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="detailDialogVisible = false">关闭</el-button>
-          <el-button v-if="detailDialogVisible && !detailDialogLoading && canResubmitExchange(currentExchange)" type="warning" :loading="statusUpdating" @click="handleComplete(currentExchange)">重新提交审批</el-button>
         </span>
       </template>
     </AppDialog>
@@ -595,6 +595,7 @@
     <!-- 选择订单对话框 -->
     <AppDialog
       v-model="orderDialog.visible"
+      :loading="orderPicker.loading.value"
       title="选择已完成出库的订单"
       mode="form"
       wide
@@ -646,6 +647,8 @@
   </div>
 </template>
 <script setup>
+import { toRef } from 'vue'
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -665,6 +668,7 @@ import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPane
 const authStore = useAuthStore()
 const statusUpdating = ref(false)
 let detailRequestSequence = 0
+let detailLoadedForSession = false
 let listRequestSequence = 0
 const canResubmitExchange = row => Boolean(row?.id) && authStore.hasPermission('sales:exchanges:update') &&
   row.status === 'completed' && row.financeStatus === 'rejected' && [true, 1].includes(row.canResubmitInventory)
@@ -707,6 +711,8 @@ const formatExchangeLineAmount = (quantity, unitPrice, taxPercent) => formatCurr
 // 对话框相关
 const dialogVisible = ref(false)
 const dialogLoading = ref(false)
+const exchangeEditor = useDialogLoadSession(dialogVisible, dialogLoading)
+onDeactivated(() => { dialogVisible.value = false; exchangeEditor.invalidate() })
 const detailDialogVisible = ref(false)
 const detailDialogLoading = ref(false)
 const dialogTitle = ref('')
@@ -715,6 +721,7 @@ const submitLoading = ref(false)
 const exchangeFormRef = ref()
 // 当前查看的换货单
 const currentExchange = ref(null)
+const exchangeTableRef = ref(null)
 // 订单选项
 const orderOptions = ref([])
 // 选中的订单信息
@@ -728,6 +735,8 @@ const orderDialog = ref({
   total: 0,
   list: []
 })
+const orderPicker = useDialogLoadSession(toRef(orderDialog.value, 'visible'))
+onDeactivated(() => { orderDialog.value.visible = false; orderPicker.invalidate() })
 // 换货单表单
 const exchangeForm = ref({
   id: '',
@@ -895,6 +904,7 @@ onMounted(() => {
 })
 // 创建新换货单
 const handleCreate = () => {
+  exchangeEditor.invalidate()
   isEdit.value = false
   dialogTitle.value = '新增换货单'
   resetForm()
@@ -903,13 +913,14 @@ const handleCreate = () => {
 // 编辑换货单
 const handleEdit = async (row) => {
   detailDialogVisible.value = false
-  dialogVisible.value = true
-  dialogLoading.value = true
+  const session = exchangeEditor.begin()
+  if (!session) return
   isEdit.value = true
   dialogTitle.value = '编辑换货单'
   try {
     // 调用API获取完整的换货单详情（包括退回商品和换出商品）
     const response = await salesApi.getExchange(row.id)
+    if (!session.isCurrent()) return
     const exchangeData = response.data || response
     // 填充表单数据
     exchangeForm.value = {
@@ -950,21 +961,21 @@ const handleEdit = async (row) => {
         unitPrice: isBlankAmount(item.unitPrice ?? item.price) ? null : (item.unitPrice ?? item.price)
       }))
   } catch (error) {
+    if (!session.isCurrent()) return
     console.error('获取换货单详情失败:', error)
     ElMessage.error('获取换货单详情失败')
     dialogVisible.value = false
   } finally {
-    dialogLoading.value = false
+    session.finish()
   }
 }
 // 查看换货单详情
 const handleView = async (row) => {
   if (!row?.id || !authStore.hasPermission('sales:exchanges:view')) return
   const request = ++detailRequestSequence
+  const keepDetail = detailLoadedForSession
   detailDialogVisible.value = true
   detailDialogLoading.value = true
-  currentExchange.value = null
-  setCurrentViewExchange(row)
   try {
     // 调用API获取完整的换货单详情
     const response = await salesApi.getExchange(row.id)
@@ -986,19 +997,21 @@ const handleView = async (row) => {
       remark: exchangeData.remarks || exchangeData.remark,
       items: exchangeData.items || []
     }
+    setCurrentViewExchange(row)
+    detailLoadedForSession = true
   } catch (error) {
     if (request !== detailRequestSequence || !detailDialogVisible.value) return
     console.error('获取换货单详情失败:', error)
     ElMessage.error('获取换货单详情失败')
-    detailDialogVisible.value = false
+    if (!keepDetail) detailDialogVisible.value = false
   } finally {
     if (request === detailRequestSequence) detailDialogLoading.value = false
   }
 }
 
 const clearExchangeDetail = () => {
+  detailLoadedForSession = false
   detailRequestSequence += 1
-  currentExchange.value = null
   detailDialogLoading.value = false
 }
 watch(detailDialogVisible, visible => { if (!visible) clearExchangeDetail() }, { flush: 'sync' })
@@ -1027,6 +1040,17 @@ const exchangeViewNavigation = computed(() => ({
   next: handleViewNext
 }))
 // 处理换货单
+const batchActions = [
+  { key: 'process', label: '开始处理', type: 'primary', permission: 'sales:exchanges:update',
+    canRun: row => row.status === 'pending', execute: row => salesApi.updateExchangeStatus(row.id, 'processing') },
+  { key: 'complete', label: '完成换货', type: 'success', permission: 'sales:exchanges:update',
+    canRun: row => row.status === 'processing', execute: row => salesApi.updateExchangeStatus(row.id, 'completed') },
+  { key: 'resubmit', label: '重新提交库存审核', type: 'warning', permission: 'sales:exchanges:update',
+    canRun: canResubmitExchange, execute: row => salesApi.updateExchangeStatus(row.id, 'completed') },
+  { key: 'reject', label: '拒绝', type: 'warning', permission: 'sales:exchanges:update',
+    canRun: row => row.status === 'processing', fields: [{ key: 'reason', label: '拒绝原因', type: 'textarea', required: true }],
+    execute: (row, values) => salesApi.updateExchange(row.id, { status: 'rejected', remarks: `${row.remark || ''}\n拒绝原因：${values.reason}` }) }
+]
 const handleProcess = async (row) => {
   if (!row?.id || row.status !== 'pending' || statusUpdating.value || !authStore.hasPermission('sales:exchanges:update')) return
   statusUpdating.value = true
@@ -1105,7 +1129,6 @@ const resetForm = () => {
 // 关闭对话框
 const handleDialogClose = () => {
   dialogVisible.value = false
-  resetForm()
 }
 // 打开订单选择对话框
 const openOrderDialog = async () => {
@@ -1116,6 +1139,8 @@ const openOrderDialog = async () => {
 }
 // 加载已完成出库的订单
 const loadCompletedOrders = async () => {
+  const session = orderPicker.begin()
+  if (!session) return
   try {
     const params = {
       page: orderDialog.value.page,
@@ -1124,6 +1149,7 @@ const loadCompletedOrders = async () => {
       status: 'completed' // 只查询已完成的出库单
     }
     const response = await salesApi.getOutbounds(params)
+    if (!session.isCurrent()) return
     const data = response.data || {}
     const items = parseListData(response, { enableLog: false })
     // 从出库单中提取唯一的订单信息
@@ -1145,11 +1171,11 @@ const loadCompletedOrders = async () => {
     orderDialog.value.list = Array.from(uniqueOrders.values())
     orderDialog.value.total = Number(data.total ?? orderDialog.value.list.length ?? 0)
   } catch (error) {
+    if (!session.isCurrent()) return
     console.error('获取已完成出库订单失败:', error)
     ElMessage.error('获取订单数据失败')
-    // 清空数据
-    orderDialog.value.list = []
-    orderDialog.value.total = 0
+  } finally {
+    session.finish()
   }
 }
 // 订单页面大小变化

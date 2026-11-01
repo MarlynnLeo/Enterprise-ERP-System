@@ -3,7 +3,7 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
  * 策略字段管理composable
  * 包含策略字段的CRUD操作
  */
-import { ref, reactive, nextTick } from 'vue';
+import { ref, reactive, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { financeApi } from '@/api/finance';
@@ -18,25 +18,27 @@ export function useStrategyFields() {
     const dialogVisible = ref(false);
     const submitting = ref(false);
     const formRef = ref(null);
+    let formSession = 0;
+    watch(dialogVisible, () => { formSession++; }, { flush: 'sync' });
 
     const form = reactive({
         id: null,
-        field_name: '',
-        field_label: '',
-        field_type: 'amount',
+        fieldName: '',
+        fieldLabel: '',
+        fieldType: 'amount',
         unit: '元',
-        sort_order: 999,
+        sortOrder: 999,
         description: '',
-        is_additive: 1
+        isAdditive: 1
     });
 
     const rules = {
-        field_label: [{ required: true, message: '请输入显示标签', trigger: 'blur' }],
-        field_name: [
+        fieldLabel: [{ required: true, message: '请输入显示标签', trigger: 'blur' }],
+        fieldName: [
             { required: true, message: '请输入字段名', trigger: 'blur' },
             { pattern: /^[a-z_][a-z0-9_]*$/i, message: '只能包含英文字母、数字和下划线', trigger: 'blur' }
         ],
-        field_type: [{ required: true, message: '请选择字段类型', trigger: 'change' }],
+        fieldType: [{ required: true, message: '请选择字段类型', trigger: 'change' }],
         unit: [{ required: true, message: '请输入单位', trigger: 'blur' }]
     };
 
@@ -69,87 +71,98 @@ export function useStrategyFields() {
     const resetForm = () => {
         Object.assign(form, {
             id: null,
-            field_name: '',
-            field_label: '',
-            field_type: 'amount',
+            fieldName: '',
+            fieldLabel: '',
+            fieldType: 'amount',
             unit: '元',
-            sort_order: 999,
+            sortOrder: 999,
             description: '',
-            is_additive: 1
+            isAdditive: 1
         });
     };
 
     // 打开新增对话框
     const handleAdd = () => {
+        if (submitting.value) return;
         resetForm();
         dialogVisible.value = true;
     };
 
     // 打开编辑对话框
     const handleEdit = (row) => {
+        if (submitting.value) return;
+        resetForm();
         Object.assign(form, row);
         dialogVisible.value = true;
     };
 
     // 删除策略字段
     const handleDelete = async (row) => {
+        if (!row?.id || submitting.value) return;
+        submitting.value = true;
         try {
             await ElMessageBox.confirm(
-                `确定要删除策略字段"${row.field_label}"吗?`,
+                `确定要删除策略字段"${row.fieldLabel}"吗?`,
                 '确认删除',
                 { type: 'warning' }
             );
             await financeApi.deleteStrategyField(row.id);
             ElMessage.success('删除成功');
-            loadFields();
-            loadAvailableFields();
+            await Promise.all([loadFields(), loadAvailableFields()]);
         } catch (error) {
-            if (error !== 'cancel') {
+            if (error !== 'cancel' && error !== 'close') {
                 ElMessage.error(getApiErrorMessage(error, '删除失败'));
             }
+        } finally {
+            submitting.value = false;
         }
     };
 
     // 切换启用状态
     const handleToggle = async (row, nextStatus = row.isActive === 1 ? 0 : 1) => {
+        if (!row?.id || submitting.value || Number(row.isActive) === Number(nextStatus)) return;
         const previousStatus = row.isActive;
-        row.isActive = nextStatus;
+        submitting.value = true;
         try {
             await financeApi.toggleStrategyField(row.id);
-            await nextTick();
-            loadAvailableFields();
+            row.isActive = nextStatus;
+            await loadAvailableFields();
         } catch {
             row.isActive = previousStatus;
             ElMessage.error('操作失败');
-            loadFields();
+            await loadFields();
+        } finally {
+            submitting.value = false;
         }
     };
 
     // 保存策略字段
     const save = async () => {
-        if (!formRef.value) return;
-
-        await formRef.value.validate(async (valid) => {
-            if (!valid) return;
-
-            submitting.value = true;
-            try {
-                if (form.id) {
-                    await financeApi.updateStrategyField(form.id, form);
-                    ElMessage.success('策略字段更新成功');
-                } else {
-                    await financeApi.createStrategyField(form);
-                    ElMessage.success('策略字段创建成功');
-                }
-                dialogVisible.value = false;
-                loadFields();
-                loadAvailableFields();
-            } catch (error) {
-                ElMessage.error(getApiErrorMessage(error, '保存失败'));
-            } finally {
-                submitting.value = false;
+        if (!formRef.value || submitting.value || !dialogVisible.value) return;
+        submitting.value = true;
+        const session = formSession;
+        try {
+            if (!(await formRef.value.validate().catch(() => false))) return;
+            if (session !== formSession || !dialogVisible.value) return;
+            if (form.sortOrder == null || form.sortOrder === '' || !Number.isInteger(Number(form.sortOrder)) || Number(form.sortOrder) < 0 || Number(form.sortOrder) > 999) {
+                ElMessage.warning('排序必须为 0 到 999 的整数');
+                return;
             }
-        });
+            const payload = Object.fromEntries(['fieldName', 'fieldLabel', 'fieldType', 'unit', 'sortOrder', 'description', 'isAdditive'].map(key => [key, form[key]]));
+            if (form.id) {
+                await financeApi.updateStrategyField(form.id, payload);
+                ElMessage.success('策略字段更新成功');
+            } else {
+                await financeApi.createStrategyField(payload);
+                ElMessage.success('策略字段创建成功');
+            }
+            if (session === formSession) dialogVisible.value = false;
+            await Promise.all([loadFields(), loadAvailableFields()]);
+        } catch (error) {
+            ElMessage.error(getApiErrorMessage(error, '保存失败'));
+        } finally {
+            submitting.value = false;
+        }
     };
 
     // 通过ID获取字段
@@ -160,7 +173,7 @@ export function useStrategyFields() {
     // 获取字段标签
     const getFieldLabel = (fieldId) => {
         const field = getFieldById(fieldId);
-        return field.field_label ? `${field.field_label} (${field.unit})` : '';
+        return field.fieldLabel ? `${field.fieldLabel} (${field.unit})` : '';
     };
 
     // 处理字段选择变更
@@ -183,10 +196,10 @@ export function useStrategyFields() {
 
             if (value > 0) {
                 // 判断该字段是否参与成本计算
-                if (field.is_additive === 1 || field.is_additive === undefined) {
-                    if (field.field_type === 'percentage') {
+                if (field.isAdditive === 1 || field.isAdditive === undefined) {
+                    if (field.fieldType === 'percentage') {
                         adjustedCost += baseCost * (value / 100);
-                    } else if (field.field_type === 'amount') {
+                    } else if (field.fieldType === 'amount') {
                         adjustedCost += value;
                     }
                 }
@@ -201,11 +214,9 @@ export function useStrategyFields() {
         return selectedFieldIds.value
             .map(fieldId => {
                 const field = getFieldById(fieldId);
-                const value = Number(field.value) || 0;
-                if (value > 0) {
-                    return { field_id: fieldId, field_value: value };
-                }
-                return null;
+                const value = field.value == null || field.value === '' ? field.value : Number(field.value);
+                // Keep invalid selected values so submit validation can explain them.
+                return value === 0 ? null : { fieldId: fieldId, fieldValue: value };
             })
             .filter(item => item !== null);
     };
@@ -225,10 +236,10 @@ export function useStrategyFields() {
 
         const ids = [];
         strategies.forEach(strategyData => {
-            const field = availableFields.value.find(f => f.id === strategyData.field_id);
+            const field = availableFields.value.find(f => f.id === strategyData.fieldId);
             if (field) {
                 field.selected = true;
-                field.value = Number(strategyData.field_value);
+                field.value = Number(strategyData.fieldValue);
                 ids.push(field.id);
             }
         });

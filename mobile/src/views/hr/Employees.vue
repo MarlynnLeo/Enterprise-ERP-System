@@ -32,17 +32,17 @@
       title: 'name',
       subtitle: 'employeeNo',
       icon: 'contact',
-      status: 'employment_status',
+      status: 'employmentStatus',
 
       details: [
         { label: '部门', field: 'departmentName' },
         { label: '职位', field: 'position' },
-        { label: '入职时间', field: 'join_date', type: 'date' }
+        { label: '入职时间', field: 'joinDate', type: 'date' }
       ],
 
       tags: [
         {
-          field: 'employment_status',
+          field: 'employmentStatus',
           type: 'status',
           map: {
             active: { text: '在职', color: 'success' },
@@ -55,12 +55,12 @@
     },
 
     headerActions: [
-      { icon: 'plus', label: '新员工入职', action: 'create', handler: () => router.push('/hr/employees/create') }
+      { icon: 'plus', label: '新员工入职', action: 'create', permission: 'hr:employees:create', handler: () => router.push('/hr/employees/create') }
     ]
   }))
 
   const loadEmployees = async (params) => {
-    const apiParams = { keyword: params.search, status: params.status }
+    const apiParams = { keyword: params.search, status: params.status, page: params.page, pageSize: params.pageSize }
     if (apiParams.status === 'all') {
       delete apiParams.status
     }

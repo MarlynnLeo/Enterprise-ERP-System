@@ -762,7 +762,7 @@ const updateReturnStatus = async (req, res) => {
     if (newStatus === STATUS.PURCHASE_RETURN.COMPLETED) {
       // 获取退货单基本信息,包括关联的入库单ID
       const returnQuery =
-        'SELECT return_no, return_date, warehouse_id, receipt_id, source_type FROM purchase_returns WHERE id = ? AND deleted_at IS NULL';
+        'SELECT return_no, return_date, warehouse_id, receipt_id, source_type, supplier_id, supplier_name FROM purchase_returns WHERE id = ? AND deleted_at IS NULL';
       const [returnResult] = await connection.query(returnQuery, [id]);
 
       if (returnResult.length === 0) {
@@ -850,6 +850,8 @@ const updateReturnStatus = async (req, res) => {
             transactionType: 'purchase_return',
             referenceNo: returnNo,
             referenceType: 'purchase_return',
+            supplierId: returnResult[0].supplier_id,
+            supplierName: returnResult[0].supplier_name,
             operator: getRequestActorLabel(req),
             remark: `采购退货：${returnNo}`,
             unitId,

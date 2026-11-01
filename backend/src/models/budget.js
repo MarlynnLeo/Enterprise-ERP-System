@@ -153,6 +153,38 @@ function parseOffset(value) {
   return parsed;
 }
 
+function buildBudgetListFilter(filters = {}) {
+  let sql = '';
+  const params = [];
+
+  for (const field of ['budget_year', 'budget_type']) {
+    if (filters[field]) {
+      sql += ` AND b.${field} = ?`;
+      params.push(filters[field]);
+    }
+  }
+  if (filters.status) {
+    sql += ' AND b.status = ?';
+    params.push(getBudgetStatusValue(filters.status));
+  }
+  if (filters.department_id) {
+    sql += ` AND (
+      b.department_id = ?
+      OR EXISTS (
+        SELECT 1 FROM budget_details bd_filter
+        WHERE bd_filter.budget_id = b.id AND bd_filter.department_id = ?
+      )
+    )`;
+    params.push(filters.department_id, filters.department_id);
+  }
+  if (filters.keyword) {
+    sql += ' AND (b.budget_no LIKE ? OR b.budget_name LIKE ?)';
+    const keyword = `%${filters.keyword}%`;
+    params.push(keyword, keyword);
+  }
+  return { sql, params };
+}
+
 const budgetModel = {
   // ==================== 预算主表操作 ====================
 
@@ -265,39 +297,8 @@ const budgetModel = {
         WHERE 1=1
       `;
 
-      const params = [];
-
-      if (filters.budget_year) {
-        query += ' AND b.budget_year = ?';
-        params.push(filters.budget_year);
-      }
-
-      if (filters.budget_type) {
-        query += ' AND b.budget_type = ?';
-        params.push(filters.budget_type);
-      }
-
-      if (filters.status) {
-        query += ' AND b.status = ?';
-        params.push(getBudgetStatusValue(filters.status));
-      }
-
-      if (filters.department_id) {
-        query += ` AND (
-          b.department_id = ?
-          OR EXISTS (
-            SELECT 1 FROM budget_details bd_filter
-            WHERE bd_filter.budget_id = b.id AND bd_filter.department_id = ?
-          )
-        )`;
-        params.push(filters.department_id, filters.department_id);
-      }
-
-      if (filters.keyword) {
-        query += ' AND (b.budget_no LIKE ? OR b.budget_name LIKE ?)';
-        const keyword = `%${filters.keyword}%`;
-        params.push(keyword, keyword);
-      }
+      const { sql, params } = buildBudgetListFilter(filters);
+      query += sql;
 
       query += ' ORDER BY b.created_at DESC';
 
@@ -331,45 +332,40 @@ const budgetModel = {
    */
   getBudgetsCount: async (filters = {}) => {
     try {
-      let query = 'SELECT COUNT(*) as total FROM budgets WHERE 1=1';
-      const params = [];
-
-      if (filters.budget_year) {
-        query += ' AND budget_year = ?';
-        params.push(filters.budget_year);
-      }
-
-      if (filters.budget_type) {
-        query += ' AND budget_type = ?';
-        params.push(filters.budget_type);
-      }
-
-      if (filters.status) {
-        query += ' AND status = ?';
-        params.push(getBudgetStatusValue(filters.status));
-      }
-
-      if (filters.department_id) {
-        query += ` AND (
-          department_id = ?
-          OR EXISTS (
-            SELECT 1 FROM budget_details bd_filter
-            WHERE bd_filter.budget_id = budgets.id AND bd_filter.department_id = ?
-          )
-        )`;
-        params.push(filters.department_id, filters.department_id);
-      }
-
-      if (filters.keyword) {
-        query += ' AND (budget_no LIKE ? OR budget_name LIKE ?)';
-        const keyword = `%${filters.keyword}%`;
-        params.push(keyword, keyword);
-      }
-
-      const [result] = await db.pool.execute(query, params);
+      const { sql, params } = buildBudgetListFilter(filters);
+      const [result] = await db.pool.execute(
+        `SELECT COUNT(*) as total FROM budgets b WHERE 1=1${sql}`,
+        params
+      );
       return result[0].total;
     } catch (error) {
       logger.error('获取预算总数失败:', error);
+      throw error;
+    }
+  },
+
+  /** 汇总全部筛选结果，不受列表分页影响；已用金额与列表使用同一实时凭证口径。 */
+  getBudgetsSummary: async (filters = {}) => {
+    try {
+      const { sql, params } = buildBudgetListFilter(filters);
+      const [rows] = await db.pool.execute(
+        `SELECT
+          COUNT(*) AS total_count,
+          COALESCE(SUM(CASE WHEN b.status IN (?, ?) THEN 1 ELSE 0 END), 0) AS executing_count,
+          COALESCE(SUM(b.total_amount), 0) AS total_amount,
+          COALESCE(SUM(${budgetTotalActualAmountSql({ budgetAlias: 'b' })}), 0) AS used_amount
+        FROM budgets b WHERE 1=1${sql}`,
+        [BUDGET_STATUS.RUNNING, BUDGET_STATUS_CODE.EXECUTING, ...params]
+      );
+      const row = rows[0] || {};
+      return {
+        totalCount: Number(row.total_count || 0),
+        executingCount: Number(row.executing_count || 0),
+        totalAmount: Number(row.total_amount || 0),
+        usedAmount: Number(row.used_amount || 0),
+      };
+    } catch (error) {
+      logger.error('获取预算汇总失败:', error);
       throw error;
     }
   },

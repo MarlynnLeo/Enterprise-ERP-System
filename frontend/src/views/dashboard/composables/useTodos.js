@@ -2,7 +2,7 @@
  * useTodos.js
  * @description 待办事项与日历数据的组合式函数（从 Dashboard.vue 抽取）
  */
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../../stores/auth'
 import { todoApi } from '@/api'
@@ -33,6 +33,8 @@ export function useTodos() {
 
   // 日历相关
   const calendarDays = ref([])
+  let requestVersion = 0
+  onBeforeUnmount(() => { requestVersion += 1 })
 
   // === 全局状态常量映射字典 ===
   const PRIORITY_TEXT_MAP = {
@@ -73,16 +75,23 @@ export function useTodos() {
 
   // 加载用户待办事项
   const loadUserTodos = async () => {
+    const version = ++requestVersion
+    const year = currentYear.value
+    const month = currentMonth.value
     try {
       // 检查登录状态
       if (!authStore.isAuthenticated) {
+        pendingTasks.value = []; completedTasks.value = []; todos.value = []
+        pendingTotal.value = 0; completedTotal.value = 0
+        calendarDays.value = generateCalendarDays(currentDate.value)
         return
       }
 
       const response = await todoApi.getDashboardSummary({
-        year: currentYear.value,
-        month: currentMonth.value
+        year,
+        month
       })
+      if (version !== requestVersion || year !== currentYear.value || month !== currentMonth.value) return
       const summary = parseResponseData(response, {})
       const pending = Array.isArray(summary.pending) ? summary.pending : []
       const completed = Array.isArray(summary.completed) ? summary.completed : []
@@ -122,14 +131,18 @@ export function useTodos() {
       // 更新日历
       calendarDays.value = generateCalendarDays(currentDate.value)
     } catch (error) {
+      if (version !== requestVersion || year !== currentYear.value || month !== currentMonth.value) return
       console.error('加载待办事项失败:', error)
       pendingTasks.value = []
       completedTasks.value = []
+      todos.value = []
+      pendingTotal.value = 0
+      completedTotal.value = 0
       calendarDays.value = generateCalendarDays(currentDate.value)
       // 如果是认证问题，可能需要重新登录
       if (error.response && error.response.status === 401) {
         ElMessage.error('登录已过期，请重新登录')
-      }
+      } else ElMessage.error('加载待办事项失败，请重试')
     }
   }
 
@@ -166,8 +179,7 @@ export function useTodos() {
 
   // 切换月份
   const changeMonth = async (delta) => {
-    const newDate = new Date(currentDate.value)
-    newDate.setMonth(newDate.getMonth() + delta)
+    const newDate = new Date(currentDate.value.getFullYear(), currentDate.value.getMonth() + delta, 1)
     currentDate.value = newDate
     await loadUserTodos()
   }

@@ -60,10 +60,10 @@
       </template>
     </FinanceQueryCard>
 
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <!-- 首检单列表 -->
-      <el-table :data="inspectionList" border class="table-row-click w-full" v-loading="loading"
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+      <BusinessTable ref="firstArticleTableRef" title="首检管理" :loading="loading" :data="inspectionList" border class="table-row-click w-full" v-loading="loading"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <el-table-column prop="inspectionNo" label="检验单号" min-width="140" />
         <el-table-column prop="taskCode" label="生产任务号" min-width="130" />
         <el-table-column prop="productName" label="产品名称" min-width="160" />
@@ -90,16 +90,13 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" min-width="320" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
-            
+        <template #actions="{ row }">
+
             <el-button v-permission="'quality:inspections:update'" v-if="row.firstArticleResult === 'pending'" size="small" type="primary" @click="handleInspect(row)">检验</el-button>
             <el-button v-permission="'quality:inspections:update'" v-if="row.firstArticleResult === 'failed'" size="small" type="warning" @click="handleReinspect(row)">重检</el-button>
             <el-button v-permission="'quality:inspections:view'" v-if="row.firstArticleResult === 'passed'" size="small" type="success" @click="handlePrint(row)">打印</el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -113,7 +110,9 @@
     <InspectDialog v-model:visible="showInspectDialog" :inspection="currentInspection" @success="handleInspectSuccess" />
 
     <!-- 查看详情弹窗 -->
-    <ViewDialog v-model:visible="showViewDialog" :inspection="currentInspection" />
+    <ViewDialog v-model:visible="showViewDialog" :inspection="currentViewInspection"
+      :detail-source="firstArticleTableRef" :detail-record="currentViewRecord"
+      :detail-loading="firstArticleDetailBusy" :loading="viewLoading" @closed="clearClosedView" />
 
     <!-- 首检规则配置弹窗 -->
     <RulesDialog v-model:visible="showRulesDialog" />
@@ -127,7 +126,7 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, computed, onMounted, defineAsyncComponent } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, onDeactivated, onActivated, watch, defineAsyncComponent } from 'vue'
 import { Plus, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { qualityApi } from '@/api/quality'
@@ -151,6 +150,7 @@ const ViewDialog = defineAsyncComponent(() => import('./components/FirstArticleV
 const RulesDialog = defineAsyncComponent(() => import('./components/FirstArticleRulesDialog.vue'))
 // 状态
 const loading = ref(false)
+const firstArticleTableRef = ref(null)
 const inspectionList = ref([])
 const stats = reactive({ total: 0, pending: 0, passed: 0, failed: 0, conditional: 0 })
 const total = ref(0)
@@ -167,6 +167,45 @@ const showInspectDialog = ref(false)
 const showViewDialog = ref(false)
 const showRulesDialog = ref(false)
 const currentInspection = ref(null)
+const currentViewInspection = ref(null)
+const currentViewRecord = ref(null)
+const viewLoading = ref(false)
+const inspectLoading = ref(false)
+const printLoading = ref(false)
+let viewRequestSequence = 0
+let viewReady = false
+let inspectRequestSequence = 0
+let printRequestSequence = 0
+let pageActive = true
+const firstArticleDetailBusy = computed(() => loading.value || viewLoading.value || inspectLoading.value ||
+  printLoading.value || showInspectDialog.value || showCreateDialog.value || showRulesDialog.value)
+
+const clearViewInspection = () => {
+  viewReady = false
+  viewRequestSequence += 1
+  viewLoading.value = false
+  if (inspectLoading.value) {
+    inspectRequestSequence += 1
+    inspectLoading.value = false
+  }
+  printRequestSequence += 1
+  printLoading.value = false
+}
+const clearClosedView = () => {
+  if (!showViewDialog.value) { currentViewInspection.value = null; currentViewRecord.value = null }
+}
+watch(showViewDialog, visible => { if (!visible) clearViewInspection() }, { flush: 'sync' })
+const leaveInspectionPage = () => {
+  pageActive = false
+  showViewDialog.value = false
+  showInspectDialog.value = false
+  clearViewInspection()
+  inspectRequestSequence += 1
+  inspectLoading.value = false
+}
+onBeforeUnmount(leaveInspectionPage)
+onDeactivated(leaveInspectionPage)
+onActivated(() => { pageActive = true })
 // 获取首检列表
 const fetchList = async () => {
   loading.value = true
@@ -220,23 +259,59 @@ const loadInspection = async (row) => {
   const response = await qualityApi.getFirstArticleInspection(row.id)
   const detail = response?.data || response
   if (!detail?.id) throw new Error('检验单详情为空')
-  currentInspection.value = { ...detail, isReinspect: Boolean(row.isReinspect) }
+  return { ...row, ...detail, isReinspect: Boolean(row.isReinspect) }
 }
 const handleView = async (row) => {
+  if (!row?.id || showInspectDialog.value || inspectLoading.value) return
+  const request = ++viewRequestSequence
+  viewLoading.value = true
+  showViewDialog.value = true
   try {
-    await loadInspection(row)
-    showViewDialog.value = true
-  } catch (error) { ElMessage.error(getApiErrorMessage(error, '读取首检详情失败')) }
+    const detail = await loadInspection(row)
+    if (!pageActive || request !== viewRequestSequence || !showViewDialog.value) return
+    currentInspection.value = detail
+    currentViewInspection.value = detail
+    viewReady = true
+    currentViewRecord.value = detail
+    const source = inspectionList.value.find(item => String(item.id) === String(detail.id))
+    if (source) {
+      Object.assign(source, detail)
+      firstArticleTableRef.value?.setCurrentRow?.(source)
+    }
+  } catch (error) {
+    if (pageActive && request === viewRequestSequence && showViewDialog.value) {
+      ElMessage.error(getApiErrorMessage(error, '读取首检详情失败'))
+      if (!viewReady) showViewDialog.value = false
+    }
+  } finally {
+    if (request === viewRequestSequence) viewLoading.value = false
+  }
 }
 const handleInspect = async (row) => {
+  if (!row?.id || showInspectDialog.value || inspectLoading.value) return
+  const request = ++inspectRequestSequence
+  const viewContext = showViewDialog.value ? viewRequestSequence : null
+  const isCurrent = () => pageActive && request === inspectRequestSequence &&
+    (viewContext === null || (showViewDialog.value && viewContext === viewRequestSequence))
+  inspectLoading.value = true
   try {
-    await loadInspection(row)
+    const detail = await loadInspection(row)
+    if (!isCurrent()) return
+    currentInspection.value = detail
     showInspectDialog.value = true
-  } catch (error) { ElMessage.error(getApiErrorMessage(error, '读取首检详情失败')) }
+  } catch (error) {
+    if (isCurrent()) ElMessage.error(getApiErrorMessage(error, '读取首检详情失败'))
+  } finally {
+    if (request === inspectRequestSequence) inspectLoading.value = false
+  }
 }
 const handleReinspect = (row) => handleInspect({ ...row, isReinspect: true })
 // 打印
 const handlePrint = async (row) => {
+  if (!row?.id || printLoading.value) return
+  const request = ++printRequestSequence
+  const isCurrent = () => pageActive && request === printRequestSequence
+  printLoading.value = true
   try {
     // 首先获取完整的检验详情（包含检验项目）
     let inspectionDetail = row
@@ -244,8 +319,10 @@ const handlePrint = async (row) => {
       const detailRes = await qualityApi.getFirstArticleInspection(row.id)
       inspectionDetail = detailRes.data || detailRes || row
     } catch (error) {
+      if (!isCurrent()) return
       console.error('获取首检详情失败，使用基础数据打印:', error)
     }
+    if (!isCurrent()) return
 
     // 使用获取到的完整详情进行打印
     const data = inspectionDetail
@@ -315,11 +392,15 @@ const handlePrint = async (row) => {
       }))
     })
 
+    if (!isCurrent()) return
     printService.previewDocument(html)
     ElMessage.success('打印预览已打开')
   } catch (error) {
+    if (!isCurrent()) return
     console.error('打印失败:', error)
     ElMessage.error('打印失败')
+  } finally {
+    if (request === printRequestSequence) printLoading.value = false
   }
 }
 // 创建成功回调
@@ -329,10 +410,13 @@ const handleCreateSuccess = () => {
   fetchStats()
 }
 // 检验成功回调
-const handleInspectSuccess = () => {
+const handleInspectSuccess = async () => {
+  const id = currentInspection.value?.id
   showInspectDialog.value = false
-  fetchList()
-  fetchStats()
+  await Promise.all([fetchList(), fetchStats()])
+  if (pageActive && showViewDialog.value && String(currentViewRecord.value?.id) === String(id)) {
+    await handleView(inspectionList.value.find(row => String(row.id) === String(id)) || { id })
+  }
 }
 // 初始化加载
 onMounted(() => {

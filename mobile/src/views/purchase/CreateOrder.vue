@@ -313,6 +313,8 @@
 </template>
 
 <script setup>
+import { getBusinessDate } from '@/utils/format'
+
   import { ref, reactive, computed, onMounted } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
   import {
@@ -732,7 +734,7 @@
 
     // 设置默认订单日期为今天
     if (!isEdit.value) {
-      orderForm.orderDate = new Date().toISOString().split('T')[0]
+      orderForm.orderDate = getBusinessDate()
     }
     await loadOrder()
   })

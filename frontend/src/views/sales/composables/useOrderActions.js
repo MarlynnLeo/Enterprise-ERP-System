@@ -4,7 +4,7 @@ import { formatLocalDate } from '@/utils/format'
  * @description 销售订单操作逻辑的组合式函数（从 SalesOrders.vue 抽取）
  * 包含：确认、取消、发货、锁定、解锁、查看详情
  */
-import { computed, ref, unref } from 'vue'
+import { computed, ref, unref, watch, getCurrentScope, onScopeDispose } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { salesApi } from '@/api'
@@ -20,6 +20,12 @@ export function useOrderActions(fetchDataCallback, tableData) {
   const currentOrder = ref(null)
   /** 当前正在操作的订单 id，用于按钮 loading，防止连点 */
   const actionLoadingId = ref(null)
+  let detailRequest = 0
+  let disposed = false
+  watch(detailsVisible, visible => {
+    if (!visible) { detailRequest += 1; detailsLoading.value = false }
+  }, { flush: 'sync' })
+  if (getCurrentScope()) onScopeDispose(() => { disposed = true; detailRequest += 1 })
 
   const getRows = () => {
     const data = unref(tableData)
@@ -41,14 +47,15 @@ export function useOrderActions(fetchDataCallback, tableData) {
 
   /** 写操作后强制刷新列表（跳过 GET 缓存 / in-flight 复用） */
   const refreshList = async () => {
+    const detailId = detailsVisible.value ? currentOrder.value?.id : null
     clearAllRequestCaches()
-    if (typeof fetchDataCallback !== 'function') return
     try {
-      await fetchDataCallback({}, true, { force: true })
+      if (typeof fetchDataCallback === 'function') await fetchDataCallback({}, true, { force: true })
     } catch {
       // 列表刷新失败不吞业务成功提示，但提示用户可手动刷新
       ElMessage.warning('操作已成功，列表刷新失败，请手动刷新页面')
     }
+    if (detailId && detailsVisible.value && String(currentOrder.value?.id) === String(detailId)) await handleView({ id: detailId })
   }
 
   // ========== 订单状态操作 ==========
@@ -90,7 +97,7 @@ export function useOrderActions(fetchDataCallback, tableData) {
       }
       await refreshList()
     } catch (error) {
-      if (error === 'cancel' || String(error).includes('cancel')) return
+      if (error === 'cancel' || error === 'close') return
       console.error('确认订单时出错:', error)
       const errorMessage = getApiErrorMessage(error, '确认订单失败')
       if (errorMessage.includes('\n')) {
@@ -107,31 +114,29 @@ export function useOrderActions(fetchDataCallback, tableData) {
     }
   }
 
-  const handleCancel = (row) => {
+  const handleCancel = async (row) => {
     if (actionLoadingId.value) return
+    actionLoadingId.value = row.id
     let message = '确定要取消该订单吗？'
     if (row.status === 'in_production') message = '该订单正在生产中，确定要取消吗？'
     else if (row.status === 'confirmed') message = '该订单已确认，确定要取消吗？'
-    ElMessageBox.confirm(message, '警告', {
+    try {
+      await ElMessageBox.confirm(message, '警告', {
       confirmButtonText: '确定',
       cancelButtonText: '取消',
       type: 'warning',
-    })
-      .then(async () => {
-        actionLoadingId.value = row.id
-        try {
-          await salesApi.updateOrderStatus(row.id, { newStatus: 'cancelled' })
-          patchRow(row.id, { status: 'cancelled' })
-          ElMessage.success('订单已取消')
-          await refreshList()
-        } catch (error) {
-          console.error('取消订单时出错:', error)
-          ElMessage.error(`取消订单失败: ${getApiErrorMessage(error, '未知错误')}`)
-        } finally {
-          actionLoadingId.value = null
-        }
       })
-      .catch(() => {})
+      await salesApi.updateOrderStatus(row.id, { newStatus: 'cancelled' })
+      patchRow(row.id, { status: 'cancelled' })
+      ElMessage.success('订单已取消')
+      await refreshList()
+    } catch (error) {
+      if (error === 'cancel' || error === 'close') return
+      console.error('取消订单时出错:', error)
+      ElMessage.error(`取消订单失败: ${getApiErrorMessage(error, '未知错误')}`)
+    } finally {
+      actionLoadingId.value = null
+    }
   }
 
   const handleShip = async (row) => {
@@ -182,6 +187,7 @@ export function useOrderActions(fetchDataCallback, tableData) {
 
   const handleLock = async (row) => {
     if (actionLoadingId.value) return
+    actionLoadingId.value = row.id
     try {
       const { value } = await ElMessageBox.prompt('请输入锁定原因（可选）', '锁定订单', {
         confirmButtonText: '确定',
@@ -189,7 +195,6 @@ export function useOrderActions(fetchDataCallback, tableData) {
         inputPlaceholder: '锁定原因',
         inputValidator: () => true,
       })
-      actionLoadingId.value = row.id
       const response = await salesApi.lockOrder(row.id, { lockReason: value || '手动锁定' })
       const lockResult = response.data?.data || response.data || {}
       if (lockResult.partialSuccess) {
@@ -238,13 +243,13 @@ export function useOrderActions(fetchDataCallback, tableData) {
 
   const handleUnlock = async (row) => {
     if (actionLoadingId.value) return
+    actionLoadingId.value = row.id
     try {
       await ElMessageBox.confirm('确定要解锁此订单吗？解锁后将释放预留的库存。', '解锁订单', {
         confirmButtonText: '确定',
         cancelButtonText: '取消',
         type: 'warning',
       })
-      actionLoadingId.value = row.id
       await salesApi.unlockOrder(row.id)
       ElMessage.success('订单解锁成功')
       patchRow(row.id, {
@@ -265,11 +270,14 @@ export function useOrderActions(fetchDataCallback, tableData) {
   // ========== 查看详情 ==========
 
   const handleView = async (row) => {
+    const request = ++detailRequest
+    const isCurrent = () => !disposed && request === detailRequest && detailsVisible.value
     detailsVisible.value = true
     detailsLoading.value = true
     try {
       clearAllRequestCaches()
       const response = await salesApi.getOrder(row.id)
+      if (!isCurrent()) return
       const orderData = { ...(response?.data || response) }
       orderData.customer = orderData.customer || row.customer
       orderData.customerName = orderData.customerName || row.customerName || row.customer
@@ -297,10 +305,12 @@ export function useOrderActions(fetchDataCallback, tableData) {
       currentOrder.value = orderData
       setCurrentViewOrder(row)
     } catch (error) {
+      if (!isCurrent()) return
       console.error('获取订单详情失败:', error)
       ElMessage.error(`获取订单详情失败：${getApiErrorMessage(error, '请稍后重试')}`)
+      if (!currentOrder.value) detailsVisible.value = false
     } finally {
-      detailsLoading.value = false
+      if (isCurrent()) detailsLoading.value = false
     }
   }
 

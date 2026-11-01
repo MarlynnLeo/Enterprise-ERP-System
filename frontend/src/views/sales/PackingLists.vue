@@ -95,16 +95,16 @@
       </el-card>
     </div>
     <!-- 装箱单表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="装箱单管理" :loading="loading" :batch-actions="batchActions" :batch-refresh="fetchData"
+        ref="packingTableRef"
         :data="tableData"
         border
         class="w-full"
         v-loading="loading"
         table-layout="fixed"
         :default-sort="{prop: 'packingListNo', order: 'descending'}"
-        @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))"
-        @expand-change="loadExpandedDetails"
+        @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))"
         @sort-change="handleSortChange"
         @header-dragend="(newWidth, oldWidth, column) => {
           if (column.property) {
@@ -112,40 +112,7 @@
           }
         }"
       >
-        <el-table-column type="expand" width="50">
-          <template #default="props">
-            <div class="packing-detail">
-              <el-descriptions :column="3" border>
-                <el-descriptions-item label="客户名称">{{ props.row.customerName }}</el-descriptions-item>
-                <el-descriptions-item label="销售订单号">{{ props.row.salesOrderNo || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="装箱日期">{{ formatDate(props.row.packingDate) }}</el-descriptions-item>
-                <el-descriptions-item label="总箱数">{{ props.row.totalBoxes || 0 }}</el-descriptions-item>
-                <el-descriptions-item label="总数量">{{ props.row.totalQuantity || 0 }}</el-descriptions-item>
-                <el-descriptions-item label="创建人">{{ props.row.createdBy || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="备注" :span="3">{{ props.row.remark || '-' }}</el-descriptions-item>
-              </el-descriptions>
 
-              <div class="products-title">装箱明细</div>
-              <el-table :data="props.row.details || []" v-loading="props.row.detailsLoading" border class="w-full" table-layout="fixed">
-                <el-table-column prop="itemNo" label="编号" width="120">
-                  <template #default="{ row }">
-                    {{ row.itemNo || '-' }}
-                  </template>
-                </el-table-column>
-                <el-table-column prop="productCode" label="产品编码" width="120">
-                  <template #default="{ row }">
-                    {{ row.productCode || row.code || '-' }}
-                  </template>
-                </el-table-column>
-                <el-table-column prop="productName" label="产品名称" />
-                <el-table-column prop="productSpecs" label="规格型号" />
-                <el-table-column prop="quantity" label="数量" width="100" />
-                <el-table-column prop="unitName" label="单位" width="80" />
-                <el-table-column prop="remark" label="备注" />
-              </el-table>
-            </div>
-          </template>
-        </el-table-column>
         <el-table-column prop="packingListNo" :width="getColumnWidth('packingListNo', 150)" fixed sortable="custom" resizable>
           <template #header>
             <el-popover
@@ -212,10 +179,8 @@
             {{ formatDate(scope.row.createdAt) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" :width="getColumnWidth('operations', 320)" min-width="320" fixed="right" resizable align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
-            
+        <template #actions="scope">
+
             <el-button
               size="small"
               type="primary"
@@ -243,8 +208,7 @@
                   删除
                 </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
       <!-- 分页 -->
       <div class="pagination-container">
         <el-pagination
@@ -265,6 +229,7 @@
     <!-- 新增/编辑装箱单对话框 -->
     <AppDialog
       v-model="dialogVisible"
+      :loading="formLoading"
       :title="dialogType === 'add' ? '新增装箱单' : '编辑装箱单'"
       mode="form"
       wide
@@ -454,6 +419,9 @@
       mode="view"
       content-width="wide"
       :detail-navigation="packingListViewNavigation"
+      :detail-source="packingTableRef"
+      :detail-record="currentPackingList"
+      :detail-loading="detailsLoading"
     >
       <div v-if="currentPackingList" class="packing-details">
         <!-- 装箱单基本信息 -->
@@ -498,12 +466,13 @@
   </div>
 </template>
 <script setup>
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
 //
-import { ref, reactive, onMounted, onUnmounted, computed, toRefs } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, onDeactivated, watch, computed, toRefs } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePaginatedFetching, useFormSubmit } from '@/composables/useDataFetching'
 import { InfoFilled } from '@element-plus/icons-vue'
@@ -556,8 +525,16 @@ const {
 } = useListDetailNavigation(tableData)
 const detailsVisible = ref(false)
 const currentPackingList = ref(null)
+const packingTableRef = ref(null)
 const detailsLoading = ref(false)
+let detailRequest = 0
+const invalidateDetail = () => { detailRequest += 1; detailsLoading.value = false }
+watch(detailsVisible, visible => { if (!visible) invalidateDetail() }, { flush: 'sync' })
+onUnmounted(invalidateDetail)
+onDeactivated(() => { detailsVisible.value = false; invalidateDetail() })
 const dialogVisible = ref(false)
+const { loading: formLoading, begin: beginFormLoad, invalidate: invalidateFormLoad } = useDialogLoadSession(dialogVisible)
+onDeactivated(() => { dialogVisible.value = false; invalidateFormLoad() })
 const dialogType = ref('add')
 const formRef = ref(null)
 // 表格列宽存储键
@@ -806,6 +783,13 @@ const statusActions = {
   packing: { status: 'completed', label: '完成装箱' }
 }
 const canDeleteByStatus = (row) => ['draft'].includes(row.status)
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'sales:packing:delete',
+    canRun: canDeleteByStatus, getLabel: row => row.packingListNo, execute: row => salesApi.deletePackingList(row.id) },
+  ...Object.entries(statusActions).map(([state, action]) => ({ key: action.status, label: action.label,
+    type: 'success', permission: 'sales:packing:update', getLabel: row => row.packingListNo,
+    canRun: row => row.status === state, execute: row => salesApi.updatePackingListStatus(row.id, action.status) }))
+]
 const handleSortChange = ({ prop, order }) => {
   sort.value = { sort: prop || 'packingListNo', order: order === 'ascending' ? 'asc' : 'desc' }
   currentPage.value = 1
@@ -813,6 +797,11 @@ const handleSortChange = ({ prop, order }) => {
 }
 // 新增装箱单
 const handleAdd = async () => {
+  const session = beginFormLoad()
+  if (!session) return
+  try {
+    await loadFormOptions()
+    if (!session.isCurrent()) return
   dialogType.value = 'add'
   // 重置表单
   Object.keys(form).forEach(key => {
@@ -834,28 +823,23 @@ const handleAdd = async () => {
       form[key] = ''
     }
   })
-  // 确保客户数据已加载
-  if (customerOptions.value.length === 0) {
-    await fetchCustomers();
+  } finally {
+    session.finish()
   }
-  // 确保销售订单数据已加载
-  if (salesOrderOptions.value.length === 0) {
-    await fetchSalesOrders();
-  }
-  // 确保产品数据已加载
-  if (productOptions.value.length === 0) {
-    await fetchProducts();
-  }
-  // 确保单位数据已加载
-  if (unitOptions.value.length === 0) {
-    await fetchUnits();
-  }
-  dialogVisible.value = true
 }
+const loadFormOptions = () => Promise.all([
+  customerOptions.value.length ? null : fetchCustomers(),
+  salesOrderOptions.value.length ? null : fetchSalesOrders(),
+  productOptions.value.length ? null : fetchProducts(),
+  unitOptions.value.length ? null : fetchUnits()
+])
 // 编辑装箱单
 const handleEdit = async (row) => {
+  const session = beginFormLoad()
+  if (!session) return
   try {
-    const response = await salesApi.getPackingList(row.id);
+    const [response] = await Promise.all([salesApi.getPackingList(row.id), loadFormOptions()]);
+    if (!session.isCurrent()) return;
     const packingListData = response.data;
     dialogType.value = 'edit';
 
@@ -892,44 +876,36 @@ const handleEdit = async (row) => {
         remark: detail.remark || ''
       }));
     }
-    // 确保所有选项数据已加载
-    if (customerOptions.value.length === 0) {
-      await fetchCustomers();
-    }
-    if (salesOrderOptions.value.length === 0) {
-      await fetchSalesOrders();
-    }
-    if (productOptions.value.length === 0) {
-      await fetchProducts();
-    }
-    if (unitOptions.value.length === 0) {
-      await fetchUnits();
-    }
     productOptions.value = keepSelectedProducts(productOptions.value);
-    dialogVisible.value = true;
   } catch (error) {
+    if (!session.isCurrent()) return;
     console.error('获取装箱单详情失败:', error);
     ElMessage.error('获取装箱单详情失败');
+    dialogVisible.value = false;
+  } finally {
+    session.finish();
   }
 }
 // 查看装箱单
 const handleView = async (row) => {
   if (detailsLoading.value) return
-
+  const request = ++detailRequest
   detailsLoading.value = true
   try {
     // 获取最新的装箱单详情
     const response = await salesApi.getPackingList(row.id)
+    if (request !== detailRequest) return
     const packingListData = response.data
 
     currentPackingList.value = packingListData
     setCurrentViewPackingList(row)
     detailsVisible.value = true
   } catch (error) {
+    if (request !== detailRequest) return
     console.error('获取装箱单详情失败:', error)
     ElMessage.error('获取装箱单详情失败: ' + (getApiErrorMessage(error, '未知错误')))
   } finally {
-    detailsLoading.value = false
+    if (request === detailRequest) detailsLoading.value = false
   }
 }
 
@@ -948,13 +924,6 @@ const packingListViewNavigation = computed(() => ({
   previous: handleViewPrevious,
   next: handleViewNext
 }))
-const loadExpandedDetails = async (row, expandedRows) => {
-  if (!expandedRows.includes(row) || row.details || row.detailsLoading) return
-  row.detailsLoading = true
-  try { row.details = (await salesApi.getPackingList(row.id)).data.details || [] }
-  catch (error) { ElMessage.error(getApiErrorMessage(error, '获取装箱明细失败')) }
-  finally { row.detailsLoading = false }
-}
 const handleViewSalesOrder = row => {
   if (row.salesOrderNo) return router.push({ name: 'salesOrders', query: { orderNo: row.salesOrderNo } })
 }

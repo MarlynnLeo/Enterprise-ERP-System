@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import SalesReturns from '@/views/sales/SalesReturns.vue'
 import SalesOutbound from '@/views/sales/SalesOutbound.vue'
 import SalesExchanges from '@/views/sales/SalesExchanges.vue'
+import AppDialog from '@/components/ui/AppDialog.vue'
+import BusinessTable from '@/components/common/BusinessTable.vue'
 
 const mocks = vi.hoisted(() => ({
   sales: Object.fromEntries([
@@ -47,10 +49,14 @@ let wrapper
 const mountPage = async page => {
   const source = readFileSync(resolve(process.cwd(), `src/views/sales/${page.file}.vue`), 'utf8')
   const tags = [...source.matchAll(/<((?:el-|[A-Z])[\w-]+)/g)].map(match => match[1])
-  wrapper = shallowMount(page.component, { global: {
+  wrapper = mount(page.component, { global: {
+    components: { AppDialog, BusinessTable },
     stubs: {
       ...Object.fromEntries(tags.map(tag => [tag, true])),
-      AppDialog: { props: ['modelValue'], template: '<section v-if="modelValue"><slot/><slot name="footer"/></section>' },
+      AppDialog: false,
+      BusinessTable: false,
+      'el-card': { template: '<div><slot/></div>' },
+      'el-dialog': { props: ['modelValue'], template: '<section v-if="modelValue"><slot/><slot name="footer"/></section>' },
       InventoryApprovalPanel: false,
       'el-button': { props: ['loading', 'disabled'], emits: ['click'], template: '<button :disabled="loading || disabled" @click="$emit(\'click\')"><slot/></button>' },
     },
@@ -110,14 +116,24 @@ describe.each(pages)('$file 库存审核回归', page => {
     expect(vm[page.current].id).toBe(2)
   })
 
-  test('新单读取失败会清空旧详情和审批来源', async () => {
+  test('切换失败保留当前单据和对应审批来源，重新打开失败则保持关闭', async () => {
     const vm = await mountPage(page)
     await vm[page.view](record(1))
     mocks.sales[page.detail].mockRejectedValueOnce(new Error('detail unavailable'))
     await vm[page.view](record(2)); await flushPromises()
-    expect(vm[page.current]).toBeNull()
+    expect(vm[page.current].id).toBe(1)
+    expect(vm[page.visible]).toBe(true)
+    expect(wrapper.find('[data-approval-source]').exists()).toBe(true)
+    vm[page.visible] = false
+    const pending = deferred()
+    mocks.sales[page.detail].mockReturnValueOnce(pending.promise)
+    const old = vm[page.view](record(2))
+    mocks.sales[page.detail].mockRejectedValueOnce(new Error('reopen unavailable'))
+    await vm[page.view](record(3)); await flushPromises()
     expect(vm[page.visible]).toBe(false)
-    expect(wrapper.find('[data-approval-source]').exists()).toBe(false)
+    pending.resolve({ data: record(2) }); await old
+    expect(vm[page.visible]).toBe(false)
+    expect(vm[page.current].id).toBe(1)
   })
 
   test('真实 changed 事件同步当前详情、正确业务列表与出库统计', async () => {

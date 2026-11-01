@@ -10,6 +10,7 @@
     :api-function="loadData"
     :show-add="false"
     @item-click="handleItemClick"
+    @add="openCreate"
   />
 </template>
 
@@ -18,11 +19,17 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
 
   const router = useRouter()
+  const auth = useAuthStore()
+  const openCreate = () => {
+    if (auth.hasPermission('finance:cash:create')) router.push('/finance/cash/cash-transactions/create')
+  }
 
   const pageConfig = computed(() => ({
     title: '现金交易',
+    headerActions: [{ icon: 'plus', label: '新建现金交易', action: 'add', permission: 'finance:cash:create' }],
     searchPlaceholder: '搜索交易描述',
     fields: {
       id: 'id',
@@ -32,7 +39,7 @@
       details: [
         { label: '交易金额', field: 'amount', format: 'money', prefix: '¥' },
         { label: '交易日期', field: 'transactionDate', format: 'date' },
-        { label: '交易类型', field: 'transactionType' }
+        { label: '交易类型', field: item => ({ income: '收入', expense: '支出' }[item.type] || item.transactionType || item.type || '—') }
       ]
     }
   }))

@@ -80,39 +80,17 @@
     </div>
 
     <!-- 退货单表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="销售退货管理" :loading="loading" :batch-actions="batchActions" :batch-refresh="fetchData"
+        ref="returnTableRef"
         :data="returnRecords"
         border
         class="w-full"
         v-loading="loading"
         table-layout="fixed"
-        @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))"
+        @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))"
       >
-        <el-table-column type="expand" width="50">
-          <template #default="props">
-            <div class="return-detail">
-              <el-descriptions :column="3" border>
-                <el-descriptions-item label="原订单号">{{ props.row.orderNo }}</el-descriptions-item>
-                <el-descriptions-item label="客户名称">{{ props.row.customerName }}</el-descriptions-item>
-                <el-descriptions-item label="退货日期">{{ formatDate(props.row.returnDate) }}</el-descriptions-item>
-                <el-descriptions-item label="退款金额">{{ formatCurrency(props.row.returnAmount) }}</el-descriptions-item>
-                <el-descriptions-item label="退货原因" :span="2">{{ props.row.reason || '无' }}</el-descriptions-item>
-              </el-descriptions>
 
-              <div class="products-title">退货物品</div>
-              <el-table :data="props.row.items || []" border class="table-row-click w-full" table-layout="fixed"
-      @row-click="(_row, column, event) => handleTableRowView(props.row, column, event, () => handleView(props.row))">
-                <el-table-column prop="productCode" label="产品编码" width="120" />
-                <el-table-column prop="productName" label="产品名称" />
-                <el-table-column prop="specification" label="规格" />
-                <el-table-column prop="unitName" label="单位" width="80" />
-                <el-table-column prop="quantity" label="数量" width="100" />
-                <el-table-column prop="reason" label="明细原因" min-width="120" />
-              </el-table>
-            </div>
-          </template>
-        </el-table-column>
 
         <el-table-column prop="returnNo" label="退货单号" width="150" fixed />
         <el-table-column prop="orderNo" label="原订单号" width="150" />
@@ -132,9 +110,7 @@
             <el-tag :type="getReturnStatusType(scope.row.status)">{{ getReturnStatusText(scope.row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
 
             <!-- 待审批状态：可以审批通过或拒绝 -->
             <template v-if="scope.row.status === 'pending'">
@@ -185,8 +161,7 @@
               生成红字应收
             </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -213,8 +188,11 @@
       mode="view"
       content-width="wide"
       :detail-navigation="salesReturnViewNavigation"
+      :detail-source="returnTableRef"
+      :detail-record="currentReturn"
+      :detail-loading="detailsLoading || statusUpdating"
     >
-      <div v-loading="detailsLoading" class="min-h-form">
+      <div :aria-busy="detailsLoading" class="min-h-form">
         <template v-if="currentReturn">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="退货单号">{{ currentReturn.returnNo || '未生成退货单号' }}</el-descriptions-item>
@@ -262,7 +240,6 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="detailsVisible = false">关闭</el-button>
-          <el-button v-if="detailsVisible && !detailsLoading && canResubmitReturn(currentReturn)" type="warning" :loading="statusUpdating" @click="handleComplete(currentReturn)">重新提交入库审核</el-button>
           <el-button type="primary" @click="handlePrintReturn" :loading="printLoading" :disabled="detailsLoading || !currentReturn?.id">打印</el-button>
         </span>
       </template>
@@ -337,6 +314,7 @@
     <!-- 选择出库单对话框 -->
     <AppDialog
       v-model="outboundDialog.visible"
+      :loading="outboundPicker.loading.value"
       title="选择已完成的出库单"
       mode="form"
       wide
@@ -384,6 +362,8 @@
 </template>
 
 <script setup>
+import { toRef } from 'vue'
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
@@ -402,12 +382,14 @@ import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPane
 // 退货单详情相关
 const detailsVisible = ref(false)
 const currentReturn = ref(null)
+const returnTableRef = ref(null)
 const detailsLoading = ref(false)
 const creditNoteLoadingId = ref(null)
 const authStore = useAuthStore()
 const statusUpdating = ref(false)
 const createSubmitting = ref(false)
 let detailRequestSequence = 0
+let detailLoadedForSession = false
 let listRequestSequence = 0
 const canResubmitReturn = row => Boolean(row?.id) && authStore.hasPermission('sales:returns:update') &&
   row.status === 'completed' && row.financeStatus === 'rejected' && [true, 1].includes(row.canResubmitInventory)
@@ -456,6 +438,8 @@ const outboundDialog = reactive({
   total: 0,
   list: []
 })
+const outboundPicker = useDialogLoadSession(toRef(outboundDialog, 'visible'))
+onDeactivated(() => { outboundDialog.visible = false; outboundPicker.invalidate() })
 
 const loading = ref(false)
 const returnRecords = ref([])
@@ -555,6 +539,8 @@ const validateReturnQuantity = (row) => {
 }
 
 const loadOutbounds = async () => {
+  const session = outboundPicker.begin()
+  if (!session) return
   try {
     const params = {
       page: outboundDialog.page,
@@ -563,14 +549,18 @@ const loadOutbounds = async () => {
       status: 'completed' // 只获取已完成的出库单
     }
     const resp = await salesApi.getOutbounds(params)
+    if (!session.isCurrent()) return
     // 适配后端的 { list, total } 结构和其他常见数据结构
     const responseData = resp.data || resp;
     const data = responseData.list || responseData.items || responseData.data || responseData || [];
     outboundDialog.list = Array.isArray(data) ? data : [];
     outboundDialog.total = parseInt(responseData.total) || outboundDialog.list.length;
   } catch (error) {
+    if (!session.isCurrent()) return
     console.error('获取出库单列表失败:', error)
     ElMessage.error('获取出库单列表失败')
+  } finally {
+    session.finish()
   }
 }
 
@@ -742,29 +732,30 @@ onMounted(() => {
 const handleView = async (row) => {
   if (!row?.id || !authStore.hasPermission('sales:returns:view')) return
   const request = ++detailRequestSequence
+  const keepDetail = detailLoadedForSession
   detailsVisible.value = true
   detailsLoading.value = true
-  currentReturn.value = null
-  setCurrentViewReturn(row)
   try {
     const resp = await salesApi.getReturnDetails(row.id)
     if (request !== detailRequestSequence || !detailsVisible.value) return
     const data = parseResponseData(resp, null)
     if (!data?.id) throw new Error('退货单详情为空')
     currentReturn.value = { ...data, items: data.items || [] }
+    detailLoadedForSession = true
+    setCurrentViewReturn(row)
   } catch (error) {
     if (request !== detailRequestSequence || !detailsVisible.value) return
     console.error('获取退货单详情失败:', error)
     ElMessage.error('获取退货单详情失败')
-    detailsVisible.value = false
+    if (!keepDetail) detailsVisible.value = false
   } finally {
     if (request === detailRequestSequence) detailsLoading.value = false
   }
 }
 
 const clearReturnDetail = () => {
+  detailLoadedForSession = false
   detailRequestSequence += 1
-  currentReturn.value = null
   detailsLoading.value = false
 }
 watch(detailsVisible, visible => { if (!visible) clearReturnDetail() }, { flush: 'sync' })
@@ -793,6 +784,23 @@ const salesReturnViewNavigation = computed(() => ({
   next: handleViewNext
 }))
 
+const batchActions = [
+  { key: 'approve', label: '审批通过', type: 'success', permission: 'sales:returns:update',
+    canRun: row => row.status === 'pending', execute: row => salesApi.updateReturn(row.id, { status: 'approved' }) },
+  { key: 'reject', label: '拒绝审批', type: 'warning', permission: 'sales:returns:update',
+    canRun: row => row.status === 'pending', fields: [{ key: 'reason', label: '拒绝原因', type: 'textarea', required: true }],
+    execute: async (row, values) => {
+      const response = await salesApi.getReturnDetails(row.id)
+      const data = parseResponseData(response, {})
+      return salesApi.updateReturn(row.id, { status: 'rejected', remarks: `${data.remarks || ''}\n拒绝原因：${values.reason}` })
+    } },
+  { key: 'complete', label: '完成退货入库', type: 'success', permission: 'sales:returns:update',
+    canRun: row => row.status === 'approved', execute: row => salesApi.updateReturn(row.id, { status: 'completed' }) },
+  { key: 'resubmit', label: '重新提交入库审核', type: 'warning', permission: 'sales:returns:update',
+    canRun: canResubmitReturn, execute: row => salesApi.updateReturn(row.id, { status: 'completed' }) },
+  { key: 'credit-note', label: '下推红字应收', type: 'primary', permission: 'finance:ar:create',
+    canRun: row => row.status === 'completed', execute: row => financeApi.integration.generateARCreditNoteFromSalesReturn(row.id) }
+]
 // 通用状态更新函数
 const updateReturnStatus = async (row, status, remarks = null) => {
   const context = detailRequestSequence

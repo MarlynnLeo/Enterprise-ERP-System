@@ -115,3 +115,24 @@ describe.each([
     expect(db.pool.execute.mock.calls[0][1]).toEqual(['%往来%', '部分付款']);
   });
 });
+
+test.each([['active', true], [1, true], ['inactive', false], [0, false]])(
+  'customer summaries and aging accept the storage status %s without relying on ENUM indexes',
+  async (status, enabled) => {
+    fixture.exec('ALTER TABLE customers ADD COLUMN phone TEXT; ALTER TABLE customers ADD COLUMN customer_type TEXT');
+    fixture.prepare(`UPDATE customers SET status = ${typeof status === 'number' ? 'CAST(? AS INTEGER)' : '?'} WHERE id = 1`).run(status);
+    invoice('ar', 1);
+
+    const summaries = await ar.getCustomerReceivablesSummary();
+    expect(summaries.map(row => row.customerId)).toEqual(enabled ? [1] : []);
+
+    const list = response();
+    await arController.getReceivablesAging({ query: { reportDate: '2026-10-17', customerName: '往来' } }, list);
+    expect(list.status).toHaveBeenCalledWith(200);
+    expect(list.json.mock.calls[0][0].data.data.map(row => row.customerId)).toEqual(enabled ? [1] : []);
+
+    const detail = response();
+    await arController.getReceivablesAgingById({ params: { id: 1 } }, detail);
+    expect(detail.status).toHaveBeenCalledWith(enabled ? 200 : 404);
+  }
+);

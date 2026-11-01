@@ -47,6 +47,7 @@
         <!-- 明细列表 -->
         <el-tab-pane label="成本明细" name="detail">
           <el-table :data="ledgerList" border v-loading="loading" @row-click="showDrilldown">
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="costDate" label="日期" width="150"></el-table-column>
             <el-table-column prop="taskCode" label="任务编号" width="180">
               <template #default="scope">
@@ -91,6 +92,7 @@
         <!-- 按产品汇总 -->
         <el-tab-pane label="按产品汇总" name="product">
           <el-table :data="productSummary" border v-loading="summaryLoading" show-summary>
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="dimensionCode" label="产品编码" width="170"></el-table-column>
             <el-table-column prop="dimensionName" label="产品名称" min-width="300"></el-table-column>
             <el-table-column prop="taskCount" label="任务数" width="120"></el-table-column>
@@ -118,6 +120,7 @@
         <!-- 按成本中心汇总 -->
         <el-tab-pane label="按成本中心汇总" name="cost_center">
           <el-table :data="costCenterSummary" border v-loading="summaryLoading" show-summary>
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="dimensionCode" label="成本中心编码" width="200"></el-table-column>
             <el-table-column prop="dimensionName" label="成本中心名称" min-width="300"></el-table-column>
             <el-table-column prop="taskCount" label="任务数" width="120"></el-table-column>
@@ -142,6 +145,7 @@
         <!-- 按月份汇总 -->
         <el-tab-pane label="按月份汇总" name="month">
           <el-table :data="monthSummary" border v-loading="summaryLoading" show-summary>
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="dimensionName" label="月份" width="200"></el-table-column>
             <el-table-column prop="taskCount" label="任务数" width="150"></el-table-column>
             <el-table-column prop="totalQuantity" label="总产量" width="180"></el-table-column>
@@ -170,8 +174,12 @@
       title="成本钻取详情"
       mode="view"
       content-width="wide"
+      :detail-navigation="ledgerDetailNavigation"
+      :detail-loading="drilldownLoading"
+      :loading="drilldownLoading"
+      :detail-record="drilldownData"
     >
-      <div v-if="drilldownData" v-loading="drilldownLoading">
+      <div v-if="drilldownData" :aria-busy="drilldownLoading">
         <!-- 任务基本信息 -->
         <el-descriptions :column="3" border>
           <el-descriptions-item label="任务编号">{{ drilldownData.task?.code }}</el-descriptions-item>
@@ -247,13 +255,15 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, onMounted, computed, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Download } from '@element-plus/icons-vue';
 import { baseDataApi, financeApi } from '@/api';
 import { buildApiUrl } from '@/config/app';
 import { formatCurrency } from '@/utils/helpers/formatters';
 import { parseListData, parseResponseData } from '@/utils/responseParser';
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 
 const activeTab = ref('detail');
 const loading = ref(false);
@@ -289,6 +299,29 @@ const monthSummary = ref([]);
 
 // 钻取数据
 const drilldownData = ref(null);
+let detailLoadedForSession = false;
+const detailRequests = usePageRequestScope({ onLeave: () => { drilldownVisible.value = false } });
+watch(drilldownVisible, visible => {
+  if (!visible) {
+    detailRequests.start('detail');
+    drilldownLoading.value = false;
+    detailLoadedForSession = false;
+  }
+}, { flush: 'sync' });
+const {
+  previousItem: previousLedger,
+  nextItem: nextLedger,
+  hasPrevious: hasPreviousLedger,
+  hasNext: hasNextLedger,
+  setCurrentItem: setCurrentLedger,
+} = useListDetailNavigation(ledgerList, { getItemKey: row => row?.taskId });
+const ledgerDetailNavigation = computed(() => ({
+  hasPrevious: hasPreviousLedger.value,
+  hasNext: hasNextLedger.value,
+  loading: drilldownLoading.value,
+  previous: () => previousLedger.value && showDrilldown(previousLedger.value),
+  next: () => nextLedger.value && showDrilldown(nextLedger.value),
+}));
 
 // 加载成本中心选项
 const loadCostCenterOptions = async () => {
@@ -394,16 +427,24 @@ const handleTabChange = (tab) => {
 
 // 显示钻取详情
 const showDrilldown = async (row) => {
+  if (!row?.taskId) return;
+  const isCurrent = detailRequests.start('detail');
+  if (!isCurrent()) return;
   drilldownVisible.value = true;
   drilldownLoading.value = true;
   try {
     const res = await financeApi.cost.getCostLedgerTask(row.taskId);
+    if (!isCurrent()) return;
     drilldownData.value = parseResponseData(res, null);
+    setCurrentLedger(row)
+    detailLoadedForSession = true;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('加载钻取详情失败:', error);
     ElMessage.error('加载钻取详情失败');
+    if (!detailLoadedForSession) drilldownVisible.value = false;
   } finally {
-    drilldownLoading.value = false;
+    if (isCurrent()) drilldownLoading.value = false;
   }
 };
 

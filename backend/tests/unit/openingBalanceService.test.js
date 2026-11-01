@@ -4,6 +4,7 @@ const {
   createSourceLine,
   normalizeBalanceDate,
   normalizeManualAmount,
+  initialize,
 } = require('../../src/services/business/OpeningBalanceService');
 
 describe('OpeningBalanceService', () => {
@@ -64,5 +65,17 @@ describe('OpeningBalanceService', () => {
     expect(() => normalizeBalanceDate('2026-02-31')).toThrow('valid date');
     expect(normalizeManualAmount('12.345', 1)).toBe(12.35);
     expect(() => normalizeManualAmount(-1, 1)).toThrow('non-negative');
+  });
+
+  test.each(['100wrong', '0x10', ' ', true, false, {}, [], Infinity, NaN, 1e15])('rejects a malformed or unsafe manual amount %p without silently converting it', value => {
+    expect(() => normalizeManualAmount(value)).toThrow('non-negative');
+  });
+
+  test.each([
+    [{ accountId: 1, amount: 100 }, { accountId: '1', amount: 200 }],
+    [{ accountId: true, amount: 100 }], [{ accountId: 'bad', amount: 100 }],
+    [null], { accountId: 1, amount: 100 }, [{ accountId: 1, amount: '100wrong' }],
+  ])('rejects duplicate or invalid manual lines before accessing the database: %p', async manualBalances => {
+    await expect(initialize({ balanceDate: '2026-10-25', manualBalances, setBy: 1 })).rejects.toThrow(/手工期初余额/);
   });
 });

@@ -75,9 +75,9 @@
     </el-row>
 
     <!-- 数据表格 -->
-    <el-card class="table-card">
-      <el-table class="table-row-click" :data="tableData" border stripe v-loading="loading"
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
+    <el-card class="table-card journal-card">
+      <BusinessTable ref="detailTableRef" title="报废记录" :loading="loading" class="table-row-click" :data="tableData" border stripe v-loading="loading" :batch-actions="batchActions" :batch-loading="actionLoading" :batch-refresh="fetchData"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
         <el-table-column type="index" label="序号" width="60" />
         <el-table-column prop="scrapNo" label="报废单号" width="140" />
         <el-table-column prop="ncpNo" label="不合格品编号" width="140" />
@@ -102,11 +102,9 @@
           </template>
         </el-table-column>
         <el-table-column prop="createdAt" label="创建时间" width="160" />
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
+        <template #actions="{ row }">
             <div class="table-actions">
-              
+
               <el-button
                 type="success"
                 size="small"
@@ -136,8 +134,7 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <el-pagination
         v-model:current-page="pagination.current"
@@ -257,6 +254,12 @@
       title="报废记录详情"
       mode="view"
       content-width="wide"
+      :loading="detailLoading"
+      :detail-navigation="detailNavigation"
+      :detail-source="detailTableRef"
+      :detail-record="detailData"
+      :detail-loading="detailLoading"
+      @closed="!detailDialogVisible && (detailData = null)"
     >
       <el-descriptions :column="2" border v-if="detailData">
         <el-descriptions-item label="报废单号">{{ detailData.scrapNo }}</el-descriptions-item>
@@ -282,10 +285,10 @@
       <InventoryApprovalPanel
         v-if="detailData?.id || detailData?.scrapNo"
         source-type="scrap_record"
-        :active="detailDialogVisible"
+        :active="detailDialogVisible && !detailLoading"
         :source-id="detailData.id"
         :source-no="detailData.scrapNo"
-        @changed="() => { fetchData(); fetchStatistics(); }"
+        @changed="() => refreshAfterAction(detailData.id)"
       />
       <template #footer>
         <el-button @click="detailDialogVisible = false">关闭</el-button>
@@ -300,7 +303,8 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { useDictionaryStore } from '@/stores/dictionary'
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onDeactivated, onBeforeUnmount, watch } from 'vue'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Check, Finished, Edit } from '@element-plus/icons-vue'
 import { qualityApi } from '@/api/quality'
@@ -318,6 +322,7 @@ const searchForm = reactive({
 
 const dateRange = ref([])
 const loading = ref(false)
+const actionLoading = ref(false)
 const tableData = ref([])
 const pagination = reactive({
   current: 1,
@@ -346,6 +351,42 @@ const detailDialogVisible = ref(false)
 
 const currentRow = ref({})
 const detailData = ref(null)
+
+const detailTableRef = ref(null)
+const detailLoading = ref(false)
+let detailRequestSequence = 0
+let detailReady = false
+const {
+  previousItem: previousDetail,
+  nextItem: nextDetail,
+  hasPrevious: hasPreviousDetail,
+  hasNext: hasNextDetail,
+  setCurrentItem: setCurrentDetail
+} = useListDetailNavigation(tableData)
+const detailNavigation = computed(() => ({
+  hasPrevious: hasPreviousDetail.value,
+  hasNext: hasNextDetail.value,
+  loading: loading.value || detailLoading.value,
+  previous: () => {
+    if (!loading.value && !detailLoading.value && previousDetail.value) viewDetail(previousDetail.value)
+  },
+  next: () => {
+    if (!loading.value && !detailLoading.value && nextDetail.value) viewDetail(nextDetail.value)
+  }
+}))
+const invalidateDetail = () => {
+  detailReady = false
+  detailRequestSequence += 1
+  detailLoading.value = false
+}
+watch(detailDialogVisible, visible => {
+  if (!visible) invalidateDetail()
+}, { flush: 'sync' })
+onDeactivated(() => {
+  detailDialogVisible.value = false
+  invalidateDetail()
+})
+onBeforeUnmount(invalidateDetail)
 
 const approveForm = reactive({
   approved: true,
@@ -415,14 +456,33 @@ const resetSearch = () => {
 }
 
 const viewDetail = async (row) => {
+  if (row?.id == null) return
+  const request = ++detailRequestSequence
+  detailLoading.value = true
+  detailDialogVisible.value = true
   try {
     const response = await qualityApi.scrapRecords.getDetail(row.id)
-    // 后端 ResponseHandler 返回格式: { success, data, message }
-    detailData.value = parseResponseData(response)
-    detailDialogVisible.value = true
+    if (request !== detailRequestSequence || !detailDialogVisible.value) return
+    detailData.value = { ...row, ...parseResponseData(response, {}) }
+    detailReady = true
+    setCurrentDetail(detailData.value)
+    // 列表和详情共用当前记录状态，确保详情操作不会使用加载前的状态。
+    tableData.value = tableData.value.map(item => String(item.id) === String(row.id)
+      ? { ...item, ...detailData.value } : item)
   } catch (error) {
+    if (request !== detailRequestSequence || !detailDialogVisible.value) return
     console.error('获取报废记录详情失败:', error)
     ElMessage.error('获取报废记录详情失败')
+    if (!detailReady) detailDialogVisible.value = false
+  } finally {
+    if (request === detailRequestSequence) detailLoading.value = false
+  }
+}
+
+const refreshAfterAction = async (id) => {
+  await fetchData()
+  if (detailDialogVisible.value && String(detailData.value?.id) === String(id)) {
+    await viewDetail({ id })
   }
 }
 
@@ -434,14 +494,18 @@ const approveScrap = (row) => {
 }
 
 const submitApprove = async () => {
+  if (actionLoading.value) return
+  actionLoading.value = true
   try {
     await qualityApi.scrapRecords.approve(currentRow.value.id, approveForm)
     ElMessage.success(approveForm.approved ? '审批通过' : '审批拒绝')
     approveDialogVisible.value = false
-    fetchData()
+    await refreshAfterAction(currentRow.value.id)
   } catch (error) {
     console.error('审批失败:', error)
     ElMessage.error(getApiErrorMessage(error, '审批失败'))
+  } finally {
+    actionLoading.value = false
   }
 }
 
@@ -453,14 +517,18 @@ const completeScrap = (row) => {
 }
 
 const submitComplete = async () => {
+  if (actionLoading.value) return
+  actionLoading.value = true
   try {
     await qualityApi.scrapRecords.complete(currentRow.value.id, completeForm)
     ElMessage.success('报废完成')
     completeDialogVisible.value = false
-    fetchData()
+    await refreshAfterAction(currentRow.value.id)
   } catch (error) {
     console.error('完成报废失败:', error)
     ElMessage.error(getApiErrorMessage(error, '完成报废失败'))
+  } finally {
+    actionLoading.value = false
   }
 }
 
@@ -472,14 +540,18 @@ const editRecord = (row) => {
 }
 
 const submitEdit = async () => {
+  if (actionLoading.value) return
+  actionLoading.value = true
   try {
     await qualityApi.scrapRecords.update(currentRow.value.id, editForm)
     ElMessage.success('更新成功')
     editDialogVisible.value = false
-    fetchData()
+    await refreshAfterAction(currentRow.value.id)
   } catch (error) {
     console.error('更新失败:', error)
     ElMessage.error(getApiErrorMessage(error, '更新失败'))
+  } finally {
+    actionLoading.value = false
   }
 }
 
@@ -498,6 +570,16 @@ const getStatusLabel = (status) => {
 onMounted(() => {
   fetchData()
 })
+const batchApprovalFields = [{ key: 'note', label: '审批意见', type: 'textarea' }]
+const batchActions = [
+  { key: 'approve', label: '审批通过', type: 'success', permission: 'quality:scrap:approve', canRun: row => row.status === 'pending', fields: batchApprovalFields, execute: (row, values) => qualityApi.scrapRecords.approve(row.id, { approved: true, note: values.note || '' }) },
+  { key: 'reject', label: '审批拒绝', type: 'warning', permission: 'quality:scrap:approve', canRun: row => row.status === 'pending', fields: batchApprovalFields, execute: (row, values) => qualityApi.scrapRecords.approve(row.id, { approved: false, note: values.note || '' }) },
+  { key: 'complete', label: '完成报废', type: 'success', permission: 'quality:scrap:update', canRun: row => row.status === 'approved',
+    description: '成本留空时使用各记录已填成本；填写后该成本将应用到每条报废记录。',
+    fields: [{ key: 'scrapCost', label: '每条报废成本', type: 'number', min: 0, step: 0.01, placeholder: '留空使用各记录已填成本' }, { key: 'note', label: '备注', type: 'textarea' }],
+    validate: (values, rows) => values.scrapCost === '' && rows.some(row => row.status === 'approved' && (row.scrapCost == null || !Number.isFinite(Number(row.scrapCost)) || Number(row.scrapCost) < 0)) ? '部分记录没有有效的报废成本，请填写本次每条报废成本。' : '',
+    execute: (row, values) => qualityApi.scrapRecords.complete(row.id, { scrapCost: values.scrapCost === '' ? Number(row.scrapCost) : Number(values.scrapCost), note: values.note || '' }) }
+]
 </script>
 
 <style scoped>

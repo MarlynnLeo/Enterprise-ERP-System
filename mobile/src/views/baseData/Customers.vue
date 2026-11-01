@@ -33,24 +33,24 @@
   const pageConfig = computed(() => ({
     title: '客户管理',
     searchPlaceholder: '搜索客户名称或联系人',
+    filterField: 'status',
     tags: [
       { label: '全部', value: 'all' },
-      { label: '重点客户', value: 'vip' },
-      { label: '普通客户', value: 'normal' }
+      { label: '启用', value: 1 },
+      { label: '停用', value: 0 }
     ],
     stats: [
-      { label: '总客户', field: 'total', icon: 'user-group', iconClass: 'bg-blue' },
-      { label: '活跃客户', field: 'active', icon: 'user-group', iconClass: 'bg-green' }
+      { label: '总客户', field: 'total', icon: 'user-group', iconClass: 'bg-blue' }
     ],
     fields: {
       id: 'id',
       title: 'name',
-      subtitle: 'contact',
+      subtitle: 'contactPerson',
       icon: 'shield',
       details: [
-        { label: '联系电话', field: 'phone' },
+        { label: '联系电话', field: 'contactPhone' },
         { label: '地址', field: 'address' },
-        { label: '信用等级', field: 'credit_level' }
+        { label: '信用额度', field: 'creditLimit' }
       ]
     },
     detailRoute: '/basedata/customers/:id'

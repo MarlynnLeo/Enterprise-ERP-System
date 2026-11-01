@@ -17,6 +17,7 @@ const headingAliases = {
   '/equipment/repair': '维修记录',
   '/hr/leave': '请假记录',
   '/hr/overtime': '加班记录',
+  '/hr/attendance/manual': '月度考勤调整',
   '/tasks': '生产任务',
   '/inventory': '仓库管理',
 };
@@ -45,7 +46,7 @@ async function main() {
       ctx.page.on('response', onResponse);
       let result = { ...route };
       try {
-        await ctx.page.goto(ctx.baseUrl + route.path, { waitUntil: 'domcontentloaded' });
+        await ctx.navigate(ctx.baseUrl + route.path, { waitUntil: 'domcontentloaded' });
         await ctx.page.waitForLoadState('networkidle', { timeout: 15000 });
         await ctx.page.locator('main > *').first().waitFor({ state: 'visible' });
         const info = await ctx.page.evaluate(() => {

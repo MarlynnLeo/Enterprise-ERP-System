@@ -69,6 +69,7 @@
           show-summary
           border
         >
+          <el-table-column type="selection" width="45" fixed="left" />
           <el-table-column prop="supplierName" label="供应商名称" width="200" fixed="left"></el-table-column>
           <el-table-column prop="supplierType" label="供应商类型" width="100">
             <template #default="scope">
@@ -360,15 +361,17 @@ const initPieChart = () => {
       formatter: '{a} <br/>{b}: {c} ({d}%)'
     },
     legend: {
-      orient: 'vertical',
-      left: 'left',
+      orient: 'horizontal',
+      left: 'center',
+      top: 'bottom',
       data: ['未逾期', '1-30天', '31-60天', '61-90天', '90天以上']
     },
     series: [
       {
         name: '账龄分析',
         type: 'pie',
-        radius: ['40%', '70%'],
+        center: ['50%', '43%'],
+        radius: ['40%', '65%'],
         avoidLabelOverlap: false,
         label: {
           show: false,
@@ -444,11 +447,16 @@ const initBarChart = () => {
     grid: {
       left: '3%',
       right: '4%',
-      bottom: '15%',
+      bottom: 64,
       containLabel: true
     },
     xAxis: {
-      type: 'value'
+      type: 'value',
+      splitNumber: 3,
+      axisLabel: {
+        hideOverlap: true,
+        formatter: value => Number(value) >= 10000 ? `${Number(value) / 10000}万` : value
+      }
     },
     yAxis: {
       type: 'category',
@@ -697,8 +705,8 @@ onUnmounted(() => {
   flex-wrap: wrap;
 }
 .chart-item {
-  flex: 1;
-  min-width: 500px;
+  flex: 1 1 420px;
+  min-width: 0;
   margin-bottom: var(--spacing-lg);
 }
 .empty-tip {

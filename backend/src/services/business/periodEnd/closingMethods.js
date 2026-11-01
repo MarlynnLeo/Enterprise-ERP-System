@@ -7,6 +7,23 @@ const runtime = require('./runtime');
 const { logger, db, financeModel, DOCUMENT_TYPE_MAPPING, accountingConfig, resolveActorUserId } =
   runtime;
 const { loadProfitLossAccountCategories } = require('../../../utils/finance/profitLossAccounts');
+const { pickLineMetadata } = require('../../finance/voucherLineMetadata');
+
+// Close each auxiliary balance independently; account-only aggregation loses
+// departments, employees and projects and can leave their subledgers uncleared.
+const closingDimensions = [
+  'department_id',
+  'cost_center_id',
+  'customer_id',
+  'supplier_id',
+  'employee_id',
+  'employee_source',
+  'project_id',
+  'project_name',
+  'invoice_number',
+  'settlement_method',
+];
+const closingDimensionColumns = closingDimensions.map((field) => `ei.${field}`).join(', ');
 
 module.exports = {
   /**
@@ -410,7 +427,7 @@ module.exports = {
     );
     // 获取收入类科目余额
     const [incomeAccounts] = await connection.execute(
-      `SELECT a.id, a.account_code, a.account_name,
+      `SELECT a.id, a.account_code, a.account_name, ${closingDimensionColumns},
                 COALESCE(SUM(ei.credit_amount - ei.debit_amount), 0) as balance
          FROM gl_accounts a
          LEFT JOIN gl_entry_items ei ON a.id = ei.account_id
@@ -418,13 +435,13 @@ module.exports = {
          WHERE a.account_type IN ('收入', 'revenue')
          AND e.period_id = ?
          AND e.is_posted = true
-         GROUP BY a.id, a.account_code, a.account_name
+         GROUP BY a.id, a.account_code, a.account_name, ${closingDimensionColumns}
          HAVING balance != 0`,
       [periodId]
     );
     // 获取费用/成本类科目余额
     const [expenseAccounts] = await connection.execute(
-      `SELECT a.id, a.account_code, a.account_name,
+      `SELECT a.id, a.account_code, a.account_name, ${closingDimensionColumns},
                 COALESCE(SUM(ei.debit_amount - ei.credit_amount), 0) as balance
          FROM gl_accounts a
          LEFT JOIN gl_entry_items ei ON a.id = ei.account_id
@@ -432,7 +449,7 @@ module.exports = {
          WHERE a.account_type IN ('费用', '成本', 'expense', 'cost')
          AND e.period_id = ?
          AND e.is_posted = true
-         GROUP BY a.id, a.account_code, a.account_name
+         GROUP BY a.id, a.account_code, a.account_name, ${closingDimensionColumns}
          HAVING balance != 0`,
       [periodId]
     );
@@ -442,14 +459,15 @@ module.exports = {
       ['cost', 'expense'].includes(accountCategories.get(Number(account.id)))
     );
 
-    const totalIncome = incomeAccounts.reduce((sum, acc) => sum + parseFloat(acc.balance), 0);
-    const totalExpense = profitLossExpenseAccounts.reduce(
-      (sum, acc) => sum + parseFloat(acc.balance),
-      0
+    const totalIncome = this.roundMoney(
+      incomeAccounts.reduce((sum, acc) => sum + parseFloat(acc.balance), 0)
     );
-    const netProfit = totalIncome - totalExpense;
+    const totalExpense = this.roundMoney(
+      profitLossExpenseAccounts.reduce((sum, acc) => sum + parseFloat(acc.balance), 0)
+    );
+    const netProfit = this.roundMoney(totalIncome - totalExpense);
 
-    if (totalIncome === 0 && totalExpense === 0) {
+    if (!incomeAccounts.length && !profitLossExpenseAccounts.length) {
       return {
         totalIncome: 0,
         totalExpense: 0,
@@ -479,24 +497,27 @@ module.exports = {
     };
 
     const entryItems = [];
-    let profitDebit = 0;
-    let profitCredit = 0;
+    const profitByAuxiliary = new Map();
+    const addProfit = (account, cents) => {
+      const metadata = pickLineMetadata(account);
+      const key = JSON.stringify(closingDimensions.map((field) => metadata[field] ?? null));
+      const group = profitByAuxiliary.get(key) || { metadata, cents: 0 };
+      group.cents += cents;
+      profitByAuxiliary.set(key, group);
+    };
 
     // 结转收入（借：收入科目，贷：本年利润）
     for (const account of incomeAccounts) {
       const balance = parseFloat(account.balance) || 0;
       if (Math.abs(balance) >= 0.01) {
         entryItems.push({
+          ...pickLineMetadata(account),
           account_id: account.id,
           debit_amount: balance > 0 ? balance : 0,
           credit_amount: balance < 0 ? Math.abs(balance) : 0,
           description: `结转${account.account_name}`,
         });
-        if (balance > 0) {
-          profitCredit += balance;
-        } else {
-          profitDebit += Math.abs(balance);
-        }
+        addProfit(account, Math.round(balance * 100));
       }
     }
 
@@ -505,33 +526,24 @@ module.exports = {
       const balance = parseFloat(account.balance) || 0;
       if (Math.abs(balance) >= 0.01) {
         entryItems.push({
+          ...pickLineMetadata(account),
           account_id: account.id,
           debit_amount: balance < 0 ? Math.abs(balance) : 0,
           credit_amount: balance > 0 ? balance : 0,
           description: `结转${account.account_name}`,
         });
-        if (balance > 0) {
-          profitDebit += balance;
-        } else {
-          profitCredit += Math.abs(balance);
-        }
+        addProfit(account, -Math.round(balance * 100));
       }
     }
 
-    const profitNet = this.roundMoney(profitCredit - profitDebit);
-    if (profitNet > 0) {
+    for (const { metadata, cents } of profitByAuxiliary.values()) {
+      if (!cents) continue;
       entryItems.push({
+        ...metadata,
         account_id: profitAccountId,
-        debit_amount: 0,
-        credit_amount: profitNet,
-        description: '本期净利润',
-      });
-    } else if (profitNet < 0) {
-      entryItems.push({
-        account_id: profitAccountId,
-        debit_amount: Math.abs(profitNet),
-        credit_amount: 0,
-        description: '本期净亏损',
+        debit_amount: cents < 0 ? -cents / 100 : 0,
+        credit_amount: cents > 0 ? cents / 100 : 0,
+        description: cents > 0 ? '本期净利润' : '本期净亏损',
       });
     }
 

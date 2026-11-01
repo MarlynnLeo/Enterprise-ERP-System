@@ -5,16 +5,16 @@
     <div class="content">
       <Form ref="formRef">
         <CellGroup inset title="部门信息">
-          <Field v-model="form.code" name="code" label="部门编码" placeholder="请输入部门编码" :rules="[{ required: true, message: '请输入部门编码' }]" />
-          <Field v-model="form.name" name="name" label="部门名称" placeholder="请输入部门名称" :rules="[{ required: true, message: '请输入部门名称' }]" />
-          <Cell title="上级部门" is-link :value="parentName" @click="showParentPicker = true" />
-          <Field v-model="form.phone" name="phone" label="联系电话" placeholder="请输入联系电话" />
-          <Field v-model="form.remark" name="remark" label="备注" type="textarea" rows="3" autosize />
+          <Field :disabled="submitting || completed" v-model="form.code" name="code" label="部门编码" placeholder="请输入部门编码" :rules="[{ required: true, message: '请输入部门编码' }]" />
+          <Field :disabled="submitting || completed" v-model="form.name" name="name" label="部门名称" placeholder="请输入部门名称" :rules="[{ required: true, message: '请输入部门名称' }]" />
+          <Cell title="上级部门" is-link :value="parentName" @click="!submitting && !completed && (showParentPicker = true)" />
+          <Field :disabled="submitting || completed" v-model="form.phone" name="phone" label="联系电话" placeholder="请输入联系电话" />
+          <Field :disabled="submitting || completed" v-model="form.remark" name="remark" label="备注" type="textarea" rows="3" autosize />
         </CellGroup>
       </Form>
 
       <div class="submit-area">
-        <Button type="primary" block round :loading="submitting" @click="handleSubmit">保存部门</Button>
+        <Button type="primary" block round :loading="submitting" :disabled="completed" @click="handleSubmit">保存部门</Button>
       </div>
     </div>
 
@@ -32,13 +32,14 @@
 <script setup>
   import { computed, onMounted, reactive, ref } from 'vue'
   import { useRouter } from 'vue-router'
-  import { Button, Cell, CellGroup, Field, Form, NavBar, Popup, showToast } from 'vant'
+  import { Button, Cell, CellGroup, Field, Form, NavBar, Popup } from 'vant'
   import { systemApi } from '@/api'
   import { extractApiList } from '@/utils/apiHelper'
+  import { flattenTree } from '@/utils/treeData'
+  import { useHrSubmission } from './useHrSubmission'
 
   const router = useRouter()
   const formRef = ref()
-  const submitting = ref(false)
   const showParentPicker = ref(false)
   const departments = ref([])
 
@@ -50,6 +51,7 @@
     remark: '',
     status: 1
   })
+  const { submitting, completed, submit } = useHrSubmission(form)
 
   const parentName = computed(() => {
     const current = departments.value.find((item) => String(item.id) === String(form.parentId))
@@ -58,30 +60,26 @@
 
   const fetchDepartments = async () => {
     const response = await systemApi.getDepartments()
-    departments.value = extractApiList(response)
+    departments.value = flattenTree(extractApiList(response))
   }
 
   const pickParent = (item) => {
+    if (submitting.value || completed.value) return
     form.parentId = item?.id || null
     showParentPicker.value = false
   }
 
   const handleSubmit = async () => {
-    try {
+    if (submitting.value || completed.value) return
+    await submit(async snapshot => {
       await formRef.value?.validate()
-      submitting.value = true
-      await systemApi.createDepartment({
-        ...form,
-        code: form.code.trim(),
-        name: form.name.trim()
+      if (!snapshot.code.trim() || !snapshot.name.trim()) throw new Error('请填写部门编码和名称')
+      return systemApi.createDepartment({
+        ...snapshot,
+        code: snapshot.code.trim(),
+        name: snapshot.name.trim()
       })
-      showToast({ type: 'success', message: '部门已创建' })
-      router.back()
-    } catch (error) {
-      if (error?.message) console.error('创建部门失败:', error)
-    } finally {
-      submitting.value = false
-    }
+    }, '部门已创建')
   }
 
   onMounted(fetchDepartments)

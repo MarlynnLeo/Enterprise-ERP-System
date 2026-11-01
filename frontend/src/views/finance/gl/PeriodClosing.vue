@@ -27,6 +27,7 @@
               v-model="selectedPeriodId"
               placeholder="选择会计期间"
               filterable
+              :disabled="previewLoading || closingLoading"
               class="form-control-240"
             >
               <el-option
@@ -85,6 +86,7 @@
           <div v-if="previewData.checks?.length" class="step-block">
             <div class="section-title">关账前检查</div>
             <el-table :data="previewData.checks" border class="w-full">
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="检查项" prop="name" width="220" />
               <el-table-column label="状态" width="100">
                 <template #default="{ row }">
@@ -159,6 +161,7 @@
           <div class="step-block">
             <div class="section-title">结转明细</div>
             <el-table :data="previewData.closingItems || []" border class="w-full" max-height="400">
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column prop="accountCode" label="科目编码" width="120" />
               <el-table-column prop="accountName" label="科目名称" min-width="200" />
               <el-table-column prop="accountType" label="类型" width="100" />
@@ -191,11 +194,11 @@
           </div>
 
           <div class="actions-row">
-            <el-button @click="activeStep = 0">上一步</el-button>
+            <el-button :disabled="closingLoading" @click="activeStep = 0">上一步</el-button>
             <el-button
               v-permission="'finance:closing:execute'"
               type="primary"
-              :disabled="!previewData.canClose"
+              :disabled="!canExecuteClosing"
               :loading="closingLoading"
               @click="executeClosing"
             >
@@ -240,13 +243,28 @@
               :value="item.id"
             />
           </el-select>
+          <el-button :loading="historyLoading" :disabled="!historyPeriodId" @click="fetchHistory">刷新历史</el-button>
         </div>
       </template>
-      <el-table :data="historyList" border class="w-full">
+      <el-table :data="historyList" v-loading="historyLoading" border class="w-full">
+        <el-table-column type="selection" width="45" fixed="left" />
         <template #empty>
-          <EmptyState description="暂无结转历史" />
+          <EmptyState :description="historyError ? '结转历史读取失败，请点击刷新历史重试' : '暂无结转历史'" />
         </template>
-        <el-table-column prop="entryNumber" label="凭证编号" width="180" />
+        <el-table-column prop="entryNumber" label="凭证编号" width="180">
+          <template #default="{ row }">
+            <el-link
+              v-if="row.entryId || row.id"
+              type="primary"
+              :underline="false"
+              @click.stop="openVoucherDetail(row)"
+              title="穿透查看损益结转记账凭证"
+            >
+              {{ row.entryNumber || '查看凭证' }}
+            </el-link>
+            <span v-else>{{ row.entryNumber || '-' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="entryDate" label="结转日期" width="120">
           <template #default="{ row }">
             {{ formatDate(row.entryDate) }}
@@ -265,6 +283,7 @@
     <AppDialog
       v-model="reconciliationDialogVisible"
       title="本期未对账银行流水"
+      :loading="reconciliationLoading"
       mode="form"
       wide
       custom-class="dialog-max-vw"
@@ -273,6 +292,10 @@
         <span class="text-secondary">
           共 {{ unreconciledTransactions.length }} 笔未对账流水<template v-if="manualReconciledTransactions.length > 0">，{{ manualReconciledTransactions.length }} 笔缺少匹配证据</template>。
         </span>
+        <el-button
+          :loading="reconciliationLoading"
+          @click="fetchUnreconciledTransactions"
+        >刷新流水</el-button>
         <el-button
           v-permission="'finance:cash:reconcile'"
           type="primary"
@@ -283,14 +306,14 @@
       </div>
 
       <el-table
-        v-loading="reconciliationLoading"
+        :aria-busy="reconciliationLoading"
         :data="allUnreconciledTransactions"
         border
         height="460"
         class="w-full"
       >
         <template #empty>
-          <EmptyState description="暂无未对账银行流水" />
+          <EmptyState :description="reconciliationError ? '银行流水读取失败，请点击刷新流水重试' : '暂无未对账银行流水'" />
         </template>
         <el-table-column prop="transactionDate" label="交易日期" width="110">
           <template #default="{ row }">
@@ -319,6 +342,7 @@
     <AppDialog
       v-model="unpostedDialogVisible"
       title="本期未过账凭证"
+      :loading="unpostedLoading"
       mode="form"
       wide
       custom-class="dialog-max-vw"
@@ -328,9 +352,14 @@
           共 {{ unpostedEntries.length }} 张未过账凭证。批量过账前请确认凭证借贷平衡、日期和期间无误。
         </span>
         <el-button
+          :loading="unpostedLoading"
+          :disabled="batchPosting || postingEntryId !== null || dateFixSaving"
+          @click="fetchUnpostedEntries"
+        >刷新凭证</el-button>
+        <el-button
           v-permission="'finance:entries:approve'"
           type="primary"
-          :disabled="unpostedEntries.length === 0"
+          :disabled="unpostedEntries.length === 0 || unpostedLoading || postingEntryId !== null || dateFixSaving"
           :loading="batchPosting"
           @click="postAllUnpostedEntries"
         >
@@ -339,14 +368,14 @@
       </div>
 
       <el-table
-        v-loading="unpostedLoading"
+        :aria-busy="unpostedLoading"
         :data="unpostedEntries"
         border
         height="460"
         class="w-full"
       >
         <template #empty>
-          <EmptyState description="暂无未过账凭证" />
+          <EmptyState :description="unpostedError ? '凭证读取失败，请点击刷新凭证重试' : '暂无未过账凭证'" />
         </template>
         <el-table-column prop="entryNumber" label="凭证编号" width="170" show-overflow-tooltip />
         <el-table-column prop="entryDate" label="凭证日期" width="110">
@@ -403,6 +432,7 @@
                 size="small"
                 type="success"
                 :loading="postingEntryId === row.id"
+                :disabled="batchPosting || postingEntryId !== null || unpostedLoading || dateFixSaving"
                 @click="postSingleEntry(row)"
               >
                 过账
@@ -447,10 +477,11 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dateFixDialogVisible = false">取消</el-button>
-        <el-button @click="fillPeriodEndDate">使用期间末日</el-button>
-        <el-button @click="syncPostingDate">同步凭证日期</el-button>
+        <el-button :disabled="dateFixSaving" @click="dateFixDialogVisible = false">取消</el-button>
+        <el-button :disabled="dateFixSaving" @click="fillPeriodEndDate">使用期间末日</el-button>
+        <el-button :disabled="dateFixSaving" @click="syncPostingDate">同步凭证日期</el-button>
         <el-button
+          v-permission="'finance:entries:update'"
           type="primary"
           :loading="dateFixSaving"
           @click="saveEntryDates"
@@ -460,11 +491,20 @@
       </template>
         </AppDialog>
 
+    <!-- 穿透查看记账凭证（对标 A3 财务数据链） -->
+    <VoucherDetailModal
+      v-model="voucherModalVisible"
+      :voucher-id="selectedVoucherId"
+    />
+
     <AppDialog
       v-model="entryDetailVisible"
       :title="currentEntry ? `凭证明细：${currentEntry.entryNumber}` : '凭证明细'"
       mode="view"
       content-width="wide"
+      :loading="entryDetailLoading"
+      :detail-navigation="entryDetailNavigation"
+      @closed="!entryDetailVisible && clearEntryDetail()"
     >
       <el-table :data="currentEntryItems" border class="w-full">
         <el-table-column prop="accountCode" label="科目编码" width="120" />
@@ -493,41 +533,86 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { computed, onActivated, onMounted, ref } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { financeApi } from '@/api'
 import { formatCurrency, formatDate, formatDateTime } from '@/utils/format'
-import { isClosedPeriod, periodLabel, selectDefaultOpenPeriod } from '@/utils/helpers/periodUtils'
+import VoucherDetailModal from './entries/VoucherDetailModal.vue'
+import { isOpenPeriod, periodLabel, selectDefaultOpenPeriod } from '@/utils/helpers/periodUtils'
 import { parseDataObject } from '@/utils/responseParser'
+import { formatDocumentType } from './entries/voucherPresentation'
 import { useRoute, useRouter } from 'vue-router'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 
-// 英文 document_type -> 中文显示标签
-const DOCUMENT_TYPE_LABELS = {
-  receipt: '收据', invoice: '发票', payment: '付款单', collection: '收款单',
-  transfer: '转账单', adjustment: '调整单', profit_loss_transfer: '损益结转',
-  year_end_transfer: '年度结转', sales_outbound: '销售出库',
-  production_cost_transfer: '生产成本结转', inventory_reclass: '库存重分类',
-}
-const formatDocumentType = (type) => DOCUMENT_TYPE_LABELS[type] || type
+// 采用统一的 formatDocumentType 映射单据业务类型
 
 const activeStep = ref(0)
 const periods = ref([])
 const selectedPeriodId = ref('')
 const previewData = ref(null)
+const previewPeriodId = ref(null)
+let previewVersion = 0
 const previewLoading = ref(false)
 const closingLoading = ref(false)
 const historyList = ref([])
+const historyLoading = ref(false)
+const historyError = ref(false)
+let historyVersion = 0
 const historyPeriodId = ref('')
 const historyCardRef = ref(null)
 const unpostedDialogVisible = ref(false)
 const unpostedLoading = ref(false)
 const unpostedEntries = ref([])
+const unpostedError = ref(false)
+const reconciliationError = ref(false)
+let unpostedVersion = 0
+let reconciliationVersion = 0
 const batchPosting = ref(false)
 const postingEntryId = ref(null)
+const voucherModalVisible = ref(false);
+const selectedVoucherId = ref(null);
+const openVoucherDetail = (row) => {
+  if (!row) return;
+  selectedVoucherId.value = row.entryId || row.id || null;
+  voucherModalVisible.value = true;
+};
+
 const entryDetailVisible = ref(false)
 const currentEntry = ref(null)
+let entryLoadedForSession = false
 const currentEntryItems = ref([])
+const entryDetailLoading = ref(false)
+const entryDetailRequests = usePageRequestScope({
+  onLeave: () => { entryDetailVisible.value = false }
+})
+watch(entryDetailVisible, visible => {
+  if (!visible) {
+    entryDetailRequests.start('entry-detail')
+    entryDetailLoading.value = false
+    entryLoadedForSession = false
+  }
+}, { flush: 'sync' })
+const clearEntryDetail = () => { currentEntry.value = null; currentEntryItems.value = [] }
+watch(selectedPeriodId, () => { entryDetailVisible.value = false }, { flush: 'sync' })
+watch(unpostedDialogVisible, visible => {
+  if (!visible) entryDetailVisible.value = false
+}, { flush: 'sync' })
+const {
+  previousItem: previousUnpostedEntry,
+  nextItem: nextUnpostedEntry,
+  hasPrevious: hasPreviousUnpostedEntry,
+  hasNext: hasNextUnpostedEntry,
+  setCurrentItem: setCurrentUnpostedEntry
+} = useListDetailNavigation(unpostedEntries)
+const entryDetailNavigation = computed(() => ({
+  hasPrevious: hasPreviousUnpostedEntry.value,
+  hasNext: hasNextUnpostedEntry.value,
+  loading: entryDetailLoading.value || unpostedLoading.value || batchPosting.value || postingEntryId.value !== null || dateFixSaving.value,
+  previous: () => previousUnpostedEntry.value && openEntryDetail(previousUnpostedEntry.value),
+  next: () => nextUnpostedEntry.value && openEntryDetail(nextUnpostedEntry.value)
+}))
 const dateFixDialogVisible = ref(false)
 const dateFixSaving = ref(false)
 const dateFixEntry = ref(null)
@@ -543,7 +628,10 @@ const manualReconciledTransactions = ref([])
 const route = useRoute()
 const router = useRouter()
 
-const openPeriods = computed(() => periods.value.filter((period) => !isClosedPeriod(period)))
+const openPeriods = computed(() => periods.value.filter(isOpenPeriod))
+const canExecuteClosing = computed(() => [true, 1].includes(previewData.value?.canClose) && !previewLoading.value && !closingLoading.value
+  && String(previewPeriodId.value) === String(selectedPeriodId.value)
+  && openPeriods.value.some(period => String(period.id) === String(selectedPeriodId.value)))
 const selectedPeriodLabel = computed(() => {
   const period =
     openPeriods.value.find((p) => p.id === selectedPeriodId.value) ||
@@ -558,7 +646,7 @@ const dateFixPrimaryText = computed(() => {
 const toNumber = (value) => Number.parseFloat(value) || 0
 const formatMoney = (value) => formatCurrency(value, '¥')
 
-const fetchPeriods = async () => {
+const fetchPeriods = async ({ completedPeriodId = null } = {}) => {
   try {
     const res = await financeApi.periods.getList()
     const data = parseDataObject(res, { enableLog: false }) || {}
@@ -566,16 +654,16 @@ const fetchPeriods = async () => {
 
     const requestedPeriodId = Number.parseInt(route.query.periodId, 10)
     const requestedPeriod = periods.value.find(period => Number(period.id) === requestedPeriodId)
-    const defaultPeriod = requestedPeriod && !isClosedPeriod(requestedPeriod)
-      ? requestedPeriod : selectDefaultOpenPeriod(periods.value)
+    const defaultPeriod = isOpenPeriod(requestedPeriod)
+      ? requestedPeriod : selectDefaultOpenPeriod(openPeriods.value)
     selectedPeriodId.value = defaultPeriod?.id || ''
 
     if (periods.value.length > 0) {
-      historyPeriodId.value = selectedPeriodId.value || periods.value[0].id
+      historyPeriodId.value = completedPeriodId || selectedPeriodId.value || periods.value[0].id
       await fetchHistory()
     }
 
-    if (requestedPeriod && !isClosedPeriod(requestedPeriod)) {
+    if (!completedPeriodId && isOpenPeriod(requestedPeriod)) {
       await fetchPreview()
     }
   } catch (error) {
@@ -586,17 +674,24 @@ const fetchPeriods = async () => {
 
 const fetchPreview = async () => {
   if (!selectedPeriodId.value) return
-
+  const periodId = selectedPeriodId.value
+  const version = ++previewVersion
+  previewData.value = null
+  previewPeriodId.value = null
   previewLoading.value = true
   try {
-    const res = await financeApi.glClosing.preview(selectedPeriodId.value)
+    const res = await financeApi.glClosing.preview(periodId)
+    if (version !== previewVersion || String(periodId) !== String(selectedPeriodId.value)) return
     previewData.value = parseDataObject(res, { enableLog: false }) || {}
+    previewPeriodId.value = periodId
     activeStep.value = 1
   } catch (error) {
+    if (version !== previewVersion) return
     console.error('获取结转预览失败:', error)
     ElMessage.error(getApiErrorMessage(error, '获取结转预览失败'))
+    activeStep.value = 0
   } finally {
-    previewLoading.value = false
+    if (version === previewVersion) previewLoading.value = false
   }
 }
 
@@ -611,18 +706,27 @@ const normalizeEntryItem = item => ({
 })
 
 const fetchUnpostedEntries = async () => {
-  if (!selectedPeriodId.value) return
-
+  const version = ++unpostedVersion
+  const periodId = selectedPeriodId.value
+  entryDetailVisible.value = false
+  unpostedEntries.value = []
+  unpostedError.value = false
+  if (!periodId) { unpostedLoading.value = false; return false }
   unpostedLoading.value = true
   try {
-    const res = await financeApi.glClosing.getUnpostedEntries(selectedPeriodId.value)
+    const res = await financeApi.glClosing.getUnpostedEntries(periodId)
+    if (version !== unpostedVersion || String(periodId) !== String(selectedPeriodId.value)) return false
     const data = parseDataObject(res, { enableLog: false }) || {}
     unpostedEntries.value = data.entries || data.list || []
+    return true
   } catch (error) {
+    if (version !== unpostedVersion || String(periodId) !== String(selectedPeriodId.value)) return false
+    unpostedError.value = true
     console.error('获取未过账凭证明细失败:', error)
     ElMessage.error(getApiErrorMessage(error, '获取未过账凭证明细失败'))
+    return false
   } finally {
-    unpostedLoading.value = false
+    if (version === unpostedVersion) unpostedLoading.value = false
   }
 }
 
@@ -637,17 +741,25 @@ const allUnreconciledTransactions = computed(() => [
 ])
 
 const fetchUnreconciledTransactions = async () => {
-  if (!selectedPeriodId.value) return
+  const version = ++reconciliationVersion
+  const periodId = selectedPeriodId.value
+  unreconciledTransactions.value = []
+  manualReconciledTransactions.value = []
+  reconciliationError.value = false
+  if (!periodId) { reconciliationLoading.value = false; return }
   reconciliationLoading.value = true
   try {
-    const res = await financeApi.glClosing.getUnreconciledTransactions(selectedPeriodId.value)
+    const res = await financeApi.glClosing.getUnreconciledTransactions(periodId)
+    if (version !== reconciliationVersion || String(periodId) !== String(selectedPeriodId.value)) return
     const data = parseDataObject(res)
     unreconciledTransactions.value = data.unreconciledTransactions || []
     manualReconciledTransactions.value = data.manualReconciledTransactions || []
   } catch {
+    if (version !== reconciliationVersion || String(periodId) !== String(selectedPeriodId.value)) return
+    reconciliationError.value = true
     ElMessage.error('获取未对账银行流水失败')
   } finally {
-    reconciliationLoading.value = false
+    if (version === reconciliationVersion) reconciliationLoading.value = false
   }
 }
 
@@ -665,14 +777,15 @@ const goToBankReconciliation = () => {
 }
 
 const refreshAfterPosting = async () => {
-  await fetchUnpostedEntries()
+  const loaded = await fetchUnpostedEntries()
   await fetchPreview()
-  if (unpostedEntries.value.length === 0) {
+  if (loaded && unpostedEntries.value.length === 0) {
     unpostedDialogVisible.value = false
   }
 }
 
 const postSingleEntry = async (row) => {
+  if (!row?.id || batchPosting.value || postingEntryId.value !== null || unpostedLoading.value || dateFixSaving.value) return
   if (!row.dateValid) {
     ElMessage.warning('该凭证日期不在所属期间内，请先修正日期')
     openDateFixDialog(row, 'post')
@@ -685,6 +798,7 @@ const postSingleEntry = async (row) => {
     return
   }
 
+  postingEntryId.value = row.id
   try {
     await ElMessageBox.confirm(
       `确认过账凭证 ${row.entryNumber}？过账后将不能直接修改或删除。`,
@@ -696,12 +810,11 @@ const postSingleEntry = async (row) => {
       }
     )
 
-    postingEntryId.value = row.id
     await financeApi.postEntry(row.id)
     ElMessage.success('过账成功')
     await refreshAfterPosting()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('过账凭证失败:', error)
       ElMessage.error(getApiErrorMessage(error, '过账凭证失败'))
     }
@@ -711,6 +824,7 @@ const postSingleEntry = async (row) => {
 }
 
 const postAllUnpostedEntries = async () => {
+  if (batchPosting.value || postingEntryId.value !== null || unpostedLoading.value) return
   if (unpostedEntries.value.length === 0) return
 
   const invalidEntry = unpostedEntries.value.find(entry => !entry.postingReady)
@@ -725,6 +839,8 @@ const postAllUnpostedEntries = async () => {
     return
   }
 
+  const entries = [...unpostedEntries.value]
+  batchPosting.value = true
   try {
     await ElMessageBox.confirm(
       `确认一键过账当前 ${unpostedEntries.value.length} 张未过账凭证？系统会逐张校验，失败时停止并保留错误提示。`,
@@ -736,9 +852,8 @@ const postAllUnpostedEntries = async () => {
       }
     )
 
-    batchPosting.value = true
     let successCount = 0
-    for (const entry of unpostedEntries.value) {
+    for (const entry of entries) {
       postingEntryId.value = entry.id
       await financeApi.postEntry(entry.id)
       successCount += 1
@@ -747,7 +862,7 @@ const postAllUnpostedEntries = async () => {
     ElMessage.success(`已过账 ${successCount} 张凭证`)
     await refreshAfterPosting()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('批量过账失败:', error)
       ElMessage.error(getApiErrorMessage(error, '批量过账失败，请处理失败凭证后重试'))
       await fetchUnpostedEntries()
@@ -760,16 +875,27 @@ const postAllUnpostedEntries = async () => {
 }
 
 const openEntryDetail = async (row) => {
+  if (!row?.id || batchPosting.value || postingEntryId.value !== null || unpostedLoading.value || dateFixSaving.value) return
+  const isCurrent = entryDetailRequests.start('entry-detail')
+  if (!isCurrent()) return
+  entryDetailLoading.value = true
+  entryDetailVisible.value = true
   try {
-    currentEntry.value = row
     const res = await financeApi.getEntryItems(row.id)
+    if (!isCurrent()) return
     currentEntryItems.value = Array.isArray(res.data)
       ? res.data.map(normalizeEntryItem)
       : []
-    entryDetailVisible.value = true
+    currentEntry.value = { ...row }
+    setCurrentUnpostedEntry(row)
+    entryLoadedForSession = true
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取凭证明细失败:', error)
     ElMessage.error(getApiErrorMessage(error, '获取凭证明细失败'))
+    if (!entryLoadedForSession) entryDetailVisible.value = false
+  } finally {
+    if (isCurrent()) entryDetailLoading.value = false
   }
 }
 
@@ -795,7 +921,7 @@ const fillPeriodEndDate = () => {
 }
 
 const saveEntryDates = async () => {
-  if (!dateFixEntry.value) return
+  if (!dateFixEntry.value || dateFixSaving.value) return
   if (!dateFixForm.value.entry_date || !dateFixForm.value.posting_date) {
     ElMessage.warning('请填写凭证日期和过账日期')
     return
@@ -838,6 +964,9 @@ const saveEntryDates = async () => {
 }
 
 const executeClosing = async () => {
+  if (!canExecuteClosing.value) return
+  const periodId = selectedPeriodId.value
+  closingLoading.value = true
   try {
     await ElMessageBox.confirm(
       '确定要执行期末结转吗？该操作会生成结转凭证并关闭当前会计期间。',
@@ -849,17 +978,19 @@ const executeClosing = async () => {
       }
     )
 
-    closingLoading.value = true
-    const res = await financeApi.glClosing.execute(selectedPeriodId.value)
+    if (String(periodId) !== String(selectedPeriodId.value)) return
+    const res = await financeApi.glClosing.execute(periodId)
     ElMessage.success(res._message || '期末结转执行成功')
     activeStep.value = 3
 
-    await fetchPeriods()
-    await fetchHistory()
+    await fetchPeriods({ completedPeriodId: periodId })
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('结转失败:', error)
       ElMessage.error(getApiErrorMessage(error, '结转失败'))
+      previewData.value = null
+      previewPeriodId.value = null
+      activeStep.value = 0
     }
   } finally {
     closingLoading.value = false
@@ -867,24 +998,35 @@ const executeClosing = async () => {
 }
 
 const fetchHistory = async () => {
-  if (!historyPeriodId.value) {
-    historyList.value = []
-    return
-  }
-
+  const version = ++historyVersion
+  const periodId = historyPeriodId.value
+  historyList.value = []
+  historyError.value = false
+  historyLoading.value = Boolean(periodId)
+  if (!periodId) return
   try {
-    const res = await financeApi.glClosing.history(historyPeriodId.value)
+    const res = await financeApi.glClosing.history(periodId)
+    if (version !== historyVersion || String(periodId) !== String(historyPeriodId.value)) return
     const data = parseDataObject(res, { enableLog: false }) || {}
     historyList.value = data.entries || data.list || []
   } catch (error) {
+    if (version !== historyVersion || String(periodId) !== String(historyPeriodId.value)) return
+    historyError.value = true
     console.error('获取结转历史失败:', error)
+    ElMessage.error(getApiErrorMessage(error, '获取结转历史失败'))
+  } finally {
+    if (version === historyVersion) historyLoading.value = false
   }
 }
 
+onBeforeUnmount(() => { historyVersion += 1; previewVersion += 1; unpostedVersion += 1; reconciliationVersion += 1 })
+
 const resetWizard = () => {
+  if (closingLoading.value) return
   activeStep.value = 0
   previewData.value = null
-  selectedPeriodId.value = selectDefaultOpenPeriod(periods.value)?.id || ''
+  previewPeriodId.value = null
+  selectedPeriodId.value = selectDefaultOpenPeriod(openPeriods.value)?.id || ''
 }
 
 const scrollToHistory = () => {

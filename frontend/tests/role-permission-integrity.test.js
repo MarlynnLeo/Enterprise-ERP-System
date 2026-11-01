@@ -9,7 +9,9 @@ const prepare = () => {
   const selectedMenuIds = { value: [] }
   const context = {
     currentRole: { value: { id: 7, name: '财务审核' } }, rolePermissionRequestId: 0,
+    roleIsViewMode: { value: true }, roleDialogVisible: { value: true },
     permissionSaveLoading: { value: false }, permissionDialogVisible: { value: false },
+    permissionLoading: { value: false }, permissionDisposed: false, permissionReady: false,
     selectedMenuIds, halfCheckedMenuIds: { value: [] },
     permissionTreeRef: { value: { setCheckedKeys: vi.fn(), getCheckedKeys: () => selectedMenuIds.value,
       getHalfCheckedKeys: () => [], getNode: id => ({ data: { name: `菜单 ${id}` } }) } },
@@ -49,6 +51,7 @@ describe('role permission assignment integrity', () => {
     const ctx = prepare()
     ctx.systemApi.getRolePermissions.mockResolvedValue({ data: { checkedKeys: [11], halfCheckedKeys: [2] } })
     await ctx.handleRolePermission({ id: 7, name: '财务审核' })
+    expect(ctx.roleDialogVisible.value).toBe(false)
     await ctx.onPermissionDialogOpened()
     expect(ctx.selectedMenuIds.value).toEqual([11])
     expect(ctx.halfCheckedMenuIds.value).toEqual([2])

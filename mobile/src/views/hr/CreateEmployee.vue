@@ -2,29 +2,29 @@
   <div class="create-page">
     <NavBar title="新员工入职" left-arrow @click-left="router.back()">
       <template #right>
-        <Button type="primary" size="small" :loading="submitting" @click="handleSubmit">保存</Button>
+        <Button type="primary" size="small" :loading="submitting" :disabled="completed" @click="handleSubmit">保存</Button>
       </template>
     </NavBar>
 
     <div class="content">
       <Form ref="formRef">
         <CellGroup inset title="员工信息">
-          <Field v-model="form.employeeNo" name="employeeNo" label="工号" placeholder="请输入员工工号" :rules="[{ required: true, message: '请输入员工工号' }]" />
-          <Field v-model="form.name" name="name" label="姓名" placeholder="请输入员工姓名" :rules="[{ required: true, message: '请输入员工姓名' }]" />
-          <Cell title="部门" is-link :value="departmentName" @click="showDepartmentPicker = true" />
-          <Field v-model="form.idCard" name="idCard" label="身份证号" placeholder="请输入身份证号" />
-          <Field v-model="form.joinDate" name="joinDate" label="入职日期" type="date" />
+          <Field :disabled="submitting || completed" v-model="form.employeeNo" name="employeeNo" label="工号" placeholder="请输入员工工号" :rules="[{ required: true, message: '请输入员工工号' }]" />
+          <Field :disabled="submitting || completed" v-model="form.name" name="name" label="姓名" placeholder="请输入员工姓名" :rules="[{ required: true, message: '请输入员工姓名' }]" />
+          <Cell title="部门" is-link :value="departmentName" @click="!submitting && !completed && (showDepartmentPicker = true)" />
+          <Field :disabled="submitting || completed" v-model="form.idCard" name="idCard" label="身份证号" placeholder="请输入身份证号" />
+          <Field :disabled="submitting || completed" v-model="form.joinDate" name="joinDate" label="入职日期" type="date" />
         </CellGroup>
 
         <CellGroup inset title="薪资信息">
-          <Field v-model="form.baseSalary" name="baseSalary" label="基本工资" type="number" placeholder="0.00" />
-          <Field v-model="form.splitBaseSalary" name="splitBaseSalary" label="拆分基数" type="number" placeholder="0.00" />
-          <Cell title="社保公积金" is-link :value="form.insuranceType" @click="showInsurancePicker = true" />
+          <Field :disabled="submitting || completed" v-model="form.baseSalary" name="baseSalary" label="基本工资" type="number" placeholder="0.00" />
+          <Field :disabled="submitting || completed" v-model="form.splitBaseSalary" name="splitBaseSalary" label="拆分基数" type="number" placeholder="0.00" />
+          <Cell title="社保公积金" is-link :value="form.insuranceType" @click="!submitting && !completed && (showInsurancePicker = true)" />
         </CellGroup>
       </Form>
 
       <div class="submit-area">
-        <Button type="primary" block round :loading="submitting" @click="handleSubmit">保存员工</Button>
+        <Button type="primary" block round :loading="submitting" :disabled="completed" @click="handleSubmit">保存员工</Button>
       </div>
     </div>
 
@@ -45,15 +45,17 @@
 </template>
 
 <script setup>
+import { getBusinessDate } from '@/utils/format'
+
   import { computed, onMounted, reactive, ref } from 'vue'
   import { useRouter } from 'vue-router'
-  import { Button, Cell, CellGroup, Field, Form, NavBar, Picker, Popup, Search, showToast } from 'vant'
+  import { Button, Cell, CellGroup, Field, Form, NavBar, Picker, Popup, Search } from 'vant'
   import { hrApi, systemApi } from '@/api'
   import { extractApiList } from '@/utils/apiHelper'
+  import { useHrSubmission } from './useHrSubmission'
 
   const router = useRouter()
   const formRef = ref()
-  const submitting = ref(false)
   const showDepartmentPicker = ref(false)
   const showInsurancePicker = ref(false)
   const departmentKeyword = ref('')
@@ -64,16 +66,17 @@
     name: '',
     departmentId: '',
     idCard: '',
-    joinDate: new Date().toISOString().slice(0, 10),
+    joinDate: getBusinessDate(),
     baseSalary: '',
     splitBaseSalary: '',
-    insuranceType: '有社保有公积金'
+    insuranceType: '有社有公'
   })
+  const { submitting, completed, submit } = useHrSubmission(form)
 
   const insuranceOptions = [
-    { text: '有社保有公积金', value: '有社保有公积金' },
-    { text: '有社保无公积金', value: '有社保无公积金' },
-    { text: '无社保无公积金', value: '无社保无公积金' }
+    { text: '有社保有公积金', value: '有社有公' },
+    { text: '有社保无公积金', value: '有社无公' },
+    { text: '无社保无公积金', value: '无社无公' }
   ]
 
   const departmentName = computed(() => {
@@ -105,26 +108,16 @@
   }
 
   const handleSubmit = async () => {
-    try {
+    if (submitting.value || completed.value) return
+    await submit(async snapshot => {
       await formRef.value?.validate()
-      submitting.value = true
-      await hrApi.createEmployee({
-        employeeNo: form.employeeNo.trim(),
-        name: form.name.trim(),
-        departmentId: form.departmentId || null,
-        idCard: form.idCard || null,
-        joinDate: form.joinDate || null,
-        baseSalary: Number(form.baseSalary) || 0,
-        splitBaseSalary: Number(form.splitBaseSalary) || 0,
-        insuranceType: form.insuranceType
-      })
-      showToast({ type: 'success', message: '员工已创建' })
-      router.back()
-    } catch (error) {
-      if (error?.message) console.error('创建员工失败:', error)
-    } finally {
-      submitting.value = false
-    }
+      if (!snapshot.employeeNo.trim() || !snapshot.name.trim()) throw new Error('请填写工号和姓名')
+      const baseSalary = Number(snapshot.baseSalary || 0)
+      const splitBaseSalary = Number(snapshot.splitBaseSalary || 0)
+      if (![baseSalary, splitBaseSalary].every(value => Number.isFinite(value) && value >= 0)) throw new Error('薪资基数必须为有效的非负数')
+      return hrApi.createEmployee({ ...snapshot, employeeNo: snapshot.employeeNo.trim(), name: snapshot.name.trim(),
+        departmentId: snapshot.departmentId || null, idCard: snapshot.idCard || null, joinDate: snapshot.joinDate || null, baseSalary, splitBaseSalary })
+    }, '员工已创建')
   }
 
   onMounted(fetchDepartments)

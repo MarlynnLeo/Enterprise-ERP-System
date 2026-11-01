@@ -5,8 +5,9 @@ import CreateAPPayment from '@/views/finance/CreateAPPayment.vue'
 import { financeApi } from '@/api'
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), back: vi.fn() }))
-vi.mock('vue-router', () => ({ useRouter: () => router }))
-vi.mock('@/api', () => ({ financeApi: { getAPInvoices: vi.fn(), createAPPayment: vi.fn() } }))
+vi.mock('vue-router', () => ({ useRouter: () => router, onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn() }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
+vi.mock('@/api', () => ({ financeApi: { getAPInvoices: vi.fn(), getAPPaymentAccounts: vi.fn(), createAPPayment: vi.fn() } }))
 vi.mock('vant', async importOriginal => ({ ...await importOriginal(), showToast: vi.fn() }))
 const invoice = id => ({ id, invoiceNumber: `AP-${id}`, supplierName: '供应商甲', balanceAmount: 25, status: '已确认' })
 const page = (ids, total) => ({ data: { list: ids.map(invoice), total } })
@@ -21,6 +22,7 @@ async function open() {
 beforeEach(() => {
   financeApi.getAPInvoices.mockReset().mockResolvedValue(page([1], 1))
   financeApi.createAPPayment.mockReset().mockResolvedValue({ data: { id: 42 } })
+  financeApi.getAPPaymentAccounts.mockReset().mockResolvedValue({ data: { list: [], total: 0 } })
 })
 afterEach(() => wrapper?.unmount())
 
@@ -76,11 +78,12 @@ describe('AP payment invoice selection', () => {
     expect(showToast).toHaveBeenCalledWith('付款金额不能超过发票未付余额')
   })
 
-  test('offers only the cash method supported by this form and submits the displayed method', async () => {
+  test('defaults CNY to cash and offers bank methods through the picker', async () => {
     await open()
-    expect(field('支付方式').props()).toMatchObject({ modelValue: '现金', readonly: true, isLink: false })
-    expect(wrapper.findComponent(ActionSheet).exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('电子支付')
+    expect(field('支付方式').props()).toMatchObject({ modelValue: '现金', readonly: true, isLink: true })
+    expect(wrapper.findComponent(ActionSheet).props('actions')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ value: 'cash' }), expect.objectContaining({ value: 'bank_transfer' }),
+    ]))
     wrapper.findComponent(Cell).vm.$emit('click')
     await flushPromises()
     wrapper.findComponent(Form).vm.$emit('submit')

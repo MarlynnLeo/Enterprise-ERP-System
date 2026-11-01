@@ -13,8 +13,10 @@
         <span v-if="lastUpdated" class="last-updated">
           最后更新: {{ new Date(lastUpdated).toLocaleTimeString() }}
         </span>
+        <el-button :loading="loading" @click="loadData">刷新</el-button>
       </template>
     </PageHeader>
+    <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" class="mb-md" />
 
     <!-- 统计卡片 -->
     <el-row :gutter="16" class="stats-row">
@@ -102,10 +104,10 @@
         <el-card class="dashboard-card" shadow="hover">
           <template #header>
             <div class="card-header-with-search">
-              <span>最近销售订单</span>
+              <span>最近销售订单（{{ recentOrders.length }} 条内筛选）</span>
               <el-input
                 v-model="search"
-                placeholder="搜索"
+                placeholder="筛选最近订单"
                 class="search-input"
                 :prefix-icon="Search"
               />
@@ -120,6 +122,7 @@
             :empty-text="recentOrders.length === 0 ? '暂无销售订单' : '没有匹配的数据'"
             @row-click="(row, column, event) => handleTableRowView(row, column, event, () => router.push(`/sales/orders?id=${row.id}`))"
           >
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column label="订单编号" prop="orderNo" min-width="120" />
             <el-table-column label="客户名称" prop="customerName" min-width="180" />
             <el-table-column label="订单日期" min-width="120">
@@ -154,7 +157,7 @@
               v-model:page-size="pageSize"
               :page-sizes="[5, 10, 20, 25, 50]"
               layout="total, sizes, prev, pager, next"
-              :total="recentOrders.length"
+              :total="matchingRecentOrders.length"
               @size-change="handleSizeChange"
               @current-change="handleCurrentChange"
             />
@@ -192,6 +195,8 @@ const router = useRouter()
 
 // 状态定义
 const loading = ref(false)
+const loadError = ref('')
+let loadVersion = 0
 const lastUpdated = ref(null)
 const salesTrendType = ref('amount') // 'amount' | 'count'
 
@@ -244,7 +249,7 @@ const topCustomers = computed(() => {
 })
 
 // 筛选后的订单
-const filteredRecentOrders = computed(() => {
+const matchingRecentOrders = computed(() => {
   let orders = Array.isArray(recentOrders.value) ? recentOrders.value : []
   if (search.value) {
     const q = search.value.trim().toLowerCase()
@@ -254,8 +259,17 @@ const filteredRecentOrders = computed(() => {
       (order.status && order.status.toLowerCase().includes(q))
     )
   }
+  return orders
+})
+
+const filteredRecentOrders = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value
-  return orders.slice(start, start + pageSize.value)
+  return matchingRecentOrders.value.slice(start, start + pageSize.value)
+})
+
+watch(search, () => { currentPage.value = 1 })
+watch(() => matchingRecentOrders.value.length, total => {
+  currentPage.value = Math.min(currentPage.value, Math.max(1, Math.ceil(total / pageSize.value)))
 })
 
 // 分页处理
@@ -299,22 +313,6 @@ function getPaymentStatusText(status) {
   }
   return paymentStatusTextMap[status] || status
 }
-function getPaymentStatusFromOrderStatus(orderStatus) {
-  const statusMap = {
-    draft: 'unpaid',
-    pending: 'unpaid',
-    confirmed: 'unpaid',
-    processing: 'unpaid',
-    in_production: 'unpaid',
-    ready_to_ship: 'partial',
-    shipped: 'partial',
-    delivered: 'paid',
-    completed: 'paid',
-    cancelled: 'unpaid'
-  }
-  return statusMap[orderStatus] || 'unpaid'
-}
-
 // 销毁图表
 function destroyCharts() {
   salesTrendInstance?.destroy()
@@ -426,7 +424,9 @@ async function renderCharts() {
 
 // 加载数据
 async function loadData() {
+  const version = ++loadVersion
   loading.value = true
+  loadError.value = ''
   try {
     const [statsRes, trendRes, ordersRes] = await Promise.allSettled([
       salesApi.getSalesStatistics(),
@@ -438,6 +438,7 @@ async function loadData() {
         order: 'desc'
       })
     ])
+    if (version !== loadVersion) return
 
     if (statsRes.status === 'fulfilled' && statsRes.value) {
       rawStats.value = parseDataObject(statsRes.value) || {}
@@ -456,17 +457,25 @@ async function loadData() {
         customerName: order.customerName || '未知客户',
         amount: toNumber(order.totalAmount),
         status: order.status || 'pending',
-        orderDate: order.orderDate || order.createdAt || new Date().toISOString(),
-        paymentStatus: order.paymentStatus || getPaymentStatusFromOrderStatus(order.status)
+        orderDate: order.orderDate || order.createdAt || null,
+        paymentStatus: order.paymentStatus || null
       }))
     }
 
-    lastUpdated.value = new Date()
+    const failures = []
+    if (statsRes.status === 'rejected') failures.push('销售统计加载失败')
+    if (trendRes.status === 'rejected') failures.push('销售趋势加载失败')
+    if (ordersRes.status === 'rejected') failures.push('销售订单加载失败')
+    loadError.value = failures.length ? `${failures.join('；')}，请刷新重试，已显示的数据可能为上次结果。` : ''
+    if (!failures.length) lastUpdated.value = new Date()
+    currentPage.value = 1
     await renderCharts()
   } catch (error) {
+    if (version !== loadVersion) return
     console.error('加载销售数据失败:', error)
+    loadError.value = '销售概览加载失败，请刷新重试。'
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 
@@ -480,6 +489,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  loadVersion += 1
   destroyCharts()
 })
 </script>

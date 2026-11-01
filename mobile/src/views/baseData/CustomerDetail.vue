@@ -53,7 +53,7 @@
             <span class="label">地址</span>
             <span class="value">{{ customer.address }}</span>
           </div>
-          <div class="info-item" v-if="customer.creditLimit">
+          <div class="info-item" v-if="customer.creditLimit != null">
             <span class="label">信用额度</span>
             <span class="value">¥{{ formatAmount(customer.creditLimit) }}</span>
           </div>
@@ -87,7 +87,7 @@
         <Button type="primary" size="large" @click="editCustomer" style="margin-bottom: 12px" v-permission="'basedata:customers:update'">
           编辑客户
         </Button>
-        <Button type="default" size="large" @click="viewOrders"> 查看订单 </Button>
+        <Button type="default" size="large" @click="viewOrders" v-permission="'sales:orders:view'"> 查看订单 </Button>
       </div>
     </div>
 
@@ -99,40 +99,24 @@
 
     <!-- 错误状态 -->
     <div v-else class="error-container">
-      <Empty description="客户不存在或已被删除" />
+      <Empty :description="errorMessage || '客户不存在或已被删除'" />
+      <Button v-if="errorMessage" type="primary" @click="fetchCustomerDetail">重试</Button>
       <Button type="primary" @click="onClickLeft">返回列表</Button>
     </div>
   </div>
 </template>
 
 <script setup>
-  import { ref, onMounted } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
-  import { NavBar, Icon, Button, Loading, Empty, showToast } from 'vant'
+  import { NavBar, Icon, Button, Loading, Empty } from 'vant'
   import { baseDataApi } from '@/api'
+  import { useRecordDetail } from '@/composables/useRecordDetail'
 
   const router = useRouter()
   const route = useRoute()
 
-  const customer = ref(null)
-  const loading = ref(true)
-
-  const isActiveStatus = (status) => status === 1 || status === '1' || status === 'active'
-
-  // 获取客户详情
-  const fetchCustomerDetail = async () => {
-    try {
-      loading.value = true
-      const customerId = route.params.id
-      const response = await baseDataApi.getCustomer(customerId)
-      customer.value = response.data
-    } catch (error) {
-      console.error('获取客户详情失败:', error)
-      showToast('获取客户详情失败')
-    } finally {
-      loading.value = false
-    }
-  }
+  const { record: customer, loading, errorMessage, load: fetchCustomerDetail } = useRecordDetail(() => route.params.id, id => baseDataApi.getCustomer(id))
+  const isActiveStatus = status => [1, '1', 'active'].includes(status)
 
   // 返回上一页
   const onClickLeft = () => {
@@ -141,6 +125,7 @@
 
   // 编辑客户
   const editCustomer = () => {
+    if (loading.value || !customer.value?.id) return
     router.push(`/basedata/customers/${customer.value.id}/edit`)
   }
 
@@ -161,9 +146,6 @@
     return new Date(dateTime).toLocaleString('zh-CN')
   }
 
-  onMounted(() => {
-    fetchCustomerDetail()
-  })
 </script>
 
 <style lang="scss" scoped>

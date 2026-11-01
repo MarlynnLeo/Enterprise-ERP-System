@@ -21,32 +21,10 @@
         <p v-if="preparing">正在核对所选单据的最新审核状态与过账明细…</p>
         <template v-else>
           <el-alert v-if="submitted" :title="resultSummary" :type="hasFailures ? 'warning' : 'success'" :closable="false" show-icon />
-          <el-alert v-else :title="`已选择 ${sourceCount} 张业务单据，可审批 ${readyEntries.length} 笔过账；跳过 ${skippedCount} 项。请展开核对数量和成本，确认后将正式入账。`" type="info" :closable="false" show-icon />
+          <el-alert v-else :title="`已选择 ${sourceCount} 张业务单据，可审批 ${readyEntries.length} 笔过账；跳过 ${skippedCount} 项。请查看明细核对数量和成本，确认后将正式入账。`" type="info" :closable="false" show-icon />
           <el-alert v-if="readyEntries.length > MAX_BATCH_APPROVAL" :title="`每次最多审批 ${MAX_BATCH_APPROVAL} 笔过账（含补发），请减少所选单据后重试`" type="warning" :closable="false" show-icon />
           <el-table :data="entries" row-key="key" border max-height="460" empty-text="没有可审批的单据">
-            <el-table-column type="expand">
-              <template #default="{ row }">
-                <div class="inventory-batch-approval__lines">
-                  <el-table :data="row.lines || []" border empty-text="暂无可核对的过账明细">
-                    <el-table-column prop="materialCode" label="物料编码" min-width="120" />
-                    <el-table-column prop="materialName" label="物料名称" min-width="130" />
-                    <el-table-column prop="materialSpecs" label="规格" min-width="110" />
-                    <el-table-column prop="locationName" label="仓库/库位" min-width="100" />
-                    <el-table-column prop="batchNumber" label="批次" min-width="100" />
-                    <el-table-column prop="unitName" label="单位" width="65" />
-                    <el-table-column label="变动数量" min-width="110" align="right">
-                      <template #default="{ row: line }">{{ formatAmount(line.signedQuantity, 6) }}</template>
-                    </el-table-column>
-                    <el-table-column label="单位成本（元）" min-width="130" align="right">
-                      <template #default="{ row: line }">{{ costLabel(line.unitCost, 6) }}</template>
-                    </el-table-column>
-                    <el-table-column label="变动金额（元）" min-width="130" align="right">
-                      <template #default="{ row: line }">{{ line.totalValue === '***' ? '无权限' : formatAmount(signedMovementValue(line)) }}</template>
-                    </el-table-column>
-                  </el-table>
-                </div>
-              </template>
-            </el-table-column>
+
             <el-table-column prop="sourceNo" label="来源单号" min-width="150" show-overflow-tooltip />
             <el-table-column prop="postingNo" label="过账单号" min-width="160" show-overflow-tooltip />
             <el-table-column label="方向" width="80">
@@ -62,6 +40,11 @@
               <template #default="{ row }"><el-tag :type="entryStatus[row.status].type">{{ entryStatus[row.status].label }}</el-tag></template>
             </el-table-column>
             <el-table-column prop="message" label="说明" min-width="230" show-overflow-tooltip />
+            <el-table-column label="核对" width="110" fixed="right" class-name="operation-column" header-class-name="operation-column-header">
+              <template #default="{ row }">
+                <el-button size="small" type="primary" link :disabled="busy || disabled" @click.stop="openDetails(row)">查看明细</el-button>
+              </template>
+            </el-table-column>
           </el-table>
           <p class="text-secondary">出库补发按独立过账记录审批。跳过和失败的记录保留原状态，可在单据详情中核对处理。</p>
         </template>
@@ -75,6 +58,31 @@
           :disabled="preparing || !readyEntries.length || readyEntries.length > MAX_BATCH_APPROVAL || disabled"
           @click="submitApproval"
         >确认通过 {{ readyEntries.length }} 笔</el-button>
+      </template>
+    </AppDialog>
+    <AppDialog v-model="detailsVisible" title="过账核对明细" width="1100px" mode="view">
+      <div v-if="detailEntry" class="inventory-batch-approval__lines">
+        <p>{{ detailEntry.sourceNo }} · {{ detailEntry.postingNo || '-' }}</p>
+        <el-table :data="detailEntry.lines || []" border empty-text="暂无可核对的过账明细">
+          <el-table-column prop="materialCode" label="物料编码" min-width="120" />
+          <el-table-column prop="materialName" label="物料名称" min-width="130" />
+          <el-table-column prop="materialSpecs" label="规格" min-width="110" />
+          <el-table-column prop="locationName" label="仓库/库位" min-width="100" />
+          <el-table-column prop="batchNumber" label="批次" min-width="100" />
+          <el-table-column prop="unitName" label="单位" width="65" />
+          <el-table-column label="变动数量" min-width="110" align="right">
+            <template #default="{ row: line }">{{ formatAmount(line.signedQuantity, 6) }}</template>
+          </el-table-column>
+          <el-table-column label="单位成本（元）" min-width="130" align="right">
+            <template #default="{ row: line }">{{ costLabel(line.unitCost, 6) }}</template>
+          </el-table-column>
+          <el-table-column label="变动金额（元）" min-width="130" align="right">
+            <template #default="{ row: line }">{{ line.totalValue === '***' ? '无权限' : formatAmount(signedMovementValue(line)) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="detailsVisible = false">返回审批</el-button>
       </template>
     </AppDialog>
   </div>
@@ -103,6 +111,9 @@ const preparing = ref(false)
 const submitting = ref(false)
 const submitted = ref(false)
 const entries = ref([])
+const detailsVisible = ref(false)
+const detailEntryKey = ref(null)
+const detailEntry = computed(() => entries.value.find(entry => entry.key === detailEntryKey.value) || null)
 const sourceCount = ref(0)
 const busy = computed(() => preparing.value || submitting.value)
 const readyEntries = computed(() => entries.value.filter(entry => entry.status === 'ready'))
@@ -130,8 +141,21 @@ const actorKey = computed(() => JSON.stringify([
 let generation = 0
 let pageActive = true
 
+function closeDetails() {
+  detailsVisible.value = false
+  detailEntryKey.value = null
+}
+
+function openDetails(entry) {
+  if (!pageActive || !visible.value || !canApprove.value || props.disabled || busy.value ||
+      !entries.value.some(item => item.key === entry?.key)) return
+  detailEntryKey.value = entry.key
+  detailsVisible.value = true
+}
+
 function invalidate() {
   generation += 1
+  closeDetails()
   visible.value = false
   preparing.value = false
   entries.value = []
@@ -196,10 +220,14 @@ watch(selectionKey, () => {
   if (visible.value && !submitting.value && !submitted.value) invalidate()
 })
 watch(actorKey, invalidate)
-watch(visible, value => { if (!value) { generation += 1; preparing.value = false } })
+watch(visible, value => { if (!value) { closeDetails(); generation += 1; preparing.value = false } })
+watch(detailsVisible, value => { if (!value) detailEntryKey.value = null }, { flush: 'sync' })
+watch(detailEntry, entry => { if (!entry) closeDetails() }, { flush: 'sync' })
+watch(() => props.disabled, disabled => { if (disabled) closeDetails() })
+watch(submitting, value => { if (value) closeDetails() })
 onActivated(() => { pageActive = true })
 onDeactivated(() => { pageActive = false; invalidate() })
-onBeforeUnmount(() => { pageActive = false; generation += 1 })
+onBeforeUnmount(() => { pageActive = false; closeDetails(); generation += 1 })
 </script>
 
 <style scoped>

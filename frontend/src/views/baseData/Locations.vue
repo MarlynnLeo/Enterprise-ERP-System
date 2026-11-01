@@ -55,13 +55,13 @@
     </FinanceQueryCard>
 
     <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="detailTableRef" title="库位管理" :loading="loading" :batch-actions="batchActions" :batch-loading="detailActionLoading" :batch-refresh="fetchData"
         v-loading="loading"
         :data="tableData"
         border
         class="table-row-click w-full"
-        @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))"
+        @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))"
       >
         <template #empty>
           <EmptyState description="暂无库位数据" />
@@ -83,16 +83,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="remark" label="备注"></el-table-column>
-        <el-table-column
-          label="操作"
-          min-width="72"
-          fixed="right"
-          align="left"
-          header-align="left"
-          class-name="operation-column"
-          header-class-name="operation-column-header"
-        >
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions" @click.stop>
               <el-button
                 v-if="canUpdate && Number(scope.row.status) !== 1"
@@ -131,8 +122,7 @@
               </template>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -156,6 +146,9 @@
       :mode="dialogReadonly ? 'view' : 'form'"
       width="500px"
       :detail-navigation="dialogReadonly ? locationViewNavigation : null"
+      :detail-source="dialogReadonly ? detailTableRef : null"
+      :detail-record="dialogReadonly ? form : null"
+      :detail-loading="loading || detailActionLoading"
     >
       <el-descriptions v-if="dialogReadonly" :column="2" border>
         <el-descriptions-item label="库位名称">{{ form.name || '-' }}</el-descriptions-item>
@@ -235,6 +228,8 @@ const canDelete = computed(() => authStore.hasPermission('basedata:locations:del
 
 // 数据加载状态
 const loading = ref(false);
+const detailTableRef = ref(null);
+const detailActionLoading = ref(false);
 
 // 表格数据
 const tableData = ref([]);
@@ -382,17 +377,17 @@ const handleView = (row) => {
 };
 
 const handleViewPrevious = () => {
-  if (previousViewLocation.value) handleView(previousViewLocation.value);
+  if (!loading.value && !detailActionLoading.value && previousViewLocation.value) handleView(previousViewLocation.value);
 };
 
 const handleViewNext = () => {
-  if (nextViewLocation.value) handleView(nextViewLocation.value);
+  if (!loading.value && !detailActionLoading.value && nextViewLocation.value) handleView(nextViewLocation.value);
 };
 
 const locationViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewLocation.value,
   hasNext: hasNextViewLocation.value,
-  loading: false,
+  loading: loading.value || detailActionLoading.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }));
@@ -413,36 +408,48 @@ const handleEdit = (row) => {
 
 // 删除库位
 const handleDelete = async (row) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await baseDataApi.deleteLocation(row.id);
     ElMessage.success('删除成功');
-    fetchData();
+    if (dialogReadonly.value && String(form.id) === String(row.id)) dialogVisible.value = false;
+    await fetchData();
   } catch (error) {
     console.error('删除库位失败:', error);
     ElMessage.error(`删除库位失败：${getApiErrorMessage(error, '请稍后重试')}`);
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
 // 切换启用/禁用状态
-const handleToggleStatus = (row) => {
+const handleToggleStatus = async (row) => {
+  if (detailActionLoading.value) return;
   const currentStatus = Number(row.status);
   const newStatus = currentStatus === 1 ? 0 : 1;
   const action = newStatus === 1 ? '启用' : '禁用';
 
-  ElMessageBox.confirm(`确定要${action}该库位吗？`, '提示', {
-    confirmButtonText: '确定',
-    cancelButtonText: '取消',
-    type: 'warning'
-  }).then(async () => {
-    try {
-      await baseDataApi.updateLocation(row.id, { status: newStatus });
-      ElMessage.success(`${action}成功`);
-      fetchData();
-    } catch (error) {
-      console.error(`${action}库位失败:`, error);
-      ElMessage.error(getApiErrorMessage(error, `${action}库位失败`));
+  detailActionLoading.value = true;
+  try {
+    await ElMessageBox.confirm(`确定要${action}该库位吗？`, '提示', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      type: 'warning'
+    });
+    await baseDataApi.updateLocation(row.id, { status: newStatus });
+    ElMessage.success(`${action}成功`);
+    await fetchData();
+    if (dialogVisible.value && dialogReadonly.value && String(form.id) === String(row.id)) {
+      Object.assign(form, { ...row, status: newStatus, ...tableData.value.find(item => String(item.id) === String(row.id)) });
     }
-  }).catch(() => {});
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return;
+    console.error(`${action}库位失败:`, error);
+    ElMessage.error(getApiErrorMessage(error, `${action}库位失败`));
+  } finally {
+    detailActionLoading.value = false;
+  }
 };
 
 // 分页变化
@@ -510,4 +517,9 @@ const submitForm = async () => {
 const getLocationTypeLabel = (type) => {
   return getWarehouseTypeText(type);
 };
+const batchActions = [
+  { key: 'enable', label: '启用', type: 'success', permission: 'basedata:locations:update', canRun: row => Number(row.status) !== 1, execute: row => baseDataApi.updateLocation(row.id, { status: 1 }) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: 'basedata:locations:update', canRun: row => Number(row.status) === 1, execute: row => baseDataApi.updateLocation(row.id, { status: 0 }) },
+  { key: 'delete', label: '删除', type: 'danger', permission: 'basedata:locations:delete', canRun: row => Number(row.status) === 0, execute: row => baseDataApi.deleteLocation(row.id) }
+]
 </script>

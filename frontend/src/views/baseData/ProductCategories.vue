@@ -82,7 +82,7 @@
     </div>
 
     <!-- 表格区域 -->
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <template #header>
         <div class="card-header">
           <span>数据管理</span>
@@ -96,17 +96,20 @@
 
       <!-- 物料类型表格 -->
       <div v-if="viewType === 'categories'">
-        <el-table
+        <BusinessTable title="物料类型管理" :loading="loading" :batch-actions="categoryBatchActions" :batch-loading="submitLoading" :batch-refresh="refreshBatchCategories"
           v-loading="loading"
           :data="tableData"
           row-key="id"
           border
-          :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
           class="w-full"
         >
-        <el-table-column prop="name" label="类型名称" :width="hasSearchFilters ? 200 : 220"></el-table-column>
+        <el-table-column prop="name" label="类型名称" :width="hasSearchFilters ? 200 : 220">
+          <template #default="{ row }">
+            <span :style="{ paddingLeft: `${Math.max(0, Number(row.level || 1) - 1) * 20}px` }" :title="row.fullPath">{{ row.name }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="code" label="类型编码" width="150"></el-table-column>
-        <el-table-column v-if="hasSearchFilters" prop="parentName" label="父类型" width="180">
+        <el-table-column prop="parentName" label="父类型" width="180">
           <template #default="scope">
             {{ scope.row.parentName || '顶级类型' }}
           </template>
@@ -121,8 +124,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="description" label="描述"></el-table-column>
-        <el-table-column label="操作" min-width="72" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="scope">
+        <template #actions="scope">
             <TableRowActions
               :row="scope.row"
               :can-add="canCreate && Number(scope.row.status) !== 1"
@@ -136,8 +138,7 @@
               @delete="handleDelete"
             />
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 物料类型分页 -->
       <div class="pagination-container">
@@ -158,7 +159,7 @@
 
       <!-- 物料来源表格 -->
       <div v-if="viewType === 'sources'">
-        <el-table
+        <BusinessTable title="物料类型管理" :loading="sourceLoading" :batch-actions="sourceBatchActions" :batch-loading="sourceSubmitLoading" :batch-refresh="loadSourceData"
           v-loading="sourceLoading"
           :data="sourceTableData"
           border
@@ -182,8 +183,7 @@
             </template>
           </el-table-column>
           <el-table-column prop="description" label="描述"></el-table-column>
-          <el-table-column label="操作" min-width="72" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-            <template #default="scope">
+          <template #actions="scope">
               <TableRowActions
                 :row="scope.row"
                 :can-update="canUpdate"
@@ -195,8 +195,7 @@
                 @delete="handleDeleteSource"
               />
             </template>
-          </el-table-column>
-        </el-table>
+        </BusinessTable>
 
         <!-- 分页 -->
         <div class="pagination-container">
@@ -215,7 +214,7 @@
 
       <!-- 检验方式表格 -->
       <div v-if="viewType === 'inspections'">
-        <el-table
+        <BusinessTable title="物料类型管理" :loading="inspectionLoading" :batch-actions="inspectionBatchActions" :batch-loading="inspectionSubmitLoading" :batch-refresh="loadInspectionData"
           v-loading="inspectionLoading"
           :data="inspectionTableData"
           border
@@ -232,8 +231,7 @@
             </template>
           </el-table-column>
           <el-table-column prop="description" label="描述"></el-table-column>
-          <el-table-column label="操作" min-width="72" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-            <template #default="scope">
+          <template #actions="scope">
               <TableRowActions
                 :row="scope.row"
                 :can-update="canUpdate"
@@ -245,8 +243,7 @@
                 @delete="handleDeleteInspection"
               />
             </template>
-          </el-table-column>
-        </el-table>
+        </BusinessTable>
 
         <!-- 分页 -->
         <div class="pagination-container">
@@ -540,6 +537,16 @@ const categoryPagination = reactive({
   total: 0
 });
 
+const flattenCategoryRows = (nodes, parentPath = []) => nodes.flatMap(node => {
+  const row = { ...node };
+  delete row.children;
+  delete row.hasChildren;
+  const path = [...parentPath, row.name];
+  row.level = Number(row.level) || path.length;
+  row.fullPath = parentPath.length ? path.join(' / ') : [row.parentName, row.name].filter(Boolean).join(' / ');
+  return [row, ...flattenCategoryRows(node.children || [], path)];
+});
+
 // 计算属性：是否有搜索过滤条件
 
 const hasSearchFilters = computed(() => {
@@ -658,37 +665,18 @@ const loadData = async () => {
   try {
     loading.value = true;
 
-    // 检查是否有搜索条件
-    const hasFilters = searchForm.name || searchForm.code || searchForm.status !== undefined;
-
-    if (hasFilters) {
-      // 有搜索条件时，使用分页查询，显示平铺结构
-      const params = {
-        name: searchForm.name || undefined,
-        code: searchForm.code || undefined,
-        status: searchForm.status,
-        page: categoryPagination.current,
-        pageSize: categoryPagination.size
-      };
-
-      const response = await baseDataApi.getProductCategories(params);
-      const { data, total } = parsePagedResponse(response);
-
-      tableData.value = data;
-      categoryPagination.total = total || data.length;
-    } else {
-      const params = {
-        tree: true,
-        page: categoryPagination.current,
-        pageSize: categoryPagination.size
-      };
-
-      const response = await baseDataApi.getProductCategories(params);
-      const { data, total } = parsePagedResponse(response);
-
-      tableData.value = data;
-      categoryPagination.total = total || data.length;
-    }
+    // Paginate every category record, including child categories.
+    const params = {
+      name: searchForm.name || undefined,
+      code: searchForm.code || undefined,
+      status: searchForm.status,
+      page: categoryPagination.current,
+      pageSize: categoryPagination.size
+    };
+    const response = await baseDataApi.getProductCategories(params);
+    const { data, total } = parsePagedResponse(response);
+    tableData.value = flattenCategoryRows(data);
+    categoryPagination.total = total || tableData.value.length;
 
     // 同时加载分类选项
     await loadCategoryOptions();
@@ -851,6 +839,8 @@ const handleEdit = (row) => {
 };
 
 const handleDelete = async (row) => {
+  if (submitLoading.value) return;
+  submitLoading.value = true;
   try {
     await baseDataApi.deleteProductCategory(row.id);
     ElMessage.success('删除成功');
@@ -859,14 +849,16 @@ const handleDelete = async (row) => {
   } catch (error) {
     console.error('删除失败:', error);
     ElMessage.error(getApiErrorMessage(error, '删除失败'));
+  } finally {
+    submitLoading.value = false;
   }
 };
 
 const handleSubmit = async () => {
+  if (submitLoading.value) return;
+  submitLoading.value = true;
   try {
     await formRef.value.validate();
-
-    submitLoading.value = true;
 
     if (isEdit.value) {
       await baseDataApi.updateProductCategory(currentId.value, formData);
@@ -894,8 +886,10 @@ const handleDialogClose = () => {
 
 // 物料类型：切换状态（确认已在模板 el-popconfirm 处理）
 const handleToggleStatus = async (row) => {
+  if (submitLoading.value) return;
   const newStatus = Number(row.status) === 1 ? 0 : 1;
   const statusText = newStatus === 1 ? '启用' : '禁用';
+  submitLoading.value = true;
   try {
     await baseDataApi.updateProductCategory(row.id, { ...row, status: newStatus });
     ElMessage.success(`${statusText}成功`);
@@ -904,6 +898,8 @@ const handleToggleStatus = async (row) => {
   } catch (error) {
     console.error('状态切换失败:', error);
     ElMessage.error(getApiErrorMessage(error, '操作失败'));
+  } finally {
+    submitLoading.value = false;
   }
 };
 
@@ -936,8 +932,10 @@ const handleEditInspection = (row) => {
 };
 
 const handleToggleInspectionStatus = async (row) => {
+  if (inspectionSubmitLoading.value) return;
   const newStatus = Number(row.status) === 1 ? 0 : 1;
   const statusText = newStatus === 1 ? '启用' : '禁用';
+  inspectionSubmitLoading.value = true;
   try {
     await baseDataApi.updateInspectionMethod(row.id, { ...row, status: newStatus });
     ElMessage.success(`${statusText}成功`);
@@ -945,10 +943,14 @@ const handleToggleInspectionStatus = async (row) => {
   } catch (error) {
     console.error('状态切换失败:', error);
     ElMessage.error(getApiErrorMessage(error, '操作失败'));
+  } finally {
+    inspectionSubmitLoading.value = false;
   }
 };
 
 const handleDeleteInspection = async (row) => {
+  if (inspectionSubmitLoading.value) return;
+  inspectionSubmitLoading.value = true;
   try {
     await baseDataApi.deleteInspectionMethod(row.id);
     ElMessage.success('删除成功');
@@ -956,13 +958,16 @@ const handleDeleteInspection = async (row) => {
   } catch (error) {
     console.error('删除失败:', error);
     ElMessage.error(getApiErrorMessage(error, '删除失败'));
+  } finally {
+    inspectionSubmitLoading.value = false;
   }
 };
 
 const handleInspectionSubmit = async () => {
+  if (inspectionSubmitLoading.value) return;
+  inspectionSubmitLoading.value = true;
   try {
     await inspectionFormRef.value.validate();
-    inspectionSubmitLoading.value = true;
     if (inspectionIsEdit.value) {
       await baseDataApi.updateInspectionMethod(inspectionCurrentId.value, inspectionFormData);
       ElMessage.success('更新成功');
@@ -1014,10 +1019,10 @@ const handleAddSource = () => {
 };
 
 const handleSourceSubmit = async () => {
+  if (sourceSubmitLoading.value) return;
+  sourceSubmitLoading.value = true;
   try {
     await sourceFormRef.value.validate();
-
-    sourceSubmitLoading.value = true;
 
     if (sourceIsEdit.value) {
       await baseDataApi.updateMaterialSource(sourceCurrentId.value, sourceFormData);
@@ -1093,6 +1098,8 @@ const handleEditSource = (row) => {
 
 // 物料来源：删除
 const handleDeleteSource = async (row) => {
+  if (sourceSubmitLoading.value) return;
+  sourceSubmitLoading.value = true;
   try {
     await baseDataApi.deleteMaterialSource(row.id);
     ElMessage.success('删除成功');
@@ -1100,13 +1107,17 @@ const handleDeleteSource = async (row) => {
   } catch (error) {
     console.error('删除失败:', error);
     ElMessage.error(getApiErrorMessage(error, '删除失败'));
+  } finally {
+    sourceSubmitLoading.value = false;
   }
 };
 
 // 物料来源：切换状态
 const handleToggleSourceStatus = async (row) => {
+  if (sourceSubmitLoading.value) return;
   const newStatus = Number(row.status) === 1 ? 0 : 1;
   const statusText = newStatus === 1 ? '启用' : '禁用';
+  sourceSubmitLoading.value = true;
   try {
     await baseDataApi.updateMaterialSource(row.id, { ...row, status: newStatus });
     ElMessage.success(`${statusText}成功`);
@@ -1114,6 +1125,8 @@ const handleToggleSourceStatus = async (row) => {
   } catch (error) {
     console.error('状态切换失败:', error);
     ElMessage.error(getApiErrorMessage(error, '操作失败'));
+  } finally {
+    sourceSubmitLoading.value = false;
   }
 };
 
@@ -1125,6 +1138,18 @@ watch(viewType, (newType) => {
     loadInspectionData();
   }
 });
+const createTypeBatchActions = (resource, update, remove) => [
+  { key: 'enable', label: '启用', type: 'success', permission: `basedata:${resource}:update`, canRun: row => Number(row.status) !== 1, execute: row => update(row.id, { ...row, status: 1 }) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: `basedata:${resource}:update`, canRun: row => Number(row.status) === 1, execute: row => update(row.id, { ...row, status: 0 }) },
+  { key: 'delete', label: '删除', type: 'danger', permission: `basedata:${resource}:delete`, canRun: row => Number(row.status) !== 1, compareRows: (left, right) => Number(right.level || 0) - Number(left.level || 0), execute: row => remove(row.id) }
+]
+const refreshBatchCategories = () => {
+  categoryOptionsLoaded.value = false
+  return loadAllData()
+}
+const categoryBatchActions = createTypeBatchActions('productcategories', (id, data) => baseDataApi.updateProductCategory(id, data), id => baseDataApi.deleteProductCategory(id))
+const sourceBatchActions = createTypeBatchActions('materialsources', (id, data) => baseDataApi.updateMaterialSource(id, data), id => baseDataApi.deleteMaterialSource(id))
+const inspectionBatchActions = createTypeBatchActions('inspectionmethods', (id, data) => baseDataApi.updateInspectionMethod(id, data), id => baseDataApi.deleteInspectionMethod(id))
 </script>
 
 <style scoped>

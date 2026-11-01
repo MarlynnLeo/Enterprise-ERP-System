@@ -1,16 +1,17 @@
-﻿<!--
+<!--
 /**
  * AssetCategoryList.vue
- * @description 前端界面组件文件
-  * @date 2025-08-27
- * @version 1.0.0
+ * @description 资产类别序时簿管理页面
+ * @date 2026-10-21
+ * @version 2.0.0
  */
 -->
 <template>
   <div class="module-page category-container">
-    <PageHeader title="资产类别" subtitle="管理资产分类与属性">
+    <PageHeader title="资产类别" subtitle="管理资产分类与折旧属性参数">
       <template #actions>
-<el-button v-permission="'finance:assets:create'" type="primary" :icon="Plus" @click="showAddDialog">新增类别</el-button>
+        <el-button v-permission="'finance:assets:create'" type="primary" :icon="Plus" @click="showAddDialog">新增类别</el-button>
+        <el-button :icon="Refresh" :disabled="loading" @click="loadCategories">刷新</el-button>
       </template>
     </PageHeader>
 
@@ -21,58 +22,176 @@
     >
       <template #basic>
         <el-form-item label="类别名称">
-          <el-input v-model="searchKeyword" placeholder="搜索名称/编码" clearable @clear="loadCategories" @keyup.enter="loadCategories"></el-input>
+          <el-input v-model="searchKeyword" placeholder="筛选当前页名称/编码" clearable @clear="loadCategories" @keyup.enter="loadCategories"></el-input>
         </el-form-item>
       </template>
     </FinanceQueryCard>
 
-    <!-- 表格 -->
-    <el-card class="data-card">
-      <el-table
-        :data="filteredCategoryList"
-        class="w-full"
-        border
-        v-loading="loading"
-      >
-        <el-table-column prop="code" label="类别编码" width="130" show-overflow-tooltip></el-table-column>
-        <el-table-column prop="name" label="类别名称" width="180" show-overflow-tooltip></el-table-column>
-        <el-table-column label="折旧年限" width="100">
-          <template #default="scope">
-            {{ scope.row.defaultUsefulLife }} 年
+    <!-- 4联统计指标卡片（对标 Entries.vue 序时簿风格） -->
+    <div class="statistics-row">
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ categoryStats.totalCount }}</div>
+        <div class="stat-label">类别总数</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-primary">{{ categoryStats.straightLineCount }}</div>
+        <div class="stat-label">直线法分类</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-success">{{ categoryStats.withAssetsCount }}</div>
+        <div class="stat-label">有在账资产分类</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ categoryStats.totalAssets }}</div>
+        <div class="stat-label">关联资产总数</div>
+      </el-card>
+    </div>
+
+    <!-- 序时簿主体卡片 -->
+    <el-card class="data-card journal-card" shadow="never">
+      <!-- 序时簿工具栏 -->
+      <div class="journal-toolbar">
+        <div class="journal-heading">
+          <strong>资产类别序时台账</strong>
+          <span class="journal-hint">管理固定资产分类、折旧年限与折旧方法，单击选中行办理业务</span>
+        </div>
+        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+          <el-button
+            v-permission="'finance:assets:create'"
+            type="primary"
+            size="small"
+            :icon="Plus"
+            @click="showAddDialog"
+          >
+            新增类别
+          </el-button>
+          <el-button
+            v-if="selectedCategory"
+            v-permission="'finance:assets:update'"
+            size="small"
+            :icon="Edit"
+            @click="handleEdit(selectedCategory)"
+          >
+            编辑类别
+          </el-button>
+          <el-popconfirm
+            v-if="selectedCategory"
+            title="确定删除此类别吗？"
+            @confirm="handleDelete(selectedCategory.id)"
+          >
+            <template #reference>
+              <el-button
+                v-permission="'finance:assets:delete'"
+                type="danger"
+                plain
+                size="small"
+                :icon="Delete"
+                :disabled="selectedCategory.assetCount > 0 || deletingId === selectedCategory.id"
+                :loading="deletingId === selectedCategory.id"
+                :title="selectedCategory.assetCount > 0 ? '该类别下有资产，不可删除' : ''"
+              >
+                删除类别
+              </el-button>
+            </template>
+          </el-popconfirm>
+          <el-button
+            size="small"
+            :icon="Refresh"
+            :disabled="loading"
+            @click="loadCategories"
+          >
+            刷新
+          </el-button>
+        </div>
+        <BatchActionBar
+          v-show="checkedRows.length > 1"
+          :rows="checkedRows"
+          :actions="batchActions"
+          :refresh="loadCategories"
+          :loading="loading || saveLoading || deletingId !== null"
+          @complete="handleBatchComplete"
+          @busy-change="onBatchBusyChange"
+        >
+          <template #default="{ busy }">
+            <span>已勾选 {{ checkedRows.length }} 条</span>
+            <el-button size="small" :disabled="(loading || saveLoading || deletingId !== null) || busy" @click="loadCategories">刷新</el-button>
           </template>
-        </el-table-column>
-        <el-table-column label="折旧方法" width="140">
-          <template #default="scope">
-            {{ getDepreciationMethodText(scope.row.defaultDepreciationMethod) }}
+        </BatchActionBar>
+      </div>
+
+      <!-- 单据选中指示条 -->
+      <div class="journal-selection" aria-live="polite">
+        <template v-if="selectedCategory">
+          <span>类别编码：<strong>{{ selectedCategory.code }}</strong></span>
+          <span>类别名称：<strong>{{ selectedCategory.name }}</strong></span>
+          <span>折旧年限：<strong>{{ selectedCategory.defaultUsefulLife }} 年</strong></span>
+          <span>折旧方法：<strong>{{ getDepreciationMethodText(selectedCategory.defaultDepreciationMethod) }}</strong></span>
+          <span>残值率：<strong>{{ selectedCategory.defaultSalvageRate }}%</strong></span>
+          <span>
+            资产数量：
+            <el-tag size="small" :type="selectedCategory.assetCount > 0 ? 'success' : 'info'">
+              {{ selectedCategory.assetCount || 0 }}
+            </el-tag>
+          </span>
+        </template>
+        <span v-else class="journal-hint">请从下方表格中选择一个资产类别办理业务</span>
+        <span class="journal-count">共 {{ total }} 类</span>
+      </div>
+
+      <!-- 表格（彻底移除可见操作列） -->
+      <div class="table-container">
+        <el-table
+          ref="categoryTableRef"
+          :data="filteredCategoryList"
+          class="journal-table table-row-click w-full"
+          border
+          stripe
+          highlight-current-row
+          v-loading="loading"
+          @current-change="handleRowSelect"
+          @row-click="handleRowClick"
+          @row-dblclick="handleRowDblClick"
+          @selection-change="onBatchSelectionChange"
+        >
+          <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
+          <template #empty>
+            <EmptyState description="暂无资产分类数据" />
           </template>
-        </el-table-column>
-        <el-table-column label="残值率" width="100">
-          <template #default="scope">
-            {{ scope.row.defaultSalvageRate }}%
-          </template>
-        </el-table-column>
-        <el-table-column prop="description" label="描述" min-width="180" show-overflow-tooltip></el-table-column>
-        <el-table-column prop="assetCount" label="资产数量" width="100">
-          <template #default="scope">
-            <el-tag v-if="scope.row.assetCount > 0" type="success" size="small">{{ scope.row.assetCount }}</el-tag>
-            <span v-else class="text-muted">0</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" min-width="150" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="scope">
-            <el-button size="small" type="primary" @click="handleEdit(scope.row)"
-              v-permission="'finance:assets:update'">编辑</el-button>
-            <el-popconfirm
-              title="确定删除此类别吗？"
-              @confirm="handleDelete(scope.row.id)"
-            >
-              <template #reference>
-                <el-button v-permission="'finance:assets:delete'" size="small" type="danger" :disabled="scope.row.assetCount > 0" :title="scope.row.assetCount > 0 ? '该类别下有资产，不可删除' : ''">删除</el-button>
-              </template>
-            </el-popconfirm>
-          </template>
-        </el-table-column>
-      </el-table>
+          <el-table-column prop="code" label="类别编码" width="130" show-overflow-tooltip></el-table-column>
+          <el-table-column prop="name" label="类别名称" width="180" show-overflow-tooltip></el-table-column>
+          <el-table-column label="折旧年限" width="100">
+            <template #default="scope">
+              {{ scope.row.defaultUsefulLife }} 年
+            </template>
+          </el-table-column>
+          <el-table-column label="折旧方法" width="140">
+            <template #default="scope">
+              {{ getDepreciationMethodText(scope.row.defaultDepreciationMethod) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="残值率" width="100">
+            <template #default="scope">
+              {{ scope.row.defaultSalvageRate }}%
+            </template>
+          </el-table-column>
+          <el-table-column prop="description" label="描述" min-width="180" show-overflow-tooltip></el-table-column>
+          <el-table-column prop="assetCount" label="资产数量" width="100">
+            <template #default="scope">
+              <el-tag v-if="scope.row.assetCount > 0" type="success" size="small">{{ scope.row.assetCount }}</el-tag>
+              <span v-else class="text-muted">0</span>
+            </template>
+          </el-table-column>
+
+        </el-table>
+      </div>
+
+      <!-- 动态合计栏 -->
+      <div class="journal-totals">
+        <span>当前页分类：<strong>{{ pageTotals.count }} 个</strong></span>
+        <span>关联资产总数：<strong>{{ pageTotals.assetCount }} 项</strong></span>
+        <span>平均折旧年限：<strong>{{ pageTotals.avgLife }} 年</strong></span>
+        <span class="journal-pagination-note">单击行选中类别，双击快速打开编辑对话框</span>
+      </div>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -94,6 +213,9 @@
       v-model="dialogVisible"
       :title="dialogTitle"
       mode="form"
+      :close-on-click-modal="!saveLoading"
+      :close-on-press-escape="!saveLoading"
+      :show-close="!saveLoading"
       width="500px"
     >
       <el-form :model="categoryForm" :rules="categoryRules" ref="categoryFormRef" label-width="100px">
@@ -104,10 +226,10 @@
           <el-input v-model="categoryForm.code" placeholder="请输入类别编码"></el-input>
         </el-form-item>
         <el-form-item label="折旧年限" prop="defaultUsefulLife">
-          <el-input-number v-model="categoryForm.default_useful_life" :min="1" :max="50" class="w-full"></el-input-number>
+          <el-input-number v-model="categoryForm.defaultUsefulLife" :min="1" :max="50" class="w-full"></el-input-number>
         </el-form-item>
         <el-form-item label="折旧方法" prop="defaultDepreciationMethod">
-          <el-select v-model="categoryForm.default_depreciation_method" placeholder="请选择折旧方法" class="w-full">
+          <el-select v-model="categoryForm.defaultDepreciationMethod" placeholder="请选择折旧方法" class="w-full">
             <el-option label="直线法" value="straight_line"></el-option>
             <el-option label="双倍余额递减法" value="double_declining"></el-option>
             <el-option label="年数总和法" value="sum_of_years"></el-option>
@@ -116,7 +238,7 @@
         </el-form-item>
         <el-form-item label="默认残值率" prop="defaultSalvageRate">
           <el-input-number
-            v-model="categoryForm.default_salvage_rate"
+            v-model="categoryForm.defaultSalvageRate"
             :precision="2"
             :min="0"
             :max="30"
@@ -135,23 +257,29 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="dialogVisible = false">取消</el-button>
+          <el-button :disabled="saveLoading" @click="dialogVisible = false">取消</el-button>
           <el-button v-permission="categoryForm.id ? 'finance:assets:update' : 'finance:assets:create'" type="primary" @click="saveCategory" :loading="saveLoading">确认</el-button>
         </span>
       </template>
-        </AppDialog>
+    </AppDialog>
   </div>
 </template>
 
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { ref, reactive, onMounted, computed } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
-import { Plus } from '@element-plus/icons-vue';
+import { Plus, Edit, Delete, Refresh } from '@element-plus/icons-vue';
 import { financeApi } from '@/api/finance';
 import { ensureInteger, normalizePaginationData } from '@/utils/helpers/typeUtils';
 import { getApiErrorMessage } from '@/utils/errorHandler'
+
+const categoryTableRef = ref(null);
+const selectedCategory = ref(null);
 
 // 数据加载状态
 const loading = ref(false);
@@ -165,6 +293,7 @@ const currentPage = ref(1);
 // 表单相关
 const dialogVisible = ref(false);
 const dialogTitle = ref('新增资产类别');
+const deletingId = ref(null);
 const categoryFormRef = ref(null);
 
 // 数据列表
@@ -181,6 +310,42 @@ const filteredCategoryList = computed(() => {
   );
 });
 
+const categoryStats = computed(() => {
+  const rows = categoryList.value || [];
+  return {
+    totalCount: total.value || rows.length,
+    straightLineCount: rows.filter(r => r.defaultDepreciationMethod === 'straight_line').length,
+    withAssetsCount: rows.filter(r => Number(r.assetCount) > 0).length,
+    totalAssets: rows.reduce((sum, r) => sum + (Number(r.assetCount) || 0), 0)
+  };
+});
+
+const pageTotals = computed(() => {
+  const rows = filteredCategoryList.value || [];
+  const count = rows.length;
+  const totalAssets = rows.reduce((sum, r) => sum + (Number(r.assetCount) || 0), 0);
+  const totalLife = rows.reduce((sum, r) => sum + (Number(r.defaultUsefulLife) || 0), 0);
+  return {
+    count,
+    assetCount: totalAssets,
+    avgLife: count > 0 ? (totalLife / count).toFixed(1) : 0
+  };
+});
+
+function handleRowSelect(row) {
+  selectedCategory.value = row || null;
+}
+
+function handleRowClick(row) {
+  selectedCategory.value = row || null;
+}
+
+function handleRowDblClick(row) {
+  if (row) {
+    handleEdit(row);
+  }
+}
+
 const resetSearch = () => {
   searchKeyword.value = '';
   loadCategories();
@@ -191,9 +356,9 @@ const categoryForm = reactive({
   id: null,
   name: '',
   code: '',
-  default_useful_life: 5,
-  default_depreciation_method: 'straight_line',
-  default_salvage_rate: 5.0,
+  defaultUsefulLife: 5,
+  defaultDepreciationMethod: 'straight_line',
+  defaultSalvageRate: 5.0,
   description: ''
 });
 
@@ -207,10 +372,10 @@ const categoryRules = {
     { required: true, message: '请输入类别编码', trigger: 'blur' },
     { pattern: /^[A-Za-z0-9_-]{2,20}$/, message: '编码只能包含字母、数字、下划线和短横线', trigger: 'blur' }
   ],
-  default_useful_life: [
+  defaultUsefulLife: [
     { required: true, message: '请输入默认折旧年限', trigger: 'blur' }
   ],
-  default_depreciation_method: [
+  defaultDepreciationMethod: [
     { required: true, message: '请选择默认折旧方法', trigger: 'change' }
   ]
 };
@@ -241,6 +406,9 @@ const loadCategories = async () => {
     const paginationData = normalizePaginationData(response);
     categoryList.value = paginationData.items;
     total.value = paginationData.total;
+    if (selectedCategory.value) {
+      selectedCategory.value = categoryList.value.find(item => item.id === selectedCategory.value.id) || null;
+    }
   } catch (error) {
     console.error('加载资产类别列表失败:', error);
     ElMessage.error('加载资产类别列表失败');
@@ -253,6 +421,7 @@ const loadCategories = async () => {
 
 // 新增类别
 const showAddDialog = () => {
+  if (saveLoading.value || deletingId.value !== null) return;
   dialogTitle.value = '新增资产类别';
   resetCategoryForm();
   dialogVisible.value = true;
@@ -260,18 +429,18 @@ const showAddDialog = () => {
 
 // 编辑类别
 const handleEdit = async (row) => {
+  if (saveLoading.value || deletingId.value !== null) return;
   dialogTitle.value = '编辑资产类别';
-
   resetCategoryForm();
-
   // 填充表单数据
-  Object.assign(categoryForm, row);
-
+  Object.assign(categoryForm, Object.fromEntries(Object.keys(categoryForm).map(key => [key, row[key] ?? categoryForm[key]])));
   dialogVisible.value = true;
 };
 
 // 删除类别
 const handleDelete = async (id) => {
+  if (deletingId.value !== null || categoryList.value.find(item => item.id === id)?.assetCount > 0) return;
+  deletingId.value = id;
   try {
     await financeApi.deleteAssetCategory(id);
     ElMessage.success('删除成功');
@@ -279,16 +448,26 @@ const handleDelete = async (id) => {
   } catch (error) {
     console.error('删除资产类别失败:', error);
     ElMessage.error(getApiErrorMessage(error, '删除资产类别失败'));
+  } finally {
+    deletingId.value = null;
   }
 };
 
 // 保存类别
 const saveCategory = async () => {
-  if (!categoryFormRef.value) return;
-
-  await categoryFormRef.value.validate(async (valid) => {
-    if (valid) {
-      saveLoading.value = true;
+  if (!categoryFormRef.value || saveLoading.value) return;
+  saveLoading.value = true;
+  try {
+    const valid = await categoryFormRef.value.validate().catch(() => false);
+    if (!valid) return;
+    if (!Number.isInteger(Number(categoryForm.defaultUsefulLife)) || Number(categoryForm.defaultUsefulLife) < 1 || Number(categoryForm.defaultUsefulLife) > 50) {
+      ElMessage.warning('默认折旧年限必须为1到50年的整数');
+      return;
+    }
+    if (!Number.isFinite(Number(categoryForm.defaultSalvageRate)) || Number(categoryForm.defaultSalvageRate) < 0 || Number(categoryForm.defaultSalvageRate) > 100) {
+      ElMessage.warning('默认残值率必须在0到100之间');
+      return;
+    }
       try {
         // 准备提交的数据
         const data = { ...categoryForm };
@@ -307,27 +486,24 @@ const saveCategory = async () => {
       } catch (error) {
         console.error('保存资产类别失败:', error);
         ElMessage.error(getApiErrorMessage(error, '保存资产类别失败'));
-      } finally {
-        saveLoading.value = false;
       }
-    }
-  });
+  } finally {
+    saveLoading.value = false;
+  }
 };
 
 // 重置类别表单
 const resetCategoryForm = () => {
+  categoryFormRef.value?.resetFields();
   categoryForm.id = null;
   categoryForm.name = '';
   categoryForm.code = '';
-  categoryForm.default_useful_life = 5;
-  categoryForm.default_depreciation_method = 'straight_line';
-  categoryForm.default_salvage_rate = 5.0;
+  categoryForm.defaultUsefulLife = 5;
+  categoryForm.defaultDepreciationMethod = 'straight_line';
+  categoryForm.defaultSalvageRate = 5.0;
   categoryForm.description = '';
 
-  // 清除校验
-  if (categoryFormRef.value) {
-    categoryFormRef.value.resetFields();
-  }
+  categoryFormRef.value?.clearValidate();
 };
 
 // 分页相关方法
@@ -345,27 +521,116 @@ const handleCurrentChange = (page) => {
 onMounted(() => {
   loadCategories();
 });
+
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(filteredCategoryList, categoryTableRef)
+const batchActions = createFinanceBatchActions('assetCategories', financeApi)
 </script>
 
 <style scoped>
-.header-card {
-  margin-bottom: 20px;
-}
-
-.title-section h2 {
-  margin: 0 0 5px 0;
-  font-size: 20px;
-  color: var(--color-text-primary);
-}
-
-.subtitle {
-  margin: 0;
-  font-size: 14px;
-  color: var(--color-text-secondary);
-}
-
-.search-form {
+.statistics-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
   margin-bottom: 16px;
+}
+
+.stat-card {
+  text-align: center;
+  padding: 12px 8px;
+}
+
+.stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+  line-height: 1.3;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  margin-top: 4px;
+}
+
+.journal-card {
+  margin-top: 12px;
+}
+
+.journal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 6px;
+}
+
+.journal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.journal-heading strong {
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+}
+
+.journal-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.journal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.journal-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  background-color: var(--el-color-primary-light-9);
+  border-radius: 4px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+
+.journal-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.table-container {
+  overflow-x: auto;
+}
+
+.journal-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.journal-totals {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  background: var(--el-fill-color-lighter);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.journal-pagination-note {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .pagination-container {
@@ -373,4 +638,5 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
 }
+
 </style>

@@ -6,6 +6,32 @@
       </template>
     </PageHeader>
 
+    <FinanceQueryCard :model="filters" :loading="loading" @search="handleSearch" @reset="resetSearch">
+      <template #basic>
+        <el-form-item label="关键字">
+          <el-input v-model="filters.keyword" placeholder="搜索标题/编号/任务单" clearable @clear="handleSearch" />
+        </el-form-item>
+      </template>
+      <template #advanced>
+        <el-form-item label="状态">
+          <el-select v-model="filters.status" placeholder="全部状态" clearable @change="handleSearch">
+            <el-option label="待处理" value="open" />
+            <el-option label="处理中" value="processing" />
+            <el-option label="已解决" value="resolved" />
+            <el-option label="已关闭" value="closed" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="严重程度">
+          <el-select v-model="filters.severity" placeholder="全部严重程度" clearable @change="handleSearch">
+            <el-option label="低" value="low" />
+            <el-option label="中" value="medium" />
+            <el-option label="高" value="high" />
+            <el-option label="紧急" value="critical" />
+          </el-select>
+        </el-form-item>
+      </template>
+    </FinanceQueryCard>
+
     <!-- 统计卡片 -->
     <el-row :gutter="12" class="mb-md">
       <el-col :span="6" v-for="(item, key) in statsConfig" :key="key">
@@ -16,34 +42,10 @@
       </el-col>
     </el-row>
 
-    <el-card class="data-card">
-      <div class="filter-bar mb-md">
-        <el-row :gutter="12">
-          <el-col :span="5">
-            <el-input v-model="filters.keyword" placeholder="搜索标题/编号/任务单" clearable @clear="fetchData" @keyup.enter="fetchData" />
-          </el-col>
-          <el-col :span="4">
-            <el-select v-model="filters.status" placeholder="状态" clearable @change="fetchData" class="w-full">
-              <el-option label="待处理" value="open" />
-              <el-option label="处理中" value="processing" />
-              <el-option label="已解决" value="resolved" />
-              <el-option label="已关闭" value="closed" />
-            </el-select>
-          </el-col>
-          <el-col :span="4">
-            <el-select v-model="filters.severity" placeholder="严重程度" clearable @change="fetchData" class="w-full">
-              <el-option label="低" value="low" />
-              <el-option label="中" value="medium" />
-              <el-option label="高" value="high" />
-              <el-option label="紧急" value="critical" />
-            </el-select>
-          </el-col>
-          <el-col :span="2"><el-button @click="fetchData">查询</el-button></el-col>
-        </el-row>
-      </div>
-
-      <el-table class="table-row-click" :data="tableData" v-loading="loading" border stripe
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="tableRef" title="异常上报 (Andon)" :loading="loading" class="table-row-click" :data="tableData" v-loading="loading" border stripe
+        :batch-actions="batchActions" :batch-refresh="refreshAnomalies" :batch-loading="saving || actionLoading"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
         <el-table-column prop="code" label="编号" width="160" />
         <el-table-column prop="title" label="标题" min-width="180" show-overflow-tooltip />
         <el-table-column prop="taskCode" label="关联任务单" min-width="160">
@@ -66,10 +68,8 @@
         <el-table-column prop="reporterName" label="上报人" width="100" />
         <el-table-column prop="location" label="位置" width="100" show-overflow-tooltip />
         <el-table-column prop="createdAt" label="上报时间" width="160" />
-        <el-table-column label="操作" min-width="280" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
-            
+        <template #actions="{ row }">
+
             <el-button type="warning" size="small" v-if="row.status === 'open'" v-permission="'production:anomaly:update'" @click="handleAssign(row)">
               <el-icon><User /></el-icon> 指派
             </el-button>
@@ -80,11 +80,10 @@
               <el-icon><CircleClose /></el-icon> 关闭
             </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <div class="pagination-container">
-        <el-pagination :page-sizes="PAGE_SIZE_OPTIONS" v-model:current-page="page" v-model:page-size="pageSize" :total="total" layout="total, prev, pager, next" @change="fetchData" />
+        <el-pagination :page-sizes="PAGE_SIZE_OPTIONS" v-model:current-page="page" v-model:page-size="pageSize" :total="total" layout="total, sizes, prev, pager, next" @size-change="handleSearch" @current-change="fetchData" />
       </div>
     </el-card>
 
@@ -97,6 +96,7 @@
       :close-on-click-modal="!saving"
       :close-on-press-escape="!saving"
       :show-close="!saving"
+      :loading="taskPrefilling || saving"
     >
       <el-form :model="form" label-width="100px" :disabled="saving">
         <el-form-item label="关联任务单">
@@ -139,7 +139,7 @@
         <el-form-item label="位置"><el-input v-model="form.location" placeholder="发生位置/工位" maxlength="100" /></el-form-item>
         <el-form-item label="描述" required><el-input v-model="form.description" type="textarea" :rows="4" placeholder="详细描述异常情况" /></el-form-item>
         <el-form-item label="现场图片">
-          <AnomalyImages v-if="formVis" ref="reportImages" :disabled="saving" />
+          <AnomalyImages ref="reportImages" :disabled="saving" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -156,6 +156,10 @@
       width="650px"
       content-width="wide"
       :loading="detailLoading"
+      :detail-source="tableRef"
+      :detail-record="detail || detailRow"
+      :detail-loading="saving || actionLoading"
+      @closed="clearDetail"
     >
       <template v-if="detail">
         <el-descriptions :column="2" border size="small">
@@ -171,7 +175,7 @@
           <el-descriptions-item label="上报人">{{ detail.reporterName }}</el-descriptions-item>
           <el-descriptions-item label="位置">{{ detail.location || '-' }}</el-descriptions-item>
           <el-descriptions-item label="描述" :span="2">{{ detail.description }}</el-descriptions-item>
-          <el-descriptions-item label="现场图片" :span="2"><AnomalyImages v-if="detailVis" :key="detail.id" readonly :images="detail.images || []" /></el-descriptions-item>
+          <el-descriptions-item label="现场图片" :span="2"><AnomalyImages :key="detail.id" readonly :images="detail.images || []" /></el-descriptions-item>
           <el-descriptions-item label="处理人">{{ detail.assigneeName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="解决方案" :span="2" v-if="detail.resolution">{{ detail.resolution }}</el-descriptions-item>
         </el-descriptions>
@@ -192,7 +196,7 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, onMounted, watch, onBeforeUnmount } from 'vue'
+import { ref, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -206,6 +210,8 @@ const authStore = useAuthStore()
 
 const loading = ref(false)
 const saving = ref(false)
+const actionLoading = ref(false)
+const tableRef = ref(null)
 const page = ref(1)
 const pageSize = ref(getThemeDefaultPageSize(20))
 const total = ref(0)
@@ -214,6 +220,7 @@ const formVis = ref(false)
 const detailVis = ref(false)
 const detailMode = ref('view')
 const detail = ref(null)
+const detailRow = ref(null)
 const detailLoading = ref(false)
 const resolution = ref('')
 const stats = ref({})
@@ -233,6 +240,48 @@ let taskKeyword = ''
 let taskRequest = 0
 let formRequest = 0
 let detailRequest = 0
+let detailHasContent = false
+let listRequest = 0
+watch(detailVis, visible => {
+  if (visible) return
+  detailRequest++
+  detailHasContent = false
+  detailLoading.value = false
+}, { flush: 'sync' })
+const clearDetail = () => {
+  if (detailVis.value) return
+  detail.value = null
+  detailRow.value = null
+}
+const closeCurrentDetail = id => {
+  if (detailVis.value && String(detail.value?.id) === String(id)) detailVis.value = false
+}
+const finishAnomalyBatch = ({ successes }) => {
+  if (detailVis.value && successes.some(result => String(result.row.id) === String(detail.value?.id))) detailVis.value = false
+}
+const batchActions = [
+  {
+    key: 'assign', label: '指派', type: 'warning', permission: 'production:anomaly:update',
+    canRun: row => row.status === 'open', skipReason: () => '仅待处理的异常可以指派',
+    fields: [{ key: 'assignedTo', label: '处理人用户ID', type: 'number', required: true, min: 1, step: 1 }],
+    validate: values => Number.isSafeInteger(Number(values.assignedTo)) && Number(values.assignedTo) > 0 ? '' : '请输入有效的处理人用户ID',
+    execute: (row, values) => anomalyReportApi.assign(row.id, { assigned_to: Number(values.assignedTo) }),
+    onComplete: finishAnomalyBatch
+  },
+  {
+    key: 'resolve', label: '解决', type: 'success', permission: 'production:anomaly:update',
+    canRun: row => row.status === 'processing', skipReason: () => '仅处理中的异常可以解决',
+    fields: [{ key: 'resolution', label: '解决方案', type: 'textarea', required: true }],
+    execute: (row, values) => anomalyReportApi.resolve(row.id, { resolution: values.resolution.trim() }),
+    onComplete: finishAnomalyBatch
+  },
+  {
+    key: 'close', label: '关闭', type: 'info', permission: 'production:anomaly:update',
+    canRun: row => row.status === 'resolved', skipReason: () => '仅已解决的异常可以关闭',
+    execute: row => anomalyReportApi.close(row.id),
+    onComplete: finishAnomalyBatch
+  }
+]
 const taskOptionLabel = task => [task.code, task.productName, task.planCode].filter(Boolean).join(' · ')
 const selectTask = id => {
   selectedTask.value = taskOptions.value.find(task => task.id === id) || null
@@ -269,14 +318,26 @@ const statsConfig = {
 }
 
 const fetchData = async () => {
+  const request = ++listRequest
   loading.value = true
   try {
     const res = await anomalyReportApi.getList({ page: page.value, pageSize: pageSize.value, ...filters.value })
+    if (request !== listRequest) return
     const data = res.data || res
     tableData.value = data.list || []
     total.value = data.total || 0
-  } catch { ElMessage.error('加载失败') }
-  finally { loading.value = false }
+  } catch { if (request === listRequest) ElMessage.error('加载失败') }
+  finally { if (request === listRequest) loading.value = false }
+}
+
+const handleSearch = () => {
+  page.value = 1
+  return fetchData()
+}
+
+const resetSearch = () => {
+  filters.value = { keyword: '', status: '', severity: '' }
+  return handleSearch()
 }
 
 const fetchStats = async () => {
@@ -285,6 +346,8 @@ const fetchStats = async () => {
     stats.value = res.data || res || {}
   } catch { /* silent */ }
 }
+
+const refreshAnomalies = () => Promise.all([fetchData(), fetchStats()])
 
 const openForm = async (taskId = null) => {
   if (saving.value) return
@@ -329,30 +392,38 @@ const submitReport = async () => {
 }
 
 const viewDetail = async (row, mode = 'view') => {
+  if (saving.value || actionLoading.value) return
   const request = ++detailRequest
-  detail.value = null
-  detailMode.value = mode
-  resolution.value = ''
   detailVis.value = true
   detailLoading.value = true
   try {
     const response = await anomalyReportApi.getById(row.id)
-    if (request === detailRequest && detailVis.value) detail.value = response.data || response
+    if (request !== detailRequest || !detailVis.value) return
+    detail.value = response.data || response
+    detailRow.value = row
+    detailMode.value = mode
+    detailHasContent = true
+    resolution.value = ''
   } catch (error) {
     if (request === detailRequest) {
-      detailVis.value = false
+      if (!detailHasContent) detailVis.value = false
       ElMessage.error(getApiErrorMessage(error, '加载异常详情失败'))
     }
   } finally { if (request === detailRequest) detailLoading.value = false }
 }
 
 const handleAssign = async (row) => {
-  const { value } = await ElMessageBox.prompt('请输入处理人用户ID', '指派处理', { inputPattern: /^\d+$/, inputErrorMessage: '请输入数字ID' })
+  if (actionLoading.value || saving.value) return
+  actionLoading.value = true
   try {
+    const { value } = await ElMessageBox.prompt('请输入处理人用户ID', '指派处理', { inputPattern: /^\d+$/, inputErrorMessage: '请输入数字ID' })
     await anomalyReportApi.assign(row.id, { assigned_to: Number(value) })
     ElMessage.success('指派成功')
-    fetchData()
-  } catch { ElMessage.error('指派失败') }
+    closeCurrentDetail(row.id)
+    await fetchData()
+    fetchStats()
+  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error('指派失败') }
+  finally { actionLoading.value = false }
 }
 
 const handleResolve = row => viewDetail(row, 'resolve')
@@ -372,19 +443,24 @@ const submitResolve = async () => {
 }
 
 const handleClose = async (id) => {
+  if (actionLoading.value || saving.value) return
+  actionLoading.value = true
   try {
     await anomalyReportApi.close(id)
     ElMessage.success('已关闭')
-    fetchData()
+    closeCurrentDetail(id)
+    await fetchData()
     fetchStats()
   } catch { ElMessage.error('操作失败') }
+  finally { actionLoading.value = false }
 }
 
 onMounted(() => { fetchData(); fetchStats() })
 watch(() => route.query.taskId, taskId => {
   if (taskId && authStore.hasPermission('production:anomaly:create')) openForm(taskId)
 }, { immediate: true })
-onBeforeUnmount(() => { taskRequest++; formRequest++; detailRequest++ })
+onDeactivated(() => { detailVis.value = false; detailRequest++ })
+onBeforeUnmount(() => { taskRequest++; formRequest++; detailRequest++; listRequest++ })
 </script>
 
 <style scoped>

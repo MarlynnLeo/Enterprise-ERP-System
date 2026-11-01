@@ -7,7 +7,7 @@ import selectorParser from 'postcss-selector-parser'
 import { transformSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { afterAll, afterEach, describe, expect, test } from 'vitest'
-import { THEME_PRESET_LIST } from '@/config/themePresets'
+import { ALL_THEME_PRESET_LIST } from '@/config/themePresets'
 
 const policyFile = 'src/assets/performance-policy.css'
 const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>')
@@ -34,7 +34,7 @@ const commonFiles = [
   'src/assets/theme-utilities.css',
   'src/assets/themes/pc/theme-compat.css',
   'src/assets/themes/pc/theme-components.css',
-  'src/assets/themes/pc/kacon.css',
+  'src/assets/themes/pc/workspace.css',
   'src/assets/stat-cards.css',
   'src/views/layout.css',
   'src/views/dashboard/layouts/SharedDashboardLayout.vue',
@@ -53,7 +53,7 @@ function fixture(theme, mode = '') {
     <div class="frame-motion-breath"><img class="avatar-frame-image" data-v-policy-test></div>
     </div><div class="dialog-fade-enter-active"><div class="el-dialog"></div></div>
     <div class="el-drawer__open"><div class="el-drawer rtl"></div></div>`
-  return [...commonFiles, ...(theme === 'kacon' ? [] : [`src/assets/themes/pc/${theme}.css`])].map(stylesheet)
+  return [...commonFiles, ...(theme === 'workspace' ? [] : [`src/assets/themes/pc/${theme}.css`])].map(stylesheet)
 }
 
 // jsdom's computed styles do not resolve !important or custom-property cascade
@@ -114,7 +114,7 @@ afterEach(() => {
 afterAll(() => dom.window.close())
 
 describe('global performance policy', () => {
-  test.each(THEME_PRESET_LIST)('$id keeps real component timing reduced without cascade layers or load-order assumptions', ({ id }) => {
+  test.each(ALL_THEME_PRESET_LIST)('$id keeps real component timing reduced without cascade layers or load-order assumptions', ({ id }) => {
     for (const mode of ['perf-low-end', 'perf-reduced-motion']) {
       const styles = fixture(id, mode)
       for (const target of ['html', '.stat-card', '.icon-container', '.icon-button', '.el-card', '.el-dialog', '.el-drawer', '.avatar-frame-image']) {
@@ -130,7 +130,7 @@ describe('global performance policy', () => {
     }
   })
 
-  test.each(THEME_PRESET_LIST)('$id cannot restore reduced elevation from a late palette or hover rule', ({ id }) => {
+  test.each(ALL_THEME_PRESET_LIST)('$id cannot restore reduced elevation from a late palette or hover rule', ({ id }) => {
     const styles = fixture(id, 'perf-low-end')
     for (const target of ['html', '.app-shell']) for (const token of ['--shadow-sm', '--shadow-md', '--shadow-card', '--theme-dialog-shadow', '--shell-shadow']) {
       expect(winningDeclaration(styles, target, token), `${id} ${target} ${token}`).toMatchObject({ value: 'none', important: true })

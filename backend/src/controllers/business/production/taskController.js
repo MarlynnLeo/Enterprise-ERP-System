@@ -43,6 +43,14 @@ const ProductProcessTaskService = require('../../../services/business/ProductPro
 
 // 状态常量（统一引用 businessConfig，消除硬编码）
 const TASK_STATUS = businessConfig.status.productionTask;
+const PLAN_PUSHABLE_STATUSES = new Set([
+  PRODUCTION_STATUS_KEYS.DRAFT,
+  PRODUCTION_STATUS_KEYS.ALLOCATED,
+  PRODUCTION_STATUS_KEYS.MATERIAL_ISSUING,
+  PRODUCTION_STATUS_KEYS.PREPARING,
+  PRODUCTION_STATUS_KEYS.MATERIAL_ISSUED,
+  PRODUCTION_STATUS_KEYS.IN_PROGRESS,
+]);
 const PROC_STATUS = {
   PENDING: 'pending',
   IN_PROGRESS: 'in_progress',
@@ -219,6 +227,17 @@ exports.createProductionTask = async (req, res) => {
       if (!linkedPlan) {
         await connection.rollback();
         return ResponseHandler.error(res, '生产计划不存在', 'NOT_FOUND', 404);
+      }
+      // Check the locked plan so a cancellation or completion committed while
+      // the request was waiting cannot be followed by another task creation.
+      if (!PLAN_PUSHABLE_STATUSES.has(linkedPlan.status)) {
+        await connection.rollback();
+        return ResponseHandler.error(
+          res,
+          '该生产计划当前状态不允许下推，请刷新计划后重试',
+          'INVALID_STATE_TRANSITION',
+          400
+        );
       }
       if (linkedPlan.product_id && Number(linkedPlan.product_id) !== Number(product_id)) {
         await connection.rollback();

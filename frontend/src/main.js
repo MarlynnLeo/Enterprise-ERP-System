@@ -36,12 +36,12 @@ import 'element-plus/theme-chalk/dark/css-vars.css'
  * 主题加载顺序（后者可覆盖前者）：
  * 1) theme-compat — token 别名 / EP 映射
  * 2) theme-components — 全主题共享表格/按钮/卡片壳
- * 3) kacon — 默认皮肤 + 玻璃等品牌细则
- * 其余预设由 themeLoader 按需加载（只换色板，壳已共享）
+ * 3) workspace — 当前统一启用的经典主题，首屏即加载
+ * 其余主题保留源文件，暂不启用或加载。
  */
 import './assets/themes/pc/theme-compat.css'
 import './assets/themes/pc/theme-components.css'
-import './assets/themes/pc/kacon.css'
+import './assets/themes/pc/workspace.css'
 import './assets/stat-cards.css'
 import './assets/performance-policy.css'
 
@@ -51,6 +51,8 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { setupReleaseRecovery } from '@/utils/releaseRecovery'
 import { installNavigationErrorHandler } from '@/utils/navigationError'
 import { startOperationColumnAutoWidth } from '@/plugins/operationColumnAutoWidth'
+import { journalTableFitPlugin } from '@/plugins/journalTableFit'
+import { startTableSelectionGuard } from '@/utils/tableRowView'
 
 setupReleaseRecovery()
 
@@ -161,6 +163,7 @@ router.afterEach((to) => {
 app.use(pinia)
 app.use(i18n)
 app.use(router)
+app.use(journalTableFitPlugin)
 
 const languageStore = useLanguageStore(pinia)
 const languageReady = languageStore.initLanguage()
@@ -186,6 +189,8 @@ app.use(permissionDirective)
 app.directive('loading', ElLoading.directive)
 // 常用业务公共组件保持全局可用，但不再阻塞登录页下载和解析。
 app.component('FinanceQueryCard', defineAsyncComponent(() => import('./components/common/FinanceQueryCard.vue')))
+app.component('BusinessTable', defineAsyncComponent(() => import('./components/common/BusinessTable.vue')))
+app.component('BatchActionBar', defineAsyncComponent(() => import('./components/common/BatchActionBar.vue')))
 app.component('PageHeader', defineAsyncComponent(() => import('./components/ui/PageHeader.vue')))
 app.component('EmptyState', defineAsyncComponent(() => import('./components/ui/EmptyState.vue')))
 app.component('AppDialog', defineAsyncComponent(() => import('./components/ui/AppDialog.vue')))
@@ -201,4 +206,5 @@ themeReady
   .finally(() => {
     app.mount('#app')
     startOperationColumnAutoWidth(document.body)
+    app.onUnmount(startTableSelectionGuard(document.body))
   })

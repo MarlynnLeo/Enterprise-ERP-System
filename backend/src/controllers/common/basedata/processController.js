@@ -21,9 +21,9 @@ const processController = {
 
   async getAllProcessTemplates(req, res) {
     try {
-      const { page = 1, pageSize = 10, name, status, productId } = req.query;
+      const { page = 1, pageSize = 10, name, status, productId, search, keyword } = req.query;
       const result = await processTemplateService.getAll(page, pageSize, {
-        name,
+        name: name || search || keyword,
         status,
         productId,
       });

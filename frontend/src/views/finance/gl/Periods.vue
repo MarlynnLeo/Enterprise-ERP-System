@@ -1,4 +1,4 @@
-﻿<!--
+<!--
 /**
  * Periods.vue
  * @description 会计期间 - 支持批量生成年度月度期间和单个创建
@@ -46,86 +46,200 @@
       </template>
     </FinanceQueryCard>
 
-    <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
-        :data="periodList"
-        class="w-full"
-        row-key="id"
-        border
-        v-loading="loading"
-      >
-        <el-table-column prop="periodName" label="期间名称" width="300"></el-table-column>
-        <el-table-column prop="fiscalYear" label="财政年度" width="180"></el-table-column>
-        <el-table-column label="开始日期" width="200">
-          <template #default="scope">
-            {{ formatDate(scope.row.startDate) }}
+    <!-- 4联统计指标卡片（对标 Entries.vue 序时簿风格） -->
+    <div class="statistics-row">
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ periodStats.totalCount }}</div>
+        <div class="stat-label">会计期间总数</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-success">{{ periodStats.openCount }}</div>
+        <div class="stat-label">本页开放期间</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-danger">{{ periodStats.closedCount }}</div>
+        <div class="stat-label">本页已关闭期间</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-primary">{{ periodStats.currentYear }}</div>
+        <div class="stat-label">当前核算年度</div>
+      </el-card>
+    </div>
+
+    <!-- 序时簿主体卡片 -->
+    <el-card class="data-card journal-card" shadow="never">
+      <!-- 序时簿工具栏 -->
+      <div class="journal-toolbar">
+        <div class="journal-heading">
+          <strong>会计期间序时台账</strong>
+          <span class="journal-hint">维护会计年度与核算期间状态，控制凭证记账与关账权限，单击行选中期间办理业务</span>
+        </div>
+        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+          <el-button
+            v-permission="'finance:periods:create'"
+            type="primary"
+            size="small"
+            :icon="Plus"
+            @click="showBatchDialog"
+          >
+            批量生成年度期间
+          </el-button>
+          <el-button
+            v-permission="'finance:periods:create'"
+            size="small"
+            :icon="Plus"
+            @click="showAddDialog"
+          >
+            新增单个期间
+          </el-button>
+          <el-button
+            v-if="selectedPeriod && isOpenPeriod(selectedPeriod)"
+            v-permission="'finance:periods:update'"
+            type="warning"
+            plain
+            size="small"
+            :icon="Edit"
+            @click="handleEdit(selectedPeriod)"
+          >
+            编辑期间
+          </el-button>
+          <el-button
+            v-if="selectedPeriod && isOpenPeriod(selectedPeriod)"
+            v-permission="'finance:closing:execute'"
+            type="danger"
+            plain
+            size="small"
+            :icon="Lock"
+            @click="handleClose(selectedPeriod)"
+          >
+            关闭期间
+          </el-button>
+          <el-button
+            v-if="selectedPeriod && selectedPeriod.isClosed"
+            v-permission="'finance:closing:execute'"
+            type="success"
+            plain
+            size="small"
+            :icon="Unlock"
+            :loading="reopeningId === selectedPeriod.id"
+            :disabled="loading || reopeningId !== null || saveLoading"
+            @click="handleReopen(selectedPeriod)"
+          >
+            重新开启
+          </el-button>
+          <el-button
+            size="small"
+            :icon="Refresh"
+            :disabled="loading"
+            @click="loadPeriods"
+          >
+            刷新
+          </el-button>
+        </div>
+        <BatchActionBar
+          v-show="checkedRows.length > 1"
+          :rows="checkedRows"
+          :actions="batchActions"
+          :refresh="loadPeriods"
+          :loading="loading || saveLoading || reopeningId !== null"
+          @complete="handleBatchComplete"
+          @busy-change="onBatchBusyChange"
+        >
+          <template #default="{ busy }">
+            <span>已勾选 {{ checkedRows.length }} 条</span>
+            <el-button size="small" :disabled="(loading || saveLoading || reopeningId !== null) || busy" @click="loadPeriods">刷新</el-button>
           </template>
-        </el-table-column>
-        <el-table-column label="结束日期" width="200">
-          <template #default="scope">
-            {{ formatDate(scope.row.endDate) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="期间类型" width="200">
-          <template #default="scope">
-            <el-tag type="info" v-if="scope.row.isAdjusting">调整期</el-tag>
-            <span v-else>普通期间</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="180">
-          <template #default="scope">
-            <el-tag :type="scope.row.isClosed ? 'danger' : 'success'">
-              {{ scope.row.isClosed ? '已关闭' : '未关闭' }}
+        </BatchActionBar>
+      </div>
+
+      <!-- 单据选中指示条 -->
+      <div class="journal-selection" aria-live="polite">
+        <template v-if="selectedPeriod">
+          <span>已选期间：<strong>{{ selectedPeriod.periodName }}</strong></span>
+          <span>财政年度：<strong>{{ selectedPeriod.fiscalYear }}</strong></span>
+          <span>
+            范围：
+            <strong>{{ formatDate(selectedPeriod.startDate) }} ~ {{ formatDate(selectedPeriod.endDate) }}</strong>
+          </span>
+          <span>类型：<strong>{{ selectedPeriod.isAdjusting ? '调整期' : '普通期间' }}</strong></span>
+          <span>
+            状态：
+            <el-tag :type="periodStatusType(selectedPeriod)" size="small">
+              {{ periodStatusText(selectedPeriod) }}
             </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="scope">
-            <div class="table-actions">
-              <el-button
-                v-if="!scope.row.isClosed"
-                size="small"
-                @click="handleEdit(scope.row)"
-                v-permission="'finance:periods:update'"
-              >
-                <el-icon><Edit /></el-icon> 编辑
-              </el-button>
-              <el-button
-                v-if="!scope.row.isClosed"
-                type="warning"
-                size="small"
-                @click="handleClose(scope.row)"
-                v-permission="'finance:closing:execute'"
-              >
-                <el-icon><Lock /></el-icon> 关闭期间
-              </el-button>
-              <el-button
-                v-if="scope.row.isClosed"
-                type="success"
-                size="small"
-                @click="handleReopen(scope.row)"
-                v-permission="'finance:closing:execute'"
-              >
-                <el-icon><Unlock /></el-icon> 重新开启
-              </el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
+          </span>
+        </template>
+        <span v-else class="journal-hint">请从下方表格中选择一个会计期间办理业务</span>
+        <span class="journal-count">共 {{ total }} 个会计期间</span>
+      </div>
+
+      <!-- 主表格（无可见操作列） -->
+      <div class="table-container">
+        <el-table
+          ref="periodTableRef"
+          :data="periodList"
+          class="journal-table table-row-click w-full"
+          row-key="id"
+          border
+          stripe
+          highlight-current-row
+          v-loading="loading"
+          @current-change="handleRowSelect"
+          @row-click="handleRowClick"
+          @row-dblclick="handleRowDblClick"
+          @selection-change="onBatchSelectionChange"
+        >
+          <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
+          <el-table-column prop="periodName" label="期间名称" min-width="200" show-overflow-tooltip />
+          <el-table-column prop="fiscalYear" label="财政年度" width="120" align="center" />
+          <el-table-column label="开始日期" width="140" align="center">
+            <template #default="scope">
+              {{ formatDate(scope.row.startDate) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="结束日期" width="140" align="center">
+            <template #default="scope">
+              {{ formatDate(scope.row.endDate) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="期间类型" width="130" align="center">
+            <template #default="scope">
+              <el-tag type="info" v-if="scope.row.isAdjusting" size="small">调整期</el-tag>
+              <span v-else>普通期间</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="120" align="center">
+            <template #default="scope">
+              <el-tag :type="periodStatusType(scope.row)" size="small">
+                {{ periodStatusText(scope.row) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+
+        </el-table>
+      </div>
+
+      <!-- 动态合计栏 -->
+      <div class="journal-totals">
+        <span>本页期间汇总：</span>
+        <span>本页期间 <strong>{{ pageTotals.count }} 个</strong></span>
+        <span>开放期间 <strong>{{ pageTotals.openCount }} 个</strong></span>
+        <span>已关闭期间 <strong>{{ pageTotals.closedCount }} 个</strong></span>
+        <span class="journal-pagination-note">单击行选中会计期间，双击快速办理业务</span>
+      </div>
 
       <!-- 分页 -->
-      <div class="pagination-container">
-        <el-pagination :page-sizes="PAGE_SIZE_OPTIONS"
+      <div class="pagination-wrapper">
+        <el-pagination
+          v-model:current-page="currentPage"
+          v-model:page-size="pageSize"
+          :page-sizes="PAGE_SIZE_OPTIONS"
           background
           layout="total, sizes, prev, pager, next, jumper"
           :total="total"
-          :page-size="pageSize"
-          :current-page="currentPage"
           @size-change="handleSizeChange"
           @current-change="handleCurrentChange"
-        >
-        </el-pagination>
+        />
       </div>
     </el-card>
 
@@ -133,10 +247,13 @@
     <AppDialog
       v-model="batchDialogVisible"
       title="批量生成年度期间"
+      :show-close="!saveLoading"
+      :close-on-click-modal="!saveLoading"
+      :close-on-press-escape="!saveLoading"
       mode="form"
       width="420px"
     >
-      <el-form :model="batchForm" ref="batchFormRef" label-width="100px" class="period-form">
+      <el-form :model="batchForm" :disabled="saveLoading" ref="batchFormRef" label-width="100px" class="period-form">
         <el-form-item label="财政年度" prop="fiscalYear" :rules="[{ required: true, message: '请选择财政年度', trigger: 'change' }]">
           <el-input-number v-model="batchForm.fiscalYear" :min="2000" :max="2100" class="w-full"></el-input-number>
         </el-form-item>
@@ -153,7 +270,7 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="batchDialogVisible = false">取消</el-button>
+          <el-button :disabled="saveLoading" @click="batchDialogVisible = false">取消</el-button>
           <el-button v-permission="'finance:periods:create'" type="primary" @click="batchCreatePeriods" :loading="saveLoading">生成</el-button>
         </span>
       </template>
@@ -163,10 +280,13 @@
     <AppDialog
       v-model="dialogVisible"
       :title="dialogTitle"
+      :show-close="!saveLoading"
+      :close-on-click-modal="!saveLoading"
+      :close-on-press-escape="!saveLoading"
       mode="form"
       width="500px"
     >
-      <el-form :model="periodForm" :rules="periodRules" ref="periodFormRef" label-width="100px" class="period-form">
+      <el-form :model="periodForm" :disabled="saveLoading" :rules="periodRules" ref="periodFormRef" label-width="100px" class="period-form">
         <el-form-item label="期间名称" prop="periodName">
           <el-input v-model="periodForm.periodName" placeholder="请输入期间名称，如：2026年01月"></el-input>
         </el-form-item>
@@ -202,7 +322,7 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="dialogVisible = false">取消</el-button>
+          <el-button :disabled="saveLoading" @click="dialogVisible = false">取消</el-button>
           <el-button v-permission="periodForm.id ? 'finance:periods:update' : 'finance:periods:create'" type="primary" @click="savePeriod" :loading="saveLoading">确认</el-button>
         </span>
       </template>
@@ -211,20 +331,28 @@
 </template>
 
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { formatDate } from '@/utils/helpers/dateUtils'
 
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onActivated, onBeforeUnmount, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
-import { Plus, Edit, Lock, Unlock } from '@element-plus/icons-vue';
+import { Plus, Edit, Lock, Unlock, Refresh } from '@element-plus/icons-vue';
 import { financeApi } from '@/api';
 import { getApiErrorMessage } from '@/utils/errorHandler';
+import { isClosedPeriod, isOpenPeriod } from '@/utils/helpers/periodUtils';
+
+
 // 数据加载状态
 const loading = ref(false);
+let listVersion = 0;
 const saveLoading = ref(false);
+const reopeningId = ref(null);
 const showAdvancedSearch = ref(false);
 const router = useRouter();
 
@@ -242,6 +370,53 @@ const batchFormRef = ref(null);
 
 // 会计期间列表
 const periodList = ref([]);
+const periodTableRef = ref(null);
+const selectedPeriod = ref(null);
+const periodStatusType = period => isClosedPeriod(period) ? 'danger' : isOpenPeriod(period) ? 'success' : 'info';
+const periodStatusText = period => isClosedPeriod(period) ? '已关闭' : isOpenPeriod(period) ? '未关闭' : '状态未知';
+
+// 统计卡片指标
+const periodStats = computed(() => {
+  const list = periodList.value || [];
+  let openCount = 0;
+  let closedCount = 0;
+  list.forEach(p => {
+    if (isClosedPeriod(p)) closedCount += 1;
+    else if (isOpenPeriod(p)) openCount += 1;
+  });
+  return {
+    totalCount: total.value || list.length,
+    openCount,
+    closedCount,
+    currentYear: searchForm.fiscalYear || new Date().getFullYear()
+  };
+});
+
+// 本页动态合计
+const pageTotals = computed(() => {
+  const list = periodList.value || [];
+  return list.reduce((acc, p) => {
+    acc.count += 1;
+    if (isClosedPeriod(p)) acc.closedCount += 1;
+    else if (isOpenPeriod(p)) acc.openCount += 1;
+    return acc;
+  }, { count: 0, closedCount: 0, openCount: 0 });
+});
+
+// 行选择与双击交互
+const handleRowSelect = (row) => {
+  selectedPeriod.value = row || null;
+};
+const handleRowClick = (row) => {
+  selectedPeriod.value = row || null;
+};
+const handleRowDblClick = (row) => {
+  selectedPeriod.value = row || null;
+  if (!row) return;
+  if (isOpenPeriod(row)) {
+    handleEdit(row);
+  }
+};
 
 // 搜索表单
 const searchForm = reactive({
@@ -317,6 +492,7 @@ const periodRules = {
 
 // 加载会计期间列表
 const loadPeriods = async () => {
+  const version = ++listVersion;
   loading.value = true;
   try {
     const params = {
@@ -326,6 +502,7 @@ const loadPeriods = async () => {
       isClosed: searchForm.isClosed
     };
     const response = await financeApi.periods.getList(params);
+    if (version !== listVersion) return;
 
     // 拦截器已解包，response.data 就是业务数据
     const normalizePeriod = (period) => ({
@@ -334,14 +511,15 @@ const loadPeriods = async () => {
       fiscalYear: period.fiscalYear,
       startDate: period.startDate,
       endDate: period.endDate,
-      isClosed: period.isClosed,
+      isClosed: isClosedPeriod(period) ? true : isOpenPeriod(period) ? false : null,
       isAdjusting: period.isAdjusting
     })
     const byStart = (a, b) => String(a.startDate || '').localeCompare(String(b.startDate || ''))
 
-    if (response.data?.periods) {
-      periodList.value = response.data.periods.map(normalizePeriod).sort(byStart)
-      total.value = response.data.total ?? response.data.periods.length;
+    if (Array.isArray(response.data?.periods ?? response.data?.list)) {
+      const rows = response.data.periods ?? response.data.list;
+      periodList.value = rows.map(normalizePeriod).sort(byStart)
+      total.value = response.data.total ?? rows.length;
     } else if (Array.isArray(response.data)) {
       periodList.value = response.data.map(normalizePeriod).sort(byStart)
       total.value = response.data.length;
@@ -349,13 +527,20 @@ const loadPeriods = async () => {
       periodList.value = [];
       total.value = 0;
     }
+
+    if (selectedPeriod.value) {
+      const found = periodList.value.find(p => p.id === selectedPeriod.value.id);
+      selectedPeriod.value = found || null;
+    }
   } catch (error) {
+    if (version !== listVersion) return;
     console.error('加载会计期间失败:', error);
     ElMessage.error(getApiErrorMessage(error, '加载会计期间失败'));
     periodList.value = [];
     total.value = 0;
+    selectedPeriod.value = null;
   } finally {
-    loading.value = false;
+    if (version === listVersion) loading.value = false;
   }
 };
 
@@ -374,18 +559,17 @@ const resetSearch = () => {
 
 // 打开批量生成对话框
 const showBatchDialog = () => {
+  if (saveLoading.value || reopeningId.value !== null) return;
   batchForm.fiscalYear = new Date().getFullYear();
   batchDialogVisible.value = true;
 };
 
 // 批量生成年度期间
 const batchCreatePeriods = async () => {
-  if (!batchFormRef.value) return;
-
-  await batchFormRef.value.validate(async (valid) => {
-    if (!valid) return;
-
-    saveLoading.value = true;
+  if (!batchFormRef.value || saveLoading.value) return;
+  saveLoading.value = true;
+  try {
+    if (!(await batchFormRef.value.validate().catch(() => false))) return;
     try {
       const year = batchForm.fiscalYear;
       const response = await financeApi.periods.create({
@@ -407,18 +591,19 @@ const batchCreatePeriods = async () => {
       }
 
       batchDialogVisible.value = false;
-      loadPeriods();
+      await loadPeriods();
     } catch (error) {
       console.error('批量生成会计期间失败:', error);
       ElMessage.error(getApiErrorMessage(error, '批量生成会计期间失败'));
-    } finally {
-      saveLoading.value = false;
     }
-  });
+  } finally {
+    saveLoading.value = false;
+  }
 };
 
 // 新增单个会计期间
 const showAddDialog = () => {
+  if (saveLoading.value || reopeningId.value !== null) return;
   dialogTitle.value = '新增会计期间';
   resetPeriodForm();
   dialogVisible.value = true;
@@ -426,6 +611,7 @@ const showAddDialog = () => {
 
 // 编辑会计期间
 const handleEdit = (row) => {
+  if (!isOpenPeriod(row) || loading.value || saveLoading.value || reopeningId.value !== null) return;
   dialogTitle.value = '编辑会计期间';
   Object.keys(periodForm).forEach(key => {
     periodForm[key] = row[key];
@@ -434,6 +620,7 @@ const handleEdit = (row) => {
 };
 
 const handleClose = (row) => {
+  if (!isOpenPeriod(row) || loading.value || saveLoading.value || reopeningId.value !== null) return;
   router.push({
     name: 'gl-period-closing',
     query: { periodId: row.id }
@@ -441,8 +628,12 @@ const handleClose = (row) => {
 };
 
   // 重新开启会计期间
-const handleReopen = (row) => {
-  ElMessageBox.confirm(
+const handleReopen = async (row) => {
+  if (!isClosedPeriod(row) || loading.value || reopeningId.value !== null || saveLoading.value) return;
+  const periodId = row.id;
+  reopeningId.value = periodId;
+  try {
+    await ElMessageBox.confirm(
     '重新开启会计期间会先检查后续期间是否已关闭，然后清理本期损益结转凭证和期末余额快照。确认要重新开启此期间吗？',
     '警告',
     {
@@ -450,25 +641,26 @@ const handleReopen = (row) => {
       cancelButtonText: '取消',
       type: 'warning'
     }
-  ).then(async () => {
-    try {
-      const response = await financeApi.periods.reopen(row.id);
+    );
+      const response = await financeApi.periods.reopen(periodId);
       ElMessage.success(response.data?.message || response._message || '会计期间已重新开启');
-      loadPeriods();
+      row.isClosed = false;
+      await loadPeriods();
     } catch (error) {
+      if (error === 'cancel' || error === 'close') return;
       console.error('重新开启会计期间失败:', error);
       ElMessage.error(getApiErrorMessage(error, '重新开启会计期间失败'));
+    } finally {
+      reopeningId.value = null;
     }
-  }).catch(() => {});
 };
 
 // 保存会计期间（单个创建/编辑）
 const savePeriod = async () => {
-  if (!periodFormRef.value) return;
-
-  await periodFormRef.value.validate(async (valid) => {
-    if (valid) {
-      saveLoading.value = true;
+  if (!periodFormRef.value || saveLoading.value) return;
+  saveLoading.value = true;
+  try {
+    if (!(await periodFormRef.value.validate().catch(() => false))) return;
       try {
         // 转换字段名以匹配后端API期望的格式
         const periodData = {
@@ -489,15 +681,14 @@ const savePeriod = async () => {
           ElMessage.success('添加成功');
         }
         dialogVisible.value = false;
-        loadPeriods();
+        await loadPeriods();
       } catch (error) {
         console.error('保存会计期间失败:', error);
         ElMessage.error(getApiErrorMessage(error, '保存会计期间失败'));
-      } finally {
-        saveLoading.value = false;
       }
-    }
-  });
+  } finally {
+    saveLoading.value = false;
+  }
 };
 
 // 重置表单
@@ -531,9 +722,125 @@ const handleCurrentChange = (page) => {
 onMounted(() => {
   loadPeriods();
 });
+let activatedOnce = false;
+onActivated(() => {
+  if (activatedOnce) loadPeriods();
+  activatedOnce = true;
+});
+onBeforeUnmount(() => { listVersion += 1; });
+
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(periodList, periodTableRef)
+const batchActions = createFinanceBatchActions('periods', financeApi)
 </script>
 
 <style scoped>
+/* 序时簿风格统一样式 */
+.statistics-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.stat-card {
+  text-align: center;
+  padding: 12px 0;
+}
+
+.stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+  line-height: 1.3;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  margin-top: 4px;
+}
+
+.journal-card {
+  margin-bottom: 16px;
+}
+
+.journal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  margin-bottom: 12px;
+  gap: 12px;
+}
+
+.journal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.journal-heading strong {
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+}
+
+.journal-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.journal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.journal-selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 12px;
+  background: #f0f7ff;
+  border-left: 4px solid var(--el-color-primary);
+  border-radius: 0 4px 4px 0;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.journal-count {
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.journal-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--el-fill-color-lighter);
+  border-radius: 4px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.journal-pagination-note {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.pagination-wrapper {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
 .header-card {
   margin-bottom: 20px;
 }

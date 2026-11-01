@@ -173,7 +173,7 @@ module.exports = {
     try {
       await connection.beginTransaction();
       const [accounts] = await connection.execute(
-        'SELECT * FROM gl_accounts WHERE id = ? FOR UPDATE',
+        'SELECT id, account_code, account_name, account_char, account_type, parent_id, is_debit, short_code, is_active, currency_code, description, created_at, updated_at, type, opening_debit, opening_credit, opening_balance_date, opening_balance_set, opening_source_type, opening_source_details, opening_source_updated_at, has_customer, has_supplier, has_employee, has_department, has_project, is_merge, is_frozen, has_contract, is_interest FROM gl_accounts WHERE id = ? FOR UPDATE',
         [id]
       );
       if (!accounts.length) throw new BusinessError('会计科目不存在');

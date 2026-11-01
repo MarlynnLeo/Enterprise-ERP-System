@@ -16,6 +16,10 @@ const { DOCUMENT_LINK_TYPES: DocType } = require('../../constants/documentLinkTy
 const { parsePagination } = require('../../utils/safePagination');
 const { toLocalDateString } = require('../../utils/dateUtils');
 const SettlementCashService = require('../../services/finance/SettlementCashService');
+const {
+  normalizeCashVoucherMetadata,
+  exposeCashVoucherMetadata,
+} = require('../../services/finance/cashVoucherMetadata');
 
 const EDITABLE_CASH_STATUSES = new Set(['draft', 'rejected']);
 const AUDITABLE_CASH_STATUSES = new Set(['pending', 'reviewed']);
@@ -191,6 +195,7 @@ async function createApprovedCashTransactionGlEntry(connection, transaction, ope
   await accountingConfig.loadFromDatabase(db);
   const providedGlEntry =
     transaction.gl_entry && typeof transaction.gl_entry === 'object' ? transaction.gl_entry : {};
+  const auxiliary = normalizeCashVoucherMetadata(transaction);
   const periodId =
     resolveProvidedAccountId(providedGlEntry, 'period_id') ||
     (await getOpenAccountingPeriodId(connection, transactionDate));
@@ -216,12 +221,14 @@ async function createApprovedCashTransactionGlEntry(connection, transaction, ope
   const entryItems = isInflow
     ? [
         {
+          ...auxiliary,
           account_id: cashAccountId,
           debit_amount: amount,
           credit_amount: 0,
           description: `Cash receipt - ${transaction.description || transactionNumber}`,
         },
         {
+          ...auxiliary,
           account_id: contraAccountId,
           debit_amount: 0,
           credit_amount: amount,
@@ -230,12 +237,14 @@ async function createApprovedCashTransactionGlEntry(connection, transaction, ope
       ]
     : [
         {
+          ...auxiliary,
           account_id: contraAccountId,
           debit_amount: amount,
           credit_amount: 0,
           description: `Cash payment contra - ${transaction.counterparty || transaction.category || ''}`,
         },
         {
+          ...auxiliary,
           account_id: cashAccountId,
           debit_amount: 0,
           credit_amount: amount,
@@ -293,14 +302,15 @@ class CashTransactionModel {
       await connection.beginTransaction();
 
       const transactionNumber = await CodeGeneratorService.nextCode('cash_transaction', connection);
+      const auxiliary = normalizeCashVoucherMetadata(transactionData);
 
       // 插入现金交易记录
       const [result] = await connection.execute(
         `INSERT INTO cash_transactions
         (transaction_type, transaction_date, amount, category,
          counterparty, description, reference_number, transaction_number,
-         status, created_by, updated_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, NOW(), NOW())`,
+         status, created_by, updated_by, voucher_metadata, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, NOW(), NOW())`,
         [
           transactionData.transaction_type,
           transactionData.transaction_date,
@@ -312,6 +322,7 @@ class CashTransactionModel {
           transactionNumber,
           transactionData.created_by || null,
           transactionData.created_by || null,
+          JSON.stringify(auxiliary),
         ]
       );
 
@@ -403,7 +414,16 @@ class CashTransactionModel {
           t.reference_number as referenceNumber,
           t.transaction_number as transactionNumber,
           t.status,
+          t.voucher_metadata,
           t.gl_entry_id as glEntryId,
+          gle.voucher_word as voucherWord,
+          gle.voucher_number as voucherNumber,
+          gle.entry_number as voucherEntryNumber,
+          CASE
+            WHEN gle.voucher_word IS NOT NULL AND gle.voucher_number IS NOT NULL THEN CONCAT(gle.voucher_word, '-', LPAD(gle.voucher_number, 4, '0'))
+            WHEN gle.voucher_number IS NOT NULL THEN CAST(gle.voucher_number AS CHAR)
+            ELSE gle.entry_number
+          END as voucherDisplayNumber,
           t.approved_by as approvedBy,
           t.approved_at as approvedAt,
           t.reject_reason as rejectReason,
@@ -411,6 +431,7 @@ class CashTransactionModel {
           t.created_at as createdAt,
           t.updated_at as updatedAt
         FROM cash_transactions t
+        LEFT JOIN gl_entries gle ON gle.id = t.gl_entry_id
         ${scopeClause.join || ''}
         ${whereClause}
         ORDER BY t.transaction_date DESC, t.created_at DESC
@@ -420,7 +441,7 @@ class CashTransactionModel {
       const [rows] = await db.pool.execute(dataQuery, params);
 
       return {
-        transactions: rows,
+        transactions: rows.map(exposeCashVoucherMetadata),
         pagination: {
           total,
           page: pagination.page,
@@ -478,6 +499,7 @@ class CashTransactionModel {
           reference_number as referenceNumber,
           transaction_number as transactionNumber,
           status,
+          voucher_metadata,
           gl_entry_id as glEntryId,
           approved_by as approvedBy,
           approved_at as approvedAt,
@@ -491,7 +513,7 @@ class CashTransactionModel {
         params
       );
 
-      return { transactions: rows };
+      return { transactions: rows.map(exposeCashVoucherMetadata) };
     } catch (error) {
       logger.error('[现金交易] 导出现金交易列表失败:', error);
       throw error;
@@ -552,28 +574,38 @@ class CashTransactionModel {
     try {
       const [transactions] = await db.pool.execute(
         `SELECT
-          id,
-          transaction_date as transactionDate,
-          transaction_type as type,
-          amount,
-          category,
-          counterparty,
-          description,
-          reference_number as referenceNumber,
-          transaction_number as transactionNumber,
-          status,
-          gl_entry_id as glEntryId,
-          approved_by as approvedBy,
-          approved_at as approvedAt,
-          reject_reason as rejectReason,
-          created_by as createdBy,
-          created_at as createdAt,
-          updated_at as updatedAt
-         FROM cash_transactions
-         WHERE id = ?`,
+          t.id,
+          t.transaction_date as transactionDate,
+          t.transaction_type as type,
+          t.amount,
+          t.category,
+          t.counterparty,
+          t.description,
+          t.reference_number as referenceNumber,
+          t.transaction_number as transactionNumber,
+          t.status,
+          t.voucher_metadata,
+          t.gl_entry_id as glEntryId,
+          gle.voucher_word as voucherWord,
+          gle.voucher_number as voucherNumber,
+          gle.entry_number as voucherEntryNumber,
+          CASE
+            WHEN gle.voucher_word IS NOT NULL AND gle.voucher_number IS NOT NULL THEN CONCAT(gle.voucher_word, '-', LPAD(gle.voucher_number, 4, '0'))
+            WHEN gle.voucher_number IS NOT NULL THEN CAST(gle.voucher_number AS CHAR)
+            ELSE gle.entry_number
+          END as voucherDisplayNumber,
+          t.approved_by as approvedBy,
+          t.approved_at as approvedAt,
+          t.reject_reason as rejectReason,
+          t.created_by as createdBy,
+          t.created_at as createdAt,
+          t.updated_at as updatedAt
+         FROM cash_transactions t
+         LEFT JOIN gl_entries gle ON gle.id = t.gl_entry_id
+         WHERE t.id = ?`,
         [id]
       );
-      return transactions.length > 0 ? transactions[0] : null;
+      return transactions.length > 0 ? exposeCashVoucherMetadata(transactions[0]) : null;
     } catch (error) {
       logger.error('获取现金交易失败:', error);
       throw error;
@@ -589,18 +621,19 @@ class CashTransactionModel {
       await connection.beginTransaction();
 
       const [current] = await connection.execute(
-        'SELECT id, status FROM cash_transactions WHERE id = ? FOR UPDATE',
+        'SELECT id, status, voucher_metadata FROM cash_transactions WHERE id = ? FOR UPDATE',
         [id]
       );
       if (current.length === 0) {
         throw new Error('现金交易不存在');
       }
       ensureEditableCashTransaction(current[0]);
+      const auxiliary = normalizeCashVoucherMetadata(transactionData, current[0].voucher_metadata);
 
       const [result] = await connection.execute(
         `UPDATE cash_transactions
          SET transaction_type = ?, transaction_date = ?, amount = ?, category = ?,
-             counterparty = ?, description = ?, reference_number = ?,
+             counterparty = ?, description = ?, reference_number = ?, voucher_metadata = ?,
              status = CASE WHEN status = 'rejected' THEN 'draft' ELSE status END,
              approved_by = CASE WHEN status = 'rejected' THEN NULL ELSE approved_by END,
              approved_at = CASE WHEN status = 'rejected' THEN NULL ELSE approved_at END,
@@ -616,6 +649,7 @@ class CashTransactionModel {
           transactionData.counterparty || '',
           transactionData.description,
           transactionData.reference_number || '',
+          JSON.stringify(auxiliary),
           transactionData.updated_by || transactionData.created_by || null,
           id,
         ]
@@ -689,13 +723,14 @@ class CashTransactionModel {
           'cash_transaction',
           connection
         );
+        const auxiliary = normalizeCashVoucherMetadata(transactionData);
 
         const [result] = await connection.execute(
           `INSERT INTO cash_transactions
           (transaction_type, transaction_date, amount, category,
            counterparty, description, reference_number, transaction_number,
-           status, created_by, updated_by, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, NOW(), NOW())`,
+           status, created_by, updated_by, voucher_metadata, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, NOW(), NOW())`,
           [
             transactionData.transaction_type,
             transactionData.transaction_date,
@@ -707,6 +742,7 @@ class CashTransactionModel {
             transactionNumber,
             transactionData.created_by || null,
             transactionData.created_by || null,
+            JSON.stringify(auxiliary),
           ]
         );
 
@@ -795,7 +831,7 @@ class CashTransactionModel {
       await connection.beginTransaction();
 
       const [current] = await connection.execute(
-        'SELECT id, transaction_type, transaction_date, amount, category, counterparty, description, reference_number, transaction_number, created_by, updated_by, approved_by, approved_at, reject_reason, created_at, updated_at, status, gl_entry_id FROM cash_transactions WHERE id = ? FOR UPDATE',
+        'SELECT id, transaction_type, transaction_date, amount, category, counterparty, description, reference_number, transaction_number, created_by, updated_by, approved_by, approved_at, reject_reason, created_at, updated_at, status, gl_entry_id, voucher_metadata FROM cash_transactions WHERE id = ? FOR UPDATE',
         [id]
       );
 

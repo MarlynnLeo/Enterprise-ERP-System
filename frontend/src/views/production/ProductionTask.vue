@@ -102,53 +102,23 @@
     </div>
 
     <!-- 数据表格区域 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="生产任务管理" :loading="loading"
         ref="taskTableRef"
         :data="taskList"
+        :batch-actions="batchActions"
+        :batch-refresh="fetchTaskList"
+        :batch-loading="deletingTask || batchScheduleLoading || materialIssueLoading || shopRequestSaving"
         border
         class="table-row-click w-full"
         v-loading="loading"
         @selection-change="handleSelectionChange"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => showTaskDetail(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => showTaskDetail(row))">
         <el-table-column type="selection" width="45" :selectable="isBatchScheduleSelectable" />
         <template #empty>
           <EmptyState description="暂无生产任务数据" />
         </template>
-        <!-- 展开详情列 -->
-        <el-table-column type="expand" width="50">
-          <template #default="props">
-            <div class="task-detail">
-              <el-descriptions :column="3" border>
-                <el-descriptions-item label="任务编号">{{ props.row.code }}</el-descriptions-item>
-                <el-descriptions-item label="产品名称">{{ props.row.productName }}</el-descriptions-item>
-                <el-descriptions-item label="物料编码">{{ props.row.productCode || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="规格型号">{{ props.row.specs || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="关联单据">
-                  <template v-if="props.row.planId">
-                    {{ planList.find(plan => String(plan.id) === String(props.row.planId))?.code || '未找到计划' }}
-                  </template>
-                  <template v-else>无关联计划</template>
-                </el-descriptions-item>
-                <el-descriptions-item label="生产数量">
-                  {{ displayQuantity(props.row.quantity) }}
-                </el-descriptions-item>
-                <el-descriptions-item label="生产组">{{ props.row.manager || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="开始日期">
-                  {{ props.row.startDate ? dayjs(props.row.startDate).format('YYYY-MM-DD') : '-' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="预计结束日期">
-                  {{ props.row.expectedEndDate ? dayjs(props.row.expectedEndDate).format('YYYY-MM-DD') : '-' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="实际结束日期">
-                  {{ props.row.actualEndDate ? dayjs(props.row.actualEndDate).format('YYYY-MM-DD') : '-' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="备注" :span="3">{{ props.row.remarks || '无' }}</el-descriptions-item>
-              </el-descriptions>
-            </div>
-          </template>
-        </el-table-column>
 
         <el-table-column prop="code" label="任务编号" width="130" show-overflow-tooltip />
         <el-table-column prop="productCode" label="物料编码" width="120" show-overflow-tooltip />
@@ -199,12 +169,10 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" column-key="operations" :width="taskColumnWidths.operations" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
               <!-- 查看按钮 -->
-              
+
               <!-- 编辑按钮 - 只在发料前显示 -->
               <el-button v-permission="'production:tasks:create'"
                 v-if="scope.row.status === 'pending' || scope.row.status === 'allocated' || scope.row.status === 'preparing'"
@@ -246,7 +214,7 @@
               </el-button>
               <!-- 删除按钮 - 只有未执行任务可以删除 -->
               <el-popconfirm
-                v-if="(scope.row.status === 'pending' || scope.row.status === 'allocated') && Number(scope.row.hasOutboundDocument) !== 1"
+                v-if="canDeleteTask(scope.row)"
                 title="确定要删除该生产任务吗？此操作无法恢复。"
                 @confirm="handleDelete(scope.row)"
                 confirm-button-type="danger"
@@ -262,8 +230,7 @@
               </el-popconfirm>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -286,9 +253,11 @@
     <!-- 创建/编辑任务对话框 -->
     <AppDialog
       v-model="modalVisible"
+      :loading="formPreparing || planPreparing"
       :title="modalTitle"
       mode="form"
       width="800px"
+      @closed="resetTaskForm"
     >
       <el-form
         ref="formRef"
@@ -484,7 +453,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="handleModalCancel">取消</el-button>
-          <el-button type="primary" v-permission="taskSubmitPermission" @click="handleModalOk">确认</el-button>
+          <el-button type="primary" v-permission="taskSubmitPermission" :disabled="formPreparing || planPreparing" @click="handleModalOk">确认</el-button>
         </span>
       </template>
         </AppDialog>
@@ -495,6 +464,10 @@
       title="任务详情"
       mode="view"
       content-width="wide"
+      :detail-navigation="taskDetailNavigation"
+      :detail-source="taskTableRef"
+      :detail-record="taskDetail"
+      :detail-loading="loading"
     >
       <el-descriptions :column="2" border>
         <el-descriptions-item label="任务编号">{{ taskDetail.code }}</el-descriptions-item>
@@ -653,8 +626,11 @@
       title="生产任务发料"
       mode="form"
       width="500px"
+      :close-on-click-modal="!materialIssueLoading"
+      :close-on-press-escape="!materialIssueLoading"
+      :show-close="!materialIssueLoading"
     >
-      <el-form :model="materialIssueForm" label-width="100px" @keydown="issueFormKeydown">
+      <el-form :model="materialIssueForm" :disabled="materialIssueLoading" label-width="100px" @keydown="issueFormKeydown">
         <el-form-item label="任务编号">
           <el-input v-model="materialIssueForm.taskCode" disabled />
         </el-form-item>
@@ -677,7 +653,7 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="materialIssueDialogVisible = false">取消</el-button>
+          <el-button :disabled="materialIssueLoading" @click="materialIssueDialogVisible = false">取消</el-button>
           <el-button v-if="canIssueMaterials" type="primary" v-permission="'production:tasks:update'" @click="handleMaterialIssue" :loading="materialIssueLoading">
             确认发料
           </el-button>
@@ -755,8 +731,9 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { useProductProcessSelection } from '@/composables/useProductProcessSelection'
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { routeOptionLabel } from '@/utils/productProcessRoute'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { baseDataApi, financeApi, inventoryApi, productionApi } from '@/api'
@@ -766,7 +743,7 @@ import { parseQuantity, formatQuantity, getQuantityFromRelatedItem } from '@/uti
 import { parseDataObject, parseListData, parseResponseData } from '@/utils/responseParser'
 import { loadDepartmentOptions } from '@/utils/optionLoaders'
 import { useFormKeyboardNav } from '@/composables/useFormKeyboardNav'
-import { useTableColumnWidths } from '@/composables/useTableColumnWidths'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import printService from '@/services/printService'
 import { useAuthStore } from '@/stores/auth'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -779,14 +756,24 @@ const canIssueMaterials = computed(() =>
 )
 const canRequestMaterial = (row) =>
   ['material_issued', 'material_partial_issued', 'in_progress'].includes(row?.status)
+const canDeleteTask = row => ['pending', 'allocated'].includes(row.status) && Number(row.hasOutboundDocument) !== 1
+const batchActions = [{
+  key: 'delete', label: '删除', type: 'danger', permission: 'production:tasks:delete',
+  canRun: canDeleteTask,
+  skipReason: () => '仅未执行且未生成出库单的任务可以删除',
+  execute: row => productionApi.deleteProductionTask(row.id),
+  onComplete: ({ successes }) => {
+    if (detailVisible.value && successes.some(result => String(result.row.id) === String(taskDetail.value.id))) detailVisible.value = false
+  }
+}]
 // ✅ 键盘导航：Enter 跳转下一字段
 const { onFormKeydown: taskFormKeydown } = useFormKeyboardNav(() => handleModalOk())
 const { onFormKeydown: issueFormKeydown } = useFormKeyboardNav(() => handleMaterialIssue())
 
 // 状态和数据
 const loading = ref(false)
+const deletingTask = ref(false)
 const taskTableRef = ref(null)
-const taskColumnWidths = useTableColumnWidths(taskTableRef, { operations: 72 })
 const currentPage = ref(1)
 const pageSize = ref(getThemeDefaultPageSize(10))
 const total = ref(0)
@@ -795,6 +782,15 @@ const planList = ref([])              // 生产计划缓存
 const filteredPlanList = ref([])      // 远程搜索结果
 const planSearchLoading = ref(false)  // 搜索加载状态
 const modalVisible = ref(false)
+const { loading: formPreparing, begin: beginFormPreparation } = useDialogLoadSession(modalVisible)
+const planPreparing = ref(false)
+let activeFormSession = null
+let preparedPlanId
+let taskPageActive = true
+let formPlanRequest = 0
+let planSearchRequest = 0
+let planListRequest = 0
+let productionUsersRequest = 0
 const modalTitle = ref('新建生产任务')
 const formRef = ref(null)
 const productionUsers = ref([]) // 生产组选项，与物料的默认生产组分开维护
@@ -979,6 +975,22 @@ const conflictInfo = ref({
   conflicts: [],
 })
 let scheduleDebounceTimer = null
+let scheduleRequest = 0
+const invalidateSchedule = () => { scheduleRequest += 1; clearTimeout(scheduleDebounceTimer) }
+const invalidateTaskForm = () => {
+  invalidateSchedule()
+  invalidateProcessTemplates?.()
+  formPlanRequest += 1
+  planListRequest += 1
+  productionUsersRequest += 1
+  planSearchRequest += 1
+  planPreparing.value = false
+  planSearchLoading.value = false
+}
+watch(modalVisible, open => { if (!open) invalidateTaskForm() }, { flush: 'sync' })
+onBeforeUnmount(() => { taskPageActive = false; invalidateTaskForm() })
+onDeactivated(() => { taskPageActive = false; invalidateTaskForm(); modalVisible.value = false })
+onActivated(() => { taskPageActive = true })
 
 // ===== 批量排程相关状态 =====
 const selectedTasks = ref([])
@@ -1013,7 +1025,7 @@ const formData = ref({
   manager: '',
   remarks: ''
 })
-const { processTemplateList, processTemplateLoading, fetchProductProcessTemplates, selectProcessTemplate } = useProductProcessSelection(formData)
+const { processTemplateList, processTemplateLoading, fetchProductProcessTemplates, selectProcessTemplate, applyProcessSelection, invalidateProcessTemplates } = useProductProcessSelection(formData)
 
 const taskSubmitPermission = computed(() =>
   formData.value.id ? 'production:tasks:update' : 'production:tasks:create'
@@ -1129,11 +1141,12 @@ const fetchTaskList = async () => {
 }
 
 // 获取自动生成的任务编号
-const getTaskCode = async () => {
+const getTaskCode = async (isCurrent = () => taskPageActive) => {
   try {
     const response = await productionApi.generateTaskCode()
-    return response.data.code
+    return isCurrent() ? response.data.code : null
   } catch (error) {
+    if (!isCurrent()) return null
     console.error('获取任务编号失败:', error)
     ElMessage.error(`获取任务编号失败：${getApiErrorMessage(error, '请稍后重试')}`)
     return null
@@ -1141,7 +1154,8 @@ const getTaskCode = async () => {
 }
 
 // 获取计划列表
-const fetchPlanList = async () => {
+const fetchPlanList = async (isCurrent = () => taskPageActive) => {
+  const request = ++planListRequest
   try {
     // 只加载少量计划用于缓存，远程搜索会按需加载
     const response = await productionApi.getProductionPlans({
@@ -1150,6 +1164,7 @@ const fetchPlanList = async () => {
     })
 
     // 使用统一解析器
+    if (!isCurrent() || request !== planListRequest) return
     const planItems = parseListData(response, { enableLog: false })
     planList.value = planItems
       .filter(plan => plan.id !== null && plan.id !== undefined)
@@ -1159,6 +1174,7 @@ const fetchPlanList = async () => {
     filteredPlanList.value = [...planList.value]
 
     } catch (error) {
+    if (!isCurrent() || request !== planListRequest) return
     console.error('获取生产计划列表失败:', error)
     ElMessage.error('获取生产计划列表失败')
   }
@@ -1181,9 +1197,15 @@ const formatPlanItem = (plan) => {
 
 // 远程搜索生产计划
 const searchPlans = async (query) => {
+  const session = activeFormSession
+  const form = formData.value
+  const request = ++planSearchRequest
+  const isCurrent = () => session?.isCurrent() && taskPageActive && request === planSearchRequest && formData.value === form
+  if (!isCurrent()) return
   if (!query || query.length < 1) {
     // 没有搜索关键字时显示缓存数据
     filteredPlanList.value = planList.value.slice(0, 50)
+    planSearchLoading.value = false
     return
   }
 
@@ -1194,6 +1216,7 @@ const searchPlans = async (query) => {
       pageSize: 50,
       keyword: query.trim()
     })
+    if (!isCurrent()) return
 
     const planItems = parseListData(response, { enableLog: false })
     filteredPlanList.value = planItems
@@ -1207,15 +1230,22 @@ const searchPlans = async (query) => {
       }
     })
   } catch (error) {
+    if (!isCurrent()) return
     console.error('搜索生产计划失败:', error)
     filteredPlanList.value = []
   } finally {
-    planSearchLoading.value = false
+    if (isCurrent()) planSearchLoading.value = false
   }
 }
 
 // 计划下拉框获得焦点时加载初始数据
 const handlePlanSelectFocus = async () => {
+  if (filteredPlanList.value.length) return
+  const session = activeFormSession
+  const form = formData.value
+  const request = ++planSearchRequest
+  const isCurrent = () => session?.isCurrent() && taskPageActive && request === planSearchRequest && formData.value === form
+  if (!isCurrent()) return
   if (filteredPlanList.value.length === 0) {
     planSearchLoading.value = true
     try {
@@ -1223,6 +1253,7 @@ const handlePlanSelectFocus = async () => {
         page: 1,
         pageSize: 50
       })
+      if (!isCurrent()) return
       const planItems = parseListData(response, { enableLog: false })
       filteredPlanList.value = planItems
         .filter(plan => plan.id !== null && plan.id !== undefined)
@@ -1235,9 +1266,9 @@ const handlePlanSelectFocus = async () => {
         }
       })
     } catch (error) {
-      console.error('加载生产计划列表失败:', error)
+      if (isCurrent()) console.error('加载生产计划列表失败:', error)
     } finally {
-      planSearchLoading.value = false
+      if (isCurrent()) planSearchLoading.value = false
     }
   }
 }
@@ -1271,105 +1302,92 @@ const handleCurrentChange = (val) => {
 }
 
 // 表单处理
+const emptyTaskSchedule = () => ({
+  schedule: { totalMinutes: 0, totalHours: '0', estimatedEndTime: '', processSchedule: [] },
+  conflicts: { hasConflict: false, conflicts: [] },
+})
+const beginTaskForm = () => {
+  if (!taskPageActive) return null
+  const session = beginFormPreparation()
+  if (!session) return null
+  invalidateTaskForm()
+  activeFormSession = session
+  return session
+}
+const commitTaskForm = (draft, title, selection, groups, original, schedule = emptyTaskSchedule()) => {
+  formData.value = draft
+  preparedPlanId = draft.planId
+  modalTitle.value = title
+  applyProcessSelection?.(selection, draft)
+  productionUsers.value = groups
+  originalTaskProcess.value = original
+  scheduleInfo.value = schedule.schedule
+  conflictInfo.value = schedule.conflicts
+}
 const showCreateModal = async () => {
-  modalTitle.value = '新建生产任务'
-  const taskCode = await getTaskCode()
-  if (!taskCode) {
-    return
-  }
-  formData.value = {
-    code: taskCode,
-    planId: undefined,
-    productId: '',
-    productName: '',
-    quantity: '',
-    startDate: null,
-    expectedEndDate: null,
-    manager: '',
-    remarks: ''
-  }
-  if (productionUsers.value.length === 0) {
-    await fetchProductionUsers()
-  }
-  modalVisible.value = true
+  const session = beginTaskForm()
+  if (!session) return
+  try {
+    const [taskCode, groups] = await Promise.all([
+      getTaskCode(session.isCurrent),
+      productionUsers.value.length ? [...productionUsers.value] : fetchProductionUsers(session.isCurrent, false),
+    ])
+    if (!session.isCurrent()) return
+    if (!taskCode) { modalVisible.value = false; return }
+    commitTaskForm({
+      code: taskCode, planId: undefined, productId: '', productName: '', quantity: '',
+      processTemplateId: undefined, startDate: null, expectedEndDate: null, manager: '', remarks: '',
+    }, '新建生产任务', null, groups || [], { taskId: null, productId: null, templateId: null })
+  } catch (error) {
+    if (session.isCurrent()) {
+      modalVisible.value = false
+      ElMessage.error(getApiErrorMessage(error, '初始化生产任务失败'))
+    }
+  } finally { session.finish() }
 }
 
 const handleEdit = async (record) => {
-  modalTitle.value = '编辑生产任务'
-
-  // 确保计划列表已加载
-  if (planList.value.length === 0) {
-    await fetchPlanList();
-  }
-
-  // 处理数量字段
-  const quantity = parseQuantity(record.quantity);
-
-  // 先设置基本表单数据，显式映射所有字段（后端已输出 camel）
-  formData.value = {
-    ...record,
-    code: record.code || record.taskCode || '',
-    planId: record.planId,
-    productId: record.productId,
-    productName: record.productName || '',
-    quantity: quantity,
-    manager: record.manager || '',
-    startDate: record.plannedStartTime || record.startDate ? dayjs(record.plannedStartTime || record.startDate).format('YYYY-MM-DD HH:mm') : null,
-    expectedEndDate: record.expectedEndDate || null,
-    remarks: record.remarks || ''
-  }
-
-  // 如果任务有关联的计划ID，但计划相关信息不完整，尝试从计划列表中获取更多信息
-  if (record.planId) {
-    const relatedPlan = planList.value.find(plan => String(plan.id) === String(record.planId));
-    if (relatedPlan) {
-      // 确保planId是正确的类型（数字）
-      formData.value.planId = Number(record.planId);
-
-      // 如果产品名称为空，从计划中获取
-      if (!formData.value.productName && relatedPlan.productName) {
-        formData.value.productName = relatedPlan.productName;
-      }
-      // 如果产品ID为空，从计划中获取
-      if (!formData.value.productId && relatedPlan.productId) {
-        formData.value.productId = relatedPlan.productId;
-      }
-    } else {
-      // 如果没有找到关联计划，尝试重新获取计划列表
-      await fetchPlanList();
-      // 再次尝试找到关联计划
-      const refreshedPlan = planList.value.find(plan => String(plan.id) === String(record.planId));
-      if (refreshedPlan) {
-        formData.value.planId = Number(record.planId);
-        if (!formData.value.productName && refreshedPlan.productName) {
-          formData.value.productName = refreshedPlan.productName;
-        }
-        if (!formData.value.productId && refreshedPlan.productId) {
-          formData.value.productId = refreshedPlan.productId;
-        }
-      }
+  const session = beginTaskForm()
+  if (!session) return
+  try {
+    if (!planList.value.length || (record.planId && !planList.value.some(plan => String(plan.id) === String(record.planId)))) {
+      await fetchPlanList(session.isCurrent)
+      if (!session.isCurrent()) return
     }
-  }
-
-  // 根据产品ID加载工序模板，保留任务已固定的版本
-  const productId = formData.value.productId;
-  if (productId) {
-    originalTaskProcess.value = { taskId: record.id, productId, templateId: record.processTemplateId || null }
-    await fetchProductProcessTemplates(productId, { preserveId: record.processTemplateId || null, preserveSelection: true });
-  }
-  // 优先回显任务已有生产组；未分配时才读取物料默认值
-  await fetchProductionGroupByProduct(productId, record.manager);
-
-  modalVisible.value = true
-
-  // 加载完成后触发排程计算（需要在 modalVisible 之后，确保表单已渲染）
-  if (formData.value.productId && formData.value.quantity && formData.value.startDate) {
-    doScheduleCalculation()
-  }
+    const relatedPlan = planList.value.find(plan => String(plan.id) === String(record.planId))
+    const draft = {
+      ...record, code: record.code || record.taskCode || '',
+      planId: record.planId ? Number(record.planId) : undefined,
+      productId: record.productId || relatedPlan?.productId || '',
+      productName: record.productName || relatedPlan?.productName || '',
+      quantity: parseQuantity(record.quantity), manager: record.manager || '',
+      startDate: record.plannedStartTime || record.startDate ? dayjs(record.plannedStartTime || record.startDate).format('YYYY-MM-DD HH:mm') : null,
+      expectedEndDate: record.expectedEndDate || null, remarks: record.remarks || '',
+    }
+    const original = { taskId: record.id, productId: draft.productId, templateId: record.processTemplateId || null }
+    const [selection, groupData] = await Promise.all([
+      fetchProductProcessTemplates(draft.productId, {
+        preserveId: record.processTemplateId || null, preserveSelection: true,
+        commit: false, isCurrent: session.isCurrent,
+      }),
+      fetchProductionGroupByProduct(draft.productId, record.manager, { isCurrent: session.isCurrent, commit: false }),
+    ])
+    if (!session.isCurrent()) return
+    draft.processTemplateId = selection?.templateId ?? record.processTemplateId
+    draft.manager = groupData.manager
+    const schedule = await doScheduleCalculation({ form: draft, process: original, isCurrent: session.isCurrent, commit: false })
+    if (!session.isCurrent()) return
+    commitTaskForm(draft, '编辑生产任务', selection, groupData.groups, original, schedule || emptyTaskSchedule())
+  } catch (error) {
+    if (session.isCurrent()) {
+      modalVisible.value = false
+      ElMessage.error(getApiErrorMessage(error, '加载生产任务失败'))
+    }
+  } finally { session.finish() }
 }
 
 const handleModalOk = async () => {
-  if (!formRef.value) return
+  if (!formRef.value || !modalVisible.value || formPreparing.value || planPreparing.value) return
   if (!authStore.hasPermission(taskSubmitPermission.value)) {
     ElMessage.error('无权提交生产任务')
     return
@@ -1413,20 +1431,28 @@ const handleModalOk = async () => {
 
 const handleModalCancel = () => {
   modalVisible.value = false
-  formRef.value.resetFields()
+}
+const resetTaskForm = () => {
+  if (modalVisible.value) return
+  formRef.value?.resetFields()
   // 重置排程信息
   scheduleInfo.value = { totalMinutes: 0, totalHours: '0', estimatedEndTime: '', processSchedule: [] }
   conflictInfo.value = { hasConflict: false, conflicts: [] }
 }
 
 const handleDelete = async (row) => {
+  if (deletingTask.value) return
+  deletingTask.value = true
   try {
     await productionApi.deleteProductionTask(row.id)
     ElMessage.success('删除成功')
-    fetchTaskList()
+    if (detailVisible.value && String(taskDetail.value.id) === String(row.id)) detailVisible.value = false
+    await fetchTaskList()
   } catch (error) {
     console.error('删除生产任务失败:', error)
     ElMessage.error('删除失败: ' + (getApiErrorMessage(error, '未知错误')))
+  } finally {
+    deletingTask.value = false
   }
 }
 
@@ -1437,66 +1463,58 @@ const handleDelete = async (row) => {
  * 自动计算工时并检测冲突
  */
 const onScheduleParamsChange = () => {
+  if (!modalVisible.value || !taskPageActive || formPreparing.value || planPreparing.value) return
   // 防抖：避免频繁请求
+  scheduleRequest += 1
   if (scheduleDebounceTimer) clearTimeout(scheduleDebounceTimer)
   scheduleDebounceTimer = setTimeout(() => {
     doScheduleCalculation()
   }, 500)
 }
 
-const doScheduleCalculation = async () => {
-  const { productId, quantity, startDate, manager } = formData.value
-
-  // 参数不完整时清空
-  if (!productId || !quantity || !startDate) {
-    scheduleInfo.value = { totalMinutes: 0, totalHours: '0', estimatedEndTime: '', processSchedule: [] }
-    conflictInfo.value = { hasConflict: false, conflicts: [] }
-    return
+const doScheduleCalculation = async ({
+  form = formData.value, process = originalTaskProcess.value,
+  isCurrent: ownsSession = () => modalVisible.value && taskPageActive, commit = true,
+} = {}) => {
+  const request = ++scheduleRequest
+  const { productId, quantity, startDate, manager, processTemplateId, id } = form
+  const isCurrent = () => ownsSession() && request === scheduleRequest && (!commit || formData.value === form)
+    && form.productId === productId && form.quantity === quantity && form.startDate === startDate
+    && form.manager === manager && form.processTemplateId === processTemplateId
+  const finish = result => {
+    if (!isCurrent()) return
+    if (commit) {
+      scheduleInfo.value = result.schedule
+      conflictInfo.value = result.conflicts
+    }
+    return result
   }
-
+  if (!productId || !quantity || !startDate) return finish(emptyTaskSchedule())
   try {
-    // 1. 计算排程
     const calcRes = await productionApi.calculateSchedule({
-      productId,
-      quantity: parseFloat(quantity),
-      startTime: startDate,
-      processTemplateId: formData.value.processTemplateId,
-      taskId: formData.value.id && originalTaskProcess.value.taskId === formData.value.id
-        && Number(originalTaskProcess.value.productId) === Number(productId)
-        && Number(originalTaskProcess.value.templateId || 0) === Number(formData.value.processTemplateId || 0)
-          ? formData.value.id : undefined,
+      productId, quantity: parseFloat(quantity), startTime: startDate, processTemplateId,
+      taskId: id && process.taskId === id && Number(process.productId) === Number(productId)
+        && Number(process.templateId || 0) === Number(processTemplateId || 0) ? id : undefined,
     })
+    if (!isCurrent()) return
     const data = calcRes.data || calcRes
-    if (data.warning) {
-      // 无工时数据，不显示排程信息
-      scheduleInfo.value = { totalMinutes: 0, totalHours: '0', estimatedEndTime: '', processSchedule: [] }
-      return
+    if (data.warning) return finish(emptyTaskSchedule())
+    const nextSchedule = {
+      totalMinutes: data.totalMinutes || 0, totalHours: data.totalHours || '0',
+      estimatedEndTime: data.estimatedEndTime || '', processSchedule: data.processSchedule || [],
     }
-    scheduleInfo.value = {
-      totalMinutes: data.totalMinutes || 0,
-      totalHours: data.totalHours || '0',
-      estimatedEndTime: data.estimatedEndTime || '',
-      processSchedule: data.processSchedule || [],
-    }
-
-    // 2. 检测冲突
+    let nextConflicts = { hasConflict: false, conflicts: [] }
     if (manager && data.estimatedEndTime) {
       const conflictRes = await productionApi.checkScheduleConflicts({
-        manager,
-        startTime: startDate,
-        endTime: data.estimatedEndTime,
-        excludeTaskId: formData.value.id || null,
+        manager, startTime: startDate, endTime: data.estimatedEndTime, excludeTaskId: id || null,
       })
+      if (!isCurrent()) return
       const cData = conflictRes.data || conflictRes
-      conflictInfo.value = {
-        hasConflict: cData.hasConflict || false,
-        conflicts: cData.conflicts || [],
-      }
-    } else {
-      conflictInfo.value = { hasConflict: false, conflicts: [] }
+      nextConflicts = { hasConflict: cData.hasConflict || false, conflicts: cData.conflicts || [] }
     }
+    return finish({ schedule: nextSchedule, conflicts: nextConflicts })
   } catch (error) {
-    console.error('排程计算失败:', error)
+    if (isCurrent()) console.error('排程计算失败:', error)
   }
 }
 
@@ -1611,7 +1629,33 @@ const executeBatchSchedule = async () => {
 const detailVisible = ref(false)
 const taskDetail = ref({})
 
+// 详情弹窗复用当前列表页的记录顺序和列表操作权限/状态判断。
+const {
+  previousItem: previousTask,
+  nextItem: nextTask,
+  hasPrevious: hasPreviousTask,
+  hasNext: hasNextTask,
+  setCurrentItem: setCurrentTask
+} = useListDetailNavigation(taskList)
+
+const viewPreviousTask = () => {
+  if (!loading.value && previousTask.value) showTaskDetail(previousTask.value)
+}
+
+const viewNextTask = () => {
+  if (!loading.value && nextTask.value) showTaskDetail(nextTask.value)
+}
+
+const taskDetailNavigation = computed(() => ({
+  hasPrevious: hasPreviousTask.value,
+  hasNext: hasNextTask.value,
+  loading: loading.value,
+  previous: viewPreviousTask,
+  next: viewNextTask
+}))
+
 const showTaskDetail = (record) => {
+  setCurrentTask(record)
   // 处理数量字段
   const quantity = parseQuantity(record.quantity);
 
@@ -1628,32 +1672,53 @@ const showTaskDetail = (record) => {
   detailVisible.value = true
 }
 
+watch(taskList, rows => {
+  if (!detailVisible.value) return
+  const current = rows.find(row => String(row.id) === String(taskDetail.value.id))
+  if (current) showTaskDetail(current)
+})
+
 // 生产计划选择处理
 const handlePlanChange = async (planId) => {
+  if (!activeFormSession?.isCurrent() || formPreparing.value || !taskPageActive) return
+  const request = ++formPlanRequest
+  const session = activeFormSession
+  const form = formData.value
+  form.planId = planId || undefined
+  const isCurrent = () => taskPageActive && session.isCurrent() && request === formPlanRequest && formData.value === form && String(form.planId || '') === String(planId || '')
+  invalidateSchedule()
+  invalidateProcessTemplates?.()
   if (!planId) {
-    formData.value.productId = ''
-    formData.value.productName = ''
-    formData.value.quantity = ''
-    formData.value.manager = ''
-    processTemplateList.value = []
-    formData.value.processTemplateId = undefined
+    Object.assign(form, { productId: '', productName: '', quantity: '', manager: '', processTemplateId: undefined })
+    preparedPlanId = undefined
+    applyProcessSelection?.(null, form)
+    const empty = emptyTaskSchedule()
+    scheduleInfo.value = empty.schedule
+    conflictInfo.value = empty.conflicts
+    planPreparing.value = false
     return
   }
-
-  const selectedPlan = planList.value.find(plan => plan.id === planId)
-  if (selectedPlan) {
-    formData.value.productId = selectedPlan.productId
-    formData.value.productName = selectedPlan.productName
-    formData.value.quantity = selectedPlan.quantity
-
-    // 获取该产品的工序模板
-    await fetchProductProcessTemplates(selectedPlan.productId)
-
-    // 根据产品ID获取物料信息，从而获取生产组
-    await fetchProductionGroupByProduct(selectedPlan.productId)
-
-    // 触发排程计算（产品和数量已就绪）
-    onScheduleParamsChange()
+  const selectedPlan = planList.value.find(plan => String(plan.id) === String(planId))
+  if (!selectedPlan) { form.planId = preparedPlanId; planPreparing.value = false; return }
+  planPreparing.value = true
+  try {
+    const [selection, groupData] = await Promise.all([
+      fetchProductProcessTemplates(selectedPlan.productId, { commit: false, isCurrent }),
+      fetchProductionGroupByProduct(selectedPlan.productId, '', { commit: false, isCurrent }),
+    ])
+    if (!isCurrent()) return
+    const draft = { ...form, productId: selectedPlan.productId, productName: selectedPlan.productName,
+      quantity: selectedPlan.quantity, manager: groupData.manager, processTemplateId: selection?.templateId }
+    const schedule = await doScheduleCalculation({ form: draft, isCurrent, commit: false })
+    if (!isCurrent()) return
+    commitTaskForm(draft, modalTitle.value, selection, groupData.groups, originalTaskProcess.value, schedule || emptyTaskSchedule())
+  } catch (error) {
+    if (isCurrent()) {
+      form.planId = preparedPlanId
+      ElMessage.error(getApiErrorMessage(error, '加载生产计划工艺失败'))
+    }
+  } finally {
+    if (request === formPlanRequest) planPreparing.value = false
   }
 }
 
@@ -1694,19 +1759,21 @@ const updateTaskStats = (statistics) => {
 
 // 显示发料对话框
 const showMaterialIssueDialog = (row) => {
-  currentTaskForIssue.value = row
+  if (materialIssueLoading.value) return
+  currentTaskForIssue.value = { ...row }
   materialIssueForm.value = {
     taskId: row.id,
     taskCode: row.code,
     productName: row.productName,
     quantity: displayQuantity(row.quantity),
-    issueDate: dayjs().format('YYYY-MM-DD HH:mm:ss')
+    issueDate: dayjs().format('YYYY-MM-DD')
   }
   materialIssueDialogVisible.value = true
 }
 
 // 处理发料
 const handleMaterialIssue = async () => {
+  if (materialIssueLoading.value) return
   if (!canIssueMaterials.value) {
     ElMessage.error('无权执行发料')
     return
@@ -1716,10 +1783,16 @@ const handleMaterialIssue = async () => {
     return
   }
 
+  const task = { ...currentTaskForIssue.value }
+  const issueDate = materialIssueForm.value.issueDate
+  if (!task.id) {
+    ElMessage.warning('请先选择生产任务')
+    return
+  }
+
   try {
     materialIssueLoading.value = true
 
-    const task = currentTaskForIssue.value
     const productId = task.productId
     const taskQuantity = task.quantity
 
@@ -1753,7 +1826,7 @@ const handleMaterialIssue = async () => {
       return
     }
     const outboundData = {
-      outboundDate: materialIssueForm.value.issueDate,
+      outboundDate: issueDate,
       operator: currentUser,
       remark: `生产任务 ${task.code} 发料`,
       status: 'draft',
@@ -1803,7 +1876,7 @@ const submitOutbound = async (outboundData, task) => {
     // 超额领料需要用户确认（后端 ResponseHandler 字段为 errorCode，兼容历史 code）
     const errorData = error.response?.data || {}
     const errorCode = errorData.errorCode || errorData.code
-    if (errorCode === 'EXCESS_ISSUE') {
+    if (errorCode === 'EXCESS_ISSUE' && !outboundData.allowExcess) {
       const excessItems = errorData.details || []
       const excessDesc = excessItems.map(item =>
         `• ${item.materialName || item.materialCode || item.code || '未命名物料'}：${item.message || `超出 ${item.excessQty}`}`
@@ -1815,15 +1888,17 @@ const submitOutbound = async (outboundData, task) => {
           '超额领料确认',
           { confirmButtonText: '确认超额领料', cancelButtonText: '取消', type: 'warning', distinguishCancelAndClose: true }
         )
-        // 用户确认 → 重新提交，携带超额许可标记
-        outboundData.allowExcess = true
-        outboundData.allow_excess = true
-        outboundData.issueReason = `生产任务 ${task.code} 超额领料（已确认）`
-        outboundData.issue_reason = outboundData.issueReason
-        await submitOutbound(outboundData, task)
-      } catch {
+      } catch (confirmationError) {
+        if (confirmationError !== 'cancel' && confirmationError !== 'close') throw confirmationError
         ElMessage.info('已取消超额领料')
+        return
       }
+      // 仅确认交互的取消属于用户取消，重试请求失败由外层展示实际原因。
+      await submitOutbound({
+        ...outboundData,
+        allowExcess: true,
+        issueReason: `生产任务 ${task.code} 超额领料（已确认）`
+      }, task)
       return
     }
     // 其他错误向上抛出
@@ -1884,61 +1959,57 @@ const printTaskDetail = async () => {
 }
 
 // 根据产品ID获取物料的生产组信息
-const fetchProductionGroupByProduct = async (productId, assignedManager = '') => {
-  // 物料未配置默认组时，仍然保留完整选项供手动分配
-  if (productionUsers.value.length === 0) {
-    await fetchProductionUsers();
-  }
-  formData.value.manager = assignedManager && assignedManager !== '未分配' ? assignedManager : '';
-  if (!productId || formData.value.manager) return;
-
-  try {
-    // 获取产品详情（产品数据存储在materials表中）
-    const response = await baseDataApi.getMaterial(productId);
-    const product = parseDataObject(response, { enableLog: false });
-
-    // 物料默认生产组只用于自动选中，不限制可选生产组
-    if (product && product.productionGroupId) {
-      const departments = await loadDepartmentOptions();
-      const productionGroup = departments.find(dept => String(dept.id) === String(product.productionGroupId));
-
-      if (productionGroup) {
-        if (!productionUsers.value.some(group => String(group.id) === String(productionGroup.id))) {
-          productionUsers.value.push(productionGroup);
+const fetchProductionGroupByProduct = async (productId, assignedManager = '', {
+  isCurrent: ownsSession = () => activeFormSession?.isCurrent() && taskPageActive, commit = true,
+} = {}) => {
+  const form = formData.value
+  const isCurrent = () => ownsSession() && (!commit || (formData.value === form && String(form.productId) === String(productId)))
+  let groups = [...productionUsers.value]
+  if (!groups.length) groups = await fetchProductionUsers(isCurrent, false) || []
+  if (!isCurrent()) return null
+  let manager = assignedManager && assignedManager !== '未分配' ? assignedManager : ''
+  if (productId && !manager) {
+    try {
+      const response = await baseDataApi.getMaterial(productId)
+      if (!isCurrent()) return null
+      const product = parseDataObject(response, { enableLog: false })
+      if (product?.productionGroupId) {
+        const departments = await loadDepartmentOptions()
+        if (!isCurrent()) return null
+        const productionGroup = departments.find(dept => String(dept.id) === String(product.productionGroupId))
+        if (productionGroup) {
+          if (!groups.some(group => String(group.id) === String(productionGroup.id))) groups = [...groups, productionGroup]
+          manager = productionGroup.name
         }
-        formData.value.manager = productionGroup.name;
-      }
-    } else {
-      ElMessage.warning('该物料未设置默认生产组，请手动选择生产组');
+      } else ElMessage.warning('该物料未设置默认生产组，请手动选择生产组')
+    } catch {
+      if (isCurrent()) ElMessage.warning('获取物料默认生产组失败，请手动选择生产组')
     }
-  } catch {
-    ElMessage.warning('获取物料默认生产组失败，请手动选择生产组');
   }
-};
+  if (!isCurrent()) return null
+  if (commit) {
+    productionUsers.value = groups
+    form.manager = manager
+  }
+  return { groups, manager }
+}
 
-// 获取生产组列表（从部门获取，生产组是生产部下的子部门）
-const fetchProductionUsers = async () => {
+// 获取生产部下的子部门；页面缓存与表单准备请求各自校验归属。
+const fetchProductionUsers = async (isCurrent = () => taskPageActive, commit = true) => {
+  const request = ++productionUsersRequest
   try {
-    // 获取所有部门
-    const departments = (await loadDepartmentOptions()).filter(dept => dept && dept.name);
-
-    // 找到生产部（通常名称为"生产部"或"生产中心"）
+    const departments = (await loadDepartmentOptions()).filter(dept => dept && dept.name)
+    if (!isCurrent()) return
     const productionDept = departments.find(dept =>
       dept.name === '生产部' || dept.name === '生产中心' || dept.name.includes('生产')
-    );
-
-    // 获取生产部下的子部门；没有子部门时使用全部部门作为备选
-    const groups = productionDept
-      ? departments.filter(dept => String(dept.parentId) === String(productionDept.id))
-      : [];
-    productionUsers.value = (groups.length > 0 ? groups : departments).map(dept => ({
-      id: dept.id,
-      name: dept.name,
-      code: dept.code || ''
-    }));
+    )
+    const children = productionDept ? departments.filter(dept => String(dept.parentId) === String(productionDept.id)) : []
+    const groups = (children.length ? children : departments).map(dept => ({ id: dept.id, name: dept.name, code: dept.code || '' }))
+    if (commit && request === productionUsersRequest) productionUsers.value = groups
+    return groups
   } catch (error) {
-    console.error('获取生产组失败:', error);
-    productionUsers.value = [];
+    if (isCurrent()) console.error('获取生产组失败:', error)
+    return []
   }
 }
 
@@ -1947,10 +2018,12 @@ onMounted(async () => {
     loading.value = true;
     // 先获取所有计划列表，再获取任务列表
     await fetchPlanList();
+    if (!taskPageActive) return;
     await fetchTaskList();
-    await fetchProductionUsers();
+    if (!taskPageActive) return;
+    if (!modalVisible.value) await fetchProductionUsers();
   } catch {
-    ElMessage.error('加载数据失败，请刷新页面重试');
+    if (taskPageActive) ElMessage.error('加载数据失败，请刷新页面重试');
   } finally {
     loading.value = false;
   }

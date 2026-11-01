@@ -108,7 +108,7 @@
                   type="danger"
                   size="small"
                   @click="removeInvoiceItem(scope.$index)"
-                  v-permission="'finance:ar:update'"
+                  v-permission="editableForm.id ? 'finance:ar:update' : 'finance:ar:create'"
                   class="py-4">
                   删除
                 </el-button>
@@ -117,7 +117,7 @@
           </el-table>
         </div>
         <div class="add-item mt-10">
-          <el-button v-permission="'finance:ar:create'" type="primary" size="small" @click="addInvoiceItem">添加明细项</el-button>
+          <el-button v-permission="editableForm.id ? 'finance:ar:update' : 'finance:ar:create'" type="primary" size="small" @click="addInvoiceItem">添加明细项</el-button>
         </div>
       </div>
 

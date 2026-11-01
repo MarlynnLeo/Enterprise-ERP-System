@@ -34,6 +34,8 @@ describe('logger metadata normalization', () => {
 
   const lastLogEntry = () => {
     const output = stdoutSpy.mock.calls.at(-1)?.[0] || '';
+    // Strip intentional ANSI color codes before asserting the JSON log payload.
+    // eslint-disable-next-line no-control-regex
     const json = output.replace(/\x1b\[[0-9;]*m/g, '').trim();
     return JSON.parse(json);
   };

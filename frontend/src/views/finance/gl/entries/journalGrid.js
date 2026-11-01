@@ -1,4 +1,4 @@
-import { settlementMethodLabel } from './voucherPresentation'
+import { settlementMethodLabel, formatDocumentType } from './voucherPresentation'
 
 export const JOURNAL_COLUMNS = [
   { prop: 'periodName', label: '会计期', width: 88, header: true },
@@ -44,9 +44,13 @@ export function buildJournalRows(entries) {
       firstLine: index === 0,
       hasItem: Boolean(item),
       voucherType: voucherTypes[entry.voucherWord] || entry.voucherWord || '',
+      documentType: entry.documentTypeLabel || formatDocumentType(entry.documentType),
       description: item ? (item.description || entry.description || '') : '暂无分录',
+      accountId: item?.accountId,
       accountCode: item?.accountCode || '',
       accountName: item?.accountName || '',
+      supplierId: item?.supplierId,
+      materialId: item?.materialId,
       debitAmount: item?.debitAmount,
       creditAmount: item?.creditAmount,
       departmentName: item?.departmentName || '',
@@ -62,6 +66,7 @@ export function buildJournalRows(entries) {
 }
 
 export function journalCellValue(row, column) {
+  if (!row) return ''
   if (column.header && !row.firstLine) return ''
   if (['debitAmount', 'creditAmount', 'foreignAmount'].includes(column.prop)) {
     return formatJournalAmount(row[column.prop])

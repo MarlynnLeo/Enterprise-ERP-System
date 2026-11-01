@@ -18,6 +18,7 @@ const { currentDateString, toLocalDateString } = require('../../utils/dateUtils'
 const { financeConfig } = require('../../config/financeConfig');
 const Precision = require('../../utils/precision');
 const InventoryPostingService = require('../InventoryPostingService');
+const { pickLineMetadata } = require('../finance/voucherLineMetadata');
 const {
   buildCostDocumentNumber,
   costDocumentValue,
@@ -241,9 +242,16 @@ class InventoryCostService {
       };
 
       // 8. 准备分录明细
+      const lineMetadata = {
+        ...pickLineMetadata(transaction),
+        quantity: Math.abs(inboundQty),
+        unit_name: transaction.quantity_unit_name || transaction.unit || null,
+        unit_price: transaction.unit_cost == null ? null : inboundUnitCost,
+      };
       const entryItems = [
         // 借：库存商品/原材料
         {
+          ...lineMetadata,
           account_id: inventoryAccountId,
           debit_amount: totalCost,
           credit_amount: 0,
@@ -253,6 +261,7 @@ class InventoryCostService {
         },
         // 贷：应付账款/银行存款（根据入库类型）
         {
+          ...lineMetadata,
           account_id: sourceAccountId,
           debit_amount: 0,
           credit_amount: totalCost,
@@ -396,9 +405,16 @@ class InventoryCostService {
       };
 
       // 8. 准备分录明细
+      const lineMetadata = {
+        ...pickLineMetadata(transaction),
+        quantity: Math.abs(Number(transaction.quantity)),
+        unit_name: transaction.quantity_unit_name || transaction.unit || null,
+        unit_price: transaction.unit_cost == null ? null : unitCost,
+      };
       const entryItems = [
         // 借：销售成本/生产成本（根据出库类型）
         {
+          ...lineMetadata,
           account_id: costAccountId,
           debit_amount: totalCost,
           credit_amount: 0,
@@ -408,6 +424,7 @@ class InventoryCostService {
         },
         // 贷：库存商品/原材料
         {
+          ...lineMetadata,
           account_id: inventoryAccountId,
           debit_amount: 0,
           credit_amount: totalCost,

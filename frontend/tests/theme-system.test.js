@@ -4,7 +4,8 @@ import { describe, expect, test } from 'vitest'
 import postcss from 'postcss'
 import { collectRootTokens } from '../../scripts/check-theme-tokens.mjs'
 import {
-  THEME_PRESET_LIST,
+  ALL_THEME_PRESET_LIST,
+  DEFAULT_THEME_SETTINGS,
   getAccessibleTextColor,
   getSemanticContrastPalette,
   normalizePrimaryColor,
@@ -54,7 +55,7 @@ const readToken = (tokens, token, seen = new Set()) => {
 }
 
 describe('theme system', () => {
-  test.each(THEME_PRESET_LIST)('$id declares a scoped root and accessible primary text', (preset) => {
+  test.each(ALL_THEME_PRESET_LIST)('$id declares a scoped root and accessible primary text', (preset) => {
     const css = readTheme(preset.id)
     const token = css.match(/--color-on-primary:\s*(#[0-9a-fA-F]{6})/)
 
@@ -64,9 +65,9 @@ describe('theme system', () => {
     expect(contrastRatio(token[1], preset.primaryColor)).toBeGreaterThanOrEqual(4.5)
   })
 
-  test('normalization keeps preset and color mode consistent', () => {
-    expect(normalizeThemeAppearance({ preset: 'nature', theme: 'dark' }).theme).toBe('light')
-    expect(normalizeThemeAppearance({ preset: 'tech', theme: 'light' }).theme).toBe('dark')
+  test.each(ALL_THEME_PRESET_LIST)('normalizes persisted $id to classic and preserves the chosen font', ({ id }) => {
+    expect(normalizeThemeAppearance({ preset: id, theme: 'dark', primaryColor: '#123456', fontSize: 16 }))
+      .toEqual({ ...DEFAULT_THEME_SETTINGS, fontSize: 16 })
   })
 
   test('contrast helper supports light and dark custom colors', () => {
@@ -76,7 +77,7 @@ describe('theme system', () => {
     expect(contrastRatio(getAccessibleTextColor('#FFFFFF'), '#FFFFFF')).toBeGreaterThanOrEqual(4.5)
   })
 
-  test.each(THEME_PRESET_LIST)('$id preserves semantic contrast on surfaces and throughout button gradients', (preset) => {
+  test.each(ALL_THEME_PRESET_LIST)('$id preserves semantic contrast on surfaces and throughout button gradients', (preset) => {
     const tokens = collectRootTokens([postcss.parse(readTheme(preset.id))], preset.id)
     const surfaces = ['base', 'section', 'page', 'hover'].map((name) => readToken(tokens, `--color-bg-${name}`)).filter(Boolean)
     const mix = (left, right, weight) => `#${parseHexColor(left).map((channel, index) =>
@@ -130,10 +131,10 @@ describe('theme system', () => {
     expect(normalizePrimaryColor('#fff', '#51CF66')).toBe('#FFFFFF')
     expect(normalizePrimaryColor('', '#51CF66')).toBe('#51CF66')
     expect(normalizePrimaryColor('#aabbcc', '#51CF66')).toBe('#AABBCC')
-    expect(normalizeThemeAppearance({ preset: 'nature', primaryColor: 'red' }).primaryColor).toBe('#51CF66')
+    expect(normalizeThemeAppearance({ preset: 'nature', primaryColor: 'red' }).primaryColor).toBe('#2563EB')
   })
 
-  test.each(THEME_PRESET_LIST)('$id keeps content text tokens readable', (preset) => {
+  test.each(ALL_THEME_PRESET_LIST)('$id keeps content text tokens readable', (preset) => {
     const css = readTheme(preset.id)
     const tokens = collectRootTokens([postcss.parse(css)], preset.id)
     const background = readToken(tokens, '--color-bg-base')
@@ -189,6 +190,8 @@ describe('theme system', () => {
     const main = readFileSync(resolve(process.cwd(), 'src/main.js'), 'utf8')
 
     expect(main).toContain('theme-compat.css')
+    expect(main).toMatch(/import\s+['"]\.\/assets\/themes\/pc\/workspace\.css['"]/)
+    expect(main).not.toMatch(/import\s+['"]\.\/assets\/themes\/pc\/(?:dark|tech|kacon)\.css['"]/)
     expect(loader).not.toContain('theme-compat-final.css')
   })
 

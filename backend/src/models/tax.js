@@ -59,7 +59,10 @@ async function withLockedTaxInvoice(id, connection, operation) {
   const conn = connection || (await db.pool.getConnection());
   try {
     if (!connection) await conn.beginTransaction();
-    const [rows] = await conn.execute('SELECT * FROM tax_invoices WHERE id = ? FOR UPDATE', [id]);
+    const [rows] = await conn.execute(
+      'SELECT id, invoice_type, invoice_number, invoice_code, invoice_date, supplier_id, customer_id, supplier_or_customer_name, supplier_tax_number, amount_excluding_tax, tax_rate, tax_amount, total_amount, status, certification_date, deduction_date, related_document_type, related_document_id, gl_entry_id, remark, created_by, created_at, updated_at, active_related_document_id, original_tax_invoice_id FROM tax_invoices WHERE id = ? FOR UPDATE',
+      [id]
+    );
     if (!rows.length) throw validationError('税务发票不存在');
     assertTaxInvoiceEditable(rows[0]);
     const result = await operation(conn, rows[0]);
@@ -224,7 +227,7 @@ const taxModel = {
 
       const selectSql = `
         SELECT
-          ti.*,
+          ti.id, ti.invoice_type, ti.invoice_number, ti.invoice_code, ti.invoice_date, ti.supplier_id, ti.customer_id, ti.supplier_or_customer_name, ti.supplier_tax_number, ti.amount_excluding_tax, ti.tax_rate, ti.tax_amount, ti.total_amount, ti.status, ti.certification_date, ti.deduction_date, ti.related_document_type, ti.related_document_id, ti.gl_entry_id, ti.remark, ti.created_by, ti.created_at, ti.updated_at, ti.active_related_document_id, ti.original_tax_invoice_id,
           s.name AS supplier_name,
           c.name AS customer_name,
           u.real_name AS creator_name,
@@ -336,7 +339,7 @@ const taxModel = {
       const [invoices] = await db.pool.execute(
         `
         SELECT
-          ti.*,
+          ti.id, ti.invoice_type, ti.invoice_number, ti.invoice_code, ti.invoice_date, ti.supplier_id, ti.customer_id, ti.supplier_or_customer_name, ti.supplier_tax_number, ti.amount_excluding_tax, ti.tax_rate, ti.tax_amount, ti.total_amount, ti.status, ti.certification_date, ti.deduction_date, ti.related_document_type, ti.related_document_id, ti.gl_entry_id, ti.remark, ti.created_by, ti.created_at, ti.updated_at, ti.active_related_document_id, ti.original_tax_invoice_id,
           s.name AS supplier_name,
           c.name AS customer_name,
           u.real_name AS creator_name,

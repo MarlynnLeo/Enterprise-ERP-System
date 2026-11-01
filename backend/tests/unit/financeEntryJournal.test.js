@@ -76,6 +76,17 @@ beforeEach(() => {
     ALTER TABLE gl_entries ADD COLUMN posted_at TEXT;
     ALTER TABLE gl_entries ADD COLUMN posting_method TEXT;
     ALTER TABLE gl_entries ADD COLUMN approved_at TEXT;
+    ALTER TABLE gl_entries ADD COLUMN posting_date TEXT;
+    ALTER TABLE gl_entries ADD COLUMN description TEXT;
+    ALTER TABLE gl_entries ADD COLUMN status TEXT;
+    ALTER TABLE gl_entries ADD COLUMN updated_at TEXT;
+    ALTER TABLE gl_entries ADD COLUMN is_reversed INTEGER;
+    ALTER TABLE gl_entries ADD COLUMN reversed_at TEXT;
+    ALTER TABLE gl_entries ADD COLUMN reversed_by INTEGER;
+    ALTER TABLE gl_entry_items ADD COLUMN project_id INTEGER;
+    ALTER TABLE gl_entry_items ADD COLUMN created_at TEXT;
+    ALTER TABLE gl_entry_items ADD COLUMN updated_at TEXT;
+    ALTER TABLE gl_entry_items ADD COLUMN base_rounding_adjustment NUMERIC;
     CREATE TABLE hr_employees (id INTEGER PRIMARY KEY, name TEXT);
     INSERT INTO hr_employees VALUES (1, '同ID人事员工');
   `);

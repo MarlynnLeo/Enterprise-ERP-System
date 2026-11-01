@@ -121,7 +121,8 @@
     <!-- 供应商质量分析 -->
     <el-card class="data-card mb-16">
 
-      <el-table :data="supplierData" border class="w-full">
+      <el-table :data="supplierData" border class="w-full journal-table">
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column type="index" label="排名" width="60" />
         <el-table-column prop="supplierName" label="供应商名称" min-width="200" />
         <el-table-column prop="ncpCount" label="不合格次数" width="120" sortable />
@@ -136,7 +137,8 @@
     <!-- 物料缺陷分析 -->
     <el-card class="data-card mb-16">
 
-      <el-table :data="materialData" border class="w-full">
+      <el-table :data="materialData" border class="w-full journal-table">
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column type="index" label="排名" width="60" />
         <el-table-column prop="materialCode" label="物料编码" width="150" />
         <el-table-column prop="materialName" label="物料名称" min-width="200" />

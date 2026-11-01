@@ -8,7 +8,7 @@
       </template>
     </PageHeader>
 
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
 
 
       <!-- Search & Filter -->
@@ -27,7 +27,7 @@
       </FinanceQueryCard>
 
       <!-- Table Area -->
-      <el-table
+      <BusinessTable title="AQL 抽样标准库" :loading="loading" :batch-actions="batchActions" :batch-loading="submitting" :batch-refresh="fetchData"
         v-loading="loading"
         :data="tableData"
         border
@@ -71,8 +71,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" fixed="right" min-width="200" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
               <el-button size="small" @click="handleEdit(scope.row)" v-permission="'quality:aql:update'">
                 <el-icon><Edit /></el-icon> 编辑
@@ -82,8 +81,7 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- Pagination -->
       <div class="pagination-container">
@@ -105,7 +103,7 @@
       :title="isEdit ? '编辑 AQL 标准' : '新增 AQL 标准'"
       mode="form"
       width="600px"
-      @close="resetForm"
+      @closed="!dialogVisible && resetForm()"
     >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px">
         <el-form-item label="标准编号" prop="code">
@@ -270,11 +268,14 @@ const handleEdit = (row) => {
 };
 
 const handleDelete = (row) => {
+  if (submitting.value) return;
   ElMessageBox.confirm(`确定要删除标准 ${row.code} 吗？`, '警告', {
     confirmButtonText: '确定',
     cancelButtonText: '取消',
     type: 'warning'
   }).then(async () => {
+    if (submitting.value) return;
+    submitting.value = true;
     try {
       await qualityApi.deleteAqlStandard(row.id);
       ElMessage.success('删除成功');
@@ -282,15 +283,17 @@ const handleDelete = (row) => {
     } catch (error) {
       console.error('Delete failed:', error);
       ElMessage.error('删除失败');
+    } finally {
+      submitting.value = false;
     }
   }).catch(() => {});
 };
 
 const handleSubmit = () => {
-  if (!formRef.value) return;
+  if (submitting.value || !formRef.value) return;
 
   formRef.value.validate(async (valid) => {
-    if (!valid) return;
+    if (!valid || submitting.value) return;
 
     submitting.value = true;
     try {
@@ -347,6 +350,9 @@ const handleReset = () => { searchKeyword.value = ''; searchStatus.value = ''; c
 onMounted(() => {
   fetchData();
 });
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'quality:aql:delete', execute: row => qualityApi.deleteAqlStandard(row.id) }
+]
 </script>
 
 <style scoped>

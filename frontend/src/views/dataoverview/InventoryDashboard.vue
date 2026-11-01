@@ -13,8 +13,10 @@
         <span v-if="lastUpdated" class="last-updated">
           最后更新: {{ new Date(lastUpdated).toLocaleTimeString() }}
         </span>
+        <el-button :loading="loading" @click="loadData">刷新</el-button>
       </template>
     </PageHeader>
+    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon class="mb-md" />
 
     <!-- 统计卡片 -->
     <el-row :gutter="16" class="stats-row">
@@ -110,6 +112,7 @@
             :empty-text="alertItems.length === 0 ? '当前无库存预警物料' : '暂无数据'"
             @row-click="(row, column, event) => handleTableRowView(row, column, event, () => router.push(`/inventory/stock?materialCode=${row.code}`))"
           >
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column label="物料编码" prop="code" min-width="120" />
             <el-table-column label="物料名称" prop="name" min-width="160" />
             <el-table-column label="规格型号" prop="specification" min-width="140" />
@@ -171,6 +174,8 @@ const router = useRouter()
 
 const loading = ref(false)
 const lastUpdated = ref(null)
+const loadError = ref('')
+let loadVersion = 0
 const dashboardData = ref({})
 
 const alertCurrentPage = ref(1)
@@ -370,22 +375,27 @@ const renderCharts = async () => {
 }
 
 const loadData = async () => {
+  const version = ++loadVersion
   loading.value = true
+  loadError.value = ''
   try {
     const response = await inventoryApi.getDashboardSummary()
+    if (version !== loadVersion) return
     dashboardData.value = parseDataObject(response, { enableLog: false }) || {}
     lastUpdated.value = new Date()
     await renderCharts()
   } catch (error) {
+    if (version !== loadVersion) return
+    loadError.value = '库存概览加载失败，请刷新重试，当前显示的数据可能为上次结果。'
     console.error('获取库存看板数据失败:', error)
     ElMessage.error(getApiErrorMessage(error, '获取库存看板数据失败'))
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 
 onMounted(loadData)
-onBeforeUnmount(destroyCharts)
+onBeforeUnmount(() => { loadVersion += 1; destroyCharts() })
 </script>
 
 <style scoped>

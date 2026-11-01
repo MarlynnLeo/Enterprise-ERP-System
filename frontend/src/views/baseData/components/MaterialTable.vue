@@ -1,11 +1,11 @@
 <template>
   <div class="material-table-container">
-    <el-table
+    <BusinessTable ref="tableRef" title="物料列表" :loading="loading" :batch-actions="batchActions" :batch-loading="batchLoading" :batch-refresh="batchRefresh"
       v-loading="loading"
       :data="tableData"
       border
       class="w-full material-table--row-click"
-      @row-click="handleRowClick"
+      @row-open="handleRowClick"
     >
       <template #empty>
         <EmptyState description="暂无物料数据" />
@@ -39,16 +39,7 @@
         </template>
       </el-table-column>
       <el-table-column prop="remark" label="备注" show-overflow-tooltip></el-table-column>
-      <el-table-column
-        label="操作"
-        min-width="72"
-        fixed="right"
-        align="left"
-        header-align="left"
-        class-name="operation-column"
-        header-class-name="operation-column-header"
-      >
-        <template #default="scope">
+      <template #actions="scope">
           <TableRowActions
             :row="scope.row"
             :can-update="canUpdate"
@@ -60,8 +51,7 @@
             @disable="emit('disable', $event)"
           />
         </template>
-      </el-table-column>
-    </el-table>
+    </BusinessTable>
 
     <!-- 分页 -->
     <div class="pagination-container">
@@ -83,8 +73,18 @@
 
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { ref } from 'vue'
 import { getMaterialTypeLabel } from '@/utils/materialTypes'
 import TableRowActions from '@/components/common/TableRowActions.vue'
+const tableRef = ref(null)
+// Forward only the explicit detail adapter from this list's BusinessTable.
+defineExpose({
+  getDetailNavigation: row => tableRef.value?.getDetailNavigation?.(row),
+  getDetailRecord: row => tableRef.value?.getDetailRecord?.(row),
+  getDetailKey: row => tableRef.value?.getDetailKey?.(row),
+  hasRecordActions: () => tableRef.value?.hasRecordActions?.() || false,
+  renderRecordActions: row => tableRef.value?.renderRecordActions?.(row)
+})
 
 const formatSupplierName = (row) => {
   const name = row.supplierName
@@ -102,6 +102,9 @@ defineProps({
   pageSize: Number,
   canUpdate: Boolean,
   canDelete: Boolean,
+  batchActions: { type: Array, default: () => [] },
+  batchRefresh: { type: Function, default: undefined },
+  batchLoading: { type: Boolean, default: false },
   canViewCost: { type: Boolean, default: false },  // 🔒 查看采购成本权限
   canViewPrice: { type: Boolean, default: false }  // 🔒 查看销售价格权限
 })

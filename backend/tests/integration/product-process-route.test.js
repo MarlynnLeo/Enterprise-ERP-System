@@ -279,6 +279,7 @@ afterAll(async () => {
       await db.pool.query("UPDATE production_tasks SET status = 'in_progress' WHERE id = ?", [fixture.taskId]);
       const report = processId => api.post('/api/production/reports').send({
         taskId: fixture.taskId, processId, completedQuantity: 4, qualifiedQuantity: 4, workHours: 1.2,
+        expectedReportedQuantity: 0,
       });
       const outOfOrder = await report(fixture.steps[1].id);
       expect(outOfOrder.status).toBe(409);

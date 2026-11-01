@@ -7,7 +7,7 @@
  *
  * 状态流转：
  *   draft → confirmed → completed
- *   completed → draft (撤销，库存回退)
+ *   completed → reversed (反审核经财务审批后冲销库存)
  *   draft → deleted (删除)
  */
 -->
@@ -87,11 +87,11 @@
                         </div>
                         <div class="detail-row">
                             <span class="detail-label">计划数量:</span>
-                            <span class="detail-value">{{ item.plannedQuantity || item.quantity }} {{ item.unitName }}</span>
+                            <span class="detail-value">{{ item.plannedQuantity ?? item.quantity }} {{ item.unitName }}</span>
                         </div>
                         <div class="detail-row">
                             <span class="detail-label">实际数量:</span>
-                            <span class="detail-value highlight">{{ item.actualQuantity || item.quantity || '-' }} {{ item.unitName }}</span>
+                            <span class="detail-value highlight">{{ item.actualQuantity ?? item.quantity ?? '-' }} {{ item.unitName }}</span>
                         </div>
                         <div class="detail-row" v-if="item.locationName">
                             <span class="detail-label">仓位:</span>
@@ -140,8 +140,8 @@
             </template>
 
             <!-- 已完成状态: 撤销 -->
-            <template v-else-if="outboundOrder.status === 'completed'">
-                <van-button v-permission="'inventory:outbound:update'" type="danger" block :loading="submitting" @click="handleRevoke">
+            <template v-else-if="['completed', 'partial_completed'].includes(outboundOrder.status)">
+                <van-button v-permission="'inventory:outbound:cancel'" type="danger" block :loading="submitting" @click="handleRevoke">
                     撤销出库
                 </van-button>
             </template>
@@ -150,7 +150,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showConfirmDialog } from 'vant'
 import { inventoryApi } from '@/api'
@@ -160,29 +160,37 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 
 const route = useRoute()
 const router = useRouter()
-const id = route.params.id
 
 const loading = ref(true)
 const submitting = ref(false)
 const outboundOrder = ref(null)
+let detailRequest = 0
+let disposed = false
+const isCurrentOrder = id => !disposed && String(route.params.id) === String(id)
 
 // 是否显示操作栏
 const showActions = computed(() => {
     const s = outboundOrder.value?.status
-    return s === 'draft' || s === 'confirmed' || s === 'completed'
+    return ['draft', 'confirmed', 'completed', 'partial_completed'].includes(s)
 })
 
 // 获取详情
 const fetchDetail = async () => {
+    const id = route.params.id
+    const request = ++detailRequest
+    const isCurrent = () => isCurrentOrder(id) && request === detailRequest
     loading.value = true
+    outboundOrder.value = null
     try {
         const res = await inventoryApi.getOutboundDetail(id)
+        if (!isCurrent()) return
         outboundOrder.value = res.data || res
     } catch (error) {
+        if (!isCurrent()) return
         console.error('获取出库单详情失败:', error)
         showToast('加载失败')
     } finally {
-        loading.value = false
+        if (isCurrent()) loading.value = false
     }
 }
 
@@ -194,6 +202,7 @@ const getStatusText = (status) => {
         confirmed: '已确认',
         partial_completed: '部分完成',
         completed: '已完成',
+        reversed: '已冲销',
         cancelled: '已取消'
     }
     return map[status] || status
@@ -246,18 +255,22 @@ const formatDate = (date, fmt = 'YYYY-MM-DD HH:mm') => {
  * 对应网页端 handleUpdateStatus(row, 'confirmed')
  */
 const handleConfirm = async () => {
+    if (submitting.value || loading.value || !outboundOrder.value?.id) return
+    const id = outboundOrder.value.id
+    submitting.value = true
     try {
         await showConfirmDialog({
             title: '确认出库',
             message: `确定要确认出库单 ${outboundOrder.value.outboundNo} 吗？`
         })
 
-        submitting.value = true
+        if (!isCurrentOrder(id)) return
         await inventoryApi.updateOutboundStatus(id, 'confirmed')
+        if (!isCurrentOrder(id)) return
         showToast({ type: 'success', message: '确认成功' })
-        fetchDetail()
+        await fetchDetail()
     } catch (error) {
-        if (error !== 'cancel' && error?.message !== 'cancel') {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
             console.error('确认出库失败:', error)
             const errorMsg = getApiErrorMessage(error, '确认出库失败')
             showToast(errorMsg)
@@ -273,6 +286,9 @@ const handleConfirm = async () => {
  * 包含库存预检逻辑
  */
 const handleComplete = async () => {
+    if (submitting.value || loading.value || !outboundOrder.value?.id) return
+    const id = outboundOrder.value.id
+    submitting.value = true
     try {
         // [库存预检] 与网页端一致，检查物料库存是否充足
         const items = outboundOrder.value.items || []
@@ -297,16 +313,17 @@ const handleComplete = async () => {
         } else {
             await showConfirmDialog({
                 title: '完成出库',
-                message: `确定要完成出库单 ${outboundOrder.value.outboundNo} 吗？\n库存数量将相应扣减。`
+                message: `确定要完成出库单 ${outboundOrder.value.outboundNo} 并提交财务审核吗？审核通过后将扣减正式库存。`
             })
         }
 
-        submitting.value = true
+        if (!isCurrentOrder(id)) return
         await inventoryApi.updateOutboundStatus(id, 'completed')
-        showToast({ type: 'success', message: '出库完成，库存已扣减' })
-        fetchDetail()
+        if (!isCurrentOrder(id)) return
+        showToast({ type: 'success', message: '出库已提交，待财务审核后扣减正式库存' })
+        await fetchDetail()
     } catch (error) {
-        if (error !== 'cancel' && error?.message !== 'cancel') {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
             console.error('完成出库失败:', error)
             const errorMsg = getApiErrorMessage(error, '完成出库失败')
             showToast(errorMsg)
@@ -317,22 +334,26 @@ const handleComplete = async () => {
 }
 
 /**
- * 撤销出库 (completed → draft, 库存回退)
+ * 提交反审核，由财务审批后冲销库存并结束业务
  * 对应网页端 handleCancelOutbound(row)
  */
 const handleRevoke = async () => {
+    if (submitting.value || loading.value || !outboundOrder.value?.id) return
+    const id = outboundOrder.value.id
+    submitting.value = true
     try {
         await showConfirmDialog({
             title: '撤销确认',
-            message: `确定要撤销出库单 ${outboundOrder.value.outboundNo} 吗？\n撤销后库存将回退，出库单将变为草稿状态。`
+            message: `确定要提交出库单 ${outboundOrder.value.outboundNo} 的反审核申请吗？财务审核通过后将冲销库存。`
         })
 
-        submitting.value = true
+        if (!isCurrentOrder(id)) return
         await inventoryApi.cancelOutbound(id, false)
-        showToast({ type: 'success', message: '撤销成功，库存已回退' })
-        fetchDetail()
+        if (!isCurrentOrder(id)) return
+        showToast({ type: 'success', message: '反审核申请已提交，待财务审批后冲销库存' })
+        await fetchDetail()
     } catch (error) {
-        if (error !== 'cancel' && error?.message !== 'cancel') {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
             console.error('撤销出库失败:', error)
             const errorData = error.response?.data
 
@@ -344,12 +365,15 @@ const handleRevoke = async () => {
                         message: `${getApiErrorMessage(error, '撤销失败')}\n\n确定要强制撤销吗？这可能会导致库存数据不一致。`
                     })
                     // 用户确认后强制撤销
-                    submitting.value = true
+                    if (!isCurrentOrder(id)) return
                     await inventoryApi.cancelOutbound(id, true)
-                    showToast({ type: 'success', message: '强制撤销成功' })
-                    fetchDetail()
-                } catch {
-                    // 用户取消
+                    if (!isCurrentOrder(id)) return
+                    showToast({ type: 'success', message: '反审核申请已提交，待财务审批后冲销库存' })
+                    await fetchDetail()
+                } catch (forceError) {
+                    if (isCurrentOrder(id) && forceError !== 'cancel' && forceError !== 'close') {
+                        showToast(getApiErrorMessage(forceError, '反审核申请失败'))
+                    }
                 }
             } else {
                 showToast(getApiErrorMessage(error, '撤销失败'))
@@ -365,18 +389,22 @@ const handleRevoke = async () => {
  * 对应网页端 handleDelete(row)
  */
 const handleDelete = async () => {
+    if (submitting.value || loading.value || !outboundOrder.value?.id) return
+    const id = outboundOrder.value.id
+    submitting.value = true
     try {
         await showConfirmDialog({
             title: '删除确认',
             message: `确定要删除出库单 ${outboundOrder.value.outboundNo} 吗？\n此操作无法恢复。`
         })
 
-        submitting.value = true
+        if (!isCurrentOrder(id)) return
         await inventoryApi.deleteOutbound(id)
+        if (!isCurrentOrder(id)) return
         showToast({ type: 'success', message: '删除成功' })
         router.back()
     } catch (error) {
-        if (error !== 'cancel' && error?.message !== 'cancel') {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
             console.error('删除出库单失败:', error)
             showToast('删除失败')
         }
@@ -385,9 +413,8 @@ const handleDelete = async () => {
     }
 }
 
-onMounted(() => {
-    fetchDetail()
-})
+watch(() => route.params.id, fetchDetail, { immediate: true })
+onBeforeUnmount(() => { disposed = true; detailRequest += 1 })
 </script>
 
 <style lang="scss" scoped>

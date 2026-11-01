@@ -75,7 +75,7 @@ const trends = [
   { month: '2026-09', inspectionType: 'final', total: 2, passed: 1 },
 ]
 const inspection = id => ({ id, inspectionNo: `QC-${id}`, inspectionType: 'incoming' })
-const paginated = (list, total = list.length) => ({ data: { list, total, page: 1, pageSize: 10 } })
+const paginated = (list, total = list.length) => ({ data: { list, total, page: 1, pageSize: 25 } })
 const latestLine = () => Chart.mock.calls.filter(([, config]) => config.type === 'line').at(-1)?.[1]
 let wrapper
 
@@ -106,7 +106,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({})
   vi.spyOn(console, 'error').mockImplementation(() => {})
   qualityApi.getQualityStatistics.mockReset().mockResolvedValue({ data: statistics })
-  qualityApi.getDefectItems.mockReset().mockResolvedValue(paginated([inspection(1)], 23))
+  qualityApi.getDefectItems.mockReset().mockResolvedValue(paginated([inspection(1)], 53))
   qualityApi.getQualityTrends.mockReset().mockResolvedValue({ data: {
     trends,
     defectTypes: [{ defectType: '尺寸超差', count: 3 }, { defectType: '外观不良', count: 1 }],
@@ -159,13 +159,13 @@ describe('quality dashboard API contract', () => {
     openDashboard()
     await flushPromises()
     expect(wrapper.findComponent(Table).props('data')).toEqual([inspection(1)])
-    expect(wrapper.findComponent(Pagination).props('total')).toBe(23)
+    expect(wrapper.findComponent(Pagination).props('total')).toBe(53)
 
-    qualityApi.getDefectItems.mockResolvedValue(paginated([inspection(11)], 23))
+    qualityApi.getDefectItems.mockResolvedValue(paginated([inspection(26)], 53))
     wrapper.findComponent(Pagination).vm.$emit('current-change', 2)
     await flushPromises()
-    expect(qualityApi.getDefectItems).toHaveBeenLastCalledWith({ page: 2, pageSize: 10 })
-    expect(wrapper.findComponent(Table).text()).toContain('QC-11')
+    expect(qualityApi.getDefectItems).toHaveBeenLastCalledWith({ page: 2, pageSize: 25 })
+    expect(wrapper.findComponent(Table).text()).toContain('QC-26')
 
     wrapper.findComponent(Pagination).vm.$emit('size-change', 20)
     await flushPromises()
@@ -183,13 +183,13 @@ describe('quality dashboard API contract', () => {
     expect(wrapper.findComponent(SearchInput).props('modelValue')).toBe(' QC-22 ')
     await vi.advanceTimersByTimeAsync(300)
     await flushPromises()
-    expect(qualityApi.getDefectItems).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: 'QC-22' })
+    expect(qualityApi.getDefectItems).toHaveBeenLastCalledWith({ page: 1, pageSize: 25, keyword: 'QC-22' })
     expect(wrapper.findComponent(Table).text()).toContain('QC-22')
 
     await wrapper.find('input').setValue('')
     await vi.advanceTimersByTimeAsync(300)
     await flushPromises()
-    expect(qualityApi.getDefectItems).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: undefined })
+    expect(qualityApi.getDefectItems).toHaveBeenLastCalledWith({ page: 1, pageSize: 25, keyword: undefined })
   })
 
   test('shows explicit empty states for successful empty responses', async () => {

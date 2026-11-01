@@ -6,7 +6,6 @@ const { logger } = require('../../utils/logger');
 const { pool } = require('../../config/db');
 const { MARKET_PRICE_CONFIG } = require('../../config/metalPriceConfig');
 const PublicMarketDataService = require('../../services/external/PublicMarketDataService');
-const ExchangeRateService = require('../../services/business/ExchangeRateService');
 
 const STALE_MS = 15 * 60 * 1000;
 const roundPrice = (value) => parseFloat(Number(value).toFixed(2));
@@ -216,27 +215,20 @@ const loadPersistedHistory = async (symbol) => {
   }
 };
 
-const resolveUsdCnyRate = async () => {
-  const row = await ExchangeRateService.getLatestRate('USD', 'CNY');
-  const rate = Number(row?.rate);
-  if (!Number.isFinite(rate) || rate <= 0) {
-    throw new Error('USD/CNY rate unavailable');
-  }
-  return rate;
-};
-
 const fetchRealMetalPrices = async () => {
-  logger.info('开始更新金属价格...');
+  logger.info('开始更新金属价格（国内官方源：长江有色网、上海黄金交易所、保太集团）...');
   try {
-    const rate = await resolveUsdCnyRate();
-    const metals = await PublicMarketDataService.fetchMetalPricesCny(rate);
+    const metals = await PublicMarketDataService.fetchDomesticMetalPrices();
+
     for (const [symbol, info] of Object.entries(metals)) {
-      await applyMetalPrice(symbol, info.price, info.source);
+      await applyMetalPrice(symbol, info.price, info.source, {
+        unit: info.unit,
+        change: info.change,
+        changePercent: info.changePercent,
+      });
     }
-    logger.info(`金属价格更新完成 FX=${rate.toFixed(4)}, 成功 ${Object.keys(metals).length} 种`);
+    logger.info(`金属价格更新完成, 成功 ${Object.keys(metals).length} 种`);
   } catch (error) {
-    // External market feeds are best-effort. Keep last good / configured
-    // reference prices so dashboard widgets stay available offline.
     logger.error(`更新金属价格失败，保留缓存/参考价: ${error.message}`);
     for (const [symbol, metal] of Object.entries(metalPricesData)) {
       if (!metal) continue;
@@ -252,18 +244,24 @@ const fetchRealMetalPrices = async () => {
 /**
  * 内部更新金属价格的辅助函数
  */
-const updateMetalPrice = (symbol, newPrice, source) => {
+const updateMetalPrice = (symbol, newPrice, source, { unit, change, changePercent } = {}) => {
   const metal = metalPricesData[symbol];
   if (!metal) return;
 
   const oldPrice = metal.price;
-  const { change, changePercent } = calculateChange(oldPrice, newPrice);
+  const calculated = calculateChange(oldPrice, newPrice);
+  const finalChange = change !== undefined ? roundPrice(change) : calculated.change;
+  const finalChangePercent =
+    changePercent !== undefined
+      ? parseFloat(Number(changePercent).toFixed(2))
+      : calculated.changePercent;
 
   metalPricesData[symbol] = {
     ...metal,
     price: roundPrice(newPrice),
-    change,
-    changePercent,
+    change: finalChange,
+    changePercent: finalChangePercent,
+    unit: unit || metal.unit,
     lastUpdate: new Date(),
     source: source,
   };
@@ -281,8 +279,8 @@ const updateMetalPrice = (symbol, newPrice, source) => {
   }
 };
 
-const applyMetalPrice = async (symbol, newPrice, source) => {
-  updateMetalPrice(symbol, newPrice, source);
+const applyMetalPrice = async (symbol, newPrice, source, extra = {}) => {
+  updateMetalPrice(symbol, newPrice, source, extra);
   if (metalPricesData[symbol]) {
     await persistMetalPrice(symbol, metalPricesData[symbol]);
   }

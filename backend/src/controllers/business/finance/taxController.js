@@ -23,6 +23,7 @@ const { roundMoney } = require('../../../utils/money');
 const BusinessError = require('../../../utils/BusinessError');
 const { isTruthyFlag } = require('../../../utils/finance/settlementMath');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
+const { assertCnyBankAccount } = require('../../../services/finance/BankCurrencyGuard');
 
 function validateBusinessDate(value, fieldName) {
   const dateString = value ? String(value).slice(0, 10) : currentDateString();
@@ -52,9 +53,10 @@ async function mutateTaxInvoiceLink(id, operation) {
   const connection = await db.pool.getConnection();
   try {
     await connection.beginTransaction();
-    const [rows] = await connection.execute('SELECT * FROM tax_invoices WHERE id = ? FOR UPDATE', [
-      id,
-    ]);
+    const [rows] = await connection.execute(
+      'SELECT id, invoice_type, invoice_number, invoice_code, invoice_date, supplier_id, customer_id, supplier_or_customer_name, supplier_tax_number, amount_excluding_tax, tax_rate, tax_amount, total_amount, status, certification_date, deduction_date, related_document_type, related_document_id, gl_entry_id, remark, created_by, created_at, updated_at, active_related_document_id, original_tax_invoice_id FROM tax_invoices WHERE id = ? FOR UPDATE',
+      [id]
+    );
     if (!rows.length) throw new Error('税务发票不存在');
     ensureTaxInvoiceCanChangeLink(rows[0]);
     await operation(connection, rows[0]);
@@ -512,7 +514,7 @@ const taxController = {
       await connection.beginTransaction();
       await TaxPeriodGuard.lock(connection);
       const [returns] = await connection.execute(
-        'SELECT * FROM tax_returns WHERE id = ? FOR UPDATE',
+        'SELECT id, return_period, return_type, sales_amount, sales_output_tax, purchase_amount, purchase_input_tax, input_tax_deduction, tax_payable, tax_paid, tax_balance, total_revenue, total_cost, total_expense, taxable_income, income_tax_rate, income_tax_payable, status, declaration_date, payment_date, gl_entry_id, remark, created_by, created_at, updated_at, opening_input_credit, closing_input_credit, opening_credit_note, previous_vat_return_id, previous_vat_snapshot_version, vat_snapshot_version FROM tax_returns WHERE id = ? FOR UPDATE',
         [id]
       );
       const taxReturn = returns[0];
@@ -590,9 +592,10 @@ const taxController = {
       if (!reason) throw new Error('请填写撤回原因');
       await connection.beginTransaction();
       await TaxPeriodGuard.lock(connection);
-      const [rows] = await connection.execute('SELECT * FROM tax_returns WHERE id = ? FOR UPDATE', [
-        id,
-      ]);
+      const [rows] = await connection.execute(
+        'SELECT id, return_period, return_type, sales_amount, sales_output_tax, purchase_amount, purchase_input_tax, input_tax_deduction, tax_payable, tax_paid, tax_balance, total_revenue, total_cost, total_expense, taxable_income, income_tax_rate, income_tax_payable, status, declaration_date, payment_date, gl_entry_id, remark, created_by, created_at, updated_at, opening_input_credit, closing_input_credit, opening_credit_note, previous_vat_return_id, previous_vat_snapshot_version, vat_snapshot_version FROM tax_returns WHERE id = ? FOR UPDATE',
+        [id]
+      );
       const taxReturn = rows[0];
       if (
         !taxReturn ||
@@ -633,7 +636,7 @@ const taxController = {
       await TaxPeriodGuard.lock(connection);
 
       const [taxReturns] = await connection.execute(
-        'SELECT * FROM tax_returns WHERE id = ? FOR UPDATE',
+        'SELECT id, return_period, return_type, sales_amount, sales_output_tax, purchase_amount, purchase_input_tax, input_tax_deduction, tax_payable, tax_paid, tax_balance, total_revenue, total_cost, total_expense, taxable_income, income_tax_rate, income_tax_payable, status, declaration_date, payment_date, gl_entry_id, remark, created_by, created_at, updated_at, opening_input_credit, closing_input_credit, opening_credit_note, previous_vat_return_id, previous_vat_snapshot_version, vat_snapshot_version FROM tax_returns WHERE id = ? FOR UPDATE',
         [id]
       );
       if (taxReturns.length === 0) {
@@ -664,7 +667,9 @@ const taxController = {
       let bankTransactionId = null;
       let entryInfo = null;
       const paymentDate = validateBusinessDate(payment_date, '缴纳日期');
-      await TaxAccountingService.getCurrentPeriodId(paymentDate, connection);
+      if (payableAmount === 0) {
+        await TaxAccountingService.getCurrentPeriodId(paymentDate, connection);
+      }
       const userId = getAuthenticatedUserId(req);
 
       if (payableAmount > 0) {
@@ -687,6 +692,8 @@ const taxController = {
         }
 
         const bankAccount = bankAccounts[0];
+        assertCnyBankAccount(bankAccount, '税款缴纳');
+        await TaxAccountingService.getCurrentPeriodId(paymentDate, connection);
         const currentBalance = roundMoney(bankAccount.current_balance || 0);
         if (Precision.sub(currentBalance, payableAmount) < 0) {
           await connection.rollback();
@@ -826,27 +833,45 @@ const taxController = {
 
       const taxPaid = roundMoney(taxReturn.tax_paid || 0);
       if (taxPaid > 0) {
-        const [bankTxs] = await connection.execute(
-          `SELECT id, transaction_number, bank_account_id, amount, is_reconciled, gl_entry_id
+        // Locate without a journal lock, then follow the shared account -> bank
+        // journal lock order used by balance synchronization and other payments.
+        const [locations] = await connection.execute(
+          `SELECT id, bank_account_id
            FROM bank_transactions
            WHERE tax_return_id = ?
              AND COALESCE(status, 'approved') = 'approved'
            ORDER BY id DESC
-           LIMIT 1
-           FOR UPDATE`,
+           LIMIT 1`,
           [id]
         );
-        if (bankTxs.length === 0) {
+        if (locations.length === 0) {
           throw new Error('未找到税款缴纳银行流水，无法作废');
+        }
+        const location = locations[0];
+        const [bankAccounts] = await connection.execute(
+          'SELECT id FROM bank_accounts WHERE id = ? FOR UPDATE',
+          [location.bank_account_id]
+        );
+        if (!bankAccounts.length) throw new Error('税款缴纳银行账户不存在');
+
+        const [bankTxs] = await connection.execute(
+          `SELECT id, transaction_number, bank_account_id, amount, is_reconciled, gl_entry_id
+             FROM bank_transactions
+            WHERE id = ? AND tax_return_id = ?
+              AND COALESCE(status, 'approved') = 'approved' FOR UPDATE`,
+          [location.id, id]
+        );
+        if (
+          !bankTxs.length ||
+          Number(bankTxs[0].bank_account_id) !== Number(location.bank_account_id)
+        ) {
+          throw new BusinessError('税款缴纳银行流水已变更，请刷新后重试');
         }
         const bankTx = bankTxs[0];
         if (isTruthyFlag(bankTx.is_reconciled)) {
           throw new Error('关联银行流水已对账，请先取消对账后再作废');
         }
 
-        await connection.execute('SELECT id FROM bank_accounts WHERE id = ? FOR UPDATE', [
-          bankTx.bank_account_id,
-        ]);
         const reversalDate = currentDateString();
         const reversalNumber = `${bankTx.transaction_number}-VOID`;
         const [reversalBankTransaction] = await connection.execute(
@@ -894,6 +919,20 @@ const taxController = {
           reversalEntryId,
           reversalBankTransaction.insertId,
         ]);
+        await DocumentLinkService.createLink(
+          {
+            source_type: DocType.BANK_TRANSACTION,
+            source_id: bankTx.id,
+            source_code: bankTx.transaction_number,
+            target_type: DocType.BANK_TRANSACTION,
+            target_id: reversalBankTransaction.insertId,
+            target_code: reversalNumber,
+            link_type: 'related',
+            remark: `税款缴纳冲销: ${taxReturn.return_period}`,
+            created_by: userId,
+          },
+          connection
+        );
       }
 
       const payableAmount =
@@ -1257,8 +1296,6 @@ const taxController = {
       ];
       if (['已认证', '已抵扣'].includes(invoice.status)) {
         await TaxPeriodGuard.assertMutable(connection, taxDates);
-        for (const date of taxDates.sort())
-          await TaxAccountingService.getCurrentPeriodId(date, connection);
       }
       const [closedPeriods] = taxDates.length
         ? await connection.execute(
@@ -1274,6 +1311,10 @@ const taxController = {
           'VALIDATION_ERROR',
           400
         );
+      }
+      if (['已认证', '已抵扣'].includes(invoice.status)) {
+        for (const date of taxDates.sort())
+          await TaxAccountingService.getCurrentPeriodId(date, connection);
       }
       const [redLetters] = await connection.execute(
         "SELECT id FROM tax_invoices WHERE original_tax_invoice_id = ? AND status <> '已作废' FOR UPDATE",

@@ -11,6 +11,7 @@
     :api-function="loadData"
     :show-add="false"
     @item-click="handleItemClick"
+    @add="openCreate"
   />
 </template>
 
@@ -19,11 +20,18 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
+  import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
 
   const router = useRouter()
+  const auth = useAuthStore()
+  const openCreate = () => {
+    if (auth.hasPermission('finance:ap:pay')) router.push('/finance/ap/payments/create')
+  }
 
   const pageConfig = computed(() => ({
     title: '付款管理',
+    headerActions: [{ icon: 'plus', label: '新建付款', action: 'add', permission: 'finance:ap:pay' }],
     searchPlaceholder: '搜索付款单号或供应商',
     fields: {
       id: 'id',
@@ -34,9 +42,7 @@
       details: [
         {
           label: '付款金额',
-          field: (item) => item.amount || item.totalAmount,
-          format: 'money',
-          prefix: '¥'
+          field: item => formatFinanceMoney(item.amount ?? item.totalAmount, financeCurrency(item))
         },
         {
           label: '付款日期',
@@ -58,7 +64,9 @@
   }))
 
   const loadData = async (params) => {
-    return await financeApi.getAPPayments(params)
+    const { search, ...query } = params
+    if (search?.trim()) query.keyword = search.trim()
+    return await financeApi.getAPPayments(query)
   }
 
   const handleItemClick = (item) => {

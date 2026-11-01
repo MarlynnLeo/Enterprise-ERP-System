@@ -21,8 +21,8 @@
       </template>
       <template #actions><el-button v-if="canExport" :icon="Download" @click="exportRoutes">导出</el-button></template>
     </FinanceQueryCard>
-    <el-card class="data-card">
-      <el-table v-loading="loading" :data="routes" border class="table-row-click" @row-click="(row, col, event) => handleTableRowView(row, col, event, () => viewRoute(row))">
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="detailTableRef" title="产品工艺路线" :loading="loading" v-loading="loading" :data="routes" border class="table-row-click" :batch-actions="batchActions" :batch-loading="saving || detailActionLoading" :batch-refresh="loadRoutes" @row-open="(row, col, event) => handleTableRowView(row, col, event, () => viewRoute(row))">
         <template #empty><EmptyState description="暂无符合条件的产品工艺" /></template>
         <el-table-column prop="productCode" label="产品编码" min-width="110" show-overflow-tooltip />
         <el-table-column prop="productName" label="产品名称" min-width="120" show-overflow-tooltip />
@@ -30,10 +30,9 @@
         <el-table-column label="版本" width="96"><template #default="{ row }"><span>{{ row.version }}</span></template></el-table-column>
         <el-table-column label="标准工时 (h/件)" width="140" align="right"><template #default="{ row }">{{ formatStandardHours(totalStandardHours(row.details)) }}</template></el-table-column>
         <el-table-column label="状态" width="75"><template #default="{ row }"><el-tag :type="Number(row.status) === 1 ? 'success' : 'info'">{{ routeStatusLabel(row) }}</el-tag></template></el-table-column>
-        <el-table-column label="操作" min-width="220" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
+        <template #actions="{ row, detail }">
             <TableRowActions>
-              <el-button size="small" type="primary" @click="viewRoute(row)">查看</el-button>
+              <el-button v-if="!detail" size="small" type="primary" @click="viewRoute(row)">查看</el-button>
               <el-button v-if="canCreate && !isDraft(row)" size="small" @click="openDraft(row, true)">新版本</el-button>
               <el-button v-if="canUpdate && isDraft(row)" size="small" @click="openDraft(row)">编辑</el-button>
               <el-popconfirm v-if="canUpdate" :title="Number(row.status) === 1 ? '停用后，新任务将不再选用此工艺。' : '启用此版本，并替换该产品当前的生效版本？'" @confirm="toggleStatus(row)">
@@ -44,8 +43,7 @@
               </el-popconfirm>
             </TableRowActions>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
       <div class="pagination-container"><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total" :page-sizes="PAGE_SIZE_OPTIONS" layout="total, sizes, prev, pager, next" @current-change="loadRoutes" @size-change="search" /></div>
     </el-card>
 
@@ -106,7 +104,9 @@
       <template #footer><el-button type="primary" @click="stepVisible = false">完成编辑</el-button></template>
     </AppDialog>
 
-    <AppDialog v-model="viewVisible" title="产品工艺详情" mode="view" content-width="wide" width="1000px">
+    <AppDialog v-model="viewVisible" title="产品工艺详情" mode="view" content-width="wide" width="1000px"
+      :loading="detailLoading" :detail-navigation="detailNavigation" :detail-source="detailTableRef"
+      :detail-record="viewData" :detail-loading="detailLoading || detailActionLoading">
       <template v-if="viewData">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="工艺">{{ viewData.name }}</el-descriptions-item><el-descriptions-item label="版本">{{ viewData.version }}</el-descriptions-item>
@@ -132,7 +132,7 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { ref, reactive, computed, onMounted, defineAsyncComponent } from 'vue'
+import { ref, reactive, computed, onMounted, onDeactivated, onBeforeUnmount, watch, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { Plus, Download, Upload } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -145,6 +145,7 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import { useAuthStore } from '@/stores/auth'
 import { createRouteDraft, newProcessDetail, normalizeProcessDetail, buildRoutePayload, validateRouteDetails, formatStandardHours, totalStandardHours, routeStatusLabel, hasProductProcessPermission } from '@/utils/productProcessRoute'
 import TableRowActions from '@/components/common/TableRowActions.vue'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 
 const ProcessTemplatePreviewDialog = defineAsyncComponent(() => import('./components/ProcessTemplatePreviewDialog.vue'))
 const auth = useAuthStore()
@@ -158,6 +159,20 @@ const page = ref(1), pageSize = ref(getThemeDefaultPageSize(10)), total = ref(0)
 const products = ref([]), departments = ref([]), stations = ref([]), materialOptions = ref([])
 const draft = ref(createRouteDraft()), formRef = ref(null), editVisible = ref(false), stepVisible = ref(false), editingStep = ref(null)
 const viewData = ref(null), viewVisible = ref(false), previewVisible = ref(false), previewDoc = ref(null)
+const detailTableRef = ref(null), detailLoading = ref(false), detailActionLoading = ref(false)
+let detailRequest = 0
+let detailReady = false
+const { previousItem: previousRoute, nextItem: nextRoute, hasPrevious, hasNext, setCurrentItem } = useListDetailNavigation(routes)
+const detailBusy = computed(() => loading.value || detailLoading.value || detailActionLoading.value || editVisible.value || stepVisible.value)
+const detailNavigation = computed(() => ({
+  hasPrevious: hasPrevious.value, hasNext: hasNext.value, loading: detailBusy.value,
+  previous: () => { if (!detailBusy.value && previousRoute.value) viewRoute(previousRoute.value) },
+  next: () => { if (!detailBusy.value && nextRoute.value) viewRoute(nextRoute.value) }
+}))
+const invalidateDetail = () => { detailRequest += 1; detailLoading.value = false; detailReady = false }
+watch(viewVisible, visible => { if (!visible) invalidateDetail() }, { flush: 'sync' })
+onDeactivated(() => { viewVisible.value = false; invalidateDetail() })
+onBeforeUnmount(invalidateDetail)
 const rules = {
   name: [{ required: true, message: '请输入工艺名称', trigger: 'blur' }],
   productId: [{ required: true, message: '请选择产品', trigger: 'change' }],
@@ -192,6 +207,7 @@ const searchStepMaterials = async query => {
   } catch (error) { errorMessage(error, '搜索工序物料失败') }
 }
 const openDraft = async (row = null, copy = false) => {
+  viewVisible.value = false
   try {
     const source = row ? (await baseDataApi.getProcessTemplate(row.id)).data : null
     draft.value = createRouteDraft(source, copy)
@@ -221,19 +237,48 @@ const saveDraft = async () => {
   finally { saving.value = false }
 }
 const viewRoute = async row => {
+  if (row?.id == null) return
+  const request = ++detailRequest
+  detailLoading.value = true
+  viewVisible.value = true
   try {
     const { data } = await baseDataApi.getProcessTemplate(row.id)
-    viewData.value = { ...data, details: data.details.map(normalizeProcessDetail) }
-    viewVisible.value = true
-  } catch (error) { errorMessage(error, '加载详情失败') }
+    if (request !== detailRequest || !viewVisible.value) return
+    viewData.value = { ...row, ...data, details: (data.details || []).map(normalizeProcessDetail) }
+    detailReady = true
+    setCurrentItem(row)
+    routes.value = routes.value.map(item => String(item.id) === String(row.id) ? { ...item, ...viewData.value } : item)
+  } catch (error) {
+    if (request === detailRequest && viewVisible.value) {
+      errorMessage(error, '加载详情失败')
+      if (!detailReady) viewVisible.value = false
+    }
+  }
+  finally { if (request === detailRequest) detailLoading.value = false }
 }
 const toggleStatus = async row => {
-  try { await baseDataApi.updateProcessTemplateStatus(row.id, Number(row.status) === 1 ? 0 : 1); ElMessage.success('工艺状态已更新'); await loadRoutes() }
+  if (detailActionLoading.value) return
+  detailActionLoading.value = true
+  try {
+    await baseDataApi.updateProcessTemplateStatus(row.id, Number(row.status) === 1 ? 0 : 1)
+    ElMessage.success('工艺状态已更新')
+    await loadRoutes()
+    if (viewVisible.value && String(viewData.value?.id) === String(row.id)) await viewRoute(row)
+  }
   catch (error) { errorMessage(error, '更新状态失败') }
+  finally { detailActionLoading.value = false }
 }
 const deleteDraft = async row => {
-  try { await baseDataApi.deleteProcessTemplate(row.id); ElMessage.success('草稿已删除'); await loadRoutes() }
+  if (detailActionLoading.value) return
+  detailActionLoading.value = true
+  try {
+    await baseDataApi.deleteProcessTemplate(row.id)
+    ElMessage.success('草稿已删除')
+    if (viewVisible.value && String(viewData.value?.id) === String(row.id)) viewVisible.value = false
+    await loadRoutes()
+  }
   catch (error) { errorMessage(error, '删除草稿失败') }
+  finally { detailActionLoading.value = false }
 }
 const exportRoutes = async () => {
   try {
@@ -264,6 +309,14 @@ onMounted(async () => {
     products.value.unshift({ id: selectedProduct.productId, code: selectedProduct.productCode, name: selectedProduct.productName })
   }
 })
+const batchActions = [
+  { key: 'enable', label: '启用', type: 'success', visible: () => canUpdate.value, canRun: row => Number(row.status) !== 1, validate: (_values, rows) => {
+    const products = rows.filter(row => Number(row.status) !== 1).map(row => String(row.productId))
+    return new Set(products).size !== products.length ? '同一产品一次只能启用一个工艺版本，请调整勾选记录。' : ''
+  }, execute: row => baseDataApi.updateProcessTemplateStatus(row.id, 1) },
+  { key: 'disable', label: '停用', type: 'warning', visible: () => canUpdate.value, canRun: row => Number(row.status) === 1, execute: row => baseDataApi.updateProcessTemplateStatus(row.id, 0) },
+  { key: 'delete', label: '删除', type: 'danger', visible: () => canDelete.value, canRun: row => isDraft(row), execute: row => baseDataApi.deleteProcessTemplate(row.id) }
+]
 </script>
 
 <style scoped>

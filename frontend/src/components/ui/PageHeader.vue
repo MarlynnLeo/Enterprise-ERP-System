@@ -29,3 +29,9 @@ defineProps({
   },
 });
 </script>
+
+<style scoped>
+.page-header-card {
+  flex: 0 0 auto;
+}
+</style>

@@ -1,12 +1,14 @@
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
+import { getApiErrorMessage } from '@/utils/errorHandler'
 /**
  * 产品定价相关逻辑复用
  * 包含列表、搜索、定价表单等功能
  */
-import { ref, reactive } from 'vue';
+import { ref, reactive, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import dayjs from 'dayjs';
 import { financeApi } from '@/api/finance';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 
 export function usePricing() {
     // ========== 列表状态 ==========
@@ -23,15 +25,24 @@ export function usePricing() {
     const drawerVisible = ref(false);
     const drawerLoading = ref(false);
     const submitting = ref(false);
+    const recalculating = ref(false);
+    const savingSettings = ref(false);
     const currentProduct = ref({});
     const formRef = ref(null);
+    let listRequest = 0;
+    let detailRequest = 0;
+    let detailLoadedForSession = false;
+    const dialogRequests = usePageRequestScope({ onLeave: () => { drawerVisible.value = false; } });
+    watch(drawerVisible, (visible) => {
+        if (!visible) { detailRequest += 1; drawerLoading.value = false; detailLoadedForSession = false; }
+    }, { flush: 'sync' });
 
     const pricingForm = reactive({
-        product_id: null,
-        cost_price: 0,
-        suggested_price: 0,
-        profit_margin: 0,
-        effective_date: '',
+        productId: null,
+        costPrice: 0,
+        suggestedPrice: 0,
+        profitMargin: 0,
+        effectiveDate: '',
         remarks: '',
         strategies: []
     });
@@ -50,14 +61,15 @@ export function usePricing() {
 
     // ========== 验证规则 ==========
     const rules = {
-        suggested_price: [{ required: true, message: '请输入建议售价', trigger: 'blur' }],
-        effective_date: [{ required: true, message: '请选择生效日期', trigger: 'change' }]
+        suggestedPrice: [{ required: true, message: '请输入建议售价', trigger: 'blur' }],
+        effectiveDate: [{ required: true, message: '请选择生效日期', trigger: 'change' }]
     };
 
     // ========== 方法 ==========
 
     // 获取列表数据
     const fetchData = async () => {
+        const request = ++listRequest;
         loading.value = true;
         try {
             const res = await financeApi.getPricingList({
@@ -67,24 +79,27 @@ export function usePricing() {
                 filterType: filterType.value,
                 // 服务端分页筛选，避免前端截断导致 total 错误
                 lowMarginThreshold: settingsForm.lowMarginThreshold,
+                costVarianceThreshold: settingsForm.costVarianceThreshold,
             });
+            if (request !== listRequest) return;
 
             let list = res.data.list;
             const listTotal = res.data.total;
 
             // 应用成本变动阈值（展示标记）
             list = list.map(row => {
-                const showCostWarning = row.cost_variance_percent > settingsForm.costVarianceThreshold;
-                return { ...row, cost_variance_flag: showCostWarning };
+                const showCostWarning = row.costVariancePercent > settingsForm.costVarianceThreshold;
+                return { ...row, costVarianceFlag: showCostWarning };
             });
 
             tableData.value = list;
             total.value = listTotal;
         } catch (error) {
+            if (request !== listRequest) return;
             console.error(error);
             ElMessage.error('获取列表失败');
         } finally {
-            loading.value = false;
+            if (request === listRequest) loading.value = false;
         }
     };
 
@@ -96,55 +111,38 @@ export function usePricing() {
 
     // 打开定价编辑
     const handleEdit = async (row, availableStrategyFields, selectedStrategyFieldIds) => {
+        if (submitting.value || recalculating.value) return;
+        const request = ++detailRequest;
+        const inActivation = dialogRequests.start('pricing');
+        const isCurrent = () => inActivation() && request === detailRequest;
         drawerVisible.value = true;
         drawerLoading.value = true;
-        currentProduct.value = {
-            id: row.productId,
-            code: row.productCode,
-            name: row.productName,
-            specs: row.product_specs
-        };
-
-        // 重置表单
-        pricingForm.productId = row.productId;
-        pricingForm.costPrice = 0;
-        pricingForm.suggested_price = 0;
-        pricingForm.profit_margin = 0;
-        pricingForm.effective_date = dayjs().format('YYYY-MM-DD');
-        pricingForm.remarks = '';
-
-        // 重置策略字段
-        if (availableStrategyFields?.value) {
-            availableStrategyFields.value.forEach(field => {
-                field.selected = false;
-                field.value = 0;
-            });
-        }
-        if (selectedStrategyFieldIds?.value) {
-            selectedStrategyFieldIds.value = [];
-        }
 
         try {
             const res = await financeApi.getPricingDetail(row.productId);
+            if (!isCurrent()) return;
             const { currentPricing, latestBomCost, costType: type, strategies } = res.data;
-
+            currentProduct.value = {
+                id: row.productId, code: row.productCode, name: row.productName, specs: row.productSpecs
+            };
+            Object.assign(pricingForm, {
+                productId: row.productId, costPrice: latestBomCost || 0,
+                suggestedPrice: Number(currentPricing?.suggestedPrice) || 0,
+                profitMargin: Number(currentPricing?.profitMargin) || 0,
+                effectiveDate: dayjs().format('YYYY-MM-DD'), remarks: currentPricing?.remarks || '', strategies: []
+            });
             costType.value = type || 'none';
-            pricingForm.costPrice = latestBomCost || 0;
-
-            if (currentPricing) {
-                pricingForm.suggested_price = Number(currentPricing.suggested_price);
-                pricingForm.profit_margin = Number(currentPricing.profit_margin);
-                pricingForm.remarks = currentPricing.remarks;
-            }
+            availableStrategyFields?.value?.forEach(field => { field.selected = false; field.value = 0; });
+            if (selectedStrategyFieldIds?.value) selectedStrategyFieldIds.value = [];
 
             // 回显策略字段
             if (strategies && strategies.length > 0 && availableStrategyFields?.value) {
                 const selectedIds = [];
                 strategies.forEach(strategyData => {
-                    const field = availableStrategyFields.value.find(f => f.id === strategyData.field_id);
+                    const field = availableStrategyFields.value.find(f => f.id === strategyData.fieldId);
                     if (field) {
                         field.selected = true;
-                        field.value = Number(strategyData.field_value);
+                        field.value = Number(strategyData.fieldValue);
                         selectedIds.push(field.id);
                     }
                 });
@@ -152,98 +150,105 @@ export function usePricing() {
                     selectedStrategyFieldIds.value = selectedIds;
                 }
             }
+            detailLoadedForSession = true;
         } catch {
+            if (!isCurrent()) return;
             ElMessage.error('获取详情失败');
+            if (!detailLoadedForSession) drawerVisible.value = false;
         } finally {
-            drawerLoading.value = false;
+            if (isCurrent()) drawerLoading.value = false;
         }
     };
 
     // 重新计算成本
     const recalculateCost = async () => {
+        if (submitting.value || recalculating.value || drawerLoading.value || !drawerVisible.value) return;
+        const request = detailRequest;
+        const productId = currentProduct.value.id;
+        recalculating.value = true;
         try {
-            const res = await financeApi.calculateBomCost(currentProduct.value.id);
+            const res = await financeApi.calculateBomCost(productId);
+            if (request !== detailRequest || !drawerVisible.value || currentProduct.value.id !== productId) return;
             pricingForm.costPrice = res.data.cost;
             costType.value = res.data.costType || 'none';
             ElMessage.success('成本已更新');
         } catch {
+            if (request !== detailRequest || !drawerVisible.value) return;
             ElMessage.error('计算成本失败');
+        } finally {
+            recalculating.value = false;
         }
     };
 
     // 价格变化时更新利润率
     const handlePriceChange = (calculateAdjustedCost) => {
         const cost = calculateAdjustedCost ? calculateAdjustedCost() : Number(pricingForm.costPrice) || 0;
-        const price = Number(pricingForm.suggested_price) || 0;
+        const price = Number(pricingForm.suggestedPrice) || 0;
         if (cost > 0) {
             const margin = ((price - cost) / cost) * 100;
-            pricingForm.profit_margin = Number(margin.toFixed(2));
+            pricingForm.profitMargin = Number(margin.toFixed(2));
         }
     };
 
     // 利润率变化时更新价格
     const handleMarginChange = (calculateAdjustedCost) => {
         const cost = calculateAdjustedCost ? calculateAdjustedCost() : Number(pricingForm.costPrice) || 0;
-        const margin = Number(pricingForm.profit_margin) || 0;
+        const margin = Number(pricingForm.profitMargin) || 0;
         if (cost > 0) {
             const price = cost * (1 + margin / 100);
-            pricingForm.suggested_price = Number(price.toFixed(2));
+            pricingForm.suggestedPrice = Number(price.toFixed(2));
         }
     };
 
     // 提交定价
     const submitPricing = async (selectedStrategies = []) => {
-        if (!formRef.value) return false;
-
-        const cost = Number(pricingForm.costPrice) || 0;
-        const price = Number(pricingForm.suggested_price) || 0;
-        const margin = Number(pricingForm.profit_margin) || 0;
-
-        // 验证
-        if (price < cost && !settingsForm.allowCostPrice) {
-            ElMessage.error('售价不能低于成本价');
+        if (!formRef.value || submitting.value || recalculating.value || drawerLoading.value || !drawerVisible.value) return false;
+        const request = detailRequest;
+        const inActivation = dialogRequests.start('save-pricing');
+        const isCurrent = () => inActivation() && request === detailRequest && drawerVisible.value;
+        submitting.value = true;
+        try {
+            if (!(await formRef.value.validate().catch(() => false)) || !isCurrent()) return false;
+            const cost = Number(pricingForm.costPrice);
+            const price = Number(pricingForm.suggestedPrice);
+            const margin = Number(pricingForm.profitMargin);
+            if (['costPrice', 'suggestedPrice', 'profitMargin'].some(key => pricingForm[key] == null || pricingForm[key] === '') ||
+                ![cost, price, margin].every(Number.isFinite) || cost < 0 || price < 0) {
+                ElMessage.warning('请填写有效的非负成本、售价和有效利润率');
+                return false;
+            }
+            if (selectedStrategies.some(item => item.fieldValue == null || item.fieldValue === '' || !Number.isFinite(Number(item.fieldValue)) || Number(item.fieldValue) < 0)) {
+                ElMessage.warning('策略字段值必须为有效的非负数字');
+                return false;
+            }
+            if (price < cost && !settingsForm.allowCostPrice) {
+                ElMessage.error('售价不能低于成本价');
+                return false;
+            }
+            if (!settingsForm.allowCostPrice && price === cost) {
+                ElMessage.error('当前设置不允许成本价销售');
+                return false;
+            }
+            if (settingsForm.minProfitMargin > -100 && margin < settingsForm.minProfitMargin) {
+                ElMessage.error(`利润率不能低于 ${settingsForm.minProfitMargin}%`);
+                return false;
+            }
+            if (margin < settingsForm.lowMarginThreshold && margin >= settingsForm.minProfitMargin) {
+                ElMessage.warning(`⚠️ 低利润率警告：当前利润率 ${margin.toFixed(2)}%`);
+            }
+            const submitData = { ...pricingForm, costPrice: cost, suggestedPrice: price, profitMargin: margin,
+                strategies: selectedStrategies.map(item => ({ ...item })) };
+            await financeApi.createPricing(submitData);
+            ElMessage.success('保存成功');
+            if (isCurrent()) drawerVisible.value = false;
+            await fetchData();
+            return true;
+        } catch (error) {
+            if (isCurrent()) ElMessage.error(getApiErrorMessage(error, '保存失败'));
             return false;
+        } finally {
+            submitting.value = false;
         }
-
-        if (!settingsForm.allowCostPrice && price === cost) {
-            ElMessage.error('当前设置不允许成本价销售');
-            return false;
-        }
-
-        if (settingsForm.minProfitMargin > -100 && margin < settingsForm.minProfitMargin) {
-            ElMessage.error(`利润率不能低于 ${settingsForm.minProfitMargin}%`);
-            return false;
-        }
-
-        if (margin < settingsForm.lowMarginThreshold && margin >= settingsForm.minProfitMargin) {
-            ElMessage.warning(`⚠️ 低利润率警告：当前利润率 ${margin.toFixed(2)}%`);
-        }
-
-        return new Promise((resolve) => {
-            formRef.value.validate(async (valid) => {
-                if (valid) {
-                    submitting.value = true;
-                    try {
-                        const submitData = {
-                            ...pricingForm,
-                            strategies: selectedStrategies
-                        };
-                        await financeApi.createPricing(submitData);
-                        ElMessage.success('保存成功');
-                        drawerVisible.value = false;
-                        fetchData();
-                        resolve(true);
-                    } catch {
-                        ElMessage.error('保存失败');
-                        resolve(false);
-                    } finally {
-                        submitting.value = false;
-                    }
-                } else {
-                    resolve(false);
-                }
-            });
-        });
     };
 
     // 导出
@@ -311,28 +316,41 @@ export function usePricing() {
 
     // 保存设置
     const saveSettings = async () => {
+        if (savingSettings.value) return false;
+        if (['lowMarginThreshold', 'costVarianceThreshold', 'minProfitMargin'].some(key =>
+            settingsForm[key] == null || settingsForm[key] === '' || !Number.isFinite(Number(settingsForm[key])) ||
+            Number(settingsForm[key]) > 100 || Number(settingsForm[key]) < (key === 'minProfitMargin' ? -100 : 0))) {
+            ElMessage.warning('请填写有效的利润率和成本变动阈值');
+            return false;
+        }
+        const payload = { ...settingsForm };
+        savingSettings.value = true;
         try {
             // 保存到后端
-            await financeApi.updatePricingSettings(settingsForm);
+            await financeApi.updatePricingSettings(payload);
             // 同时保存到本地作为备份
-            localStorage.setItem('pricingSettings', JSON.stringify(settingsForm));
+            try { localStorage.setItem('pricingSettings', JSON.stringify(payload)); } catch { /* 服务端已保存，本地缓存不可用不影响结果。 */ }
 
             ElMessage.success('设置已保存');
-            fetchData();
-        } catch {
-            ElMessage.error('保存设置失败');
+            await fetchData();
+            return true;
+        } catch (error) {
+            ElMessage.error(getApiErrorMessage(error, '保存设置失败'));
+            return false;
+        } finally {
+            savingSettings.value = false;
         }
     };
 
     // 重置设置
     const resetSettings = async () => {
+        if (savingSettings.value) return false;
         settingsForm.lowMarginThreshold = 10;
         settingsForm.costVarianceThreshold = 5;
         settingsForm.minProfitMargin = -100;
         settingsForm.allowCostPrice = false;
         settingsForm.defaultFilter = '';
-        await saveSettings(); // 保存默认值到服务器
-        ElMessage.success('已恢复默认设置');
+        return saveSettings();
     };
 
     return {
@@ -348,6 +366,8 @@ export function usePricing() {
         drawerVisible,
         drawerLoading,
         submitting,
+        recalculating,
+        savingSettings,
         currentProduct,
         formRef,
         pricingForm,

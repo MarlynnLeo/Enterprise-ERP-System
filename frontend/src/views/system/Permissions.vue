@@ -10,7 +10,7 @@
   <div class="module-page permissions-container">
     <PageHeader title="权限管理" subtitle="管理角色与菜单权限" />
     <!-- 表格区域 -->
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <template #header>
         <div class="card-header">
           <span>权限管理</span>
@@ -34,12 +34,12 @@
           </div>
         </div>
 
-        <el-table
+        <BusinessTable ref="roleTableRef" title="权限管理" :loading="roleLoading" :batch-actions="roleBatchActions" :batch-loading="roleDetailLoading || roleSaveLoading || permissionSaveLoading" :batch-refresh="loadRoles"
           :data="roleList"
           class="table-row-click w-full"
           border
           v-loading="roleLoading"
-          @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleViewRole(row))"
+          @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleViewRole(row))"
         >
           <template #empty>
             <EmptyState description="暂无角色数据" />
@@ -70,8 +70,7 @@
             </template>
           </el-table-column>
           <el-table-column prop="createdAt" label="创建时间" width="180"></el-table-column>
-          <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-            <template #default="scope">
+          <template #actions="scope">
               <div class="table-actions">
                 <el-popconfirm
                   v-if="String(scope.row.status) !== '1'"
@@ -122,8 +121,7 @@
                 </el-button>
               </div>
             </template>
-          </el-table-column>
-        </el-table>
+        </BusinessTable>
         <!-- 角色分页 -->
         <div class="pagination-container flex-end mt-20">
           <el-pagination
@@ -158,15 +156,14 @@
           </div>
         </div>
 
-        <el-table
+        <BusinessTable ref="menuTableRef" title="权限管理" :loading="menuLoading" :batch-actions="menuBatchActions" :batch-loading="menuDetailLoading || menuSaveLoading" :batch-refresh="loadMenus"
           :data="menuList"
           class="table-row-click w-full"
           border
           row-key="id"
-          :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
           v-loading="menuLoading"
           :default-sort="{ prop: 'sort', order: 'ascending' }"
-          @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleViewMenu(row))"
+          @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleViewMenu(row))"
         >
           <template #empty>
             <EmptyState description="暂无菜单数据" />
@@ -179,6 +176,9 @@
               {{ scope.row.name }}
               <menu-type-tag :type="scope.row.type" />
             </template>
+          </el-table-column>
+          <el-table-column label="上级菜单" min-width="170" show-overflow-tooltip>
+            <template #default="scope">{{ getParentMenuName(scope.row.parentId) }}</template>
           </el-table-column>
           <el-table-column prop="path" label="路由路径" width="280"></el-table-column>
           <el-table-column label="菜单类型" width="120">
@@ -203,8 +203,7 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" min-width="400" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-            <template #default="scope">
+          <template #actions="scope">
               <div class="table-actions">
                 <el-popconfirm
                   v-if="String(scope.row.status) !== '1'"
@@ -271,16 +270,21 @@
                 </el-popconfirm>
               </div>
             </template>
-          </el-table-column>
-        </el-table>
+        </BusinessTable>
       </div>
     </el-card>
 
     <!-- 角色添加/编辑/查看对话框 -->
     <AppDialog
       v-model="roleDialogVisible"
+      :show-close="!roleSaveLoading"
+      :close-on-click-modal="!roleSaveLoading"
+      :close-on-press-escape="!roleSaveLoading"
       :title="roleDialogTitle"
       :mode="roleIsViewMode ? 'view' : 'form'"
+      :detail-source="roleTableRef"
+      :detail-record="roleIsViewMode ? roleForm : null"
+      :detail-loading="roleDetailLoading"
       width="640px"
       content-width="wide"
     >
@@ -298,7 +302,7 @@
           }}</el-descriptions-item>
         </el-descriptions>
       </template>
-      <el-form v-else :model="roleForm" :rules="roleRules" ref="roleFormRef" label-width="100px">
+      <el-form v-else :model="roleForm" :disabled="roleSaveLoading" :rules="roleRules" ref="roleFormRef" label-width="100px">
         <el-form-item label="角色名称" prop="name">
           <el-input v-model="roleForm.name" placeholder="请输入角色名称"></el-input>
         </el-form-item>
@@ -322,7 +326,7 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="roleDialogVisible = false">{{
+          <el-button :disabled="roleSaveLoading" @click="roleDialogVisible = false">{{
             roleIsViewMode ? '关闭' : '取消'
           }}</el-button>
           <el-button
@@ -339,6 +343,10 @@
     <!-- 分配权限对话框 -->
     <AppDialog
       v-model="permissionDialogVisible"
+      :loading="permissionLoading"
+      :show-close="!permissionSaveLoading"
+      :close-on-click-modal="!permissionSaveLoading"
+      :close-on-press-escape="!permissionSaveLoading"
       title="分配权限"
       mode="form"
       wide
@@ -406,7 +414,7 @@
       </div>
       <!-- 权限树 -->
       <div class="perm-tree-container" v-if="hasValidMenuTree">
-        <div v-if="permissionDialogVisible && treeRenderFlag">
+        <div v-if="treeRenderFlag">
           <el-tree
             ref="permissionTreeRef"
             :data="validMenuTree"
@@ -414,7 +422,7 @@
             node-key="id"
             :props="{ label: 'name', children: 'children' }"
             :default-checked-keys="selectedMenuIds || []"
-            :default-expand-all="false"
+            :default-expand-all="true"
             :check-strictly="false"
             :highlight-current="false"
             :expand-on-click-node="true"
@@ -463,12 +471,13 @@
             <strong>{{ permHalfCheckedCount }}</strong> 项
           </span>
           <span>
-            <el-button @click="permissionDialogVisible = false">关闭</el-button>
+            <el-button :disabled="permissionSaveLoading" @click="permissionDialogVisible = false">关闭</el-button>
             <el-button
               v-permission="'system:permissions:manage'"
               type="primary"
               @click="saveRolePermission"
               :loading="permissionSaveLoading"
+              :disabled="permissionLoading"
               >保存权限</el-button
             >
           </span>
@@ -478,19 +487,21 @@
     <!-- 菜单添加/编辑/查看对话框 -->
     <AppDialog
       v-model="menuDialogVisible"
+      :show-close="!menuSaveLoading"
+      :close-on-click-modal="!menuSaveLoading"
+      :close-on-press-escape="!menuSaveLoading"
       :title="menuDialogTitle"
       :mode="menuIsViewMode ? 'view' : 'form'"
+      :detail-source="menuTableRef"
+      :detail-record="menuIsViewMode ? menuForm : null"
+      :detail-loading="menuDetailLoading"
       width="640px"
       content-width="wide"
     >
       <template v-if="menuIsViewMode">
         <el-descriptions :column="2" border class="mb-20">
           <el-descriptions-item label="上级菜单" :span="2">
-            {{
-              menuForm.parentId === 0
-                ? '顶级菜单'
-                : menuTree.find((m) => m.id === menuForm.parentId)?.name || '未知'
-            }}
+            {{ getParentMenuName(menuForm.parentId) }}
           </el-descriptions-item>
           <el-descriptions-item label="菜单类型">
             {{ menuForm.type === 0 ? '目录' : menuForm.type === 1 ? '菜单' : '按钮' }}
@@ -519,7 +530,7 @@
           </el-descriptions-item>
         </el-descriptions>
       </template>
-      <el-form v-else :model="menuForm" :rules="menuRules" ref="menuFormRef" label-width="100px">
+      <el-form v-else :model="menuForm" :disabled="menuSaveLoading" :rules="menuRules" ref="menuFormRef" label-width="100px">
         <el-form-item label="上级菜单">
           <el-tree-select
             v-model="menuForm.parentId"
@@ -572,7 +583,7 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="menuDialogVisible = false">{{
+          <el-button :disabled="menuSaveLoading" @click="menuDialogVisible = false">{{
             menuIsViewMode ? '关闭' : '取消'
           }}</el-button>
           <el-button
@@ -589,7 +600,7 @@
   </div>
 </template>
 <script setup>
-import { ref, reactive, onMounted, nextTick, computed, h, watch } from 'vue';
+import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, nextTick, computed, h, watch } from 'vue';
 import { handleTableRowView } from '@/utils/tableRowView';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -622,6 +633,14 @@ const MenuTypeTag = (props) => {
 };
 // 当前激活的标签页
 const activeTab = ref('roles');
+const roleTableRef = ref(null);
+const menuTableRef = ref(null);
+const roleDetailLoading = ref(false);
+const menuDetailLoading = ref(false);
+watch(activeTab, () => {
+  if (roleIsViewMode.value) roleDialogVisible.value = false;
+  if (menuIsViewMode.value) menuDialogVisible.value = false;
+});
 // 角色相关
 const roleList = ref([]);
 const roleLoading = ref(false);
@@ -636,6 +655,40 @@ const rolePageSize = ref(10);
 const roleCurrentPage = ref(1);
 // 菜单相关
 const menuList = ref([]);
+// Both menu APIs may return nested records. Keep every menu visible once in the
+// list and use parentId to build the assignment/editor trees below.
+const flattenMenuRows = (source) => {
+  const rows = [];
+  const seenIds = new Set();
+  const seenNodes = new Set();
+  const visit = (items, parentId = 0) => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (!item || typeof item !== 'object' || seenNodes.has(item)) continue;
+      seenNodes.add(item);
+      const row = {
+        ...item,
+        id: Number(item.id),
+        parentId: Number(item.parentId ?? item.parent_id ?? parentId),
+        sort: Number(item.sortOrder ?? item.sort ?? 0),
+        type: Number(item.type || 0),
+      };
+      delete row.children;
+      delete row.hasChildren;
+      if (!seenIds.has(row.id)) {
+        seenIds.add(row.id);
+        rows.push(row);
+      }
+      visit(item.children, row.id);
+    }
+  };
+  visit(source);
+  return rows;
+};
+const getParentMenuName = (parentId) => {
+  if (!parentId || Number(parentId) === 0) return '顶级菜单';
+  return menuList.value.find(menu => Number(menu.id) === Number(parentId))?.name || `菜单 #${parentId}`;
+};
 const menuTree = ref([]);
 const menuLoading = ref(false);
 const menuSaveLoading = ref(false);
@@ -647,13 +700,20 @@ const menuFormRef = ref(null);
 const permissionDialogVisible = ref(false);
 const permissionTreeRef = ref(null);
 const permissionSaveLoading = ref(false);
+const permissionLoading = ref(false);
 const currentRole = ref({});
 let rolePermissionRequestId = 0;
+let permissionReady = false;
+let permissionDisposed = false;
+watch(permissionDialogVisible, open => {
+  if (!open) { rolePermissionRequestId += 1; permissionLoading.value = false; permissionReady = false; }
+}, { flush: 'sync' });
+onBeforeUnmount(() => { permissionDisposed = true; rolePermissionRequestId += 1; });
+onDeactivated(() => { rolePermissionRequestId += 1; permissionDialogVisible.value = false; });
 const selectedMenuIds = ref([]);
 const halfCheckedMenuIds = ref([]);
 const rolePermissionBaselines = new Map();
 const treeRenderFlag = ref(false); // 控制树组件的渲染
-const treeKey = ref(Date.now()); // 用于强制树组件重新渲染
 // 权限搜索关键词
 const permSearchKeyword = ref('');
 // 角色表单
@@ -864,13 +924,7 @@ const loadMenus = async () => {
         const menuData = directResponse.data;
 
         // 处理直接从数据库获取的菜单数据
-        menuList.value = menuData.map((item) => ({
-          ...item,
-          id: Number(item.id),
-          parentId: Number(item.parentId || 0),
-          sort: item.sortOrder || item.sort || 0, // 处理排序字段
-          type: Number(item.type || 0), // 确保type是数字
-        }));
+        menuList.value = flattenMenuRows(menuData);
 
         // 构建菜单树
         const treeData = convertToTree(menuList.value);
@@ -900,13 +954,7 @@ const loadMenus = async () => {
 
     if (Array.isArray(menuData)) {
       // 修复：确保所有菜单项都有正确的 id / parentId 格式
-      menuList.value = menuData.map((item) => ({
-        ...item,
-        id: Number(item.id), // 确保id是数字
-        parentId: Number(item.parentId || 0),
-        sort: Number(item.sortOrder || item.sort || 0), // 处理排序字段
-        type: Number(item.type || 0), // 确保type是数字
-      }));
+      menuList.value = flattenMenuRows(menuData);
 
       // 构建菜单树
       const treeData = convertToTree(menuList.value);
@@ -1007,6 +1055,7 @@ const convertToTree = (flatList) => {
 };
 // 新增角色
 const showAddRoleDialog = () => {
+  if (roleSaveLoading.value) return;
   roleDialogTitle.value = '新增角色';
   roleIsViewMode.value = false;
   resetRoleForm();
@@ -1014,6 +1063,7 @@ const showAddRoleDialog = () => {
 };
 // 查看角色
 const handleViewRole = (row) => {
+  if (roleSaveLoading.value) return;
   roleDialogTitle.value = '查看角色';
   roleIsViewMode.value = true;
   Object.assign(roleForm, row);
@@ -1023,6 +1073,7 @@ const handleViewRole = (row) => {
 };
 // 编辑角色
 const handleEditRole = (row) => {
+  if (roleSaveLoading.value) return;
   roleDialogTitle.value = '编辑角色';
   roleIsViewMode.value = false;
   resetRoleForm();
@@ -1039,122 +1090,77 @@ const handleEditRole = (row) => {
 };
 // 切换角色状态（el-popconfirm 已在模板中处理确认，此处直接执行）
 const handleToggleRoleStatus = async (row) => {
+  if (roleDetailLoading.value) return;
   const statusText = String(row.status) === '1' ? '禁用' : '启用';
   const newStatus = String(row.status) === '1' ? 0 : 1;
+  roleDetailLoading.value = true;
   try {
     await systemApi.updateRoleStatus(row.id, { status: newStatus });
+    row.status = newStatus;
+    if (roleIsViewMode.value && roleForm.id === row.id) roleForm.status = newStatus;
     ElMessage.success(`${statusText}成功`);
-    loadRoles();
+    await loadRoles();
   } catch (error) {
     console.error(`${statusText}失败:`, error);
     ElMessage.error(`${statusText}失败`);
+  } finally {
+    roleDetailLoading.value = false;
   }
 };
 // 切换菜单显示状态（菜单状态不能复用角色接口）
 const handleToggleMenuStatus = async (row) => {
+  if (menuDetailLoading.value) return;
   const statusText = String(row.status) === '1' ? '隐藏' : '显示';
   const newStatus = String(row.status) === '1' ? 0 : 1;
+  menuDetailLoading.value = true;
   try {
     await systemApi.updateMenuStatus(row.id, { status: newStatus });
+    row.status = newStatus;
+    if (menuIsViewMode.value && menuForm.id === row.id) menuForm.status = newStatus;
     ElMessage.success(`${statusText}成功`);
-    loadMenus();
+    await loadMenus();
   } catch (error) {
     console.error(`${statusText}菜单失败:`, error);
     ElMessage.error(getApiErrorMessage(error, `${statusText}失败`));
+  } finally {
+    menuDetailLoading.value = false;
   }
 };
 // 分配权限
 const handleRolePermission = async (row) => {
-  if (permissionSaveLoading.value) return;
+  if (permissionSaveLoading.value || permissionDisposed || !row?.id) return;
+  if (roleIsViewMode.value) roleDialogVisible.value = false;
   const requestId = ++rolePermissionRequestId;
-  const isCurrent = () => requestId === rolePermissionRequestId;
+  const isCurrent = () => !permissionDisposed && requestId === rolePermissionRequestId && permissionDialogVisible.value;
+  permissionLoading.value = true;
+  permissionDialogVisible.value = true;
   try {
+    if (!menuList.value?.length) await loadMenus();
+    if (!isCurrent()) return;
+    if (!menuList.value?.length) throw new Error('无法加载菜单数据');
+    if (!menuTree.value?.length) menuTree.value = convertToTree(menuList.value);
+    const response = await systemApi.getRolePermissions(row.id);
+    if (!isCurrent()) return;
+    if (!response?.data) throw new Error('获取角色权限失败：响应数据无效');
+    const permissionData = response.data;
+    const checked = Array.isArray(permissionData)
+      ? filterLeafNodes(permissionData.map(Number))
+      : (permissionData.checkedKeys || []).map(Number);
+    const halfChecked = Array.isArray(permissionData) ? [] : (permissionData.halfCheckedKeys || []).map(Number);
     currentRole.value = row;
-    selectedMenuIds.value = [];
-    halfCheckedMenuIds.value = [];
-    treeRenderFlag.value = false;
-    permissionDialogVisible.value = false;
-
-    // 显示加载中指示器
-    const loading = ElLoading.service({
-      lock: true,
-      text: '正在加载菜单数据...',
-      background: 'color-mix(in srgb, var(--ds-black) 70%, transparent)',
-    });
-
-    try {
-      // 检查菜单列表是否已加载
-      if (!menuList.value || menuList.value.length === 0) {
-        await loadMenus();
-      } else {
-        // 如果菜单树为空，但菜单列表已加载，则重新构建菜单树
-        if (!menuTree.value || !Array.isArray(menuTree.value) || menuTree.value.length === 0) {
-          menuTree.value = convertToTree(menuList.value);
-        }
-      }
-
-      if (!menuList.value || menuList.value.length === 0) {
-        loading.close();
-        console.error('菜单数据为空');
-        ElMessage.error('无法加载菜单数据');
-        return;
-      }
-
-      // 获取角色权限
-      const response = await systemApi.getRolePermissions(row.id);
-      if (!isCurrent()) return;
-
-      if (!response || !response.data) {
-        loading.close();
-        console.error('角色权限响应无效:', response);
-        ElMessage.error('获取角色权限失败：响应数据无效');
-        return;
-      }
-
-      // 设置选中的菜单ID
-      const permissionData = response.data;
-
-      // 兼容新旧接口
-      if (Array.isArray(permissionData)) {
-        // 旧格式：直接是菜单ID数组
-        const allSelectedIds = permissionData.map((id) => Number(id));
-
-        // ?? 重要修复：只选中叶子节点，避免父节点导致子节点自动全选
-        const leafNodeIds = filterLeafNodes(allSelectedIds);
-        selectedMenuIds.value = leafNodeIds;
-        halfCheckedMenuIds.value = [];
-      } else {
-        // 新格式：包含完全选中和半选状态的对象
-        selectedMenuIds.value = (permissionData.checkedKeys || []).map((id) => Number(id));
-        halfCheckedMenuIds.value = (permissionData.halfCheckedKeys || []).map((id) => Number(id));
-      }
-
-      setRolePermissionBaseline(row.id, selectedMenuIds.value);
-
-      // 利用原生的选中能力
-      if (permissionTreeRef.value) {
-        permissionTreeRef.value.setCheckedKeys(selectedMenuIds.value);
-      }
-
-      // 关闭加载指示器
-      loading.close();
-
-      // 显示对话框 - 对话框打开后会触发onPermissionDialogOpened事件
-      permissionDialogVisible.value = true;
-    } finally {
-      // 确保加载指示器被关闭
-      if (loading) {
-        loading.close();
-      }
-    }
+    selectedMenuIds.value = checked;
+    halfCheckedMenuIds.value = halfChecked;
+    setRolePermissionBaseline(row.id, checked);
+    permissionReady = true;
+    treeRenderFlag.value = true;
+    if (permissionTreeRef.value) permissionTreeRef.value.setCheckedKeys(checked);
   } catch (error) {
     if (!isCurrent()) return;
     console.error('获取角色权限失败:', error);
-    if (error.response?.status === 401) {
-      ElMessage.error('请先登录');
-    } else {
-      ElMessage.error(`获取角色权限失败：${getApiErrorMessage(error, '请稍后重试')}`);
-    }
+    ElMessage.error(getApiErrorMessage(error, '获取角色权限失败，请稍后重试'));
+    if (!permissionReady) permissionDialogVisible.value = false;
+  } finally {
+    if (isCurrent()) permissionLoading.value = false;
   }
 };
 // 提取设置树选中状态的逻辑为独立函数
@@ -1208,7 +1214,7 @@ const _setTreeCheckedStatus = () => {
 };
 // 保存角色
 const saveRole = async () => {
-  if (!roleFormRef.value) return;
+  if (!roleFormRef.value || roleIsViewMode.value || roleDetailLoading.value) return;
   // ?? 防止重复提交：在验证之前就检查 loading 状态
   if (roleSaveLoading.value) {
     ElMessage.warning('正在保存中，请勿重复操作');
@@ -1221,11 +1227,11 @@ const saveRole = async () => {
     if (!valid) return;
     if (roleForm.id) {
       // 更新
-      await systemApi.updateRole(roleForm.id, roleForm);
+      await systemApi.updateRole(roleForm.id, { ...roleForm });
       ElMessage.success('更新成功');
     } else {
       // 新增
-      await systemApi.createRole(roleForm);
+      await systemApi.createRole({ ...roleForm });
       ElMessage.success('添加成功');
     }
     roleDialogVisible.value = false;
@@ -1246,7 +1252,7 @@ const saveRole = async () => {
 };
 // 保存角色权限，确保严格按照用户勾选进行保存
 const saveRolePermission = async () => {
-  if (permissionSaveLoading.value) return;
+  if (permissionSaveLoading.value || permissionLoading.value) return;
   permissionSaveLoading.value = true;
   const roleId = currentRole.value?.id;
   try {
@@ -1487,6 +1493,7 @@ const submitRolePermissions = async (roleId, menuIds, halfCheckedIds, uncheckedI
 };
 // 新增菜单
 const showAddMenuDialog = () => {
+  if (menuSaveLoading.value) return;
   menuDialogTitle.value = '新增菜单';
   menuIsViewMode.value = false;
   resetMenuForm();
@@ -1495,6 +1502,7 @@ const showAddMenuDialog = () => {
 };
 // 查看菜单
 const handleViewMenu = (row) => {
+  if (menuSaveLoading.value) return;
   menuDialogTitle.value = '查看菜单';
   menuIsViewMode.value = false; // 重置编辑状态，确保表单可赋值
   resetMenuForm();
@@ -1507,6 +1515,7 @@ const handleViewMenu = (row) => {
 };
 // 添加子菜单
 const handleAddChildMenu = (row) => {
+  if (menuSaveLoading.value) return;
   menuDialogTitle.value = '新增子菜单';
   menuIsViewMode.value = false;
   resetMenuForm();
@@ -1525,6 +1534,7 @@ const handleAddChildMenu = (row) => {
 };
 // 编辑菜单
 const handleEditMenu = (row) => {
+  if (menuSaveLoading.value) return;
   menuDialogTitle.value = '编辑菜单';
   menuIsViewMode.value = false;
   resetMenuForm();
@@ -1540,26 +1550,32 @@ const handleEditMenu = (row) => {
 };
 // 删除菜单
 const handleDeleteMenu = (row) => {
+  if (menuDetailLoading.value) return;
   ElMessageBox.confirm('确认要删除该菜单吗？删除后不可恢复！', '警告', {
     confirmButtonText: '确认',
     cancelButtonText: '取消',
     type: 'warning',
   })
     .then(async () => {
+      if (menuDetailLoading.value) return;
+      menuDetailLoading.value = true;
       try {
         await systemApi.deleteMenu(row.id);
         ElMessage.success('删除成功');
+        if (menuIsViewMode.value && menuForm.id === row.id) menuDialogVisible.value = false;
         loadMenus(); // 重新加载菜单数据
       } catch (error) {
         console.error('删除失败:', error);
         ElMessage.error(`删除失败：${getApiErrorMessage(error, '请稍后重试')}`);
+      } finally {
+        menuDetailLoading.value = false;
       }
     })
     .catch(() => {});
 };
 // 保存菜单
 const saveMenu = async () => {
-  if (!menuFormRef.value) return;
+  if (!menuFormRef.value || menuIsViewMode.value || menuDetailLoading.value) return;
   // ?? 防止重复提交：在验证之前就检查 loading 状态
   if (menuSaveLoading.value) {
     ElMessage.warning('正在保存中，请勿重复操作');
@@ -1572,11 +1588,11 @@ const saveMenu = async () => {
     if (!valid) return;
     if (menuForm.id) {
       // 更新
-      await systemApi.updateMenu(menuForm.id, menuForm);
+      await systemApi.updateMenu(menuForm.id, { ...menuForm });
       ElMessage.success('更新成功');
     } else {
       // 新增
-      const response = await systemApi.createMenu(menuForm);
+      const response = await systemApi.createMenu({ ...menuForm });
       ElMessage.success('添加成功');
       // 拦截器已解包，response.data 就是业务数据
       // 如果API返回了新创建的菜单ID，更新表单
@@ -1713,14 +1729,8 @@ const onPermissionDialogOpened = async () => {
   const requestId = rolePermissionRequestId;
   const isCurrent = () => requestId === rolePermissionRequestId && permissionDialogVisible.value;
   if (!isCurrent()) return;
-  treeRenderFlag.value = false;
-  treeKey.value = Date.now();
   await nextTick();
   if (!isCurrent()) return;
-  treeRenderFlag.value = true;
-  await nextTick();
-  if (!isCurrent()) return;
-  expandAll();
   forceApplyCheckedState();
 };
 // 在选中值处理部分添加一个专门处理菜单ID的函数
@@ -1938,6 +1948,29 @@ onMounted(async () => {
     console.error('组件挂载时加载数据失败:', error);
   }
 });
+const roleBatchActions = [
+  { key: 'enable', label: '启用', type: 'success', permission: 'system:permissions:manage', canRun: row => String(row.status) !== '1', execute: row => systemApi.updateRoleStatus(row.id, { status: 1 }) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: 'system:permissions:manage', canRun: row => String(row.status) === '1', execute: row => systemApi.updateRoleStatus(row.id, { status: 0 }) }
+]
+const menuDeleteDepth = row => {
+  let current = row
+  let depth = 0
+  const visited = new Set([String(row.id)])
+  while (current?.parentId) {
+    const parentId = String(current.parentId)
+    if (visited.has(parentId)) break
+    visited.add(parentId)
+    depth++
+    current = menuList.value.find(menu => String(menu.id) === parentId)
+  }
+  return depth
+}
+const isCoreMenu = row => !Number(row.parentId) && Number(row.type) === 0
+const menuBatchActions = [
+  { key: 'show', label: '显示', type: 'success', permission: 'system:permissions:manage', canRun: row => String(row.status) !== '1', execute: row => systemApi.updateMenuStatus(row.id, { status: 1 }) },
+  { key: 'hide', label: '隐藏', type: 'warning', permission: 'system:permissions:manage', canRun: row => String(row.status) === '1', execute: row => systemApi.updateMenuStatus(row.id, { status: 0 }) },
+  { key: 'delete', label: '删除', type: 'danger', permission: 'system:permissions:manage', canRun: row => String(row.status) !== '1' && !isCoreMenu(row), skipReason: row => isCoreMenu(row) ? '系统顶级目录不能删除' : '请先隐藏菜单', compareRows: (left, right) => menuDeleteDepth(right) - menuDeleteDepth(left), execute: row => systemApi.deleteMenu(row.id) }
+]
 </script>
 <style scoped>
 .header-card {
@@ -1955,6 +1988,8 @@ onMounted(async () => {
 }
 .card-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   justify-content: space-between;
   align-items: center;
 }
@@ -1965,12 +2000,15 @@ onMounted(async () => {
 .role-header,
 .menu-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   justify-content: space-between;
   align-items: center;
   margin-bottom: var(--spacing-lg);
 }
 .role-header-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .role-scope-cell {
@@ -2053,6 +2091,7 @@ onMounted(async () => {
 }
 .menu-header div {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 .menu-icon {
@@ -2151,6 +2190,8 @@ onMounted(async () => {
 /* ========== 分配权限对话框样式 ========== */
 .perm-toolbar {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 12px;
@@ -2159,6 +2200,9 @@ onMounted(async () => {
 }
 .perm-toolbar-left {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 12px;
 }
@@ -2167,16 +2211,20 @@ onMounted(async () => {
 }
 .perm-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 12px;
 }
 .perm-actions-left {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .perm-actions-right {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .module-quick-list {
@@ -2241,6 +2289,8 @@ onMounted(async () => {
 }
 .perm-dialog-footer {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
   justify-content: space-between;
   align-items: center;
   width: 100%;

@@ -18,6 +18,7 @@ const { toLocalDateString } = require('../utils/dateUtils');
 const { getAssetStatusText } = require('../constants/systemConstants');
 const { calculateDepreciationSnapshot } = require('../utils/finance/assetDepreciation');
 const { toCents, fromCents } = require('../utils/finance/settlementMath');
+const { assertCnyBankAccount } = require('../services/finance/BankCurrencyGuard');
 
 async function getOpenAccountingPeriodId(connection, accountingDate = null) {
   const params = [];
@@ -199,7 +200,7 @@ const assetsModel = {
     });
 
     const [assets] = await db.pool.query(
-      `SELECT a.*
+      `SELECT a.id, a.asset_code, a.asset_name, a.asset_type, a.category_id, a.acquisition_date, a.acquisition_cost, a.depreciation_method, a.useful_life, a.salvage_value, a.current_value, a.accumulated_depreciation, a.impairment_amount, a.location_id, a.department_id, a.custodian, a.status, a.audit_status, a.audited_by, a.audited_at, a.notes, a.created_at, a.updated_at, a.depreciation_start_date, a.depreciation_end_date, a.last_depreciation_date, a.net_value, a.created_by, a.acquisition_entry_item_id
        FROM fixed_assets a
        WHERE a.id = ?`,
       [id]
@@ -303,7 +304,7 @@ const assetsModel = {
       // 表结构由 migrations/20260312000008 管理，无需运行时验证
 
       let query =
-        'SELECT fa.*, ac.name as category_name FROM fixed_assets fa LEFT JOIN asset_categories ac ON fa.category_id = ac.id';
+        'SELECT fa.id, fa.asset_code, fa.asset_name, fa.asset_type, fa.category_id, fa.acquisition_date, fa.acquisition_cost, fa.depreciation_method, fa.useful_life, fa.salvage_value, fa.current_value, fa.accumulated_depreciation, fa.impairment_amount, fa.location_id, fa.department_id, fa.custodian, fa.status, fa.audit_status, fa.audited_by, fa.audited_at, fa.notes, fa.created_at, fa.updated_at, fa.depreciation_start_date, fa.depreciation_end_date, fa.last_depreciation_date, fa.net_value, fa.created_by, fa.acquisition_entry_item_id, ac.name as category_name FROM fixed_assets fa LEFT JOIN asset_categories ac ON fa.category_id = ac.id';
       const whereConditions = [];
       const params = [];
 
@@ -694,6 +695,7 @@ const assetsModel = {
             // 借：折旧费用
             {
               account_id: params.glEntry.expense_account_id,
+              department_id: asset.department_id || null,
               debit_amount: depreciationAmount,
               credit_amount: 0,
               description: `折旧费用 - ${asset.asset_name}`,
@@ -701,6 +703,7 @@ const assetsModel = {
             // 贷：累计折旧
             {
               account_id: params.glEntry.accumulated_depreciation_account_id,
+              department_id: asset.department_id || null,
               debit_amount: 0,
               credit_amount: depreciationAmount,
               description: `累计折旧 - ${asset.asset_name}`,
@@ -985,6 +988,7 @@ const assetsModel = {
           assetId,
           assetName: asset.asset_name,
           assetCode: asset.asset_code,
+          departmentId: asset.department_id || null,
           depreciationAmount: validDepreciationAmount,
           depreciationId: depResult.insertId,
         });
@@ -1016,22 +1020,31 @@ const assetsModel = {
           is_posted: 1,
         };
 
-        const entryItems = [
-          // 借：折旧费用
+        // Keep each asset's actual department when summarizing a mixed batch.
+        const departmentTotals = new Map();
+        for (const record of depreciationRecords) {
+          const key = record.departmentId;
+          departmentTotals.set(
+            key,
+            roundMoney((departmentTotals.get(key) || 0) + record.depreciationAmount)
+          );
+        }
+        const entryItems = [...departmentTotals.entries()].flatMap(([departmentId, amount]) => [
           {
             account_id: expenseAccountId,
-            debit_amount: totalDepreciationAmount,
+            debit_amount: amount,
             credit_amount: 0,
+            department_id: departmentId,
             description: `${depreciationDate}月度折旧费用`,
           },
-          // 贷：累计折旧
           {
             account_id: accumulatedDepreciationAccountId,
             debit_amount: 0,
-            credit_amount: totalDepreciationAmount,
+            credit_amount: amount,
+            department_id: departmentId,
             description: `${depreciationDate}月度累计折旧`,
           },
-        ];
+        ]);
 
         // 创建会计分录
         const financeModel = require('./finance');
@@ -1130,10 +1143,6 @@ const assetsModel = {
         其他: '已处置',
       };
       const newStatus = statusMap[disposalData.disposal_method] || '已处置';
-      await connection.query(
-        'UPDATE fixed_assets SET status = ?, current_value = 0, net_value = 0 WHERE id = ?',
-        [newStatus, id]
-      );
 
       // ========== 自动生成会计凭证 ==========
       const acquisitionCost = parseFloat(asset.acquisition_cost || 0);
@@ -1142,6 +1151,26 @@ const assetsModel = {
       const netBookValue = calculateAssetNetBookValue(asset); // 净值
       const disposalAmount = roundMoney(disposalData.disposal_amount || 0);
       const gainLoss = roundMoney(disposalAmount - netBookValue); // 正值=收益, 负值=损失
+
+      // Disposal amounts are CNY book values; validate the locked receipt account
+      // before changing the asset or creating any accounting/bank entries.
+      if (disposalAmount > 0) {
+        if (!disposalData.bank_account_id) {
+          throw new Error('资产处置有收款金额时必须选择实际收款银行账户');
+        }
+        disposalData.bank_account_id = requirePositiveInteger(
+          disposalData.bank_account_id,
+          'bank_account_id'
+        );
+        const [bankAccounts] = await connection.execute(
+          'SELECT id, account_name, bank_name, currency_code FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE',
+          [disposalData.bank_account_id]
+        );
+        if (bankAccounts.length === 0) {
+          throw new Error('资产处置收款银行账户不存在或已停用');
+        }
+        assertCnyBankAccount(bankAccounts[0], '资产处置收款');
+      }
 
       // 动态查找会计科目
       const findAccount = async (code) => {
@@ -1197,10 +1226,6 @@ const assetsModel = {
         );
       }
 
-      if (disposalAmount > 0 && !disposalData.bank_account_id) {
-        throw new Error('资产处置有收款金额时必须选择实际收款银行账户');
-      }
-
       if (gainLoss > 0.01 && !nonOpIncomeId) {
         throw new Error(
           `固定资产处置收益缺少营业外收入科目(${nonOpIncomeAccount.code || 'NON_OPERATING_INCOME未配置'})`
@@ -1212,6 +1237,11 @@ const assetsModel = {
           `固定资产处置损失缺少营业外支出科目(${nonOpExpenseAccount.code || 'NON_OPERATING_EXPENSE未配置'})`
         );
       }
+
+      await connection.query(
+        'UPDATE fixed_assets SET status = ?, current_value = 0, net_value = 0 WHERE id = ?',
+        [newStatus, id]
+      );
 
       {
         const periodId = await getOpenAccountingPeriodId(connection, disposalData.disposal_date);
@@ -1268,7 +1298,11 @@ const assetsModel = {
             description: `固定资产转出 - ${asset.asset_name}`,
           },
         ].filter(hasPositiveAmount);
-        const entry1Id = await financeModel.createEntry(entry1Data, entry1Items, connection);
+        const entry1Id = await financeModel.createEntry(
+          entry1Data,
+          entry1Items.map((item) => ({ department_id: asset.department_id || null, ...item })),
+          connection
+        );
         generatedEntries.push({ entryId: entry1Id, entryNumber: entry1Data.entry_number });
         await DocumentLinkService.tryAutoLink(
           DocType.ASSET_DISPOSAL,
@@ -1294,13 +1328,6 @@ const assetsModel = {
 
         // ② 凭证二：收到变卖款（仅当处置金额 > 0 时）
         if (disposalAmount > 0 && bankGlAccountId) {
-          const [bankAccounts] = await connection.execute(
-            'SELECT id, account_name, bank_name FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE',
-            [disposalData.bank_account_id]
-          );
-          if (bankAccounts.length === 0) {
-            throw new Error('资产处置收款银行账户不存在或已停用');
-          }
           const entry2Data = {
             entry_number: `${docNumber}-02`,
             entry_date: disposalData.disposal_date,
@@ -1327,7 +1354,11 @@ const assetsModel = {
               description: `固定资产清理-收到变卖款 - ${asset.asset_name}`,
             },
           ];
-          const entry2Id = await financeModel.createEntry(entry2Data, entry2Items, connection);
+          const entry2Id = await financeModel.createEntry(
+            entry2Data,
+            entry2Items.map((item) => ({ department_id: asset.department_id || null, ...item })),
+            connection
+          );
           generatedEntries.push({ entryId: entry2Id, entryNumber: entry2Data.entry_number });
 
           bankTransactionNumber = `${docNumber}-BANK`;
@@ -1462,7 +1493,11 @@ const assetsModel = {
           }
 
           if (entry3Items) {
-            const entry3Id = await financeModel.createEntry(entry3Data, entry3Items, connection);
+            const entry3Id = await financeModel.createEntry(
+              entry3Data,
+              entry3Items.map((item) => ({ department_id: asset.department_id || null, ...item })),
+              connection
+            );
             generatedEntries.push({ entryId: entry3Id, entryNumber: entry3Data.entry_number });
             await DocumentLinkService.tryAutoLink(
               DocType.ASSET_DISPOSAL,
@@ -1532,7 +1567,7 @@ const assetsModel = {
 
       // 构建查询
       let query = `
-        SELECT c.*,
+        SELECT c.id, c.name, c.code, c.default_useful_life, c.default_depreciation_method, c.default_salvage_rate, c.description, c.created_at, c.updated_at,
                (SELECT COUNT(*) FROM fixed_assets a WHERE a.category_id = c.id) AS asset_count
         FROM asset_categories c
       `;
@@ -1566,7 +1601,7 @@ const assetsModel = {
   getAssetCategoryById: async (id) => {
     try {
       const [categories] = await db.pool.execute(
-        `SELECT c.*,
+        `SELECT c.id, c.name, c.code, c.default_useful_life, c.default_depreciation_method, c.default_salvage_rate, c.description, c.created_at, c.updated_at,
                 (SELECT COUNT(*) FROM fixed_assets a WHERE a.category_id = c.id) AS asset_count
          FROM asset_categories c
          WHERE c.id = ?`,
@@ -1768,6 +1803,19 @@ const assetsModel = {
         throw historyError;
       }
 
+      await assetsModel.addChangeLog(
+        asset.id,
+        '调拨',
+        transferData.created_by,
+        [
+          { field: '使用部门', oldVal: asset.department_id, newVal: transferData.newDepartment },
+          { field: '责任人', oldVal: asset.custodian, newVal: transferData.newResponsible },
+          { field: '存放地点', oldVal: asset.location_id, newVal: transferData.newLocation },
+        ],
+        transferData.transferReason || '',
+        connection
+      );
+
       await connection.commit();
       return true;
     } catch (error) {
@@ -1844,6 +1892,7 @@ const assetsModel = {
       }
     } catch (error) {
       logger.error('添加资产变动记录失败:', error);
+      if (conn) throw error;
     }
   },
 
@@ -1880,7 +1929,7 @@ const assetsModel = {
     try {
       const [records] = await db.pool.query(
         `SELECT id, asset_id, depreciation_date, depreciation_amount,
-                book_value_before, book_value_after, voucher_no, notes, created_at
+                book_value_before, book_value_after, entry_id, voucher_no, notes, created_at
          FROM fixed_asset_depreciation_details
          WHERE asset_id = ? ORDER BY depreciation_date DESC`,
         [assetId]
@@ -2017,12 +2066,14 @@ const assetsModel = {
         [
           {
             account_id: lossAccounts[0].id,
+            department_id: asset.department_id || null,
             debit_amount: amount,
             credit_amount: 0,
             description: `Impairment loss - ${asset.asset_name}`,
           },
           {
             account_id: allowanceAccounts[0].id,
+            department_id: asset.department_id || null,
             debit_amount: 0,
             credit_amount: amount,
             description: `Fixed asset impairment allowance - ${asset.asset_name}`,

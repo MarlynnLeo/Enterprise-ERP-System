@@ -1,3 +1,4 @@
+import './helpers/registerBusinessTable'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { flushPromises, shallowMount } from '@vue/test-utils'
@@ -37,7 +38,7 @@ vi.mock('@/components/inventory/InventoryBatchApproval.vue', () => ({ default: {
 } }))
 
 const Table = {
-  name: 'ElTable', props: ['data', 'rowKey'], emits: ['selection-change', 'row-click'],
+  name: 'ElTable', props: ['data', 'rowKey'], emits: ['selection-change', 'row-click', 'row-dblclick'],
   methods: { clearSelection() { this.$emit('selection-change', []) } },
   template: '<div><slot /></div>',
 }
@@ -75,14 +76,15 @@ const mountPage = async page => {
     stubs: {
       ...Object.fromEntries(tags.map(tag => [tag, true])),
       'el-card': { template: '<div><slot /></div>' }, 'el-table': Table, 'el-table-column': Column,
-      InventoryBatchApproval: false,
+      BusinessTable: false, TableColumns: false, InventoryBatchApproval: false,
     },
     directives: { permission() {}, loading() {} },
   } })
   await flushPromises()
   return wrapper.vm
 }
-const mainTable = () => wrapper.findComponent({ ref: 'approvalTableRef' })
+const businessTable = () => wrapper.findComponent({ ref: 'approvalTableRef' })
+const mainTable = () => businessTable().findComponent(Table)
 const batch = () => wrapper.findComponent({ name: 'InventoryBatchApproval' })
 const select = async rows => { mainTable().vm.$emit('selection-change', rows); await flushPromises() }
 
@@ -103,6 +105,27 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); wrapper = null })
 
 describe('采购收货财务驳回重提', () => {
+  test('查看与财审页面不加载建单选项，也不能直接打开无权的表单', async () => {
+    mocks.auth.hasPermission = permission => ['purchase:receipts:view', 'finance:inventory:view', 'finance:inventory:approve'].includes(permission)
+    const vm = await mountPage(pages[0])
+    expect(mocks.purchase.getReceipts).toHaveBeenCalledOnce()
+    expect(mocks.purchase.getOrders).not.toHaveBeenCalled()
+    await vm.showAddDialog()
+    await vm.editReceipt(row(1, { status: 'draft' }))
+    expect(vm.receiptDialog.show).toBe(false)
+    expect(mocks.purchase.getReceipt).not.toHaveBeenCalled()
+    expect(mocks.purchase.getOrders).not.toHaveBeenCalled()
+  })
+
+  test('有建单权时到打开表单才加载订单选项', async () => {
+    const vm = await mountPage(pages[0])
+    expect(mocks.purchase.getOrders).not.toHaveBeenCalled()
+    await vm.showAddDialog()
+    expect(vm.receiptDialog.show).toBe(true)
+    expect(mocks.purchase.getOrders).toHaveBeenCalledOnce()
+    expect(vm.receiptOptionsLoading).toBe(false)
+  })
+
   test('经办人有修改权即可重提，成功后刷新审核状态', async () => {
     mocks.auth.canViewInventoryApproval = false
     mocks.auth.canApproveInventoryApproval = false
@@ -141,14 +164,18 @@ describe.each(pages)('$path 批量财务审批接入', page => {
     const selected = [row(1), row(2, { financeStatus: undefined })]
     await select([...selected, row(3, { status: 'draft' }), row(4, { financeStatus: 'approved' }), row(5, { financeStatus: 'rejected' })])
     expect(batch().props()).toMatchObject({ selectedRows: selected, sourceType: page.sourceType, sourceNoKey: page.sourceNoKey, disabled: false })
-    expect(mainTable().props('rowKey')).toBe('id')
+    expect(businessTable().props('rowKey')).toBe('id')
+    expect(mainTable().props('rowKey')(mainTable().props('data')[0])).toBe('1')
     expect(vm.selectedApprovalRows.map(item => item.id)).toEqual([1, 2])
   })
 
-  test.each(['canViewInventoryApproval', 'canApproveInventoryApproval'])('缺少 %s 时不显示选择列', async permission => {
+  test.each(['canViewInventoryApproval', 'canApproveInventoryApproval'])('缺少 %s 时不开放财务审批选择，保留通用批量选择', async permission => {
     mocks.auth[permission] = false
-    await mountPage(page)
-    expect(wrapper.findAllComponents(Column).filter(column => column.props('type') === 'selection')).toHaveLength(0)
+    const vm = await mountPage(page)
+    const columns = wrapper.findAllComponents(Column).filter(column => column.props('type') === 'selection')
+    expect(columns).toHaveLength(1)
+    expect(columns[0].props('selectable')).not.toBe(vm.isApprovalSelectable)
+    expect(vm.isApprovalSelectable(row())).toBe(false)
     await select([row()])
     expect(batch().props('selectedRows')).toEqual([])
   })
@@ -171,6 +198,9 @@ describe.each(pages)('$path 批量财务审批接入', page => {
     await flushPromises()
     expect(page.api[page.detail]).not.toHaveBeenCalled()
     mainTable().vm.$emit('row-click', row(), {}, { target: document.createElement('td') })
+    await flushPromises()
+    expect(page.api[page.detail]).not.toHaveBeenCalled()
+    mainTable().vm.$emit('row-dblclick', row(), {}, { target: document.createElement('td') })
     await flushPromises()
     expect(page.api[page.detail]).toHaveBeenCalledWith(1)
   })

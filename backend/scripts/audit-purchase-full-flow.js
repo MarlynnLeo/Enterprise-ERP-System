@@ -166,7 +166,7 @@ async function makeReceivedOrder(quantity = 10, material = ctx.materials[0]) {
 }
 function receiptBody(order, quantity = 2, extra = {}) {
   return { orderId: order.id, supplierId: ctx.supplierIds[0], warehouseId: ctx.locationId, receiptDate: today, receiver: prefix, remarks: prefix,
-    items: [{ materialId: ctx.materials[0].id, orderItemId: order.items?.[0]?.id, unitId: ctx.unitId, orderedQuantity: 10, receivedQuantity: quantity, qualifiedQuantity: quantity, price: 10, batchNumber: `${prefix}-${crypto.randomBytes(4).toString('hex')}`, taxRate: 0.13 }], ...extra };
+    items: [{ materialId: ctx.materials[0].id, orderItemId: order.items?.[0]?.id, unitId: ctx.unitId, orderedQuantity: 10, receivedQuantity: quantity, qualifiedQuantity: 0, price: 10, batchNumber: `${prefix}-${crypto.randomBytes(4).toString('hex')}`, taxRate: 0.13 }], ...extra };
 }
 async function createReceipt(order, quantity = 2, extra = {}, key = crypto.randomUUID()) {
   return http(await call('post', '/api/purchase/receipts', receiptBody(order, quantity, extra), api, { 'Idempotency-Key': key }), 201);
@@ -345,11 +345,24 @@ async function auditReceipts() {
     const body = receiptBody(order); const key = crypto.randomUUID();
     const created = http(await call('post', '/api/purchase/receipts', body, api, { 'Idempotency-Key': key }), 201);
     ctx.manualReceipt = http(await call('get', `/api/purchase/receipts/${created.id}`));
-    assert.equal(Number(ctx.manualReceipt.items[0].amount), 20);
-    assert.equal(Number(ctx.manualReceipt.items[0].taxAmount), 2.6);
-    assert.equal(Number(ctx.manualReceipt.items[0].totalAmount), 22.6);
+    assert.equal(Number(ctx.manualReceipt.items[0].receivedQuantity), 2);
+    assert.equal(Number(ctx.manualReceipt.items[0].qualifiedQuantity), 0);
+    assert.equal(Number(ctx.manualReceipt.items[0].unitPrice), 10);
+    assert.equal(Number(ctx.manualReceipt.items[0].taxRate), 0.13);
+    assert.equal(Number(ctx.manualReceipt.items[0].amount), 0);
+    assert.equal(Number(ctx.manualReceipt.items[0].taxAmount), 0);
+    assert.equal(Number(ctx.manualReceipt.items[0].totalAmount), 0);
     const replay = http(await call('post', '/api/purchase/receipts', body, api, { 'Idempotency-Key': key })); assert.equal(Number(replay.id), Number(created.id));
     reject(await call('post', '/api/purchase/receipts', { ...body, remarks: 'changed' }, api, { 'Idempotency-Key': key }));
+  });
+  await test('RECEIPT-PENDING-INSPECTION', '收货', '手工待检草稿不能伪造合格数量或绕过检验完成入库', async () => {
+    const order = await approveOrder(await createOrder());
+    const body = receiptBody(order, 2);
+    body.items[0].qualifiedQuantity = 2;
+    reject(await call('post', '/api/purchase/receipts', body, api, { 'Idempotency-Key': crypto.randomUUID() }));
+    const created = await createReceipt(order, 2);
+    reject(await call('put', `/api/purchase/receipts/${created.id}/status`, { status: 'completed' }));
+    assert.equal((await one('SELECT COUNT(*) n FROM inventory_ledger WHERE reference_no=?', [created.receiptNo])).n, 0);
   });
   await test('RECEIPT-WAREHOUSE-EDIT', '收货', '草稿修改仓库实际保存', async () => { need(ctx.manualReceipt, '手工收货'); http(await call('put', `/api/purchase/receipts/${ctx.manualReceipt.id}`, { receiptDate: today, warehouseId: 1, items: ctx.manualReceipt.items })); const updated = http(await call('get', `/api/purchase/receipts/${ctx.manualReceipt.id}`)); assert.equal(Number(updated.warehouseId), 1); });
   await test('RECEIPT-EDIT-BAD-QTY', '收货', '编辑收货拒绝负数和超出合格数量', async () => { need(ctx.manualReceipt, '手工收货'); reject(await call('put', `/api/purchase/receipts/${ctx.manualReceipt.id}`, { receiptDate: today, items: [{ id: ctx.manualReceipt.items[0].id, receivedQuantity: -1, qualifiedQuantity: 20 }] })); });
@@ -481,10 +494,12 @@ async function auditBoundaries() {
     const receipt = http(await call('get', `/api/purchase/receipts/${created.id}`));
     http(await call('put', `/api/purchase/receipts/${receipt.id}`, {
       orderId: order.id, receiptDate: today, warehouseId: ctx.locationId,
-      items: [{ id: receipt.items[0].id, orderItemId: order.items[0].id, materialId: ctx.materials[0].id, receivedQuantity: 3, qualifiedQuantity: 3 }],
+      items: [{ id: receipt.items[0].id, orderItemId: order.items[0].id, materialId: ctx.materials[0].id, receivedQuantity: 3, qualifiedQuantity: 0 }],
     }));
     const edited = http(await call('get', `/api/purchase/receipts/${receipt.id}`));
-    assert.equal(Number(edited.items[0].unitPrice), 10); assert.equal(Number(edited.totalAmount), 33.9);
+    assert.equal(Number(edited.items[0].unitPrice), 10); assert.equal(Number(edited.items[0].taxRate), 0.13);
+    assert.equal(Number(edited.items[0].receivedQuantity), 3); assert.equal(Number(edited.items[0].qualifiedQuantity), 0);
+    assert.equal(Number(edited.totalAmount), 0);
   });
   await test('RETURN-FORM-CONTRACT', '页面契约', '退货详情保留来源、日期、仓库、税率和行原因', async () => {
     const flow = await makeReceivedOrder(3);

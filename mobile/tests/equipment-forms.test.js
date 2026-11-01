@@ -12,6 +12,7 @@ vi.mock('@/api', () => ({ equipmentApi: {
   getList: vi.fn(), addMaintenance: vi.fn(), addInspection: vi.fn(), getById: vi.fn()
 } }))
 vi.mock('vant', async importOriginal => ({ ...await importOriginal(), showToast: vi.fn() }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { realName: '点检员' }, hasPermission: () => true }) }))
 
 const field = (wrapper, label) => wrapper.findAllComponents(Field).find(component => component.props('label') === label)
 const mount = component => shallowMount(component, {
@@ -86,14 +87,13 @@ describe('equipment form and response contracts', () => {
       wrapper.findComponent(Button).vm.$emit('click')
       await flushPromises()
       expect(equipmentApi.addInspection).not.toHaveBeenCalled()
-      const fields = wrapper.findAllComponents(Field)
-      fields[0].vm.$emit('update:modelValue', '检查主轴')
-      fields[1].vm.$emit('update:modelValue', '主轴异响')
+      field(wrapper, '检查内容').vm.$emit('update:modelValue', '检查主轴')
+      field(wrapper, '异常情况').vm.$emit('update:modelValue', '主轴异响')
       wrapper.findComponent(Button).vm.$emit('click')
       await flushPromises()
-      expect(equipmentApi.addInspection).toHaveBeenCalledWith(7, {
-        inspectionType: 'daily', inspectionItems: '检查主轴', result: 'fail', abnormalItems: '主轴异响'
-      })
+      expect(equipmentApi.addInspection).toHaveBeenCalledWith(7, expect.objectContaining({
+        inspectionType: 'daily', inspectionItems: '检查主轴', result: 'fail', abnormalItems: '主轴异响', inspector: '点检员', inspectionDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), nextInspectionDate: null
+      }))
     } finally { wrapper.unmount() }
   })
 

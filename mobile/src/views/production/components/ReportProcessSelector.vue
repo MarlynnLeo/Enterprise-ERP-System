@@ -16,7 +16,7 @@
   </div>
 </template>
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, watch, onBeforeUnmount } from 'vue'
 import { Field, Cell } from 'vant'
 import { productionApi } from '@/api'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -35,8 +35,8 @@ const payload = response => response?.data || response || {}
 async function load() {
   const version = ++request
   selectionRequest += 1
-  emit('change', { ready: false, processId: null })
-  if (!props.taskId) return
+  emit('change', { ready: false, taskId: props.taskId, processId: null })
+  if (!props.taskId) { loading.value = false; processes.value = []; remaining.value = 0; return }
   loading.value = true
   error.value = ''
   try {
@@ -50,6 +50,7 @@ async function load() {
     mode.value = stats.reportingMode ?? stats.reporting_mode ?? 'task'
     reportCount.value = Number(stats.reportCount ?? stats.report_count ?? 0)
     const next = processes.value.find(row => ['in_progress', 'pending'].includes(row.status)) || processes.value.at(-1)
+    if (mode.value === 'process' && !next) throw new Error('缺少可报工工序，请核对任务工序')
     processId.value = mode.value === 'process' && next ? String(next.id) : ''
     await selectProcess()
   } catch (cause) {
@@ -62,15 +63,18 @@ async function selectProcess() {
   const version = ++selectionRequest
   const taskId = props.taskId
   const selectedId = processId.value
-  emit('change', { ready: false, processId: null })
+  emit('change', { ready: false, taskId, processId: null })
   loading.value = true
   error.value = ''
   try {
     const stats = payload(await productionApi.getTaskReportStats(taskId, { processId: selectedId }))
     if (version !== selectionRequest || taskId !== props.taskId || selectedId !== processId.value) return
-    remaining.value = Number(stats.remainingQuantity ?? stats.remaining_quantity ?? 0)
+    const rawRemaining = stats.remainingQuantity ?? stats.remaining_quantity
+    const rawReported = stats.reportedQuantity ?? stats.reported_quantity
+    if ([rawRemaining, rawReported].some(value => value == null || value === '' || !Number.isFinite(Number(value)) || Number(value) < 0)) throw new Error('报工额度信息不完整，请重试')
+    remaining.value = Number(rawRemaining)
     const process = processes.value.find(row => String(row.id) === selectedId)
-    emit('change', { ready: true, processId: selectedId ? Number(selectedId) : null, processName: process?.processName || '' })
+    emit('change', { ready: true, taskId, processId: selectedId ? Number(selectedId) : null, processName: process?.processName || '', remainingQuantity: remaining.value, reportedQuantity: Number(rawReported) })
   } catch (cause) {
     if (version === selectionRequest && taskId === props.taskId && selectedId === processId.value) error.value = getApiErrorMessage(cause, '报工额度加载失败')
   } finally {
@@ -78,6 +82,8 @@ async function selectProcess() {
   }
 }
 watch(() => props.taskId, load, { immediate: true })
+onBeforeUnmount(() => { request += 1; selectionRequest += 1 })
+defineExpose({ reload: load })
 </script>
 <style scoped>
 select { width: 100%; min-height: 32px; color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border-subtle); border-radius: 6px; }

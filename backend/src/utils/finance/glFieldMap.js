@@ -7,6 +7,105 @@
 
 const { formatDate } = require('./invoiceFieldMap');
 const { toNumber } = require('../money');
+const { DOCUMENT_LINK_TYPE_LABELS } = require('../../constants/documentLinkTypes');
+const { DOCUMENT_TYPE_LABELS } = require('../../constants/financeConstants');
+
+/**
+ * 统一业务单据类型中文标签映射（单一真相源 SSOT）
+ * 汇聚单据关联常量与财务单据常量，彻底消除硬编码与多处维护
+ */
+const UNIFIED_DOCUMENT_TYPE_LABELS = Object.freeze({
+  ...DOCUMENT_LINK_TYPE_LABELS,
+  ...DOCUMENT_TYPE_LABELS,
+  inventory_inbound: '入库单',
+  inventory_outbound: '出库单',
+  inbound: '入库单',
+  outbound: '出库单',
+  purchase_receipt: '采购收货单',
+  purchase_inbound: '采购入库',
+  purchase_return: '采购退货单',
+  sales_outbound: '销售出库单',
+  sales_return: '销售退货单',
+  sales_delivery: '销售发货',
+  outsourced_issue: '委外发料',
+  outsourced_receipt: '委外入库',
+  outsourced_processing: '委外加工',
+  inventory_transfer: '调拨单',
+  inventory_check: '盘点单',
+  inventory_adjustment: '库存调整',
+  production_inbound: '生产入库',
+  production_outbound: '生产领料',
+  production_issue: '生产发料',
+  bom_issue: '生产领料',
+  batch_issue: '批量发料',
+  supplement: '补料出库',
+  exchange: '换料出库',
+  manual_in: '手工入库',
+  manual_out: '手工出库',
+  defective_return: '不良退回',
+  production_return: '生产退料',
+  ap_invoice: '应付发票',
+  ar_invoice: '应收发票',
+  purchase_invoice: '采购发票',
+  sales_invoice: '销售发票',
+  receipt: '收据',
+  invoice: '发票',
+  payment: '付款单',
+  collection: '收款单',
+  expense: '费用单',
+  transfer: '转账单',
+  adjustment: '调整单',
+  profit_loss_transfer: '损益结转',
+  year_end_transfer: '年度结转',
+  production_cost_transfer: '生产成本结转',
+  manual: '手工凭证',
+  manual_entry: '手工凭证',
+  general: '记账凭证',
+  finance_voucher: '记账凭证',
+  收款凭证: '收款凭证',
+  付款凭证: '付款凭证',
+  转账凭证: '转账凭证',
+  记账凭证: '记账凭证',
+});
+
+function resolveDocumentTypeLabel(type) {
+  if (type == null) return null;
+  const raw = String(type).trim();
+  if (!raw) return null;
+  if (/[\u4e00-\u9fa5]/.test(raw)) return raw;
+  const lower = raw.toLowerCase();
+  return UNIFIED_DOCUMENT_TYPE_LABELS[raw] || UNIFIED_DOCUMENT_TYPE_LABELS[lower] || raw;
+}
+
+const TRANSACTION_TYPE_LABELS = Object.freeze({
+  manual: '手工录入',
+  invoice: '发票结算',
+  payment: '付款结算',
+  collection: '收款结算',
+  inventory_inbound: '库存入库',
+  inventory_outbound: '库存出库',
+  sales_outbound: '销售出库',
+  outsourced_issue: '委外发料',
+  outsourced_receipt: '委外入库',
+  purchase_invoice: '采购发票',
+  cost_transfer: '成本结转',
+  profit_loss_transfer: '损益结转',
+  year_end_transfer: '年度结转',
+});
+
+function resolveTransactionTypeLabel(type) {
+  if (type == null) return null;
+  const raw = String(type).trim();
+  if (!raw) return null;
+  if (/[\u4e00-\u9fa5]/.test(raw)) return raw;
+  const lower = raw.toLowerCase();
+  return (
+    TRANSACTION_TYPE_LABELS[raw] ||
+    TRANSACTION_TYPE_LABELS[lower] ||
+    resolveDocumentTypeLabel(type) ||
+    raw
+  );
+}
 
 function toBool(v) {
   if (v === true || v === 1 || v === '1') return true;
@@ -151,10 +250,14 @@ function toGlEntryApi(row) {
     entryDate: formatDate(row.entry_date ?? row.entryDate),
     postingDate: formatDate(row.posting_date ?? row.postingDate),
     documentType: row.document_type ?? row.documentType ?? null,
+    documentTypeLabel: resolveDocumentTypeLabel(row.document_type ?? row.documentType ?? null),
     documentNumber: row.document_number ?? row.documentNumber ?? null,
     attachmentCount: toNumber(row.attachment_count ?? row.attachmentCount, null),
     approvalComment: row.approval_comment ?? row.approvalComment ?? null,
     transactionType: row.transaction_type ?? row.transactionType ?? null,
+    transactionTypeLabel: resolveTransactionTypeLabel(
+      row.transaction_type ?? row.transactionType ?? null
+    ),
     transactionId: row.transaction_id ?? row.transactionId ?? null,
     hasBusinessLinks: toBool(row.has_business_links ?? row.hasBusinessLinks),
     periodId: row.period_id ?? row.periodId ?? null,
@@ -193,6 +296,23 @@ function toGlEntryApi(row) {
   return api;
 }
 
+function normalizeDocumentTypeQuery(type) {
+  if (!type) return null;
+  const raw = String(type).trim();
+  const candidates = new Set([raw]);
+  if (UNIFIED_DOCUMENT_TYPE_LABELS[raw]) {
+    candidates.add(UNIFIED_DOCUMENT_TYPE_LABELS[raw]);
+  }
+  for (const [code, label] of Object.entries(UNIFIED_DOCUMENT_TYPE_LABELS)) {
+    if (label === raw || code.toLowerCase() === raw.toLowerCase()) {
+      candidates.add(code);
+      candidates.add(label);
+    }
+  }
+  const arr = Array.from(candidates);
+  return arr.length === 1 ? arr[0] : arr;
+}
+
 function fromGlEntryListQuery(query = {}) {
   const filters = {};
   if (typeof query.search === 'string' && query.search.trim()) {
@@ -211,7 +331,7 @@ function fromGlEntryListQuery(query = {}) {
     filters.end_date = query.endDate;
   }
   if (query.documentType) {
-    filters.document_type = query.documentType;
+    filters.document_type = normalizeDocumentTypeQuery(query.documentType);
   }
   if (query.voucherWord) {
     filters.voucher_word = query.voucherWord;
@@ -366,6 +486,9 @@ function fromBudgetDetailApi(body = {}) {
 }
 
 module.exports = {
+  resolveDocumentTypeLabel,
+  resolveTransactionTypeLabel,
+  UNIFIED_DOCUMENT_TYPE_LABELS,
   toGlAccountApi,
   fromGlAccountApi,
   fromGlAccountListQuery,

@@ -13,27 +13,21 @@
  * @returns {{ onFormKeydown: Function }}
  */
 export function useFormKeyboardNav(submitFn = null) {
+  let submitting = false
+  const pickerSelector = '.el-select, .el-cascader, .el-date-editor, .el-autocomplete'
+  const isEntry = el => {
+    if (!el.matches('input, textarea, select')) return false
+    if (el.matches(':disabled, [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="file"], [type="image"], [type="range"], [type="color"]')) return false
+    if (el.closest('[inert], [hidden], [aria-disabled="true"]')) return false
+    if (el.readOnly && !el.closest(pickerSelector)) return false
+    return el.tabIndex >= 0 && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden'
+  }
   /**
    * 获取表单内所有可聚焦的输入元素（按 DOM 顺序）
    */
   const getFocusableElements = (formEl) => {
     if (!formEl) return []
-    // 收集所有可聚焦的表单元素，排除 disabled 和 textarea
-    const selectors = [
-      'input:not([disabled]):not([type="hidden"]):not([readonly])',
-      'select:not([disabled])',
-      '.el-select .el-input__inner:not([disabled])',
-      '.el-input-number .el-input__inner:not([disabled])',
-      '.el-date-editor .el-input__inner:not([disabled])',
-    ].join(', ')
-
-    return Array.from(formEl.querySelectorAll(selectors)).filter(el => {
-      // 排除 textarea
-      if (el.tagName === 'TEXTAREA') return false
-      // 排除不可见元素
-      if (el.offsetParent === null) return false
-      return true
-    })
+    return Array.from(formEl.querySelectorAll('input, textarea, select')).filter(isEntry)
   }
 
   /**
@@ -41,28 +35,19 @@ export function useFormKeyboardNav(submitFn = null) {
    * - Enter：跳转到下一个输入框；最后一个字段触发提交
    * - 不干预 textarea 中的 Enter（允许换行）
    */
-  const onFormKeydown = (event) => {
+  const onFormKeydown = async (event) => {
     // 只处理 Enter 键
-    if (event.key !== 'Enter') return
+    if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
 
     const target = event.target
 
     // textarea 中的 Enter 不拦截（允许换行）
-    if (target.tagName === 'TEXTAREA') return
+    if (!target?.matches || target.matches('textarea, select, [contenteditable="true"]') || !isEntry(target)) return
 
     // el-select 下拉展开时的 Enter 不拦截（让 el-select 自行处理选择）
-    const selectWrapper = target.closest('.el-select')
-    if (selectWrapper) {
-      // 在 Element Plus 中，下拉展开时其内部 wrapper 会有 aria-expanded="true"
-      const expandedEl = target.closest('[aria-expanded="true"]')
-      if (expandedEl) return
-
-      const selectInner = target.closest('.el-select__wrapper') || target.closest('.el-input')
-      if (selectInner && selectInner.getAttribute('aria-expanded') === 'true') return
-    }
-
-    // 阻止默认行为（防止表单意外提交）
-    event.preventDefault()
+    const picker = target.closest(pickerSelector)
+    if (target.closest('[aria-expanded="true"]') || picker?.querySelector('[aria-expanded="true"]')) return
 
     const form = target.closest('form') || target.closest('.el-form') || target.closest('.el-dialog__body')
     if (!form) return
@@ -72,18 +57,28 @@ export function useFormKeyboardNav(submitFn = null) {
 
     if (currentIndex === -1) return
 
+    // Only own Enter on an editable field. Buttons and picker confirmation keep
+    // their native behavior; holding Enter must not walk through and save a form.
+    event.preventDefault()
+    if (event.repeat || submitting) return
+
     if (currentIndex < focusable.length - 1) {
       // 跳转到下一个字段
       const nextEl = focusable[currentIndex + 1]
       nextEl.focus()
       // 如果是 input，选中文本方便直接输入
       if (nextEl.tagName === 'INPUT' && nextEl.type !== 'button') {
-        nextEl.select()
+        nextEl.select?.()
       }
     } else {
       // 已经是最后一个字段，触发提交
       if (submitFn && typeof submitFn === 'function') {
-        submitFn()
+        submitting = true
+        try {
+          await submitFn()
+        } finally {
+          submitting = false
+        }
       }
     }
   }

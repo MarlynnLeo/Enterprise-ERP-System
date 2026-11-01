@@ -18,6 +18,7 @@
     :title="`检验操作 - ${inspectionNo}`"
     mode="form"
     :width="inspectDialogWidth"
+    :loading="inspectionLoading"
   >
     <el-form ref="inspectFormRef" :model="inspectForm" :rules="inspectRules" label-width="100px">
       <el-alert

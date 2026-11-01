@@ -27,7 +27,7 @@
 </template>
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { computed, nextTick, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { financeApi } from '@/api/finance';
 import { parseListData } from '@/utils/responseParser';
@@ -43,6 +43,16 @@ const refundVisible = ref(false), redVisible = ref(false), refundRef = ref(null)
 const accounts = ref([]), originals = ref([]), accountsLoading = ref(false), originalsLoading = ref(false), savingRefund = ref(false), savingRed = ref(false);
 const refundForm = reactive({ amount: 0, refundDate: '', bankAccountId: null, notes: '', requestId: '' });
 const redForm = reactive({ originalTaxInvoiceId: null, invoiceNumber: '', invoiceDate: '', notes: '' });
+let refundSession = 0, redSession = 0, disposed = false;
+watch(refundVisible, () => { refundSession++; }, { flush: 'sync' });
+watch(redVisible, () => { redSession++; }, { flush: 'sync' });
+watch(() => [props.kind, props.invoice.id], () => {
+  refundSession++; redSession++;
+  refundVisible.value = false; redVisible.value = false;
+  accounts.value = []; originals.value = [];
+  accountsLoading.value = false; originalsLoading.value = false;
+}, { flush: 'sync' });
+onBeforeUnmount(() => { disposed = true; });
 const refundRules = {
   refundDate: [{ required: true, message: '请选择退款日期', trigger: 'change' }],
   bankAccountId: [{ required: true, message: '请选择银行账户', trigger: 'change' }],
@@ -51,41 +61,70 @@ const refundRules = {
 const redRules = Object.fromEntries([['originalTaxInvoiceId', '请选择原税票'], ['invoiceNumber', '请输入红字税票号码'], ['invoiceDate', '请选择开票日期']].map(([key, message]) => [key, [{ required: true, message, trigger: 'change' }]]));
 const showError = error => ElMessage.error(getApiErrorMessage(error, '操作失败'));
 const openRefund = async () => {
-  if (!supportedCurrency.value || savingRefund.value) return;
+  if (!isCreditNote.value || !supportedCurrency.value || savingRefund.value || savingRed.value) return;
   Object.assign(refundForm, { amount: Math.abs(Number(props.invoice.balanceAmount)), refundDate: formatLocalDate(new Date()), bankAccountId: null, notes: '', requestId: crypto.randomUUID() });
-  refundVisible.value = true; await nextTick(); refundRef.value?.clearValidate();
+  refundVisible.value = true;
+  const session = ++refundSession;
+  const invoice = { ...props.invoice };
+  const current = () => !disposed && refundVisible.value && session === refundSession;
+  await nextTick();
+  if (!current()) return;
+  refundRef.value?.clearValidate();
   accountsLoading.value = true;
   accounts.value = [];
-  try { accounts.value = matchingSettlementBanks(await loadSettlementBankAccounts(financeApi), props.invoice); }
-  catch (error) { showError(error); }
-  finally { accountsLoading.value = false; }
+  try {
+    const loaded = await loadSettlementBankAccounts(financeApi);
+    if (current()) accounts.value = matchingSettlementBanks(loaded, invoice);
+  }
+  catch (error) { if (current()) showError(error); }
+  finally { if (current()) accountsLoading.value = false; }
 };
 const saveRefund = async () => {
-  if (!supportedCurrency.value || savingRefund.value) return;
+  if (!isCreditNote.value || !supportedCurrency.value || savingRefund.value || savingRed.value || accountsLoading.value || !refundVisible.value) return;
   savingRefund.value = true;
+  const session = refundSession, kind = props.kind, invoiceId = props.invoice.id;
+  const current = () => !disposed && refundVisible.value && session === refundSession;
   try {
     if (!(await refundRef.value?.validate().catch(() => false))) return;
+    if (!current()) return;
     if (!accounts.value.some(account => String(account.id) === String(refundForm.bankAccountId))) { ElMessage.warning('请选择人民币银行账户'); return; }
-    await financeApi.createCreditNoteRefund(props.kind, { ...refundForm, invoiceId: props.invoice.id }); ElMessage.success('退款已登记'); refundVisible.value = false; emit('changed'); }
-  catch (error) { showError(error); }
+    await financeApi.createCreditNoteRefund(kind, { ...refundForm, invoiceId });
+    if (!disposed) { ElMessage.success('退款已登记'); if (current()) refundVisible.value = false; emit('changed'); } }
+  catch (error) { if (current()) showError(error); }
   finally { savingRefund.value = false; }
 };
 const openRedLetter = async () => {
-  if (!supportedCurrency.value || savingRed.value) return;
+  if (!isCreditNote.value || !supportedCurrency.value || savingRed.value || savingRefund.value) return;
   Object.assign(redForm, { originalTaxInvoiceId: null, invoiceNumber: '', invoiceDate: formatLocalDate(new Date()), notes: '' });
-  redVisible.value = true; await nextTick(); redRef.value?.clearValidate();
+  redVisible.value = true;
+  const session = ++redSession, kind = props.kind, invoiceId = props.invoice.id;
+  const current = () => !disposed && redVisible.value && session === redSession;
+  await nextTick();
+  if (!current()) return;
+  redRef.value?.clearValidate();
   originalsLoading.value = true;
-  try { originals.value = parseListData(await financeApi.tax.getRedLetterOriginals({ kind: props.kind, invoiceId: props.invoice.id }), { enableLog: false }); if (originals.value.length === 1) redForm.originalTaxInvoiceId = originals.value[0].id; }
-  catch (error) { showError(error); }
-  finally { originalsLoading.value = false; }
+  originals.value = [];
+  try {
+    const loaded = parseListData(await financeApi.tax.getRedLetterOriginals({ kind, invoiceId }), { enableLog: false });
+    if (!current()) return;
+    originals.value = loaded;
+    if (loaded.length === 1) redForm.originalTaxInvoiceId = loaded[0].id;
+  }
+  catch (error) { if (current()) showError(error); }
+  finally { if (current()) originalsLoading.value = false; }
 };
 const saveRedLetter = async () => {
-  if (!supportedCurrency.value || savingRed.value) return;
+  if (!isCreditNote.value || !supportedCurrency.value || savingRed.value || savingRefund.value || originalsLoading.value || !redVisible.value) return;
   savingRed.value = true;
+  const session = redSession, kind = props.kind, invoiceId = props.invoice.id;
+  const current = () => !disposed && redVisible.value && session === redSession;
   try {
     if (!(await redRef.value?.validate().catch(() => false))) return;
-    await financeApi.tax.createRedLetter({ ...redForm, kind: props.kind, invoiceId: props.invoice.id }); ElMessage.success('红字税票已保存，请到税务发票页完成认证'); redVisible.value = false; emit('changed'); }
-  catch (error) { showError(error); }
+    if (!current()) return;
+    if (!originals.value.some(original => String(original.id) === String(redForm.originalTaxInvoiceId))) { ElMessage.warning('请选择当前单据对应的原税票'); return; }
+    await financeApi.tax.createRedLetter({ ...redForm, kind, invoiceId });
+    if (!disposed) { ElMessage.success('红字税票已保存，请到税务发票页完成认证'); if (current()) redVisible.value = false; emit('changed'); } }
+  catch (error) { if (current()) showError(error); }
   finally { savingRed.value = false; }
 };
 </script>

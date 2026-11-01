@@ -1,6 +1,8 @@
+import './helpers/registerBusinessTable'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, inject, provide } from 'vue'
+import BusinessTable from '@/components/common/BusinessTable.vue'
 import ReviewDialog from '@/views/quality/components/ReviewDialog.vue'
 import IncomingInspection from '@/views/quality/IncomingInspection.vue'
 import NonconformingProducts from '@/views/quality/NonconformingProducts.vue'
@@ -39,9 +41,12 @@ vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: {
 // These adapters render the actual page's scoped row slots and native buttons.
 // They replace layout only: page v-if, handler bindings and permission keys remain real.
 const PassThrough = defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) })
-const Table = defineComponent({ props: ['data'], setup(props, { slots }) {
+const Table = defineComponent({ props: ['data'], emits: ['row-click'], setup(props, { slots, emit }) {
   provide('uatRows', () => props.data || [])
-  return () => h('div', { class: 'uat-table' }, slots.default?.())
+  return () => h('div', { class: 'uat-table' }, [
+    ...(props.data || []).map(row => h('div', { 'data-select-row': row.id, onClick: event => emit('row-click', row, {}, event) }, `记录 ${row.id}`)),
+    slots.default?.(),
+  ])
 } })
 const TableColumn = defineComponent({ props: ['prop'], setup(props, { slots }) {
   const rows = inject('uatRows', () => [])
@@ -67,6 +72,14 @@ const mountPage = async (component, props = {}, extraStubs = {}) => {
   } })
   wrappers.push(wrapper)
   await flushPromises()
+  const table = wrapper.findComponent(BusinessTable)
+  if (table.exists()) {
+    const row = table.props('data')[0]
+    if (row) {
+      await table.get(`[data-select-row="${row.id}"]`).trigger('click')
+      await flushPromises()
+    }
+  }
   return wrapper
 }
 const visibleButtons = wrapper => wrapper.findAll('button').filter(button => !button.element.hidden).map(button => button.text().trim())

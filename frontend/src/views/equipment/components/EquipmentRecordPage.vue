@@ -2,35 +2,37 @@
   <div class="module-page equipment-record-page">
     <PageHeader :title="title" subtitle="设备台账与记录查询">
       <template #actions>
+        <el-button v-if="createKind && canCreate" type="primary" :icon="Plus" @click="createVisible = true">{{ createLabel }}</el-button>
         <el-button :icon="Refresh" @click="loadData">刷新</el-button>
       </template>
     </PageHeader>
-    <el-card class="data-card" shadow="never">
+    <FinanceQueryCard :model="query" :loading="loading" @search="handleSearch" @reset="resetSearch">
+      <template #basic>
+        <el-form-item label="关键字">
+          <el-input v-model="query.search" clearable placeholder="搜索设备编号、名称或记录内容" />
+        </el-form-item>
+      </template>
+      <template v-if="statusOptions.length" #advanced>
+        <el-form-item label="状态">
+          <el-select v-model="query.status" clearable placeholder="全部状态">
+            <el-option
+              v-for="option in statusOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+        </el-form-item>
+      </template>
+    </FinanceQueryCard>
+    <el-card class="data-card journal-card" shadow="never">
       <template #header>
         <div class="page-header">
           <span class="text-regular">筛选与列表</span>
         </div>
       </template>
 
-      <div class="toolbar">
-        <el-input
-          v-model="query.search"
-          clearable
-          placeholder="搜索设备编号、名称或记录内容"
-          @keyup.enter="handleSearch"
-        />
-        <el-select v-model="query.status" clearable placeholder="状态">
-          <el-option
-            v-for="option in statusOptions"
-            :key="option.value"
-            :label="option.label"
-            :value="option.value"
-          />
-        </el-select>
-        <el-button type="primary" @click="handleSearch">查询</el-button>
-      </div>
-
-      <el-table v-loading="loading" :data="rows" border stripe>
+      <BusinessTable :title="title" :loading="loading" :openable="!!recordKind" @row-open="openRecord" v-loading="loading" :data="rows" border stripe>
         <el-table-column v-for="column in columns" :key="column.prop" :prop="column.prop" :label="column.label" :min-width="column.minWidth || 120">
           <template #default="{ row }">
             <el-tag v-if="column.type === 'status'" :type="getStatusTag(row[column.prop])">
@@ -39,10 +41,8 @@
             <span v-else>{{ formatCell(row, column) }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="recordKind" label="操作" fixed="right" width="110" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }"><el-button link type="primary" @click="openRecord(row)">查看 / 处理</el-button></template>
-        </el-table-column>
-      </el-table>
+        <template v-if="recordKind" #actions="{ row }"><el-button link type="primary" @click="openRecord(row)">查看 / 处理</el-button></template>
+      </BusinessTable>
 
       <div class="pagination">
         <el-pagination
@@ -52,23 +52,27 @@
           layout="total, sizes, prev, pager, next"
           :page-sizes="PAGE_SIZE_OPTIONS"
           :total="total"
-          @size-change="handlePageChange"
+          @size-change="handleSizeChange"
           @current-change="handlePageChange"
         />
       </div>
     </el-card>
-    <EquipmentRecordEditor v-if="recordKind" v-model="editorVisible" :record="selectedRecord" :kind="recordKind" @saved="loadData" />
+    <EquipmentRecordCreate v-if="createKind" v-model="createVisible" :kind="createKind" @saved="handleSearch" />
+    <EquipmentRecordEditor v-if="recordKind" v-model="editorVisible" :record="selectedRecord" :kind="recordKind" :detail-navigation="detailNavigation" @saved="loadData" />
   </div>
 </template>
 
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { Refresh } from '@element-plus/icons-vue'
+import { Plus, Refresh } from '@element-plus/icons-vue'
 import { equipmentApi } from '@/api'
 import EquipmentRecordEditor from './EquipmentRecordEditor.vue'
+import EquipmentRecordCreate from './EquipmentRecordCreate.vue'
+import { useAuthStore } from '@/stores/auth'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 
 const props = defineProps({
   recordKind: { type: String, default: '' },
@@ -95,10 +99,17 @@ const props = defineProps({
 })
 
 const loading = ref(false)
+const authStore = useAuthStore()
+const createVisible = ref(false)
+const createKind = computed(() => props.recordKind || (props.apiMethod === 'getInspections' ? 'inspection' : ''))
+const canCreate = computed(() => authStore.hasPermission('production:equipment:update'))
+const createLabel = computed(() => ({ maintenance: '登记保养计划', failure: '登记故障', inspection: '登记点检' }[createKind.value]))
 const editorVisible = ref(false)
 const selectedRecord = ref(null)
-const openRecord = row => { selectedRecord.value = row; editorVisible.value = true }
 const rows = ref([])
+const { previousItem, nextItem, hasPrevious, hasNext, setCurrentItem } = useListDetailNavigation(rows)
+const openRecord = row => { if (!row) return; setCurrentItem(row); selectedRecord.value = row; editorVisible.value = true }
+const detailNavigation = computed(() => ({ hasPrevious: hasPrevious.value, hasNext: hasNext.value, loading: loading.value, previous: () => { if (!loading.value) openRecord(previousItem.value) }, next: () => { if (!loading.value) openRecord(nextItem.value) } }))
 const total = ref(0)
 const query = reactive({
   page: 1,
@@ -143,7 +154,17 @@ const loadData = async () => {
 
 const handleSearch = () => {
   query.page = 1
-  loadData()
+  return loadData()
+}
+
+const resetSearch = () => {
+  query.search = ''
+  query.status = ''
+  return handleSearch()
+}
+
+const handleSizeChange = () => {
+  return handleSearch()
 }
 
 const handlePageChange = () => {
@@ -157,6 +178,7 @@ const formatDate = (value) => {
 
 const formatCell = (row, column) => {
   const value = row[column.prop]
+  if (column.labels) return column.labels[value] || value || '-'
   if (column.type === 'date') return formatDate(value)
   if (column.type === 'money') return value === null || value === undefined ? '-' : Number(value).toFixed(2)
   return value ?? '-'

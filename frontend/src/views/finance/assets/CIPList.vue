@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="module-page cip-list-container">
     <PageHeader title="在建工程" subtitle="在建工程归集、预算执行与转固" />
 
@@ -31,89 +31,213 @@
       </template>
     </FinanceQueryCard>
 
-    <!-- 操作栏 + 表格 -->
-    <el-card class="data-card" shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>在建工程列表</span>
-          <el-button v-permission="'finance:assets:create'" type="primary" @click="handleCreate">
-            <el-icon><Plus /></el-icon> 新建在建工程
+    <!-- 4联统计指标卡片（对标 Entries.vue 序时簿风格） -->
+    <div class="statistics-row">
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ cipStats.totalCount }}</div>
+        <div class="stat-label">在建工程总数</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-primary">{{ cipStats.inProgressCount }}</div>
+        <div class="stat-label">建设中项目</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ formatMoney(cipStats.totalBudget) }}</div>
+        <div class="stat-label">工程预算总额</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-success">{{ formatMoney(cipStats.totalAccumulated) }}</div>
+        <div class="stat-label">已归集成本总计</div>
+      </el-card>
+    </div>
+
+    <!-- 序时簿主体卡片 -->
+    <el-card class="data-card journal-card" shadow="never">
+      <!-- 序时簿工具栏 -->
+      <div class="journal-toolbar">
+        <div class="journal-heading">
+          <strong>在建工程序时台账</strong>
+          <span class="journal-hint">序时归集在建工程成本，监控预算执行率并实施资产转固，单击选中行办理业务</span>
+        </div>
+        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+          <el-button
+            v-permission="'finance:assets:create'"
+            type="primary"
+            size="small"
+            :icon="Plus"
+            @click="handleCreate"
+          >
+            新建在建工程
+          </el-button>
+          <el-button
+            v-if="selectedCIP && selectedCIP.status === '建设中'"
+            v-permission="'finance:assets:update'"
+            type="primary"
+            plain
+            size="small"
+            :icon="Coin"
+            @click="handleAddCost(selectedCIP)"
+          >
+            归集成本
+          </el-button>
+          <el-button
+            v-if="selectedCIP && selectedCIP.status === '建设中'"
+            v-permission="'finance:assets:update'"
+            type="success"
+            plain
+            size="small"
+            :icon="Finished"
+            @click="handleTransfer(selectedCIP)"
+          >
+            转固
+          </el-button>
+          <el-button
+            v-if="selectedCIP && selectedCIP.status === '建设中'"
+            v-permission="'finance:assets:update'"
+            type="warning"
+            plain
+            size="small"
+            :icon="Edit"
+            @click="handleEdit(selectedCIP)"
+          >
+            编辑
+          </el-button>
+          <el-button
+            v-if="selectedCIP && selectedCIP.status === '建设中'"
+            v-permission="'finance:assets:delete'"
+            type="danger"
+            plain
+            size="small"
+            :icon="Delete"
+            :disabled="parseFloat(selectedCIP.accumulatedAmount) > 0 || submitting"
+            @click="handleDelete(selectedCIP)"
+          >
+            删除
+          </el-button>
+          <el-button
+            v-if="selectedCIP"
+            size="small"
+            type="primary"
+            plain
+            @click="handleAddCost(selectedCIP)"
+          >
+            成本来源
+          </el-button>
+          <el-button
+            size="small"
+            :icon="Refresh"
+            :disabled="loading"
+            @click="loadData"
+          >
+            刷新
           </el-button>
         </div>
-      </template>
+        <BatchActionBar
+          v-show="checkedRows.length > 1"
+          :rows="checkedRows"
+          :actions="batchActions"
+          :refresh="loadData"
+          :loading="loading || submitting"
+          @complete="handleBatchComplete"
+          @busy-change="onBatchBusyChange"
+        >
+          <template #default="{ busy }">
+            <span>已勾选 {{ checkedRows.length }} 条</span>
+            <el-button size="small" :disabled="(loading || submitting) || busy" @click="loadData">刷新</el-button>
+          </template>
+        </BatchActionBar>
+      </div>
 
-      <el-table :data="tableData" v-loading="loading" border stripe class="w-full">
-        <el-table-column prop="projectCode" label="工程编号" width="140" />
-        <el-table-column prop="projectName" label="工程名称" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="budget" label="预算金额" width="130">
-          <template #default="{ row }">
-            {{ formatMoney(row.budget) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="accumulatedAmount" label="已归集成本" width="130">
-          <template #default="{ row }">
-            <span :class="{ 'over-budget': parseFloat(row.accumulatedAmount) > parseFloat(row.budget) }">
-              {{ formatMoney(row.accumulatedAmount) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="执行率" width="100">
-          <template #default="{ row }">
-            <el-progress
-              :percentage="getProgressPercent(row)"
-              :status="getProgressStatus(row)"
-              :stroke-width="6"
-              :show-text="true"
-            />
-          </template>
-        </el-table-column>
-        <el-table-column prop="startDate" label="开工日期" width="110">
-          <template #default="{ row }">
-            {{ formatDate(row.startDate) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="estimatedEndDate" label="预计完工" width="110">
-          <template #default="{ row }">
-            {{ formatDate(row.estimatedEndDate) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="responsible" label="负责人" width="100" />
-        <el-table-column prop="department" label="部门" width="100" />
-        <el-table-column prop="status" label="状态" width="90">
-          <template #default="{ row }">
-            <el-tag :type="row.status === '建设中' ? 'primary' : 'success'" size="small">
-              {{ row.status }}
+      <!-- 单据选中指示条 -->
+      <div class="journal-selection" aria-live="polite">
+        <template v-if="selectedCIP">
+          <span>已选工程：<strong>{{ selectedCIP.projectCode }}</strong></span>
+          <span>名称：<strong>{{ selectedCIP.projectName }}</strong></span>
+          <span>预算：<strong>{{ formatMoney(selectedCIP.budget) }}</strong></span>
+          <span>已归集：<strong class="text-primary">{{ formatMoney(selectedCIP.accumulatedAmount) }}</strong></span>
+          <span>执行率：<strong>{{ getProgressPercent(selectedCIP) }}%</strong></span>
+          <span>
+            状态：
+            <el-tag :type="selectedCIP.status === '建设中' ? 'primary' : 'success'" size="small">
+              {{ selectedCIP.status }}
             </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
-            <div class="table-actions">
-              <template v-if="row.status === '建设中'">
-                <el-button v-permission="'finance:assets:update'" type="primary" size="small" @click="handleAddCost(row)">
-                  <el-icon><Coin /></el-icon> 归集成本
-                </el-button>
-                <el-button v-permission="'finance:assets:update'" type="success" size="small" @click="handleTransfer(row)">
-                  <el-icon><Finished /></el-icon> 转固
-                </el-button>
-                <el-button type="warning" size="small" @click="handleEdit(row)" v-permission="'finance:assets:update'">
-                  <el-icon><Edit /></el-icon> 编辑
-                </el-button>
-                <el-button v-permission="'finance:assets:delete'" type="danger" size="small" @click="handleDelete(row)"
-                  :disabled="parseFloat(row.accumulatedAmount) > 0">
-                  <el-icon><Delete /></el-icon> 删除
-                </el-button>
-              </template>
-              <template v-else>
-                <el-button type="primary" size="small" @click="handleAddCost(row)">成本来源</el-button>
-                <el-button type="info" size="small" disabled>
-                  <el-icon><CircleCheck /></el-icon> 已完成
-                </el-button>
-              </template>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
+          </span>
+        </template>
+        <span v-else class="journal-hint">请从下方表格中选择一项在建工程记录</span>
+        <span class="journal-count">共 {{ pagination.total }} 项在建工程</span>
+      </div>
+
+      <!-- 主表格（无可见操作列） -->
+      <div class="table-container">
+        <el-table
+          ref="cipTableRef"
+          :data="tableData"
+          v-loading="loading"
+          border
+          stripe
+          highlight-current-row
+          class="journal-table table-row-click w-full"
+          @current-change="handleRowSelect"
+          @row-click="handleRowClick"
+          @row-dblclick="handleRowDblClick"
+          @selection-change="onBatchSelectionChange"
+        >
+          <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
+          <el-table-column prop="projectCode" label="工程编号" width="140" />
+          <el-table-column prop="projectName" label="工程名称" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="budget" label="预算金额" width="130" align="right">
+            <template #default="{ row }">
+              {{ formatMoney(row.budget) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="accumulatedAmount" label="已归集成本" width="130" align="right">
+            <template #default="{ row }">
+              <span :class="{ 'over-budget': parseFloat(row.accumulatedAmount) > parseFloat(row.budget) }">
+                {{ formatMoney(row.accumulatedAmount) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="执行率" width="100">
+            <template #default="{ row }">
+              <el-progress
+                :percentage="getProgressPercent(row)"
+                :status="getProgressStatus(row)"
+                :stroke-width="6"
+                :show-text="true"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column prop="startDate" label="开工日期" width="110">
+            <template #default="{ row }">
+              {{ formatDate(row.startDate) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="estimatedEndDate" label="预计完工" width="110">
+            <template #default="{ row }">
+              {{ formatDate(row.estimatedEndDate) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="responsible" label="负责人" width="100" />
+          <el-table-column prop="department" label="部门" width="100" />
+          <el-table-column prop="status" label="状态" width="90" align="center">
+            <template #default="{ row }">
+              <el-tag :type="row.status === '建设中' ? 'primary' : 'success'" size="small">
+                {{ row.status }}
+              </el-tag>
+            </template>
+          </el-table-column>
+
+        </el-table>
+      </div>
+
+      <!-- 动态合计栏 -->
+      <div class="journal-totals">
+        <span>本页在建工程汇总：</span>
+        <span>本页工程 <strong>{{ pageTotals.count }} 项</strong></span>
+        <span>预算总计 <strong>{{ formatMoney(pageTotals.budget) }}</strong></span>
+        <span>已归集成本 <strong>{{ formatMoney(pageTotals.accumulated) }}</strong></span>
+        <span class="journal-pagination-note">单击行选中工程，双击卡片办理业务</span>
+      </div>
 
       <!-- 分页 -->
       <div class="pagination-wrapper">
@@ -134,6 +258,9 @@
       v-model="formDialogVisible"
       :title="isEdit ? '编辑在建工程' : '新建在建工程'"
       mode="form"
+      :close-on-click-modal="!submitting"
+      :close-on-press-escape="!submitting"
+      :show-close="!submitting"
       width="600px"
     >
       <el-form :model="form" :rules="formRules" ref="formRef" label-width="100px">
@@ -177,7 +304,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="formDialogVisible = false">取消</el-button>
+        <el-button :disabled="submitting" @click="formDialogVisible = false">取消</el-button>
         <el-button v-permission="isEdit ? 'finance:assets:update' : 'finance:assets:create'" type="primary" @click="submitForm" :loading="submitting">确定</el-button>
       </template>
         </AppDialog>
@@ -186,7 +313,11 @@
     <AppDialog
       v-model="costDialogVisible"
       title="归集成本"
+      :loading="costLoading"
       mode="form"
+      :close-on-click-modal="!submitting"
+      :close-on-press-escape="!submitting"
+      :show-close="!submitting"
       width="450px"
     >
       <el-descriptions :column="1" border>
@@ -212,8 +343,8 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="costDialogVisible = false">取消</el-button>
-        <el-button v-if="currentProject?.status === '建设中'" v-permission="'finance:assets:update'" type="primary" @click="submitCost" :loading="submitting">确认归集</el-button>
+        <el-button :disabled="submitting" @click="costDialogVisible = false">取消</el-button>
+        <el-button v-if="currentProject?.status === '建设中'" v-permission="'finance:assets:update'" type="primary" @click="submitCost" :disabled="costLoading || costLoadFailed" :loading="submitting">确认归集</el-button>
       </template>
         </AppDialog>
 
@@ -222,6 +353,9 @@
       v-model="transferDialogVisible"
       title="在建工程转固"
       mode="form"
+      :close-on-click-modal="!submitting"
+      :close-on-press-escape="!submitting"
+      :show-close="!submitting"
       width="600px"
     >
       <el-alert type="warning" :closable="false" class="mb-md">
@@ -265,7 +399,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="transferDialogVisible = false">取消</el-button>
+        <el-button :disabled="submitting" @click="transferDialogVisible = false">取消</el-button>
         <el-button v-permission="'finance:assets:update'" type="primary" @click="submitTransfer" :loading="submitting">确认转固</el-button>
       </template>
         </AppDialog>
@@ -273,22 +407,29 @@
 </template>
 
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
-import { Plus, Coin, Finished, Edit, Delete, CircleCheck } from '@element-plus/icons-vue'
+import { Plus, Coin, Finished, Edit, Delete, Refresh } from '@element-plus/icons-vue'
 import { financeApi } from '@/api/finance'
 import AssetCostSourcePicker from './AssetCostSourcePicker.vue'
 import { formatDate } from '@/utils/helpers/dateUtils'
+
 
 // ========== 数据 ==========
 const loading = ref(false)
 const showAdvancedSearch = ref(false)
 const submitting = ref(false)
 const tableData = ref([])
+const cipTableRef = ref(null)
+const selectedCIP = ref(null)
 const formDialogVisible = ref(false)
 const costDialogVisible = ref(false)
 const transferDialogVisible = ref(false)
@@ -298,6 +439,12 @@ const costAmount = ref(0)
 const costSourceId = ref(null)
 const reconcilesExisting = ref(false)
 const costSources = ref([])
+const costLoading = ref(false)
+const costLoadFailed = ref(false)
+const costRequests = usePageRequestScope({ onLeave: () => { costDialogVisible.value = false } })
+watch(costDialogVisible, visible => {
+  if (!visible) { costRequests.start('cost'); costLoading.value = false }
+}, { flush: 'sync' })
 const formRef = ref(null)
 const transferFormRef = ref(null)
 
@@ -344,7 +491,55 @@ const transferRules = {
   asset_name: [{ required: true, message: '请输入资产名称', trigger: 'blur' }],
 }
 
-// ========== 方法 ==========
+// ========== 计算属性与方法 ==========
+const cipStats = computed(() => {
+  const list = tableData.value || []
+  let totalBudget = 0
+  let totalAccumulated = 0
+  let inProgressCount = 0
+  list.forEach(item => {
+    totalBudget += parseFloat(item.budget || 0)
+    totalAccumulated += parseFloat(item.accumulatedAmount || 0)
+    if (item.status === '建设中') {
+      inProgressCount += 1
+    }
+  })
+  return {
+    totalCount: pagination.total || list.length,
+    inProgressCount,
+    totalBudget,
+    totalAccumulated,
+  }
+})
+
+const pageTotals = computed(() => {
+  const list = tableData.value || []
+  return list.reduce((acc, row) => {
+    acc.count += 1
+    acc.budget += parseFloat(row.budget || 0)
+    acc.accumulated += parseFloat(row.accumulatedAmount || 0)
+    return acc
+  }, { count: 0, budget: 0, accumulated: 0 })
+})
+
+const handleRowSelect = (row) => {
+  selectedCIP.value = row || null
+}
+
+const handleRowClick = (row) => {
+  selectedCIP.value = row || null
+}
+
+const handleRowDblClick = (row) => {
+  selectedCIP.value = row || null
+  if (!row) return
+  if (row.status === '建设中') {
+    handleEdit(row)
+  } else {
+    handleAddCost(row)
+  }
+}
+
 const formatMoney = (val) => {
   const num = parseFloat(val || 0)
   return new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(num)
@@ -381,6 +576,10 @@ const loadData = async () => {
     const data = response.data
     tableData.value = data?.list || data?.items || data?.data || []
     pagination.total = data?.total || 0
+    if (selectedCIP.value) {
+      const found = tableData.value.find(item => item.id === selectedCIP.value.id)
+      selectedCIP.value = found || null
+    }
   } catch (error) {
     console.error('加载在建工程列表失败:', error)
     ElMessage.error('加载在建工程列表失败')
@@ -403,6 +602,7 @@ const resetSearch = () => {
 
 // 新建
 const handleCreate = () => {
+  if (submitting.value) return
   isEdit.value = false
   Object.assign(form, {
     id: null, projectCode: '', projectName: '', budget: 0,
@@ -413,6 +613,7 @@ const handleCreate = () => {
 
 // 编辑
 const handleEdit = (row) => {
+  if (submitting.value || row.status !== '建设中') return
   isEdit.value = true
   Object.assign(form, {
     id: row.id,
@@ -430,16 +631,16 @@ const handleEdit = (row) => {
 
 // 提交表单
 const submitForm = async () => {
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
-
+  if (submitting.value) return
   submitting.value = true
   try {
+    const valid = await formRef.value?.validate().catch(() => false)
+    if (!valid) return
     if (isEdit.value) {
-      await financeApi.assetCip.update(form.id, form)
+      await financeApi.assetCip.update(form.id, { ...form })
       ElMessage.success('更新成功')
     } else {
-      await financeApi.assetCip.create(form)
+      await financeApi.assetCip.create({ ...form })
       ElMessage.success('创建成功')
     }
     formDialogVisible.value = false
@@ -452,44 +653,59 @@ const submitForm = async () => {
 }
 
 // 删除
-const handleDelete = (row) => {
-  ElMessageBox.confirm(`确定要删除工程 "${row.projectName}" 吗？`, '确认删除', {
+const handleDelete = async (row) => {
+  if (submitting.value || row.status !== '建设中' || Number(row.accumulatedAmount) > 0) return
+  submitting.value = true
+  try {
+  await ElMessageBox.confirm(`确定要删除工程 "${row.projectName}" 吗？`, '确认删除', {
     type: 'warning',
     confirmButtonText: '确定',
     cancelButtonText: '取消',
-  }).then(async () => {
-    try {
+  })
       await financeApi.assetCip.delete(row.id)
       ElMessage.success('删除成功')
       loadData()
-    } catch (error) {
-      ElMessage.error(getApiErrorMessage(error, '删除失败'))
-    }
-  }).catch(() => {})
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(getApiErrorMessage(error, '删除失败'))
+  } finally {
+    submitting.value = false
+  }
 }
 
 // 归集成本
 const handleAddCost = async (row) => {
-  currentProject.value = row
-  costAmount.value = 0
-  costSourceId.value = null
-  reconcilesExisting.value = false
-  costSources.value = []
+  if (submitting.value || costLoading.value) return
+  const isCurrent = costRequests.start('cost')
+  const wasOpen = costDialogVisible.value
+  costLoading.value = true
+  costLoadFailed.value = false
   costDialogVisible.value = true
   try {
     const response = await financeApi.assetCip.getDetail(row.id)
-    if (currentProject.value?.id === row.id) costSources.value = response.data?.costSources || []
+    if (!isCurrent()) return
+    currentProject.value = response.data
+    costSources.value = response.data?.costSources || []
+    costAmount.value = 0
+    costSourceId.value = null
+    reconcilesExisting.value = false
   } catch (error) {
+    if (!isCurrent()) return
+    costLoadFailed.value = true
     ElMessage.error(getApiErrorMessage(error, '成本来源加载失败'))
+    if (!wasOpen) costDialogVisible.value = false
+  } finally {
+    if (isCurrent()) costLoading.value = false
   }
 }
 
 const submitCost = async () => {
+  if (submitting.value || costLoading.value || costLoadFailed.value || currentProject.value?.status !== '建设中') return
   if (!costSourceId.value) {
     ElMessage.warning('请选择已过账的在建工程成本凭证明细')
     return
   }
-  if (!costAmount.value || costAmount.value <= 0) {
+  if (!Number.isFinite(Number(costAmount.value)) || costAmount.value <= 0) {
     ElMessage.warning('请输入有效的归集金额')
     return
   }
@@ -512,6 +728,11 @@ const submitCost = async () => {
 
 // 转固
 const handleTransfer = (row) => {
+  if (submitting.value || row.status !== '建设中') return
+  if (!(Number(row.accumulatedAmount) > 0)) {
+    ElMessage.warning('请先归集实际成本后再转固')
+    return
+  }
   currentProject.value = row
   Object.assign(transferForm, {
     asset_code: '',
@@ -525,13 +746,21 @@ const handleTransfer = (row) => {
 }
 
 const submitTransfer = async () => {
-  const valid = await transferFormRef.value?.validate().catch(() => false)
-  if (!valid) return
-
+  if (submitting.value || currentProject.value?.status !== '建设中') return
   submitting.value = true
   try {
+    const valid = await transferFormRef.value?.validate().catch(() => false)
+    if (!valid) return
+    if (!Number.isInteger(Number(transferForm.useful_life)) || Number(transferForm.useful_life) <= 0) {
+      ElMessage.warning('资产使用年限必须为正整数')
+      return
+    }
+    if (!Number.isFinite(Number(transferForm.salvage_value)) || Number(transferForm.salvage_value) < 0 || Number(transferForm.salvage_value) > Number(currentProject.value.accumulatedAmount)) {
+      ElMessage.warning('资产残值必须介于0和转固成本之间')
+      return
+    }
     await financeApi.assetCip.transfer(currentProject.value.id, {
-      assetData: transferForm,
+      assetData: { ...transferForm },
     })
     ElMessage.success('转固成功！已生成固定资产记录')
     transferDialogVisible.value = false
@@ -547,6 +776,9 @@ const submitTransfer = async () => {
 onMounted(() => {
   loadData()
 })
+
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(tableData, cipTableRef)
+const batchActions = createFinanceBatchActions('cip', financeApi)
 </script>
 
 <style scoped>
@@ -554,6 +786,107 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+/* 序时簿风格统一样式 */
+.statistics-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 0;
+}
+
+.stat-card {
+  text-align: center;
+  padding: 12px 0;
+}
+
+.stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+  line-height: 1.3;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  margin-top: 4px;
+}
+
+.journal-card {
+  margin-bottom: 16px;
+}
+
+.journal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  margin-bottom: 12px;
+  gap: 12px;
+}
+
+.journal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.journal-heading strong {
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+}
+
+.journal-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.journal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.journal-selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 12px;
+  background: #f0f7ff;
+  border-left: 4px solid var(--el-color-primary);
+  border-radius: 0 4px 4px 0;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.journal-count {
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.journal-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--el-fill-color-lighter);
+  border-radius: 4px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.journal-pagination-note {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .search-card {

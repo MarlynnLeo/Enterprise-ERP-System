@@ -6,9 +6,9 @@
       </template>
     </PageHeader>
 
-    <el-card class="data-card">
-      <el-table class="table-row-click" :data="tableData" v-loading="loading" border stripe
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewTemplate(row))">
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="templateTableRef" title="工作流模板" :loading="loading" class="table-row-click" :data="tableData" v-loading="loading" border stripe :batch-actions="batchActions" :batch-loading="saving || deletingId !== null" :batch-refresh="fetchData"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewTemplate(row))">
         <el-table-column prop="code" label="编码" width="210" />
         <el-table-column prop="name" label="名称" min-width="180" />
         <el-table-column prop="businessType" label="业务类型" width="140">
@@ -20,11 +20,9 @@
             <el-tag :type="row.isActive ? 'success' : 'info'" size="small">{{ row.isActive ? '启用' : '停用' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
+        <template #actions="{ row }">
             <div class="table-actions">
-              
+
               <el-button size="small" v-permission="'system:workflow:edit'" @click="openTemplateForm(row)">
                 <el-icon><Edit /></el-icon> 编辑
               </el-button>
@@ -37,8 +35,7 @@
               </el-popconfirm>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <div class="pagination-container">
         <el-pagination :page-sizes="PAGE_SIZE_OPTIONS"
@@ -56,8 +53,11 @@
       :title="form.id ? '编辑模板' : '新建模板'"
       mode="form"
       width="760px"
+      :show-close="!saving"
+      :close-on-click-modal="!saving"
+      :close-on-press-escape="!saving"
     >
-      <el-form :model="form" label-width="100px">
+      <el-form :model="form" :disabled="saving" label-width="100px">
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="编码" required>
@@ -100,10 +100,13 @@
             <el-col :span="5">
               <el-select v-model="node.approverType" size="small" class="w-full" disabled>
                 <el-option label="系统角色" value="role" />
+                <el-option label="发起人" value="self" />
+                <el-option label="部门主管" value="manager" />
               </el-select>
             </el-col>
             <el-col :span="6">
               <el-select
+                v-if="node.nodeType === 'approval' && node.approverType === 'role'"
                 v-model="node.approverRoleCodes"
                 multiple
                 filterable
@@ -133,11 +136,13 @@
             </el-col>
           </el-row>
           <div class="node-hint">换人只需调整该角色组成员，不用改审批模板</div>
+          <div v-if="node.nodeType !== 'approval'" class="node-hint">{{ node.nodeType === 'start' ? '开始节点' : '结束节点' }}</div>
+          <div v-else-if="node.allowSelfApproval" class="node-hint">当前配置允许发起人自审</div>
         </div>
         <el-button link type="primary" @click="addNode">+ 添加节点</el-button>
       </el-form>
       <template #footer>
-        <el-button @click="formVis = false">取消</el-button>
+        <el-button :disabled="saving" @click="formVis = false">取消</el-button>
         <el-button
           type="primary"
           v-permission="form.id ? 'system:workflow:edit' : 'system:workflow:create'"
@@ -154,6 +159,9 @@
       title="模板详情"
       mode="view"
       content-width="wide"
+      :detail-source="templateTableRef"
+      :detail-record="detail"
+      :detail-loading="detailLoading || saving"
     >
       <template v-if="detail">
         <el-descriptions :column="2" border size="small">
@@ -180,21 +188,30 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { Edit, Delete } from '@element-plus/icons-vue'
 import { workflowApi } from '@/api/workflow'
 import { systemApi } from '@/api/system'
+import { useAuthStore } from '@/stores/auth'
 
 
 const loading = ref(false)
 const saving = ref(false)
+const authStore = useAuthStore()
+const editing = ref(false)
+const deletingId = ref(null)
+let listVersion = 0
+let editVersion = 0
 const page = ref(1)
 const pageSize = ref(getThemeDefaultPageSize(20))
 const total = ref(0)
 const tableData = ref([])
+const templateTableRef = ref(null)
+const detailLoading = ref(false)
+let detailRequestSequence = 0
 const formVis = ref(false)
 const form = ref({ nodes: [] })
 const detailVis = ref(false)
@@ -202,15 +219,10 @@ const detail = ref(null)
 
 const btLabel = {
   purchase_order: '采购订单',
-  expense: '费用报销',
-  scrap: '报废审批',
-  leave: '请假',
   hr_leave: '请假',
   hr_overtime: '加班',
-  sales_order: '销售订单',
   contract: '合同',
-  ecn: '工程变更',
-  production_plan: '生产计划'
+  ecn: '工程变更'
 }
 
 const roleOptions = ref([])
@@ -244,20 +256,21 @@ const toEditableNode = (node = {}) => ({
   ...node,
   nodeName: node.nodeName || '',
   nodeType: node.nodeType || 'approval',
-  approverType: 'role',
+  approverType: node.approverType || 'role',
   multiApproveType: node.multiApproveType || 'any',
-  allowSelfApproval: false,
+  allowSelfApproval: node.allowSelfApproval === true || Number(node.allowSelfApproval) === 1,
   approverRoleCodes: normalizeApproverCodes(node.approverIds)
 })
 
 const toPayloadNode = (node, index) => ({
+  ...node,
   nodeName: String(node.nodeName || '').trim(),
   nodeType: node.nodeType || 'approval',
   sequence: index,
-  approverType: 'role',
+  approverType: node.approverType || 'role',
   multiApproveType: node.multiApproveType || 'any',
-  allowSelfApproval: false,
-  approverIds: Array.isArray(node.approverRoleCodes) ? node.approverRoleCodes : [],
+  allowSelfApproval: Boolean(node.allowSelfApproval),
+  approverIds: node.approverType === 'role' && Array.isArray(node.approverRoleCodes) ? [...node.approverRoleCodes] : null,
 })
 
 const validateForm = (payload) => {
@@ -265,12 +278,13 @@ const validateForm = (payload) => {
   if (!String(payload.name || '').trim()) return '请填写模板名称'
   if (!payload.businessType) return '请选择业务类型'
   if (!Array.isArray(payload.nodes) || payload.nodes.length === 0) return '请至少添加一个审批节点'
+  if (!payload.nodes.some(node => node.nodeType === 'approval')) return '请至少添加一个审批节点'
 
   const invalidNodeIndex = payload.nodes.findIndex((node) => !node.nodeName)
   if (invalidNodeIndex >= 0) return `第 ${invalidNodeIndex + 1} 个审批节点缺少名称`
 
   const missingApproverIndex = payload.nodes.findIndex((node) =>
-    !Array.isArray(node.approverIds) || node.approverIds.length === 0
+    node.nodeType === 'approval' && node.approverType === 'role' && (!Array.isArray(node.approverIds) || node.approverIds.length === 0)
   )
   if (missingApproverIndex >= 0) return `第 ${missingApproverIndex + 1} 个审批节点需要选择系统角色`
 
@@ -278,22 +292,28 @@ const validateForm = (payload) => {
 }
 
 const fetchData = async () => {
+  const version = ++listVersion
   loading.value = true
   try {
     const res = await workflowApi.getTemplates({ page: page.value, pageSize: pageSize.value })
+    if (version !== listVersion) return
     const data = res.data || res
     tableData.value = data.list || []
     total.value = data.total || 0
   } catch {
+    if (version !== listVersion) return
+    tableData.value = []
+    total.value = 0
     ElMessage.error('加载工作流模板失败')
   } finally {
-    loading.value = false
+    if (version === listVersion) loading.value = false
   }
 }
 
 
 
 const addNode = () => {
+  if (saving.value) return
   form.value.nodes.push({
     nodeName: '',
     nodeType: 'approval',
@@ -317,22 +337,33 @@ const loadRoles = async () => {
 }
 
 const openTemplateForm = async (row) => {
+  if (saving.value || deletingId.value !== null) return
+  if (!authStore.hasPermission(row?.id ? 'system:workflow:edit' : 'system:workflow:create')) return
+  const version = ++editVersion
+  editing.value = true
   if (row) {
     try {
       const res = await workflowApi.getTemplateById(row.id)
+      if (version !== editVersion) return
       const data = res.data || res
+      if (String(data.id) !== String(row.id) || !Array.isArray(data.nodes)) throw new Error('模板详情不完整，请重试')
       form.value = { ...data, nodes: (data.nodes || []).map(toEditableNode) }
-    } catch {
-      form.value = { ...row, nodes: (row.nodes || []).map(toEditableNode) }
+    } catch (error) {
+      if (version === editVersion) ElMessage.error(getApiErrorMessage(error, '加载编辑模板失败，请重试'))
+      return
+    } finally {
+      if (version === editVersion) editing.value = false
     }
   } else {
     form.value = { code: '', name: '', businessType: '', isActive: 1, description: '', nodes: [] }
     addNode()
+    editing.value = false
   }
   formVis.value = true
 }
 
 const saveTemplate = async () => {
+  if (saving.value || editing.value || !authStore.hasPermission(form.value.id ? 'system:workflow:edit' : 'system:workflow:create')) return
   const payload = {
     ...form.value,
     code: String(form.value.code || '').trim(),
@@ -351,7 +382,7 @@ const saveTemplate = async () => {
     else await workflowApi.createTemplate(payload)
     ElMessage.success('保存成功')
     formVis.value = false
-    fetchData()
+    await fetchData()
   } catch (error) {
     ElMessage.error(getApiErrorMessage(error, '保存失败'))
   } finally {
@@ -360,22 +391,41 @@ const saveTemplate = async () => {
 }
 
 const viewTemplate = async (row) => {
+  if (!row?.id) return
+  const request = ++detailRequestSequence
+  detailVis.value = true
+  detailLoading.value = true
   try {
     const res = await workflowApi.getTemplateById(row.id)
+    if (request !== detailRequestSequence || !detailVis.value) return
     detail.value = res.data || res
-    detailVis.value = true
+    detailReady = true
   } catch {
+    if (request !== detailRequestSequence || !detailVis.value) return
     ElMessage.error('获取详情失败')
+    if (!detailReady) detailVis.value = false
+  } finally {
+    if (request === detailRequestSequence) detailLoading.value = false
   }
 }
 
+let detailReady = false
+watch(detailVis, visible => { if (!visible) { detailRequestSequence++; detailLoading.value = false; detailReady = false } }, { flush: 'sync' })
+onBeforeUnmount(() => { detailRequestSequence++; listVersion++; editVersion++ })
+
 const delTemplate = async (id) => {
+  if (saving.value || deletingId.value !== null || !authStore.hasPermission('system:workflow:delete')) return
+  deletingId.value = id
   try {
     await workflowApi.deleteTemplate(id)
     ElMessage.success('已删除')
-    fetchData()
+    if (String(detail.value?.id) === String(id)) detailVis.value = false
+    tableData.value = tableData.value.filter(row => String(row.id) !== String(id))
+    await fetchData()
   } catch {
     ElMessage.error('删除失败')
+  } finally {
+    deletingId.value = null
   }
 }
 
@@ -383,6 +433,9 @@ onMounted(async () => {
   await loadRoles()
   await fetchData()
 })
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'system:workflow:delete', execute: row => workflowApi.deleteTemplate(row.id) }
+]
 </script>
 
 <style scoped>

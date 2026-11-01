@@ -2,6 +2,7 @@
  * 经典主题，与桌面端保持一致的浅色配色。
  */
 
+:root,
 :root[data-theme="workspace"] {
   --bg-primary: #f4f7fb;
   --bg-secondary: #ffffff;

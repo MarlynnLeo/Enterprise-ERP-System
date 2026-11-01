@@ -31,6 +31,7 @@ const { createSalesOutbound, updateSalesOutbound } = require('../../src/controll
 const TraceService = require('../../src/services/business/ProductSalesTraceabilityService');
 const DomainEventService = require('../../src/services/business/DomainEventService');
 const { pool } = require('../../src/config/db');
+const { generateSalesOutboundNo } = require('../../src/controllers/business/sales/salesShared');
 let outbound;
 let items;
 const order = id => ({ id, order_no: `SO-${id}`, customer_id: 9 });
@@ -126,6 +127,55 @@ describe('sales outbound creation association contract', () => {
     expect(headerInsert[1][1]).toBe(14517);
     expect(headerInsert[1][4]).toBe('2026-09-14');
     expect(mockConnection.commit).toHaveBeenCalledTimes(1);
+    const materialLockIndex = mockConnection.query.mock.calls.findIndex(([sql]) => sql.includes('ORDER BY id FOR SHARE'));
+    expect(mockConnection.query.mock.calls[materialLockIndex][1]).toEqual([[9461]]);
+    expect(mockConnection.query.mock.invocationCallOrder[materialLockIndex]).toBeLessThan(generateSalesOutboundNo.mock.invocationCallOrder[0]);
+  });
+
+  const retryConnection = (writeError) => {
+    const query = mockConnection.query.getMockImplementation();
+    return {
+      beginTransaction: jest.fn().mockResolvedValue(undefined), commit: jest.fn().mockResolvedValue(undefined),
+      rollback: jest.fn().mockResolvedValue(undefined), release: jest.fn(),
+      query: jest.fn(async (sql, params) => {
+        if (writeError && sql.includes('INSERT INTO sales_outbound_items')) throw writeError;
+        return query(sql, params);
+      }),
+    };
+  };
+  const validCreate = () => request({ orderId: 14517, status: 'draft', items: [{ productId: 9461, quantity: 2 }] });
+
+  test('a detail FK deadlock retries the complete document after rollback and release', async () => {
+    const deadlock = Object.assign(new Error('Deadlock found'), { code: 'ER_LOCK_DEADLOCK' });
+    const aborted = retryConnection(deadlock), committed = retryConnection(), res = response();
+    pool.getConnection.mockResolvedValueOnce(aborted).mockResolvedValueOnce(committed);
+    await createSalesOutbound(validCreate(), res);
+    expect(aborted.rollback).toHaveBeenCalledTimes(1); expect(aborted.release).toHaveBeenCalledTimes(1);
+    expect(aborted.commit).not.toHaveBeenCalled(); expect(committed.commit).toHaveBeenCalledTimes(1);
+    expect(committed.rollback).not.toHaveBeenCalled(); expect(committed.release).toHaveBeenCalledTimes(1);
+    expect(generateSalesOutboundNo.mock.calls).toEqual([[aborted], [committed]]);
+    expect(aborted.release.mock.invocationCallOrder[0]).toBeLessThan(committed.beginTransaction.mock.invocationCallOrder[0]);
+    expect(res.status.mock.calls).toEqual([[201]]); expect(res.json).toHaveBeenCalledTimes(1);
+  });
+
+  test('persistent deadlocks stop after three rolled back attempts and respond once', async () => {
+    const attempts = [1, 2, 3].map(() => retryConnection(Object.assign(new Error('Deadlock found'), { code: 'ER_LOCK_DEADLOCK' })));
+    attempts.forEach(connection => pool.getConnection.mockResolvedValueOnce(connection));
+    const res = response(); await createSalesOutbound(validCreate(), res);
+    attempts.forEach(connection => {
+      expect(connection.rollback).toHaveBeenCalledTimes(1); expect(connection.release).toHaveBeenCalledTimes(1);
+      expect(connection.commit).not.toHaveBeenCalled();
+    });
+    expect(pool.getConnection).toHaveBeenCalledTimes(3); expect(res.json).toHaveBeenCalledTimes(1);
+    expect(res.status.mock.calls).toEqual([[500]]);
+    expect(res.json.mock.calls[0][0].code).toBe('ER_LOCK_DEADLOCK');
+  });
+
+  test('material validation errors preserve their 400 status and are never retried', async () => {
+    const res = response();
+    await createSalesOutbound(request({ orderId: 14517, status: 'draft', items: [{ productId: 9999, quantity: 2 }] }), res);
+    expect(pool.getConnection).toHaveBeenCalledTimes(1); expect(mockConnection.rollback).toHaveBeenCalledTimes(1);
+    expect(res.status.mock.calls).toEqual([[400]]); expect(res.json.mock.calls[0][0].code).toBe('VALIDATION_ERROR');
   });
 
   test('multi-order creation preserves all related orders and each line source', async () => {

@@ -1,4 +1,4 @@
-﻿<!--
+<!--
 /**
  * Transactions.vue
  * @description 前端界面组件文件
@@ -47,12 +47,24 @@
             text
             :icon="Refresh"
             :loading="transferRequestsLoading"
+            :disabled="transferBatchBusy"
             @click="loadTransferRequests"
             >刷新</el-button
           >
         </div>
       </template>
-      <el-table :data="transferRequests" border v-loading="transferRequestsLoading" size="small">
+      <BatchActionBar
+        v-show="transferCheckedRows.length > 1"
+        :rows="transferCheckedRows"
+        :actions="transferBatchActions"
+        :refresh="refreshTransferBatch"
+        :loading="transferRequestsLoading || !!transferActionLoading || actionPending || saveLoading || importLoading || batchBusy"
+        @complete="handleTransferBatchComplete"
+        @busy-change="onTransferBatchBusyChange"
+      />
+      <el-table ref="transferTableRef" :data="transferRequests" row-key="id" border v-loading="transferRequestsLoading" size="small"
+        @selection-change="onTransferBatchSelectionChange">
+        <el-table-column type="selection" width="45" fixed="left" :selectable="() => !transferRequestsLoading && !transferActionLoading && !actionPending && !saveLoading && !importLoading && !transferBatchBusy && !batchBusy" />
         <template #empty>
           <EmptyState description="暂无待审核资金调拨" />
         </template>
@@ -70,6 +82,7 @@
         <el-table-column prop="createdByName" label="申请人" width="110" />
         <el-table-column prop="description" label="说明" min-width="180" show-overflow-tooltip />
         <el-table-column
+          v-if="transferCheckedRows.length < 2 && !transferBatchBusy && !batchBusy"
           label="操作"
           width="170"
           fixed="right"
@@ -140,14 +153,14 @@
       </template>
     </FinanceQueryCard>
 
-    <!-- 交易统计信息 -->
+    <!-- 交易统计信息 (4联卡片对标 Entries.vue) -->
     <div class="statistics-row">
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(transactionStats.totalIncome) }}</div>
+        <div class="stat-value text-success">{{ formatCurrency(transactionStats.totalIncome) }}</div>
         <div class="stat-label">总收入</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(transactionStats.totalExpense) }}</div>
+        <div class="stat-value text-danger">{{ formatCurrency(transactionStats.totalExpense) }}</div>
         <div class="stat-label">总支出</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
@@ -158,167 +171,292 @@
         <div class="stat-value">{{ transactionStats.totalCount }}</div>
         <div class="stat-label">交易笔数</div>
       </el-card>
-      <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(transactionStats.avgAmount) }}</div>
-        <div class="stat-label">平均金额</div>
-      </el-card>
     </div>
 
-    <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table
-        :data="transactionList"
-        class="table-row-click w-full"
-        border
-        v-loading="loading"
-        show-overflow-tooltip
-        @row-click="
-          (row, column, event) => handleTableRowView(row, column, event, () => handleView(row))
-        "
-      >
-        <template #empty>
-          <EmptyState description="暂无交易数据" />
-        </template>
-        <el-table-column prop="transactionNumber" label="交易单号" min-width="170" />
-        <el-table-column prop="transactionDate" label="交易日期" width="110">
-          <template #default="scope">
-            {{ formatDate(scope.row.transactionDate) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="accountName" label="交易账户" min-width="120"></el-table-column>
-        <el-table-column label="交易类型" width="90">
-          <template #default="scope">
-            <el-tag
-              :type="
-                scope.row.type === 'income'
-                  ? 'success'
-                  : scope.row.type === 'expense'
-                    ? 'danger'
-                    : 'info'
-              "
-              size="small"
-            >
-              {{ getTransactionTypeText(scope.row.type) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="amount" label="交易金额" width="120">
-          <template #default="scope">
-            <span
-              :class="[
-                scope.row.type === 'income'
-                  ? 'positive-value'
-                  : scope.row.type === 'expense'
-                    ? 'negative-value'
-                    : '',
-              ]"
-            >
-              {{ formatCurrency(scope.row.amount) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="relatedParty" label="交易对方" min-width="150"></el-table-column>
-        <el-table-column label="关联发票" min-width="120">
-          <template #default="scope">
-            <el-link
-              v-if="scope.row.relatedInvoiceId"
-              type="primary"
-              @click="jumpToInvoice(scope.row)"
-              underline="never"
-            >
-              {{ scope.row.relatedInvoiceNumber || scope.row.referenceNumber || '查看发票' }}
-            </el-link>
-            <span v-else class="text-gray">-</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="description" label="交易描述" min-width="200"></el-table-column>
-        <el-table-column label="交易分类" width="90">
-          <template #default="scope">
-            {{ getCategoryDisplayText(scope.row.category) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="支付方式" width="90">
-          <template #default="scope">
-            {{ getPaymentMethodDisplayText(scope.row.paymentMethod) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="对账状态" width="100">
-          <template #default="scope">
-            <el-tag :type="scope.row.isReconciled ? 'success' : 'info'" size="small">
-              {{ scope.row.isReconciled ? '已对账' : '未对账' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="审核状态" width="100">
-          <template #default="scope">
-            <el-tag :type="getAuditStatusType(scope.row.status)" size="small">
-              {{ getAuditStatusText(scope.row.status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column
-          label="操作"
-          min-width="320"
-          fixed="right"
-          align="left"
-          header-align="left"
-          class-name="operation-column"
-          header-class-name="operation-column-header"
+    <!-- 序时簿主体卡片 -->
+    <el-card class="data-card journal-card" shadow="never">
+      <!-- 序时簿工具栏 -->
+      <div class="journal-toolbar">
+        <div class="journal-heading">
+          <strong>银行流水序时簿</strong>
+          <span class="journal-hint">序时记录银行账户收支流水，单击选中行，双击查看详情并办理业务</span>
+        </div>
+        <div v-if="checkedRows.length < 2 && !batchBusy && !transferBatchBusy" class="journal-actions">
+          <el-button
+            type="primary"
+            size="small"
+            :icon="Plus"
+            v-permission="'finance:cash:create'"
+            @click="showAddDialog"
+          >
+            新增交易
+          </el-button>
+          <el-button
+            size="small"
+            :disabled="!selectedTransaction"
+            @click="handleView(selectedTransaction)"
+          >
+            查看详情
+          </el-button>
+          <el-button
+            v-if="selectedTransaction && ['draft', 'rejected'].includes(selectedTransaction.status || 'draft') && !selectedTransaction.isReconciled"
+            v-permission="'finance:cash:update'"
+            size="small"
+            type="warning"
+            plain
+            :icon="Edit"
+            :disabled="actionPending"
+            @click="handleEdit(selectedTransaction)"
+          >
+            编辑
+          </el-button>
+          <el-button
+            v-if="selectedTransaction && ['draft', 'rejected'].includes(selectedTransaction.status || 'draft') && !selectedTransaction.isReconciled"
+            v-permission="'finance:cash:update'"
+            size="small"
+            type="success"
+            plain
+            :icon="Promotion"
+            :disabled="actionPending"
+            @click="submitForAudit(selectedTransaction)"
+          >
+            提交审核
+          </el-button>
+          <el-button
+            v-if="selectedTransaction && (selectedTransaction.status === 'pending' || selectedTransaction.status === 'reviewed')"
+            v-permission="'finance:cash:approve'"
+            size="small"
+            type="info"
+            plain
+            :icon="Check"
+            :disabled="actionPending"
+            @click="handleAudit(selectedTransaction)"
+          >
+            审核
+          </el-button>
+          <el-button
+            v-if="canVoidTransaction(selectedTransaction)"
+            v-permission="'finance:cash:approve'"
+            size="small"
+            type="danger"
+            plain
+            :loading="actionPending"
+            @click="voidTransaction(selectedTransaction)"
+          >
+            作废冲销
+          </el-button>
+          <el-button
+            v-if="selectedTransaction && ['draft', 'rejected'].includes(selectedTransaction.status || 'draft') && !selectedTransaction.isReconciled"
+            v-permission="'finance:cash:delete'"
+            size="small"
+            type="danger"
+            plain
+            :icon="Delete"
+            :disabled="actionPending"
+            @click="handleDelete(selectedTransaction)"
+          >
+            删除
+          </el-button>
+          <el-button
+            v-permission="'finance:cash:export'"
+            size="small"
+            type="success"
+            plain
+            @click="exportTransactions"
+          >
+            导出
+          </el-button>
+          <el-button
+            v-permission="'finance:cash:create'"
+            size="small"
+            type="warning"
+            plain
+            @click="showImportDialog"
+          >
+            导入
+          </el-button>
+          <el-button
+            v-permission="'finance:cash:view'"
+            size="small"
+            type="primary"
+            plain
+            :icon="Printer"
+            @click="printBankStatement"
+          >
+            打印
+          </el-button>
+          <el-button
+            size="small"
+            :icon="Refresh"
+            :disabled="loading"
+            @click="loadTransactions"
+          >
+            刷新
+          </el-button>
+        </div>
+        <BatchActionBar
+          v-show="checkedRows.length > 1"
+          :rows="checkedRows"
+          :actions="batchActions"
+          :refresh="loadTransactions"
+          :loading="loading || actionPending || saveLoading || importLoading || !!transferActionLoading || transferBatchBusy"
+          @complete="handleBatchComplete"
+          @busy-change="onBatchBusyChange"
         >
-          <template #default="scope">
-            <div class="table-actions">
-              <el-button
-                v-permission="'finance:cash:update'"
-                v-if="
-                  ['draft', 'rejected'].includes(scope.row.status || 'draft') &&
-                  !scope.row.isReconciled
-                "
-                type="warning"
-                size="small"
-                @click="handleEdit(scope.row)"
-              >
-                <el-icon><Edit /></el-icon> 编辑
-              </el-button>
-              <el-button
-                v-permission="'finance:cash:update'"
-                v-if="
-                  ['draft', 'rejected'].includes(scope.row.status || 'draft') &&
-                  !scope.row.isReconciled
-                "
-                type="success"
-                size="small"
-                @click="submitForAudit(scope.row)"
-              >
-                <el-icon><Promotion /></el-icon> 提交
-              </el-button>
-              <el-button
-                v-permission="'finance:cash:approve'"
-                v-if="scope.row.status === 'pending' || scope.row.status === 'reviewed'"
-                type="info"
-                size="small"
-                @click="handleAudit(scope.row)"
-              >
-                <el-icon><Check /></el-icon> 审核
-              </el-button>
-              <el-popconfirm
-                v-if="
-                  ['draft', 'rejected'].includes(scope.row.status || 'draft') &&
-                  !scope.row.isReconciled
-                "
-                title="确定要删除该交易记录吗？此操作不可恢复！"
-                @confirm="handleDelete(scope.row)"
-                confirm-button-type="danger"
-              >
-                <template #reference>
-                  <el-button v-permission="'finance:cash:delete'" type="danger" size="small">
-                    <el-icon><Delete /></el-icon> 删除
-                  </el-button>
-                </template>
-              </el-popconfirm>
-            </div>
+          <template #default="{ busy }">
+            <span>已勾选 {{ checkedRows.length }} 条</span>
+            <el-button size="small" :disabled="(loading || actionPending || saveLoading || importLoading || !!transferActionLoading || transferBatchBusy) || busy" @click="loadTransactions">刷新</el-button>
           </template>
-        </el-table-column>
-      </el-table>
+        </BatchActionBar>
+      </div>
+
+      <!-- 单据选中指示条 -->
+      <div class="journal-selection" aria-live="polite">
+        <template v-if="selectedTransaction">
+          <span>已选单据：<strong>{{ selectedTransaction.transactionNumber || `ID:${selectedTransaction.id}` }}</strong></span>
+          <span>账户：<strong>{{ selectedTransaction.accountName || '-' }}</strong></span>
+          <span v-if="selectedTransaction.relatedParty || selectedTransaction.counterparty">对方：{{ selectedTransaction.relatedParty || selectedTransaction.counterparty }}</span>
+          <span>
+            类型：
+            <el-tag :type="selectedTransaction.type === 'income' ? 'success' : selectedTransaction.type === 'expense' ? 'danger' : 'info'" size="small">
+              {{ getTransactionTypeText(selectedTransaction.type) }}
+            </el-tag>
+          </span>
+          <span>
+            金额：
+            <strong :class="selectedTransaction.type === 'income' ? 'positive-value' : selectedTransaction.type === 'expense' ? 'negative-value' : ''">
+              {{ formatCurrency(selectedTransaction.amount) }}
+            </strong>
+          </span>
+          <span>
+            审核状态：
+            <el-tag :type="getAuditStatusType(selectedTransaction.status)" size="small">
+              {{ getAuditStatusText(selectedTransaction.status) }}
+            </el-tag>
+          </span>
+          <span>
+            对账：
+            <el-tag :type="selectedTransaction.isReconciled ? 'success' : 'info'" size="small">
+              {{ selectedTransaction.isReconciled ? '已对账' : '未对账' }}
+            </el-tag>
+          </span>
+          <span v-if="selectedTransaction.relatedInvoiceNumber" class="journal-hint">
+            关联发票：{{ selectedTransaction.relatedInvoiceNumber }}
+          </span>
+        </template>
+        <span v-else class="journal-hint">请从下方表格中选择一笔银行流水记录</span>
+        <span class="journal-count">共 {{ total }} 笔流水记录</span>
+      </div>
+
+      <!-- 主表格（无可见操作列） -->
+      <div class="table-container">
+        <el-table
+          ref="transactionTableRef"
+          :data="transactionList"
+          stripe
+          border
+          highlight-current-row
+          v-loading="loading"
+          class="journal-table table-row-click w-full"
+          show-overflow-tooltip
+          @current-change="handleRowSelect"
+          @row-click="handleRowClick"
+          @row-dblclick="handleRowDblClick"
+          @selection-change="onBatchSelectionChange"
+        >
+          <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
+          <template #empty>
+            <EmptyState description="暂无交易数据" />
+          </template>
+          <el-table-column prop="transactionNumber" label="交易单号" min-width="170" />
+          <el-table-column prop="transactionDate" label="交易日期" width="110">
+            <template #default="scope">
+              {{ formatDate(scope.row.transactionDate) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="accountName" label="交易账户" min-width="120"></el-table-column>
+          <el-table-column label="交易类型" width="90" align="center">
+            <template #default="scope">
+              <el-tag
+                :type="
+                  scope.row.type === 'income'
+                    ? 'success'
+                    : scope.row.type === 'expense'
+                      ? 'danger'
+                      : 'info'
+                "
+                size="small"
+              >
+                {{ getTransactionTypeText(scope.row.type) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="amount" label="交易金额" width="130" align="right">
+            <template #default="scope">
+              <span
+                :class="[
+                  scope.row.type === 'income'
+                    ? 'positive-value'
+                    : scope.row.type === 'expense'
+                      ? 'negative-value'
+                      : '',
+                ]"
+              >
+                {{ formatCurrency(scope.row.amount) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="relatedParty" label="交易对方" min-width="140"></el-table-column>
+          <el-table-column label="关联发票" min-width="120">
+            <template #default="scope">
+              <el-link
+                v-if="scope.row.relatedInvoiceId"
+                type="primary"
+                @click.stop="jumpToInvoice(scope.row)"
+                underline="never"
+              >
+                {{ scope.row.relatedInvoiceNumber || scope.row.referenceNumber || '查看发票' }}
+              </el-link>
+              <span v-else class="text-gray">-</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="description" label="交易描述" min-width="180"></el-table-column>
+          <el-table-column label="交易分类" width="100">
+            <template #default="scope">
+              {{ getCategoryDisplayText(scope.row.category) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="支付方式" width="100">
+            <template #default="scope">
+              {{ getPaymentMethodDisplayText(scope.row.paymentMethod) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="对账状态" width="95" align="center">
+            <template #default="scope">
+              <el-tag :type="scope.row.isReconciled ? 'success' : 'info'" size="small">
+                {{ scope.row.isReconciled ? '已对账' : '未对账' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="审核状态" width="95" align="center">
+            <template #default="scope">
+              <el-tag :type="getAuditStatusType(scope.row.status)" size="small">
+                {{ getAuditStatusText(scope.row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+
+        </el-table>
+      </div>
+
+      <!-- 动态合计栏 -->
+      <div class="journal-totals">
+        <span>本页流水汇总：</span>
+        <span>收入合计 <strong class="positive-value">{{ formatCurrency(pageTotals.income) }}</strong></span>
+        <span>支出合计 <strong class="negative-value">{{ formatCurrency(pageTotals.expense) }}</strong></span>
+        <span>本页净额 <strong>{{ formatCurrency(pageTotals.net) }}</strong></span>
+        <span class="journal-pagination-note">单击行选中单据，双击单据查看详情并办理业务</span>
+      </div>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -339,7 +477,10 @@
     </el-card>
 
     <!-- 添加/编辑交易对话框 -->
-    <AppDialog v-model="dialogVisible" :title="dialogTitle" mode="form" width="600px">
+    <AppDialog v-model="dialogVisible"
+      :close-on-click-modal="!saveLoading"
+      :close-on-press-escape="!saveLoading"
+      :show-close="!saveLoading" :title="dialogTitle" mode="form" width="600px">
       <el-form
         :model="transactionForm"
         :rules="transactionRules"
@@ -497,7 +638,10 @@
       </template>
     </AppDialog>
     <!-- 导入数据对话框 -->
-    <AppDialog v-model="importDialogVisible" title="导入交易数据" mode="form" width="600px">
+    <AppDialog v-model="importDialogVisible"
+      :close-on-click-modal="!importLoading"
+      :close-on-press-escape="!importLoading"
+      :show-close="!importLoading" title="导入交易数据" mode="form" width="600px">
       <div class="import-content">
         <el-alert title="导入说明" type="info" :closable="false" show-icon>
           <template #default>
@@ -565,18 +709,37 @@
       </template>
     </AppDialog>
 
-    <!-- 查看交易详情对话框 -->
+    <!-- 查看交易详情对话框（所有操作内置在单据内部办理） -->
     <AppDialog
       v-model="viewDialogVisible"
-      title="交易详情"
+      title="银行流水详情"
+      :detail-navigation="transactionViewNavigation"
       mode="view"
       content-width="wide"
-      :detail-navigation="transactionViewNavigation"
+      width="820px"
     >
+      <template #header>
+        <div class="dialog-header">
+          <div class="dialog-header-left">
+            <span class="dialog-title">银行流水详情</span>
+            <span v-if="currentTransactionIndex >= 0 && transactionList.length > 0" class="dialog-page-tag">
+              第 {{ currentTransactionIndex + 1 }} / {{ transactionList.length }} 笔
+            </span>
+            <el-tag :type="getAuditStatusType(currentTransaction.status)" size="small">
+              {{ getAuditStatusText(currentTransaction.status) }}
+            </el-tag>
+          </div>
+        </div>
+      </template>
+
       <div class="transaction-detail-header">
         <div class="detail-item">
           <span class="label">交易日期：</span>
           <span class="value">{{ formatDate(currentTransaction.transactionDate) }}</span>
+        </div>
+        <div class="detail-item">
+          <span class="label">交易单号：</span>
+          <span class="value">{{ currentTransaction.transactionNumber || '-' }}</span>
         </div>
         <div class="detail-item">
           <span class="label">交易账户：</span>
@@ -595,12 +758,6 @@
             size="small"
           >
             {{ getTransactionTypeText(currentTransaction.type) }}
-          </el-tag>
-        </div>
-        <div class="detail-item">
-          <span class="label">审核状态：</span>
-          <el-tag :type="getAuditStatusType(currentTransaction.status)" size="small">
-            {{ getAuditStatusText(currentTransaction.status) }}
           </el-tag>
         </div>
       </div>
@@ -631,25 +788,120 @@
         <el-descriptions-item label="参考号">{{
           currentTransaction.referenceNumber || '-'
         }}</el-descriptions-item>
-        <el-descriptions-item label="关联发票">{{
-          currentTransaction.relatedInvoiceNumber || '-'
-        }}</el-descriptions-item>
+        <el-descriptions-item label="关联发票">
+          <el-link
+            v-if="currentTransaction.relatedInvoiceId"
+            type="primary"
+            @click="jumpToInvoice(currentTransaction)"
+          >
+            {{ currentTransaction.relatedInvoiceNumber || '查看关联发票' }}
+          </el-link>
+          <span v-else>-</span>
+        </el-descriptions-item>
         <el-descriptions-item label="对账状态">
           <el-tag :type="currentTransaction.isReconciled ? 'success' : 'info'" size="small">
             {{ currentTransaction.isReconciled ? '已对账' : '未对账' }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="审核状态">
+          <el-tag :type="getAuditStatusType(currentTransaction.status)" size="small">
+            {{ getAuditStatusText(currentTransaction.status) }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="交易描述" :span="2">{{
           currentTransaction.description || '-'
         }}</el-descriptions-item>
       </el-descriptions>
+
+      <template #footer>
+        <div class="dialog-footer flex justify-between items-center w-full">
+          <div class="footer-left flex items-center gap-2">
+            <el-button
+              v-permission="'finance:cash:view'"
+              size="small"
+              :icon="Printer"
+              @click="printBankStatement"
+            >
+              打印
+            </el-button>
+            <el-button
+              v-if="currentTransaction.relatedInvoiceId"
+              type="primary"
+              plain
+              size="small"
+              @click="jumpToInvoice(currentTransaction)"
+            >
+              查看发票
+            </el-button>
+          </div>
+          <div class="footer-right flex items-center gap-2">
+            <el-button
+              v-if="['draft', 'rejected'].includes(currentTransaction.status || 'draft') && !currentTransaction.isReconciled"
+              v-permission="'finance:cash:update'"
+              size="small"
+              type="warning"
+              :icon="Edit"
+              :disabled="actionPending"
+            @click="handleEdit(currentTransaction)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="['draft', 'rejected'].includes(currentTransaction.status || 'draft') && !currentTransaction.isReconciled"
+              v-permission="'finance:cash:update'"
+              size="small"
+              type="success"
+              :icon="Promotion"
+              :disabled="actionPending"
+            @click="submitForAudit(currentTransaction)"
+            >
+              提交审核
+            </el-button>
+            <el-button
+              v-if="currentTransaction.status === 'pending' || currentTransaction.status === 'reviewed'"
+              v-permission="'finance:cash:approve'"
+              size="small"
+              type="info"
+              :icon="Check"
+              :disabled="actionPending"
+            @click="handleAudit(currentTransaction)"
+            >
+              审核
+            </el-button>
+            <el-button
+              v-if="canVoidTransaction(currentTransaction)"
+              v-permission="'finance:cash:approve'"
+              size="small"
+              type="danger"
+              :loading="actionPending"
+              @click="voidTransaction(currentTransaction)"
+            >
+              作废冲销
+            </el-button>
+            <el-button
+              v-if="['draft', 'rejected'].includes(currentTransaction.status || 'draft') && !currentTransaction.isReconciled"
+              v-permission="'finance:cash:delete'"
+              size="small"
+              type="danger"
+              :icon="Delete"
+              :disabled="actionPending"
+            @click="handleDelete(currentTransaction)"
+            >
+              删除
+            </el-button>
+            <el-button size="small" @click="viewDialogVisible = false">关闭</el-button>
+          </div>
+        </div>
+      </template>
     </AppDialog>
   </div>
 </template>
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { handleTableRowView } from '@/utils/tableRowView';
 import { formatLocalDate } from '@/utils/format';
 import { parsePaginatedData, parseListData, parseDataObject } from '@/utils/responseParser';
 import { ref, reactive, onMounted, nextTick, computed } from 'vue';
@@ -664,18 +916,21 @@ import {
   Check,
   Delete,
   Refresh,
+  Printer,
 } from '@element-plus/icons-vue';
 import { financeApi } from '@/api/finance';
 import { useAuthStore } from '@/stores/auth';
 import { useFinanceStore } from '@/stores/finance';
 import { storeToRefs } from 'pinia';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import printService from '@/services/printService';
 import { buildApiUrl } from '@/config/app';
 import { loadExcelJS } from '@/utils/lazyVendors';
 import { getApiErrorMessage } from '@/utils/errorHandler';
+
 // 权限store
 const authStore = useAuthStore();
+const route = useRoute();
 const router = useRouter();
 const financeStore = useFinanceStore();
 const { bankConfig } = storeToRefs(financeStore);
@@ -684,6 +939,7 @@ const { bankConfig } = storeToRefs(financeStore);
 // 数据加载状态
 const loading = ref(false);
 const saveLoading = ref(false);
+const actionPending = ref(false);
 // 分页相关
 const total = ref(0);
 const pageSize = ref(getThemeDefaultPageSize(10));
@@ -694,6 +950,8 @@ const dialogTitle = ref('新增交易');
 const importDialogVisible = ref(false);
 const viewDialogVisible = ref(false);
 const currentTransaction = ref({});
+const transactionTableRef = ref(null);
+const selectedTransaction = ref(null);
 // 表单相关
 const transactionFormRef = ref(null);
 const uploadRef = ref(null);
@@ -706,6 +964,7 @@ const transactionList = ref([]);
 const transferRequests = ref([]);
 const transferRequestsLoading = ref(false);
 const transferActionLoading = ref(null);
+const transferTableRef = ref(null);
 const {
   previousItem: previousViewTransaction,
   nextItem: nextViewTransaction,
@@ -714,6 +973,40 @@ const {
   setCurrentItem: setCurrentViewTransaction,
 } = useListDetailNavigation(transactionList);
 const accountOptions = ref([]);
+
+const currentTransactionIndex = computed(() => {
+  if (!currentTransaction.value?.id) return -1;
+  return transactionList.value.findIndex((item) => item.id === currentTransaction.value.id);
+});
+
+const pageTotals = computed(() => {
+  let income = 0;
+  let expense = 0;
+  for (const tx of transactionList.value) {
+    const amount = Number(tx.amount || 0);
+    if (tx.type === 'income') {
+      income += amount;
+    } else if (tx.type === 'expense') {
+      expense += amount;
+    }
+  }
+  return {
+    income,
+    expense,
+    net: income - expense,
+  };
+});
+
+const handleRowSelect = (row) => {
+  selectedTransaction.value = row;
+};
+const handleRowClick = (row) => {
+  selectedTransaction.value = row;
+};
+const handleRowDblClick = (row) => {
+  selectedTransaction.value = row;
+  handleView(row);
+};
 // 交易统计
 const transactionStats = reactive({
   totalCount: 0,
@@ -851,6 +1144,7 @@ const loadTransactions = async () => {
         relatedParty: item.relatedParty || '',
         description: item.description || '',
         category: item.transactionCategory || '',
+        transactionType: item.transactionType,
         paymentMethod: item.paymentMethod || getPaymentMethodFromDescription(item.description || ''),
         referenceNumber: item.referenceNumber || '',
         isReconciled: item.isReconciled || false,
@@ -862,6 +1156,22 @@ const loadTransactions = async () => {
       return result;
     });
     total.value = totalCount;
+    if (selectedTransaction.value?.id) {
+      selectedTransaction.value =
+        transactionList.value.find((item) => item.id === selectedTransaction.value.id) ||
+        transactionList.value[0] ||
+        null;
+    } else if (transactionList.value.length > 0) {
+      selectedTransaction.value = transactionList.value[0];
+    } else {
+      selectedTransaction.value = null;
+    }
+    if (viewDialogVisible.value && currentTransaction.value?.id) {
+      const refreshedCurrent = transactionList.value.find((item) => item.id === currentTransaction.value.id);
+      if (refreshedCurrent) {
+        currentTransaction.value = refreshedCurrent;
+      }
+    }
     // 加载交易统计
     await loadTransactionsStats();
   } catch (error) {
@@ -942,6 +1252,10 @@ const resetTransactionStats = () => {
   transactionStats.avgAmount = 0;
 };
 onMounted(() => {
+  if (route.query.accountId) {
+    const parsedId = Number(route.query.accountId);
+    searchForm.accountId = Number.isFinite(parsedId) && parsedId > 0 ? parsedId : String(route.query.accountId);
+  }
   loadTransactions();
   loadAccountOptions();
   loadTransferRequests();
@@ -968,13 +1282,14 @@ const loadTransferRequests = async () => {
 };
 
 const approveTransferRequest = async (row) => {
+  if (!row?.id || transferActionLoading.value || transferBatchBusy.value || batchBusy.value) return;
+  transferActionLoading.value = row.id;
   try {
     await ElMessageBox.confirm(
       `确认通过资金调拨 ${row.transactionNumber} 吗？通过后将立即更新两个账户余额并生成总账凭证。`,
       '审核资金调拨',
       { type: 'warning' }
     );
-    transferActionLoading.value = row.id;
     await financeApi.bankTransactions.approveTransfer(row.id);
     ElMessage.success('资金调拨已审核并过账');
     await Promise.all([loadTransferRequests(), loadTransactions()]);
@@ -987,6 +1302,8 @@ const approveTransferRequest = async (row) => {
 };
 
 const rejectTransferRequest = async (row) => {
+  if (!row?.id || transferActionLoading.value || transferBatchBusy.value || batchBusy.value) return;
+  transferActionLoading.value = row.id;
   try {
     const { value: reason } = await ElMessageBox.prompt(
       `请输入驳回 ${row.transactionNumber} 的原因。`,
@@ -999,7 +1316,6 @@ const rejectTransferRequest = async (row) => {
         inputErrorMessage: '请填写驳回原因',
       }
     );
-    transferActionLoading.value = row.id;
     await financeApi.bankTransactions.rejectTransfer(row.id, { reason: reason.trim() });
     ElMessage.success('资金调拨申请已驳回');
     await loadTransferRequests();
@@ -1038,17 +1354,17 @@ const handleView = (row) => {
 };
 
 const handleViewPrevious = () => {
-  if (previousViewTransaction.value) handleView(previousViewTransaction.value);
+  if (!actionPending.value && !saveLoading.value && previousViewTransaction.value) handleView(previousViewTransaction.value);
 };
 
 const handleViewNext = () => {
-  if (nextViewTransaction.value) handleView(nextViewTransaction.value);
+  if (!actionPending.value && !saveLoading.value && nextViewTransaction.value) handleView(nextViewTransaction.value);
 };
 
 const transactionViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewTransaction.value,
   hasNext: hasNextViewTransaction.value,
-  loading: false,
+  loading: actionPending.value || saveLoading.value,
   previous: handleViewPrevious,
   next: handleViewNext,
 }));
@@ -1104,31 +1420,34 @@ const handleTypeChange = () => {
   transactionForm.targetAccountId = null;
 };
 // 删除交易
-const handleDelete = (row) => {
-  ElMessageBox.confirm('确认要删除该交易记录吗？此操作不可恢复！', '警告', {
+const handleDelete = async (row) => {
+  if (!row?.id || actionPending.value || batchBusy.value || transferBatchBusy.value || !['draft', 'rejected'].includes(row.status || 'draft')) return;
+  actionPending.value = true;
+  try {
+    await ElMessageBox.confirm('确认要删除该交易记录吗？此操作不可恢复！', '警告', {
     confirmButtonText: '确认',
     cancelButtonText: '取消',
     type: 'warning',
-  })
-    .then(async () => {
-      try {
+    });
         await financeApi.bankTransactions.delete(row.id);
         ElMessage.success('删除成功');
-        loadTransactions();
-      } catch (error) {
-        console.error('删除交易失败:', error);
-        ElMessage.error('删除交易失败');
-      }
-    })
-    .catch(() => {});
+        if (viewDialogVisible.value && currentTransaction.value?.id === row.id) {
+          viewDialogVisible.value = false;
+        }
+        await loadTransactions();
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '删除交易失败'));
+  } finally {
+    actionPending.value = false;
+  }
 };
 // 保存交易
 const saveTransaction = async () => {
   if (!transactionFormRef.value || saveLoading.value) return;
-  const valid = await transactionFormRef.value.validate().catch(() => false);
-  if (!valid) return;
   saveLoading.value = true;
   try {
+    const valid = await transactionFormRef.value.validate().catch(() => false);
+    if (!valid) return;
     if (!transactionForm.transactionNumber) {
       transactionForm.transactionNumber = `TX${Date.now()}${crypto.randomUUID().slice(0, 8)}`;
     }
@@ -1238,6 +1557,7 @@ const getAuditStatusType = (status) => {
     reviewed: 'primary',
     approved: 'success',
     rejected: 'danger',
+    void: 'info',
   };
   return map[status] || 'info';
 };
@@ -1249,11 +1569,14 @@ const getAuditStatusText = (status) => {
     reviewed: '已初审',
     approved: '已批准',
     rejected: '已驳回',
+    void: '已作废',
   };
   return map[status] || '草稿';
 };
 // 提交审核
 const submitForAudit = async (row) => {
+  if (!row?.id || actionPending.value || batchBusy.value || transferBatchBusy.value || !['draft', 'rejected'].includes(row.status || 'draft')) return;
+  actionPending.value = true;
   try {
     await ElMessageBox.confirm('确定要提交该交易进行审核吗?', '提交审核', {
       type: 'info',
@@ -1261,6 +1584,7 @@ const submitForAudit = async (row) => {
     await financeApi.bankTransactions.submit(row.id, {
       userId: authStore.user?.id || 0,
     });
+    row.status = 'pending';
 
     ElMessage.success('提交审核成功');
     loadTransactions();
@@ -1269,16 +1593,21 @@ const submitForAudit = async (row) => {
       console.error('提交审核失败:', error);
       ElMessage.error(getApiErrorMessage(error, '提交审核失败'));
     }
+  } finally {
+    actionPending.value = false;
   }
 };
 // 审核操作
 const handleAudit = (row) => {
+  if (!row?.id || actionPending.value || batchBusy.value || transferBatchBusy.value || !['pending', 'reviewed'].includes(row.status)) return;
+  actionPending.value = true;
   ElMessageBox.prompt('请输入审核意见(选填)', '审核', {
     confirmButtonText: '通过',
     cancelButtonText: '驳回',
     distinguishCancelAndClose: true,
     inputPlaceholder: '审核意见',
     beforeClose: async (action, instance, done) => {
+      if (instance.confirmButtonLoading || instance.cancelButtonLoading) return;
       if (action === 'close') {
         done();
         return;
@@ -1296,6 +1625,7 @@ const handleAudit = (row) => {
           remark,
           auditorId: authStore.user?.id || 0,
         });
+        row.status = status;
 
         const responseData = parseDataObject(response, { enableLog: false });
         if (status === 'approved' && responseData?.newBalance !== undefined) {
@@ -1318,7 +1648,38 @@ const handleAudit = (row) => {
     if (action === 'cancel') {
       // 驳回按钮点击也会触发cancel，但已经在beforeClose处理
     }
-  });
+  }).finally(() => { actionPending.value = false; });
+};
+const canVoidTransaction = row => Boolean(row?.id)
+  && row.status === 'approved'
+  && !row.isReconciled
+  && !row.relatedInvoiceId
+  && !['税费', '资产处置', 'ar_settlement', 'ap_settlement', 'fund_allocation'].includes(row.category)
+  && !['转入', '转出', '转账', 'transfer', 'transfer_in', 'transfer_out'].includes(row.transactionType || row.type)
+  && !String(row.transactionNumber || '').endsWith('-VOID');
+
+const voidTransaction = async (row) => {
+  if (actionPending.value || batchBusy.value || transferBatchBusy.value || !canVoidTransaction(row)) return;
+  actionPending.value = true;
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `作废手工银行流水 ${row.transactionNumber} 将冲销关联凭证，请填写原因。业务生成流水须通过原业务单据撤销。`,
+      '作废银行交易',
+      {
+        confirmButtonText: '确认作废', cancelButtonText: '取消', type: 'warning',
+        inputValidator: reason => Boolean(String(reason || '').trim()) || '请填写作废原因',
+      }
+    );
+    await financeApi.bankTransactions.audit(row.id, { status: 'void', remark: value.trim() });
+    row.status = 'void';
+    if (currentTransaction.value?.id === row.id) currentTransaction.value.status = 'void';
+    ElMessage.success('银行交易已作废并冲销凭证');
+    await loadTransactions();
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '作废失败'));
+  } finally {
+    actionPending.value = false;
+  }
 };
 // 导出交易数据
 const exportTransactions = () => {
@@ -1358,6 +1719,7 @@ const handleFileRemove = (file, fileList) => {
 };
 // 执行导入
 const handleImport = async () => {
+  if (importLoading.value) return;
   if (importFileList.value.length === 0) {
     ElMessage.warning('请先选择要导入的文件');
     return;
@@ -1544,6 +1906,16 @@ const handleCurrentChange = (page) => {
   currentPage.value = page;
   loadTransactions();
 };
+
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(transactionList, transactionTableRef)
+const batchActions = createFinanceBatchActions('bankTransactions', financeApi, { canVoidTransaction })
+const {
+  checkedRows: transferCheckedRows, batchBusy: transferBatchBusy,
+  onBatchSelectionChange: onTransferBatchSelectionChange, onBatchBusyChange: onTransferBatchBusyChange,
+  handleBatchComplete: handleTransferBatchComplete,
+} = useFinanceBatchSelection(transferRequests, transferTableRef)
+const transferBatchActions = createFinanceBatchActions('bankTransfers', financeApi)
+const refreshTransferBatch = () => Promise.all([loadTransferRequests(), loadTransactions()])
 </script>
 <style scoped>
 .transfer-approval-card {
@@ -1595,4 +1967,113 @@ const handleCurrentChange = (page) => {
 .transaction-detail-header .value {
   color: var(--color-text-primary);
 }
+
+/* 序时簿容器与工具栏样式 */
+.journal-card {
+  margin-top: 16px;
+}
+
+.journal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background-color: var(--el-fill-color-light, #f8fafc);
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-radius: 4px;
+  margin-bottom: 12px;
+}
+
+.journal-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.journal-heading strong {
+  font-size: 15px;
+  color: var(--el-text-color-primary, #303133);
+}
+
+.journal-hint {
+  font-size: 13px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.journal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.journal-selection {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px;
+  background-color: var(--el-color-primary-light-9, #ecf5ff);
+  border: 1px dashed var(--el-color-primary-light-5, #a0cfff);
+  border-radius: 4px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.journal-selection strong {
+  color: var(--el-color-primary, #409eff);
+}
+
+.journal-count {
+  margin-left: auto;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.journal-totals {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 16px;
+  background-color: var(--el-fill-color-lighter, #fafafa);
+  border-top: 1px solid var(--el-border-color-lighter, #ebeef5);
+  font-size: 13px;
+  margin-top: 12px;
+}
+
+.journal-pagination-note {
+  margin-left: auto;
+  color: var(--el-text-color-placeholder, #c0c4cc);
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.dialog-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dialog-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary, #303133);
+}
+
+.dialog-page-tag {
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+  background-color: var(--el-fill-color-light, #f5f7fa);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.dialog-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 </style>

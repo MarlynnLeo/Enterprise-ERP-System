@@ -46,7 +46,7 @@ class PaymentApprovalGuard {
     const connection = opts.connection;
     if (!connection) throw new Error('大额付款审批校验必须在付款事务连接中执行');
     const [rows] = await connection.execute(
-      `SELECT * FROM finance_payment_approvals
+      `SELECT id, payment_ref, amount, threshold, approval_no, workflow_status, approved_by, skip_approval, remark, created_at, status, payment_id, supplier_id, invoice_id, invoice_ids, approved_at, created_by, used_at FROM finance_payment_approvals
         WHERE status = 'approved' AND used_at IS NULL
           AND (${approvalId ? 'id = ?' : 'approval_no = ?'})
         LIMIT 1 FOR UPDATE`,

@@ -167,6 +167,7 @@
   --color-border: var(--color-border-base);
   --erp-table-fixed-cell-bg: var(--color-bg-page);
   --erp-table-fixed-header-bg: var(--color-bg-base);
+  --erp-table-header-image: linear-gradient(180deg, #22252A 0%, #1A1C20 100%);
   --erp-table-fixed-hover-bg: var(--color-bg-hover);
   --erp-table-fixed-current-bg: var(--color-bg-section);
   --erp-table-fixed-striped-bg: var(--color-bg-section);

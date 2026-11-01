@@ -6,6 +6,20 @@ const scopeId = (value) => (value == null || value === '' ? null : Number(value)
 
 /** Task output and the quantities processed at each step are different facts. */
 class ProductionReportQuantityService {
+  static reportingConflictCondition() {
+    return `(EXISTS (SELECT 1 FROM production_reports task_report
+      WHERE task_report.task_id = pt.id AND task_report.process_id IS NULL AND task_report.completed_quantity > 0)
+      AND EXISTS (SELECT 1 FROM production_reports process_report
+      WHERE process_report.task_id = pt.id AND process_report.process_id IS NOT NULL AND process_report.completed_quantity > 0))`;
+  }
+
+  static outputCondition() {
+    return `(NOT ${this.reportingConflictCondition()} AND (pr.process_id IS NULL OR pr.process_id = (
+      SELECT output_process.id FROM production_processes output_process
+      WHERE output_process.task_id = pt.id AND output_process.status <> 'cancelled'
+      ORDER BY output_process.sequence DESC, output_process.id DESC LIMIT 1)))`;
+  }
+
   static async read(connection, taskId, { excludeReportId = null, lock = true } = {}) {
     const locking = lock ? ' FOR UPDATE' : '';
     const [processes] = await connection.query(
@@ -48,6 +62,25 @@ class ProductionReportQuantityService {
     if (!(limit > 0) || used + quantity > limit + 0.000001) {
       throw invalid(
         `累计报工数量不能超过${process ? '工序' : '任务'}数量，剩余可报工 ${Math.max(0, limit - used)}`
+      );
+    }
+  }
+
+  static assertExpectedQuantity(context, processId, expected) {
+    if (
+      !['number', 'string'].includes(typeof expected) ||
+      !/^\d+(?:\.\d{1,4})?$/.test(String(expected).trim()) ||
+      !Number.isFinite(Number(expected))
+    ) {
+      throw invalid('请先重新读取当前已报工数量后再提交');
+    }
+    const current = Number(context.scopes.get(scopeId(processId))?.total_reported || 0);
+    if (Math.abs(current - Number(expected)) > 0.000001) {
+      throw new BusinessError(
+        '已报工数量已变化，请重新加载报工额度并核对记录，避免重复报工',
+        null,
+        'CONFLICT',
+        409
       );
     }
   }

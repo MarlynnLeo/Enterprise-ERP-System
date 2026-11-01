@@ -20,6 +20,7 @@ const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const { lineAmount, resolveLineUnitPrice } = require('../../../utils/money');
 const { lockSalesOrders } = require('../../../utils/sales/salesOrderLocks');
+const retryDeadlockedTransaction = require('../../../utils/retryDeadlockedTransaction');
 
 const { STATUS, getConnection, generateSalesOutboundNo } = require('./salesShared');
 const { salesOutboundMap, salesOutboundItemMap } = require('../../../utils/sales/salesFieldMap');
@@ -652,7 +653,7 @@ exports.getSalesOutboundById = async (req, res) => {
   }
 };
 
-exports.createSalesOutbound = async (req, res) => {
+const createSalesOutboundRecord = async (req) => {
   let connection;
 
   try {
@@ -672,7 +673,7 @@ exports.createSalesOutbound = async (req, res) => {
         related_orders = JSON.parse(related_orders);
       } catch (error) {
         logger.error('解析related_orders JSON失败:', error);
-        return ResponseHandler.error(res, '无效的关联订单格式', 'VALIDATION_ERROR', 400);
+        throw createValidationError('无效的关联订单格式');
       }
     }
     if (!Array.isArray(related_orders)) related_orders = [];
@@ -680,12 +681,7 @@ exports.createSalesOutbound = async (req, res) => {
 
     // 创建仅允许 draft；完成扣库必须走更新为 completed 路径
     if (status && status !== 'draft') {
-      return ResponseHandler.error(
-        res,
-        '创建销售出库单仅允许 draft，完成发货请通过更新状态为 completed',
-        'VALIDATION_ERROR',
-        400
-      );
+      throw createValidationError('创建销售出库单仅允许 draft，完成发货请通过更新状态为 completed');
     }
     const createStatus = 'draft';
 
@@ -715,7 +711,7 @@ exports.createSalesOutbound = async (req, res) => {
       }
     } catch (error) {
       logger.error('日期格式转换错误:', error);
-      return ResponseHandler.error(res, '无效的日期格式', 'VALIDATION_ERROR', 400);
+      throw createValidationError('无效的日期格式');
     }
 
     connection = await DBManager.getConnection();
@@ -733,8 +729,6 @@ exports.createSalesOutbound = async (req, res) => {
     const [recentDrafts] = await connection.query(duplicateCheckQuery, [order_id]);
 
     if (recentDrafts.length > 0) {
-      await connection.rollback();
-
       logger.warn('业务检查：检测到已存在草稿出库单，拒绝创建', {
         order_id,
         existing_outbound: recentDrafts[0].outbound_no,
@@ -744,11 +738,11 @@ exports.createSalesOutbound = async (req, res) => {
         reason: '已存在草稿出库单',
       });
 
-      return ResponseHandler.error(
-        res,
-        `该订单已存在草稿状态的出库单 ${recentDrafts[0].outbound_no}。请先完成或取消现有出库单，再创建新的出库单。`,
-        'CONFLICT',
-        409
+      throw Object.assign(
+        new Error(
+          `该订单已存在草稿状态的出库单 ${recentDrafts[0].outbound_no}。请先完成或取消现有出库单，再创建新的出库单。`
+        ),
+        { code: 'CONFLICT', statusCode: 409 }
       );
     }
 
@@ -756,13 +750,7 @@ exports.createSalesOutbound = async (req, res) => {
 
     if (is_multi_order) {
       if (!related_orders || related_orders.length === 0) {
-        await connection.rollback();
-        return ResponseHandler.error(
-          res,
-          '多订单模式下必须提供关联订单列表',
-          'VALIDATION_ERROR',
-          400
-        );
+        throw createValidationError('多订单模式下必须提供关联订单列表');
       }
 
       const [orderCheck] = await connection.query(
@@ -771,8 +759,7 @@ exports.createSalesOutbound = async (req, res) => {
       );
 
       if (orderCheck.length !== related_orders.length) {
-        await connection.rollback();
-        return ResponseHandler.error(res, '部分关联订单不存在', 'VALIDATION_ERROR', 400);
+        throw createValidationError('部分关联订单不存在');
       }
 
       // 一张出库单对应一个往来客户，避免财务归属不明确。
@@ -789,12 +776,27 @@ exports.createSalesOutbound = async (req, res) => {
         );
 
         if (orderCheck.length === 0) {
-          await connection.rollback();
-          return ResponseHandler.error(res, '关联的订单不存在', 'VALIDATION_ERROR', 400);
+          throw createValidationError('关联的订单不存在');
         }
       }
     }
 
+    // Inventory accounting locks materials before allocating its voucher number.
+    // Use the same order here so the FK insert cannot wait on materials while
+    // holding a coding_sequences lock needed by the accounting subscriber.
+    const lockedMaterialIds = [
+      ...new Set(
+        items
+          .map((item) => Number(item.material_id || item.product_id))
+          .filter((id) => Number.isSafeInteger(id) && id > 0)
+      ),
+    ].sort((a, b) => a - b);
+    if (lockedMaterialIds.length) {
+      await connection.query(
+        'SELECT id FROM materials WHERE id IN (?) AND deleted_at IS NULL ORDER BY id FOR SHARE',
+        [lockedMaterialIds]
+      );
+    }
     const outboundNo = await generateSalesOutboundNo(connection);
 
     const insertQuery = `
@@ -931,17 +933,13 @@ exports.createSalesOutbound = async (req, res) => {
                 await connection.query(detailQuery, [detailValues]);
               } catch (insertError) {
                 logger.error('插入明细数据失败:', insertError);
-                throw new Error('插入明细数据失败: ' + insertError.message, {
-                  cause: insertError,
-                });
+                throw insertError;
               }
             }
           }
         } catch (error) {
           logger.error('验证物料ID或插入明细时出错:', error);
-          throw new Error(`验证物料或插入明细时出错：${error.message}`, {
-            cause: error,
-          });
+          throw error;
         }
       } else {
         throw new Error('销售出库单没有有效物料明细');
@@ -976,32 +974,32 @@ exports.createSalesOutbound = async (req, res) => {
 
     await connection.commit();
 
-    ResponseHandler.success(
-      res,
-      {
-        message: '销售出库单创建成功',
-        id: outboundId,
-        outboundNo,
-      },
-      '创建成功',
-      201
-    );
+    return { message: '销售出库单创建成功', id: outboundId, outboundNo };
   } catch (error) {
     if (connection) {
       await connection.rollback();
     }
-    logger.error('创建销售出库单失败:', error);
-    ResponseHandler.error(
-      res,
-      error.message || '创建销售出库单失败',
-      error.cause?.code || error.code || 'SERVER_ERROR',
-      error.cause?.statusCode || error.statusCode || 500,
-      error.cause?.statusCode ? error.cause : error
-    );
+    throw error;
   } finally {
     if (connection) {
       connection.release();
     }
+  }
+};
+
+exports.createSalesOutbound = async (req, res) => {
+  try {
+    const result = await retryDeadlockedTransaction(() => createSalesOutboundRecord(req));
+    return ResponseHandler.success(res, result, '创建成功', 201);
+  } catch (error) {
+    logger.error('创建销售出库单失败:', error);
+    return ResponseHandler.error(
+      res,
+      error.message || '创建销售出库单失败',
+      error.code || 'SERVER_ERROR',
+      error.statusCode || 500,
+      error
+    );
   }
 };
 

@@ -5,9 +5,10 @@
     title="BOM成本明细与价格调整"
     mode="view"
     content-width="wide"
+    :loading="loading"
     :close-on-click-modal="true"
   >
-    <div v-loading="loading">
+    <div :aria-busy="loading">
       <div v-if="data.hasBom">
         <!-- BOM明细表格 -->
         <el-table :data="data.details" border stripe max-height="450">

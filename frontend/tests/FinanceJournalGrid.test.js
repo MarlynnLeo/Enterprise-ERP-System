@@ -16,7 +16,7 @@ const state = vi.hoisted(() => ({
   route: null
 }))
 vi.mock('@/api', () => ({ financeApi: state.api }))
-vi.mock('vue-router', () => ({ useRoute: () => state.route }))
+vi.mock('vue-router', () => ({ useRoute: () => state.route, useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 vi.mock('@/stores/finance', () => ({ useFinanceStore: () => ({ glConfig: ref({ documentTypes: [], entryStatuses: [] }), loadSettings: vi.fn() }) }))
 vi.mock('@/services/printService', () => ({ default: {} }))
 vi.mock('@/views/finance/gl/entries/EntryFormDialog.vue', () => ({ default: { template: '<div />' } }))

@@ -8,8 +8,15 @@ const DingtalkSyncService = require('../../../services/business/hr/dingtalkSyncS
 const HrService = require('../../../services/business/HrService');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const {
+  employeeInput,
+  attendanceInput,
+  validPeriod,
+} = require('../../../services/business/hr/hrInput');
+const { attendanceRuleValue } = require('../../../services/business/hr/attendanceRuleInput');
+const {
   buildAttendanceColumnMap,
   createEmployeeResolver,
+  normalizeAttendanceImportRow,
 } = require('../../../utils/hr/attendanceImport');
 
 const REQUEST_STATUS = {
@@ -133,27 +140,38 @@ const getEmployees = async (req, res) => {
 const createEmployee = async (req, res) => {
   try {
     // HTTP camel → DB snake
-    const data = mapKeysToSnake(req.body || {});
+    const data = employeeInput(req.body, { create: true });
     const insertData = {
       employee_no: data.employee_no,
       name: data.name,
-      id_card: data.id_card,
+      id_card: data.id_card ?? null,
       department_id: data.department_id || null,
       user_id: data.user_id || null,
       join_date: data.join_date || null,
       base_salary: data.base_salary || 0,
       split_base_salary: data.split_base_salary || 0,
       insurance_type: data.insurance_type || '有社有公',
+      employment_status: data.employment_status || 'active',
+      position_allowance: data.position_allowance ?? 0,
+      housing_allowance: data.housing_allowance ?? 0,
+      meal_allowance: data.meal_allowance ?? 0,
+      overtime_rate: data.overtime_rate ?? 0,
     };
 
-    const [result] = await pool.query('INSERT INTO hr_employees SET ?', insertData);
+    const [result] = await pool.query('INSERT INTO hr_employees SET ?', [insertData]);
     return ResponseHandler.success(res, { id: result.insertId }, '添加员工成功');
   } catch (error) {
     logger.error('[HR] 添加员工失败:', error);
     if (error.code === 'ER_DUP_ENTRY') {
       return ResponseHandler.error(res, '员工工号已存在', 'VALIDATION_ERROR', 400);
     }
-    return ResponseHandler.error(res, '添加员工失败', 'OPERATION_ERROR', 500, error);
+    return ResponseHandler.error(
+      res,
+      error.statusCode === 400 ? error.message : '添加员工失败',
+      error.statusCode === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR',
+      error.statusCode || 500,
+      error
+    );
   }
 };
 
@@ -163,7 +181,7 @@ const updateEmployee = async (req, res) => {
     if (!(await HrService.assertEmployeeAccess(req, id))) {
       return ResponseHandler.forbidden(res, '无权修改该员工信息');
     }
-    const data = mapKeysToSnake(req.body || {});
+    const data = employeeInput(req.body);
 
     const allowedFields = [
       'name',
@@ -186,11 +204,19 @@ const updateEmployee = async (req, res) => {
       if (data[field] !== undefined) updateData[field] = data[field];
     }
 
+    if (!Object.keys(updateData).length)
+      return ResponseHandler.error(res, '没有可更新的员工信息', 'VALIDATION_ERROR', 400);
     await pool.query('UPDATE hr_employees SET ? WHERE id = ?', [updateData, id]);
     return ResponseHandler.success(res, null, '更新员工信息成功');
   } catch (error) {
     logger.error('[HR] 更新员工信息失败:', error);
-    return ResponseHandler.error(res, '更新员工信息失败', 'OPERATION_ERROR', 500, error);
+    return ResponseHandler.error(
+      res,
+      error.statusCode === 400 ? error.message : '更新员工信息失败',
+      error.statusCode === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR',
+      error.statusCode || 500,
+      error
+    );
   }
 };
 
@@ -408,6 +434,22 @@ const createOvertimeRequest = async (req, res) => {
       );
     }
     if (!hours) return ResponseHandler.error(res, '请填写有效的加班时长', 'VALIDATION_ERROR', 400);
+    if (
+      Boolean(startTime) !== Boolean(endTime) ||
+      ((startTime || endTime) &&
+        (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime) ||
+          !/^([01]\d|2[0-3]):[0-5]\d$/.test(endTime) ||
+          startTime >= endTime))
+    ) {
+      return ResponseHandler.error(
+        res,
+        '请填写同日有效的起止时间，结束时间必须晚于开始时间',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+    if (hours > 24)
+      return ResponseHandler.error(res, '单日加班不能超过24小时', 'VALIDATION_ERROR', 400);
     if (!overtimeType) return ResponseHandler.error(res, '请选择加班类型', 'VALIDATION_ERROR', 400);
     if (!reason) return ResponseHandler.error(res, '请填写加班原因', 'VALIDATION_ERROR', 400);
 
@@ -471,11 +513,19 @@ const createOvertimeRequest = async (req, res) => {
 const getAttendance = async (req, res) => {
   try {
     const { period } = req.query;
-    if (!period)
-      return ResponseHandler.error(res, '请提供考勤周期(period)', 'VALIDATION_ERROR', 400);
+    if (!validPeriod(period))
+      return ResponseHandler.error(
+        res,
+        '请提供有效的考勤月份，格式 YYYY-MM',
+        'VALIDATION_ERROR',
+        400
+      );
 
     const result = await HrService.getAttendance({
       period,
+      employeeId: req.query.employeeId,
+      keyword: req.query.keyword || req.query.search,
+      status: req.query.status,
       page: req.query.page,
       pageSize: req.query.pageSize,
       req,
@@ -489,14 +539,7 @@ const getAttendance = async (req, res) => {
 
 const batchSaveAttendance = async (req, res) => {
   try {
-    const body = mapKeysToSnake(req.body || {});
-    const period = body.period;
-    const records = Array.isArray(req.body?.records)
-      ? req.body.records.map((r) => mapKeysToSnake(r || {}))
-      : body.records;
-    if (!period || !records || records.length === 0) {
-      return ResponseHandler.error(res, '参数错误', 'VALIDATION_ERROR', 400);
-    }
+    const { period, records } = attendanceInput(req.body);
 
     const connection = await pool.getConnection();
     try {
@@ -508,24 +551,26 @@ const batchSaveAttendance = async (req, res) => {
         }
         await connection.query(
           `
-          INSERT INTO hr_attendance (employee_id, period, days_in_month, leave_days, vacation_days, overtime_hours, full_attendance, status)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed')
+          INSERT INTO hr_attendance (employee_id, period, days_in_month, leave_days, vacation_days, overtime_hours, full_attendance, remark, status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')
           ON DUPLICATE KEY UPDATE
             days_in_month = VALUES(days_in_month),
             leave_days = VALUES(leave_days),
             vacation_days = VALUES(vacation_days),
             overtime_hours = VALUES(overtime_hours),
             full_attendance = VALUES(full_attendance),
+            remark = VALUES(remark),
             status = 'confirmed'
         `,
           [
             record.employee_id,
             period,
-            record.days_in_month || 21.75,
-            record.leave_days || 0,
-            record.vacation_days || 0,
-            record.overtime_hours || 0,
-            record.full_attendance || false,
+            record.days_in_month,
+            record.leave_days,
+            record.vacation_days,
+            record.overtime_hours,
+            record.full_attendance,
+            record.remark,
           ]
         );
       }
@@ -539,7 +584,13 @@ const batchSaveAttendance = async (req, res) => {
     }
   } catch (error) {
     logger.error('[HR] 保存考勤失败:', error);
-    return ResponseHandler.error(res, '保存考勤失败', 'OPERATION_ERROR', 500, error);
+    return ResponseHandler.error(
+      res,
+      error.statusCode === 400 ? error.message : '保存考勤失败',
+      error.statusCode === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR',
+      error.statusCode || 500,
+      error
+    );
   }
 };
 
@@ -548,8 +599,13 @@ const importAttendanceExcel = async (req, res) => {
   try {
     if (!req.file) return ResponseHandler.error(res, '请上传 Excel 文件', 'VALIDATION_ERROR', 400);
     const { period } = req.body;
-    if (!period)
-      return ResponseHandler.error(res, '请提供考勤周期(period)', 'VALIDATION_ERROR', 400);
+    if (!validPeriod(period))
+      return ResponseHandler.error(
+        res,
+        '请提供有效的考勤月份，格式 YYYY-MM',
+        'VALIDATION_ERROR',
+        400
+      );
 
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(req.file.buffer);
@@ -594,7 +650,12 @@ const importAttendanceExcel = async (req, res) => {
       for (const [column, key] of Object.entries(colIndexMap)) {
         parsed[key] = row[Number(column)] ?? '';
       }
-      return { parsed, employee: resolveEmployee(parsed, headerRowIdx + index + 2) };
+      const rowNumber = headerRowIdx + index + 2;
+      const employee = resolveEmployee(parsed, rowNumber);
+      return {
+        parsed: employee ? normalizeAttendanceImportRow(parsed, rowNumber) : null,
+        employee,
+      };
     });
 
     logger.debug('[HR] Excel import column mapping resolved', {
@@ -614,24 +675,10 @@ const importAttendanceExcel = async (req, res) => {
           continue;
         }
         const employeeId = employee.id;
-        const fullWorkDays = parseFloat(parsed.full_work_days) || 0;
-        const totalOT =
-          (parseFloat(parsed.normal_overtime) || 0) +
-          (parseFloat(parsed.saturday_overtime) || 0) +
-          (parseFloat(parsed.weekend_overtime) || 0);
-
-        // [修复 B1] leave_days 应从 personal + sick 计算，不从"天数合计"取
-        const personalLeave = parseFloat(parsed.personal_leave_days) || 0;
-        const sickLeave = parseFloat(parsed.sick_leave_days) || 0;
-        const leaveDays = personalLeave + sickLeave;
-
-        // [修复 D1] 满勤判断：迟到=0 且 缺卡=0 且 请假=0
-        const lateCount = parseInt(parsed.late_count) || 0;
-        const missingCount = parseInt(parsed.missing_punch_count) || 0;
-        const isFullAtt = lateCount === 0 && missingCount === 0 && leaveDays === 0 ? 1 : 0;
-
-        // [修复 B2] days_in_month 使用法定月计薪天数 21.75，不从 Excel 全勤天数取
-        const standardDaysInMonth = 21.75;
+        if (!(await HrService.assertEmployeeAccess(req, employeeId, connection))) {
+          await connection.rollback();
+          return ResponseHandler.forbidden(res, '包含无权访问的员工考勤记录');
+        }
 
         await connection.query(
           `
@@ -660,25 +707,25 @@ const importAttendanceExcel = async (req, res) => {
           [
             employeeId,
             period,
-            fullWorkDays,
-            parseFloat(parsed.actual_work_days) || 0,
-            parseFloat(parsed.absent_from_position) || 0,
-            personalLeave,
-            sickLeave,
-            parseFloat(parsed.total_leave_days) || 0,
-            parseFloat(parsed.public_holiday_days) || 0,
-            lateCount,
-            missingCount,
-            parseInt(parsed.total_violation_count) || 0,
-            parseFloat(parsed.serious_late_overtime) || 0,
-            parseFloat(parsed.normal_overtime) || 0,
-            parseFloat(parsed.saturday_overtime) || 0,
-            parseFloat(parsed.weekend_overtime) || 0,
-            standardDaysInMonth,
-            leaveDays,
-            parseFloat(parsed.public_holiday_days) || 0,
-            totalOT,
-            isFullAtt,
+            parsed.full_work_days,
+            parsed.actual_work_days,
+            parsed.absent_from_position,
+            parsed.personal_leave_days,
+            parsed.sick_leave_days,
+            parsed.total_leave_days,
+            parsed.public_holiday_days,
+            parsed.late_count,
+            parsed.missing_punch_count,
+            parsed.total_violation_count,
+            parsed.serious_late_overtime,
+            parsed.normal_overtime,
+            parsed.saturday_overtime,
+            parsed.weekend_overtime,
+            parsed.days_in_month,
+            parsed.leave_days,
+            parsed.vacation_days,
+            parsed.overtime_hours,
+            parsed.full_attendance,
             parsed.remark || null,
           ]
         );
@@ -888,28 +935,99 @@ const getAttendanceRules = async (req, res) => {
   }
 };
 
-const updateAttendanceRule = async (req, res) => {
+const saveAttendanceRules = async (rules, res) => {
+  let connection;
+  let transactionStarted = false;
   try {
-    const { id } = req.params;
-    const body = mapKeysToSnake(req.body || {});
-    const rule_value = body.rule_value;
-    const description = body.description;
-    if (!rule_value) return ResponseHandler.error(res, '规则值不能为空', 'VALIDATION_ERROR', 400);
-
-    await pool.query(
-      'UPDATE hr_attendance_rules SET rule_value = ?, description = ? WHERE id = ?',
-      [
-        typeof rule_value === 'string' ? rule_value : JSON.stringify(rule_value),
-        description || '',
-        id,
-      ]
+    if (!Array.isArray(rules) || !rules.length || rules.length > 100) {
+      return ResponseHandler.error(res, '请提供1至100条考勤规则', 'VALIDATION_ERROR', 400);
+    }
+    const ids = new Set();
+    const inputs = rules
+      .map((raw) => {
+        const rule = mapKeysToSnake(raw || {});
+        const id = Number(rule.id);
+        if (
+          !['number', 'string'].includes(typeof rule.id) ||
+          !Number.isSafeInteger(id) ||
+          id < 1 ||
+          ids.has(id)
+        ) {
+          const error = new Error('考勤规则ID无效或重复');
+          error.statusCode = 400;
+          throw error;
+        }
+        ids.add(id);
+        const value = attendanceRuleValue(rule.rule_value);
+        if (
+          rule.description !== undefined &&
+          (typeof rule.description !== 'string' || rule.description.length > 2000)
+        ) {
+          const error = new Error('规则说明必须为2000字以内文本');
+          error.statusCode = 400;
+          throw error;
+        }
+        return { id, value, description: rule.description };
+      })
+      .sort((a, b) => a.id - b.id);
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const [rows] = await connection.query(
+      `SELECT id, rule_key, rule_value, description FROM hr_attendance_rules WHERE id IN (${inputs.map(() => '?').join(',')}) ORDER BY id FOR UPDATE`,
+      inputs.map((rule) => rule.id)
     );
+    const existing = new Map(rows.map((row) => [Number(row.id), row]));
+    if (inputs.some((rule) => !existing.has(rule.id))) {
+      const error = new Error('考勤规则不存在，请重新加载');
+      error.statusCode = 404;
+      throw error;
+    }
+    // Validate the complete batch before its first write; omitted fields retain their stored values.
+    const changes = inputs.map((rule) => {
+      const row = existing.get(rule.id);
+      let previous;
+      try {
+        previous = attendanceRuleValue(row.rule_value);
+      } catch {
+        previous = {};
+      }
+      return {
+        ...rule,
+        value: attendanceRuleValue(
+          { ...previous, ...rule.value },
+          { ruleKey: row.rule_key, requireFields: true }
+        ),
+        description: rule.description === undefined ? row.description : rule.description,
+      };
+    });
+    for (const rule of changes) {
+      await connection.query(
+        'UPDATE hr_attendance_rules SET rule_value = ?, description = ? WHERE id = ?',
+        [JSON.stringify(rule.value), rule.description, rule.id]
+      );
+    }
+    await connection.commit();
     return ResponseHandler.success(res, null, '规则更新成功');
   } catch (error) {
+    if (transactionStarted) await connection.rollback();
+    if ([400, 404].includes(error.statusCode))
+      return ResponseHandler.error(
+        res,
+        error.message,
+        error.statusCode === 404 ? 'NOT_FOUND' : 'VALIDATION_ERROR',
+        error.statusCode
+      );
     logger.error('[HR] 更新规则失败:', error);
     return ResponseHandler.error(res, '更新规则失败', 'OPERATION_ERROR', 500, error);
+  } finally {
+    if (connection) connection.release();
   }
 };
+
+const updateAttendanceRule = (req, res) =>
+  saveAttendanceRules([{ ...(req.body || {}), id: req.params.id }], res);
+const updateAttendanceRules = (req, res) => saveAttendanceRules(req.body?.rules, res);
 
 module.exports = {
   getEmployees,
@@ -931,5 +1049,6 @@ module.exports = {
   batchConfirmSalary,
   exportSalary,
   getAttendanceRules,
+  updateAttendanceRules,
   updateAttendanceRule,
 };

@@ -8,7 +8,7 @@ import ExcelJS from 'exceljs'
 const mocks = vi.hoisted(() => ({ getLedger: vi.fn(), getLedgerOptions: vi.fn(), print: vi.fn(), warning: vi.fn(), error: vi.fn() }))
 vi.mock('@/api/finance', () => ({ financeApi: { reports: { getLedger: mocks.getLedger, getLedgerOptions: mocks.getLedgerOptions } } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/services/printService', () => ({ default: { printDocument: mocks.print } }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: { warning: mocks.warning, error: mocks.error, success: vi.fn() } }))
 

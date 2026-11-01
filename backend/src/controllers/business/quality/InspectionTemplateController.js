@@ -119,6 +119,125 @@ class InspectionTemplateController {
     }
   }
 
+  async assertNoDuplicateMaterialTemplate(
+    inspectionType,
+    materialIds = [],
+    excludeId = null,
+    transaction = null
+  ) {
+    if (!materialIds || materialIds.length === 0) return;
+    const cleanIds = [
+      ...new Set(materialIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)),
+    ];
+    if (cleanIds.length === 0) return;
+    cleanIds.sort((a, b) => a - b);
+    // Serialize overlapping material ranges before the current locking read.
+    // An earlier non-locking lookup may have established an older transaction snapshot.
+    if (transaction) {
+      const [materials] = await db.sequelize.query(
+        `SELECT id FROM materials WHERE id IN (${cleanIds.map(() => '?').join(', ')}) ORDER BY id FOR UPDATE`,
+        { replacements: cleanIds, transaction }
+      );
+      if (materials.length !== cleanIds.length) {
+        throw InspectionTemplateResolver.createValidationError(
+          '适用物料包含不存在的编号，请重新选择物料'
+        );
+      }
+    }
+
+    for (const matId of cleanIds) {
+      const matchCond = this.buildMaterialMatchCondition(matId, false);
+      const where = {
+        inspection_type: inspectionType,
+        status: 'active',
+        is_general: false,
+        ...matchCond,
+      };
+      if (excludeId) {
+        where.id = { [Op.ne]: excludeId };
+      }
+
+      const existing = await db.InspectionTemplate.findOne({
+        where,
+        attributes: ['id', 'template_code', 'template_name'],
+        transaction,
+        ...(transaction ? { lock: true } : {}),
+      });
+
+      if (existing) {
+        const [matRows] = await db.sequelize.query(
+          'SELECT code, name FROM materials WHERE id = ? LIMIT 1',
+          { replacements: [matId], transaction }
+        );
+        const matLabel =
+          matRows.length > 0 ? `「${matRows[0].code} ${matRows[0].name}」` : `ID=${matId}`;
+        const typeLabel =
+          inspectionType === 'incoming'
+            ? '来料检验'
+            : inspectionType === 'process'
+              ? '过程检验'
+              : inspectionType === 'final'
+                ? '成品检验'
+                : '首件检验';
+        throw InspectionTemplateResolver.createValidationError(
+          `物料 ${matLabel} 已存在生效中的${typeLabel}模板「${existing.template_name} (${existing.template_code})」，不可重复创建！如需调整标准，请直接编辑现有模板。`
+        );
+      }
+    }
+  }
+
+  // 获取已被生效专属模板占用的物料ID及其模板信息（用于前端防重阻断与状态展示）
+  async getOccupiedMaterials(req, res) {
+    try {
+      const { inspection_type: inspectionType } = mapKeysToSnake(req.query || {});
+      const where = {
+        status: 'active',
+        is_general: false,
+      };
+      if (inspectionType) {
+        where.inspection_type = inspectionType;
+      }
+
+      const templates = await db.InspectionTemplate.findAll({
+        where,
+        attributes: [
+          'id',
+          'template_code',
+          'template_name',
+          'inspection_type',
+          'material_type',
+          'material_types',
+        ],
+        order: [['id', 'ASC']],
+      });
+
+      const map = {};
+      const list = [];
+
+      templates.forEach((t) => {
+        let ids = InspectionTemplateResolver.normalizeMaterialIds(t.material_types);
+        if (t.material_type) ids.push(Number(t.material_type));
+        ids = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
+        ids.forEach((matId) => {
+          const item = {
+            templateId: t.id,
+            templateCode: t.template_code,
+            templateName: t.template_name,
+            inspectionType: t.inspection_type,
+            materialId: matId,
+          };
+          list.push(item);
+          map[`${t.inspection_type}_${matId}`] = item;
+        });
+      });
+
+      ResponseHandler.success(res, { list, map }, '获取已占用物料模板映射成功');
+    } catch (error) {
+      logger.error('获取已占用物料模板映射失败:', error);
+      ResponseHandler.error(res, '获取已占用物料模板映射失败', 'SERVER_ERROR', 500, error);
+    }
+  }
+
   normalizeItemValue(value) {
     return value === undefined || value === null || value === '' ? null : String(value);
   }
@@ -177,8 +296,26 @@ class InspectionTemplateController {
       }
     }
 
+    const whereConditions = {
+      item_name: payload.item_name,
+      standard: payload.standard,
+      type: payload.type,
+      is_critical: payload.is_critical ? 1 : 0,
+    };
+    if (payload.method) {
+      whereConditions.method = payload.method;
+    } else {
+      whereConditions.method = { [Op.or]: [null, ''] };
+    }
+    if (payload.dimension_value !== null && payload.dimension_value !== undefined) {
+      whereConditions.dimension_value = payload.dimension_value;
+    } else {
+      whereConditions.dimension_value = null;
+    }
+
     const existingItem = await db.InspectionItem.findOne({
-      where: payload,
+      where: whereConditions,
+      order: [['id', 'ASC']],
       transaction,
     });
     if (existingItem) {
@@ -197,7 +334,7 @@ class InspectionTemplateController {
          AND status = 'active'
          AND is_general = 1
          AND id <> ?
-       LIMIT 1`,
+       LIMIT 1${transaction ? ' FOR UPDATE' : ''}`,
       { replacements: [inspectionType, templateId || 0], transaction }
     );
 
@@ -614,6 +751,15 @@ class InspectionTemplateController {
       const isGeneralTemplate = normalizedDefinition.isGeneral;
       const isDefaultTemplate = normalizedDefinition.isDefault;
 
+      if (!isGeneralTemplate && normalizedDefinition.materialTypes?.length > 0) {
+        await this.assertNoDuplicateMaterialTemplate(
+          inspection_type,
+          normalizedDefinition.materialTypes,
+          null,
+          t
+        );
+      }
+
       // 创建模板
       const template = await db.InspectionTemplate.create(
         {
@@ -635,12 +781,15 @@ class InspectionTemplateController {
         { transaction: t }
       );
 
-      // 创建/或复用检验项目
+      // 创建/或复用检验项目（单模板内去重）
       const mappingPromises = [];
+      const seenItemIds = new Set();
 
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         const itemId = await this.resolveTemplateItemId(item, t);
+        if (seenItemIds.has(itemId)) continue;
+        seenItemIds.add(itemId);
 
         // 创建模板-项目关联
         mappingPromises.push(
@@ -648,7 +797,7 @@ class InspectionTemplateController {
             {
               template_id: template.id,
               item_id: itemId,
-              sort_order: i,
+              sort_order: seenItemIds.size - 1,
             },
             { transaction: t }
           )
@@ -694,6 +843,15 @@ class InspectionTemplateController {
       const isGeneralTemplate = normalizedDefinition.isGeneral;
       let isDefaultTemplate = normalizedDefinition.isDefault;
 
+      if (!isGeneralTemplate && normalizedDefinition.materialTypes?.length > 0) {
+        await this.assertNoDuplicateMaterialTemplate(
+          inspection_type,
+          normalizedDefinition.materialTypes,
+          id,
+          t
+        );
+      }
+
       // 更新模板基本信息
       if (existingTemplate.status === 'active' && isGeneralTemplate) {
         await this.assertNoOtherActiveGeneralTemplate(inspection_type, id, t);
@@ -728,12 +886,15 @@ class InspectionTemplateController {
         transaction: t,
       });
 
-      // 创建/或复用检验项目
+      // 创建/或复用检验项目（单模板内去重）
       const mappingPromises = [];
+      const seenItemIds = new Set();
 
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         const itemId = await this.resolveTemplateItemId(item, t);
+        if (seenItemIds.has(itemId)) continue;
+        seenItemIds.add(itemId);
 
         // 创建模板-项目关联
         mappingPromises.push(
@@ -741,7 +902,7 @@ class InspectionTemplateController {
             {
               template_id: id,
               item_id: itemId,
-              sort_order: i,
+              sort_order: seenItemIds.size - 1,
             },
             { transaction: t }
           )
@@ -810,6 +971,25 @@ class InspectionTemplateController {
         if (template.is_general) {
           await this.assertNoOtherActiveGeneralTemplate(template.inspection_type, template.id, t);
           await this.enforceDefaultGeneralTemplate(template.inspection_type, template.id, t);
+        } else {
+          const materialIds = InspectionTemplateResolver.normalizeMaterialIds(
+            template.material_types
+          );
+          if (template.material_type) materialIds.push(Number(template.material_type));
+          if (
+            !materialIds.length ||
+            materialIds.some((value) => !Number.isSafeInteger(value) || value <= 0)
+          ) {
+            throw InspectionTemplateResolver.createValidationError(
+              '非通用模板必须选择有效的适用物料后才能启用'
+            );
+          }
+          await this.assertNoDuplicateMaterialTemplate(
+            template.inspection_type,
+            materialIds,
+            template.id,
+            t
+          );
         }
       }
 
@@ -884,38 +1064,23 @@ class InspectionTemplateController {
         { transaction: t }
       );
 
-      // 复制检验项目
-      const createdItems = await Promise.all(
-        originalTemplate.InspectionItems.map((item) =>
-          db.InspectionItem.create(
-            {
-              item_name: item.item_name,
-              standard: item.standard,
-              method: item.method,
-              type: item.type,
-              is_critical: item.is_critical,
-              dimension_value: item.dimension_value,
-              tolerance_upper: item.tolerance_upper,
-              tolerance_lower: item.tolerance_lower,
-            },
-            { transaction: t }
-          )
-        )
-      );
-
-      // 创建新的模板-项目关联
-      await Promise.all(
-        createdItems.map((item, index) =>
+      // 复制检验项目（直接复用已有检验项，避免制造重复项）
+      const mappingPromises = [];
+      for (let index = 0; index < originalTemplate.InspectionItems.length; index++) {
+        const item = originalTemplate.InspectionItems[index];
+        const itemId = item.id || (await this.resolveTemplateItemId(item, t));
+        mappingPromises.push(
           db.TemplateItemMapping.create(
             {
               template_id: newTemplate.id,
-              item_id: item.id,
+              item_id: itemId,
               sort_order: index,
             },
             { transaction: t }
           )
-        )
-      );
+        );
+      }
+      await Promise.all(mappingPromises);
 
       await t.commit();
 
@@ -1201,6 +1366,15 @@ class InspectionTemplateController {
     const resolvedTemplateCode = normalizedTemplateCode || (await generateTemplateCode('IT', db));
     await this.assertTemplateCodeAvailable(resolvedTemplateCode, null, transaction);
 
+    if (!normalizedDefinition.isGeneral && normalizedDefinition.materialTypes?.length > 0) {
+      await this.assertNoDuplicateMaterialTemplate(
+        inspection_type,
+        normalizedDefinition.materialTypes,
+        null,
+        transaction
+      );
+    }
+
     const template = await db.InspectionTemplate.create(
       {
         template_code: resolvedTemplateCode,
@@ -1221,16 +1395,19 @@ class InspectionTemplateController {
       { transaction }
     );
 
-    // 关联/创建检验项
+    // 关联/创建检验项（单模板内去重）
+    const seenItemIds = new Set();
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const itemId = await this.resolveTemplateItemId(item, transaction);
+      if (seenItemIds.has(itemId)) continue;
+      seenItemIds.add(itemId);
 
       await db.TemplateItemMapping.create(
         {
           template_id: template.id,
           item_id: itemId,
-          sort_order: i,
+          sort_order: seenItemIds.size - 1,
         },
         { transaction }
       );

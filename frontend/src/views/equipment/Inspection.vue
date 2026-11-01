@@ -2,6 +2,7 @@
   <EquipmentRecordPage
     title="设备点检记录"
     api-method="getInspections"
+    record-kind="inspection"
     :columns="columns"
     :status-options="statusOptions"
     :status-labels="statusLabels"

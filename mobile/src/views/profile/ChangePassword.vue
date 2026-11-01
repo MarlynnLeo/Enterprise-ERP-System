@@ -15,6 +15,7 @@
       <Form ref="formRef" :model="form" :rules="rules" label-width="100px">
         <Field
           v-model="form.currentPassword"
+          :disabled="saving || completed"
           name="currentPassword"
           label="当前密码"
           type="password"
@@ -23,6 +24,7 @@
         />
         <Field
           v-model="form.newPassword"
+          :disabled="saving || completed"
           name="newPassword"
           label="新密码"
           type="password"
@@ -31,6 +33,7 @@
         />
         <Field
           v-model="form.confirmPassword"
+          :disabled="saving || completed"
           name="confirmPassword"
           label="确认密码"
           type="password"
@@ -47,14 +50,14 @@
 
       <!-- 保存按钮 -->
       <div class="action-buttons">
-        <Button type="primary" block @click="handleSave" :loading="saving"> 修改密码 </Button>
+        <Button type="primary" block @click="handleSave" :disabled="completed" :loading="saving"> 修改密码 </Button>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-  import { ref, reactive, computed } from 'vue'
+  import { ref, reactive, computed, onBeforeUnmount } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
   import {
     NavBar,
@@ -75,6 +78,9 @@
   const isForced = computed(() => route.query.forced === '1' || authStore.mustChangePassword)
   const formRef = ref(null)
   const saving = ref(false)
+  const completed = ref(false)
+  let disposed = false
+  onBeforeUnmount(() => { disposed = true })
 
   // 表单数据
   const form = reactive({
@@ -100,9 +106,13 @@
 
   // 保存修改
   const handleSave = async () => {
+    if (saving.value || completed.value || disposed) return
+    saving.value = true
+    let loadingToast
     try {
       // 表单验证
       await formRef.value.validate()
+      const snapshot = { currentPassword: form.currentPassword, newPassword: form.newPassword }
 
       if (!isForced.value) {
         await showConfirmDialog({
@@ -111,32 +121,29 @@
         })
       }
 
-      saving.value = true
-      const loadingToast = showLoadingToast({
+      if (disposed) return
+      loadingToast = showLoadingToast({
         message: '修改中...',
         forbidClick: true
       })
 
-      await authApi.changePassword({
-        currentPassword: form.currentPassword,
-        newPassword: form.newPassword
-      })
+      await authApi.changePassword(snapshot)
 
-      loadingToast.close()
-      showToast('密码修改成功，请重新登录')
+      completed.value = true
+      if (!disposed) showToast('密码修改成功，请重新登录')
 
       // 清除登录状态并跳转到登录页
-      authStore.logout()
-      router.replace('/login')
+      await authStore.logout()
+      if (!disposed) router.replace('/login')
     } catch (error) {
-      if (error === 'cancel') {
+      if (['cancel', 'close'].includes(error) || Array.isArray(error) || disposed) {
         // 用户取消
         return
       }
-      console.error('修改密码失败:', error)
       showToast(getApiErrorMessage(error, '修改失败，请重试'))
     } finally {
       saving.value = false
+      loadingToast?.close()
     }
   }
 </script>

@@ -9,6 +9,7 @@ const { ResponseHandler } = require('../../../utils/responseHandler');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const { logger } = require('../../../utils/logger');
 const { summarizeCurrencyGroups } = require('../../../services/finance/partyCurrencySummary');
+const { createSettlementAccountsHandler } = require('./settlementAccountsController');
 
 const apModel = require('../../../models/ap');
 const db = require('../../../config/db');
@@ -1164,6 +1165,8 @@ const apController = {
   /**
    * 获取未付清的应付账款发票列表（用于支付选择）
    */
+  getPaymentAccounts: createSettlementAccountsHandler('付款'),
+
   getUnpaidInvoices: async (req, res) => {
     try {
       const invoices = await apModel.getUnpaidInvoices();

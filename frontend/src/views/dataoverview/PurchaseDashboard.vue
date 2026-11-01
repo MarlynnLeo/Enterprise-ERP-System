@@ -124,6 +124,7 @@
             :empty-text="purchaseOrders.length === 0 ? '暂无采购订单' : '没有匹配的数据'"
             @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewOrder(row.id))"
           >
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="orderNo" label="订单编号" min-width="140" show-overflow-tooltip />
             <el-table-column label="订单日期" min-width="120">
               <template #default="scope">
@@ -201,6 +202,7 @@ const router = useRouter()
 
 // 状态定义
 const loading = ref(false)
+let loadVersion = 0
 const loadError = ref('')
 const lastUpdated = ref(null)
 const timeRange = ref('6') // '6' | '12'
@@ -427,6 +429,7 @@ async function renderCharts() {
 
 // 加载采购概览与订单数据
 async function loadData() {
+  const version = ++loadVersion
   loading.value = true
   loadError.value = ''
   try {
@@ -439,6 +442,7 @@ async function loadData() {
         order: 'desc'
       })
     ])
+    if (version !== loadVersion) return
 
     if (statsRes.status === 'fulfilled' && statsRes.value) {
       const data = parseDataObject(statsRes.value) || {}
@@ -470,10 +474,11 @@ async function loadData() {
     if (!failures.length) lastUpdated.value = new Date()
     await renderCharts()
   } catch (error) {
+    if (version !== loadVersion) return
     console.error('加载采购概览数据失败:', error)
     loadError.value = '采购概览加载失败，请点击刷新重试。'
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 
@@ -488,6 +493,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  loadVersion += 1
   destroyCharts()
 })
 </script>

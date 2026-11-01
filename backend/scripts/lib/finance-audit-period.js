@@ -46,8 +46,14 @@ module.exports = async function periodFlows(h) {
     assert.equal(Number((await one('SELECT is_reversed FROM gl_entries WHERE id=?',[row.gl_entry_id])).is_reversed),1);
   });
   await test('TAX-RETURN-CREATE','税务','增值税申报按已认证销项和已抵扣进项重算',async()=>{
-    ctx.taxReturn=http(await call('post','/api/finance/tax/returns',{return_period:today.slice(0,7),return_type:'增值税',remark:prefix}),201);
+    // This isolated DB starts with no historical tax returns or opening VAT
+    // balances. Declare that verified zero baseline through the actual API.
+    assert.equal(Number((await one('SELECT COUNT(*) n FROM tax_returns')).n), 0);
+    const openingCreditNote = `${prefix} 隔离测试库首次申报：历史税务申报和期初税额均未导入，核对期初留抵为0`;
+    ctx.taxReturn=http(await call('post','/api/finance/tax/returns',{return_period:today.slice(0,7),return_type:'增值税',opening_input_credit:0,opening_credit_note:openingCreditNote,remark:prefix}),201);
     const d=http(await call('get',`/api/finance/tax/returns/${ctx.taxReturn.id}`));evidence(d);
+    const stored = await one('SELECT opening_input_credit,opening_credit_note FROM tax_returns WHERE id=?', [ctx.taxReturn.id]);
+    equalMoney(stored.opening_input_credit, 0); assert.equal(stored.opening_credit_note, openingCreditNote);
     const expected=await one("SELECT COALESCE(SUM(CASE WHEN invoice_type='销项' AND status IN ('已认证','已抵扣') THEN tax_amount ELSE 0 END),0) output,COALESCE(SUM(CASE WHEN invoice_type='进项' AND status='已抵扣' THEN tax_amount ELSE 0 END),0) input FROM tax_invoices WHERE invoice_date BETWEEN ? AND ?",[calendar.periodStart,calendar.periodEnd]);
     ctx.taxPayable=Math.max(0,Number(expected.output)-Number(expected.input));equalMoney(d.taxPayable,ctx.taxPayable);
   });
@@ -61,6 +67,19 @@ module.exports = async function periodFlows(h) {
   await test('TAX-RETURN-VOID','税务','作废缴税恢复银行余额并支持重缴',async()=>{
     const before=await bankBalance(ctx.bankIds[0]);http(await call('post',`/api/finance/tax/returns/${ctx.taxReturn.id}/void-payment`,{void_reason:prefix},reviewer.api));equalMoney(await bankBalance(ctx.bankIds[0]),before+ctx.taxPayable);
     http(await call('post',`/api/finance/tax/returns/${ctx.taxReturn.id}/pay`,{paymentDate:today,bankAccountId:ctx.bankIds[0]},finance.api));equalMoney(await bankBalance(ctx.bankIds[0]),before);
+  });
+  await test('TAX-RETURN-REOPEN', '税务', '变更红字税票前先作废缴款并通过正式接口撤回申报', async () => {
+    const taxReturn = need(ctx.taxReturn, '已缴纳税务申报');
+    const payment = need(await one('SELECT b.id,b.bank_account_id,b.is_reconciled FROM bank_transactions b JOIN tax_returns t ON t.id=b.tax_return_id AND t.gl_entry_id=b.gl_entry_id WHERE t.id=?', [taxReturn.id]), '当前税款缴纳银行流水');
+    if (Number(payment.is_reconciled) === 1) http(await call('post', '/api/finance/cash/reconciliation/cancel-reconciled', { transactionId: payment.id, accountId: payment.bank_account_id }, reviewer.api));
+    assert.equal(Number((await one('SELECT is_reconciled FROM bank_transactions WHERE id=?', [payment.id])).is_reconciled), 0);
+    assert.equal(Number((await one('SELECT COUNT(*) n FROM bank_reconciliation_matches WHERE bank_transaction_id=?', [payment.id])).n), 0);
+    const before = await bankBalance(ctx.bankIds[0]);
+    http(await call('post', `/api/finance/tax/returns/${taxReturn.id}/void-payment`, { void_reason: `${prefix} 继续红字税票场景前撤回缴款` }, reviewer.api));
+    equalMoney(await bankBalance(ctx.bankIds[0]), before + ctx.taxPayable);
+    http(await call('post', `/api/finance/tax/returns/${taxReturn.id}/reopen`, { reason: `${prefix} 原申报已完整验证，撤回后继续验证红字税票` }, reviewer.api));
+    const row = await one('SELECT status,tax_paid,gl_entry_id,declaration_date FROM tax_returns WHERE id=?', [taxReturn.id]);
+    assert.equal(row.status, '草稿'); equalMoney(row.tax_paid, 0); assert.equal(row.gl_entry_id, null); assert.equal(row.declaration_date, null); evidence(row);
   });
 
   await test('BUDGET-EXPENSE-FIXTURE','预算执行','建立采用预算科目的已批费用',async()=>{
@@ -222,7 +241,7 @@ module.exports = async function periodFlows(h) {
     need(ctx.periodClosed,'完成过关账');http(await call('post',`/api/finance/gl/closing/execute/${ctx.periodId}`,{},finance.api));assert.equal(Number((await one('SELECT is_closed FROM gl_periods WHERE id=?',[ctx.periodId])).is_closed),1);
     evidence(http(await call('get',`/api/finance/gl/closing/history/${ctx.periodId}`)));http(await call('patch',`/api/finance/periods/${ctx.periodId}/reopen`,{},reviewer.api));
   });
-  await test('FINANCE-INTEGRITY','最终账务核对','完整流程后14项总账、余额及凭证关联规则无异常',async()=>{
+  await test('FINANCE-INTEGRITY','最终账务核对','完整流程后所有总账、余额及凭证关联规则无异常',async()=>{
     const rules=require('../../src/services/business/DataConsistencyRules').consistencyRules.filter(rule=>/^(gl|finance)\./.test(rule.id));
     const results=[];for(const rule of rules){const found=await rows(rule.sql);results.push({id:rule.id,count:found.length,rows:found});}
     evidence(results);assert.deepEqual(results.filter(r=>r.count>0),[]);

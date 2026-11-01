@@ -2843,6 +2843,7 @@ class FinanceIntegrationService {
         .filter(([, balance]) => balance !== 0)
         .map(([accountId, balance]) => ({
           account_id: accountId,
+          customer_id: salesExchange.customer_id,
           debit_amount: Math.max(balance, 0),
           credit_amount: Math.max(-balance, 0),
           description,

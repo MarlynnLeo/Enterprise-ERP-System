@@ -12,6 +12,7 @@ function connectionFixture({ numberingError, missingRule = false, existing = nul
           business_type: params[0], prefix: params[0].endsWith('reversal') ? 'RPST' : 'PST',
           date_format: '', separator: '-', sequence_length: 4,
           reset_cycle: 'none', initial_value: 1, step: 1,
+          is_active: 1,
         }]];
       }
       if (sql.includes('INSERT INTO coding_sequences')) return [{ affectedRows: 1, insertId: 1 }];

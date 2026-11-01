@@ -14,31 +14,28 @@
   import dayjs from 'dayjs'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { hrApi } from '@/api'
-  import { filterByKeyword, getResponseList, toPagedResponse } from '@/utils/apiHelper'
 
   const router = useRouter()
 
   const pageConfig = computed(() => ({
     title: '考勤记录',
-    searchPlaceholder: '搜索员工或日期',
+    searchPlaceholder: '搜索员工、工号或部门',
 
     filterTabs: [
       { label: '全部', value: 'all' },
-      { label: '正常', value: 'normal' },
-      { label: '迟到', value: 'late' },
-      { label: '早退', value: 'early' },
-      { label: '缺卡', value: 'missing' }
+      { label: '待确认', value: 'pending' },
+      { label: '已确认', value: 'confirmed' }
     ],
 
     fields: {
       id: 'id',
-      title: 'empName',
+      title: 'name',
       subtitle: 'period',
       icon: 'calendar-o',
       status: 'status',
 
       details: [
-        { label: '部门', field: 'department' },
+        { label: '部门', field: 'departmentName' },
         { label: '应出勤', field: 'daysInMonth', suffix: '天' },
         { label: '请假/缺勤', field: 'leaveDays', suffix: '天' },
         { label: '加班', field: 'overtimeHours', suffix: '小时' }
@@ -49,6 +46,7 @@
           field: 'status',
           type: 'status',
           map: {
+            pending: { text: '待确认', color: 'warning' },
             draft: { text: '草稿', color: 'warning' },
             confirmed: { text: '已确认', color: 'success' },
             normal: { text: '正常', color: 'success' }
@@ -58,23 +56,12 @@
     },
 
     headerActions: [
-      { icon: 'passed', label: '手动补卡', action: 'create', handler: () => router.push('/hr/attendance/manual') }
+      { icon: 'passed', label: '月度考勤调整', action: 'create', permission: 'hr:attendance:update', handler: () => router.push('/hr/attendance/manual') }
     ]
   }))
 
   const loadAttendance = async (params = {}) => {
-    const response = await hrApi.getAttendance({ period: dayjs().format('YYYY-MM') })
-    const records = getResponseList(response).map((row) => ({
-      id: row.id,
-      empName: row.name || row.employeeName || '',
-      period: row.period || '',
-      department: row.departmentName || '',
-      daysInMonth: row.daysInMonth ?? 0,
-      leaveDays: row.leaveDays ?? row.totalLeaveDays ?? 0,
-      overtimeHours: row.overtimeHours ?? 0,
-      status: row.status || 'normal'
-    }))
-
-    return toPagedResponse(filterByKeyword(records, params.search, ['empName', 'period', 'department']))
+    return hrApi.getAttendance({ period: dayjs().format('YYYY-MM'), page: params.page, pageSize: params.pageSize,
+      keyword: params.search, status: params.status === 'all' ? undefined : params.status })
   }
 </script>

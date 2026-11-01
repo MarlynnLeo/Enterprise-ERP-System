@@ -56,6 +56,140 @@ const bankOutflowTypes = [
   'fee',
 ];
 
+// All GL amounts are CNY. Invoice/settlement amounts remain original currency;
+// never compare their USD amounts directly with a CNY voucher total.
+const voucherTotalsSql = `
+  SELECT entry_id, COUNT(*) AS item_count,
+         ROUND(SUM(COALESCE(debit_amount, 0)), 2) AS debit_total,
+         ROUND(SUM(COALESCE(credit_amount, 0)), 2) AS credit_total,
+         SUM(CASE WHEN debit_amount IS NULL OR credit_amount IS NULL
+           OR debit_amount < 0 OR credit_amount < 0
+           OR (debit_amount > 0 AND credit_amount > 0)
+           OR (debit_amount = 0 AND credit_amount = 0)
+           THEN 1 ELSE 0 END) AS invalid_items
+  FROM gl_entry_items GROUP BY entry_id`;
+const validPostedVouchersSql = `
+  SELECT e.id FROM gl_entries e
+  JOIN (${voucherTotalsSql}) totals ON totals.entry_id = e.id
+  WHERE e.is_posted = 1 AND e.status = 'posted' AND COALESCE(e.is_reversed, 0) = 0
+    AND totals.item_count >= 2 AND totals.invalid_items = 0
+    AND totals.debit_total > 0 AND totals.debit_total = totals.credit_total`;
+const inactiveFinanceStatuses = ['void', 'cancelled', '已取消', '作废', '已作废'];
+
+function invoiceSettlementBalanceSql(kind) {
+  const settlement = kind === 'ar' ? 'receipt' : 'payment';
+  return `
+    SELECT i.id, i.invoice_number, i.currency_code, i.total_amount, i.paid_amount,
+           i.balance_amount, COALESCE(settled.original_amount, 0) AS settled_original_amount,
+           COALESCE(settled.base_amount, 0) AS settled_base_amount
+    FROM ${kind}_invoices i
+    LEFT JOIN (
+      SELECT si.invoice_id,
+             ROUND(SUM(COALESCE(si.amount, 0) + COALESCE(si.discount_amount, 0)), 2) AS original_amount,
+             ROUND(SUM(COALESCE(si.base_settlement_amount, 0)), 2) AS base_amount,
+             SUM(CASE
+               WHEN COALESCE(s.currency_code, 'CNY') <> COALESCE(inv.currency_code, 'CNY')
+                 OR COALESCE(inv.currency_code, 'CNY') NOT IN ('CNY', 'USD')
+                 OR (COALESCE(inv.currency_code, 'CNY') = 'CNY'
+                   AND (COALESCE(inv.exchange_rate, 1) <> 1 OR COALESCE(s.exchange_rate, 1) <> 1
+                     OR (si.base_settlement_amount IS NOT NULL AND
+                       ROUND(si.base_settlement_amount, 2) <> ROUND(si.amount + COALESCE(si.discount_amount, 0), 2))))
+                 OR (inv.currency_code = 'USD' AND (inv.exchange_rate IS NULL OR inv.exchange_rate <= 0
+                   OR s.exchange_rate IS NULL OR s.exchange_rate <> inv.exchange_rate
+                   OR si.base_settlement_amount IS NULL OR si.base_settlement_amount <= 0
+                   OR COALESCE(si.discount_amount, 0) <> 0 OR si.amount <= 0))
+               THEN 1 ELSE 0 END) AS invalid_currency_count
+      FROM ${kind}_${settlement}_items si
+      JOIN ${kind}_${settlement}s s ON s.id = si.${settlement}_id
+      JOIN ${kind}_invoices inv ON inv.id = si.invoice_id
+      WHERE COALESCE(s.status, 'normal') NOT IN (${sqlList(inactiveFinanceStatuses)})
+      GROUP BY si.invoice_id
+    ) settled ON settled.invoice_id = i.id
+    WHERE i.status NOT IN (${sqlList(inactiveFinanceStatuses)})
+      AND (ROUND(COALESCE(i.paid_amount, 0), 2) <> COALESCE(settled.original_amount, 0)
+        OR ROUND(COALESCE(i.balance_amount, 0), 2) <>
+          ROUND(COALESCE(i.total_amount, 0) - COALESCE(settled.original_amount, 0), 2)
+        OR COALESCE(settled.invalid_currency_count, 0) > 0
+        OR (i.currency_code = 'USD' AND (i.exchange_rate IS NULL OR i.exchange_rate <= 0
+          OR COALESCE(settled.base_amount, 0) <>
+            ROUND(COALESCE(settled.original_amount, 0) * i.exchange_rate, 2))))`;
+}
+
+function settlementCurrencyEvidenceSql(kind) {
+  const settlement = kind === 'ar' ? 'receipt' : 'payment';
+  return `
+    SELECT evidence.* FROM (
+      SELECT s.id, s.${settlement}_number AS settlement_number, s.currency_code, s.exchange_rate,
+             s.total_amount, s.base_amount, COUNT(si.id) AS item_count,
+             ROUND(SUM(COALESCE(si.amount, 0)), 2) AS original_cash_amount,
+             ROUND(SUM(COALESCE(si.base_settlement_amount, 0)), 2) AS allocated_base_amount,
+             SUM(CASE WHEN COALESCE(s.currency_code, 'CNY') <> COALESCE(i.currency_code, 'CNY')
+               OR (COALESCE(s.currency_code, 'CNY') = 'USD' AND
+                 (si.base_settlement_amount IS NULL OR i.exchange_rate IS NULL
+                  OR s.exchange_rate <> i.exchange_rate)) THEN 1 ELSE 0 END) AS invalid_currency_count
+      FROM ${kind}_${settlement}s s
+      LEFT JOIN ${kind}_${settlement}_items si ON si.${settlement}_id = s.id
+      LEFT JOIN ${kind}_invoices i ON i.id = si.invoice_id
+      WHERE COALESCE(s.status, 'normal') NOT IN (${sqlList(inactiveFinanceStatuses)})
+      GROUP BY s.id, s.${settlement}_number, s.currency_code, s.exchange_rate, s.total_amount, s.base_amount
+    ) evidence
+    WHERE item_count = 0 OR invalid_currency_count > 0
+      OR ROUND(total_amount, 2) <> original_cash_amount
+      OR COALESCE(currency_code, 'CNY') NOT IN ('CNY', 'USD')
+      OR (COALESCE(currency_code, 'CNY') = 'CNY' AND (COALESCE(exchange_rate, 1) <> 1
+        OR (base_amount IS NOT NULL AND ROUND(base_amount, 2) <> original_cash_amount)))
+      OR (currency_code = 'USD' AND (exchange_rate IS NULL OR exchange_rate <= 0
+        OR base_amount IS NULL OR ROUND(base_amount, 2) <> allocated_base_amount))`;
+}
+
+// Settlement voids keep both approved journal rows. The original voucher is
+// reversed, so require a unique, explicitly linked, equal and opposite journal
+// plus the exact posted reversal. A reversed header alone is never sufficient.
+// HEX compares document identifiers exactly across legacy table collations.
+function archivedReversedJournalSql(kind) {
+  const isBank = kind === 'bank';
+  const table = isBank ? 'bank_transactions' : 'cash_transactions';
+  const source = isBank ? 'bank_transaction' : 'cash_transaction';
+  const inflow = isBank ? bankInflowTypes : ['income'];
+  const outflow = isBank ? bankOutflowTypes : ['expense'];
+  return `
+    SELECT original.id
+    FROM ${table} original
+    JOIN gl_entries e ON e.id = original.gl_entry_id
+    JOIN (${voucherTotalsSql}) original_totals ON original_totals.entry_id = e.id
+    JOIN (${validPostedVouchersSql}) reversal ON reversal.id = e.reversal_entry_id
+    JOIN (${voucherTotalsSql}) reversal_totals ON reversal_totals.entry_id = reversal.id
+    JOIN document_links pair_link ON pair_link.source_type = '${source}'
+      AND pair_link.source_id = original.id AND pair_link.target_type = '${source}'
+    JOIN ${table} opposite ON opposite.id = pair_link.target_id
+      AND opposite.gl_entry_id = reversal.id AND opposite.status = 'approved'
+      AND opposite.transaction_number = CONCAT(original.transaction_number, '-VOID')
+      AND HEX(opposite.reference_number) = HEX(e.document_number)
+      AND opposite.amount = original.amount AND original.amount > 0
+      ${isBank ? 'AND opposite.bank_account_id = original.bank_account_id' : "AND opposite.category = original.category AND original.category IN ('ar_settlement', 'ap_settlement')"}
+      AND ((original.transaction_type IN (${sqlList(inflow)}) AND opposite.transaction_type IN (${sqlList(outflow)}))
+        OR (original.transaction_type IN (${sqlList(outflow)}) AND opposite.transaction_type IN (${sqlList(inflow)})))
+    WHERE e.is_posted = 1 AND e.is_reversed = 1 AND e.status IN ('posted', 'reversed')
+      AND (HEX(e.document_number) = HEX(original.transaction_number) OR HEX(e.document_number) = HEX(original.reference_number))
+      AND original_totals.item_count >= 2 AND original_totals.invalid_items = 0
+      AND original_totals.debit_total > 0 AND original_totals.debit_total = original_totals.credit_total
+      AND reversal_totals.debit_total = original_totals.debit_total
+      AND NOT EXISTS (
+        SELECT 1 FROM gl_entry_items original_line WHERE original_line.entry_id = e.id
+          AND (COALESCE((SELECT SUM(reverse_line.credit_amount) FROM gl_entry_items reverse_line
+              WHERE reverse_line.entry_id = reversal.id AND reverse_line.account_id = original_line.account_id), 0)
+            <> (SELECT SUM(same_account.debit_amount) FROM gl_entry_items same_account
+              WHERE same_account.entry_id = e.id AND same_account.account_id = original_line.account_id)
+          OR COALESCE((SELECT SUM(reverse_line.debit_amount) FROM gl_entry_items reverse_line
+              WHERE reverse_line.entry_id = reversal.id AND reverse_line.account_id = original_line.account_id), 0)
+            <> (SELECT SUM(same_account.credit_amount) FROM gl_entry_items same_account
+              WHERE same_account.entry_id = e.id AND same_account.account_id = original_line.account_id)))
+      AND (SELECT COUNT(DISTINCT extra.target_id) FROM document_links extra
+        WHERE extra.source_type = '${source}' AND extra.source_id = original.id
+          AND extra.target_type = '${source}') = 1
+    GROUP BY original.id HAVING COUNT(DISTINCT opposite.id) = 1`;
+}
+
 const consistencyRules = [
   {
     id: 'gl.posted_entries_balanced',
@@ -68,9 +202,22 @@ const consistencyRules = [
              ROUND(SUM(COALESCE(i.credit_amount, 0)), 2) AS credit_total
       FROM gl_entries e
       JOIN gl_entry_items i ON i.entry_id = e.id
-      WHERE e.status IN ('posted', 'reversed')
+      WHERE e.status IN ('posted', 'reversed') OR COALESCE(e.is_posted, 0) = 1
       GROUP BY e.id, e.entry_number
-      HAVING ABS(debit_total - credit_total) > 0.01
+      HAVING debit_total <> credit_total
+    `,
+  },
+  {
+    id: 'gl.posted_entry_items_valid',
+    severity: 'critical',
+    closure: 'recordToReport',
+    description:
+      'Posted GL line items must contain one positive side and no negative or missing amounts.',
+    sql: `
+      SELECT e.id, e.entry_number, totals.item_count, totals.invalid_items
+      FROM gl_entries e JOIN (${voucherTotalsSql}) totals ON totals.entry_id = e.id
+      WHERE (e.status IN ('posted', 'reversed') OR COALESCE(e.is_posted, 0) = 1)
+        AND totals.invalid_items > 0
     `,
   },
   {
@@ -95,19 +242,11 @@ const consistencyRules = [
     sql: `
       SELECT e.id, e.entry_number, e.reversal_entry_id
       FROM gl_entries e
-      LEFT JOIN gl_entries r ON r.id = e.reversal_entry_id
-      LEFT JOIN (
-        SELECT entry_id,
-               ROUND(SUM(COALESCE(debit_amount, 0)), 2) AS debit_total,
-               ROUND(SUM(COALESCE(credit_amount, 0)), 2) AS credit_total
-        FROM gl_entry_items
-        GROUP BY entry_id
-      ) totals ON totals.entry_id = r.id
+      LEFT JOIN (${validPostedVouchersSql}) r ON r.id = e.reversal_entry_id
       WHERE COALESCE(e.is_reversed, 0) = 1
         AND (
           e.reversal_entry_id IS NULL
           OR r.id IS NULL
-          OR ABS(COALESCE(totals.debit_total, 0) - COALESCE(totals.credit_total, 0)) > 0.01
         )
     `,
   },
@@ -511,7 +650,8 @@ const consistencyRules = [
     id: 'finance.ap_confirmed_invoice_has_gl_entry',
     severity: 'critical',
     closure: 'procureToPay',
-    description: 'Confirmed or paid AP invoices must link to an active GL entry.',
+    description:
+      'Confirmed or paid AP invoices must link to a posted, active, valid balanced CNY GL voucher.',
     sql: `
       SELECT i.id, i.invoice_number, i.status, i.total_amount
       FROM ap_invoices i
@@ -519,9 +659,7 @@ const consistencyRules = [
         ON dl.source_type = 'ap_invoice'
        AND dl.source_id = i.id
        AND dl.target_type = 'finance_voucher'
-      LEFT JOIN gl_entries ge
-        ON ge.id = dl.target_id
-       AND COALESCE(ge.is_reversed, 0) = 0
+       LEFT JOIN (${validPostedVouchersSql}) ge ON ge.id = dl.target_id
       WHERE i.status IN (${sqlList(financeInvoicePostedStatuses)})
       GROUP BY i.id, i.invoice_number, i.status, i.total_amount
       HAVING COUNT(ge.id) = 0
@@ -531,23 +669,24 @@ const consistencyRules = [
     id: 'finance.ap_invoice_balance_matches_payments',
     severity: 'critical',
     closure: 'procureToPay',
-    description: 'AP invoice balance must equal total minus approved payments.',
-    sql: `
-      SELECT i.id, i.invoice_number, i.total_amount, i.balance_amount,
-             COALESCE(SUM(CASE WHEN p.id IS NOT NULL THEN pi.amount ELSE 0 END), 0) AS paid_amount
-      FROM ap_invoices i
-      LEFT JOIN ap_payment_items pi ON pi.invoice_id = i.id
-      LEFT JOIN ap_payments p ON p.id = pi.payment_id AND p.status <> 'void'
-      WHERE i.status NOT IN ('cancelled', 'void')
-      GROUP BY i.id, i.invoice_number, i.total_amount, i.balance_amount
-      HAVING ABS(COALESCE(i.balance_amount, 0) - (COALESCE(i.total_amount, 0) - paid_amount)) > 0.01
-    `,
+    description:
+      'AP original-currency paid/balance amounts include valid payment discounts; USD base allocations reconcile separately.',
+    sql: invoiceSettlementBalanceSql('ap'),
+  },
+  {
+    id: 'finance.ap_payment_currency_evidence',
+    severity: 'critical',
+    closure: 'procureToPay',
+    description:
+      'AP payment headers reconcile original cash and CNY base evidence without mixing currencies.',
+    sql: settlementCurrencyEvidenceSql('ap'),
   },
   {
     id: 'finance.ar_confirmed_invoice_has_gl_entry',
     severity: 'critical',
     closure: 'orderToCash',
-    description: 'Confirmed or paid AR invoices must link to an active GL entry.',
+    description:
+      'Confirmed or paid AR invoices must link to a posted, active, valid balanced CNY GL voucher.',
     sql: `
       SELECT i.id, i.invoice_number, i.status, i.total_amount
       FROM ar_invoices i
@@ -555,9 +694,7 @@ const consistencyRules = [
         ON dl.source_type = 'ar_invoice'
        AND dl.source_id = i.id
        AND dl.target_type = 'finance_voucher'
-      LEFT JOIN gl_entries ge
-        ON ge.id = dl.target_id
-       AND COALESCE(ge.is_reversed, 0) = 0
+       LEFT JOIN (${validPostedVouchersSql}) ge ON ge.id = dl.target_id
       WHERE i.status IN (${sqlList(financeInvoicePostedStatuses)})
       GROUP BY i.id, i.invoice_number, i.status, i.total_amount
       HAVING COUNT(ge.id) = 0
@@ -567,17 +704,17 @@ const consistencyRules = [
     id: 'finance.ar_invoice_balance_matches_receipts',
     severity: 'critical',
     closure: 'orderToCash',
-    description: 'AR invoice balance must equal total minus approved receipts.',
-    sql: `
-      SELECT i.id, i.invoice_number, i.total_amount, i.balance_amount,
-             COALESCE(SUM(CASE WHEN r.id IS NOT NULL THEN ri.amount ELSE 0 END), 0) AS received_amount
-      FROM ar_invoices i
-      LEFT JOIN ar_receipt_items ri ON ri.invoice_id = i.id
-      LEFT JOIN ar_receipts r ON r.id = ri.receipt_id AND r.status <> 'void'
-      WHERE i.status NOT IN ('cancelled', 'void')
-      GROUP BY i.id, i.invoice_number, i.total_amount, i.balance_amount
-      HAVING ABS(COALESCE(i.balance_amount, 0) - (COALESCE(i.total_amount, 0) - received_amount)) > 0.01
-    `,
+    description:
+      'AR original-currency paid/balance amounts include valid receipt discounts; USD base allocations reconcile separately.',
+    sql: invoiceSettlementBalanceSql('ar'),
+  },
+  {
+    id: 'finance.ar_receipt_currency_evidence',
+    severity: 'critical',
+    closure: 'orderToCash',
+    description:
+      'AR receipt headers reconcile original cash and CNY base evidence without mixing currencies.',
+    sql: settlementCurrencyEvidenceSql('ar'),
   },
   {
     id: 'finance.bank_account_balance_matches_approved_transactions',
@@ -611,19 +748,12 @@ const consistencyRules = [
     sql: `
       SELECT bt.id, bt.transaction_number, bt.gl_entry_id
       FROM bank_transactions bt
-      LEFT JOIN gl_entries ge ON ge.id = bt.gl_entry_id
-      LEFT JOIN (
-        SELECT entry_id,
-               ROUND(SUM(COALESCE(debit_amount, 0)), 2) AS debit_total,
-               ROUND(SUM(COALESCE(credit_amount, 0)), 2) AS credit_total
-        FROM gl_entry_items
-        GROUP BY entry_id
-      ) totals ON totals.entry_id = ge.id
+      LEFT JOIN (${validPostedVouchersSql}) ge ON ge.id = bt.gl_entry_id
+      LEFT JOIN (${archivedReversedJournalSql('bank')}) archived ON archived.id = bt.id
       WHERE (bt.status IS NULL OR bt.status = 'approved')
         AND (
           bt.gl_entry_id IS NULL
-          OR ge.id IS NULL
-          OR ABS(COALESCE(totals.debit_total, 0) - COALESCE(totals.credit_total, 0)) > 0.01
+          OR (ge.id IS NULL AND archived.id IS NULL)
         )
     `,
   },
@@ -652,19 +782,12 @@ const consistencyRules = [
     sql: `
       SELECT ct.id, ct.transaction_number, ct.gl_entry_id
       FROM cash_transactions ct
-      LEFT JOIN gl_entries ge ON ge.id = ct.gl_entry_id
-      LEFT JOIN (
-        SELECT entry_id,
-               ROUND(SUM(COALESCE(debit_amount, 0)), 2) AS debit_total,
-               ROUND(SUM(COALESCE(credit_amount, 0)), 2) AS credit_total
-        FROM gl_entry_items
-        GROUP BY entry_id
-      ) totals ON totals.entry_id = ge.id
+      LEFT JOIN (${validPostedVouchersSql}) ge ON ge.id = ct.gl_entry_id
+      LEFT JOIN (${archivedReversedJournalSql('cash')}) archived ON archived.id = ct.id
       WHERE ct.status = 'approved'
         AND (
           ct.gl_entry_id IS NULL
-          OR ge.id IS NULL
-          OR ABS(COALESCE(totals.debit_total, 0) - COALESCE(totals.credit_total, 0)) > 0.01
+          OR (ge.id IS NULL AND archived.id IS NULL)
         )
     `,
   },
@@ -676,9 +799,7 @@ const consistencyRules = [
     sql: `
       SELECT ti.id, ti.invoice_number, ti.status, ti.gl_entry_id
       FROM tax_invoices ti
-      LEFT JOIN gl_entries ge
-        ON ge.id = ti.gl_entry_id
-       AND COALESCE(ge.is_reversed, 0) = 0
+      LEFT JOIN (${validPostedVouchersSql}) ge ON ge.id = ti.gl_entry_id
       WHERE ti.status IN ('已认证', '已抵扣')
         AND (ti.gl_entry_id IS NULL OR ge.id IS NULL)
     `,
@@ -691,9 +812,7 @@ const consistencyRules = [
     sql: `
       SELECT tr.id, tr.return_period, tr.return_type, tr.tax_payable, tr.income_tax_payable, tr.gl_entry_id
       FROM tax_returns tr
-      LEFT JOIN gl_entries ge
-        ON ge.id = tr.gl_entry_id
-       AND COALESCE(ge.is_reversed, 0) = 0
+      LEFT JOIN (${validPostedVouchersSql}) ge ON ge.id = tr.gl_entry_id
       WHERE tr.status = '已缴纳'
         AND COALESCE(NULLIF(tr.income_tax_payable, 0), tr.tax_payable, 0) > 0
         AND (tr.gl_entry_id IS NULL OR ge.id IS NULL)
@@ -707,9 +826,7 @@ const consistencyRules = [
     sql: `
       SELECT d.id, d.asset_id, d.depreciation_date, d.depreciation_amount, d.entry_id
       FROM fixed_asset_depreciation_details d
-      LEFT JOIN gl_entries ge
-        ON ge.id = d.entry_id
-       AND COALESCE(ge.is_reversed, 0) = 0
+      LEFT JOIN (${validPostedVouchersSql}) ge ON ge.id = d.entry_id
       WHERE COALESCE(d.depreciation_amount, 0) > 0
         AND (d.entry_id IS NULL OR ge.id IS NULL)
     `,

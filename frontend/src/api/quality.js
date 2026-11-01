@@ -47,6 +47,7 @@ export const qualityApi = {
     },
   }),
   getTemplates: (params) => api.get('/quality/templates', { params }),
+  getOccupiedMaterials: (params) => api.get('/quality/templates/occupied-materials', { params }),
   getTemplate: (id) => api.get(`/quality/templates/${id}`),
   createTemplate: (data) => api.post('/quality/templates', data),
   updateTemplate: (id, data) => api.put(`/quality/templates/${id}`, data),

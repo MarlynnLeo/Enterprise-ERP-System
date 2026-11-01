@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { clickRecordAction, openRecord } = require('./ui-record-actions.cjs');
 
 // Every positive transition below is submitted by the real Vue page. Database
 // access is read-only and HTTP writes are used only for explicit rejection checks.
@@ -34,7 +35,7 @@ async function action(ctx, method, endpoint, click) {
 }
 
 async function navigate(ctx, route, placeholder, keyword) {
-  await ctx.page.goto(`${ctx.baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
+  await ctx.navigate(`${ctx.baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
   await ctx.page.locator('.el-loading-mask:visible').waitFor({ state: 'hidden', timeout: 30000 }).catch(() => {});
   if (placeholder && keyword) {
     const input = ctx.page.getByPlaceholder(placeholder, { exact: true });
@@ -73,10 +74,10 @@ async function approveManufacturingBoms(ctx) {
       const bomId = ctx.fixture.manufacturing.boms[product.id];
       const [[bom]] = await ctx.db.execute('SELECT approved_by FROM bom_masters WHERE id = ?', [bomId]);
       if (bom.approved_by) continue;
-      await ctx.page.goto(`${ctx.baseUrl}/basedata/boms`);
+      await ctx.navigate(`${ctx.baseUrl}/basedata/boms`);
       await ctx.page.getByPlaceholder('请输入产品编码、名称或型号').fill(product.code);
       await ctx.page.getByRole('button', { name: '查询', exact: true }).click();
-      await rowBy(ctx.page, product.code).getByRole('button', { name: '审核', exact: true }).click();
+      await clickRecordAction(ctx.page, rowBy(ctx.page, product.code), '审核');
       await action(ctx, 'PUT', `/api/base-data/boms/${bomId}/approve`, () =>
         ctx.page.locator('.el-popconfirm:visible').getByRole('button', { name: /确\s*定|确\s*认/ }).click());
       const [[saved]] = await ctx.db.execute('SELECT approved_by,approved_at FROM bom_masters WHERE id = ?', [bomId]);
@@ -101,7 +102,7 @@ async function prepareProduction(ctx, chain = {}) {
       return existing[0];
     }
     await navigate(ctx, '/production/plan', '物料名称', ctx.fixture.materials.internal.name);
-    await rowBy(ctx.page, plan.code).locator('td').filter({ hasText: plan.code }).first().click();
+    await openRecord(ctx.page, rowBy(ctx.page, plan.code));
     const detail = dialog(ctx.page);
     await detail.locator('.el-table__body-wrapper tr.el-table__row').first().waitFor();
     await snapshot(ctx, 'manufacturing-plan-shortage');
@@ -121,7 +122,7 @@ async function prepareProduction(ctx, chain = {}) {
     ctx.record('生产缺料申请来源与数量', { planId: plan.id, requisitionId: saved.id, items });
     // The UI must disable repeat creation using server-backed state.
     await detail.getByRole('button', { name: '关闭', exact: true }).click();
-    await rowBy(ctx.page, plan.code).locator('td').filter({ hasText: plan.code }).first().click();
+    await openRecord(ctx.page, rowBy(ctx.page, plan.code));
     const repeatedRow = dialog(ctx.page).locator('tr.el-table__row').filter({ hasText: ctx.fixture.materials.raw.code }).first();
     assert.ok(await repeatedRow.getByRole('button', { name: /已申请/ }).isDisabled(), '已申请的缺料应禁止重复采购');
     await dialog(ctx.page).getByRole('button', { name: '关闭', exact: true }).click();
@@ -138,7 +139,7 @@ async function prepareProduction(ctx, chain = {}) {
       return;
     }
     await navigate(ctx, '/production/plan', '物料名称', ctx.fixture.materials.internal.name);
-    await rowBy(ctx.page, plan.code).getByRole('button', { name: '下推', exact: true }).click();
+    await clickRecordAction(ctx.page, rowBy(ctx.page, plan.code), '下推');
     const task = await action(ctx, 'POST', '/api/production/tasks', () =>
       dialog(ctx.page).getByRole('button', { name: '确认下推', exact: true }).click());
     const [[saved]] = await ctx.db.execute('SELECT * FROM production_tasks WHERE id = ?', [task.id]);
@@ -193,7 +194,7 @@ async function issueProductionMaterials(ctx, chain) {
       return;
     }
     await navigate(ctx, '/production/task', '物料名称', ctx.fixture.materials.internal.name);
-    await rowBy(ctx.page, chain.task.code).getByRole('button', { name: '发料', exact: true }).click();
+    await clickRecordAction(ctx.page, rowBy(ctx.page, chain.task.code), '发料');
     const result = await action(ctx, 'POST', '/api/inventory/outbound', () =>
       dialog(ctx.page).getByRole('button', { name: '确认发料', exact: true }).click());
     const [[outbound]] = await ctx.db.execute('SELECT * FROM inventory_outbound WHERE id = ?', [result.id]);
@@ -221,7 +222,7 @@ async function firstArticle(ctx, inspection) {
     return;
   }
   await navigate(ctx, '/quality/first-article', '检验单号/任务号/产品名称', inspection.inspection_no);
-  await rowBy(ctx.page, inspection.inspection_no).getByRole('button', { name: '检验', exact: true }).click();
+  await clickRecordAction(ctx.page, rowBy(ctx.page, inspection.inspection_no), '检验');
   const current = dialog(ctx.page);
   await fullSampling(ctx, current);
   const itemRows = current.locator('.el-table__body-wrapper tr.el-table__row');
@@ -243,8 +244,8 @@ async function processInspection(ctx, inspection) {
   }
   await navigate(ctx, '/quality/process', '检验单号/工单号/产品名称', inspection.inspection_no);
   await action(ctx, 'POST', `/api/quality/inspections/process/${inspection.id}/punch`, () =>
-    rowBy(ctx.page, inspection.inspection_no).getByRole('button', { name: '巡检', exact: true }).click());
-  await rowBy(ctx.page, inspection.inspection_no).getByRole('button', { name: '判定', exact: true }).click();
+    clickRecordAction(ctx.page, rowBy(ctx.page, inspection.inspection_no), '巡检'));
+  await clickRecordAction(ctx.page, rowBy(ctx.page, inspection.inspection_no), '判定');
   const current = dialog(ctx.page);
   await fullSampling(ctx, current);
   const itemRows = current.locator('.el-table__body-wrapper tr.el-table__row');
@@ -306,7 +307,7 @@ async function finalInspection(ctx, inspection) {
     return;
   }
   await navigate(ctx, '/quality/final', '检验单号/工单号/产品名称', inspection.inspection_no);
-  await rowBy(ctx.page, inspection.inspection_no).getByRole('button', { name: '检验', exact: true }).click();
+  await clickRecordAction(ctx.page, rowBy(ctx.page, inspection.inspection_no), '检验');
   const current = dialog(ctx.page);
   await fullSampling(ctx, current);
   const itemRows = current.locator('.el-table__body-wrapper tr.el-table__row');
@@ -328,7 +329,7 @@ async function runManufacturing(ctx, chain) {
     if (['material_issued', 'material_partial_issued'].includes(task.status)) {
       await navigate(ctx, '/production/process', '物料名称', chain.task.code);
       await action(ctx, 'PUT', `/api/production/tasks/${chain.task.id}/status`, () =>
-        rowBy(ctx.page, chain.task.code).getByRole('button', { name: '开始', exact: true }).click());
+        clickRecordAction(ctx.page, rowBy(ctx.page, chain.task.code), '开始'));
     } else {
       assert.ok(['in_progress', 'inspection', 'warehousing', 'completed'].includes(task.status), `任务尚未完成发料：${task.status}`);
       await ctx.record('恢复已开工生产任务', { id: chain.task.id, status: task.status });

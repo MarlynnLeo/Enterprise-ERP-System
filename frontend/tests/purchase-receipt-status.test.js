@@ -1,3 +1,4 @@
+import './helpers/registerBusinessTable'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRequire } from 'node:module'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -25,7 +26,7 @@ vi.mock('@/api', () => ({ purchaseApi: mocks.purchase, qualityApi: mocks.quality
 vi.mock('@/services/axiosInstance', () => ({ api: mocks.http, fastApi: {} }))
 vi.mock('@/api/baseData', () => ({ baseDataApi: mocks.baseData }))
 vi.mock('@/api/system', () => ({ systemApi: {} }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ realName: '收货员', fetchUserProfile: async () => {} }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ realName: '收货员', hasPermission: () => true, fetchUserProfile: async () => {} }) }))
 vi.mock('@/utils/optionLoaders', () => ({ loadLocationOptions: mocks.locations }))
 vi.mock('vue-router', async (importOriginal) => ({ ...(await importOriginal()), useRoute: () => ({ query: {} }) }))
 vi.mock('@/services/printService', () => ({ default: mocks.print }))
@@ -54,6 +55,13 @@ const records = () => [
   receipt(3, 'completed', { inspectionId: 8, inspectionStatus: 'pending' }),
   receipt(4, 'cancelled', { inspectionId: 9, inspectionStatus: 'passed' }),
 ]
+
+const selectReceipt = async index => {
+  await wrapper.get(`.business-table [data-column="收货单号"] [data-row="${index}"] span`).trigger('click')
+  await flushPromises()
+}
+
+const receiptActions = () => wrapper.get('.business-table__actions')
 const open = async () => {
   wrapper = mount(PurchaseReceipts, {
     global: {
@@ -112,17 +120,22 @@ describe('采购收货持久化状态', () => {
     expect(statuses.findAll('[data-row]').map(row => row.text())).toEqual(['草稿', '已检验', '已完成', '已取消'])
     expect(statuses.get('[data-row="1"] [data-tag-type]').attributes('data-tag-type')).toBe('primary')
 
-    const actions = wrapper.get('[data-column="操作"]').findAll('[data-row]')
-    expect(actions[0].text()).toContain('编辑')
-    expect(actions[0].text()).toContain('取消')
-    expect(actions[0].text()).not.toContain('入库')
-    expect(actions[1].text()).toContain('入库')
-    expect(actions[1].text()).toContain('取消')
-    expect(actions[1].text()).not.toContain('编辑')
-    expect(actions[2].findAll('button')).toHaveLength(0)
-    expect(actions[3].findAll('button')).toHaveLength(0)
+    expect(wrapper.find('.business-table__actions').exists()).toBe(false)
+    await selectReceipt(0)
+    expect(receiptActions().text()).toContain('编辑')
+    expect(receiptActions().text()).toContain('取消')
+    expect(receiptActions().text()).not.toContain('入库')
+    await selectReceipt(1)
+    expect(receiptActions().text()).toContain('入库')
+    expect(receiptActions().text()).toContain('取消')
+    expect(receiptActions().text()).not.toContain('编辑')
+    await selectReceipt(2)
+    expect(receiptActions().findAll('button')).toHaveLength(0)
+    await selectReceipt(3)
+    expect(receiptActions().findAll('button')).toHaveLength(0)
 
-    await clickButton(actions[1], '入库')
+    await selectReceipt(1)
+    await clickButton(receiptActions(), '入库')
     expect(mocks.purchase.updateReceiptStatus).toHaveBeenCalledWith(2, expect.objectContaining({ status: 'completed' }))
     expect(mocks.purchase.getReceipts).toHaveBeenCalledTimes(2)
   })
@@ -142,8 +155,9 @@ describe('采购收货持久化状态', () => {
 
   test('详情与打印使用同一状态字典，已检验无需携带检验状态字段', async () => {
     await open()
-    await wrapper.get('[data-column="收货单号"] [data-row="1"] span').trigger('click')
-    await flushPromises()
+    await selectReceipt(1)
+    expect(mocks.purchase.getReceipt).not.toHaveBeenCalled()
+    await clickButton(wrapper, '查看详情')
     const dialog = wrapper.get('[data-dialog="收货单详情"]')
     expect(dialog.get('[data-description="状态"]').text()).toBe('已检验')
     await clickButton(dialog, '打印')
@@ -152,8 +166,8 @@ describe('采购收货持久化状态', () => {
 
   test('草稿的零合格数量显示待检验，不提前判定不合格', async () => {
     await open()
-    await wrapper.get('[data-column="收货单号"] [data-row="0"] span').trigger('click')
-    await flushPromises()
+    await selectReceipt(0)
+    await clickButton(wrapper, '查看详情')
     const dialog = wrapper.get('[data-dialog="收货单详情"]')
     expect(dialog.get('[data-description="状态"]').text()).toBe('草稿')
     expect(dialog.get('[data-column="检验结果"]').text()).toBe('待检验')
@@ -163,8 +177,9 @@ describe('采购收货持久化状态', () => {
     mocks.purchase.getReceipts.mockResolvedValue({ data: { list: [receipt(5, 'inspected', { qualifiedQuantity: 0 })], total: 1 } })
     await open()
     expect(wrapper.get('[data-column="状态"]').text()).toBe('已检验')
-    expect(wrapper.get('[data-column="操作"]').text()).not.toContain('入库')
-    expect(wrapper.get('[data-column="操作"]').text()).toContain('取消')
+    await selectReceipt(0)
+    expect(receiptActions().text()).not.toContain('入库')
+    expect(receiptActions().text()).toContain('取消')
   })
 
   test('按采购订单新建未检验草稿，合格数量为零且不可手工填写', async () => {
@@ -233,7 +248,8 @@ describe('采购收货持久化状态', () => {
     mocks.quality.getIncomingInspection.mockResolvedValue({ data: inspection })
     mocks.purchase.getReceipt.mockResolvedValue({ data: receipt(1, 'draft', { inspectionId: null }) })
     await open()
-    await clickButton(wrapper.get('[data-column="操作"] [data-row="0"]'), '编辑')
+    await selectReceipt(0)
+    await clickButton(receiptActions(), '编辑')
     const dialog = wrapper.get('[data-dialog="编辑收货单"]')
     await fillField(dialog, 'inspectionId', 7)
     expect(dialog.get('[data-column="实收数量"] input').element.disabled).toBe(true)
@@ -265,7 +281,8 @@ describe('采购收货持久化状态', () => {
   test('已保存的检验关联不可解除或替换，保持交货来源一致', async () => {
     mocks.quality.getIncomingInspection.mockResolvedValue({ data: { id: 7, inspectionNo: 'IQC-7', status: 'pending' } })
     await open()
-    await clickButton(wrapper.get('[data-column="操作"] [data-row="0"]'), '编辑')
+    await selectReceipt(0)
+    await clickButton(receiptActions(), '编辑')
     expect(wrapper.get('[data-dialog="编辑收货单"] [data-field="inspectionId"] select').element.disabled).toBe(true)
   })
 
@@ -311,7 +328,8 @@ describe('采购收货持久化状态', () => {
     mocks.purchase.getReceipt.mockResolvedValue({ data: draft })
     mocks.purchase.updateReceipt.mockImplementation(purchaseTransport.updateReceipt)
     await open()
-    await clickButton(wrapper.get('[data-column="操作"] [data-row="0"]'), '编辑')
+    await selectReceipt(0)
+    await clickButton(receiptActions(), '编辑')
     const dialog = wrapper.get('[data-dialog="编辑收货单"]')
     await fillField(dialog, 'inspectionId', 7)
     await clickButton(dialog, '确 定')

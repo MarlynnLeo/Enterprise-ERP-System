@@ -31,7 +31,7 @@
     </div>
 
     <!-- 参数卡片 -->
-    <div class="parameter-cards" v-loading="loading">
+    <div class="parameter-cards" :aria-busy="loading">
       <el-row :gutter="20">
         <el-col
           v-for="(parameter, parameterCode) in realTimeData"
@@ -89,7 +89,8 @@
 
 <script setup>
 
-import { ref, reactive, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { parseResponseData } from '@/utils/responseParser'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { Refresh, Timer } from '@element-plus/icons-vue'
@@ -99,6 +100,8 @@ import { echarts } from '@/utils/echartsCore'
 
 // Props
 const props = defineProps({
+  initialData: { type: Object, default: null },
+  active: { type: Boolean, default: true },
   equipmentId: {
     type: [String, Number],
     required: true
@@ -113,7 +116,7 @@ const props = defineProps({
 const loading = ref(false)
 const timeRange = ref('1h')
 const autoRefresh = ref(false)
-const realTimeData = ref({})
+const realTimeData = ref(props.initialData || {})
 const charts = reactive({})
 
 // 统一的 resize 处理函数（具名引用，确保可移除）
@@ -127,24 +130,47 @@ const handleResize = () => {
 
 // 定时器
 let refreshTimer = null
+let requestVersion = 0
+let disposed = false
+watch(() => props.initialData, async data => {
+  if (!data) return
+  requestVersion += 1
+  loading.value = false
+  timeRange.value = '1h'
+  realTimeData.value = data
+  await nextTick()
+  if (!disposed && props.active) updateCharts()
+})
+watch(() => props.active, active => {
+  if (active) return
+  requestVersion += 1
+  loading.value = false
+  autoRefresh.value = false
+  clearInterval(refreshTimer)
+  refreshTimer = null
+}, { flush: 'sync' })
 
 // 方法
 const fetchRealTimeData = async () => {
+  if (!props.active || disposed) return
+  const request = ++requestVersion
+  const isCurrent = () => !disposed && props.active && request === requestVersion
   try {
     loading.value = true
     const response = await equipmentMonitoringAPI.getEquipmentRealTimeData(
       props.equipmentId,
       timeRange.value
     )
-    realTimeData.value = response.data
+    if (!isCurrent()) return
+    realTimeData.value = parseResponseData(response, {})
 
     // 更新图表
     await nextTick()
-    updateCharts()
+    if (isCurrent()) updateCharts()
   } catch (error) {
-    ElMessage.error(`获取实时数据失败：${getApiErrorMessage(error, '请稍后重试')}`)
+    if (isCurrent()) ElMessage.error(`获取实时数据失败：${getApiErrorMessage(error, '请稍后重试')}`)
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -317,12 +343,15 @@ const getParameterColor = (parameter) => {
 
 // 生命周期
 onMounted(() => {
-  fetchRealTimeData()
+  if (props.initialData) updateCharts()
+  else fetchRealTimeData()
   // 注册统一的 resize 监听（仅注册一次）
   window.addEventListener('resize', handleResize)
 })
 
 onUnmounted(() => {
+  disposed = true
+  requestVersion += 1
   // 移除 resize 监听
   window.removeEventListener('resize', handleResize)
 

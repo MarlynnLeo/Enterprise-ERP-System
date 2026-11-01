@@ -9,7 +9,7 @@
   <div class="module-page technical-communication-container">
     <PageHeader title="即时通讯" subtitle="发布与查看即时通讯">
       <template #actions>
-<el-button type="primary" :icon="Plus" @click="handleCreate" v-permission="'system:tech-comm:create'">发布通讯</el-button>
+        <el-button type="primary" :icon="Plus" @click="handleCreate" v-permission="'system:tech-comm:create'">发布通讯</el-button>
       </template>
     </PageHeader>
 
@@ -44,114 +44,79 @@
     </FinanceQueryCard>
 
     <!-- 通讯列表 -->
-    <el-card class="list-card">
-      <div class="communication-list" v-loading="loading">
-        <div
-          v-for="item in communicationList"
-          :key="item.id"
-          class="communication-item"
-          @click="handleView(item)"
-        >
-          <!-- 置顶标签 -->
-          <el-tag v-if="item.isPinned" type="danger" size="small" class="pinned-tag">
-            置顶
-          </el-tag>
+    <el-card class="data-card journal-card" shadow="never">
+      <BusinessTable
+        :batch-actions="batchActions" :batch-loading="submitting || deleting || interactionLoading || commentLoading"
+        :batch-refresh="loadCommunications"
+        ref="tableRef"
+        title="即时通讯"
+        :data="communicationList"
+        :loading="loading"
+        row-key="id"
+        label-key="title"
+        v-loading="loading"
+        border
+        stripe
+        @row-open="handleView"
+      >
 
-          <div class="item-header">
-            <h3 class="item-title">
-              <button type="button" class="communication-open" @click.stop="handleView(item)">
-              <!-- 私有标识 -->
-              <el-icon v-if="item.visibility === 'private'" color="var(--color-warning)" style="margin-right: 5px;">
-                <Lock />
-              </el-icon>
-              {{ item.title }}
-              </button>
-            </h3>
-            <div class="item-meta">
-              <el-tag :type="getCategoryType(item.category)" size="small">
-                {{ getCategoryText(item.category) }}
-              </el-tag>
-              <el-tag :type="getStatusType(item.status)" size="small">
-                {{ getStatusText(item.status) }}
-              </el-tag>
-              <!-- 私有标签 -->
-              <el-tag v-if="item.visibility === 'private'" type="warning" size="small">
-                <el-icon><Lock /></el-icon> 私有
-              </el-tag>
+        <el-table-column prop="title" label="标题" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div class="communication-title">
+              <el-tag v-if="row.isPinned" type="danger" size="small">置顶</el-tag>
+              <span class="communication-title__text">{{ row.title }}</span>
             </div>
-          </div>
-
-          <div class="item-summary">{{ item.summary }}</div>
-
-          <div class="item-footer">
-            <div class="item-info">
-              <span class="author">
-                <el-icon><User /></el-icon>
-                {{ item.authorName }}
-              </span>
-              <span class="time">
-                <el-icon><Clock /></el-icon>
-                {{ formatDate(item.publishedAt || item.createdAt) }}
-              </span>
-              <span class="views">
-                <el-icon><View /></el-icon>
-                {{ item.viewCount || 0 }} 次浏览
-              </span>
-              <span class="comments">
-                <el-icon><ChatDotRound /></el-icon>
-                {{ item.commentCount || 0 }} 评论
-              </span>
-              <span class="likes">
-                <el-icon><Star /></el-icon>
-                {{ item.likeCount || 0 }} 点赞
-              </span>
-              <span class="favorites">
-                <el-icon><Collection /></el-icon>
-                {{ item.favoriteCount || 0 }} 收藏
-              </span>
-              <!-- 抄送人数（仅私有通讯显示） -->
-              <span v-if="item.visibility === 'private'" class="recipients">
-                <el-icon><User /></el-icon>
-                {{ item.recipientCount || 0 }} 人抄送
-              </span>
-            </div>
-            <div class="item-actions table-actions">
-              <el-button
-                size="small"
-                @click.stop="handleEdit(item)"
-                v-permission="'system:tech-comm:edit'"
-              >
-                <el-icon><Edit /></el-icon> 编辑
-              </el-button>
-              <el-button
-                size="small"
-                type="danger"
-                @click.stop="handleDelete(item)"
-                v-permission="'system:tech-comm:delete'"
-              >
-                <el-icon><Delete /></el-icon> 删除
-              </el-button>
-            </div>
-          </div>
-
-          <!-- 标签 -->
-          <div v-if="item.tags && item.tags.length > 0" class="item-tags">
-            <el-tag
-              v-for="tag in item.tags"
-              :key="tag"
-              size="small"
-              effect="plain"
-            >
-              {{ tag }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="category" label="分类" width="100">
+          <template #default="{ row }">
+            <el-tag :type="getCategoryType(row.category)" size="small">{{ getCategoryText(row.category) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="status" label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag :type="getStatusType(row.status)" size="small">{{ getStatusText(row.status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="visibility" label="可见性" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.visibility === 'private' ? 'warning' : 'info'" size="small">
+              <el-icon v-if="row.visibility === 'private'"><Lock /></el-icon>
+              {{ row.visibility === 'private' ? '私有' : '公开' }}
             </el-tag>
-          </div>
-        </div>
-
-        <!-- 空状态 -->
-        <EmptyState
-          v-if="!loading && communicationList.length === 0"
-          description="暂无即时通讯" />
-      </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="authorName" label="作者" width="100" show-overflow-tooltip />
+        <el-table-column label="发布时间 / 创建时间" width="180">
+          <template #default="{ row }">{{ formatDate(row.publishedAt || row.createdAt) }}</template>
+        </el-table-column>
+        <el-table-column prop="viewCount" label="浏览" width="70" align="right">
+          <template #default="{ row }">{{ row.viewCount || 0 }}</template>
+        </el-table-column>
+        <el-table-column prop="commentCount" label="评论" width="70" align="right">
+          <template #default="{ row }">{{ row.commentCount || 0 }}</template>
+        </el-table-column>
+        <el-table-column prop="likeCount" label="点赞" width="70" align="right">
+          <template #default="{ row }">{{ row.likeCount || 0 }}</template>
+        </el-table-column>
+        <el-table-column prop="favoriteCount" label="收藏" width="70" align="right">
+          <template #default="{ row }">{{ row.favoriteCount || 0 }}</template>
+        </el-table-column>
+        <el-table-column label="抄送人数" width="90" align="right">
+          <template #default="{ row }">{{ row.visibility === 'private' ? (row.recipientCount || 0) : '-' }}</template>
+        </el-table-column>
+        <template #actions="{ row }">
+          <el-button size="small" @click="handleEdit(row)" v-permission="'system:tech-comm:edit'">
+            <el-icon><Edit /></el-icon> 编辑
+          </el-button>
+          <el-button size="small" type="danger" @click="handleDelete(row)" v-permission="'system:tech-comm:delete'">
+            <el-icon><Delete /></el-icon> 删除
+          </el-button>
+        </template>
+        <template #empty>
+          <EmptyState description="暂无即时通讯" />
+        </template>
+      </BusinessTable>
 
       <!-- 分页 -->
       <el-pagination
@@ -171,14 +136,22 @@
       v-model="dialogVisible"
       :title="dialogTitle"
       :mode="dialogType === 'view' ? 'view' : 'form'"
+      :detail-source="tableRef"
+      :detail-navigation="detailNavigation"
+      :detail-record="viewData.id ? viewData : null"
+      :detail-loading="detailLoading || interactionLoading || commentLoading"
+      :loading="detailLoading"
       width="800px"
       content-width="wide"
       :close-on-click-modal="false"
-      @close="handleDialogClose"
+      :show-close="!submitting"
+      :close-on-press-escape="!submitting"
+      @closed="handleDialogClose"
     >
       <el-form
         ref="formRef"
         :model="form"
+        :disabled="submitting"
         :rules="formRules"
         label-width="100px"
         v-if="dialogType !== 'view'"
@@ -263,7 +236,7 @@
       </el-form>
 
       <!-- 查看模式 -->
-      <div v-else class="view-content">
+      <div v-else-if="viewData.id" class="view-content">
         <div class="view-header">
           <h2>{{ viewData.title }}</h2>
           <div class="view-meta">
@@ -297,6 +270,10 @@
           </div>
         </div>
         <div class="view-summary">{{ viewData.summary }}</div>
+        <div v-if="viewData.tags && viewData.tags.length > 0" class="view-tags" aria-label="通讯标签">
+          <strong>标签</strong>
+          <el-tag v-for="tag in viewData.tags" :key="tag" size="small" effect="plain">{{ tag }}</el-tag>
+        </div>
         <div class="view-body" v-html="sanitizedContent"></div>
 
         <!-- 附件列表 -->
@@ -344,7 +321,7 @@
               :rows="3"
               placeholder="写下你的评论..."
             />
-            <el-button type="primary" @click="handleAddComment" class="mt-10">
+            <el-button type="primary" @click="handleAddComment" :loading="commentLoading" class="mt-10">
               发表评论
             </el-button>
           </div>
@@ -361,8 +338,8 @@
       </div>
 
       <template #footer v-if="dialogType !== 'view'">
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" v-permission="dialogType === 'create' ? 'system:tech-comm:create' : 'system:tech-comm:edit'" @click="handleSubmit" :loading="submitting">
+        <el-button :disabled="submitting" @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" v-permission="dialogType === 'create' ? 'system:tech-comm:create' : 'system:tech-comm:edit'" @click="handleSubmit" :loading="submitting" :disabled="detailLoading">
           {{ dialogType === 'create' ? '发布' : '保存' }}
         </el-button>
       </template>
@@ -374,14 +351,15 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { NOTIFICATION_PERMISSIONS } from '@/constants/notification'
+import { useAuthStore } from '@/stores/auth'
 import { useDictionaryStore } from '@/stores/dictionary'
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, onDeactivated, watch } from 'vue'
 import { formatDateTime } from '@/utils/helpers/dateUtils'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import {
-  Plus, User, Clock, View, Star, Collection, ChatDotRound,
+  Plus, View, Star, Collection, ChatDotRound,
   Lock, Warning, ArrowDown, ArrowUp, Edit, Delete
 } from '@element-plus/icons-vue'
 import technicalCommunicationApi from '@/api/technicalCommunication'
@@ -413,6 +391,16 @@ const filterForm = reactive({
 
 const dialogVisible = ref(false)
 const dialogType = ref('create') // create, edit, view
+const tableRef = ref(null)
+const detailLoading = ref(false)
+const detailCursor = ref(null)
+let detailRequestId = 0
+let detailReady = false
+const detailNavigation = computed(() => dialogType.value === 'view' && detailCursor.value
+  ? tableRef.value?.getDetailNavigation(detailCursor.value) : null)
+watch(dialogVisible, (visible) => {
+  if (!visible) { detailReady = false; resetDetailSession(true) }
+}, { flush: 'sync' })
 const dialogTitle = computed(() => {
   const titleMap = {
     create: '发布即时通讯',
@@ -446,6 +434,8 @@ const formRules = {
 
 const commonTags = ['系统更新', '功能优化', '问题修复', '新功能', '操作指南', '最佳实践']
 const submitting = ref(false)
+const deleting = ref(false)
+const authStore = useAuthStore()
 const viewData = ref({})
 const comments = ref([])
 const commentContent = ref('')
@@ -463,6 +453,7 @@ const sanitizedContent = computed(() => sanitizeHtml(viewData.value.content))
 const userLiked = ref(false)
 const userFavorited = ref(false)
 const interactionLoading = ref(false)
+const commentLoading = ref(false)
 
 // 抄送相关
 const selectedRecipients = ref({ users: [], departments: [] })
@@ -517,56 +508,79 @@ const handlePageChange = () => {
 }
 
 const handleCreate = () => {
+  if (submitting.value || deleting.value || !authStore.hasPermission('system:tech-comm:create')) return
+  resetDetailSession()
   dialogType.value = 'create'
   resetForm()
   dialogVisible.value = true
+  detailReady = true
 }
 
 const handleEdit = async (item) => {
-  dialogType.value = 'edit'
-  form.id = item.id
-  form.title = item.title
-  form.category = item.category
-  form.tags = item.tags || []
-  form.summary = item.summary
-  form.content = item.content
-  form.attachments = item.attachments || []
-  form.status = item.status
-  form.isPinned = item.isPinned === 1
-  form.visibility = item.visibility || 'public'
-
-  // 如果是私有通讯，加载抄送人员信息
-  if (item.visibility === 'private') {
-    try {
-      const res = await technicalCommunicationApi.getRecipients(item.id)
-      const data = parseResponseData(res)
-
-      // 提取用户ID和部门ID
-      const userIds = data.recipients?.filter(r => r.recipientType === 'cc').map(r => r.userId) || []
-      const deptIds = data.departments?.map(d => d.departmentId) || []
-
-      selectedRecipients.value = {
-        users: userIds,
-        departments: deptIds
-      }
-    } catch (error) {
-      console.error('加载抄送人员失败:', error)
-    }
-  }
-
+  if (submitting.value || deleting.value || !authStore.hasPermission('system:tech-comm:edit')) return
+  const viewedRecord = viewData.value.id === item.id ? { ...viewData.value } : null
+  resetDetailSession(true)
+  const requestId = detailRequestId
+  const isCurrent = () => requestId === detailRequestId && dialogVisible.value
+  detailLoading.value = true
   dialogVisible.value = true
+  try {
+    const record = viewedRecord || parseResponseData(await technicalCommunicationApi.getCommunicationDetail(item.id))
+    if (!isCurrent()) return
+    if (!record?.id) throw new Error('无法获取即时通讯数据')
+    let recipients = { users: [], departments: [] }
+    // 使用完整详情编辑，避免列表摘要覆盖正文或遗留上一条的抄送人。
+    if (record.visibility === 'private') {
+      const res = await technicalCommunicationApi.getRecipients(item.id)
+      if (!isCurrent()) return
+      const data = parseResponseData(res)
+      recipients = {
+        users: data.recipients?.filter(r => r.recipientType === 'cc').map(r => r.userId) || [],
+        departments: data.departments?.map(d => d.departmentId) || []
+      }
+    }
+    resetForm()
+    dialogType.value = 'edit'
+    Object.assign(form, {
+      id: record.id,
+      title: record.title,
+      category: record.category,
+      tags: [...(record.tags || [])],
+      summary: record.summary || '',
+      content: record.content || '',
+      attachments: [...(record.attachments || [])],
+      status: record.status,
+      isPinned: record.isPinned === true || Number(record.isPinned) === 1,
+      visibility: record.visibility || 'public'
+    })
+    selectedRecipients.value = recipients
+    detailReady = true
+  } catch (error) {
+    if (!isCurrent()) return
+    console.error('加载通讯编辑数据失败:', error)
+    ElMessage.error('加载编辑信息失败')
+    if (!detailReady) dialogVisible.value = false
+  } finally {
+    if (isCurrent()) detailLoading.value = false
+  }
 }
 
 const handleView = async (item) => {
+  if (submitting.value || deleting.value) return
+  resetDetailSession(true)
+  const requestId = detailRequestId
+  const isCurrent = () => requestId === detailRequestId && dialogVisible.value
+  detailLoading.value = true
+  dialogVisible.value = true
   try {
-    dialogType.value = 'view'
     const res = await technicalCommunicationApi.getCommunicationDetail(item.id)
+    if (!isCurrent()) return
     const responseData = parseResponseData(res)
-    viewData.value = responseData
-    comments.value = responseData.comments || []
+    if (!responseData?.id) throw new Error('无法获取即时通讯数据')
 
     // 加载用户互动状态
-    await loadUserInteraction(item.id)
+    const interaction = await loadUserInteraction(item.id)
+    if (!isCurrent()) return
 
     // 自动标记为已读
     try {
@@ -575,10 +589,20 @@ const handleView = async (item) => {
       // 静默失败，不影响用户体验
       console.error('标记已读失败:', error)
     }
-
-    dialogVisible.value = true
+    if (!isCurrent()) return
+    dialogType.value = 'view'
+    detailCursor.value = responseData
+    viewData.value = responseData
+    comments.value = responseData.comments || []
+    userLiked.value = Boolean(interaction.liked)
+    userFavorited.value = Boolean(interaction.favorited)
+    detailReady = true
   } catch {
+    if (!isCurrent()) return
     ElMessage.error('加载详情失败')
+    if (!detailReady) dialogVisible.value = false
+  } finally {
+    if (isCurrent()) detailLoading.value = false
   }
 }
 
@@ -586,21 +610,24 @@ const handleView = async (item) => {
 const loadUserInteraction = async (id) => {
   try {
     const res = await technicalCommunicationApi.getUserInteraction(id)
-    const data = parseResponseData(res)
-    userLiked.value = data.liked || false
-    userFavorited.value = data.favorited || false
+    return parseResponseData(res) || {}
   } catch (error) {
     console.error('加载互动状态失败:', error)
+    return {}
   }
 }
 
 // 切换点赞
 const handleToggleLike = async () => {
-  if (interactionLoading.value) return
+  if (interactionLoading.value || detailLoading.value || !viewData.value.id) return
+  const id = viewData.value.id
+  const requestId = detailRequestId
+  const isCurrent = () => requestId === detailRequestId && dialogVisible.value
 
   try {
     interactionLoading.value = true
-    await technicalCommunicationApi.toggleLike(viewData.value.id)
+    await technicalCommunicationApi.toggleLike(id)
+    if (!isCurrent()) return
     userLiked.value = !userLiked.value
 
     // 更新统计数据
@@ -615,19 +642,24 @@ const handleToggleLike = async () => {
     // 刷新列表
     loadCommunications()
   } catch {
+    if (!isCurrent()) return
     ElMessage.error('操作失败')
   } finally {
-    interactionLoading.value = false
+    if (isCurrent()) interactionLoading.value = false
   }
 }
 
 // 切换收藏
 const handleToggleFavorite = async () => {
-  if (interactionLoading.value) return
+  if (interactionLoading.value || detailLoading.value || !viewData.value.id) return
+  const id = viewData.value.id
+  const requestId = detailRequestId
+  const isCurrent = () => requestId === detailRequestId && dialogVisible.value
 
   try {
     interactionLoading.value = true
-    await technicalCommunicationApi.toggleFavorite(viewData.value.id)
+    await technicalCommunicationApi.toggleFavorite(id)
+    if (!isCurrent()) return
     userFavorited.value = !userFavorited.value
 
     // 更新统计数据
@@ -642,30 +674,35 @@ const handleToggleFavorite = async () => {
     // 刷新列表
     loadCommunications()
   } catch {
+    if (!isCurrent()) return
     ElMessage.error('操作失败')
   } finally {
-    interactionLoading.value = false
+    if (isCurrent()) interactionLoading.value = false
   }
 }
 
-const handleDelete = (item) => {
-  ElMessageBox.confirm('确定要删除这条即时通讯吗？', '提示', {
+const handleDelete = async (item) => {
+  if (deleting.value || submitting.value || !authStore.hasPermission('system:tech-comm:delete')) return
+  const id = item.id
+  deleting.value = true
+  try {
+    await ElMessageBox.confirm('确定要删除这条即时通讯吗？', '提示', {
     confirmButtonText: '确定',
     cancelButtonText: '取消',
     type: 'warning'
-  }).then(async () => {
-    try {
-      await technicalCommunicationApi.deleteCommunication(item.id)
+    })
+      await technicalCommunicationApi.deleteCommunication(id)
       ElMessage.success('删除成功')
-      loadCommunications()
-    } catch {
-      ElMessage.error('删除失败')
-    }
-  }).catch(() => {})
+      if (dialogType.value === 'view' && viewData.value.id === id) dialogVisible.value = false
+      await loadCommunications()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error('删除失败')
+  } finally { deleting.value = false }
 }
 
 const handleSubmit = async () => {
-  if (!formRef.value) return
+  if (!formRef.value || detailLoading.value || submitting.value || deleting.value || dialogType.value === 'view') return
+  if (!authStore.hasPermission(dialogType.value === 'create' ? 'system:tech-comm:create' : 'system:tech-comm:edit')) return
 
   // 私有模式验证
   if (form.visibility === 'private') {
@@ -676,67 +713,97 @@ const handleSubmit = async () => {
     }
   }
 
-  await formRef.value.validate(async (valid) => {
-    if (!valid) return
-
-    try {
-      submitting.value = true
+  submitting.value = true
+  const mode = dialogType.value
+  const id = form.id
+  try {
+      const valid = await formRef.value.validate().catch(() => false)
+      if (!valid) return
       const data = {
         title: form.title,
         category: form.category,
-        tags: form.tags,
+        tags: [...form.tags],
         summary: form.summary,
         content: form.content,
-        attachments: form.attachments,
+        attachments: [...form.attachments],
         status: form.status,
         isPinned: form.isPinned ? 1 : 0,
         visibility: form.visibility,
-        recipients: form.recipients,
-        departmentRecipients: form.departmentRecipients
+        recipients: [...form.recipients],
+        departmentRecipients: [...form.departmentRecipients]
       }
 
-      if (dialogType.value === 'create') {
+      if (mode === 'create') {
         await technicalCommunicationApi.createCommunication(data)
         ElMessage.success('发布成功')
       } else {
-        await technicalCommunicationApi.updateCommunication(form.id, data)
+        await technicalCommunicationApi.updateCommunication(id, data)
         ElMessage.success('保存成功')
       }
 
       dialogVisible.value = false
       loadCommunications()
-    } catch {
+  } catch {
       ElMessage.error('操作失败')
-    } finally {
+  } finally {
       submitting.value = false
-    }
-  })
+  }
 }
 
 const handleAddComment = async () => {
+  if (commentLoading.value || detailLoading.value || !viewData.value.id) return
   if (!commentContent.value.trim()) {
     ElMessage.warning('请输入评论内容')
     return
   }
 
+  const id = viewData.value.id
+  const requestId = detailRequestId
+  const isCurrent = () => requestId === detailRequestId && dialogVisible.value
+  commentLoading.value = true
   try {
-    await technicalCommunicationApi.addComment(viewData.value.id, {
+    await technicalCommunicationApi.addComment(id, {
       content: commentContent.value
     })
+    if (!isCurrent()) return
     ElMessage.success('评论成功')
     commentContent.value = ''
     // 重新加载详情
-    const res = await technicalCommunicationApi.getCommunicationDetail(viewData.value.id)
+    const res = await technicalCommunicationApi.getCommunicationDetail(id)
+    if (!isCurrent()) return
     const responseData = parseResponseData(res)
     comments.value = responseData.comments || []
   } catch {
+    if (!isCurrent()) return
     ElMessage.error('评论失败')
+  } finally {
+    if (isCurrent()) commentLoading.value = false
+  }
+}
+
+const resetDetailSession = (preserveContent = false) => {
+  detailRequestId++
+  detailLoading.value = false
+  interactionLoading.value = false
+  commentLoading.value = false
+  if (!preserveContent) {
+    detailCursor.value = null
+    viewData.value = {}
+    comments.value = []
+    commentContent.value = ''
+    userLiked.value = false
+    userFavorited.value = false
+    showRecipients.value = false
   }
 }
 
 const handleDialogClose = () => {
+  if (dialogVisible.value) return
+  resetDetailSession()
   resetForm()
 }
+onBeforeUnmount(() => { detailRequestId++ })
+onDeactivated(() => { dialogVisible.value = false; detailRequestId++ })
 
 const resetForm = () => {
   form.id = null
@@ -813,158 +880,56 @@ onMounted(async () => {
   if (route.query?.id) {
     const id = parseInt(route.query.id)
     const item = communicationList.value.find(c => c.id === id)
-    if (item) {
-      await handleView(item)
-    } else {
-      // 如果列表中没有，直接通过API获取
-      try {
-        const res = await technicalCommunicationApi.getCommunicationDetail(id)
-        const responseData = parseResponseData(res)
-        if (responseData) {
-          dialogType.value = 'view'
-          viewData.value = responseData
-          comments.value = responseData.comments || []
-          dialogVisible.value = true
-        }
-      } catch {
-        ElMessage.error('加载通讯详情失败')
-      }
-    }
+    await handleView(item || { id })
   }
 })
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'system:tech-comm:delete', execute: row => technicalCommunicationApi.deleteCommunication(row.id) }
+]
 </script>
 
 <style scoped>
-.header-card {
-  margin-bottom: 20px;
+.communication-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
 }
 
-.title-section h2 {
-  margin: 0 0 5px 0;
-  font-size: 20px;
-  color: var(--color-text-primary);
+.communication-title :deep(.el-tag) {
+  flex-shrink: 0;
 }
 
-.subtitle {
-  margin: 0;
-  font-size: 14px;
+.communication-title__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.communication-preview {
+  display: grid;
+  gap: 12px;
+  padding: 16px 24px;
   color: var(--color-text-secondary);
 }
 
-.technical-communication-container {
-  padding: 20px;
+.communication-preview strong {
+  color: var(--color-text-primary);
 }
 
-.page-header h2 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-}
-
-.filter-card {
-  margin-bottom: 20px;
-}
-
-.list-card {
-  min-height: 400px;
-}
-
-.communication-list {
-  min-height: 300px;
-}
-
-.communication-item {
-  padding: 20px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  cursor: pointer;
-  transition: background-color 0.3s, border-color 0.3s, color 0.3s, box-shadow 0.3s, opacity 0.3s, transform 0.3s;
-  position: relative;
-}
-
-.communication-item:hover {
-  background-color: var(--el-fill-color-light);
-}
-
-.communication-item:last-child {
-  border-bottom: none;
-}
-
-.pinned-tag {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-}
-
-.item-header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 12px;
-}
-
-.item-title {
-  margin: 0;
-  min-width: 0;
+.communication-preview__summary p {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-  flex: 1;
-}
-
-.communication-open {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.item-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.item-summary {
-  color: var(--el-text-color-secondary);
-  margin-bottom: 12px;
   line-height: 1.6;
 }
 
-.item-footer {
+.communication-preview__tags {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.item-info {
-  display: flex;
-  gap: 20px;
-  font-size: 13px;
-  color: var(--el-text-color-placeholder);
-}
-
-.item-info span {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.item-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.item-tags {
-  margin-top: 12px;
-  display: flex;
-  gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .editor-container {
@@ -1051,6 +1016,14 @@ onMounted(async () => {
   margin-bottom: 24px;
   font-size: 15px;
   line-height: 1.6;
+}
+
+.view-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 24px;
 }
 
 .view-body {

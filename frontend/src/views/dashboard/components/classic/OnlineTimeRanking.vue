@@ -191,13 +191,14 @@ function isSameUser(left, right) {
   flex-direction: column;
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
-  border-radius: 8px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+  border-radius: var(--radius-md, 6px);
+  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
   transition: all var(--transition-base) ease;
 }
 
 .online-ranking:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 25%, var(--color-border-base));
+  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-base));
+  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
 }
 
 .ranking-header {
@@ -209,7 +210,9 @@ function isSameUser(left, right) {
   gap: 8px;
   padding: 0 14px;
   box-sizing: border-box;
+  background: linear-gradient(180deg, var(--color-bg-light) 0%, var(--color-bg-base) 100%);
   border-bottom: 1px solid var(--color-border-lighter);
+  border-radius: var(--radius-md, 6px) var(--radius-md, 6px) 0 0;
 }
 
 .ranking-title {
@@ -328,22 +331,22 @@ function isSameUser(left, right) {
 }
 
 .badge-pos-1 {
-  background: #F59E0B;
-  color: #451A03;
+  background: var(--color-warning);
+  color: var(--color-on-warning, var(--color-on-primary));
   box-shadow: none;
   border-radius: 4px;
 }
 
 .badge-pos-2 {
-  background: #64748B;
-  color: #FFFFFF;
+  background: var(--color-info);
+  color: var(--color-on-info, var(--color-on-primary));
   box-shadow: none;
   border-radius: 4px;
 }
 
 .badge-pos-3 {
-  background: #D97706;
-  color: #451A03;
+  background: var(--color-warning-dark);
+  color: var(--color-on-warning, var(--color-on-primary));
   box-shadow: none;
   border-radius: 4px;
 }
@@ -396,9 +399,9 @@ function isSameUser(left, right) {
   transition: width 0.4s ease;
 }
 
-.fill-1 { background: #F59E0B; }
-.fill-2 { background: #2563EB; }
-.fill-3 { background: #047857; }
+.fill-1 { background: var(--color-warning); }
+.fill-2 { background: var(--color-primary); }
+.fill-3 { background: var(--color-success); }
 
 /* 空状态 */
 .empty-state {

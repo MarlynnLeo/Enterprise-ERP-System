@@ -20,27 +20,27 @@
             <Icon name="camera-o" size="20" color="#fff" />
           </div>
         </div>
-        <div class="avatar-hint">点击更换头像</div>
+        <div class="avatar-hint">{{ uploading ? '头像上传中...' : '点击更换头像，上传后立即生效' }}</div>
       </div>
 
       <!-- 表单 -->
       <Form ref="formRef" :model="form" :rules="rules" label-width="80px">
         <Field
-          v-model="form.name"
+          v-model="form.name" :disabled="saving || completed"
           name="name"
           label="姓名"
           placeholder="请输入姓名"
           :rules="rules.name"
         />
         <Field
-          v-model="form.email"
+          v-model="form.email" :disabled="saving || completed"
           name="email"
           label="邮箱"
           placeholder="请输入邮箱"
           :rules="rules.email"
         />
         <Field
-          v-model="form.phone"
+          v-model="form.phone" :disabled="saving || completed"
           name="phone"
           label="手机号"
           placeholder="请输入手机号"
@@ -57,7 +57,7 @@
 
       <!-- 保存按钮 -->
       <div class="action-buttons">
-        <Button type="primary" block @click="handleSave" :loading="saving"> 保存修改 </Button>
+        <Button type="primary" block @click="handleSave" :disabled="uploading || completed" :loading="saving"> 保存修改 </Button>
       </div>
     </div>
 
@@ -73,16 +73,24 @@
 </template>
 
 <script setup>
-  import { ref, reactive, onMounted } from 'vue'
+  import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Icon, Field, Form, Button, showToast, showLoadingToast } from 'vant'
   import { useAuthStore } from '@/stores/auth'
+  import { authApi } from '@/api'
+  import { extractApiData } from '@/utils/apiHelper'
+  import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 
   const router = useRouter()
   const authStore = useAuthStore()
   const formRef = ref(null)
   const fileInput = ref(null)
   const saving = ref(false)
+  const uploading = ref(false)
+  const completed = ref(false)
+  let disposed = false
+  onBeforeUnmount(() => { disposed = true })
 
   // 表单数据
   const form = reactive({
@@ -91,6 +99,9 @@
     phone: '',
     departmentName: '',
     avatar: ''
+  })
+  const { markSaved } = useUnsavedChanges(() => ({ name: form.name, email: form.email, phone: form.phone }), {
+    busy: computed(() => saving.value || uploading.value)
   })
 
   // 验证规则
@@ -119,20 +130,22 @@
       form.departmentName = userInfo.departmentName || ''
       form.avatar = userInfo.avatar || ''
     }
+    markSaved()
   })
 
   // 头像点击
   const handleAvatarClick = () => {
-    fileInput.value.click()
+    if (!saving.value && !uploading.value && !completed.value) fileInput.value?.click()
   }
 
   const handleAvatarError = () => {
     form.avatar = ''
-    authStore.clearInvalidAvatar()
+    authStore.clearInvalidAvatar(authStore.user?.avatar)
   }
 
   // 文件选择
-  const handleFileChange = (event) => {
+  const handleFileChange = async (event) => {
+    if (uploading.value || saving.value || completed.value) return
     const file = event.target.files[0]
     if (!file) return
 
@@ -148,42 +161,55 @@
       return
     }
 
-    // 读取文件并预览
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      form.avatar = e.target.result
-    }
-    reader.readAsDataURL(file)
+    uploading.value = true
+    try {
+      const body = new FormData()
+      body.append('avatar', file)
+      const response = await authApi.uploadAvatar(body)
+      if (disposed) return
+      const data = extractApiData(response)
+      if (!data.avatarUrl) throw new Error('上传结果缺少头像地址，请重试')
+      form.avatar = data.avatarUrl
+      await authStore.fetchUserProfile()
+      if (!disposed) showToast('头像已更新')
+    } catch (error) { if (!disposed) showToast(getApiErrorMessage(error, '头像上传失败')) }
+    finally { uploading.value = false; if (fileInput.value) fileInput.value.value = '' }
   }
 
   // 保存修改
   const handleSave = async () => {
+    if (saving.value || uploading.value || completed.value || disposed) return
+    saving.value = true
+    let loadingToast
     try {
       // 表单验证
       await formRef.value.validate()
 
-      saving.value = true
-      const loadingToast = showLoadingToast({
+      const snapshot = { ...form }
+      loadingToast = showLoadingToast({
         message: '保存中...',
         forbidClick: true
       })
 
       // 调用更新接口
       await authStore.updateProfile({
-        name: form.name,
-        email: form.email,
-        phone: form.phone,
-        avatar: form.avatar
+        name: snapshot.name.trim(),
+        email: snapshot.email.trim(),
+        phone: snapshot.phone.trim(),
+        avatar: snapshot.avatar
       })
 
-      loadingToast.close()
+      if (disposed) return
+      completed.value = true
+      markSaved()
+      saving.value = false
       showToast('保存成功')
       router.back()
     } catch (error) {
-      console.error('保存失败:', error)
-      showToast('保存失败，请重试')
+      if (!disposed && !Array.isArray(error)) showToast(getApiErrorMessage(error, '保存失败，请重试'))
     } finally {
       saving.value = false
+      loadingToast?.close()
     }
   }
 </script>

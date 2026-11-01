@@ -23,7 +23,13 @@ const MATERIAL_UNIT_COST_SQL = `COALESCE(
 
 function parseRequiredAmount(value, fieldName) {
   const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0) {
+  if (
+    !['string', 'number'].includes(typeof value) ||
+    String(value).trim() === '' ||
+    !Number.isFinite(parsed) ||
+    parsed < 0 ||
+    parsed >= 1e13
+  ) {
     throw new Error(`${fieldName} must be a non-negative number`);
   }
   return parsed;
@@ -41,7 +47,7 @@ exports.getPricingList = async (req, res) => {
 
     connection = await getConnection();
 
-    let whereClause = '1=1';
+    let whereClause = 'm.deleted_at IS NULL';
     const params = [];
     let applyFilterLater = false; // 成本变动在后端排序后处理
 
@@ -72,6 +78,7 @@ exports.getPricingList = async (req, res) => {
         m.name as product_name,
         m.specs as product_specs,
         pp.cost_price,
+        ${MATERIAL_UNIT_COST_SQL} as purchase_cost,
         COALESCE(pp.suggested_price, m.price) as suggested_price,
         pp.profit_margin,
         pp.effective_date,
@@ -84,7 +91,7 @@ exports.getPricingList = async (req, res) => {
       ORDER BY
         CASE WHEN pp.id IS NOT NULL THEN 0 ELSE 1 END ASC,
         m.code ASC
-      LIMIT ${pagination.limit} OFFSET ${pagination.offset}
+      ${applyFilterLater ? '' : `LIMIT ${pagination.limit} OFFSET ${pagination.offset}`}
     `;
 
     // 统计总数
@@ -142,20 +149,24 @@ exports.getPricingList = async (req, res) => {
 
     // 为每行添加BOM成本信息和策略字段
     const enrichedRows = rows.map((row) => {
-      const latestBomCost = bomCostMap.get(row.product_id) || 0;
+      const latestBomCost = bomCostMap.has(row.product_id)
+        ? bomCostMap.get(row.product_id)
+        : Number(row.purchase_cost) || 0;
       const savedCost = parseFloat(row.cost_price) || 0;
       const hasStoredCost = savedCost > 0;
 
       // 计算成本变动百分比
       let costVariancePercent = 0;
-      if (hasStoredCost && latestBomCost > 0) {
+      if (hasStoredCost) {
         costVariancePercent = Math.abs(((latestBomCost - savedCost) / savedCost) * 100);
       }
 
       // 计算成本变动标志（初步判断是否有成本差异）
       // 前端会根据用户自定义阈值重新判断是否显示警告图标
+      const requestedThreshold = Number.parseFloat(req.query.costVarianceThreshold);
       const costVarianceFlag =
-        latestBomCost > 0 && ((hasStoredCost && costVariancePercent > 0) || !hasStoredCost);
+        hasStoredCost &&
+        costVariancePercent > (Number.isFinite(requestedThreshold) ? requestedThreshold : 0);
 
       return {
         ...row,
@@ -180,10 +191,14 @@ exports.getPricingList = async (req, res) => {
       return 0;
     });
 
+    const filteredTotal = finalRows.length;
+    if (applyFilterLater) {
+      finalRows = finalRows.slice(pagination.offset, pagination.offset + pagination.limit);
+    }
     ResponseHandler.paginated(
       res,
       finalRows,
-      applyFilterLater ? finalRows.length : parseInt(countResult[0].total),
+      applyFilterLater ? filteredTotal : parseInt(countResult[0].total),
       pagination.page,
       pagination.pageSize
     );
@@ -406,6 +421,7 @@ async function calculateProductCost(connection, productId) {
         FROM standard_costs
         WHERE (product_id = ? OR material_id = ?) AND is_active = 1
         AND effective_date <= CURDATE()
+        AND (expiry_date IS NULL OR expiry_date > CURDATE())
     `,
     [productId, productId]
   );

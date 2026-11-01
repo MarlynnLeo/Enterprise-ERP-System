@@ -18,7 +18,7 @@
         </div>
         <div class="hero-info">
           <div class="hero-title">{{ asset.assetName }}</div>
-          <div class="hero-sub">{{ asset.asset_code }}</div>
+          <div class="hero-sub">{{ asset.assetCode || '—' }}</div>
         </div>
         <div class="hero-status" :class="statusClass">{{ statusText }}</div>
       </div>
@@ -28,23 +28,23 @@
         <div class="amount-row">
           <div class="amount-item">
             <span class="amount-label">资产原值</span>
-            <span class="amount-value primary">¥{{ formatMoney(asset.original_value) }}</span>
+            <span class="amount-value primary">{{ formatFinanceMoney(asset.originalValue) }}</span>
           </div>
           <div class="amount-item">
             <span class="amount-label">累计折旧</span>
             <span class="amount-value warning"
-              >¥{{ formatMoney(asset.accumulated_depreciation) }}</span
+              >{{ formatFinanceMoney(asset.accumulatedDepreciation) }}</span
             >
           </div>
         </div>
         <div class="amount-row">
           <div class="amount-item">
             <span class="amount-label">净值</span>
-            <span class="amount-value success">¥{{ formatMoney(asset.net_value) }}</span>
+            <span class="amount-value success">{{ formatFinanceMoney(asset.netValue) }}</span>
           </div>
           <div class="amount-item">
-            <span class="amount-label">残值</span>
-            <span class="amount-value">¥{{ formatMoney(asset.salvage_value) }}</span>
+            <span class="amount-label">残值率</span>
+            <span class="amount-value">{{ asset.salvageRate == null ? '—' : `${asset.salvageRate}%` }}</span>
           </div>
         </div>
       </div>
@@ -55,7 +55,7 @@
         <div class="info-grid">
           <div class="info-item">
             <span class="info-label">资产编号</span>
-            <span class="info-value mono">{{ asset.asset_code }}</span>
+            <span class="info-value mono">{{ asset.assetCode || '—' }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">资产类别</span>
@@ -71,15 +71,15 @@
           </div>
           <div class="info-item">
             <span class="info-label">购入日期</span>
-            <span class="info-value">{{ formatDate(asset.purchase_date) }}</span>
+            <span class="info-value">{{ formatDate(asset.purchaseDate) }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">使用年限</span>
-            <span class="info-value">{{ asset.useful_life || '—' }} 年</span>
+            <span class="info-value">{{ asset.usefulLife ?? '—' }} 年</span>
           </div>
           <div class="info-item">
             <span class="info-label">折旧方法</span>
-            <span class="info-value">{{ asset.depreciation_method || '直线法' }}</span>
+            <span class="info-value">{{ asset.depreciationMethod || '—' }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">状态</span>
@@ -96,55 +96,39 @@
     <div class="loading-state" v-else-if="loading">
       <Loading size="24px" /><span>加载中...</span>
     </div>
-    <Empty v-else description="资产不存在或加载失败" />
+    <Empty v-else :description="errorMessage || '记录不存在'"><Button plain type="primary" @click="loadDetail">重新加载</Button></Empty>
   </div>
 </template>
 
 <script setup>
-  import { ref, computed, onMounted } from 'vue'
+  import { computed } from 'vue'
   import { useRoute } from 'vue-router'
-  import { NavBar, Loading, Empty, showToast } from 'vant'
+  import { NavBar, Loading, Empty, Button } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { financeApi } from '@/api'
+  import { useFinanceDetail } from './useFinanceDetail'
   import dayjs from 'dayjs'
+  import { formatFinanceMoney } from '@/utils/financeCurrency'
 
   const route = useRoute()
-  const asset = ref(null)
-  const loading = ref(true)
+  const { record: asset, loading, errorMessage, reload: loadDetail } = useFinanceDetail(route, id => financeApi.getAssetById(id), { scope: path => /^\/finance\/assets\/\d+$/.test(path) })
 
   const formatDate = (d) => (d ? dayjs(d).format('YYYY-MM-DD') : '—')
-  const formatMoney = (v) => {
-    const n = Number(v)
-    return isNaN(n)
-      ? '0.00'
-      : n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  }
-
   const statusMap = {
     in_use: { text: '在用', cls: 'success' },
     在用: { text: '在用', cls: 'success' },
     idle: { text: '闲置', cls: 'warning' },
     闲置: { text: '闲置', cls: 'warning' },
     scrapped: { text: '报废', cls: 'danger' },
-    报废: { text: '报废', cls: 'danger' }
+    报废: { text: '报废', cls: 'danger' },
+    disposed: { text: '已处置', cls: 'danger' }, sold: { text: '已出售', cls: 'danger' },
+    transferred: { text: '已转让', cls: 'danger' }, donated: { text: '已捐赠', cls: 'danger' }
   }
   const statusText = computed(
     () => statusMap[asset.value?.status]?.text || asset.value?.status || '—'
   )
   const statusClass = computed(() => statusMap[asset.value?.status]?.cls || 'default')
 
-  onMounted(async () => {
-    try {
-      const res = await financeApi.getAssetById(route.params.id)
-      const d = res.data || res
-      asset.value = d.data || d
-    } catch (e) {
-      console.error('加载资产详情失败:', e)
-      showToast('加载失败')
-    } finally {
-      loading.value = false
-    }
-  })
 </script>
 
 <style lang="scss" scoped>

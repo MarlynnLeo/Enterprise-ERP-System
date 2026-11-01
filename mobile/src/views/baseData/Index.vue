@@ -18,47 +18,56 @@
 </template>
 
 <script setup>
-  import { ref, computed, onMounted } from 'vue'
+  import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import ModuleIndexPage from '@/components/common/ModuleIndexPage.vue'
   import { baseDataApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
+  import { extractApiTotal } from '@/utils/apiHelper'
 
   const router = useRouter()
+  const authStore = useAuthStore()
+  let disposed = false
+  onBeforeUnmount(() => { disposed = true })
 
   // ---- 统计数据 ----
   const statistics = ref({
-    totalMaterials: 0,
-    totalCustomers: 0,
-    totalSuppliers: 0,
-    totalLocations: 0
+    totalMaterials: '--',
+    totalCustomers: '--',
+    totalSuppliers: '--',
+    totalLocations: '--'
   })
 
   const statsCards = computed(() => [
     {
       label: '物料',
-      value: String(statistics.value.totalMaterials || 0),
+      value: String(statistics.value.totalMaterials),
+      permission: 'basedata:materials:view',
       icon: 'cube',
       color: 'bg-blue'
     },
     {
       label: '客户',
-      value: String(statistics.value.totalCustomers || 0),
+      value: String(statistics.value.totalCustomers),
+      permission: 'basedata:customers:view',
       icon: 'people',
       color: 'bg-green'
     },
     {
       label: '供应商',
-      value: String(statistics.value.totalSuppliers || 0),
+      value: String(statistics.value.totalSuppliers),
+      permission: 'basedata:suppliers:view',
       icon: 'briefcase',
       color: 'bg-purple'
     },
     {
       label: '仓库',
-      value: String(statistics.value.totalLocations || 0),
+      value: String(statistics.value.totalLocations),
+      permission: 'basedata:locations:view',
       icon: 'home',
       color: 'bg-yellow'
     }
-  ])
+  ].filter(card => authStore.hasPermission(card.permission)))
 
   // ---- 快捷操作 ----
   const quickActions = ref([
@@ -171,26 +180,13 @@
 
   // ---- 加载数据 ----
   const loadStatistics = async () => {
-    try {
-      // 并行加载各模块统计
-      const [materialsRes, customersRes, suppliersRes] = await Promise.allSettled([
-        baseDataApi.getMaterials({ page: 1, pageSize: 1 }),
-        baseDataApi.getCustomers({ page: 1, pageSize: 1 }),
-        baseDataApi.getSuppliers({ page: 1, pageSize: 1 })
-      ])
-
-      if (materialsRes.status === 'fulfilled') {
-        statistics.value.totalMaterials = materialsRes.value?.data?.total || materialsRes.value?.total || 0
-      }
-      if (customersRes.status === 'fulfilled') {
-        statistics.value.totalCustomers = customersRes.value?.data?.total || customersRes.value?.total || 0
-      }
-      if (suppliersRes.status === 'fulfilled') {
-        statistics.value.totalSuppliers = suppliersRes.value?.data?.total || suppliersRes.value?.total || 0
-      }
-    } catch (error) {
-      console.error('加载基础数据统计失败:', error)
-    }
+    const sources = [['totalMaterials', 'materials', 'getMaterials'], ['totalCustomers', 'customers', 'getCustomers'],
+      ['totalSuppliers', 'suppliers', 'getSuppliers'], ['totalLocations', 'locations', 'getLocations']]
+    await Promise.allSettled(sources.filter(([, resource]) => authStore.hasPermission(`basedata:${resource}:view`)).map(async ([key, , method]) => {
+      const result = await baseDataApi[method]({ page: 1, pageSize: 1 })
+      const total = extractApiTotal(result, NaN)
+      if (!disposed && Number.isFinite(total) && total >= 0) statistics.value[key] = total
+    }))
   }
 
   onMounted(() => {

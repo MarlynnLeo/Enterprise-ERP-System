@@ -19,6 +19,20 @@ const controller = require('../../src/controllers/business/production/equipmentC
 const request = require('supertest');
 const express = require('express');
 
+test('date-only failure reports use local midnight while explicit timezone timestamps retain their instant', () => {
+  const service = require('../../src/services/business/EquipmentRecordLifecycleService');
+  const now = jest.spyOn(Date, 'now').mockReturnValue(new Date(2026, 9, 25, 0, 30).getTime());
+  try {
+    expect(service.prepareCreation('failure', { repair_status: 'reported', failure_date: '2026-10-25' }).failure_date)
+      .toEqual(new Date(2026, 9, 25));
+    const timestamp = '2026-10-24T12:00:00+08:00';
+    expect(service.prepareCreation('failure', { repair_status: 'reported', failure_date: timestamp }).failure_date)
+      .toEqual(new Date(timestamp));
+  } finally {
+    now.mockRestore();
+  }
+});
+
 describe('equipment record lifecycle without a database', () => {
   let connection;
   let maintenance;
@@ -403,12 +417,18 @@ describe('equipment record lifecycle without a database', () => {
     async (path) => {
       const app = express();
       app.use('/equipment', require('../../src/routes/equipmentRoutes'));
-      await request(app).put(`/equipment${path}`).expect(401);
-      await request(app)
-        .put(`/equipment${path}`)
-        .set('Authorization', 'signed')
-        .set('x-permission', 'production:equipment:view')
-        .expect(403);
+      const server = require('node:http').createServer(app);
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      try {
+        await request(server).put(`/equipment${path}`).expect(401);
+        await request(server)
+          .put(`/equipment${path}`)
+          .set('Authorization', 'signed')
+          .set('x-permission', 'production:equipment:view')
+          .expect(403);
+      } finally {
+        await new Promise(resolve => server.close(resolve));
+      }
       expect(pool.getConnection).not.toHaveBeenCalled();
     }
   );

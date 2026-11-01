@@ -15,8 +15,9 @@
   <AppDialog
     v-model="dialogVisible"
     :title="`复检操作 - ${inspectionNo}`"
-    mode="view"
+    mode="form"
     content-width="wide"
+    :loading="loading"
   >
     <el-alert type="warning" :closable="false" show-icon>
       <p>您正在对不合格检验单进行复检操作，复检后的结果将覆盖原检验结果。</p>
@@ -156,7 +157,7 @@
 import InspectionSamplingFields from './InspectionSamplingFields.vue'
 import { inspectionSamplingFields, inspectionSamplingPayload, validateInspectionSampling } from '@/utils/inspectionSampling'
 const inspectionSampling = ref(inspectionSamplingFields())
-import { ref, reactive, computed, watch, nextTick } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -192,6 +193,8 @@ const dialogVisible = computed({
 const inspectionNo = ref('')
 
 const reviewFormRef = ref(null)
+const loading = ref(false)
+let loadRequest = 0
 const submitting = ref(false)
 const reviewActualValueRefs = ref([])
 
@@ -241,10 +244,14 @@ const reviewRules = {
 }
 
 // 监听弹窗打开时加载数据
-watch(() => props.visible, async (val) => {
-  if (val && props.row) {
+watch(() => [props.visible, props.row?.id], async ([visible, id]) => {
+  const request = ++loadRequest
+  loading.value = visible && Boolean(id)
+  const isCurrent = () => request === loadRequest && props.visible && String(props.row?.id) === String(id)
+  if (visible && id) {
     try {
-      const response = await qualityApi.getIncomingInspection(props.row.id)
+      const response = await qualityApi.getIncomingInspection(id)
+      if (!isCurrent()) return
       const respData = response?.data
       const inspectionData = respData?.data || (respData?.id ? respData : null)
 
@@ -287,12 +294,16 @@ watch(() => props.visible, async (val) => {
         dialogVisible.value = false
       }
     } catch (error) {
+      if (!isCurrent()) return
       console.error('获取检验单详情失败:', error)
       ElMessage.error(`获取检验单详情失败：${getApiErrorMessage(error, '请稍后重试')}`)
       dialogVisible.value = false
+    } finally {
+      if (request === loadRequest) loading.value = false
     }
   }
-})
+}, { immediate: true })
+onBeforeUnmount(() => { loadRequest += 1 })
 
 // 辅助函数
 const formatDimensionTolerance = (item) => {
@@ -363,6 +374,7 @@ const handleReviewQualifiedQuantityChange = () => {
 
 // 提交复检
 const handleSubmit = async () => {
+  if (loading.value || submitting.value) return
   if (!reviewFormRef.value) return
   if (submitting.value) {
     ElMessage.warning('正在提交中，请勿重复操作')

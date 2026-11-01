@@ -10,12 +10,14 @@
   <div class="create-page">
     <NavBar :title="isEdit ? '编辑物料' : '新建物料'" left-arrow @click-left="router.back()">
       <template #right>
-        <Button type="primary" size="small" @click="submitForm" :loading="submitting" :disabled="imagesBusy">保存</Button>
+        <Button type="primary" size="small" @click="submitForm" :loading="submitting" :disabled="completed || imagesBusy || !loadReady || optionsLoading || codeLoading">保存</Button>
       </template>
     </NavBar>
 
     <div class="content-container">
-      <Form @submit="submitForm" ref="formRef">
+      <div v-if="loadError" class="form-section"><p>加载物料失败，请重试后再保存。</p><Button @click="loadMaterialForEdit">重新加载物料</Button></div>
+      <div v-if="optionsError" class="form-section"><p>{{ optionsError }}</p><Button :loading="optionsLoading" @click="loadOptions">重新加载选项</Button></div>
+      <Form @submit="submitForm" ref="formRef" :disabled="submitting || !loadReady || codeLoading">
         <!-- 基本信息 -->
         <div class="form-section">
           <div class="section-title">
@@ -333,14 +335,16 @@
 </template>
 
 <script setup>
-  import { ref, reactive, computed, onMounted } from 'vue'
+  import { ref, reactive, computed, onMounted, watch, onBeforeUnmount } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
-  import { NavBar, Button, Form, Field, Popup, Picker, showToast, showLoadingToast, closeToast, showConfirmDialog } from 'vant'
-  import { baseDataApi, systemApi } from '@/api'
-  import { extractApiData } from '@/utils/apiHelper'
+  import { NavBar, Button, Form, Field, Popup, Picker, showToast, showLoadingToast, showConfirmDialog } from 'vant'
+  import { baseDataApi } from '@/api'
+  import { extractApiData, extractApiList, extractApiTotal } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import MaterialImages from '@/components/MaterialImages.vue'
   import { useAuthStore } from '@/stores/auth'
+  import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+  import { flattenTree as flattenRecords } from '@/utils/treeData'
 
   const router = useRouter()
   const route = useRoute()
@@ -353,6 +357,18 @@
   const imagesBusy = ref(false)
   const formRef = ref()
   const submitting = ref(false)
+  const completed = ref(false)
+  const loadReady = ref(!route.params.id)
+  const loadError = ref(false)
+  const optionsLoading = ref(false)
+  const optionsError = ref('')
+  const codeLoading = ref(false)
+  let disposed = false
+  let loadRequest = 0
+  let optionRequest = 0
+  let codeRequest = 0
+  let supplierRequest = 0
+  onBeforeUnmount(() => { disposed = true; loadRequest++; optionRequest++; codeRequest++; supplierRequest++ })
 
   // 表单数据 - HTTP camel SSOT
   const form = reactive({
@@ -380,6 +396,9 @@
     taxRate: 0.13,
     remark: ''
   })
+  const blankForm = { ...form }
+  const { markSaved } = useUnsavedChanges(() => ({ ...form, pendingImages: Boolean(materialImages.value?.hasPending()) }),
+    { busy: computed(() => submitting.value || imagesBusy.value || codeLoading.value) })
 
   // === 选择器显示状态 ===
   const showProductCategoryPicker = ref(false)
@@ -504,8 +523,10 @@
   }
 
   const promptCopyPreviousMaterial = async (categoryId) => {
+    const request = codeRequest
     try {
       const res = await baseDataApi.getLatestMaterialByCategory({ categoryId })
+      if (disposed || request !== codeRequest || submitting.value || String(form.productCategoryId) !== String(categoryId)) return
       const previous = extractApiData(res, null)
       if (!previous?.id) return
       const label = [previous.code, previous.name].filter(Boolean).join(' ')
@@ -515,6 +536,7 @@
         confirmButtonText: '是',
         cancelButtonText: '否'
       })
+      if (disposed || request !== codeRequest || submitting.value || String(form.productCategoryId) !== String(categoryId)) return
       applyPreviousMaterial(previous)
       showToast(`已复制 ${label}`)
     } catch {
@@ -523,6 +545,7 @@
   }
 
   const onProductCategorySelect = async (item) => {
+    if (submitting.value || codeLoading.value || !loadReady.value) return
     form.productCategoryId = item.value
     form.categoryId = item.value
     selectedProductCategoryName.value = item.text.replace(/^[　└ ]+/, '')
@@ -535,54 +558,63 @@
   }
 
   const onCategoryConfirm = ({ selectedOptions }) => {
+    if (submitting.value || completed.value || !loadReady.value) return
     const opt = selectedOptions[0]
     if (opt) { form.materialType = opt.value; selectedCategoryName.value = opt.text }
     showCategoryPicker.value = false
   }
 
   const onUnitConfirm = ({ selectedOptions }) => {
+    if (submitting.value || completed.value || !loadReady.value) return
     const opt = selectedOptions[0]
     if (opt) { form.unitId = opt.value; selectedUnitName.value = opt.text }
     showUnitPicker.value = false
   }
 
   const onInspectionMethodConfirm = ({ selectedOptions }) => {
+    if (submitting.value || completed.value || !loadReady.value) return
     const opt = selectedOptions[0]
     if (opt) { form.inspectionMethodId = opt.value; selectedInspectionMethodName.value = opt.text }
     showInspectionMethodPicker.value = false
   }
 
   const onMaterialSourceConfirm = ({ selectedOptions }) => {
+    if (submitting.value || completed.value || !loadReady.value) return
     const opt = selectedOptions[0]
     if (opt) { form.materialSourceId = opt.value; selectedMaterialSourceName.value = opt.text }
     showMaterialSourcePicker.value = false
   }
 
   const onSupplierConfirm = ({ selectedOptions }) => {
+    if (submitting.value || completed.value || !loadReady.value) return
     const opt = selectedOptions[0]
     if (opt) { form.supplierId = opt.value; selectedSupplierName.value = opt.text }
     showSupplierPicker.value = false
   }
 
   const onProductionGroupConfirm = ({ selectedOptions }) => {
+    if (submitting.value || completed.value || !loadReady.value) return
     const opt = selectedOptions[0]
     if (opt) { form.productionGroupId = opt.value; selectedProductionGroupName.value = opt.text }
     showProductionGroupPicker.value = false
   }
 
   const onLocationConfirm = ({ selectedOptions }) => {
+    if (submitting.value || completed.value || !loadReady.value) return
     const opt = selectedOptions[0]
     if (opt) { form.locationId = opt.value; selectedLocationName.value = opt.text }
     showLocationPicker.value = false
   }
 
   const onManagerConfirm = ({ selectedOptions }) => {
+    if (submitting.value || completed.value || !loadReady.value) return
     const opt = selectedOptions[0]
     if (opt) { form.managerId = opt.value; selectedManagerName.value = opt.text }
     showManagerPicker.value = false
   }
 
   const onTaxRateConfirm = ({ selectedOptions }) => {
+    if (submitting.value || completed.value || !loadReady.value) return
     const opt = selectedOptions[0]
     if (opt) { form.taxRate = opt.value; selectedTaxRateName.value = opt.text }
     showTaxRatePicker.value = false
@@ -602,6 +634,8 @@
   }
 
   const autoGenerateCode = async (categoryId) => {
+    const request = ++codeRequest
+    codeLoading.value = true
     try {
       const node = findCategoryNode(categoryId, productCategories.value)
       if (!node || !node.code) {
@@ -610,20 +644,20 @@
       }
       // 调用后端获取下一个物料序号
       const res = await baseDataApi.getNextMaterialCode({ prefix: node.code })
-      const data = res?.data || res
-      if (data?.nextSequence) {
-        form.code = node.code + data.nextSequence.toString().padStart(3, '0')
-      } else {
-        form.code = node.code + '001'
-      }
+      if (disposed || request !== codeRequest || String(form.productCategoryId) !== String(categoryId)) return
+      const data = extractApiData(res)
+      if (!Number.isSafeInteger(Number(data?.nextSequence)) || Number(data.nextSequence) <= 0) throw new Error('物料编码返回无效')
+      form.code = node.code + String(data.nextSequence).padStart(3, '0')
     } catch (e) {
+      if (disposed || request !== codeRequest) return
       console.error('自动生成编码失败:', e)
       form.code = ''
       showToast('自动生成编码失败，请稍后重试')
-    }
+    } finally { if (request === codeRequest) codeLoading.value = false }
   }
 
   const regenerateCode = () => {
+    if (submitting.value || codeLoading.value || !loadReady.value) return
     if (!form.productCategoryId) {
       showToast('请先选择物料大类')
       return
@@ -633,58 +667,84 @@
 
   // === 供应商远程搜索 ===
   const searchSuppliers = async (keyword) => {
+    if (submitting.value || disposed) return
+    const request = ++supplierRequest
     if (!keyword) {
       suppliers.value = []
       return
     }
     try {
       const res = await baseDataApi.getSuppliersList({ keyword, page: 1, pageSize: 20 })
-      const data = res?.data || res
-      suppliers.value = data?.list || data || []
+      if (disposed || request !== supplierRequest) return
+      suppliers.value = extractApiList(res)
     } catch (e) {
-      console.error('搜索供应商失败:', e)
+      if (!disposed && request === supplierRequest) showToast(getApiErrorMessage(e, '搜索供应商失败，请重试'))
     }
   }
 
   // === 提交表单 ===
   const submitForm = async () => {
-    if (submitting.value || imagesBusy.value) return
+    if (submitting.value || completed.value || imagesBusy.value || !loadReady.value || optionsLoading.value || codeLoading.value || disposed) return
+    if (!authStore.hasPermission(isEdit.value ? 'basedata:materials:update' : 'basedata:materials:create')) return
     submitting.value = true
+    const targetId = editId.value
+    const snapshot = JSON.parse(JSON.stringify(form))
+    let loadingToast
     try {
       await formRef.value?.validate()
-      showLoadingToast({ message: '保存中...', forbidClick: true })
-      if (isEdit.value) {
-        await baseDataApi.updateMaterial(editId.value, form)
+      if (disposed || String(targetId || '') !== String(editId.value || '')) return
+      loadingToast = showLoadingToast({ message: '保存中...', forbidClick: true })
+      if (targetId) {
+        await baseDataApi.updateMaterial(targetId, snapshot)
       } else {
-        const result = extractApiData(await baseDataApi.createMaterial(form))
+        const result = extractApiData(await baseDataApi.createMaterial(snapshot))
+        if (!result?.id) throw new Error('保存结果缺少物料编号，请刷新列表确认')
+        if (disposed) return
         savedMaterialId.value = result.id
       }
-      closeToast()
+      if (disposed) return
       if (materialImages.value?.hasPending()) {
         const uploaded = await materialImages.value.uploadPending(editId.value)
+        if (disposed) return
         if (!uploaded) {
           showToast('物料已保存，部分图片上传失败，请再次点击保存重试')
           return
         }
       }
+      completed.value = true
+      markSaved()
+      submitting.value = false
       showToast('物料保存成功')
       router.back()
     } catch (e) {
-      closeToast()
+      if (disposed || Array.isArray(e)) return
       console.error(isEdit.value ? '更新物料失败:' : '创建物料失败:', e)
       showToast(getApiErrorMessage(e, isEdit.value ? '更新物料失败' : '创建物料失败'))
     } finally {
       submitting.value = false
+      loadingToast?.close()
     }
   }
 
   // === 编辑模式：加载物料现有数据 ===
   const loadMaterialForEdit = async () => {
-    if (!isEdit.value) return
+    const id = route.params.id
+    const request = ++loadRequest
+    savedMaterialId.value = null
+    completed.value = false
+    loadError.value = false
+    loadReady.value = !id
+    Object.assign(form, blankForm)
+    for (const selected of [selectedProductCategoryName, selectedCategoryName, selectedUnitName, selectedInspectionMethodName,
+      selectedMaterialSourceName, selectedSupplierName, selectedProductionGroupName, selectedLocationName, selectedManagerName]) selected.value = ''
+    if (!id) { markSaved(); return }
+    let loadingToast
     try {
-      showLoadingToast({ message: '加载中...', forbidClick: true })
-      const res = await baseDataApi.getMaterial(editId.value)
+      loadingToast = showLoadingToast({ message: '加载中...', forbidClick: true })
+      const res = await baseDataApi.getMaterial(id)
+      if (disposed || request !== loadRequest) return
       const data = extractApiData(res, null)
+      if (!data?.id) throw new Error('物料不存在或已删除')
       if (data) {
         // 回填表单数据
         Object.keys(form).forEach(key => {
@@ -709,62 +769,56 @@
         if (data.locationName) selectedLocationName.value = data.locationName
         if (data.managerName) selectedManagerName.value = data.managerName
         if (data.taxRate !== undefined) selectedTaxRateName.value = `${Math.round(data.taxRate * 100)}%`
+        loadReady.value = true
+        markSaved()
       }
     } catch (e) {
-      console.error('加载物料数据失败:', e)
-      showToast('加载物料数据失败')
+      if (disposed || request !== loadRequest) return
+      loadError.value = true
+      showToast(getApiErrorMessage(e, '加载物料数据失败'))
     } finally {
-      closeToast()
+      loadingToast?.close()
     }
   }
 
   // === 加载基础数据 ===
   // 安全解析列表数据
-  const parseList = (res) => {
-    const data = res?.data || res
-    return data?.list || (Array.isArray(data) ? data : [])
-  }
+  const parseList = extractApiList
 
   // 构建产品大类树形结构
-  const buildTree = (flatData, parentId = 0) => {
-    const tree = []
-    for (const item of flatData) {
-      const pid = item.parentId || 0
-      if (pid === parentId) {
-        const node = { ...item, children: buildTree(flatData, item.id) }
-        if (node.children.length === 0) delete node.children
-        tree.push(node)
-      }
+  const loadAll = async fetcher => {
+    const list = [], seen = new Set()
+    for (let page = 1; page <= 100; page++) {
+      const response = await fetcher({ page, pageSize: 100, status: 1 })
+      const rows = extractApiList(response)
+      const fresh = rows.filter(row => !seen.has(String(row.id)))
+      if (rows.length && !fresh.length) throw new Error('选项分页重复，请重试')
+      fresh.forEach(row => seen.add(String(row.id)))
+      list.push(...fresh)
+      if (rows.length < 100 || list.length >= extractApiTotal(response, Infinity)) return list
     }
-    return tree
+    throw new Error('选项过多，请在电脑端维护')
   }
 
-  onMounted(async () => {
+  const loadOptions = async () => {
+    const request = ++optionRequest
+    optionsLoading.value = true
+    optionsError.value = ''
     try {
-      const [catRes, unitRes, pCatRes, sourceRes, inspRes, locRes, userRes] = await Promise.all([
-        baseDataApi.getCategories(),
-        baseDataApi.getUnits(),
-        baseDataApi.getProductCategoryOptions().catch(() => ({ data: [] })),
-        baseDataApi.getMaterialSources().catch(() => ({ data: [] })),
-        baseDataApi.getInspectionMethods().catch(() => ({ data: [] })),
-        baseDataApi.getLocations({ page: 1, pageSize: 50, status: 1 }).catch(() => ({ data: [] })),
-        systemApi.getUsers({ page: 1, pageSize: 50, status: 1 }).catch(() => ({ data: [] }))
-      ])
-
-      categories.value = parseList(catRes)
-      units.value = parseList(unitRes)
-
-      // 产品大类 - 构建树形结构
-      const pCatList = parseList(pCatRes)
-      productCategories.value = buildTree(pCatList)
-
-      materialSources.value = parseList(sourceRes)
-      inspectionMethods.value = parseList(inspRes)
-      locations.value = parseList(locRes)
-
-      // 用户列表
-      const userList = parseList(userRes)
-      managers.value = userList.map(u => ({
+      const results = await Promise.allSettled([baseDataApi.getCategories(), loadAll(baseDataApi.getUnits), baseDataApi.getProductCategoryOptions(),
+        baseDataApi.getMaterialSources(), baseDataApi.getInspectionMethods(), loadAll(baseDataApi.getLocations), baseDataApi.getUsersList()])
+      if (disposed || request !== optionRequest) return
+      const values = results.map(result => result.status === 'fulfilled' ? result.value : null)
+      const labels = ['分类', '单位', '物料大类', '物料来源', '检验方式', '仓库', '负责人']
+      const failed = results.flatMap((result, index) => result.status === 'rejected' ? labels[index] : [])
+      optionsError.value = failed.length ? `${failed.join('、')}选项加载失败，请重试。` : ''
+      categories.value = parseList(values[0])
+      units.value = values[1] || []
+      productCategories.value = flattenRecords(parseList(values[2])).map(item => ({ ...item, children: undefined }))
+      materialSources.value = parseList(values[3])
+      inspectionMethods.value = parseList(values[4])
+      locations.value = values[5] || []
+      managers.value = parseList(values[6]).map(u => ({
         id: u.id,
         username: u.username,
         realName: u.realName || u.nickname || u.username
@@ -773,15 +827,12 @@
       // 生产组暂用空数组，后端如有枚举接口再对接
       productionGroups.value = []
 
-      // 编辑模式时加载现有数据
-      if (isEdit.value) {
-        await loadMaterialForEdit()
-      }
     } catch (e) {
-      console.error('加载基础数据失败:', e)
-      showToast('部分基础数据加载失败')
-    }
-  })
+      if (!disposed && request === optionRequest) optionsError.value = getApiErrorMessage(e, '基础数据加载失败，请重试')
+    } finally { if (request === optionRequest) optionsLoading.value = false }
+  }
+  onMounted(loadOptions)
+  watch(() => route.params.id, loadMaterialForEdit, { immediate: true })
 </script>
 
 <style lang="scss" scoped>

@@ -9,7 +9,10 @@ import en from '../src/locales/en'
 import ko from '../src/locales/ko'
 import zhCN from '../src/locales/zhCN'
 
-const route = reactive({ fullPath: '/production/plan' })
+const route = reactive({
+  fullPath: '/production/plan',
+  get path() { return this.fullPath.split(/[?#]/)[0] }
+})
 vi.mock('vue-router', () => ({ useRoute: () => route }))
 
 let wrapper
@@ -35,13 +38,17 @@ const createNavigation = (props = {}) => {
   wrapper = mount(WorkspaceNavigation, {
     attachTo: document.body,
     props,
-    global: { plugins: [pinia, i18n], stubs: { 'el-icon': { template: '<span><slot /></span>' } } }
+    global: {
+      plugins: [pinia, i18n],
+      stubs: { 'el-icon': { template: '<span><slot /></span>' }, CustomNavDialog: true }
+    }
   })
   return wrapper
 }
 afterEach(() => {
   wrapper?.unmount()
   route.fullPath = '/production/plan'
+  localStorage.clear()
 })
 
 describe('workspace module navigation', () => {
@@ -98,6 +105,68 @@ describe('workspace module navigation', () => {
     await wrapper.vm.$nextTick()
     await wrapper.vm.$nextTick()
     expect(document.activeElement).toBe(wrapper.get('.workspace-module').element)
+  })
+
+  test('keeps favorites open after a favorite navigation until another module is selected', async () => {
+    route.fullPath = '/'
+    createNavigation()
+    expect(wrapper.get('.workspace-module.is-selected').text()).toBe(en.menu.dashboard)
+    await wrapper.get('.favorite-node .app-menu-link').trigger('click')
+    expect(wrapper.emitted('navigate')[0]).toEqual(['/production/plan'])
+    route.fullPath = '/production/plan'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.workspace-module.is-selected').text()).toBe(en.menu.dashboard)
+    expect(wrapper.get('.favorite-node [aria-current="page"]').text()).toBe(en.menu.productionPlan)
+
+    await wrapper.findAll('.workspace-module')[2].trigger('click')
+    route.fullPath = '/finance/gl/entries'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.workspace-panel__title').text()).toBe('财务')
+    expect(wrapper.find('.workspace-dashboard-favorites').exists()).toBe(false)
+  })
+
+  test('leaves favorites when the dashboard permission is revoked and restores focus', async () => {
+    createNavigation()
+    await wrapper.findAll('.workspace-module')[0].trigger('click')
+    wrapper.get('.workspace-module.is-selected').element.focus()
+    usePermissionStore().setMenuTree([
+      { id: 2, name: '生产管理', path: '/production', children: [
+        { id: 3, name: '生产计划', path: '/production/plan' }
+      ] }
+    ])
+    await wrapper.vm.$nextTick()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.workspace-module.is-selected').text()).toBe(en.menu.production)
+    expect(wrapper.find('.workspace-dashboard-favorites').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('.workspace-module').element)
+
+    usePermissionStore().setMenuTree([])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain(en.workspaceNavigation.noMenus)
+  })
+
+  test('removes revoked favorite destinations while the dashboard remains available', async () => {
+    route.fullPath = '/'
+    createNavigation()
+    expect(wrapper.findAll('.favorite-node')).toHaveLength(1)
+    usePermissionStore().setMenuTree([{ id: 1, name: '首页', path: '/' }])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.favorite-node')).toHaveLength(0)
+    expect(wrapper.find('.favorite-add-btn').exists()).toBe(true)
+  })
+
+  test('matches favorite query destinations independently of extra query parameters', async () => {
+    localStorage.setItem('erp_dashboard_custom_nav_anonymous', JSON.stringify(['/finance/settings?tab=automation']))
+    route.fullPath = '/'
+    createNavigation()
+    await wrapper.get('.favorite-node .app-menu-link').trigger('click')
+    expect(wrapper.emitted('navigate')[0]).toEqual(['/finance/settings?tab=automation'])
+    route.fullPath = '/finance/settings?page=2&tab=automation#rules'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.favorite-node [aria-current="page"]').text()).toBe(en.menu.financeAutomation)
+    route.fullPath = '/finance/settings?tab=general'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.favorite-node [aria-current="page"]').exists()).toBe(false)
   })
 
   test('query-only navigation selects the specific module and menu with extra query parameters', async () => {

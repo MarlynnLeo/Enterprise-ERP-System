@@ -42,7 +42,7 @@
       },
 
       details: [
-        { label: '加班类型', field: 'overtime_type' },
+        { label: '加班类型', field: 'overtimeType' },
         { label: '加班时长', field: 'hours', suffix: '小时' },
         { label: '部门', field: 'departmentName' }
       ],
@@ -57,7 +57,7 @@
     },
 
     headerActions: [
-      { icon: 'plus', label: '申请加班', action: 'create', path: '/hr/overtime/create' }
+      { icon: 'plus', label: '申请加班', action: 'create', permission: ['hr:attendance:create', 'hr:attendance:update'], path: '/hr/overtime/create' }
     ]
   }))
 

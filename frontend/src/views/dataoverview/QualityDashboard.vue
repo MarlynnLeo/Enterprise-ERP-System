@@ -124,6 +124,7 @@
                 handleTableRowView(row, column, event, () => viewInspection(row))
             "
           >
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column label="检验单号" prop="inspectionNo" min-width="120" />
             <el-table-column label="检验类型" min-width="100">
               <template #default="scope">

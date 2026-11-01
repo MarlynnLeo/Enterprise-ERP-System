@@ -115,7 +115,13 @@ const productCategoryController = {
         return ResponseHandler.error(res, '分类编码已存在', 'VALIDATION_ERROR', 400);
       }
 
-      ResponseHandler.error(res, '创建产品大类失败', 'SERVER_ERROR', 500, error);
+      ResponseHandler.error(
+        res,
+        error.statusCode ? error.message : '创建产品大类失败',
+        error.statusCode ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
+        error.statusCode || 500,
+        error
+      );
     }
   },
 
@@ -149,7 +155,13 @@ const productCategoryController = {
         return ResponseHandler.error(res, '分类编码已存在', 'VALIDATION_ERROR', 400);
       }
 
-      ResponseHandler.error(res, '更新产品大类失败', 'SERVER_ERROR', 500, error);
+      ResponseHandler.error(
+        res,
+        error.statusCode ? error.message : '更新产品大类失败',
+        error.statusCode ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
+        error.statusCode || 500,
+        error
+      );
     }
   },
 
@@ -171,7 +183,13 @@ const productCategoryController = {
       ResponseHandler.success(res, null, '删除产品大类成功');
     } catch (error) {
       logger.error('删除产品大类失败:', error);
-      ResponseHandler.error(res, error.message || '删除产品大类失败', 'SERVER_ERROR', 500, error);
+      ResponseHandler.error(
+        res,
+        error.message || '删除产品大类失败',
+        error.statusCode ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
+        error.statusCode || 500,
+        error
+      );
     }
   },
 

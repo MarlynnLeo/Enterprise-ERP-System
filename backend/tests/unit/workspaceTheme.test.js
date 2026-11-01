@@ -7,7 +7,7 @@ jest.mock('../../src/utils/logger', () => ({ logger: { error: jest.fn() } }));
 
 const ThemeService = require('../../src/services/auth/ThemeService');
 const { getUserTheme, saveUserTheme, resetUserTheme } = require('../../src/controllers/auth/themeController');
-const { normalizeThemeSettings, getDefaultThemeSettings, THEME_PRESETS, validateThemeSettings } = require('../../src/config/themeConfig');
+const { normalizeThemeSettings, getDefaultThemeSettings, THEME_PRESETS, ENABLED_THEME_PRESET_IDS, isThemePreset, validateThemeSettings } = require('../../src/config/themeConfig');
 
 const createResponse = () => ({
   status: jest.fn().mockReturnThis(),
@@ -18,8 +18,8 @@ describe('workspace theme persistence', () => {
   test('keeps the stored workspace ID while exposing the classic theme name', () => {
     expect(THEME_PRESETS.workspace).toMatchObject({ id: 'workspace', name: '经典主题' });
   });
-  test('accepts the new preset and restores the saved settings without falling back', async () => {
-    const theme = { preset: 'workspace', theme: 'light', primaryColor: '#4263EB', fontSize: 14 };
+  test('saves and reads the mandatory classic theme with its fixed primary color', async () => {
+    const theme = { preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 14 };
     const saveResponse = createResponse();
     await saveUserTheme({ user: { id: 7 }, body: theme }, saveResponse);
 
@@ -35,12 +35,12 @@ describe('workspace theme persistence', () => {
     expect(readResponse.json).toHaveBeenCalledWith(expect.objectContaining({ data: theme }));
   });
 
-  test('reset continues to use the existing KACON default', async () => {
+  test('reset uses the classic default', async () => {
     const response = createResponse();
     await resetUserTheme({ user: { id: 7 } }, response);
 
     expect(response.json).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ preset: 'kacon', theme: 'light' }),
+      data: { preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 14 },
     }));
   });
 
@@ -48,20 +48,22 @@ describe('workspace theme persistence', () => {
     expect(normalizeThemeSettings(settings)).toEqual(getDefaultThemeSettings());
   });
 
-  test('preserves valid custom colors and aligns mode to the selected preset', async () => {
+  test('accepts old client colors and modes but normalizes them while preserving font size', async () => {
     const response = createResponse();
     await saveUserTheme({ user: { id: 7 }, body: {
       preset: 'workspace', theme: 'dark', primaryColor: '#abc', fontSize: 16,
     } }, response);
     expect(response.json).toHaveBeenCalledWith(expect.objectContaining({
-      data: { preset: 'workspace', theme: 'light', primaryColor: '#AABBCC', fontSize: 16 },
+      data: { preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 16 },
     }));
   });
 
-  test('migrates the old premium primary color consistently with the clients', () => {
+  test('retains dormant definitions but disables all other presets', () => {
     expect(THEME_PRESETS.premium.primaryColor).toBe('#E4E4E7');
+    expect(ENABLED_THEME_PRESET_IDS).toEqual(['workspace']);
+    for (const preset of Object.keys(THEME_PRESETS)) expect(isThemePreset(preset)).toBe(preset === 'workspace');
     expect(normalizeThemeSettings({ preset: 'premium', primaryColor: '#FFFFFF', fontSize: 14 })).toEqual({
-      preset: 'premium', theme: 'dark', primaryColor: '#E4E4E7', fontSize: 14,
+      preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 14,
     });
   });
 
@@ -75,8 +77,24 @@ describe('workspace theme persistence', () => {
     expect(validateThemeSettings({ preset: 'workspace', theme: 'light', primaryColor: '#4263EB', fontSize })).toHaveProperty('fontSize');
   });
 
-  test('does not coerce an array to a registered theme ID', () => {
-    expect(normalizeThemeSettings({ preset: ['workspace'] }).preset).toBe('kacon');
-    expect(validateThemeSettings({ preset: ['workspace'], theme: 'light', primaryColor: '#4263EB', fontSize: 14 })).toHaveProperty('preset');
+  test('ignores stale or malformed preset fields and allows changing font size alone', () => {
+    expect(normalizeThemeSettings({ preset: ['workspace'] })).toEqual(getDefaultThemeSettings());
+    expect(validateThemeSettings({ fontSize: 16 })).toEqual({});
+    expect(validateThemeSettings(null)).toHaveProperty('themeSettings');
+    expect(validateThemeSettings([])).toHaveProperty('themeSettings');
+  });
+
+  test.each(Object.keys(THEME_PRESETS))('old preset %s cannot be written through the API', async preset => {
+    const response = createResponse();
+    await saveUserTheme({ user: { id: 7 }, body: { preset, theme: 'dark', primaryColor: '#000000', fontSize: 18 } }, response);
+    const saved = ThemeService.saveUserThemeSettings.mock.calls.at(-1)[1];
+    expect(JSON.parse(saved)).toEqual({ preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 18 });
+  });
+
+  test('legacy stored choices and out-of-range sizes normalize on read', async () => {
+    ThemeService.getUserThemeSettings.mockResolvedValueOnce(JSON.stringify({ preset: 'tech', theme: 'dark', primaryColor: '#00C3FF', fontSize: 25 }));
+    const response = createResponse();
+    await getUserTheme({ user: { id: 7 } }, response);
+    expect(response.json).toHaveBeenCalledWith(expect.objectContaining({ data: { preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 18 } }));
   });
 });

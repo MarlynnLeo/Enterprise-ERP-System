@@ -1,7 +1,8 @@
-export const DEFAULT_THEME_PRESET_ID = 'kacon'
+export const DEFAULT_THEME_PRESET_ID = 'workspace'
 export const DEFAULT_FONT_SIZE = 14
 
-export const THEME_PRESET_LIST = Object.freeze([
+// Archived palettes remain in source; only the classic theme is enabled.
+export const ALL_THEME_PRESET_LIST = Object.freeze([
   {
     id: 'default',
     name: '默认主题',
@@ -85,6 +86,10 @@ export const THEME_PRESET_LIST = Object.freeze([
     defaultPageSize: 25
   }
 ])
+
+export const THEME_PRESET_LIST = Object.freeze(
+  ALL_THEME_PRESET_LIST.filter(preset => preset.id === DEFAULT_THEME_PRESET_ID)
+)
 
 export const THEME_PRESETS = Object.freeze(
   Object.fromEntries(THEME_PRESET_LIST.map((preset) => [preset.id, preset]))
@@ -187,13 +192,7 @@ const normalizeFontSize = (value) => {
 
 export const normalizeThemeAppearance = (appearance = {}) => {
   const source = appearance && typeof appearance === 'object' && !Array.isArray(appearance) ? appearance : {}
-  const preset = getThemePreset(source.preset)
-  let primaryColor = normalizePrimaryColor(source.primaryColor, preset.primaryColor)
-
-  // 历史数据：premium 曾用纯白主色，会导致 EP 主按钮/链接不可见 → 强制回落到预设
-  if (preset.id === 'premium' && primaryColor === '#FFFFFF') {
-    primaryColor = preset.primaryColor
-  }
+  const preset = getThemePreset(DEFAULT_THEME_PRESET_ID)
 
   // 全站默认密集表字号 14（与主题 CSS SSOT 一致）
   const fontSize = normalizeFontSize(source.fontSize ?? DEFAULT_FONT_SIZE)
@@ -202,7 +201,7 @@ export const normalizeThemeAppearance = (appearance = {}) => {
     ...DEFAULT_THEME_SETTINGS,
     theme: preset.mode,
     preset: preset.id,
-    primaryColor,
+    primaryColor: preset.primaryColor,
     fontSize
   }
 }

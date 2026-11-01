@@ -110,6 +110,8 @@
 </template>
 
 <script setup>
+import { getBusinessDate } from '@/utils/format'
+
   import { ref, computed, onMounted } from 'vue'
   import { useRouter } from 'vue-router'
   import {
@@ -127,7 +129,7 @@
   import { getApiErrorMessage } from '@/utils/errorHandler'
 
   // 获取当前日期 YYYY-MM-DD
-  const getCurrentDate = () => new Date().toISOString().slice(0, 10)
+  const getCurrentDate = () => getBusinessDate()
 
   const router = useRouter()
   const submitting = ref(false)

@@ -2,13 +2,13 @@
   <div class="module-page budget-edit-container">
     <PageHeader :title="isEdit ? '编辑预算' : '新增预算'" subtitle="预算方案基本信息与科目明细">
       <template #actions>
-        <el-button @click="handleCancel">取消</el-button>
+        <el-button :disabled="saving" @click="handleCancel">{{ saved ? '返回' : '取消' }}</el-button>
         <el-button
           v-permission="isEdit ? 'finance:budgets:update' : 'finance:budgets:create'"
           type="primary"
           @click="handleSave"
           :loading="saving"
-          :disabled="!formReady"
+          :disabled="!formReady || saved"
         >保存</el-button>
       </template>
     </PageHeader>
@@ -21,15 +21,17 @@
       </template>
 
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
+      <el-alert v-if="saved" title="预算已保存" type="success" :closable="false" />
+      <el-button v-if="saved" @click="router.push('/finance/budget/list')">查看已保存预算</el-button>
       <el-button v-if="loadError" @click="initializeForm">重新加载</el-button>
-      <el-form :disabled="!formReady" :model="formData" :rules="rules" ref="formRef" label-width="120px">
+      <el-form :disabled="!formReady || saving || saved" :model="formData" :rules="rules" ref="formRef" label-width="120px">
         <el-row :gutter="20">
-          <el-col :span="12">
+          <el-col :xs="24" :sm="12">
             <el-form-item label="预算名称" prop="budgetName">
               <el-input v-model="formData.budgetName" placeholder="请输入预算名称" />
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :xs="24" :sm="12">
             <el-form-item label="预算年度" prop="budgetYear">
               <el-date-picker
                 v-model="formData.budgetYear"
@@ -43,14 +45,14 @@
         </el-row>
 
         <el-row :gutter="20">
-          <el-col :span="12">
+          <el-col :xs="24" :sm="12">
             <el-form-item label="预算类型" prop="budgetType">
               <el-select v-model="formData.budgetType" placeholder="请选择" class="w-full">
                 <el-option v-for="item in dictStore.getOptions('budget_type')" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :xs="24" :sm="12">
             <el-form-item label="部门" prop="departmentId">
               <el-select v-model="formData.departmentId" placeholder="请选择部门" clearable class="w-full">
                 <el-option
@@ -65,7 +67,7 @@
         </el-row>
 
         <el-row :gutter="20">
-          <el-col :span="12">
+          <el-col :xs="24" :sm="12">
             <el-form-item label="开始日期" prop="startDate">
               <el-date-picker
                 v-model="formData.startDate"
@@ -76,7 +78,7 @@
               />
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :xs="24" :sm="12">
             <el-form-item label="结束日期" prop="endDate">
               <el-date-picker
                 v-model="formData.endDate"
@@ -190,6 +192,7 @@ const route = useRoute();
 const isEdit = computed(() => !!route.params.id);
 const formRef = ref(null);
 const saving = ref(false);
+const saved = ref(false);
 const loadedIdentity = ref(null);
 const loadError = ref('');
 const budgetIdentity = computed(() => ['budget-create', 'budget-edit'].includes(route.name)
@@ -252,6 +255,7 @@ const fetchAccounts = async () => {
 
 // 添加明细
 const handleAddDetail = () => {
+  if (saving.value || saved.value) return;
   formData.details.push({
     accountId: null,
     departmentId: null,
@@ -263,12 +267,13 @@ const handleAddDetail = () => {
 
 // 删除明细
 const handleDeleteDetail = (index) => {
+  if (saving.value || saved.value) return;
   formData.details.splice(index, 1);
 };
 
 // 保存
 const handleSave = async () => {
-  if (saving.value || !formReady.value) return;
+  if (saving.value || saved.value || !formReady.value) return;
   const identity = loadedIdentity.value;
   const version = loadVersion;
   saving.value = true;
@@ -276,22 +281,38 @@ const handleSave = async () => {
     if (!(await formRef.value.validate().catch(() => false))) return;
     if (!formReady.value || version !== loadVersion || identity !== budgetIdentity.value) return;
 
+    if (formData.startDate > formData.endDate) {
+      ElMessage.warning('预算开始日期不能晚于结束日期');
+      return;
+    }
+
     if (formData.details.length === 0) {
       ElMessage.warning('请至少添加一条预算明细');
       return;
     }
 
     // 验证明细
+    const detailKeys = new Set();
     for (let i = 0; i < formData.details.length; i++) {
       const detail = formData.details[i];
       if (!detail.accountId) {
         ElMessage.warning(`第 ${i + 1} 行明细未选择会计科目`);
         return;
       }
-      if (!detail.budgetAmount || detail.budgetAmount <= 0) {
+      if (!Number.isFinite(Number(detail.budgetAmount)) || Number(detail.budgetAmount) <= 0) {
         ElMessage.warning(`第 ${i + 1} 行明细预算金额必须大于0`);
         return;
       }
+      if (detail.warningThreshold != null && (detail.warningThreshold === '' || !Number.isFinite(Number(detail.warningThreshold)) || Number(detail.warningThreshold) < 0 || Number(detail.warningThreshold) > 100)) {
+        ElMessage.warning(`第 ${i + 1} 行明细预警阈值必须在0到100之间`);
+        return;
+      }
+      const key = `${detail.accountId}:${detail.departmentId || 'all'}`;
+      if (detailKeys.has(key)) {
+        ElMessage.warning(`第 ${i + 1} 行明细与前面行的科目和部门重复`);
+        return;
+      }
+      detailKeys.add(key);
     }
 
     // 更新总金额
@@ -319,8 +340,10 @@ const handleSave = async () => {
     }
 
     if (response && version === loadVersion && identity === budgetIdentity.value) {
+      saved.value = true;
       ElMessage.success(identity !== 'new' ? '更新成功' : '创建成功');
-      router.push('/finance/budget/list');
+      try { await router.push('/finance/budget/list'); }
+      catch { ElMessage.warning('预算已保存，页面跳转失败，请点击查看已保存预算'); }
     }
   } catch (error) {
     if (version === loadVersion && error.name !== 'ValidationError') {
@@ -334,6 +357,7 @@ const handleSave = async () => {
 
 // 取消
 const handleCancel = () => {
+  if (saving.value) return;
   router.back();
 };
 
@@ -342,6 +366,7 @@ const handleCancel = () => {
 const initializeForm = async () => {
   const identity = budgetIdentity.value;
   const version = ++loadVersion;
+  saved.value = false;
   loadedIdentity.value = null;
   loadError.value = '';
   if (identity === null) return;

@@ -64,14 +64,14 @@
     </div>
 
     <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="detailTableRef" :title="$t('page.baseData.suppliers.title')" :loading="loading" :batch-actions="batchActions" :batch-loading="detailActionLoading || uploading" :batch-refresh="fetchData"
         v-loading="loading"
         :data="tableData"
         border
         class="table-row-click w-full"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <template #empty>
           <EmptyState description="暂无供应商数据" />
         </template>
@@ -130,9 +130,7 @@
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
               <el-popconfirm
                 v-if="canUpdate && (scope.row.status || scope.row.isActive) !== 1"
@@ -164,7 +162,7 @@
                 @click="openMetalPriceDialog(scope.row)">
                 区间报价
               </el-button>
-              
+
 <el-button
                 v-if="canUpdate && (scope.row.status || scope.row.isActive) !== 1"
                 size="small"
@@ -186,8 +184,7 @@
               </el-popconfirm>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -211,6 +208,8 @@
       :title="dialogTitle"
       :readonly="dialogReadonly"
       :detail-navigation="dialogReadonly ? supplierViewNavigation : null"
+      :detail-source="dialogReadonly ? detailTableRef : null"
+      :detail-loading="loading || detailActionLoading"
       @success="fetchData"
     />
 
@@ -288,12 +287,18 @@ const canImport = computed(() => authStore.hasPermission('basedata:suppliers:imp
 const canExport = computed(() => authStore.hasPermission('basedata:suppliers:export'));
 const metalPriceDialogVisible = ref(false);
 const metalPriceSupplier = ref(null);
-const openMetalPriceDialog = (row) => { metalPriceSupplier.value = row; metalPriceDialogVisible.value = true; };
+const openMetalPriceDialog = (row) => {
+  if (dialogReadonly.value) dialogVisible.value = false;
+  metalPriceSupplier.value = row;
+  metalPriceDialogVisible.value = true;
+};
 
 // 权限计算属性
 
 // 数据加载状态
 const loading = ref(false);
+const detailTableRef = ref(null);
+const detailActionLoading = ref(false);
 
 // 表格数据
 const tableData = ref([]);
@@ -458,17 +463,17 @@ const handleView = (row) => {
 };
 
 const handleViewPrevious = () => {
-  if (previousViewSupplier.value) handleView(previousViewSupplier.value);
+  if (!loading.value && !detailActionLoading.value && previousViewSupplier.value) handleView(previousViewSupplier.value);
 };
 
 const handleViewNext = () => {
-  if (nextViewSupplier.value) handleView(nextViewSupplier.value);
+  if (!loading.value && !detailActionLoading.value && nextViewSupplier.value) handleView(nextViewSupplier.value);
 };
 
 const supplierViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewSupplier.value,
   hasNext: hasNextViewSupplier.value,
-  loading: false,
+  loading: loading.value || detailActionLoading.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }));
@@ -483,26 +488,38 @@ const handleEdit = (row) => {
 
 // 删除供应商
 const handleDelete = async (row) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await supplierApi.deleteSupplier(row.id);
     ElMessage.success('删除成功');
-    fetchData();
+    if (dialogReadonly.value && String(currentEditData.value?.id) === String(row.id)) dialogVisible.value = false;
+    await fetchData();
   } catch (error) {
     console.error('删除供应商失败:', error);
     ElMessage.error('删除供应商失败');
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
 // 切换启用/禁用状态
 const handleToggleStatus = async (row, newStatus) => {
+  if (detailActionLoading.value) return;
   const action = newStatus === 1 ? '启用' : '禁用';
+  detailActionLoading.value = true;
   try {
     await supplierApi.updateSupplier(row.id, { status: newStatus });
     ElMessage.success(`${action}成功`);
-    fetchData();
+    await fetchData();
+    if (dialogVisible.value && dialogReadonly.value && String(currentEditData.value?.id) === String(row.id)) {
+      currentEditData.value = { ...row, status: newStatus, ...tableData.value.find(item => String(item.id) === String(row.id)) };
+    }
   } catch (error) {
     console.error(`${action}供应商失败:`, error);
     ElMessage.error(getApiErrorMessage(error, `${action}供应商失败`));
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
@@ -563,6 +580,11 @@ const handleUpload = async () => {
     uploading.value = false;
   }
 };
+const batchActions = [
+  { key: 'enable', label: '启用', type: 'success', permission: 'basedata:suppliers:update', canRun: row => (row.status || row.isActive) !== 1, execute: row => supplierApi.updateSupplier(row.id, { status: 1 }) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: 'basedata:suppliers:update', canRun: row => (row.status || row.isActive) === 1, execute: row => supplierApi.updateSupplier(row.id, { status: 0 }) },
+  { key: 'delete', label: '删除', type: 'danger', permission: 'basedata:suppliers:delete', canRun: row => (row.status || row.isActive) !== 1, execute: row => supplierApi.deleteSupplier(row.id) }
+]
 </script>
 
 <style scoped>

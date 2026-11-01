@@ -131,6 +131,15 @@ describe('FinanceSubscriber transfer posting', () => {
       ],
     });
 
+    const { hashSnapshot } = require('../../src/utils/inventoryPostingSnapshot');
+    const payload = {
+      materialId: 7, locationId: 3, transactionType: 'in', referenceType: 'manual_transaction',
+      referenceNo: 'MT260909001', signedQuantity: 1, unitCost: 10, totalValue: 10,
+      transactionDate: '2026-09-09',
+    };
+    mockPosting.lines[0].payload_json = JSON.stringify(payload);
+    mockPosting.lines[0].snapshot_hash = hashSnapshot(payload);
+
     const handler = mockRegisteredHandlers.get('Finance:InventoryPostingApproved');
     await handler({ postingDocumentId: mockPosting.id, sourceNo: 'MT260909001' });
 

@@ -37,33 +37,7 @@
         </div>
       </div>
 
-      <!-- 主题列表 -->
-      <div class="theme-list" role="group" aria-labelledby="theme-list-title">
-        <h2 id="theme-list-title" class="section-title">选择主题</h2>
-
-        <button
-          v-for="themeOption in themeOptions"
-          :key="themeOption.name"
-          class="theme-item"
-          type="button"
-          :aria-pressed="currentThemeName === themeOption.name"
-          :class="{ active: currentThemeName === themeOption.name }"
-          @click="selectTheme(themeOption.name)"
-        >
-          <span class="theme-icon" aria-hidden="true">
-            <VanIcon :name="themeOption.icon || 'brush-o'" size="22px" />
-          </span>
-          <span class="theme-info">
-            <strong class="theme-name">{{ themeOption.label }}</strong>
-            <span class="theme-desc">{{ themeOption.description }}</span>
-          </span>
-          <span class="theme-check" v-if="currentThemeName === themeOption.name" aria-hidden="true">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-            </svg>
-          </span>
-        </button>
-      </div>
+      <p class="theme-availability" role="status">当前统一使用经典主题。</p>
 
       <!-- 主题预览色板 -->
       <div class="color-palette">
@@ -84,10 +58,9 @@ import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { loadThemeFromServer, useTheme } from '@/composables/useTheme'
 import { getTheme } from '@/config/themes'
-import { showToast } from 'vant'
 
 const router = useRouter()
-const { currentThemeName, availableThemes, setTheme } = useTheme()
+const { currentThemeName, availableThemes } = useTheme()
 
 // 当前主题信息
 const themeOptions = availableThemes
@@ -118,18 +91,6 @@ const colorPalette = computed(() => {
     { name: '背景', value: themeConfig?.preview?.bg || 'var(--bg-primary)' },
   ]
 })
-
-// 选择主题
-const selectTheme = async (themeName) => {
-  const selected = themeOptions.value.find(t => t.name === themeName)
-  const synced = await setTheme(themeName)
-  showToast({
-    message: synced
-      ? `已切换到${selected?.label || themeName}主题`
-      : `已本地切换到${selected?.label || themeName}主题，服务器同步失败`,
-    position: 'top'
-  })
-}
 
 // 返回
 onMounted(() => {

@@ -4,6 +4,39 @@
  */
 
 const { pool } = require('../../config/db');
+const { parsePagination } = require('../../utils/safePagination');
+const { dateIsValid } = require('./hr/hrInput');
+
+function validateSkill(data, create = false) {
+  const fail = (message) => {
+    const error = new Error(message);
+    error.statusCode = 400;
+    throw error;
+  };
+  if (create && (!Number.isSafeInteger(Number(data.user_id)) || Number(data.user_id) <= 0))
+    fail('请选择有效的员工');
+  for (const [field, label] of [
+    ['skill_name', '技能名称'],
+    ['skill_category', '技能类别'],
+  ]) {
+    if (create || data[field] !== undefined) {
+      data[field] = String(data[field] ?? '').trim();
+      if (!data[field] || data[field].length > 100) fail(`${label}不能为空且不能超过100个字符`);
+    }
+  }
+  if (
+    data.level !== undefined &&
+    !['beginner', 'intermediate', 'advanced', 'expert'].includes(data.level)
+  )
+    fail('技能等级无效');
+  for (const field of ['certified_date', 'expiry_date']) {
+    if (data[field] && !dateIsValid(String(data[field]))) fail('请填写有效的认证和到期日期');
+    if (data[field] === '') data[field] = null;
+  }
+  if (data.certified_date && data.expiry_date && data.expiry_date < data.certified_date)
+    fail('到期日期不能早于认证日期');
+  return data;
+}
 
 async function buildEmployeeScopeClause() {
   return { sql: '', params: [] };
@@ -20,10 +53,11 @@ async function assertEmployeeAccess(_req, employeeId) {
 class EmployeeSkillService {
   /** 列表查询（支持筛选） */
   static async getList(params = {}, req = null) {
-    const page = parseInt(params.page, 10) || 1;
-    const pageSize = parseInt(params.pageSize, 10) || 20;
+    const { page, pageSize, offset } = parsePagination(params.page, params.pageSize, {
+      defaultPageSize: 20,
+      maxPageSize: 100,
+    });
     const { userId, skillCategory, level, keyword } = params;
-    const offset = (page - 1) * pageSize;
     let where = 'WHERE es.deleted_at IS NULL';
     const values = [];
     const scopeClause = await buildEmployeeScopeClause(req, 'u');
@@ -87,6 +121,7 @@ class EmployeeSkillService {
 
   /** 创建技能记录 */
   static async create(data, req = null) {
+    data = validateSkill({ ...data }, true);
     if (req && !(await assertEmployeeAccess(req, data.user_id))) {
       const error = new Error('无权为该员工维护技能记录');
       error.statusCode = 403;
@@ -112,6 +147,7 @@ class EmployeeSkillService {
 
   /** 更新技能记录 */
   static async update(id, data, req = null) {
+    data = validateSkill({ ...data });
     if (req) {
       const [[row]] = await pool.query(
         'SELECT user_id FROM employee_skills WHERE id = ? AND deleted_at IS NULL',

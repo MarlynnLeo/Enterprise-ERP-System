@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import postcss from 'postcss'
 import { describe, expect, test } from 'vitest'
-import { THEME_PRESET_LIST } from '@/config/themePresets'
+import { ALL_THEME_PRESET_LIST } from '@/config/themePresets'
 import { auditThemeTokens, collectRootTokens, findTokenCycles, hasRuleDeclarations } from '../../scripts/check-theme-tokens.mjs'
 
 const readStyles = (name) => postcss.parse(readFileSync(resolve('src/assets/themes/pc', `${name}.css`), 'utf8'))
@@ -37,7 +37,7 @@ describe('theme CSS contracts', () => {
   test('every preset preserves native field validation, disabled surfaces and input group seams', () => {
     const violations = []
     const protectedProperties = new Set(['background', 'background-color', 'color', 'box-shadow', 'border', 'border-color', 'border-radius'])
-    for (const name of ['theme-compat', 'theme-components', ...THEME_PRESET_LIST.map(({ id }) => id)]) {
+    for (const name of ['theme-compat', 'theme-components', ...ALL_THEME_PRESET_LIST.map(({ id }) => id)]) {
       readStyles(name).walkRules((rule) => {
         if (!/\.el-(?:input__wrapper|select__wrapper|textarea__inner|range-editor)\b/.test(rule.selector)) return
         rule.walkDecls((decl) => {
@@ -86,7 +86,7 @@ describe('theme CSS contracts', () => {
 
   test('selected and hover control skins cannot override disabled controls', () => {
     const violations = []
-    for (const name of ['theme-compat', 'theme-components', ...THEME_PRESET_LIST.map(({ id }) => id)]) {
+    for (const name of ['theme-compat', 'theme-components', ...ALL_THEME_PRESET_LIST.map(({ id }) => id)]) {
       readStyles(name).walkRules((rule) => {
         for (const selector of rule.selectors) {
           if (!/\.el-(checkbox|radio|switch)/.test(selector) || !/(is-checked|is-indeterminate|:checked|:hover)/.test(selector)) continue

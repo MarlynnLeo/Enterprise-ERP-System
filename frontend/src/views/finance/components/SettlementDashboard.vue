@@ -90,6 +90,7 @@
         class="w-full"
         :max-height="standalone ? undefined : 360"
       >
+        <el-table-column type="selection" width="45" fixed="left" />
         <template #empty>
           <EmptyState description="当前筛选下暂无明细" :image-size="64" />
         </template>
@@ -125,6 +126,20 @@
           </template>
         </el-table-column>
         <el-table-column prop="status" label="单据状态" width="100" />
+        <el-table-column label="关联凭证" min-width="120" align="center">
+          <template #default="{ row }">
+            <el-link
+              v-if="row.voucherId"
+              type="primary"
+              :underline="false"
+              @click.stop="openVoucherDetail(row)"
+              title="穿透查看关联记账凭证"
+            >
+              {{ row.voucherDisplayNumber || row.voucherNumber || '查看凭证' }}
+            </el-link>
+            <span v-else class="text-gray-300">-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="逾期天数" width="100" align="center">
           <template #default="{ row }">
             <span v-if="row.overdueDays != null && row.overdueDays > 0" class="text-danger">
@@ -135,6 +150,12 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <!-- 穿透查看记账凭证弹窗（对标 A3 财务数据链） -->
+    <VoucherDetailModal
+      v-model="voucherModalVisible"
+      :voucher-id="selectedVoucherId"
+    />
   </div>
 </template>
 
@@ -145,6 +166,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { formatCurrency } from '@/utils/format'
 import { financeApi } from '@/api/finance'
+import VoucherDetailModal from '../gl/entries/VoucherDetailModal.vue'
 
 const props = defineProps({
   /** ar | ap */
@@ -176,6 +198,13 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['filter-status'])
+const voucherModalVisible = ref(false)
+const selectedVoucherId = ref(null)
+const openVoucherDetail = (row) => {
+  if (!row) return
+  selectedVoucherId.value = row.voucherId || null
+  voucherModalVisible.value = true
+}
 
 const loading = ref(false)
 const asOf = ref('')

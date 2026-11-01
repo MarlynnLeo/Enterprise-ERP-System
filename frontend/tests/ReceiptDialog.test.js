@@ -170,6 +170,22 @@ describe('ReceiptDialog inventory posting source navigation', () => {
     expect(wrapper.text()).toContain('RECEIPT-9');
     expect(wrapper.text()).not.toContain('STALE-RECEIPT');
   });
+
+  test('retains the displayed receipt while switching and throughout closing', async () => {
+    wrapper = mount(ReceiptDialog, { props: { visible: true, mode: 'view', receiptId: 9 }, global });
+    await flushPromises();
+    let finishNext;
+    getReceiptDetail.mockReturnValueOnce(new Promise(resolve => { finishNext = resolve; }));
+    await wrapper.setProps({ receiptId: 10 });
+    expect(wrapper.text()).toContain('RECEIPT-9');
+    expect(wrapper.vm.receiptLoading).toBe(true);
+    await wrapper.setProps({ visible: false });
+    expect(wrapper.text()).toContain('RECEIPT-9');
+    finishNext(detail(10));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('RECEIPT-10');
+    expect(wrapper.vm.receiptLoading).toBe(false);
+  });
 });
 
 describe('ReceiptDialog processing product mapping', () => {

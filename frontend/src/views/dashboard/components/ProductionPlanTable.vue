@@ -1,7 +1,7 @@
 <!--
   ProductionPlanTable — 仪表盘生产计划摘要
 
-  这里只读展示最多 20 条摘要数据。Element Plus Table 的列宽测量和观察器
+  这里展示最多 20 条摘要数据，支持勾选并查看计划。Element Plus Table 的列宽测量和观察器
   对这个固定布局没有价值，因此使用原生表格，完整计划仍在生产计划页面查看。
 -->
 <template>
@@ -15,7 +15,11 @@
 
       <div v-else class="plan-table-scroll">
         <table class="dashboard-native-table production-table">
+          <caption v-if="selectionCount">
+            <NativeTableSelectionSummary :count="selectionCount" @clear="clearSelection" />
+          </caption>
           <colgroup>
+            <col class="native-table-selection-column" style="width: 45px">
             <col class="plan-column-code">
             <col class="plan-column-name">
             <col class="plan-column-specification">
@@ -24,6 +28,13 @@
           </colgroup>
           <thead>
             <tr>
+              <NativeTableSelectionCell
+                header
+                :model-value="allSelected"
+                :indeterminate="indeterminate"
+                label="全选当前生产计划"
+                @update:model-value="toggleAllSelection"
+              />
               <th scope="col">计划编号</th>
               <th scope="col">产品名称</th>
               <th scope="col">产品规格</th>
@@ -39,6 +50,11 @@
               @click="viewPlan(plan)"
               @keydown.enter.prevent="viewPlan(plan)"
             >
+              <NativeTableSelectionCell
+                :model-value="isRowSelected(plan)"
+                :label="'选择生产计划 ' + (plan.studentId || plan.name || (index + 1))"
+                @update:model-value="toggleRowSelection(plan, $event)"
+              />
               <td class="cell-ellipsis" :title="plan.studentId">{{ plan.studentId }}</td>
               <td class="cell-ellipsis" :title="plan.name">{{ plan.name }}</td>
               <td class="cell-ellipsis" :title="plan.studentType">{{ plan.studentType }}</td>
@@ -59,6 +75,9 @@
 <script setup>
 import { computed } from 'vue'
 import { Document } from '@element-plus/icons-vue'
+import NativeTableSelectionCell from '@/components/common/NativeTableSelectionCell.vue'
+import NativeTableSelectionSummary from '@/components/common/NativeTableSelectionSummary.vue'
+import { useNativeTableSelection } from '@/composables/useNativeTableSelection'
 
 const props = defineProps({
   warningList: {
@@ -67,8 +86,12 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['view'])
+const emit = defineEmits(['view', 'selection-change'])
 const plans = computed(() => props.warningList)
+const {
+  selectionCount, isRowSelected, allSelected, indeterminate,
+  toggleRowSelection, toggleAllSelection, clearSelection
+} = useNativeTableSelection(plans, { onChange: rows => emit('selection-change', rows) })
 
 const STATUS_CLASS_MAP = {
   draft: 'is-info',
@@ -168,7 +191,7 @@ const viewPlan = (plan) => {
 }
 
 .plan-column-code { width: 120px; }
-.plan-column-name { width: 120px; }
+.plan-column-name { width: auto; }
 .plan-column-specification { width: 120px; }
 .plan-column-quantity { width: 100px; }
 .plan-column-status { width: 80px; }

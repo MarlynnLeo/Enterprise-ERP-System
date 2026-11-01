@@ -1,6 +1,7 @@
+import './helpers/registerBusinessTable'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { computed, inject, provide, reactive } from 'vue'
+import { computed, defineComponent, h, inject, KeepAlive, nextTick, provide, reactive, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import PurchaseRequisitions from '@/views/purchase/PurchaseRequisitions.vue'
 import { usePurchaseOrderForm } from '@/views/purchase/composables/usePurchaseOrderForm'
@@ -20,7 +21,8 @@ vi.mock('@/api', async () => ({
   purchaseApi: (await import('@/api/purchase')).purchaseApi,
   baseDataApi: {}, supplierApi: {}, financeApi: {},
 }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
+const routeState = reactive({ query: {} })
+vi.mock('vue-router', () => ({ useRoute: () => routeState }))
 const auth = reactive({
   user: { realName: '采购员' }, permissions: [],
   hasPermission: (permission) => auth.permissions.includes(permission),
@@ -38,12 +40,12 @@ const buttonStub = {
   template: '<button :disabled="loading || disabled" @click="$emit(\'click\')"><slot /></button>',
 }
 const tableStub = {
-  props: ['data'],
-  setup(props) {
+  props: ['data'], emits: ['row-click', 'row-dblclick', 'selection-change'],
+  setup(props, { emit, expose }) {
     provide('tableRows', computed(() => props.data || []))
-    return { clearSelection: () => {} }
+    expose({ clearSelection: () => emit('selection-change', []) })
   },
-  template: '<div><slot /></div>',
+  template: '<div><div v-for="row in data" :key="row.id" :data-record="row.id" @click="$emit(\'row-click\', row, {}, $event)" @dblclick="$emit(\'row-dblclick\', row, {}, $event)">{{ row.requisitionNumber }}</div><slot /></div>',
 }
 const columnStub = {
   setup() { return { rows: inject('tableRows', []) } },
@@ -58,6 +60,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   Object.values(mocks).forEach(mock => mock.mockReset())
   auth.permissions = ['purchase:requisitions:create', 'purchase:requisitions:update']
+  routeState.query = {}
   requisition = {
     id: 42, requisitionNumber: 'PR-0042', status: 'draft',
     requestDate: '2026-09-30', materials: [{ materialId: 8, materialCode: 'MAT-8', quantity: 3 }],
@@ -77,8 +80,7 @@ beforeEach(() => {
 })
 afterEach(() => wrapper?.unmount())
 
-const openPage = async () => {
-  wrapper = mount(PurchaseRequisitions, {
+const pageOptions = {
     global: {
       stubs: {
         PageHeader: slotStub, FinanceQueryCard: true,
@@ -86,12 +88,14 @@ const openPage = async () => {
         ElTable: tableStub, ElTableColumn: columnStub, ElPagination: true,
         ElButton: buttonStub, ElCard: slotStub, ElRow: slotStub, ElCol: slotStub,
         ElForm: { methods: { validate: async () => true }, template: '<div><slot /></div>' },
-        ElFormItem: slotStub, ElInput: true, ElAutocomplete: true, ElDatePicker: true,
+        ElFormItem: slotStub, ElInput: true, ElAutocomplete: true, ElDatePicker: true, ElSelect: true, ElOption: true,
         ElIcon: true, ElTag: slotStub, ElDivider: true, ElDescriptions: slotStub, ElDescriptionsItem: slotStub,
       },
       directives: { permission: () => {}, loading: () => {} },
     },
-  })
+  }
+const openPage = async () => {
+  wrapper = mount(PurchaseRequisitions, pageOptions)
   await flushPromises()
 }
 
@@ -108,10 +112,69 @@ const openCreateForm = async () => {
   Object.assign(wrapper.vm.requisitionForm.materials[0], requisition.materials[0])
 }
 
+const selectRequisition = async () => {
+  await wrapper.get('.business-table [data-record="42"]').trigger('click')
+  await flushPromises()
+}
+
 describe('purchase requisition direct submission', () => {
+  test('typing another material code clears the previous material identity', async () => {
+    await openPage()
+    await openCreateForm()
+    wrapper.vm.handleMaterialInput('MAT-NEW', 0)
+    expect(wrapper.vm.requisitionForm.materials[0]).toMatchObject({ materialId: null, materialCode: 'MAT-NEW', materialName: '' })
+    await wrapper.vm.submitForm()
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+  test.each(['missing-material', 'zero-quantity', 'infinite-quantity'])('rejects %s without creating a draft', async problem => {
+    await openPage()
+    await openCreateForm()
+    const row = wrapper.vm.requisitionForm.materials[0]
+    if (problem === 'missing-material') row.materialId = null
+    if (problem === 'zero-quantity') row.quantity = 0
+    if (problem === 'infinite-quantity') row.quantity = Infinity
+    await wrapper.vm.submitForm()
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(wrapper.vm.requisitionDialog.visible).toBe(true)
+    expect(wrapper.vm.requisitionDialog.loading).toBe(false)
+  })
+  test('prefills every batch material and responds to another request on the same page', async () => {
+    routeState.query = { source: 'quick_purchase', materials: JSON.stringify([
+      { materialId: 8, materialCode: 'MAT-8', materialName: '物料八', quantity: 3, unit: '件' },
+      { materialId: 9, materialCode: 'MAT-9', materialName: '物料九', quantity: 5, unit: '个' }
+    ]) }
+    await openPage()
+    expect(wrapper.vm.requisitionDialog).toMatchObject({ visible: true, isEdit: false })
+    expect(wrapper.vm.requisitionForm.materials.map(item => [item.materialId, item.quantity])).toEqual([[8, 3], [9, 5]])
+    wrapper.vm.requisitionDialog.visible = false
+    routeState.query = { source: 'quick_purchase', materials: JSON.stringify([{ materialId: 10, quantity: 7 }]) }
+    await flushPromises()
+    expect(wrapper.vm.requisitionDialog.visible).toBe(true)
+    expect(wrapper.vm.requisitionForm.materials).toEqual([{ materialId: 10, quantity: 7 }])
+  })
+
+  test('reopens the batch request when the cached requisition page is activated again', async () => {
+    const visible = ref(true)
+    routeState.query = { source: 'quick_purchase', materials: JSON.stringify([{ materialId: 8, quantity: 3 }]) }
+    wrapper = mount(defineComponent({ setup: () => () => h(KeepAlive, null,
+      () => visible.value ? h(PurchaseRequisitions) : h('div', '库存页面')) }), pageOptions)
+    await flushPromises()
+    const page = wrapper.findComponent(PurchaseRequisitions)
+    page.vm.requisitionForm.materials[0].quantity = 20
+    visible.value = false
+    await nextTick()
+    expect(page.vm.requisitionDialog.visible).toBe(false)
+    visible.value = true
+    await flushPromises()
+    expect(page.vm.requisitionDialog.visible).toBe(true)
+    expect(page.vm.requisitionForm.materials).toEqual([{ materialId: 8, quantity: 3 }])
+  })
+
   test('submits a draft from the list and displays the generated order without an approval dialog', async () => {
     await openPage()
     expect(wrapper.text()).not.toMatch(/审核|驳回/)
+    expect(wrapper.find('.business-table__actions').exists()).toBe(false)
+    await selectRequisition()
     await clickButton('提交')
     expect(mocks.put).toHaveBeenCalledExactlyOnceWith('/purchase/requisitions/42/status', { newStatus: 'submitted' })
     expect(mocks.confirm).not.toHaveBeenCalled()
@@ -158,6 +221,7 @@ describe('purchase requisition direct submission', () => {
     requisition.status = status
     await openPage()
     expect(wrapper.text()).toContain('待提交')
+    await selectRequisition()
     expect(wrapper.text()).toContain('编辑')
     expect(wrapper.text()).not.toMatch(/审核|驳回/)
     await clickButton('提交')
@@ -204,6 +268,7 @@ describe('purchase requisition direct submission', () => {
     Object.assign(requisition, { status: 'submitted', isPartiallyOrdered: true })
     await openPage()
     expect(wrapper.text()).toContain('部分生成订单')
+    await selectRequisition()
     expect(wrapper.text()).not.toContain('编辑')
     await clickButton('生成剩余订单')
     expect(mocks.put).toHaveBeenCalledTimes(1)

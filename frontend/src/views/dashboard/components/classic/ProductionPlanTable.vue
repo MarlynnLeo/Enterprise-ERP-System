@@ -24,7 +24,11 @@
 
       <div v-else class="plan-table-scroll">
         <table class="dashboard-native-table production-table">
+          <caption v-if="selectionCount">
+            <NativeTableSelectionSummary :count="selectionCount" @clear="clearSelection" />
+          </caption>
           <colgroup>
+            <col class="native-table-selection-column" style="width: 45px">
             <col class="plan-column-code">
             <col class="plan-column-name">
             <col class="plan-column-specification">
@@ -33,6 +37,13 @@
           </colgroup>
           <thead>
             <tr>
+              <NativeTableSelectionCell
+                header
+                :model-value="allSelected"
+                :indeterminate="indeterminate"
+                label="全选当前生产计划"
+                @update:model-value="toggleAllSelection"
+              />
               <th scope="col">计划单号</th>
               <th scope="col">产品名称</th>
               <th scope="col">规格型号</th>
@@ -49,6 +60,11 @@
               @click="viewPlan(plan)"
               @keydown.enter.prevent="viewPlan(plan)"
             >
+              <NativeTableSelectionCell
+                :model-value="isRowSelected(plan)"
+                :label="'选择生产计划 ' + (plan.studentId || plan.name || (index + 1))"
+                @update:model-value="toggleRowSelection(plan, $event)"
+              />
               <td class="plan-code-cell" :title="plan.studentId">
                 <span class="code-text">{{ plan.studentId }}</span>
               </td>
@@ -71,6 +87,9 @@
 <script setup>
 import { computed } from 'vue'
 import { Document } from '@element-plus/icons-vue'
+import NativeTableSelectionCell from '@/components/common/NativeTableSelectionCell.vue'
+import NativeTableSelectionSummary from '@/components/common/NativeTableSelectionSummary.vue'
+import { useNativeTableSelection } from '@/composables/useNativeTableSelection'
 
 const props = defineProps({
   warningList: {
@@ -79,8 +98,12 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['view'])
+const emit = defineEmits(['view', 'selection-change'])
 const plans = computed(() => props.warningList.slice(0, 9))
+const {
+  selectionCount, isRowSelected, allSelected, indeterminate,
+  toggleRowSelection, toggleAllSelection, clearSelection
+} = useNativeTableSelection(plans, { onChange: rows => emit('selection-change', rows) })
 
 const STATUS_CLASS_MAP = {
   draft: 'status-draft',
@@ -112,13 +135,14 @@ const viewPlan = (plan) => {
   box-sizing: border-box;
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
-  border-radius: 4px;
-  box-shadow: none;
+  border-radius: var(--radius-md, 6px);
+  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
   transition: all var(--transition-base) ease;
 }
 
 .dashboard-plan-list:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 25%, var(--color-border-base));
+  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-base));
+  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
 }
 
 .plan-header {
@@ -130,7 +154,9 @@ const viewPlan = (plan) => {
   flex: 0 0 46px;
   box-sizing: border-box;
   padding: 0 14px;
+  background: linear-gradient(180deg, var(--color-bg-light) 0%, var(--color-bg-base) 100%);
   border-bottom: 1px solid var(--color-border-lighter);
+  border-radius: var(--radius-md, 6px) var(--radius-md, 6px) 0 0;
 }
 
 .plan-heading {
@@ -290,12 +316,12 @@ const viewPlan = (plan) => {
   white-space: nowrap;
 }
 
-.status-emerald { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
-.status-indigo { background: #EEF2FF; color: #4338CA; border: 1px solid #C7D2FE; }
-.status-blue { background: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE; }
-.status-amber { background: #FFFBEB; color: #B45309; border: 1px solid #FDE68A; }
-.status-rose { background: #FEF2F2; color: #BE123C; border: 1px solid #FECDD3; }
-.status-slate { background: #F8FAFC; color: #475569; border: 1px solid #E2E8F0; }
+.status-emerald { background: var(--color-success-light); color: var(--color-success-dark); border: 1px solid color-mix(in srgb, var(--color-success) 25%, transparent); }
+.status-indigo { background: var(--color-primary-light-9); color: var(--color-primary-dark-2); border: 1px solid var(--color-primary-light-7); }
+.status-blue { background: var(--color-primary-light-9); color: var(--color-primary); border: 1px solid var(--color-primary-light-7); }
+.status-amber { background: var(--color-warning-light); color: var(--color-warning-dark); border: 1px solid color-mix(in srgb, var(--color-warning) 25%, transparent); }
+.status-rose { background: var(--color-danger-light); color: var(--color-danger-dark); border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent); }
+.status-slate { background: var(--color-info-light); color: var(--color-info-dark); border: 1px solid var(--color-border-base); }
 
 /* 空状态 */
 .plan-empty-state {

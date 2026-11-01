@@ -175,9 +175,9 @@
   --theme-feature-card-decor: radial-gradient(circle at 100% 0%, rgba(255, 107, 107, 0.1) 0%, transparent 70%);
   --color-border: var(--color-border-base);
   --erp-table-header-image: linear-gradient(
-    135deg,
-    var(--color-primary) 0%,
-    var(--color-pink, var(--color-danger)) 100%
+    180deg,
+    #FFF5F5 0%,
+    #FFE3E3 100%
   );
 }
 
@@ -240,11 +240,11 @@
 }
 
 [data-theme="vibrant"] .el-table {
-  border: 2px solid var(--color-border-light) !important;
+  border: 1px solid var(--color-border-base) !important;
 }
 
 [data-theme="vibrant"] .el-table th.el-table__cell {
-  color: var(--color-on-primary) !important;
+  color: var(--color-text-primary) !important;
   font-weight: 700 !important;
-  border: none !important;
+  border-bottom: 2px solid var(--color-primary-light-5) !important;
 }

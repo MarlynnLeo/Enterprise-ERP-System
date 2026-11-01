@@ -1,3 +1,4 @@
+import './helpers/registerBusinessTable'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
@@ -27,11 +28,14 @@ const pending = []
 const open = component => {
   const wrapper = shallowMount(component, { global: {
     stubs: {
+      BusinessTable: false,
       ElCard: { template: '<div><slot /></div>' },
       ElTable: Table, ElTableColumn: true, ElPagination: Pagination,
       PageHeader: true, FinanceQueryCard: true, AppDialog: true,
+      ElButton: true, ElInput: true, ElFormItem: true, ElOption: true, ElSelect: true,
+      ElLink: true, ElTooltip: true, ElTag: true, ElIcon: true,
     },
-    directives: { loading: () => {}, permission: () => {} },
+    directives: { loading: (element, binding) => { element.dataset.loading = String(binding.value) }, permission: () => {} },
   } })
   wrappers.push(wrapper)
   return wrapper
@@ -52,6 +56,7 @@ describe.each([
   test('accepts a new page size during loading and preserves its result when the older query finishes', async () => {
     const wrapper = open(component)
     await flushPromises()
+    expect(wrapper.get('[data-loading]').attributes('data-loading')).toBe('true')
     await wrapper.findComponent(Pagination).trigger('click')
     expect(loader).toHaveBeenCalledTimes(2)
     expect(loader).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, pageSize: 50 }))
@@ -60,6 +65,7 @@ describe.each([
     pending[0]({ data: { list: [{ id: 1 }], total: 5 } })
     await flushPromises()
     expect(wrapper.findComponent(Table).props('data')).toEqual([{ id: 2 }])
+    expect(wrapper.get('[data-loading]').attributes('data-loading')).toBe('false')
     expect(wrapper.findComponent(Pagination).props('total')).toBe(75)
   })
 })

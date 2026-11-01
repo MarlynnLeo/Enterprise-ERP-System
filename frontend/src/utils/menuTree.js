@@ -14,7 +14,7 @@ const isFlagEnabled = (value) => value === undefined || value === null || Number
 export const normalizeRoutePath = (path) => path.replace(/\/+$/, '') || '/'
 
 export const isMenuDisplayable = (menu) => {
-  return Boolean(menu) && menu.path !== '/production/process-routes' && Number(menu.type) !== 2 && isFlagEnabled(menu.visible) && isFlagEnabled(menu.status)
+  return Boolean(menu) && menu.path !== '/production/process-routes' && menu.path !== '/production/mrp' && Number(menu.type) !== 2 && isFlagEnabled(menu.visible) && isFlagEnabled(menu.status)
 }
 
 /**

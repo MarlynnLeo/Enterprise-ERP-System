@@ -6,6 +6,8 @@
     :loading="loading || !bomData"
     :model-value="modelValue"
     :detail-navigation="detailNavigation"
+    :detail-source="detailSource"
+    :detail-record="bomData"
     @update:model-value="val => emit('update:modelValue', val)"
   >
     <div v-if="bomData" class="bom-view-content">
@@ -151,7 +153,8 @@ const props = defineProps({
   bomData: { type: Object, default: null },
   loading: { type: Boolean, default: false },
   canLocateBom: { type: Boolean, default: false },
-  detailNavigation: { type: Object, default: null }
+  detailNavigation: { type: Object, default: null },
+  detailSource: { type: Object, default: null }
 })
 
 const emit = defineEmits(['update:modelValue', 'locate'])

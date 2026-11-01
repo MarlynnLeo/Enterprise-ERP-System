@@ -166,13 +166,35 @@ class HrService {
    * @param {Object} options - 查询参数
    * @returns {Promise<{rows: Array, total: number, page: number, pageSize: number}>}
    */
-  static async getAttendance({ period, page, pageSize: rawPageSize, req }) {
+  static async getAttendance({
+    period,
+    employeeId,
+    keyword,
+    status,
+    page,
+    pageSize: rawPageSize,
+    req,
+  }) {
     const pagination = parsePagination(page, rawPageSize, { defaultPageSize: 50 });
     const scopeClause = buildHrScopeClause(req, 'e');
     const params = [period, ...scopeClause.params];
+    let where = `a.period = ?${scopeClause.sql}`;
+    if (employeeId) {
+      where += ' AND a.employee_id = ?';
+      params.push(employeeId);
+    }
+    if (keyword) {
+      where += ' AND (e.name LIKE ? OR e.employee_no LIKE ? OR d.name LIKE ?)';
+      params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
+    }
+    if (status && status !== 'all') {
+      where += ' AND a.status = ?';
+      params.push(status);
+    }
 
     const [[{ total }]] = await pool.query(
-      `SELECT COUNT(*) AS total FROM hr_attendance a JOIN hr_employees e ON a.employee_id = e.id WHERE a.period = ?${scopeClause.sql}`,
+      `SELECT COUNT(*) AS total FROM hr_attendance a JOIN hr_employees e ON a.employee_id = e.id
+       LEFT JOIN departments d ON e.department_id = d.id WHERE ${where}`,
       params
     );
 
@@ -181,8 +203,8 @@ class HrService {
        FROM hr_attendance a
        JOIN hr_employees e ON a.employee_id = e.id
        LEFT JOIN departments d ON e.department_id = d.id
-       WHERE a.period = ?${scopeClause.sql}
-       ORDER BY d.name, e.name`,
+        WHERE ${where}
+        ORDER BY d.name, e.name, a.id`,
       pagination.limit,
       pagination.offset
     );

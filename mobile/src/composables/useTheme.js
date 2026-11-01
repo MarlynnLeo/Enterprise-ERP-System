@@ -24,21 +24,12 @@ const normalizeFontSize = (value) => {
   return Number.isFinite(size) ? Math.min(18, Math.max(12, Math.round(size))) : DEFAULT_FONT_SIZE
 }
 
-const buildThemeSettings = (themeName, sourceSettings = {}) => {
+const buildThemeSettings = (_themeName, sourceSettings = {}) => {
   const source = sourceSettings && typeof sourceSettings === 'object' && !Array.isArray(sourceSettings) ? sourceSettings : {}
-  const theme = getTheme(themeName || source.preset || source.theme)
-  let primaryColor = typeof source.primaryColor === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(source.primaryColor)
-    ? source.primaryColor.toUpperCase()
-    : theme.preview.primary
-  if (primaryColor.length === 4) {
-    primaryColor = `#${[...primaryColor.slice(1)].map((channel) => channel.repeat(2)).join('')}`
-  }
-  // Migrate the former premium default to the current shared palette.
-  if (theme.name === 'premium' && primaryColor === '#FFFFFF') primaryColor = theme.preview.primary
   return {
-    theme: theme.isDark ? 'dark' : 'light',
-    preset: theme.name,
-    primaryColor,
+    theme: 'light',
+    preset: defaultThemeName,
+    primaryColor: '#2563EB',
     fontSize: normalizeFontSize(source.fontSize)
   }
 }
@@ -67,7 +58,9 @@ const applyThemeToDOM = (settings) => {
   const root = document.documentElement
   root.setAttribute('data-theme', settings.preset)
   root.classList.remove('light', 'dark', 'van-theme-light', 'van-theme-dark')
-  root.classList.add(settings.theme, `van-theme-${settings.theme}`)
+  root.classList.add('light', 'van-theme-light')
+  root.style.colorScheme = 'light'
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', settings.primaryColor)
   root.style.setProperty('--font-size-base', `${settings.fontSize}px`)
   root.style.setProperty('--color-primary', settings.primaryColor)
   applyAccessibleThemeColors(root, settings.primaryColor, getTheme(settings.preset).preview.bg)
@@ -120,6 +113,7 @@ export const initTheme = () => {
   const settings = buildThemeSettings(null, readStoredSettings())
   currentSettings.value = settings
   applyThemeToDOM(settings)
+  persistTheme(settings)
 }
 
 export const loadThemeFromServer = async () => {

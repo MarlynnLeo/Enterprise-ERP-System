@@ -19,8 +19,8 @@ export const hrApi = {
   },
 
   // --------- Attendance ---------
-  getAttendance(period) {
-    return api.get('/hr/attendance', { params: { period } })
+  getAttendance(period, params = {}) {
+    return api.get('/hr/attendance', { params: { ...params, period } })
   },
   batchSaveAttendance(period, records) {
     return api.post('/hr/attendance/batch', { period, records })
@@ -38,6 +38,9 @@ export const hrApi = {
   },
   updateAttendanceRule(id, data) {
     return api.put(`/hr/attendance/rules/${id}`, data)
+  },
+  updateAttendanceRules(rules) {
+    return api.put('/hr/attendance/rules', { rules })
   },
 
   // --------- Salary ---------

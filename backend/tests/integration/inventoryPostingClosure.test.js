@@ -153,7 +153,13 @@ describe('inventory posting accounting lifecycle against MySQL', () => {
     const original = await stage();
     await InventoryPostingService.approve(original.id, fixture.reviewer, connection);
     const [accounts] = await connection.query(
-      'SELECT id FROM gl_accounts a WHERE is_active = 1 AND NOT EXISTS (SELECT 1 FROM gl_accounts child WHERE child.parent_id = a.id) ORDER BY id LIMIT 2'
+      `SELECT id FROM gl_accounts a
+       WHERE is_active = 1 AND COALESCE(currency_code, 'CNY') = 'CNY'
+         AND COALESCE(has_customer, 0) = 0 AND COALESCE(has_supplier, 0) = 0
+         AND COALESCE(has_employee, 0) = 0 AND COALESCE(has_department, 0) = 0
+         AND COALESCE(has_project, 0) = 0
+         AND NOT EXISTS (SELECT 1 FROM gl_accounts child WHERE child.parent_id = a.id)
+       ORDER BY id LIMIT 2`
     );
     expect(accounts).toHaveLength(2);
     const [[period]] = await connection.query(

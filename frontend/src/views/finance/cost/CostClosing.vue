@@ -7,17 +7,18 @@
           placeholder="选择期间"
           filterable
           :loading="periodsLoading"
+          :disabled="executing"
           class="form-control-240"
           @change="loadStatus"
         >
           <el-option
             v-for="period in periods"
             :key="period.id"
-            :label="`${period.period_name}${period.is_closed ? '（已关闭）' : ''}`"
+            :label="costPeriodLabel(period)"
             :value="period.id"
           />
         </el-select>
-        <el-button :icon="Refresh" @click="loadStatus" :loading="loading">刷新</el-button>
+        <el-button :icon="Refresh" @click="refreshChecks" :loading="loading || periodsLoading" :disabled="executing">刷新</el-button>
         <el-button
           v-permission="'finance:cost:execute'"
           type="primary"
@@ -54,8 +55,10 @@
       </div>
     </section>
 
+    <el-alert v-if="loadError" type="error" show-icon :closable="false" :title="loadError" />
+    <el-alert v-else-if="!status" type="info" show-icon :closable="false" title="尚未完成成本检查，请加载期间并刷新检查结果。" />
     <el-alert
-      v-if="status?.period?.isClosed"
+      v-else-if="status?.period?.isClosed"
       type="info"
       show-icon
       :closable="false"
@@ -85,6 +88,7 @@
 
     <el-card class="data-card" shadow="never">
       <el-table class="check-table" :data="checks" border v-loading="loading">
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column label="结果" width="100">
           <template #default="{ row }">
             <el-tag :type="checkTagType(row.status)">{{ checkLabel(row.status) }}</el-tag>
@@ -124,6 +128,8 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { CircleCheck, Refresh } from '@element-plus/icons-vue';
 import { financeApi } from '@/api/finance';
+import { normalizeCostPeriods, isOpenCostPeriod, costPeriodLabel } from './costPeriods';
+import { getApiErrorMessage } from '@/utils/errorHandler';
 
 const periods = ref([]);
 const periodsLoading = ref(false);
@@ -132,6 +138,10 @@ const status = ref(null);
 const loading = ref(false);
 const executing = ref(false);
 const executionResult = ref(null);
+const statusPeriodId = ref(null);
+const loadError = ref('');
+let statusVersion = 0;
+const selectedPeriod = computed(() => periods.value.find(period => String(period.id) === String(selectedPeriodId.value)));
 
 const checks = computed(() => status.value?.checks || []);
 const summary = computed(() => status.value?.summary || {
@@ -140,7 +150,8 @@ const summary = computed(() => status.value?.summary || {
   blockers: 0,
   warnings: 0
 });
-const canExecute = computed(() => Boolean(status.value?.canExecute && selectedPeriodId.value));
+const canExecute = computed(() => Boolean(status.value?.canExecute && isOpenCostPeriod(selectedPeriod.value)
+  && String(statusPeriodId.value) === String(selectedPeriodId.value) && !loading.value && !executing.value));
 const overallLabel = computed(() => {
   const map = {
     closed: '已关闭',
@@ -196,42 +207,73 @@ const formatMoney = (value) => {
 
 const loadPeriods = async () => {
   periodsLoading.value = true;
+  loadError.value = '';
   try {
     const response = await financeApi.cost.getPeriods();
-    periods.value = response.data?.periods || response.data || [];
-    const firstOpen = periods.value.find((period) => !period.is_closed) || periods.value[0];
+    periods.value = normalizeCostPeriods(response);
+    const firstOpen = periods.value.find(isOpenCostPeriod) || periods.value[0];
     if (firstOpen && !selectedPeriodId.value) {
       selectedPeriodId.value = firstOpen.id;
     }
+  } catch (error) {
+    periods.value = [];
+    selectedPeriodId.value = null;
+    status.value = null;
+    loadError.value = getApiErrorMessage(error, '加载成本期间失败，请刷新重试');
   } finally {
     periodsLoading.value = false;
   }
 };
 
 const loadStatus = async () => {
-  if (!selectedPeriodId.value) return;
+  const version = ++statusVersion;
+  executionResult.value = null;
+  if (!selectedPeriodId.value) { status.value = null; loading.value = false; return; }
+  const periodId = selectedPeriodId.value;
+  statusPeriodId.value = null;
+  status.value = null;
   loading.value = true;
+  loadError.value = '';
   try {
-    const response = await financeApi.cost.getClosingStatus({ periodId: selectedPeriodId.value });
+    const response = await financeApi.cost.getClosingStatus({ periodId });
+    if (version !== statusVersion || String(selectedPeriodId.value) !== String(periodId)) return;
+    if (!response.data || typeof response.data.canExecute !== 'boolean') throw new Error('成本检查响应不完整，请刷新重试');
     status.value = response.data;
+    statusPeriodId.value = periodId;
+  } catch (error) {
+    if (version === statusVersion) loadError.value = getApiErrorMessage(error, '成本检查失败，请刷新重试');
   } finally {
-    loading.value = false;
+    if (version === statusVersion) loading.value = false;
   }
 };
 
+const refreshChecks = async () => {
+  if (executing.value) return;
+  if (!periods.value.length) await loadPeriods();
+  await loadStatus();
+};
+
 const executeClosing = async () => {
-  if (!selectedPeriodId.value || !status.value?.canExecute) return;
-  await ElMessageBox.confirm(
-    '将执行 WIP 计算、WIP 凭证和成本差异分摊。执行前请确认当前期间业务单据已经处理完成。',
-    '执行成本闭环',
-    { type: 'warning' }
-  );
+  if (!canExecute.value) return;
+  const periodId = selectedPeriodId.value;
   executing.value = true;
   try {
-    const response = await financeApi.cost.executeClosingWorkbench(selectedPeriodId.value);
+    await ElMessageBox.confirm(
+      '将执行 WIP 计算、WIP 凭证和成本差异分摊。执行前请确认当前期间业务单据已经处理完成。',
+      '执行成本闭环',
+      { type: 'warning' }
+    );
+    if (String(selectedPeriodId.value) !== String(periodId)) return;
+    const response = await financeApi.cost.executeClosingWorkbench(periodId);
+    if (String(selectedPeriodId.value) !== String(periodId)) return;
     executionResult.value = response.data;
     status.value = response.data?.after || status.value;
     ElMessage.success('成本闭环执行完成');
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(getApiErrorMessage(error, '成本闭环执行失败，请核对后重试'));
+      await loadStatus();
+    }
   } finally {
     executing.value = false;
   }

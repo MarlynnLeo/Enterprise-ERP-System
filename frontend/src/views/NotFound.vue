@@ -49,6 +49,8 @@ const goBack = () => {
 
 <style scoped>
 .not-found-container {
+  box-sizing: border-box;
+  padding: 16px;
   min-height: 100vh;
   display: flex;
   align-items: center;
@@ -59,8 +61,11 @@ const goBack = () => {
 }
 
 .not-found-content {
+  box-sizing: border-box;
+  width: min(100%, 600px);
+  min-width: 0;
   text-align: center;
-  padding: 3rem;
+  padding: clamp(24px, 6vw, 48px);
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
   border-radius: var(--radius-lg);
@@ -102,12 +107,18 @@ const goBack = () => {
 
 .error-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
   justify-content: center;
   margin-bottom: 2rem;
 }
 
+.error-actions .el-button {
+  margin-left: 0;
+}
+
 .error-path {
+  overflow-wrap: anywhere;
   font-size: 0.85rem;
   color: var(--color-text-muted);
   margin-top: 1rem;

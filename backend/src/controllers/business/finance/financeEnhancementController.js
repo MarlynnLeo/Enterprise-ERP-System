@@ -295,7 +295,7 @@ class FinanceEnhancementController {
       )
         return;
       const [[salesReturn]] = await db.pool.query(
-        'SELECT * FROM sales_returns WHERE id=? AND deleted_at IS NULL',
+        'SELECT id, return_no, order_id, outbound_id, return_date, return_reason, status, remarks, created_by, created_at, updated_at, deleted_at FROM sales_returns WHERE id=? AND deleted_at IS NULL',
         [returnId]
       );
       if (!salesReturn) return ResponseHandler.notFound(res, '销售退货单不存在');
@@ -560,18 +560,10 @@ class FinanceEnhancementController {
    */
   static async getYearEndStatus(req, res) {
     try {
-      const year = safeParseId(req.params.year);
-      const result = await PeriodEndService.getYearEndStatus(parseInt(year));
+      const result = await PeriodEndService.getYearEndStatus(req.params.year);
       ResponseHandler.success(res, result, '获取年度结转状态成功');
     } catch (error) {
-      logger.error('获取年度结转状态失败:', error);
-      ResponseHandler.error(
-        res,
-        error.message || '获取年度结转状态失败',
-        'SERVER_ERROR',
-        500,
-        error
-      );
+      return respondServiceError(res, error, '获取年度结转状态失败');
     }
   }
 
@@ -580,13 +572,11 @@ class FinanceEnhancementController {
    */
   static async yearEndTransfer(req, res) {
     try {
-      const yearData = req.body;
-      yearData.transferred_by = getRequestActorLabel(req);
+      const yearData = { ...req.body, transferred_by: getRequestActorLabel(req) };
       const result = await PeriodEndService.yearEndTransfer(yearData);
       ResponseHandler.success(res, result, '年度结转完成');
     } catch (error) {
-      logger.error('年度结转失败:', error);
-      ResponseHandler.error(res, error.message || '年度结转失败', 'SERVER_ERROR', 500, error);
+      return respondServiceError(res, error, '年度结转失败');
     }
   }
 

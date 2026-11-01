@@ -14,11 +14,12 @@ jest.mock('../../src/utils/responseHandler', () => ({ ResponseHandler: {
 const db = require('../../src/config/db');
 const VAT = require('../../src/services/finance/VATReturnService');
 const Guard = require('../../src/services/finance/TaxPeriodGuard');
+const TaxAccountingService = require('../../src/services/business/TaxAccountingService');
 const tax = require('../../src/models/tax');
 const controller = require('../../src/controllers/business/finance/taxController');
 
-function fixture({ prior = [], output = 0, deduction = 0, blocked = false, invoice = {}, taxReturn = {} } = {}) {
-  const state = { prior, output, deduction, blocked, invoice, taxReturn, changes: [] };
+function fixture({ prior = [], output = 0, deduction = 0, blocked = false, closedPeriod = false, invoice = {}, taxReturn = {} } = {}) {
+  const state = { prior, output, deduction, blocked, closedPeriod, invoice, taxReturn, changes: [] };
   const connection = {
     beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn(),
     query: jest.fn(async (sql, args) => { state.changes.push([sql, args]); Object.assign(state.taxReturn, args[0]); return [{ affectedRows: 1 }]; }),
@@ -29,6 +30,7 @@ function fixture({ prior = [], output = 0, deduction = 0, blocked = false, invoi
       if (sql.includes('tax_returns WHERE id')) return [[state.taxReturn]];
       if (sql.includes('FROM bank_accounts')) return [[{ id: 3, current_balance: 500, currency_code: 'CNY', is_active: 1 }]];
       if (sql.includes('tax_invoices WHERE id')) return [[state.invoice]];
+      if (sql.includes('FROM gl_periods WHERE is_closed = 1')) return [state.closedPeriod ? [{ id: 10 }] : []];
       if (sql.includes('AS sales_output_tax')) return [[{ sales_amount: 100, sales_output_tax: state.output }]];
       if (sql.includes('AS purchase_input_tax')) return [[{ purchase_amount: 100, purchase_input_tax: state.deduction }]];
       if (sql.includes('AS input_tax_deduction')) return [[{ input_tax_deduction: state.deduction }]];
@@ -83,6 +85,25 @@ test.each(['deductTaxInvoice', 'certifyTaxInvoice', 'voidTaxInvoice'])('%s rejec
   expect(state.changes).toHaveLength(0);
   expect(connection.rollback).toHaveBeenCalled();
   expect(connection.execute.mock.calls[0][0]).toContain('tax_ledger_locks');
+});
+
+test.each(['已认证', '已抵扣'])('voiding a %s invoice in a closed accounting period returns the business error without touching the tax invoice or shared voucher', async status => {
+  const { connection, state } = fixture({ closedPeriod: true, invoice: {
+    id: 1, invoice_type: '销项', status, invoice_date: '2026-10-01',
+    certification_date: '2026-10-15', gl_entry_id: 55,
+  } });
+  TaxAccountingService.getCurrentPeriodId.mockRejectedValueOnce(new Error('未找到开启的会计期间'));
+  const res = {};
+  await controller.voidTaxInvoice(req(), res);
+  expect(res.status).toBe(400);
+  expect(res.message).toMatch(/会计期间已关闭/);
+  expect(state.changes).toHaveLength(0);
+  expect(state.invoice).toMatchObject({ status, gl_entry_id: 55 });
+  expect(TaxAccountingService.getCurrentPeriodId).not.toHaveBeenCalled();
+  expect(connection.execute.mock.calls.some(([sql]) => sql.includes('FROM document_links'))).toBe(false);
+  expect(connection.commit).not.toHaveBeenCalled();
+  expect(connection.rollback).toHaveBeenCalledTimes(1);
+  TaxAccountingService.getCurrentPeriodId.mockReset().mockResolvedValue(1);
 });
 
 test('certified creation uses the same declaration guard before INSERT', async () => {

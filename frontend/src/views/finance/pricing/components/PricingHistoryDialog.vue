@@ -5,6 +5,7 @@
     title="定价历史记录"
     mode="form"
     width="800px"
+    :loading="loading"
   >
     <el-table :data="history" border stripe max-height="400">
       <el-table-column prop="suggestedPrice" label="建议售价" width="120">
@@ -49,6 +50,7 @@ import { formatDate, formatDateTime } from '@/utils/helpers/dateUtils';
 
 const props = defineProps({
   modelValue: Boolean,
+  loading: Boolean,
   history: {
     type: Array,
     default: () => []

@@ -14,6 +14,7 @@
           v-if="canCreate"
           type="primary"
           :icon="Plus"
+          :disabled="submitting || deleting"
           @click="showReportModal"
         >
           新增报工
@@ -59,6 +60,10 @@
           </el-button>
       </template>
     </FinanceQueryCard>
+    <el-alert v-if="listError" :title="listError" type="error" :closable="false" />
+    <el-button v-if="listError" :loading="loading" @click="fetchData">重新加载报工</el-button>
+    <el-alert v-if="statisticsError" :title="statisticsError" type="warning" :closable="false" />
+    <el-alert v-if="reportStats.conflictTasks" :title="`${reportStats.conflictTasks} 个任务混用了任务报工与工序报工，产出统计暂不包含这些任务，请核对报工归属`" type="warning" :closable="false" />
 
     <!-- 统计信息 -->
     <div class="statistics-row">
@@ -81,34 +86,20 @@
     </div>
 
     <!-- 表格区域 -->
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <el-tabs v-model="activeTab" class="report-tabs" @tab-click="handleTabChange">
         <el-tab-pane label="生产汇总" name="summary">
           <el-table
             :data="summaryData"
             border
-            class="w-full"
+            class="w-full journal-table"
             v-loading="loading"
             stripe
           >
+            <el-table-column type="selection" width="45" fixed="left" />
             <template #empty>
               <EmptyState description="暂无报工数据，请先进行生产报工" />
             </template>
-            <!-- 展开详情列 -->
-            <el-table-column type="expand" width="50">
-              <template #default="props">
-                <div class="report-detail">
-                  <el-descriptions :column="3" border>
-                    <el-descriptions-item label="产品名称">{{ props.row.productName }}</el-descriptions-item>
-                    <el-descriptions-item label="计划数量">{{ props.row.plannedQuantity }}</el-descriptions-item>
-                    <el-descriptions-item label="完成数量">{{ props.row.actualQuantity }}</el-descriptions-item>
-                    <el-descriptions-item label="合格数量">{{ props.row.qualifiedQuantity }}</el-descriptions-item>
-                    <el-descriptions-item label="不合格数量">{{ props.row.unqualifiedQuantity }}</el-descriptions-item>
-                    <el-descriptions-item label="合格率">{{ props.row.qualificationRate }}</el-descriptions-item>
-                  </el-descriptions>
-                </div>
-              </template>
-            </el-table-column>
 
             <el-table-column prop="productName" label="产品名称" min-width="180" />
             <el-table-column prop="plannedQuantity" label="计划数量" width="100" />
@@ -127,40 +118,21 @@
         </el-tab-pane>
 
         <el-tab-pane label="生产明细" name="detail">
-          <el-table
+          <BusinessTable title="生产报工管理" :loading="loading"
+            ref="reportDetailTableRef"
             :data="detailData"
+            :batch-actions="batchActions"
+            :batch-refresh="fetchDetailData"
+            :batch-loading="submitting || deleting"
             border
             class="table-row-click w-full"
             v-loading="loading"
             stripe
-          
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewReportDetail(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewReportDetail(row))">
             <template #empty>
               <EmptyState description="暂无报工数据，请先进行生产报工" />
             </template>
-            <!-- 展开详情列 -->
-            <el-table-column type="expand" width="50">
-              <template #default="props">
-                <div class="report-detail">
-                  <el-descriptions :column="3" border size="small">
-                    <el-descriptions-item label="任务编号">{{ props.row.taskCode }}</el-descriptions-item>
-                    <el-descriptions-item label="产品名称">{{ props.row.productName }}</el-descriptions-item>
-                    <el-descriptions-item label="工序名称">{{ props.row.processName }}</el-descriptions-item>
-                    <el-descriptions-item label="报工日期">{{ props.row.reportDate }}</el-descriptions-item>
-                    <el-descriptions-item label="计划数量">{{ props.row.plannedQuantity }}</el-descriptions-item>
-                    <el-descriptions-item label="完成数量">{{ props.row.completedQuantity }}</el-descriptions-item>
-                    <el-descriptions-item label="合格数量">{{ props.row.qualifiedQuantity }}</el-descriptions-item>
-                    <el-descriptions-item label="不合格数量">{{ props.row.unqualifiedQuantity }}</el-descriptions-item>
-                    <el-descriptions-item label="合格率">
-                      {{ calculateQualifiedRate(props.row.qualifiedQuantity, props.row.completedQuantity) }}
-                    </el-descriptions-item>
-                    <el-descriptions-item label="工时">{{ props.row.workHours }}小时</el-descriptions-item>
-                    <el-descriptions-item label="报工人">{{ props.row.reporter }}</el-descriptions-item>
-                    <el-descriptions-item label="备注" :span="3">{{ props.row.remarks || '无' }}</el-descriptions-item>
-                  </el-descriptions>
-                </div>
-              </template>
-            </el-table-column>
 
             <el-table-column prop="taskCode" label="任务编号" min-width="150" />
             <el-table-column prop="productName" label="产品名称" min-width="180" />
@@ -174,14 +146,13 @@
               </template>
             </el-table-column>
             <el-table-column prop="reporter" label="报工人" width="120" />
-            <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-              <template #default="scope">
-                
+            <template #actions="scope">
+
                 <el-button
                   v-if="canUpdate"
                   size="small"
                   type="warning"
+                  :disabled="submitting || deleting"
                   @click="handleEditReport(scope.row)"
                 >
                   编辑
@@ -190,13 +161,13 @@
                   v-if="canDelete"
                   size="small"
                   type="danger"
+                  :disabled="submitting || deleting"
                   @click="handleDeleteReport(scope.row)"
                 >
                   删除
                 </el-button>
               </template>
-            </el-table-column>
-          </el-table>
+          </BusinessTable>
 
           <!-- 分页 -->
           <div class="pagination-container">
@@ -224,6 +195,10 @@
       title="报工详情"
       mode="view"
       content-width="wide"
+      :detail-navigation="reportDetailNavigation"
+      :detail-source="reportDetailTableRef"
+      :detail-record="reportDetail"
+      :detail-loading="loading"
     >
       <el-descriptions :column="2" border size="medium">
         <el-descriptions-item label="任务编号" label-align="right" width="120px">{{ reportDetail.taskCode }}</el-descriptions-item>
@@ -260,11 +235,18 @@
       :title="formData.id ? '编辑生产报工' : '新增生产报工'"
       mode="form"
       width="700px"
+      :loading="formSourceLoading || submitting"
+      :close-on-click-modal="!submitting"
+      :close-on-press-escape="!submitting"
+      :show-close="!submitting"
     >
+      <el-alert v-if="formSourceError" :title="formSourceError" type="error" :closable="false" />
+      <el-button v-if="formSourceError" :loading="formSourceLoading" :disabled="submitting" @click="retryFormSource">重新加载报工额度</el-button>
       <el-form
         ref="formRef"
         :model="formData"
         :rules="rules"
+        :disabled="submitting"
         label-width="100px"
         label-position="right"
         class="report-form"
@@ -279,6 +261,7 @@
                 placeholder="选择生产任务"
                 class="w-full"
                 filterable
+                :disabled="Boolean(formData.id)"
                 @change="handleTaskFormChange"
               >
                 <el-option
@@ -327,6 +310,7 @@
                 placeholder="工序报工请选择工序；任务报工留空，两种方式不能混用"
                 class="w-full"
                 clearable
+                :disabled="Boolean(formData.id) || formSourceLoading"
                 @change="handleProcessChange"
               >
                 <el-option
@@ -362,7 +346,7 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="报工人" prop="reporter">
-              <el-input v-model="formData.reporter" placeholder="请输入报工人" />
+              <el-input v-model="formData.reporter" placeholder="当前登录用户" disabled />
             </el-form-item>
           </el-col>
         </el-row>
@@ -436,8 +420,8 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="reportModalVisible = false">取 消</el-button>
-          <el-button type="primary" @click="handleReportSubmit">提 交</el-button>
+          <el-button :disabled="submitting" @click="reportModalVisible = false">取 消</el-button>
+          <el-button type="primary" :loading="submitting" :disabled="formSourceLoading || !formSourceReady" @click="handleReportSubmit">提 交</el-button>
         </span>
       </template>
         </AppDialog>
@@ -449,7 +433,7 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Download, Plus } from '@element-plus/icons-vue'
@@ -458,6 +442,7 @@ import { parseListData, parseResponseData } from '@/utils/responseParser'
 import { productionApi } from '@/api/production'
 import { useAuthStore } from '@/stores/auth'
 import { useFormKeyboardNav } from '@/composables/useFormKeyboardNav'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import printService from '@/services/printService'
 
 // 权限store
@@ -469,8 +454,26 @@ const { onFormKeydown: reportFormKeydown } = useFormKeyboardNav(() => handleRepo
 const canCreate = computed(() => authStore.hasPermission('production:reports:create'));
 const canUpdate = computed(() => authStore.hasPermission('production:reports:update'));
 const canDelete = computed(() => authStore.hasPermission('production:reports:delete'));
+const batchActions = [{
+  key: 'delete', label: '删除', type: 'danger', permission: 'production:reports:delete',
+  execute: row => productionApi.deleteProductionReport(row.id),
+  onComplete: ({ successes }) => {
+    if (detailVisible.value && successes.some(result => String(result.row.id) === String(reportDetail.value.id))) detailVisible.value = false
+  }
+}]
 // 数据定义
 const loading = ref(false)
+const listError = ref('')
+const statisticsError = ref('')
+let listRequestSequence = 0
+const submitting = ref(false)
+const deleting = ref(false)
+const formSourceLoading = ref(false)
+const formSourceReady = ref(false)
+const formSourceError = ref('')
+let formRequestSequence = 0
+const editingRecord = ref(null)
+const originalCompletedQuantity = ref(0)
 const activeTab = ref('summary')
 const searchForm = ref({
   dateRange: [dayjs().subtract(30, 'day').format('YYYY-MM-DD'), dayjs().format('YYYY-MM-DD')],
@@ -534,9 +537,43 @@ const unqualifiedQuantity = computed(() => {
 // 详情弹窗
 const detailVisible = ref(false)
 const reportDetail = ref({})
+const reportDetailTableRef = ref(null)
+
+// 详情弹窗复用当前明细列表页的记录顺序和列表操作权限/状态判断。
+const {
+  previousItem: previousReport,
+  nextItem: nextReport,
+  hasPrevious: hasPreviousReport,
+  hasNext: hasNextReport,
+  setCurrentItem: setCurrentReport
+} = useListDetailNavigation(detailData)
+
+const viewPreviousReport = () => {
+  if (!loading.value && previousReport.value) viewReportDetail(previousReport.value)
+}
+
+const viewNextReport = () => {
+  if (!loading.value && nextReport.value) viewReportDetail(nextReport.value)
+}
+
+const reportDetailNavigation = computed(() => ({
+  hasPrevious: hasPreviousReport.value,
+  hasNext: hasNextReport.value,
+  loading: loading.value,
+  previous: viewPreviousReport,
+  next: viewNextReport
+}))
 
 // 新增报工弹窗
 const reportModalVisible = ref(false)
+watch(reportModalVisible, visible => {
+  if (!visible) {
+    formRequestSequence += 1
+    formSourceLoading.value = false
+    formSourceReady.value = false
+  }
+}, { flush: 'sync' })
+onBeforeUnmount(() => { formRequestSequence += 1; listRequestSequence += 1 })
 
 // 表单验证规则
 const validateNonNegativeNumber = (_rule, value, callback) => {
@@ -578,13 +615,11 @@ const fetchTaskList = async () => {
 
 // 获取汇总数据
 const fetchSummaryData = async () => {
-  if (!searchForm.value.dateRange || searchForm.value.dateRange.length !== 2) {
-    return
-  }
-
+  const request = ++listRequestSequence
   loading.value = true
+  listError.value = ''
   try {
-    const [startDate, endDate] = searchForm.value.dateRange
+    const [startDate, endDate] = searchForm.value.dateRange || []
     const params = {
       startDate,
       endDate,
@@ -592,32 +627,36 @@ const fetchSummaryData = async () => {
     }
 
     const response = await productionApi.getProductionReportSummary(params)
+    if (request !== listRequestSequence) return
     const rawData = parseListData(response, { enableLog: false })
 
     // 处理汇总数据，添加计算字段
     summaryData.value = rawData.map(item => {
-      const totalQuantity = item.totalQuantity || 0
-      const totalQualified = item.totalQualified || 0
-      const totalDefective = item.totalDefective || 0
+      const totalQuantity = Number(item.totalQuantity) || 0
+      const totalQualified = Number(item.totalQualified) || 0
+      const totalDefective = Number(item.totalDefective) || 0
+      const plannedQuantity = Number(item.plannedQuantity) || 0
+      const conflict = Number(item.reportingConflict) > 0
 
       return {
         taskCode: item.taskCode,
         productName: item.productName,
-        plannedQuantity: totalQuantity,
-        actualQuantity: totalQuantity,
+        plannedQuantity,
+        actualQuantity: conflict ? '待核对' : totalQuantity,
         completedQuantity: totalQuantity,
-        qualifiedQuantity: totalQualified,
-        unqualifiedQuantity: totalDefective,
-        completionRate: 1.0, // 已报工的都算完成
-        qualificationRate: totalQuantity > 0 ? ((totalQualified / totalQuantity) * 100).toFixed(2) + '%' : '0%'
+        qualifiedQuantity: conflict ? '待核对' : totalQualified,
+        unqualifiedQuantity: conflict ? '待核对' : totalDefective,
+        completionRate: conflict ? '待核对' : plannedQuantity > 0 ? totalQuantity / plannedQuantity : 0,
+        qualificationRate: conflict ? '待核对' : totalQuantity > 0 ? ((totalQualified / totalQuantity) * 100).toFixed(2) + '%' : '0%'
       }
     })
 
     // 计算统计数据
-    await calculateReportStats()
+    await calculateReportStats(request, params)
   } catch (error) {
+    if (request !== listRequestSequence) return
     console.error('获取生产汇总数据失败:', error)
-    // 不显示错误提示，静默处理
+    listError.value = getApiErrorMessage(error, '获取生产汇总失败，请重新加载')
     summaryData.value = []
     reportStats.value = {
       total: 0,
@@ -626,18 +665,16 @@ const fetchSummaryData = async () => {
       qualifiedRate: '0%'
     }
   }
-  loading.value = false
+  if (request === listRequestSequence) loading.value = false
 }
 
 // 获取明细数据
 const fetchDetailData = async () => {
-  if (!searchForm.value.dateRange || searchForm.value.dateRange.length !== 2) {
-    return
-  }
-
+  const request = ++listRequestSequence
   loading.value = true
+  listError.value = ''
   try {
-    const [startDate, endDate] = searchForm.value.dateRange
+    const [startDate, endDate] = searchForm.value.dateRange || []
     const params = {
       startDate,
       endDate,
@@ -647,10 +684,13 @@ const fetchDetailData = async () => {
     }
 
     const response = await productionApi.getProductionReportDetail(params)
+    if (request !== listRequestSequence) return
     const responseData = parseResponseData(response, {})
     const rawItems = parseListData(response, { enableLog: false })
     detailData.value = rawItems.map(item => ({
       id: item.id,
+      taskId: item.taskId,
+      processId: item.processId,
       task_id: item.taskId,
       process_id: item.processId,
       taskCode: item.taskCode,
@@ -672,11 +712,13 @@ const fetchDetailData = async () => {
     }))
     total.value = Number(responseData.total) || rawItems.length
 
-    await calculateReportStats()
+    await calculateReportStats(request, params)
   } catch (error) {
+    if (request !== listRequestSequence) return
     console.error('获取报工明细失败:', error)
     detailData.value = []
     total.value = 0
+    listError.value = getApiErrorMessage(error, '获取报工明细失败，请重新加载')
     reportStats.value = {
       total: 0,
       completed: 0,
@@ -684,37 +726,28 @@ const fetchDetailData = async () => {
       qualifiedRate: '0%'
     }
   }
-  loading.value = false
+  if (request === listRequestSequence) loading.value = false
 }
 
 // 计算报工统计数据（使用后端API）
-const calculateReportStats = async () => {
+const calculateReportStats = async (request, params) => {
+  statisticsError.value = ''
   try {
-    if (!searchForm.value.dateRange || searchForm.value.dateRange.length !== 2) {
-      reportStats.value = {
-        total: 0,
-        completed: 0,
-        inProgress: 0,
-        qualifiedRate: '0%'
-      }
-      return
-    }
-
-    const [startDate, endDate] = searchForm.value.dateRange
-    const params = { startDate, endDate }
-
     const response = await productionApi.getProductionReportStatistics(params)
+    if (request !== listRequestSequence) return
     const stats = parseResponseData(response, {})
 
     reportStats.value = {
       total: stats.total || 0,
       completed: stats.taskCount || 0,
       inProgress: stats.totalCompleted || 0,  // 显示完成数量
-      qualifiedRate: stats.qualifiedRate || '0%'
+      qualifiedRate: stats.qualifiedRate || '0%',
+      conflictTasks: Number(stats.conflictTasks) || 0
     }
   } catch (error) {
+    if (request !== listRequestSequence) return
     console.error('获取统计数据失败:', error)
-    // 静默处理错误，不影响页面显示
+    statisticsError.value = getApiErrorMessage(error, '报工统计加载失败，请重新查询')
     reportStats.value = {
       total: 0,
       completed: 0,
@@ -764,13 +797,22 @@ const handleExport = async () => {
 
 // 查看报工详情
 const viewReportDetail = (record) => {
+  setCurrentReport(record)
   reportDetail.value = record
   detailVisible.value = true
 }
 
+watch(detailData, rows => {
+  if (!detailVisible.value) return
+  const current = rows.find(row => String(row.id) === String(reportDetail.value.id))
+  if (current) viewReportDetail(current)
+})
+
 // 编辑报工
 const handleEditReport = async (record) => {
-  const taskId = record.taskId ?? record.taskId
+  if (submitting.value || deleting.value || !canUpdate.value) return
+  const request = ++formRequestSequence
+  const taskId = record.taskId ?? record.task_id
   const taskExists = taskList.value.some(task => String(task.id) === String(taskId))
 
   // 历史报工对应的任务可能已完成，不在“生产中”任务列表内；补入只读回显项，
@@ -787,30 +829,49 @@ const handleEditReport = async (record) => {
   formData.value = {
     id: record.id,
     taskId,
-    processId: record.processId ?? record.processId,
+    processId: record.processId ?? record.process_id,
     processName: record.processName || '',
     reportDate: dayjs(record.reportTime || record.reportDate).format('YYYY-MM-DD'),
     plannedQuantity: record.reportQuantity ?? record.plannedQuantity ?? 0,
-    completedQuantity: record.completedQuantity ?? record.completedQuantity ?? 0,
-    qualifiedQuantity: record.qualifiedQuantity ?? record.qualifiedQuantity ?? 0,
-    workHours: record.workHours ?? record.workHours ?? 8,
+    completedQuantity: record.completedQuantity ?? record.completed_quantity ?? 0,
+    qualifiedQuantity: record.qualifiedQuantity ?? record.qualified_quantity ?? 0,
+    workHours: record.workHours ?? record.work_hours ?? 8,
     reporter: record.operatorName || record.reporter || '',
     remarks: record.remarks || ''
   }
-
+  editingRecord.value = { ...record }
+  originalCompletedQuantity.value = Number(formData.value.completedQuantity) || 0
+  processList.value = []
+  formSourceReady.value = false
+  formSourceLoading.value = true
+  formSourceError.value = ''
   reportModalVisible.value = true
   try {
-    const response = await productionApi.getTaskProcesses(taskId)
-    if (formData.value.id !== record.id) return
+    const [response, statsResponse] = await Promise.all([
+      productionApi.getTaskProcesses(taskId),
+      productionApi.getTaskReportStats(taskId, { processId: formData.value.processId ?? '' })
+    ])
+    if (request !== formRequestSequence || !reportModalVisible.value) return
     processList.value = parseResponseData(response, [])
+    const stats = checkedStats(statsResponse)
+    taskReportStats.value = stats
+    formData.value.plannedQuantity = stats.planQuantity
+    formSourceReady.value = true
   } catch (error) {
+    if (request !== formRequestSequence || !reportModalVisible.value) return
     processList.value = []
+    formSourceError.value = getApiErrorMessage(error, '获取报工额度失败，请重新加载')
     ElMessage.error(getApiErrorMessage(error, '获取报工工序失败'))
+  } finally {
+    if (request === formRequestSequence) formSourceLoading.value = false
   }
 }
 
 // 删除报工
 const handleDeleteReport = async (record) => {
+  if (deleting.value || submitting.value || !canDelete.value) return
+  deleting.value = true
+  const id = record.id
   try {
     await ElMessageBox.confirm('确认删除此报工记录吗？删除后无法恢复。', '提示', {
       confirmButtonText: '确定',
@@ -818,25 +879,39 @@ const handleDeleteReport = async (record) => {
       type: 'warning'
     })
 
-    await productionApi.deleteProductionReport(record.id)
+    if (!canDelete.value) return
+    await productionApi.deleteProductionReport(id)
     ElMessage.success('删除成功')
+    if (detailVisible.value && String(reportDetail.value.id) === String(record.id)) detailVisible.value = false
 
     // 刷新数据
-    fetchData()
+    await fetchData()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (!['cancel', 'close'].includes(error)) {
       console.error('删除报工记录失败:', error)
       ElMessage.error('删除失败: ' + (getApiErrorMessage(error, '未知错误')))
     }
+  } finally {
+    deleting.value = false
   }
 }
 
 // 显示新增报工弹窗
 const showReportModal = () => {
+  if (submitting.value || deleting.value || !canCreate.value) return
+  formRequestSequence += 1
+  formSourceReady.value = false
+  formSourceLoading.value = false
+  formSourceError.value = ''
+  processList.value = []
+  editingRecord.value = null
+  originalCompletedQuantity.value = 0
   // 报工人默认填充当前登录用户
   const currentUser = authStore.user
   formData.value = {
     taskId: undefined,
+    processId: undefined,
+    processName: '',
     reportDate: dayjs().format('YYYY-MM-DD'),
     plannedQuantity: 0,
     completedQuantity: 0,
@@ -849,78 +924,91 @@ const showReportModal = () => {
   reportModalVisible.value = true
 }
 
+const checkedStats = response => {
+  const stats = parseResponseData(response, {})
+  if (![stats.planQuantity, stats.remainingQuantity, stats.reportedQuantity].every(value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0)) {
+    throw new Error('报工额度信息不完整，请重新加载')
+  }
+  return stats
+}
+
+const retryFormSource = () => editingRecord.value ? handleEditReport(editingRecord.value) : handleTaskFormChange(formData.value.taskId)
+
 // 任务变更处理
 const handleTaskFormChange = async (taskId) => {
-  // 获取选中的任务信息
-  const selectedTask = taskList.value.find(t => t.id === taskId)
-  if (selectedTask) {
-    formData.value.plannedQuantity = selectedTask.quantity || 0
-
-    // 获取任务的报工统计
-    try {
-      const statsRes = await productionApi.getTaskReportStats(taskId)
-      const stats = parseResponseData(statsRes, {})
-      taskReportStats.value = stats
-
-      // 设置默认完成数量为剩余数量
-      const remaining = stats.remainingQuantity ?? selectedTask.quantity ?? 0
-      formData.value.completedQuantity = remaining
-      formData.value.qualifiedQuantity = remaining
-    } catch (error) {
-      console.error('获取任务报工统计失败:', error)
-      formData.value.completedQuantity = selectedTask.quantity || 0
-      formData.value.qualifiedQuantity = selectedTask.quantity || 0
-      taskReportStats.value = {
-        planQuantity: selectedTask.quantity || 0,
-        reportedQuantity: 0,
-        remainingQuantity: selectedTask.quantity || 0,
-        qualifiedQuantity: 0,
-        defectiveQuantity: 0,
-        reportCount: 0,
-        completionRate: '0%',
-        qualificationRate: '0%'
-      }
+  if (submitting.value || formData.value.id) return
+  const request = ++formRequestSequence
+  formSourceReady.value = false
+  formSourceError.value = ''
+  processList.value = []
+  taskReportStats.value = {}
+  formData.value.processId = undefined
+  formData.value.processName = ''
+  formData.value.completedQuantity = 0
+  formData.value.qualifiedQuantity = 0
+  formData.value.plannedQuantity = 0
+  const selectedTask = taskList.value.find(t => String(t.id) === String(taskId))
+  if (!selectedTask) { formSourceLoading.value = false; return }
+  formSourceLoading.value = true
+  try {
+    const [statsRes, processRes] = await Promise.all([
+      productionApi.getTaskReportStats(taskId), productionApi.getTaskProcesses(taskId)
+    ])
+    if (request !== formRequestSequence || String(formData.value.taskId) !== String(taskId)) return
+    const stats = checkedStats(statsRes)
+    const processes = parseResponseData(processRes, [])
+    if (!Array.isArray(processes)) throw new Error('工序信息不完整，请重新加载')
+    taskReportStats.value = stats
+    processList.value = processes
+    formData.value.plannedQuantity = stats.planQuantity
+    formData.value.completedQuantity = stats.remainingQuantity
+    formData.value.qualifiedQuantity = stats.remainingQuantity
+    formSourceReady.value = true
+    if (stats.reportingMode === 'process') {
+      const process = processes.find(item => ['pending', 'in_progress'].includes(item.status))
+        || processes.find(item => String(item.id) === String(stats.outputProcessId))
+      if (!process) throw new Error('缺少可报工工序，请核对任务工序')
+      formData.value.processId = process.id
+      await handleProcessChange(process.id)
     }
-
-    // 获取工序列表
-    try {
-      const processRes = await productionApi.getTaskProcesses(taskId)
-      processList.value = parseResponseData(processRes, [])
-      // 清空工序选择
-      formData.value.processId = undefined
-      formData.value.processName = ''
-      if (taskReportStats.value.reportingMode === 'process') {
-        const process = processList.value.find(item => ['pending', 'in_progress'].includes(item.status))
-          || processList.value.find(item => item.id === taskReportStats.value.outputProcessId)
-        if (process) {
-          formData.value.processId = process.id
-          await handleProcessChange(process.id)
-        }
-      }
-    } catch (error) {
-      console.error('获取工序列表失败:', error)
-      processList.value = []
-    }
+  } catch (error) {
+    if (request !== formRequestSequence) return
+    formSourceReady.value = false
+    formSourceError.value = getApiErrorMessage(error, '报工额度加载失败，请重新加载')
+    ElMessage.error(formSourceError.value)
+  } finally {
+    if (request === formRequestSequence) formSourceLoading.value = false
   }
 }
 
 // 工序变更处理
 const handleProcessChange = async (processId) => {
+  if (submitting.value || formData.value.id) return
+  const request = ++formRequestSequence
+  formSourceReady.value = false
+  formSourceError.value = ''
   const selectedProcess = processList.value.find(p => p.id === processId)
   formData.value.processName = selectedProcess?.processName || ''
   const taskId = formData.value.taskId
   if (!taskId) return
+  formSourceLoading.value = true
   try {
     const response = await productionApi.getTaskReportStats(taskId, { processId: processId ?? '' })
-    if (formData.value.taskId !== taskId || formData.value.processId !== processId) return
-    taskReportStats.value = parseResponseData(response, {})
+    if (request !== formRequestSequence || formData.value.taskId !== taskId || formData.value.processId !== processId) return
+    taskReportStats.value = checkedStats(response)
     formData.value.plannedQuantity = taskReportStats.value.planQuantity || 0
     if (!formData.value.id) {
       formData.value.completedQuantity = taskReportStats.value.remainingQuantity || 0
       formData.value.qualifiedQuantity = formData.value.completedQuantity
     }
+    formSourceReady.value = true
   } catch (error) {
+    if (request !== formRequestSequence) return
+    taskReportStats.value = {}
+    formSourceError.value = getApiErrorMessage(error, '获取工序报工额度失败，请重新加载')
     ElMessage.error(getApiErrorMessage(error, '获取工序报工额度失败'))
+  } finally {
+    if (request === formRequestSequence) formSourceLoading.value = false
   }
 }
 
@@ -937,13 +1025,32 @@ const handleQuantityChange = (value) => {
 
 // 提交报工
 const handleReportSubmit = async () => {
+  if (submitting.value || deleting.value || !reportModalVisible.value || !formSourceReady.value || formSourceLoading.value) return
+  if (!(formData.value.id ? canUpdate.value : canCreate.value)) return
+  submitting.value = true
+  const form = { ...formData.value }
+  const expectedReportedQuantity = taskReportStats.value.reportedQuantity
   try {
     await formRef.value.validate()
+    if (!(form.id ? canUpdate.value : canCreate.value)) return
 
-    const completedQuantity = Number(formData.value.completedQuantity)
-    const qualifiedQuantity = Number(formData.value.qualifiedQuantity)
-    const plannedQuantity = Number(formData.value.plannedQuantity)
-    const workHours = Number(formData.value.workHours)
+    const completedQuantity = Number(form.completedQuantity)
+    const qualifiedQuantity = Number(form.qualifiedQuantity)
+    const plannedQuantity = Number(form.plannedQuantity)
+    const workHours = Number(form.workHours)
+    if (![completedQuantity, qualifiedQuantity, workHours].every(Number.isFinite) || completedQuantity <= 0 || qualifiedQuantity < 0 || workHours < 0) {
+      ElMessage.warning('完成数量必须大于0，合格数量和工时必须为有效的非负数')
+      return
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(form.reportDate || '') || !dayjs(form.reportDate).isValid() || dayjs(form.reportDate).format('YYYY-MM-DD') !== form.reportDate || form.reportDate > dayjs().format('YYYY-MM-DD')) {
+      ElMessage.warning('请选择有效且不晚于今天的报工日期')
+      return
+    }
+    const available = Number(taskReportStats.value.remainingQuantity) + (form.id ? originalCompletedQuantity.value : 0)
+    if (completedQuantity > available + 0.000001) {
+      ElMessage.warning('完成数量不能超过当前剩余可报工额度')
+      return
+    }
 
     // 检查完成数量和合格数量
     if (completedQuantity > plannedQuantity) {
@@ -958,24 +1065,25 @@ const handleReportSubmit = async () => {
 
     // 准备提交数据（使用下划线命名，与后端API一致）
     const reportData = {
-      task_id: formData.value.taskId,
-      process_id: formData.value.processId,
-      process_name: formData.value.processName,
-      operator_name: formData.value.reporter,
-      report_time: formData.value.reportDate,
+      task_id: form.taskId,
+      expected_reported_quantity: expectedReportedQuantity,
+      process_id: form.processId,
+      process_name: form.processName,
+      operator_name: form.reporter.trim(),
+      report_time: form.reportDate,
       report_quantity: completedQuantity,
       completed_quantity: completedQuantity,
       qualified_quantity: qualifiedQuantity,
       defective_quantity: completedQuantity - qualifiedQuantity,
       unqualified_quantity: completedQuantity - qualifiedQuantity,
       work_hours: workHours,
-      remarks: formData.value.remarks
+      remarks: form.remarks
     }
 
     // 判断是新增还是编辑
-    if (formData.value.id) {
+    if (form.id) {
       // 编辑模式
-      await productionApi.updateProductionReport(formData.value.id, reportData)
+      await productionApi.updateProductionReport(form.id, reportData)
       ElMessage.success('报工更新成功')
     } else {
       // 新增模式
@@ -986,10 +1094,16 @@ const handleReportSubmit = async () => {
     reportModalVisible.value = false
 
     // 刷新数据
-    fetchData()
+    await fetchData()
   } catch (error) {
     console.error('报工提交失败:', error)
     ElMessage.error('操作失败: ' + (getApiErrorMessage(error, '未知错误')))
+    if (error?.response?.status === 409 || error?.status === 409 || (!error?.response && !error?.fields)) {
+      formSourceReady.value = false
+      formSourceError.value = '请重新加载报工额度并核对已报记录后，再确认本次数量'
+    }
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -1023,16 +1137,16 @@ const handleCurrentChange = (val) => {
 }
 
 const handleTabChange = (tab) => {
-  activeTab.value = tab
+  activeTab.value = typeof tab === 'string' ? tab : tab?.props?.name || activeTab.value
   fetchData()
 }
 
 // 获取数据
 const fetchData = () => {
   if (activeTab.value === 'summary') {
-    fetchSummaryData()
+    return fetchSummaryData()
   } else {
-    fetchDetailData()
+    return fetchDetailData()
   }
 }
 

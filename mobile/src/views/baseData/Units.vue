@@ -18,8 +18,11 @@
 
 <script setup>
   import { computed } from 'vue'
+  import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { baseDataApi } from '@/api'
+
+  const router = useRouter()
 
   const pageConfig = computed(() => ({
     title: '单位管理',
@@ -27,19 +30,19 @@
     fields: {
       id: 'id',
       title: 'name',
-      subtitle: 'symbol',
+      subtitle: 'code',
       icon: 'orders-o',
       details: [
-        { label: '符号', field: 'symbol' },
-        { label: '说明', field: 'description' }
+        { label: '单位编码', field: 'code' },
+        { label: '说明', field: 'remark' }
       ],
       tags: [
         {
           field: 'status',
           type: 'status',
           map: {
-            active: { text: '启用', color: 'success' },
-            inactive: { text: '停用', color: 'default' }
+            1: { text: '启用', color: 'success' },
+            0: { text: '停用', color: 'default' }
           }
         }
       ]
@@ -51,7 +54,5 @@
     return response
   }
 
-  const handleItemClick = () => {
-    // 单位详情 — 暂不跳转
-  }
+  const handleItemClick = item => router.push(`/basedata/units/${item.id}`)
 </script>

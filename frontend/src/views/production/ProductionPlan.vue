@@ -13,7 +13,8 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
 import dayjs from 'dayjs'
 import { formatDate } from '@/utils/helpers/dateUtils'
-import { ref, onMounted, reactive, nextTick, watch } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, reactive, watch } from 'vue'
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { productionApi, purchaseApi, baseDataApi, systemApi } from '@/api'
@@ -25,7 +26,9 @@ import { parseQuantity, formatQuantity } from '@/utils/helpers/quantity'
 import { SEARCH_CONFIG, searchMaterials, mapMaterialData } from '@/utils/searchConfig'
 import { parseDataObject, parseListData } from '@/utils/responseParser'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { isBatchOutcomeUnknown } from '@/utils/batchOperations'
 import { useFormKeyboardNav } from '@/composables/useFormKeyboardNav'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 // ✅ 键盘导航：Enter 跳转下一字段，最后一个字段按 Enter 自动提交
 const { onFormKeydown: planFormKeydown } = useFormKeyboardNav(() => handleModalOk())
 const authStore = useAuthStore()
@@ -70,7 +73,7 @@ const formData = ref({
   productId: undefined,
   quantity: 1,
   bomId: null,
-  contract_code: '',
+  contractCode: '',
   departmentId: null
 })
 const isManualCode = ref(false)
@@ -104,17 +107,76 @@ const generateCode = async () => {
 // 计划详情相关
 const planDetailVisible = ref(false)
 const planDetailLoading = ref(false)
+const planAction = ref('')
 const currentPlan = ref(null)
+const planDetailTableRef = ref(null)
+const {
+  currentIndex: currentPlanIndex,
+  previousItem: previousPlan,
+  nextItem: nextPlan,
+  hasPrevious: hasPreviousPlan,
+  hasNext: hasNextPlan,
+  setCurrentItem: setCurrentPlanItem
+} = useListDetailNavigation(planList)
+const viewPreviousPlan = () => {
+  if (!planDetailBusy.value && previousPlan.value) return viewPlanDetail(previousPlan.value)
+}
+const viewNextPlan = () => {
+  if (!planDetailBusy.value && nextPlan.value) return viewPlanDetail(nextPlan.value)
+}
+const planDetailBusy = computed(() => planDetailLoading.value || loading.value || !!planAction.value || planBatchLoading.value)
+const planDetailNavigation = computed(() => ({
+  hasPrevious: hasPreviousPlan.value,
+  hasNext: hasNextPlan.value,
+  loading: planDetailBusy.value,
+  previous: viewPreviousPlan,
+  next: viewNextPlan
+}))
+const planDetailTitle = computed(() => currentPlanIndex.value >= 0
+  ? `生产计划详情 · 第 ${currentPlanIndex.value + 1} / ${planList.value.length} 条`
+  : '生产计划详情')
+let planDetailRequestId = 0
+let planDetailDisposed = false
 // 表单弹窗相关加载
 const modalLoading = ref(false)
+const planSaving = ref(false)
+const planFormSession = useDialogLoadSession(modalVisible, modalLoading)
+const isValidPlanQuantity = value => ['number', 'string'].includes(typeof value) && String(value).trim() !== '' &&
+  Number.isFinite(Number(value)) && Number(value) > 0
+const formatPlanDate = value => {
+  if (value == null || value === '') return null
+  const date = dayjs(value)
+  if (!date.isValid()) return undefined
+  const formatted = date.format('YYYY-MM-DD')
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && value !== formatted) return undefined
+  return formatted
+}
+const planDateError = () => {
+  const form = formData.value
+  const start = formatPlanDate(form.startDate)
+  const end = formatPlanDate(form.endDate)
+  const delivery = formatPlanDate(form.deliveryDate)
+  if ([start, end, delivery].includes(undefined)) return '请输入有效日期'
+  if (start && end && end < start) return '结束日期不能早于计划日期'
+  if (modalTitle.value === '新建生产计划' && !delivery) return '请填写客户交期，这是排程和交期预警的基础数据'
+  return ''
+}
+const validatePlanDateField = field => (_rule, value, callback) => {
+  const date = formatPlanDate(value)
+  let message = date === undefined ? '请输入有效日期' : ''
+  if (field === 'endDate' && date && formatPlanDate(formData.value.startDate) && date < formatPlanDate(formData.value.startDate)) message = '结束日期不能早于计划日期'
+  if (field === 'deliveryDate' && modalTitle.value === '新建生产计划' && !date) message = '请填写客户交期'
+  callback(message ? new Error(message) : undefined)
+}
 // 表单验证规则
 const rules = {
-  code: [{ required: true, message: '请输入计划编号', trigger: 'blur' }],
-  name: [{ required: true, message: '请输入计划名称', trigger: 'blur' }],
-  startDate: [],
-  endDate: [],
+  name: [{ required: true, whitespace: true, message: '请输入计划名称', trigger: 'blur' }],
+  startDate: [{ validator: validatePlanDateField('startDate'), trigger: 'change' }],
+  endDate: [{ validator: validatePlanDateField('endDate'), trigger: 'change' }],
+  deliveryDate: [{ validator: validatePlanDateField('deliveryDate'), trigger: 'change' }],
   productId: [{ required: true, message: '请选择产品', trigger: 'change' }],
-  quantity: [{ required: true, message: '请输入计划数量', trigger: 'change' }]
+  quantity: [{ required: true, message: '请输入计划数量', trigger: 'change' },
+    { validator: (_rule, value, callback) => callback(isValidPlanQuantity(value) ? undefined : new Error('计划数量必须为大于零的有限数值')), trigger: ['blur', 'change'] }]
 }
 import {
   getProductionStatusText,
@@ -139,13 +201,173 @@ const getStatusClass = (status) => {
   return ''
 }
 // 添加计划统计数据
+const getPushedQuantity = row => Number(row?.pushedQuantity ?? row?.pushed_quantity ?? 0) || 0
+const getRemainingQuantity = row => Math.max(0, (Number(row?.quantity) || 0) - getPushedQuantity(row))
 const canPushDownPlan = (row) => (
   PRODUCTION_PLAN_PUSHABLE_STATUSES.includes(row.status) &&
-  (row.quantity || 0) - (row.pushedQuantity || 0) > 0
+  getRemainingQuantity(row) > 0
 )
 const canEditPlan = (row) => row.status === PRODUCTION_STATUS_KEYS.DRAFT
 const canDeletePlan = canEditPlan
 const canCancelPlan = (row) => PRODUCTION_PLAN_CANCELABLE_STATUSES.includes(row.status)
+const resolvePlanProductionGroup = async row => {
+  try {
+    const product = parseDataObject(await baseDataApi.getMaterial(row.productId), { enableLog: false })
+    if (!product?.productionGroupId) return '未分配'
+    const departments = parseListData(await systemApi.getDepartments(), { enableLog: false })
+    return departments.find(department => String(department.id) === String(product.productionGroupId))?.name || '未分配'
+  } catch {
+    return '未分配'
+  }
+}
+const planBatchDialogVisible = ref(false)
+const planBatchLoading = ref(false)
+const planBatchOperation = ref('delete')
+const planBatchEntries = ref([])
+const planBatchAttempted = ref(false)
+const planBatchSession = useDialogLoadSession(planBatchDialogVisible, planBatchLoading)
+const planBatchOperations = {
+  delete: { label: '删除', permission: 'production:plans:delete', allowed: canDeletePlan },
+  cancel: { label: '取消', permission: 'production:plans:cancel', allowed: canCancelPlan },
+  pushdown: { label: '下推', permission: 'production:plans:pushdown', allowed: canPushDownPlan }
+}
+const planBatchConfig = computed(() => planBatchOperations[planBatchOperation.value])
+const planBatchRunning = computed(() => planAction.value.startsWith('batch-'))
+const planBatchTitle = computed(() => `批量${planBatchConfig.value.label}生产计划`)
+const planBatchTargets = computed(() => planBatchEntries.value.filter(entry => ['ready', 'failed'].includes(entry.result)))
+const planBatchSummary = computed(() => {
+  const entries = planBatchEntries.value
+  return {
+    total: entries.length,
+    success: entries.filter(entry => entry.result === 'success').length,
+    failed: entries.filter(entry => entry.result === 'failed').length,
+    uncertain: entries.filter(entry => entry.result === 'unknown').length,
+    skipped: entries.filter(entry => entry.result === 'skipped').length
+  }
+})
+const planBatchStatusText = entry => ({
+  ready: '待处理', running: '处理中', success: '成功', failed: '失败', skipped: '跳过', unknown: '待核对'
+}[entry.result] || '')
+const planBatchStatusType = entry => ({
+  ready: 'info', running: 'warning', success: 'success', failed: 'danger', skipped: 'info', unknown: 'warning'
+}[entry.result] || 'info')
+const planBatchSkipReason = (row, operation) => {
+  if (!row?.id || !row.status) return '未能取得有效计划资料'
+  if (operation === 'delete' && !canDeletePlan(row)) return '仅草稿计划可以删除'
+  if (operation === 'cancel' && !canCancelPlan(row)) return `当前状态「${getStatusText(row.status)}」不可取消`
+  if (operation === 'pushdown') {
+    if (!PRODUCTION_PLAN_PUSHABLE_STATUSES.includes(row.status)) return `当前状态「${getStatusText(row.status)}」不可下推`
+    if (getRemainingQuantity(row) <= 0) return '已全部下推完成'
+  }
+  return ''
+}
+// Capture the checked records before loading; current-row changes never alter the batch.
+const openPlanBatch = async (operation, rows) => {
+  if (planDetailBusy.value || planBatchLoading.value) return
+  const config = planBatchOperations[operation]
+  if (!config || !authStore.hasPermission(config.permission)) {
+    ElMessage.error('无权执行此批量操作')
+    return
+  }
+  const uniqueRows = [...new Map((rows || []).filter(row => row?.id).map(row => [String(row.id), { ...row }])).values()]
+  if (!uniqueRows.length) return
+  planBatchOperation.value = operation
+  planBatchAttempted.value = false
+  planDetailVisible.value = false
+  const session = planBatchSession.begin()
+  if (!session) return
+  const entries = []
+  try {
+    for (const chunk of chunkArray(uniqueRows, 5)) {
+      if (!session.isCurrent()) return
+      const results = await Promise.allSettled(chunk.map(row => productionApi.getProductionPlan(row.id)))
+      if (!session.isCurrent()) return
+      results.forEach((result, index) => {
+        const original = chunk[index]
+        const latest = result.status === 'fulfilled' ? parseDataObject(result.value, { enableLog: false }) : null
+        const row = latest?.id ? { ...original, ...latest } : original
+        const reason = result.status === 'rejected'
+          ? getApiErrorMessage(result.reason, '加载计划失败')
+          : !latest?.id ? '未能取得有效计划资料' : planBatchSkipReason(row, operation)
+        entries.push({ row, quantity: getRemainingQuantity(row), result: reason ? 'skipped' : 'ready', message: reason })
+      })
+    }
+    if (session.isCurrent()) planBatchEntries.value = entries
+  } finally {
+    session.finish()
+  }
+}
+const confirmPlanBatch = async () => {
+  if (planDetailBusy.value || planBatchLoading.value || !planBatchDialogVisible.value) return
+  const operation = planBatchOperation.value
+  const config = planBatchOperations[operation]
+  if (!authStore.hasPermission(config.permission)) {
+    ElMessage.error('无权执行此批量操作')
+    return
+  }
+  const targets = planBatchTargets.value.map(entry => ({ entry, row: { ...entry.row }, quantity: Number(entry.quantity) }))
+  if (!targets.length) return
+  if (operation === 'pushdown') {
+    const invalid = targets.find(item => !Number.isFinite(item.quantity) || item.quantity <= 0 || item.quantity > getRemainingQuantity(item.row))
+    if (invalid) {
+      ElMessage.warning(`计划 ${invalid.row.code || invalid.row.id} 的下推数量必须大于 0 且不超过剩余数量 ${getRemainingQuantity(invalid.row)}`)
+      return
+    }
+  }
+  planAction.value = `batch-${operation}`
+  planBatchAttempted.value = true
+  let changed = false
+  try {
+    // One confirmation owns the whole batch. Each request retains the existing transaction and document chain.
+    for (const { entry, row, quantity } of targets) {
+      entry.result = 'running'
+      entry.message = ''
+      try {
+        if (operation === 'delete') {
+          await productionApi.deleteProductionPlan(row.id)
+          if (String(currentPlan.value?.id) === String(row.id)) {
+            currentPlan.value = null
+            setCurrentPlanItem(null)
+          }
+        } else if (operation === 'cancel') {
+          await productionApi.updateProductionPlanStatus(row.id, { status: PRODUCTION_STATUS_KEYS.CANCELLED })
+        } else {
+          const full = quantity === getRemainingQuantity(row)
+          const response = await productionApi.createProductionTask({
+            plan_id: row.id,
+            product_id: row.productId,
+            quantity,
+            manager: await resolvePlanProductionGroup(row),
+            remarks: full
+              ? `由生产计划 ${row.code} 批量全部下推`
+              : `由生产计划 ${row.code} 批量部分下推（${quantity}/${row.quantity}）`
+          })
+          const task = parseDataObject(response, { enableLog: false })
+          entry.message = task?.code ? `已生成任务 ${task.code}` : '生产任务已生成'
+        }
+        entry.result = 'success'
+        changed = true
+      } catch (error) {
+        const uncertainPush = operation === 'pushdown' && isBatchOutcomeUnknown(error)
+        entry.result = uncertainPush ? 'unknown' : 'failed'
+        entry.message = uncertainPush
+          ? `下推结果未确认，请关闭后刷新核对生产任务：${getApiErrorMessage(error, '连接中断')}`
+          : getApiErrorMessage(error, `${config.label}失败`)
+      }
+    }
+    if (changed) {
+      await fetchPlanList()
+    }
+    const results = planBatchEntries.value.map(entry => ({ row: entry.row, key: String(entry.row.id),
+      label: entry.row.code || String(entry.row.id), status: entry.result, message: entry.message }))
+    await planDetailTableRef.value?.applyBatchResults?.({ results,
+      successes: results.filter(result => result.status === 'success'),
+      failures: results.filter(result => result.status === 'failed'),
+      skipped: results.filter(result => result.status === 'skipped') })
+  } finally {
+    planAction.value = ''
+  }
+}
 const planStats = ref({
   total: 0,
   draft: 0,
@@ -412,12 +634,12 @@ const handlePasteSearch = (e) => {
 }
 // 处理计划数量输入（限制为最多5位正整数）
 const handleQuantityInput = (val) => {
-  if (val === null || val === undefined) return
-  const numStr = String(val).replace(/[^0-9]/g, '').slice(0, 5)
-  formData.value.quantity = numStr === '' ? '' : Number(numStr)
+  if (planSaving.value) return
+  formData.value.quantity = val == null ? '' : String(val)
 }
 // 计算物料需求
-const calculateMaterials = async () => {
+const calculateMaterials = async (ownerSession) => {
+  if (planSaving.value) return
   if (!formData.value?.productId || !formData.value?.quantity) {
     ElMessage.warning('请先选择产品并输入数量')
     return
@@ -427,17 +649,25 @@ const calculateMaterials = async () => {
     ElMessage.warning('未找到有效的BOM，请确保产品已关联BOM')
     return
   }
+  const session = ownerSession?.isCurrent ? ownerSession : planFormSession.begin()
+  if (!session) return
+  const form = formData.value
+  const { productId, bomId, quantity } = form
+  const isCurrent = () => session.isCurrent() && formData.value === form
+    && form.productId === productId && form.bomId === bomId && form.quantity === quantity
   try {
     modalLoading.value = true
 
     // 1. 先获取BOM详情，包含规格信息
-    const bomDetailResponse = await bomApi.getBom(formData.value.bomId);
+    const bomDetailResponse = await bomApi.getBom(bomId);
+    if (!isCurrent()) return
     // 2. 计算物料需求（已包含智能分析）
     const response = await productionApi.calculateMaterials({
-      productId: formData.value.productId,
-      bomId: formData.value.bomId,
-      quantity: formData.value.quantity
+      productId,
+      bomId,
+      quantity
     })
+    if (!isCurrent()) return
 
     if (Array.isArray(response.data)) {
       let materials = response.data;
@@ -466,6 +696,7 @@ const calculateMaterials = async () => {
           const materialsData = [];
           for (const chunk of chunkArray(materialIds, BATCH_MATERIAL_QUERY_LIMIT)) {
             const materialsResponse = await baseDataApi.getMaterialsByIds(chunk);
+            if (!isCurrent()) return
             materialsData.push(...parseListData(materialsResponse, { enableLog: false }));
           }
           // 构建映射
@@ -519,23 +750,24 @@ const calculateMaterials = async () => {
         }
       }
 
-      materialList.value = materials;
+      if (isCurrent()) materialList.value = materials;
     } else {
-      materialList.value = []
+      if (isCurrent()) materialList.value = []
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('计算物料需求失败:', error)
     ElMessage.error(`计算物料需求失败：${getApiErrorMessage(error, '请稍后重试')}`)
     materialList.value = []
   } finally {
-    modalLoading.value = false
+    session.finish()
   }
 }
 // 采购申请状态以服务端为准，避免多用户/多设备场景下 localStorage 状态失真
 const purchaseRequestStatus = ref({});
 
-const collectPurchaseStatusMaterialIds = () => {
-  const materials = currentPlan.value?.materials || [];
+const collectPurchaseStatusMaterialIds = (plan) => {
+  const materials = plan?.materials || [];
   const ids = new Set();
   materials.forEach((material) => {
     const materialId = material.materialId || material.id;
@@ -549,64 +781,70 @@ const collectPurchaseStatusMaterialIds = () => {
   return [...ids];
 };
 
-const loadPurchaseRequestStatus = async (planId) => {
-  purchaseRequestStatus.value = {};
-  if (!planId) return;
-  if (!authStore.hasPermission('purchase:requisitions:view')) return;
+const loadPurchaseRequestStatus = async (planId, plan) => {
+  if (!planId || !authStore.hasPermission('purchase:requisitions:view')) return {};
 
   try {
-    const materialIds = collectPurchaseStatusMaterialIds();
+    const materialIds = collectPurchaseStatusMaterialIds(plan);
     const response = await purchaseApi.getProductionPlanRequisitionStatus({
       planId,
       ...(materialIds.length > 0 ? { materialIds: materialIds.join(',') } : {})
     });
-    purchaseRequestStatus.value = response.data || {};
+    return response.data || {};
   } catch (e) {
     console.error('加载采购申请状态失败:', e);
+    return {};
   }
 };
-// 查看计划详情 - 优化版本
+// 与任务详情一致：先准备完整内容，再打开弹窗；切换时保留当前内容。
 const viewPlanDetail = async (row) => {
-  planDetailVisible.value = true;
+  if (!row?.id || planDetailDisposed) return;
+  const requestId = ++planDetailRequestId;
+  const isCurrent = () => !planDetailDisposed && requestId === planDetailRequestId;
   planDetailLoading.value = true;
-  currentPlan.value = null;
   try {
-    // 性能监控
-
     // 使用现有API获取计划详情
     const response = await productionApi.getProductionPlan(row.id);
+    if (!isCurrent()) return;
     // 创建当前计划对象的副本以避免引用原始对象
-    currentPlan.value = JSON.parse(JSON.stringify(response.data));
+    const plan = JSON.parse(JSON.stringify(response.data));
+    if (!plan || String(plan.id) !== String(row.id)) throw new Error('生产计划详情数据不完整');
 
     // 简化产品名称设置
-    currentPlan.value.productName = row.productName || currentPlan.value.productName || '未知产品';
+    plan.productName = row.productName || plan.productName || '未知产品';
     // 简化规格设置
-    currentPlan.value.specification = currentPlan.value.specification || currentPlan.value.specs || '';
+    plan.specification = plan.specification || plan.specs || '';
+    plan.bomVersion = plan.bomVersion ?? row.bomVersion;
+    plan.materialStockStatus = plan.materialStockStatus ?? row.materialStockStatus;
+    plan.remark = plan.remark || plan.remarks || row.remark || row.remarks || '';
 
     // 如果物料需求为空，尝试从BOM计算物料需求
-    if (!currentPlan.value.materials || currentPlan.value.materials.length === 0) {
+    if (!plan.materials || plan.materials.length === 0) {
       try {
-        const bom = await fetchActiveBom(currentPlan.value.productId || row.productId);
+        const bom = await fetchActiveBom(plan.productId || row.productId);
+        if (!isCurrent()) return;
         if (bom) {
           const calcResponse = await productionApi.calculateMaterialsByBom(bom.id, {
-            quantity: currentPlan.value.quantity || 1
+            quantity: plan.quantity || 1
           });
+          if (!isCurrent()) return;
 
           if (calcResponse.data?.materials && calcResponse.data.materials.length > 0) {
-            currentPlan.value.materials = calcResponse.data.materials;
+            plan.materials = calcResponse.data.materials;
           }
         }
       } catch (error) {
+        if (!isCurrent()) return;
         console.error('计算物料需求失败:', error);
         // 继续执行，不阻塞详情显示
       }
     }
 
     // 获取智能物料需求分析数据
-    if (currentPlan.value.materials && currentPlan.value.materials.length > 0) {
+    if (plan.materials && plan.materials.length > 0) {
       // 如果计划已完成，使用简单格式化
-      if (currentPlan.value.status === PRODUCTION_STATUS_KEYS.COMPLETED) {
-        currentPlan.value.materials = currentPlan.value.materials.map(material => {
+      if (plan.status === PRODUCTION_STATUS_KEYS.COMPLETED) {
+        plan.materials = plan.materials.map(material => {
           const reqQty = material.requiredQuantity || 0;
           const stockQty = material.stockQuantity || 0;
           return {
@@ -618,8 +856,9 @@ const viewPlanDetail = async (row) => {
         // 对于未完成的计划，使用智能分析API获取准确的物料状态
         try {
           const materialsResponse = await productionApi.getPlanMaterials(row.id);
+          if (!isCurrent()) return;
           if (materialsResponse.data && materialsResponse.data.length > 0) {
-            currentPlan.value.materials = materialsResponse.data.map(material => {
+            plan.materials = materialsResponse.data.map(material => {
               const reqQty = material.requiredQuantity || 0;
               const stockQty = material.stockQuantity || 0;
               return {
@@ -631,9 +870,10 @@ const viewPlanDetail = async (row) => {
             });
           }
         } catch (materialError) {
+          if (!isCurrent()) return;
           console.error('获取智能物料分析失败:', materialError);
           // 降级到简单格式化
-          currentPlan.value.materials = currentPlan.value.materials.map(material => {
+          plan.materials = plan.materials.map(material => {
             const reqQty = material.requiredQuantity || 0;
             const stockQty = material.stockQuantity || 0;
             return {
@@ -644,12 +884,21 @@ const viewPlanDetail = async (row) => {
         }
       }
     }
-    await loadPurchaseRequestStatus(row.id);
+    const requisitionStatus = await loadPurchaseRequestStatus(row.id, plan);
+    if (!isCurrent()) return;
+    const listedPlan = planList.value.find(item => String(item.id) === String(plan.id));
+    if (listedPlan) Object.assign(listedPlan, plan);
+    currentPlan.value = plan;
+    purchaseRequestStatus.value = requisitionStatus;
+    setCurrentPlanItem(plan);
+    planDetailTableRef.value?.setCurrentRow(listedPlan || plan);
+    planDetailVisible.value = true;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取计划详情失败:', error);
     ElMessage.error('获取计划详情失败');
   } finally {
-    planDetailLoading.value = false;
+    if (isCurrent()) planDetailLoading.value = false;
   }
 };
 // 事件处理函数
@@ -670,9 +919,14 @@ const handleExport = async () => {
   }
 }
 const showCreateModal = async () => {
+  if (modalLoading.value || planSaving.value || planAction.value) return
+  const session = planFormSession.begin()
+  if (!session) return
+  const code = await generateCode()
+  if (!session.isCurrent()) return
   modalTitle.value = '新建生产计划'
   formData.value = {
-    code: await generateCode(),
+    code,
     name: '',
     startDate: null,
     endDate: null,
@@ -680,25 +934,34 @@ const showCreateModal = async () => {
     productId: undefined,
     quantity: 1,
     bomId: null,
-    contract_code: '',
+    contractCode: '',
     departmentId: authStore.user?.departmentId || null
   }
   isManualCode.value = false
   materialList.value = []
   modalVisible.value = true
+  session.finish()
 }
 const handleProductChange = async () => {
+  if (planSaving.value) return
+  const session = planFormSession.begin()
+  if (!session) return
+  const form = formData.value
+  const productId = form.productId
+  const isCurrent = () => session.isCurrent() && formData.value === form && form.productId === productId
   // 从搜索选项中查找选中的产品
   const selectedProduct = productOptions.value.find(p => p.id === formData.value.productId)
   if (!selectedProduct) {
     formData.value.bomId = null
     materialList.value = []
+    session.finish()
     return
   }
   // 给用户反馈选择的产品
   ElMessage.success(`已选择产品: ${selectedProduct.code} - ${selectedProduct.name}`)
   try {
     const materialResponse = await baseDataApi.getMaterial(selectedProduct.id)
+    if (!isCurrent()) return
     const material = parseDataObject(materialResponse, { enableLog: false })
     if (material?.productionGroupId) {
       formData.value.departmentId = material.productionGroupId
@@ -706,6 +969,7 @@ const handleProductChange = async () => {
   } catch {
     // 选品后补生产组失败时仍可手动选部门
   }
+  if (!isCurrent()) return
   // 自动生成计划名称时保留用户已输入的名称
   if (!formData.value.name) {
     const today = dayjs().format('YYYYMMDD')
@@ -718,6 +982,7 @@ const handleProductChange = async () => {
       productId: selectedProduct.id,  // 使用 productId 而不是 product_id
       pageSize: 10
     })
+    if (!isCurrent()) return
     const bomList = parseListData(bomResponse, { enableLog: false });
     if (bomList.length > 0) {
       // 优先选择已审核的BOM，如果没有则选择第一个
@@ -730,6 +995,7 @@ const handleProductChange = async () => {
       if (!specification) {
         try {
           const materialResponse = await baseDataApi.getMaterial(selectedProduct.id)
+          if (!isCurrent()) return
           const material = parseDataObject(materialResponse, { enableLog: false })
           specification = getSpecification(material)
           if (specification) {
@@ -743,6 +1009,7 @@ const handleProductChange = async () => {
       if (!specification) {
         try {
           const productDetailResponse = await baseDataApi.getMaterial(selectedProduct.id);
+          if (!isCurrent()) return
           const productDetail = parseDataObject(productDetailResponse, { enableLog: false });
           if (productDetail) {
             specification = productDetail.specs || productDetail.materialSpecs || productDetail.spec || productDetail.standard || '';
@@ -756,7 +1023,7 @@ const handleProductChange = async () => {
       }
 
       // 计算物料需求
-      await calculateMaterials()
+      await calculateMaterials(session)
     } else {
       ElMessage({
         message: `产品 ${selectedProduct.code} 没有关联的BOM，请先在BOM管理中创建BOM`,
@@ -768,101 +1035,79 @@ const handleProductChange = async () => {
       return
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('处理产品选择失败:', error)
     ElMessage.error('获取产品BOM失败')
     formData.value.bomId = null
     materialList.value = []
   } finally {
-    modalLoading.value = false
+    session.finish()
   }
 }
 const handleModalOk = async () => {
-  if (!formData.value) return
+  if (!formData.value || !formRef.value?.validate || !modalVisible.value || modalLoading.value || planSaving.value || planAction.value) return
+  const editing = modalTitle.value === '编辑生产计划'
+  if (!authStore.hasPermission(editing ? 'production:plans:update' : 'production:plans:create')) return
+  const session = planFormSession.begin()
+  if (!session) return
+  const form = formData.value
+  const title = modalTitle.value
+  const isCurrent = () => session.isCurrent() && formData.value === form && modalTitle.value === title
+  planSaving.value = true
   try {
-    modalLoading.value = true
-    const { name, startDate, endDate, productId, quantity } = formData.value
-    // 新建计划时检查是否选择了产品和BOM
-    if (modalTitle.value === '新建生产计划') {
-      if (!productId) {
-        ElMessage.warning('请选择产品')
-        modalLoading.value = false
-        return
-      }
-
-      if (!formData.value.bomId) {
-        ElMessage({
-          message: '所选产品没有关联的BOM配置，无法创建生产计划。请先在"基础数据 > BOM管理"中为该产品创建BOM。',
-          type: 'error',
-          duration: 8000,
-          showClose: true
-        })
-        modalLoading.value = false
-        return
-      }
-      // 客户交期是排程和交期预警的必填基础数据
-      if (!formData.value.deliveryDate) {
-        ElMessage.warning('请填写客户交期，这是排程和交期预警的基础数据')
-        modalLoading.value = false
-        return
-      }
+    let valid
+    try { valid = await formRef.value.validate() } catch { return }
+    if (valid === false || !isCurrent()) return
+    if (!String(form.name || '').trim() || !form.productId) {
+      ElMessage.warning('请填写计划名称并选择产品')
+      return
     }
-    // 格式化日期为 YYYY-MM-DD 格式
-    const start_date = startDate ? (typeof startDate === 'object' && startDate.format ? startDate.format('YYYY-MM-DD') : dayjs(startDate).format('YYYY-MM-DD')) : null
-    const end_date = endDate ? (typeof endDate === 'object' && endDate.format ? endDate.format('YYYY-MM-DD') : dayjs(endDate).format('YYYY-MM-DD')) : null
-    const delivery_date = formData.value.deliveryDate ? dayjs(formData.value.deliveryDate).format('YYYY-MM-DD') : null
-    // 基础数据对象
+    if (!isValidPlanQuantity(form.quantity)) {
+      ElMessage.warning('计划数量必须为大于零的有限数值')
+      return
+    }
+    const dateError = planDateError()
+    if (dateError) {
+      ElMessage.warning(dateError)
+      return
+    }
+    if (!editing && !form.bomId) {
+      ElMessage.error('所选产品没有关联的BOM配置，请先在BOM管理中创建BOM')
+      return
+    }
     const data = {
-      name,
-      start_date,
-      end_date,
-      delivery_date,
-      productId,
-      quantity,
-      bomId: formData.value.bomId,
-      contract_code: formData.value.contract_code || null,
-      departmentId: formData.value.departmentId || null
+      name: String(form.name).trim(),
+      start_date: formatPlanDate(form.startDate), end_date: formatPlanDate(form.endDate),
+      delivery_date: formatPlanDate(form.deliveryDate), productId: form.productId,
+      quantity: Number(form.quantity), bomId: form.bomId,
+      contract_code: form.contractCode || null, departmentId: form.departmentId || null
     }
-    // 如果是新建模式，且code不为空且不是预览编号，才添加code字段
-    // 预览编号（包含'xxx'或'自动生成'）不提交，让后端自动生成真实编号
-    if (modalTitle.value === '新建生产计划' && formData.value.code &&
-        !formData.value.code.includes('xxx') && !formData.value.code.includes('自动生成')) {
-      data.code = formData.value.code
-    }
-    // 否则不传code字段，后端会自动生成PP开头的准确编号
-    if (modalTitle.value === '编辑生产计划') {
-      // 编辑现有计划
-      const planId = formData.value.id
-      await productionApi.updateProductionPlan(planId, data)
-      ElMessage.success('生产计划更新成功')
-        } else {
-      // 创建新计划
-      await productionApi.createProductionPlan(data)
-      ElMessage.success('生产计划创建成功')
-    }
+    const code = String(form.code || '').trim()
+    // 留空或预览编号交由后端生成，编辑不更改单号。
+    if (!editing && code && !code.includes('xxx') && !code.includes('自动生成')) data.code = code
+    if (editing) await productionApi.updateProductionPlan(form.id, data)
+    else await productionApi.createProductionPlan(data)
+    if (!isCurrent()) return
+    ElMessage.success(editing ? '生产计划更新成功' : '生产计划创建成功')
     modalVisible.value = false
-    // 重置loading状态，然后强制刷新列表
-    modalLoading.value = false
     await fetchPlanList()
-        } catch (error) {
-    console.error('保存生产计划失败:', error)
-    console.error('错误详情:', error.response?.data)
-
-    // 获取详细的错误信息
-    const errorMessage = getApiErrorMessage(error, '请稍后重试')
-
-    ElMessage.error({
-      message: `保存生产计划失败: ${errorMessage}`,
-      duration: 5000,
-      showClose: true
-    })
-
-    modalLoading.value = false
+  } catch (error) {
+    if (!isCurrent()) return
+    ElMessage.error({ message: `保存生产计划失败: ${getApiErrorMessage(error, '请稍后重试')}`, duration: 5000, showClose: true })
+  } finally {
+    planSaving.value = false
+    session.finish()
   }
 }
 const handleModalCancel = () => {
+  if (planSaving.value) return
   modalVisible.value = false
 }
 const handleEdit = async (row) => {
+  if (planAction.value || modalLoading.value || planSaving.value) return
+  const session = planFormSession.begin()
+  if (!session) return
+  planDetailVisible.value = false
   modalTitle.value = '编辑生产计划'
   formData.value = {
     ...row,
@@ -872,7 +1117,7 @@ const handleEdit = async (row) => {
     deliveryDate: row.deliveryDate ? row.deliveryDate : null,
     productId: row.productId,
     bomId: null,
-    contract_code: row.contractCode || '',
+    contractCode: row.contractCode || '',
     departmentId: row.departmentId || null
   }
   // 编辑模式下锁定编号，不允许修改
@@ -889,54 +1134,60 @@ const handleEdit = async (row) => {
       hasBom: true
     }]
   }
-  // 先显示对话框，然后异步加载BOM和物料信息
-  modalVisible.value = true
-  // 异步获取产品的活跃 BOM，不阻塞对话框显示
-  // 使用 nextTick 确保对话框已经渲染
-  nextTick(async () => {
-    try {
-      modalLoading.value = true
-      const bom = await fetchActiveBom(row.productId)
-      if (bom) {
-        formData.value.bomId = bom.id
-        // 计算物料需求
-        try {
-          await calculateMaterials()
-        } catch (error) {
-          console.error('计算物料需求失败:', error)
-          ElMessage.error('计算物料需求失败')
-        }
-      } else {
-        ElMessage.warning('未找到该产品的活跃BOM，请确保产品已关联并激活BOM')
-        materialList.value = []
-      }
-    } catch (error) {
-      console.error('获取BOM失败:', error)
-      ElMessage.error('获取产品BOM失败')
+  // Prepare the BOM and materials before the shared dialog presents the form.
+  try {
+    const bom = await fetchActiveBom(row.productId)
+    if (!session.isCurrent()) return
+    if (bom) {
+      formData.value.bomId = bom.id
+      await calculateMaterials(session)
+    } else {
+      ElMessage.warning('未找到该产品的活跃BOM，请确保产品已关联并激活BOM')
       materialList.value = []
-    } finally {
-      modalLoading.value = false
     }
-  })
+  } catch (error) {
+    if (!session.isCurrent()) return
+    console.error('获取BOM失败:', error)
+    ElMessage.error('获取产品BOM失败')
+    materialList.value = []
+  } finally {
+    session.finish()
+  }
 }
 const handleDelete = async (row) => {
+  if (!row?.id || planAction.value) return
+  planAction.value = 'delete'
   try {
     await productionApi.deleteProductionPlan(row.id)
     ElMessage.success('删除成功')
+    if (String(currentPlan.value?.id) === String(row.id)) {
+      planDetailVisible.value = false
+      currentPlan.value = null
+      setCurrentPlanItem(null)
+    }
     await fetchPlanList()
   } catch (error) {
     const msg = getApiErrorMessage(error, '删除失败')
     ElMessage.error(msg)
+  } finally {
+    planAction.value = ''
   }
 }
 const handleCancelPlan = async (row) => {
+  if (!row?.id || planAction.value) return
+  planAction.value = 'cancel'
   try {
     await productionApi.updateProductionPlanStatus(row.id, { status: PRODUCTION_STATUS_KEYS.CANCELLED })
     ElMessage.success('生产计划已取消')
     await fetchPlanList()
+    if (planDetailVisible.value && String(currentPlan.value?.id) === String(row.id)) {
+      await viewPlanDetail(planList.value.find(plan => String(plan.id) === String(row.id)) || row)
+    }
   } catch (error) {
     const msg = getApiErrorMessage(error, '取消失败')
     ElMessage.error(msg)
+  } finally {
+    planAction.value = ''
   }
 }
 // 下推对话框相关
@@ -944,68 +1195,50 @@ const pushDownDialogVisible = ref(false);
 const pushDownPlan = ref(null);
 const pushDownQuantity = ref(null);
 const pushDownType = ref('full'); // 'full' 或 'partial'
+const pushDownResultUnknown = ref(false);
+const pushDownPushedQuantity = computed(() => getPushedQuantity(pushDownPlan.value));
+const pushDownRemainingQuantity = computed(() => getRemainingQuantity(pushDownPlan.value));
 // 下推生成生产任务
 const handlePushDown = async (row) => {
+  if (!row?.id || planDetailBusy.value || !canPushDownPlan(row) || !authStore.hasPermission('production:plans:pushdown')) return;
+  planDetailVisible.value = false;
   pushDownPlan.value = row;
-  pushDownQuantity.value = row.quantity;
+  pushDownQuantity.value = getRemainingQuantity(row);
   pushDownType.value = 'full';
+  pushDownResultUnknown.value = false;
   pushDownDialogVisible.value = true;
 };
 // 确认下推
 const confirmPushDown = async () => {
+  const row = pushDownPlan.value;
+  if (!row?.id || planAction.value || !pushDownDialogVisible.value || pushDownResultUnknown.value ||
+    !canPushDownPlan(row) || !authStore.hasPermission('production:plans:pushdown')) return;
+  const remainingQuantity = getRemainingQuantity(row);
+  const isFullPushDown = pushDownType.value === 'full';
+  const taskQuantity = isFullPushDown ? remainingQuantity : Number(pushDownQuantity.value);
+  if (remainingQuantity <= 0) {
+    ElMessage.warning('该计划已全部下推完成');
+    return;
+  }
+  if (!Number.isFinite(taskQuantity) || taskQuantity <= 0) {
+    ElMessage.warning('请输入有效的下推数量');
+    return;
+  }
+  if (taskQuantity > remainingQuantity) {
+    ElMessage.warning(`下推数量不能超过剩余数量${remainingQuantity}`);
+    return;
+  }
+  planAction.value = 'pushdown';
+  loading.value = true;
   try {
-    const row = pushDownPlan.value;
-    const remainingQuantity = (row.quantity || 0) - (row.pushedQuantity || 0);
-
-    // 检查剩余数量
-    if (remainingQuantity <= 0) {
-      ElMessage.warning('该计划已全部下推完成');
-      return;
-    }
-
-    // 验证部分下推时的数量
-    if (pushDownType.value === 'partial') {
-      if (!pushDownQuantity.value || pushDownQuantity.value <= 0) {
-        ElMessage.warning('请输入有效的下推数量');
-        return;
-      }
-      if (pushDownQuantity.value > remainingQuantity) {
-        ElMessage.warning(`下推数量不能超过剩余数量${remainingQuantity}`);
-        return;
-      }
-    }
-
-    pushDownDialogVisible.value = false;
-    loading.value = true;
-    // 确定下推数量（全部下推时使用剩余数量）
-    const taskQuantity = pushDownType.value === 'full' ? remainingQuantity : pushDownQuantity.value;
-    // 获取产品关联的物料生产组
-    let productionGroupName = '未分配';
-    try {
-      // 获取产品详情（产品数据存储在materials表中）
-      const productResponse = await baseDataApi.getMaterial(row.productId);
-      const product = parseDataObject(productResponse, { enableLog: false });
-      // 产品本身就是物料，直接使用其production_group_id
-      if (product && product.productionGroupId) {
-        // 获取生产组（部门）信息
-        const deptResponse = await systemApi.getDepartments();
-        const departments = parseListData(deptResponse, { enableLog: false });
-        // 找到对应的生产组
-        const productionGroup = departments.find(dept => dept.id === product.productionGroupId);
-        if (productionGroup) {
-          productionGroupName = productionGroup.name;
-        }
-      }
-    } catch {
-      // 如果获取失败，使用默认值
-    }
+    const productionGroupName = await resolvePlanProductionGroup(row);
     // 1. 生成生产任务（不设时间，由一键排程统一安排）
     const taskData = {
       plan_id: row.id,
       product_id: row.productId,
       quantity: taskQuantity,
       manager: productionGroupName,
-      remarks: pushDownType.value === 'full'
+      remarks: isFullPushDown
         ? `由生产计划 ${row.code} 全部下推`
         : `由生产计划 ${row.code} 部分下推（${taskQuantity}/${row.quantity}）`
     };
@@ -1021,17 +1254,22 @@ const confirmPushDown = async () => {
     // - 当所有任务都已发料时 → 计划状态为"material_issued"
     const newRemaining = remainingQuantity - taskQuantity;
     const taskCode = response.data?.code || '';
-    const message = pushDownType.value === 'full'
+    const message = isFullPushDown
       ? `生产任务 ${taskCode} 生成成功（全部下推）`
       : `生产任务 ${taskCode} 生成成功（下推 ${taskQuantity}，剩余 ${newRemaining}）`;
     // 下推成功提示
-    loading.value = false;
+    pushDownDialogVisible.value = false;
     await fetchPlanList();
     ElMessage.success(message);
   } catch (error) {
     console.error('下推生成生产任务失败:', error);
-    ElMessage.error(`下推失败：${getApiErrorMessage(error, '请稍后重试')}`);
+    pushDownResultUnknown.value = isBatchOutcomeUnknown(error);
+    ElMessage.error(pushDownResultUnknown.value
+      ? `下推结果未确认，请关闭后刷新核对生产任务：${getApiErrorMessage(error, '连接中断')}`
+      : `下推失败：${getApiErrorMessage(error, '请稍后重试')}`);
+  } finally {
     loading.value = false;
+    planAction.value = '';
   }
 };
 // 更新结束日期
@@ -1096,35 +1334,49 @@ onMounted(async () => {
 });
 // 智能采购申请处理函数
 const handleCreatePurchaseRequest = async (material) => {
-  // 修复：正确获取物料ID，包括materialId字段
-
-  const materialName = material.name || material.materialName || '未知物料';
-  const materialCode = material.code || material.materialCode || '';
-  // 检查是否有缺料的子物料需要采购
-  if (material.substitutionInfo && material.substitutionInfo.missingMaterials && material.substitutionInfo.missingMaterials.length > 0) {
-    // 有缺料的子物料，应该采购子物料而不是父物料
-    for (const missingMaterial of material.substitutionInfo.missingMaterials) {
-      await createPurchaseRequestForMaterial({
-        materialId: missingMaterial.materialId,
-        code: missingMaterial.code,
-        name: missingMaterial.name,
-        stockQuantity: missingMaterial.stockQuantity,
-        requiredQuantity: missingMaterial.requiredQuantity,
-        shortage: missingMaterial.shortage
-      });
+  if (planDetailBusy.value || modalLoading.value || !currentPlan.value?.id) return;
+  const plan = currentPlan.value;
+  const requestId = planDetailRequestId;
+  const context = {
+    plan,
+    isCurrent: () => !planDetailDisposed && requestId === planDetailRequestId &&
+      currentPlan.value === plan && (planDetailVisible.value || modalVisible.value)
+  };
+  planAction.value = 'purchase';
+  try {
+    const materialName = material.name || material.materialName || '未知物料';
+    const materialCode = material.code || material.materialCode || '';
+    // 检查是否有缺料的子物料需要采购
+    if (material.substitutionInfo && material.substitutionInfo.missingMaterials && material.substitutionInfo.missingMaterials.length > 0) {
+      // 有缺料的子物料，应该采购子物料而不是父物料
+      for (const missingMaterial of material.substitutionInfo.missingMaterials) {
+        if (!context.isCurrent()) return;
+        await createPurchaseRequestForMaterial({
+          materialId: missingMaterial.materialId,
+          code: missingMaterial.code,
+          name: missingMaterial.name,
+          stockQuantity: missingMaterial.stockQuantity,
+          requiredQuantity: missingMaterial.requiredQuantity,
+          shortage: missingMaterial.shortage
+        }, context);
+      }
+      return;
     }
-    return;
+    // 如果该物料已申请，阻止重复操作
+    if (getMaterialRequestStatus(material)) {
+      ElMessage.warning(`物料 [${materialCode}] ${materialName} 已申请采购，请勿重复操作`);
+      return;
+    }
+    // 没有子物料缺料，直接采购当前物料
+    await createPurchaseRequestForMaterial(material, context);
+  } finally {
+    planAction.value = '';
   }
-  // 如果该物料已申请，阻止重复操作
-  if (getMaterialRequestStatus(material)) {
-    ElMessage.warning(`物料 [${materialCode}] ${materialName} 已申请采购，请勿重复操作`);
-    return;
-  }
-  // 没有子物料缺料，直接采购当前物料
-  await createPurchaseRequestForMaterial(material);
 };
 // 为具体物料创建采购申请的函数
-const createPurchaseRequestForMaterial = async (material) => {
+const createPurchaseRequestForMaterial = async (material, context) => {
+  if (!context.isCurrent()) return;
+  const { plan, isCurrent } = context;
   const materialId = material.materialId || material.id;
   const materialName = material.name || material.materialName || '未知物料';
   const materialCode = material.code || material.materialCode || '';
@@ -1150,9 +1402,11 @@ const createPurchaseRequestForMaterial = async (material) => {
       } else {
       }
     } catch (detailError) {
+      if (!isCurrent()) return;
       console.error('获取物料详情失败:', detailError);
       ElMessage.warning(`无法获取物料 [${materialCode}] 的详细信息，将使用默认最小库存0`);
     }
+    if (!isCurrent()) return;
 
     // 计算需要采购的数量：
     // 1. 首先满足生产需求的不足量
@@ -1174,9 +1428,9 @@ const createPurchaseRequestForMaterial = async (material) => {
     // 准备采购申请数据
     const requestData = {
       requestDate: formatLocalDate(new Date()),
-      remarks: `从生产计划${currentPlan.value?.code || ''}自动生成的采购申请，考虑最小库存${minStock}`,
+      remarks: `从生产计划${plan.code || ''}自动生成的采购申请，考虑最小库存${minStock}`,
       sourceType: 'production_plan',
-      sourceId: currentPlan.value?.id || null,
+      sourceId: plan.id,
       sourceMaterialId: materialId,
       materials: [
         {
@@ -1194,6 +1448,7 @@ const createPurchaseRequestForMaterial = async (material) => {
     try {
       // 直接创建采购申请
       const response = await purchaseApi.createRequisition(requestData);
+      if (!isCurrent()) return;
       const requisition = parseDataObject(response, { enableLog: false }) || response.data || response;
 
       ElMessage.success(`已成功创建采购申请: ${requisition.requisition_number || '采购'}`);
@@ -1206,6 +1461,7 @@ const createPurchaseRequestForMaterial = async (material) => {
         requisitionStatus: requisition.status || 'draft'
       };
     } catch (apiError) {
+      if (!isCurrent()) return;
       console.error('采购申请API错误:', apiError);
 
       // 检查是否是主键重复错误
@@ -1237,6 +1493,7 @@ const createPurchaseRequestForMaterial = async (material) => {
     }
 
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('创建采购申请失败:', error);
     ElMessage.error(`创建采购申请失败：${getApiErrorMessage(error, '请稍后重试')}`);
   } finally {
@@ -1267,6 +1524,12 @@ const shouldShowPurchaseButton = (material) => {
   }
   return false;
 };
+const canPurchasePlanMaterials = computed(() => Boolean(currentPlan.value &&
+  currentPlan.value.status !== 'completed' && authStore.hasPermission('purchase:requisitions:create')));
+const hasFormMaterialPurchaseActions = computed(() => canPurchasePlanMaterials.value &&
+  materialList.value.some(shouldShowPurchaseButton));
+const hasDetailMaterialPurchaseActions = computed(() => canPurchasePlanMaterials.value &&
+  (currentPlan.value?.materials || []).some(shouldShowPurchaseButton));
 // 获取采购按钮的文本
 const getPurchaseButtonText = (material) => {
   // 如果有缺料的子物料，显示"采购子料"
@@ -1289,19 +1552,35 @@ const formatMaterialForDisplay = (material) => {
 
 // 缺料统计、仪表盘等入口可通过计划 ID 直接打开详情，无需等待列表加载。
 watch(
-  () => route.query.id,
+  () => route.query.planId ?? route.query.id,
   (planId) => {
     if (typeof planId === 'string' && /^[1-9]\d*$/.test(planId)) {
       viewPlanDetail({ id: planId })
     } else {
+      planDetailRequestId++
+      planDetailLoading.value = false
       planDetailVisible.value = false
     }
   },
   { immediate: true }
 )
+
+watch(planDetailVisible, (visible) => {
+  if (!visible) {
+    planDetailRequestId++
+    planDetailLoading.value = false
+  }
+}, { flush: 'sync' })
+
+onBeforeUnmount(() => {
+  planDetailDisposed = true
+  planDetailRequestId++
+})
 </script>
 <template>
-  <div class="module-page production-plan-container">
+  <div class="module-page production-plan-container"
+    v-loading="planDetailLoading && !planDetailVisible"
+    element-loading-text="正在加载计划详情">
     <PageHeader title="生产计划管理" subtitle="统筹产能排期与物料协调">
       <template #actions>
         <el-button type="primary" :icon="Plus" @click="showCreateModal" v-permission="'production:plans:create'">新建生产计划</el-button>
@@ -1400,59 +1679,15 @@ watch(
     </div>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="planDetailTableRef" title="生产计划管理" :loading="planDetailBusy"
         :data="planList"
         border
         class="table-row-click w-full"
         v-loading="loading"
         row-key="id"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewPlanDetail(row))">
-        <!-- 展开详情列 -->
-        <el-table-column type="expand" width="50">
-          <template #default="props">
-            <div class="plan-detail">
-              <el-descriptions :column="3" border>
-                <el-descriptions-item label="计划编号">{{ props.row.code }}</el-descriptions-item>
-                <el-descriptions-item label="计划名称">{{ props.row.name || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="状态">
-                  <el-tag
-                    :type="getStatusType(props.row.status)"
-                    :class="getStatusClass(props.row.status)"
-                  >
-                    {{ getStatusText(props.row.status) }}
-                  </el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="产品名称">{{ props.row.productName }}</el-descriptions-item>
-                <el-descriptions-item label="物料编码">{{ props.row.productCode || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="型号规格">{{ getSpecification(props.row) || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="合同编码">{{ props.row.contractCode || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="BOM版本">
-                  <el-tag v-if="props.row.bomVersion" size="small" type="info">{{ props.row.bomVersion }}</el-tag>
-                  <span v-else>-</span>
-                </el-descriptions-item>
-                <el-descriptions-item label="开始日期">{{ formatDate(props.row.startDate) }}</el-descriptions-item>
-                <el-descriptions-item label="结束日期">{{ formatDate(props.row.endDate) }}</el-descriptions-item>
-                <el-descriptions-item label="计划数量">{{ formatQuantity(props.row.quantity) }}</el-descriptions-item>
-                <el-descriptions-item label="已下推数量">
-                  <span class="text-success">{{ props.row.pushedQuantity || 0 }}</span>
-                </el-descriptions-item>
-                <el-descriptions-item label="剩余数量">
-                  <span class="text-primary font-weight-600">
-                    {{ (props.row.quantity || 0) - (props.row.pushedQuantity || 0) }}
-                  </span>
-                </el-descriptions-item>
-                <el-descriptions-item label="库存状态">
-                  <el-tag v-if="props.row.materialStockStatus === 'shortage'" type="danger">缺料</el-tag>
-                  <el-tag v-else-if="props.row.materialStockStatus === 'sufficient'" type="success">充足</el-tag>
-                  <el-tag v-else type="info">未知</el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="备注" :span="2">{{ props.row.remarks || '无' }}</el-descriptions-item>
-              </el-descriptions>
-            </div>
-          </template>
-        </el-table-column>
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewPlanDetail(row))">
         <el-table-column prop="code" label="计划编号" width="120"></el-table-column>
         <el-table-column prop="departmentName" label="分配部门" width="110">
           <template #default="{ row }">{{ row.departmentName || '未分配' }}</template>
@@ -1525,14 +1760,14 @@ watch(
         <el-table-column label="已下推" width="70">
           <template #default="scope">
             <span class="text-success">
-              {{ scope.row.pushedQuantity || 0 }}
+              {{ getPushedQuantity(scope.row) }}
             </span>
           </template>
         </el-table-column>
         <el-table-column label="剩余" width="65">
           <template #default="scope">
             <span class="text-primary font-weight-600">
-              {{ (scope.row.quantity || 0) - (scope.row.pushedQuantity || 0) }}
+              {{ getRemainingQuantity(scope.row) }}
             </span>
           </template>
         </el-table-column>
@@ -1561,11 +1796,9 @@ watch(
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="72" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
-              
+
               <el-button
                 v-if="canEditPlan(scope.row)"
                 size="small"
@@ -1604,8 +1837,30 @@ watch(
               </el-popconfirm>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+        <template #batch-actions="{ rows }">
+          <el-button
+            v-permission="'production:plans:delete'"
+            size="small"
+            type="danger"
+            :disabled="!rows.some(canDeletePlan)"
+            @click="openPlanBatch('delete', rows)"
+          >批量删除</el-button>
+          <el-button
+            v-permission="'production:plans:pushdown'"
+            size="small"
+            type="success"
+            :disabled="!rows.some(canPushDownPlan)"
+            @click="openPlanBatch('pushdown', rows)"
+          >批量下推</el-button>
+          <el-button
+            v-permission="'production:plans:cancel'"
+            size="small"
+            type="warning"
+            :disabled="!rows.some(canCancelPlan)"
+            @click="openPlanBatch('cancel', rows)"
+          >批量取消</el-button>
+        </template>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -1632,12 +1887,18 @@ watch(
       mode="form"
       wide
       @close="handleModalCancel"
+      :close-on-press-escape="!planSaving"
+      :show-close="!planSaving"
+      :before-close="done => { if (!planSaving) done() }"
+      :loading="modalLoading"
     >
-      <div v-loading="modalLoading" class="min-h-form">
+      <div :aria-busy="modalLoading" class="min-h-form">
       <el-form
         ref="formRef"
         :model="formData"
         :rules="rules"
+        :disabled="planSaving"
+        @submit.prevent="handleModalOk"
         label-width="100px"
         @keydown="planFormKeydown"
       >
@@ -1745,7 +2006,7 @@ watch(
         </el-row>
         <el-row :gutter="16">
           <el-col :span="12">
-            <el-form-item label="客户交期" required>
+            <el-form-item label="客户交期" prop="deliveryDate" :required="modalTitle === '新建生产计划'">
               <el-date-picker
                 v-model="formData.deliveryDate"
                 type="date"
@@ -1759,7 +2020,8 @@ watch(
               <el-input
                 v-model="formData.quantity"
                 type="text"
-                maxlength="5"
+                maxlength="20"
+                inputmode="decimal"
                 class="w-full"
                 placeholder="请输入"
                 @input="handleQuantityInput"
@@ -1822,14 +2084,14 @@ watch(
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" min-width="80" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
+          <el-table-column v-if="hasFormMaterialPurchaseActions" label="操作" min-width="80" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
             <template #default="scope">
               <el-button
                 v-if="shouldShowPurchaseButton(scope.row) && currentPlan && currentPlan.status !== 'completed'"
                 v-permission="'purchase:requisitions:create'"
                 :type="getMaterialRequestStatus(scope.row) ? 'success' : 'primary'"
                 size="small"
-                :disabled="getMaterialRequestStatus(scope.row)"
+                :disabled="planDetailBusy || modalLoading || getMaterialRequestStatus(scope.row)"
                 @click="handleCreatePurchaseRequest(scope.row)"
               >
                 {{ getMaterialRequestStatus(scope.row) ? '已申请' : getPurchaseButtonText(scope.row) }}
@@ -1841,7 +2103,7 @@ watch(
       </div>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="handleModalCancel">取消</el-button>
+          <el-button :disabled="planSaving" @click="handleModalCancel">取消</el-button>
           <el-button
             v-permission="modalTitle === '新建生产计划' ? 'production:plans:create' : 'production:plans:update'"
             type="primary"
@@ -1854,11 +2116,15 @@ watch(
     <!-- 计划详情对话框 -->
     <AppDialog
       v-model="planDetailVisible"
-      title="生产计划详情"
+      :title="planDetailTitle"
       mode="view"
       content-width="wide"
+      :detail-navigation="planDetailNavigation"
+      :detail-source="planDetailTableRef"
+      :detail-record="currentPlan"
+      :detail-loading="planDetailBusy"
     >
-      <div v-loading="planDetailLoading">
+      <div :aria-busy="planDetailLoading">
         <template v-if="currentPlan">
           <el-descriptions :column="2" border>
             <el-descriptions-item label="计划编号">{{ currentPlan.code }}</el-descriptions-item>
@@ -1870,11 +2136,17 @@ watch(
             </el-descriptions-item>
             <el-descriptions-item label="产品名称">{{ currentPlan.productName }}</el-descriptions-item>
             <el-descriptions-item label="型号规格">{{ currentPlan.specification || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="BOM版本">{{ currentPlan.bomVersion ?? '-' }}</el-descriptions-item>
             <el-descriptions-item label="计划数量">{{ currentPlan.quantity }}</el-descriptions-item>
-            <el-descriptions-item label="合同编码">{{ currentPlan.contract_code || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="合同编码">{{ currentPlan.contractCode || '-' }}</el-descriptions-item>
             <el-descriptions-item label="开始日期">{{ currentPlan.startDate || '-' }}</el-descriptions-item>
             <el-descriptions-item label="结束日期">{{ currentPlan.endDate || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="已下推数量">{{ currentPlan.pushed_quantity || 0 }}</el-descriptions-item>
+            <el-descriptions-item label="已下推数量">{{ currentPlan.pushedQuantity ?? currentPlan.pushed_quantity ?? 0 }}</el-descriptions-item>
+            <el-descriptions-item label="库存状态">
+              <el-tag v-if="currentPlan.materialStockStatus === 'shortage'" type="danger">缺料</el-tag>
+              <el-tag v-else-if="currentPlan.materialStockStatus === 'sufficient'" type="success">充足</el-tag>
+              <el-tag v-else type="info">未知</el-tag>
+            </el-descriptions-item>
             <el-descriptions-item label="备注" :span="2">{{ currentPlan.remark || '-' }}</el-descriptions-item>
           </el-descriptions>
           <!-- 物料需求 -->
@@ -1911,14 +2183,14 @@ watch(
               </template>
             </el-table-column>
             <el-table-column prop="remark" label="备注" min-width="100" show-overflow-tooltip />
-            <el-table-column label="操作" min-width="90" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
+            <el-table-column v-if="hasDetailMaterialPurchaseActions" label="操作" min-width="90" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
               <template #default="scope">
                 <el-button
                   v-if="shouldShowPurchaseButton(scope.row) && currentPlan && currentPlan.status !== 'completed'"
                   v-permission="'purchase:requisitions:create'"
                   :type="getMaterialRequestStatus(scope.row) ? 'success' : 'primary'"
                   size="small"
-                  :disabled="getMaterialRequestStatus(scope.row)"
+                  :disabled="planDetailBusy || modalLoading || getMaterialRequestStatus(scope.row)"
                   @click="handleCreatePurchaseRequest(scope.row)"
                 >
                   {{ getMaterialRequestStatus(scope.row) ? '已申请' : getPurchaseButtonText(scope.row) }}
@@ -1933,14 +2205,88 @@ watch(
         <el-button @click="planDetailVisible = false">关闭</el-button>
       </template>
     </AppDialog>
+    <AppDialog
+      v-model="planBatchDialogVisible"
+      :title="planBatchTitle"
+      mode="form"
+      width="1050px"
+      :loading="planBatchLoading"
+      :show-close="!planBatchRunning"
+      :close-on-click-modal="!planBatchRunning"
+      :close-on-press-escape="!planBatchRunning"
+    >
+      <el-alert
+        :title="planBatchAttempted
+          ? `处理结果：成功 ${planBatchSummary.success} 条，失败 ${planBatchSummary.failed} 条${planBatchSummary.uncertain ? `，待核对 ${planBatchSummary.uncertain} 条` : ''}，跳过 ${planBatchSummary.skipped} 条`
+          : `已勾选 ${planBatchSummary.total} 条计划，本次${planBatchConfig.label} ${planBatchTargets.length} 条，跳过 ${planBatchSummary.skipped} 条`"
+        :type="planBatchAttempted ? (planBatchSummary.failed || planBatchSummary.uncertain ? 'warning' : 'success') : 'info'"
+        :closable="false"
+        show-icon
+        class="mb-20"
+      />
+      <el-table :data="planBatchEntries" :row-key="entry => entry.row.id" border size="small">
+        <el-table-column label="计划编号" min-width="120">
+          <template #default="{ row: entry }">{{ entry.row.code || entry.row.id }}</template>
+        </el-table-column>
+        <el-table-column label="产品名称" min-width="130">
+          <template #default="{ row: entry }">{{ entry.row.productName || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="计划状态" width="100">
+          <template #default="{ row: entry }">{{ getStatusText(entry.row.status) }}</template>
+        </el-table-column>
+        <el-table-column v-if="planBatchOperation === 'pushdown'" label="剩余数量" width="100">
+          <template #default="{ row: entry }">{{ formatQuantity(getRemainingQuantity(entry.row)) }}</template>
+        </el-table-column>
+        <el-table-column v-if="planBatchOperation === 'pushdown'" label="本次下推数量" width="170">
+          <template #default="{ row: entry }">
+            <el-input-number
+              v-if="entry.result !== 'skipped'"
+              v-model="entry.quantity"
+              :min="0"
+              :max="getRemainingQuantity(entry.row)"
+              :step="1"
+              :disabled="planBatchRunning || entry.result === 'success'"
+              size="small"
+              controls-position="right"
+              :aria-label="`${entry.row.code || entry.row.id} 下推数量`"
+            />
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="处理结果" width="85">
+          <template #default="{ row: entry }">
+            <el-tag :type="planBatchStatusType(entry)" size="small">{{ planBatchStatusText(entry) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="说明" min-width="170">
+          <template #default="{ row: entry }">{{ entry.message || '-' }}</template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button :disabled="planBatchRunning" @click="planBatchDialogVisible = false">{{ planBatchAttempted ? '关闭' : '取消' }}</el-button>
+        <el-button
+          v-if="planBatchTargets.length"
+          v-permission="planBatchConfig.permission"
+          :type="planBatchOperation === 'delete' ? 'danger' : 'primary'"
+          :loading="planBatchRunning"
+          :disabled="planBatchLoading || planBatchRunning"
+          @click="confirmPlanBatch"
+        >{{ planBatchAttempted ? `重试失败 ${planBatchTargets.length} 条` : `确认${planBatchConfig.label} ${planBatchTargets.length} 条` }}</el-button>
+      </template>
+    </AppDialog>
     <!-- 下推数量选择对话框 -->
     <AppDialog
       v-model="pushDownDialogVisible"
       title="下推生产任务"
-      mode="view"
+      mode="form"
       width="500px"
+      :loading="planAction === 'pushdown'"
+      :show-close="planAction !== 'pushdown'"
+      :close-on-click-modal="planAction !== 'pushdown'"
+      :close-on-press-escape="planAction !== 'pushdown'"
     >
       <div v-if="pushDownPlan">
+        <el-alert v-if="pushDownResultUnknown" title="下推结果未确认，请关闭后刷新核对生产任务，避免重复生成。" type="warning" :closable="false" class="mb-20" />
         <el-alert
           title="计划信息"
           type="info"
@@ -1951,29 +2297,29 @@ watch(
             <div><strong>计划编号：</strong>{{ pushDownPlan.code }}</div>
             <div><strong>产品名称：</strong>{{ pushDownPlan.productName }}</div>
             <div><strong>计划数量：</strong>{{ pushDownPlan.quantity }} 只</div>
-            <div><strong>已下推：</strong><span class="text-success">{{ pushDownPlan.pushed_quantity || 0 }} 只</span></div>
-            <div><strong>剩余可推：</strong><span class="text-primary font-weight-600">{{ (pushDownPlan.quantity || 0) - (pushDownPlan.pushed_quantity || 0) }} 只</span></div>
+            <div><strong>已下推：</strong><span class="text-success">{{ pushDownPushedQuantity }} 只</span></div>
+            <div><strong>剩余可推：</strong><span class="text-primary font-weight-600">{{ pushDownRemainingQuantity }} 只</span></div>
           </div>
         </el-alert>
-        <el-radio-group v-model="pushDownType" class="mb-20">
+        <el-radio-group v-model="pushDownType" :disabled="planAction === 'pushdown'" class="mb-20">
           <el-radio value="full" size="large">
-            <span class="text-lg">全部下推（{{ (pushDownPlan.quantity || 0) - (pushDownPlan.pushed_quantity || 0) }} 只）</span>
+            <span class="text-lg">全部下推（{{ pushDownRemainingQuantity }} 只）</span>
           </el-radio>
           <el-radio value="partial" size="large">
             <span class="text-lg">部分下推</span>
           </el-radio>
         </el-radio-group>
-        <el-form v-if="pushDownType === 'partial'" label-width="100px">
+        <el-form v-if="pushDownType === 'partial'" label-width="100px" :disabled="planAction === 'pushdown'">
           <el-form-item label="下推数量">
             <el-input-number
               v-model="pushDownQuantity"
               :min="1"
-              :max="(pushDownPlan.quantity || 0) - (pushDownPlan.pushed_quantity || 0)"
+              :max="pushDownRemainingQuantity"
               :step="1"
               placeholder="请输入数量"
             />
             <span class="ml-sm text-muted">
-              / {{ (pushDownPlan.quantity || 0) - (pushDownPlan.pushed_quantity || 0) }} 只（剩余）
+              / {{ pushDownRemainingQuantity }} 只（剩余）
             </span>
           </el-form-item>
           <el-form-item>
@@ -1991,8 +2337,8 @@ watch(
       </div>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="pushDownDialogVisible = false">取消</el-button>
-          <el-button v-permission="'production:plans:pushdown'" type="primary" @click="confirmPushDown" :loading="loading">
+          <el-button :disabled="planAction === 'pushdown'" @click="pushDownDialogVisible = false">取消</el-button>
+          <el-button v-permission="'production:plans:pushdown'" type="primary" @click="confirmPushDown" :loading="loading" :disabled="pushDownResultUnknown">
             确认下推
           </el-button>
         </span>

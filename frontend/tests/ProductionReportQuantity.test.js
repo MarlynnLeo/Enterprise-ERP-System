@@ -29,6 +29,7 @@ async function mountReport() {
   const stubs = Object.fromEntries([...source.matchAll(/<((?:el-|[A-Z])[\w-]+)/g)].map(match => [match[1], true]))
   wrapper = shallowMount(ProductionReport, { global: { stubs, directives: { permission() {}, loading() {} } } })
   await flushPromises()
+  wrapper.vm.showReportModal()
   wrapper.vm.formData.taskId = 42
 }
 test('selects the next process and loads its own remaining quantity', async () => {

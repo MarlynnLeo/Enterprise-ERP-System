@@ -6,7 +6,8 @@
  */
 
 const { logger } = require('../utils/logger');
-const { softDelete } = require('../utils/softDelete');
+const categoryTreeWrites = require('../services/categoryTreeWrites');
+const { mapKeysToSnake } = require('../utils/fieldMap');
 const { parsePagination } = require('../utils/safePagination');
 const pool = require('../config/db');
 
@@ -252,152 +253,17 @@ const productCategoryModel = {
   /**
    * 创建产品大类
    */
-  async createProductCategory(categoryData) {
-    try {
-      const rawParentId =
-        categoryData.parentId !== undefined ? categoryData.parentId : categoryData.parent_id;
-      const parent_id = rawParentId && Number(rawParentId) > 0 ? Number(rawParentId) : null;
-      const name = categoryData.name;
-      const code = categoryData.code;
-      const sort = categoryData.sort !== undefined ? Number(categoryData.sort) : 0;
-      const status = categoryData.status !== undefined ? Number(categoryData.status) : 1;
-
-      // 计算层级
-      let level = 1;
-      if (parent_id) {
-        const parentCategory = await this.getProductCategoryById(parent_id);
-        if (parentCategory) {
-          level = (Number(parentCategory.level) || 1) + 1;
-        }
-      }
-
-      const query = `
-        INSERT INTO categories (parent_id, name, code, level, sort, status)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `;
-      const queryResult = await pool.query(query, [parent_id, name, code, level, sort, status]);
-
-      let result;
-      if (Array.isArray(queryResult)) {
-        result = queryResult[0]; // MySQL2 格式
-      } else if (queryResult && queryResult.rows) {
-        result = queryResult; // 自定义格式，直接使用
-      } else {
-        result = queryResult;
-      }
-
-      return {
-        id: result.insertId,
-        parent_id,
-        name,
-        code,
-        level,
-        sort,
-        status,
-      };
-    } catch (error) {
-      logger.error('创建产品大类失败:', error);
-      throw error;
-    }
+  createProductCategory(data) {
+    return categoryTreeWrites.create(mapKeysToSnake(data || {}));
+  },
+  updateProductCategory(id, data) {
+    return categoryTreeWrites.update(id, mapKeysToSnake(data || {}));
+  },
+  deleteProductCategory(id) {
+    return categoryTreeWrites.remove(id);
   },
 
-  /**
-   * 更新产品大类
-   */
-  async updateProductCategory(id, categoryData) {
-    try {
-      const existing = await this.getProductCategoryById(id);
-      if (!existing) throw new Error('产品分类不存在');
-
-      const rawParentId =
-        categoryData.parentId !== undefined ? categoryData.parentId : categoryData.parent_id;
-      const parent_id =
-        rawParentId !== undefined
-          ? rawParentId && Number(rawParentId) > 0
-            ? Number(rawParentId)
-            : null
-          : existing.parent_id;
-      const name = categoryData.name !== undefined ? categoryData.name : existing.name;
-      const code = categoryData.code !== undefined ? categoryData.code : existing.code;
-      const sort = categoryData.sort !== undefined ? Number(categoryData.sort) : existing.sort;
-      const status =
-        categoryData.status !== undefined ? Number(categoryData.status) : existing.status;
-
-      // 计算层级
-      let level = 1;
-      if (parent_id) {
-        const parentCategory = await this.getProductCategoryById(parent_id);
-        if (parentCategory) {
-          level = (Number(parentCategory.level) || 1) + 1;
-        }
-      }
-
-      const query = `
-        UPDATE categories
-        SET parent_id = ?, name = ?, code = ?, level = ?, sort = ?, status = ?
-        WHERE id = ?
-      `;
-      await pool.query(query, [parent_id, name, code, level, sort, status, id]);
-
-      return await this.getProductCategoryById(id);
-    } catch (error) {
-      logger.error('更新产品大类失败:', error);
-      throw error;
-    }
-  },
-
-  /**
-   * 删除产品大类
-   */
-  async deleteProductCategory(id) {
-    try {
-      // 检查是否有子分类
-      const childQuery =
-        'SELECT COUNT(*) as count FROM categories WHERE parent_id = ? AND deleted_at IS NULL';
-      const childResult = await pool.query(childQuery, [id]);
-
-      let childRows;
-      if (Array.isArray(childResult)) {
-        childRows = childResult[0];
-      } else if (childResult && childResult.rows) {
-        childRows = childResult.rows;
-      } else {
-        childRows = childResult;
-      }
-
-      if (Array.isArray(childRows) && childRows.length > 0 && childRows[0].count > 0) {
-        throw new Error('该分类下存在子分类，无法删除');
-      }
-
-      // 检查是否有关联的产品
-      const productQuery = 'SELECT COUNT(*) as count FROM materials WHERE category_id = ?';
-      const productResult = await pool.query(productQuery, [id]);
-
-      let productRows;
-      if (Array.isArray(productResult)) {
-        productRows = productResult[0];
-      } else if (productResult && productResult.rows) {
-        productRows = productResult.rows;
-      } else {
-        productRows = productResult;
-      }
-
-      if (Array.isArray(productRows) && productRows.length > 0 && productRows[0]?.count > 0) {
-        throw new Error('该分类下存在产品，无法删除');
-      }
-
-      // ✅ 软删除替代硬删除
-      await softDelete(pool, 'categories', 'id', id);
-
-      return true;
-    } catch (error) {
-      logger.error('删除产品大类失败:', error);
-      throw error;
-    }
-  },
-
-  /**
-   * 获取产品大类选项（用于下拉框）   */
+  /** 获取产品大类选项（用于下拉框） */
   async getProductCategoryOptions() {
     try {
       const query = `

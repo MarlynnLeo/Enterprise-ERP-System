@@ -12,7 +12,29 @@ const TROY_OUNCE_GRAMS = 31.1034768
 const toDisplayPrice = (symbol, payload) => {
   const raw = Number(payload?.price)
   if (!Number.isFinite(raw) || raw <= 0) return null
-  return symbol === 'GOLD' || symbol === 'SILVER' ? raw / TROY_OUNCE_GRAMS : raw
+  const unit = String(payload?.unit || '')
+
+  if (symbol === 'GOLD') {
+    // 黄金：若明确为盎司单位，或者数值处于盎司量级（> 2000），折算为克价；否则已是每克价格
+    if (unit.includes('盎司') || /oz/i.test(unit) || raw > 2000) {
+      return raw / TROY_OUNCE_GRAMS
+    }
+    return raw
+  }
+
+  if (symbol === 'SILVER') {
+    // 白银：若明确为千克或处于千克量级（> 1000），折算为克价
+    if (unit.includes('千克') || /kg/i.test(unit) || raw > 1000) {
+      return raw / 1000
+    }
+    // 若明确为盎司或处于盎司量级（100 ~ 1000），折算为克价
+    if (unit.includes('盎司') || /oz/i.test(unit) || (raw > 100 && raw <= 1000)) {
+      return raw / TROY_OUNCE_GRAMS
+    }
+    return raw
+  }
+
+  return raw
 }
 
 export function useMetalPrices(updateMiniChartsGeneric, disposeMiniChart) {

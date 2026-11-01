@@ -9,14 +9,14 @@
       </template>
     </PageHeader>
 
-    <el-card class="data-card" shadow="never">
+    <el-card class="data-card journal-card" shadow="never">
       <template #header>
         <div class="card-header flex-between">
           <span>员工列表</span>
         </div>
       </template>
 
-      <el-table :data="tableData" border v-loading="loading" height="calc(100vh - 250px)" class="w-full">
+      <BusinessTable title="员工档案" :loading="loading" :data="tableData" border v-loading="loading" height="calc(100vh - 250px)" class="w-full" :batch-actions="batchActions" :batch-loading="saving || syncing" :batch-refresh="fetchEmployees">
         <el-table-column type="index" label="序号" width="55" fixed />
         <el-table-column prop="employeeNo" label="工号" width="240" fixed show-overflow-tooltip />
         <el-table-column prop="name" label="姓名" width="100" fixed />
@@ -39,8 +39,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="240" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
+        <template #actions="{ row }">
             <div class="table-actions">
               <el-button size="small" @click="handleEdit(row)" v-permission="'hr:employees:update'">
                 <el-icon><Edit /></el-icon> 编辑
@@ -50,8 +49,11 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
+      <div class="pagination-container">
+        <el-pagination v-model:current-page="pagination.current" v-model:page-size="pagination.pageSize" :total="pagination.total"
+          :page-sizes="PAGE_SIZE_OPTIONS" layout="total, sizes, prev, pager, next" @current-change="fetchEmployees" @size-change="handleSizeChange" />
+      </div>
     </el-card>
 
     <!-- 新增/编辑弹窗 -->
@@ -61,8 +63,11 @@
       mode="form"
       width="650px"
       :close-on-click-modal="false"
+      :close-on-press-escape="!saving"
+      :show-close="!saving"
+      :before-close="done => { if (!saving) done() }"
     >
-      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="110px">
+      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="110px" :disabled="saving">
         <el-divider content-position="left">基本信息</el-divider>
         <el-row :gutter="20">
           <el-col :span="12">
@@ -146,7 +151,7 @@
         </el-row>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button :disabled="saving" @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" v-permission="isEdit ? 'hr:employees:update' : 'hr:employees:create'" @click="handleSave" :loading="saving">保存</el-button>
       </template>
         </AppDialog>
@@ -155,17 +160,24 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { hrApi } from '@/api/hr'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Refresh, Edit, SwitchButton } from '@element-plus/icons-vue'
-import { parseListData } from '@/utils/responseParser'
+import { usePaginatedFetching } from '@/composables/useDataFetching'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { loadDepartmentOptions } from '@/utils/optionLoaders'
+import { useAuthStore } from '@/stores/auth'
 
-const tableData = ref([])
+const authStore = useAuthStore()
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
+
+const { data: tableData, loading, pagination, fetchData: fetchEmployeePage, handleSizeChange } = usePaginatedFetching(
+  query => hrApi.getEmployees(query), { errorMessage: '获取员工列表失败' }
+)
 const departmentList = ref([])
-const loading = ref(false)
 const syncing = ref(false)
 const saving = ref(false)
 const dialogVisible = ref(false)
@@ -173,64 +185,59 @@ const isEdit = ref(false)
 const formRef = ref(null)
 
 const defaultForm = {
-  name: '', employee_no: '', department_id: null, insurance_type: '有社有公', employment_status: 'active',
-  base_salary: 3070, split_base_salary: 1215,
-  position_allowance: 150, housing_allowance: 78.57, meal_allowance: 102.14, overtime_rate: 20
+  name: '', employeeNo: '', departmentId: null, insuranceType: '有社有公', employmentStatus: 'active',
+  baseSalary: 3070, splitBaseSalary: 1215,
+  positionAllowance: 150, housingAllowance: 78.57, mealAllowance: 102.14, overtimeRate: 20
 }
 const formData = ref({ ...defaultForm })
 
 const formRules = {
   name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
-  employee_no: [{ required: true, message: '请输入工号', trigger: 'blur' }]
+  employeeNo: [{ required: true, message: '请输入工号', trigger: 'blur' }]
 }
 
-const fetchEmployees = async () => {
-  loading.value = true
-  try {
-    const res = await hrApi.getEmployees({})
-    // 员工接口使用统一分页响应（data.list），表格只接受数组。
-    tableData.value = parseListData(res)
-  } catch {
-    ElMessage.error('获取员工列表失败')
-  } finally {
-    loading.value = false
-  }
-}
+const fetchEmployees = () => { tableData.value = []; return fetchEmployeePage() }
 
 const handleAdd = () => {
+  if (saving.value || syncing.value || !authStore.hasPermission('hr:employees:create')) return
   isEdit.value = false
   formData.value = { ...defaultForm }
   dialogVisible.value = true
 }
 
 const handleEdit = (row) => {
+  if (saving.value || syncing.value || !row?.id || !authStore.hasPermission('hr:employees:update')) return
   isEdit.value = true
   formData.value = {
     id: row.id,
     name: row.name,
-    employee_no: row.employeeNo,
-    department_id: row.departmentId || null,
-    insurance_type: row.insuranceType || '有社有公',
-    employment_status: row.employmentStatus || 'active',
-    base_salary: Number(row.baseSalary) || 0,
-    split_base_salary: Number(row.splitBaseSalary) || 0,
-    position_allowance: Number(row.positionAllowance) || 0,
-    housing_allowance: Number(row.housingAllowance) || 0,
-    meal_allowance: Number(row.mealAllowance) || 0,
-    overtime_rate: Number(row.overtimeRate) || 0
+    employeeNo: row.employeeNo,
+    departmentId: row.departmentId || null,
+    insuranceType: row.insuranceType || '有社有公',
+    employmentStatus: row.employmentStatus || 'active',
+    baseSalary: Number(row.baseSalary) || 0,
+    splitBaseSalary: Number(row.splitBaseSalary) || 0,
+    positionAllowance: Number(row.positionAllowance) || 0,
+    housingAllowance: Number(row.housingAllowance) || 0,
+    mealAllowance: Number(row.mealAllowance) || 0,
+    overtimeRate: Number(row.overtimeRate) || 0
   }
   dialogVisible.value = true
 }
 
 const handleSave = async () => {
+  if (saving.value || syncing.value || !dialogVisible.value || !formRef.value ||
+    !authStore.hasPermission(isEdit.value ? 'hr:employees:update' : 'hr:employees:create')) return
+  saving.value = true
   try {
-    await formRef.value.validate()
-    saving.value = true
+    if (!(await formRef.value.validate().catch(() => false))) return
+    if (disposed || !dialogVisible.value || !authStore.hasPermission(isEdit.value ? 'hr:employees:update' : 'hr:employees:create')) return
+    const payload = { ...formData.value }
     if (isEdit.value) {
-      await hrApi.updateEmployee(formData.value.id, formData.value)
+      await hrApi.updateEmployee(payload.id, payload)
       ElMessage.success('更新成功')
     } else {
-      await hrApi.createEmployee(formData.value)
+      await hrApi.createEmployee(payload)
       ElMessage.success('添加成功')
     }
     dialogVisible.value = false
@@ -243,23 +250,29 @@ const handleSave = async () => {
 }
 
 const handleDelete = async (row) => {
+  if (saving.value || syncing.value || !row?.id || row.employmentStatus !== 'active' || !authStore.hasPermission('hr:employees:delete')) return
+  saving.value = true
   try {
     await ElMessageBox.confirm(`确定将 ${row.name} 设为离职吗？`, '确认', { type: 'warning' })
+    if (disposed || !authStore.hasPermission('hr:employees:delete')) return
     await hrApi.deleteEmployee(row.id)
     ElMessage.success('已设为离职')
     fetchEmployees()
-  } catch(e) { if (e !== 'cancel') ElMessage.error(getApiErrorMessage(e, '操作失败')) }
+  } catch(e) { if (e !== 'cancel' && e !== 'close') ElMessage.error(getApiErrorMessage(e, '操作失败')) }
+  finally { saving.value = false }
 }
 
 const handleSyncDingtalk = async () => {
+  if (syncing.value || saving.value || !authStore.hasPermission('hr:employees:create')) return
+  syncing.value = true
   try {
     await ElMessageBox.confirm('从钉钉全量拉取通讯录成员，自动插入未建档人员。确认执行？', '确认同步', { type: 'warning' })
-    syncing.value = true
+    if (disposed || !authStore.hasPermission('hr:employees:create')) return
     const res = await hrApi.syncDingtalk()
     ElMessage.success(res.data.message || '同步完毕')
     fetchEmployees()
   } catch (error) {
-    if (error !== 'cancel') ElMessage.error(getApiErrorMessage(error, '同步失败'))
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '同步失败'))
   } finally {
     syncing.value = false
   }
@@ -274,4 +287,7 @@ onMounted(() => {
     console.error('加载部门列表失败:', error)
   })
 })
+const batchActions = [
+  { key: 'leave', label: '设为离职', type: 'danger', permission: 'hr:employees:delete', canRun: row => row.employmentStatus === 'active', execute: row => hrApi.deleteEmployee(row.id) }
+]
 </script>

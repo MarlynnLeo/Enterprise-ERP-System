@@ -11,6 +11,8 @@
   --app-dialog-modal-body-max-height: min(72vh, 780px);
   --app-dialog-z-index: 3000;
   --app-dialog-content-max-width: 100%;
+  --app-dialog-action-gap: 12px;
+  --app-dialog-action-group-gap: 24px;
 }
 
 /* ---------- 遮罩 + 全站弹窗居中 ---------- */
@@ -38,6 +40,88 @@
 
 .el-dialog.is-align-center {
   margin: 0 !important;
+}
+
+/* ---------- 操作间距：统一导航、打印、关闭及插槽内的按钮 ---------- */
+.el-dialog .el-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--app-dialog-action-gap);
+}
+
+/* 插槽常用 span/div 包裹按钮，间距要落在真正承载按钮的容器上。 */
+.el-dialog .el-dialog__footer :is(
+  .dialog-footer, .footer-left, .footer-right, .dialog-footer-left,
+  .dialog-footer-actions, .app-dialog__navigation, .app-dialog__record-actions, .app-dialog__footer-actions
+) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--app-dialog-action-gap) !important;
+}
+
+.el-dialog .el-dialog__footer .dialog-footer:has(> :is(
+  .footer-left, .footer-right, .dialog-footer-left, .dialog-footer-actions
+)) {
+  gap: var(--app-dialog-action-gap) var(--app-dialog-action-group-gap) !important;
+}
+
+.el-dialog .el-dialog__footer .app-dialog__footer-actions > .dialog-footer {
+  width: 100%;
+}
+
+/* A full-width slot wrapper must not pull Save/Cancel back to the left edge.
+   Preserve explicit left/right footer groups used by document navigation. */
+.el-dialog .el-dialog__footer .app-dialog__footer-actions > .dialog-footer:not(:has(> :is(
+  .footer-left, .footer-right, .dialog-footer-left, .dialog-footer-actions
+))) {
+  justify-content: flex-end;
+}
+
+.el-dialog .el-dialog__footer > .el-button,
+.el-dialog .el-dialog__footer :is(
+  .dialog-footer, .footer-left, .footer-right, .dialog-footer-left,
+  .dialog-footer-actions, .app-dialog__navigation, .app-dialog__record-actions, .app-dialog__footer-actions
+) > .el-button {
+  margin-inline: 0 !important;
+}
+
+.el-dialog .app-dialog__record-actions :is(.table-actions, .operation-buttons, .operation-btns, .row-actions) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap !important;
+  gap: var(--app-dialog-action-gap) !important;
+}
+
+.el-dialog .app-dialog__record-actions .el-button {
+  margin-inline: 0 !important;
+}
+
+.el-dialog .el-dialog__header :is(.dialog-header-actions, .app-dialog__header-actions) {
+  flex-wrap: wrap;
+  gap: var(--app-dialog-action-gap) !important;
+}
+
+/* 详情的上一条/下一条原先使用连体按钮组，拆开后保留每个按钮的完整圆角。 */
+.el-dialog :is(.el-dialog__header, .el-dialog__footer) .el-button-group {
+  display: inline-flex !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--app-dialog-action-gap) !important;
+}
+
+.el-dialog :is(.el-dialog__header, .el-dialog__footer) .el-button-group::before,
+.el-dialog :is(.el-dialog__header, .el-dialog__footer) .el-button-group::after {
+  display: none;
+}
+
+.el-dialog :is(.el-dialog__header, .el-dialog__footer) .el-button-group > .el-button {
+  float: none;
+  margin: 0 !important;
+  border-radius: var(--el-button-border-radius, var(--el-border-radius-base, 4px)) !important;
 }
 
 /* ---------- view / form 限高可滚动 ---------- */
@@ -136,7 +220,8 @@
   min-width: 0;
   color: var(--color-text-primary);
   white-space: normal;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 /* ---------- preview 手动全屏 ---------- */
@@ -249,6 +334,50 @@
     width: 100%;
     max-width: 100%;
   }
+
+  /* A desktop descriptions row can contain several label/value pairs. Stack
+     those pairs on phones so labels cannot squeeze values out of the dialog. */
+  .el-dialog .el-descriptions__table:not(:has(.is-vertical-label)),
+  .el-dialog .el-descriptions__table:not(:has(.is-vertical-label)) > tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .el-dialog .el-descriptions__table.is-bordered:not(:has(.is-vertical-label)) > tbody > tr {
+    display: grid;
+    grid-template-columns: minmax(80px, 104px) minmax(0, 1fr);
+  }
+
+  .el-dialog .el-descriptions__table:not(:has(.is-vertical-label)) .el-descriptions__cell {
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .el-dialog .el-descriptions__table:not(:has(.is-vertical-label)) .el-descriptions__label {
+    width: auto !important;
+    min-width: 0 !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .el-dialog .el-descriptions__table:not(.is-bordered):not(:has(.is-vertical-label)) > tbody > tr {
+    display: block;
+  }
+
+  .el-dialog .el-descriptions__table:not(.is-bordered):not(:has(.is-vertical-label)) .el-descriptions__cell {
+    display: grid;
+    grid-template-columns: minmax(80px, 104px) minmax(0, 1fr);
+    align-items: start;
+    gap: 8px;
+  }
+}
+
+@media (max-height: 600px) {
+  .el-dialog.app-dialog--modal:not(.is-fullscreen) .el-dialog__body {
+    min-height: 0;
+  }
 }
 
 /* ---------- 对话框内分节分割线：彻底移除白底框，完美融入弹窗背景 ---------- */
@@ -273,4 +402,119 @@
   font-weight: 600 !important;
   font-size: 13px !important;
   padding: 0 12px !important;
+}
+
+/* ---------- 会计科目搜索下拉面板宽度锁定与单行文本截断（防超长、防乱跳） ---------- */
+.account-cascader-popper {
+  max-width: min(480px, calc(100vw - 24px)) !important;
+}
+
+.account-cascader-popper:has(.el-cascader__suggestion-panel) {
+  width: min(380px, calc(100vw - 24px)) !important;
+  max-width: min(380px, calc(100vw - 24px)) !important;
+}
+
+.account-cascader-popper .el-cascader__suggestion-panel {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+.account-cascader-popper .el-cascader__suggestion-wrap,
+.account-cascader-popper .el-cascader__suggestion-list {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+.account-cascader-popper .el-cascader__suggestion-item {
+  display: flex !important;
+  align-items: center !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  padding: 0 12px !important;
+}
+
+.account-cascader-popper .el-cascader__suggestion-item > span {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  text-align: left !important;
+}
+
+
+/* ---------- 科目辅助核算对话框：锁定固定尺寸（以币种数量为基准宽大舒展，禁止随页面变化缩放，确保内容区与按钮完整舒展） ---------- */
+.el-dialog.account-aux-fixed-dialog:not(.is-fullscreen),
+.account-aux-fixed-dialog:not(.is-fullscreen) {
+  width: 740px !important;
+  min-width: 740px !important;
+  max-width: 740px !important;
+  height: 540px !important;
+  min-height: 540px !important;
+  max-height: 540px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+.el-dialog.account-aux-fixed-dialog:not(.is-fullscreen) .el-dialog__header,
+.account-aux-fixed-dialog:not(.is-fullscreen) .el-dialog__header,
+.el-dialog.account-aux-fixed-dialog:not(.is-fullscreen) .app-dialog__header,
+.account-aux-fixed-dialog:not(.is-fullscreen) .app-dialog__header {
+  flex-shrink: 0 !important;
+  padding: 12px 20px !important;
+  border-bottom: 1px solid var(--color-border-base, #dcdfe6) !important;
+  background: var(--color-bg-section, #f8fafc) !important;
+}
+
+.el-dialog.account-aux-fixed-dialog:not(.is-fullscreen) .el-dialog__body,
+.account-aux-fixed-dialog:not(.is-fullscreen) .el-dialog__body {
+  flex: 1 1 auto !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 14px 20px 10px 20px !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+
+.el-dialog.account-aux-fixed-dialog:not(.is-fullscreen) .app-dialog-view-body,
+.account-aux-fixed-dialog:not(.is-fullscreen) .app-dialog-view-body {
+  flex: 1 1 auto !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+
+.el-dialog.account-aux-fixed-dialog:not(.is-fullscreen) .el-dialog__footer,
+.account-aux-fixed-dialog:not(.is-fullscreen) .el-dialog__footer,
+.el-dialog.account-aux-fixed-dialog:not(.is-fullscreen) .app-dialog__footer,
+.account-aux-fixed-dialog:not(.is-fullscreen) .app-dialog__footer {
+  flex-shrink: 0 !important;
+  padding: 12px 20px 16px 20px !important;
+  border-top: 1px solid var(--color-border-light, #e2e8f0) !important;
+  background: var(--color-bg-base, #ffffff) !important;
+  box-sizing: border-box !important;
+}
+
+/* Keep the preferred desktop size while fitting smaller or shorter screens. */
+@media (max-width: 768px), (max-height: 600px) {
+  .el-dialog.account-aux-fixed-dialog:not(.is-fullscreen),
+  .account-aux-fixed-dialog:not(.is-fullscreen) {
+    width: min(740px, calc(100vw - 24px)) !important;
+    min-width: 0 !important;
+    max-width: calc(100vw - 24px) !important;
+    height: min(540px, calc(100dvh - 24px)) !important;
+    min-height: 0 !important;
+    max-height: calc(100dvh - 24px) !important;
+  }
 }

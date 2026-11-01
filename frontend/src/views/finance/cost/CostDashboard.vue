@@ -83,8 +83,8 @@
               </el-select>
             </div>
           </template>
-          <el-row :gutter="20">
-            <el-col :span="6" v-for="(item, key) in yearlyComparison" :key="key">
+          <el-row :gutter="20" class="yearly-statistics">
+            <el-col :xs="24" :sm="12" :xl="6" v-for="(item, key) in yearlyComparison" :key="key">
               <div class="yearly-stat">
                 <div class="yearly-label">{{ item.label }}</div>
                 <div class="yearly-current">¥ {{ formatNumber(item.current) }}</div>
@@ -115,6 +115,7 @@
             </div>
           </template>
           <el-table :data="alerts" size="small" max-height="280" v-loading="alertsLoading">
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="taskCode" label="任务编号" width="150">
               <template #default="scope">
                 <el-link type="primary">{{ scope.row.taskCode }}</el-link>
@@ -152,11 +153,14 @@
     <!-- 预警设置对话框 -->
     <AppDialog
       v-model="showAlertSettings"
+      :close-on-click-modal="!savingAlertSettings"
+      :close-on-press-escape="!savingAlertSettings"
+      :show-close="!savingAlertSettings"
       title="成本预警设置"
       mode="form"
       width="500px"
     >
-      <el-form :model="alertSettings" label-width="150px">
+      <el-form :model="alertSettings" label-width="150px" :disabled="savingAlertSettings">
         <el-form-item label="总成本差异阈值">
           <el-input-number v-model="alertSettings.variance_threshold" :min="1" :max="100" :precision="1" />
           <span class="ml-sm">%</span>
@@ -175,32 +179,35 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showAlertSettings = false">取消</el-button>
+        <el-button @click="showAlertSettings = false" :disabled="savingAlertSettings">取消</el-button>
         <el-button v-permission="'finance:cost:update'" type="primary" @click="saveAlertSettings" :loading="savingAlertSettings">保存</el-button>
       </template>
         </AppDialog>
     <!-- 月末成本结转对话框 -->
     <AppDialog
       v-model="showWIPDialog"
+      :close-on-click-modal="!costOperationBusy"
+      :close-on-press-escape="!costOperationBusy"
+      :show-close="!costOperationBusy"
       title="月末成本结转"
       mode="form"
       width="600px"
     >
       <el-form label-width="120px">
         <el-form-item label="选择会计期间">
-          <el-select v-model="selectedPeriodId" placeholder="请选择期间" class="w-full" :loading="periodsLoading">
+          <el-select v-model="selectedPeriodId" placeholder="请选择期间" class="w-full" :loading="periodsLoading" :disabled="costOperationBusy">
             <el-option
               v-for="period in periods"
               :key="period.id"
-              :label="`${period.period_name}${period.is_closed ? '（已关闭）' : ''}`"
+              :label="costPeriodLabel(period)"
               :value="period.id"
-              :disabled="period.is_closed"
+              :disabled="!isOpenCostPeriod(period)"
             />
           </el-select>
         </el-form-item>
         <el-alert
-          v-if="selectedPeriod?.is_closed"
-          title="该期间已关闭，不能执行成本结转"
+          v-if="selectedPeriod && !isOpenCostPeriod(selectedPeriod)"
+          title="该期间已关闭或状态未知，不能执行成本结转"
           type="warning"
           show-icon
           :closable="false"
@@ -214,7 +221,7 @@
                 <h4>计算在制品成本</h4>
                 <p>遍历所有未完工任务，计算约当产量和WIP成本</p>
               </div>
-              <el-button type="info" @click="calculateWIP" :loading="wipLoading" :disabled="!selectedPeriodId || selectedPeriod?.is_closed" v-permission="'finance:cost:execute'">
+              <el-button type="info" @click="calculateWIP" :loading="wipLoading" :disabled="costOperationBusy || !isOpenCostPeriod(selectedPeriod)" v-permission="'finance:cost:execute'">
                 计算 WIP
               </el-button>
             </div>
@@ -229,7 +236,7 @@
                 type="primary"
                 @click="executeCostClosing"
                 :loading="closingLoading"
-                :disabled="!selectedPeriodId || selectedPeriod?.is_closed"
+                :disabled="costOperationBusy || !isOpenCostPeriod(selectedPeriod)"
                 v-permission="'finance:cost:execute'"
               >
                 执行结转
@@ -246,7 +253,7 @@
                 type="warning"
                 @click="generateWIPVoucher"
                 :loading="voucherLoading"
-                :disabled="!selectedPeriodId || selectedPeriod?.is_closed"
+                :disabled="costOperationBusy || !isOpenCostPeriod(selectedPeriod)"
                 v-permission="'finance:cost:execute'"
               >
                 生成凭证
@@ -279,13 +286,13 @@
         </el-table>
       </el-form>
       <template #footer>
-        <el-button @click="showWIPDialog = false">关闭</el-button>
+        <el-button @click="showWIPDialog = false" :disabled="costOperationBusy">关闭</el-button>
       </template>
         </AppDialog>
   </div>
 </template>
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { echarts } from '@/utils/echartsCore';
 import { financeApi } from '@/api/finance';
@@ -296,6 +303,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { formatCurrency } from '@/utils/helpers/formatters';
 import { alphaColor } from '@/utils/designTokens';
+import { normalizeCostPeriods, isOpenCostPeriod, costPeriodLabel } from './costPeriods';
 // 状态定义
 const router = useRouter();
 const _loading = ref(false);
@@ -319,11 +327,13 @@ const periodsLoading = ref(false);
 const wipLoading = ref(false);
 const voucherLoading = ref(false);
 const closingLoading = ref(false);
+const costOperationBusy = computed(() => wipLoading.value || voucherLoading.value || closingLoading.value);
 const closingResult = ref(null);
 const costClosingHistory = ref([]);
 const selectedPeriod = computed(() =>
   periods.value.find(period => Number(period.id) === Number(selectedPeriodId.value))
 );
+watch(selectedPeriodId, () => { closingResult.value = null; });
 
 const goCostClosing = () => {
   router.push('/finance/cost/closing');
@@ -372,16 +382,11 @@ const loadPeriods = async () => {
   periodsLoading.value = true;
   try {
     const res = await financeApi.cost.getPeriods();
-    // API拦截器已解包，res.data 就是业务数据
-    if (res.data?.periods) {
-      periods.value = res.data.periods;
-      // 默认选择当前未关闭的期间
-      const current = periods.value.find(p => !p.isClosed);
-      if (current) selectedPeriodId.value = current.id;
-    } else {
-      periods.value = [];
-    }
+    periods.value = normalizeCostPeriods(res);
+    selectedPeriodId.value = periods.value.find(isOpenCostPeriod)?.id ?? null;
   } catch (error) {
+    periods.value = [];
+    selectedPeriodId.value = null;
     console.error('加载期间失败:', error);
   } finally {
     periodsLoading.value = false;
@@ -389,17 +394,20 @@ const loadPeriods = async () => {
 };
 // 计算在制品成本
 const calculateWIP = async () => {
+  if (costOperationBusy.value) return;
   if (!selectedPeriodId.value) {
     ElMessage.warning('请先选择会计期间');
     return;
   }
-  if (selectedPeriod.value?.is_closed) {
-    ElMessage.warning('该期间已关闭，不能计算WIP');
+  if (!isOpenCostPeriod(selectedPeriod.value)) {
+    ElMessage.warning('该期间已关闭或状态未知，不能计算WIP');
     return;
   }
   wipLoading.value = true;
+  const periodId = selectedPeriodId.value;
   try {
-    const res = await financeApi.cost.calculateWIP({ periodId: selectedPeriodId.value });
+    const res = await financeApi.cost.calculateWIP({ periodId });
+    if (selectedPeriodId.value !== periodId) return;
     // API拦截器已解包，res.data 直接是业务数据
     if (res.data?.taskCount !== undefined) {
       closingResult.value = { wip: res.data };
@@ -417,18 +425,21 @@ const calculateWIP = async () => {
 };
 
 const generateWIPVoucher = async () => {
+  if (costOperationBusy.value) return;
   if (!selectedPeriodId.value) {
     ElMessage.warning('请先选择会计期间');
     return;
   }
-  if (selectedPeriod.value?.is_closed) {
-    ElMessage.warning('该期间已关闭，不能生成WIP凭证');
+  if (!isOpenCostPeriod(selectedPeriod.value)) {
+    ElMessage.warning('该期间已关闭或状态未知，不能生成WIP凭证');
     return;
   }
 
   voucherLoading.value = true;
+  const periodId = selectedPeriodId.value;
   try {
-    const res = await financeApi.cost.generateWIPVoucher(selectedPeriodId.value);
+    const res = await financeApi.cost.generateWIPVoucher(periodId);
+    if (selectedPeriodId.value !== periodId) return;
     const result = res.data || {};
     closingResult.value = {
       ...(closingResult.value || {}),
@@ -452,33 +463,32 @@ const generateWIPVoucher = async () => {
 
 // 执行月末成本结转
 const executeCostClosing = async () => {
+  if (costOperationBusy.value) return;
   if (!selectedPeriodId.value) {
     ElMessage.warning('请先选择会计期间');
     return;
   }
-  if (selectedPeriod.value?.is_closed) {
-    ElMessage.warning('该期间已关闭，不能执行成本结转');
+  if (!isOpenCostPeriod(selectedPeriod.value)) {
+    ElMessage.warning('该期间已关闭或状态未知，不能执行成本结转');
     return;
   }
 
+  const periodId = selectedPeriodId.value;
+  const periodName = selectedPeriod.value?.periodName || periodId;
+  closingLoading.value = true;
   try {
     await ElMessageBox.confirm(
       '将执行以下操作：\n1. 计算在制品成本\n2. 生成WIP凭证\n3. 差异分摊\n\n确定要执行月末成本结转吗？',
       '月末成本结转确认',
       { type: 'warning', confirmButtonText: '确定执行', cancelButtonText: '取消' }
     );
-  } catch {
-    return; // 用户取消
-  }
-  closingLoading.value = true;
-  try {
-    const res = await financeApi.cost.executeCostClosing(selectedPeriodId.value);
+    const res = await financeApi.cost.executeCostClosing(periodId);
     // API拦截器已解包，res.data 直接是业务数据
     if (res.data) {
-      closingResult.value = res.data;
+      if (selectedPeriodId.value === periodId) closingResult.value = res.data;
       ElMessage.success('月末成本结转完成！');
       costClosingHistory.value.unshift({
-        periodName: selectedPeriod.value?.period_name || selectedPeriodId.value,
+        periodName,
         status: 'success',
         message: '月末成本结转完成',
         time: new Date().toLocaleString()
@@ -488,10 +498,11 @@ const executeCostClosing = async () => {
       ElMessage.error('结转失败：未返回数据');
     }
   } catch (error) {
+    if (error === 'cancel' || error === 'close') return;
     console.error('月末结转失败:', error);
     const message = getApiErrorMessage(error, '请稍后重试');
     costClosingHistory.value.unshift({
-      periodName: selectedPeriod.value?.period_name || selectedPeriodId.value,
+      periodName,
       status: 'failed',
       message,
       time: new Date().toLocaleString()
@@ -536,6 +547,7 @@ const loadStatistics = async () => {
     }
   } catch (error) {
     console.error('Failed to load statistics', error);
+    return false;
   }
 };
 // 加载趋势数据
@@ -569,6 +581,7 @@ const loadTrendData = async () => {
     }
   } catch (error) {
     console.error('Failed to load trend data', error);
+    return false;
   }
 };
 // 加载构成数据
@@ -602,6 +615,7 @@ const loadCompositionData = async () => {
     }
   } catch (error) {
     console.error('Failed to load composition data', error);
+    return false;
   }
 };
 // 加载差异数据（从真实API获取）
@@ -644,6 +658,7 @@ const loadVarianceData = async () => {
     }
   } catch (error) {
     console.error('加载差异数据失败:', error);
+    return false;
   }
 };
 // 加载成本预警
@@ -655,6 +670,7 @@ const loadCostAlerts = async () => {
   } catch (error) {
     console.error('加载成本预警失败:', error);
     alerts.value = [];
+    return false;
   } finally {
     alertsLoading.value = false;
   }
@@ -679,6 +695,13 @@ const loadAlertSettings = async () => {
 };
 // 保存预警配置
 const saveAlertSettings = async () => {
+  if (savingAlertSettings.value) return;
+  if (['variance_threshold', 'material_threshold', 'labor_threshold', 'overhead_threshold'].some(key =>
+    alertSettings.value[key] == null || alertSettings.value[key] === '' || !Number.isFinite(Number(alertSettings.value[key]))
+    || Number(alertSettings.value[key]) < 1 || Number(alertSettings.value[key]) > 100)) {
+    ElMessage.warning('预警阈值须为 1 至 100 的有效数字');
+    return;
+  }
   savingAlertSettings.value = true;
   try {
     await financeApi.cost.saveAlertSettings(alertSettings.value);
@@ -701,32 +724,33 @@ const loadYearlyComparison = async () => {
       yearlyComparison.value = {
         total: {
           label: '总成本累计',
-          current: data.currentYearTotal?.total_cost || 0,
-          last: data.lastYearTotal?.total_cost || 0,
-          growth: data.growthRate?.total_cost || 0
+          current: (data.currentYearTotal?.totalCost ?? data.currentYearTotal?.total_cost) ?? 0,
+          last: (data.lastYearTotal?.totalCost ?? data.lastYearTotal?.total_cost) ?? 0,
+          growth: (data.growthRate?.totalCost ?? data.growthRate?.total_cost) ?? 0
         },
         material: {
           label: '材料成本',
-          current: data.currentYearTotal?.material_cost || 0,
-          last: data.lastYearTotal?.material_cost || 0,
-          growth: data.growthRate?.material_cost || 0
+          current: (data.currentYearTotal?.materialCost ?? data.currentYearTotal?.material_cost) ?? 0,
+          last: (data.lastYearTotal?.materialCost ?? data.lastYearTotal?.material_cost) ?? 0,
+          growth: (data.growthRate?.materialCost ?? data.growthRate?.material_cost) ?? 0
         },
         labor: {
           label: '人工成本',
-          current: data.currentYearTotal?.labor_cost || 0,
-          last: data.lastYearTotal?.labor_cost || 0,
-          growth: data.growthRate?.labor_cost || 0
+          current: (data.currentYearTotal?.laborCost ?? data.currentYearTotal?.labor_cost) ?? 0,
+          last: (data.lastYearTotal?.laborCost ?? data.lastYearTotal?.labor_cost) ?? 0,
+          growth: (data.growthRate?.laborCost ?? data.growthRate?.labor_cost) ?? 0
         },
         overhead: {
           label: '制造费用',
-          current: data.currentYearTotal?.overhead_cost || 0,
-          last: data.lastYearTotal?.overhead_cost || 0,
-          growth: data.growthRate?.overhead_cost || 0
+          current: (data.currentYearTotal?.overheadCost ?? data.currentYearTotal?.overhead_cost) ?? 0,
+          last: (data.lastYearTotal?.overheadCost ?? data.lastYearTotal?.overhead_cost) ?? 0,
+          growth: (data.growthRate?.overheadCost ?? data.growthRate?.overhead_cost) ?? 0
         }
       };
     }
   } catch (error) {
     console.error('加载年度成本对比失败:', error);
+    return false;
   }
 };
 const refreshData = async () => {
@@ -738,7 +762,7 @@ const refreshData = async () => {
     loadCostAlerts(),
     loadYearlyComparison()
   ]);
-  const failedCount = results.filter(r => r.status === 'rejected').length;
+  const failedCount = results.filter(r => r.status === 'rejected' || r.value === false).length;
   if (failedCount > 0) {
     ElMessage.warning(`数据刷新完成，${failedCount}项加载失败`);
   } else {
@@ -850,6 +874,9 @@ onUnmounted(() => {
 /* 年度成本对比样式 */
 .yearly-comparison-card {
   margin-bottom: 20px;
+}
+.yearly-statistics {
+  row-gap: 20px;
 }
 .yearly-stat {
   text-align: center;

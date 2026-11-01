@@ -19,9 +19,10 @@ const inspectionMethodService = require('../../../services/inspectionMethodServi
 
 const baseCategoryController = createCrudController(categoryService, '分类', {
   usePaginated: false,
+  camelOut: true,
 });
-const baseUnitController = createCrudController(unitService, '单位');
-const baseLocationController = createCrudController(locationService, '库位');
+const baseUnitController = createCrudController(unitService, '单位', { camelOut: true });
+const baseLocationController = createCrudController(locationService, '库位', { camelOut: true });
 const baseMaterialSourceController = createCrudController(materialSourceService, '物料来源');
 const baseInspectionMethodController = createCrudController(inspectionMethodService, '检验方式');
 

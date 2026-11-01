@@ -148,11 +148,11 @@
     </div>
 
     <!-- 报工弹窗 -->
-    <Popup v-model:show="showReportDialog" position="bottom" :style="{ height: '50%' }" round>
+    <Popup v-model:show="showReportDialog" position="bottom" :close-on-click-overlay="!submitting" :close-on-popstate="!submitting" :style="{ height: '65%' }" round>
       <div class="report-dialog">
         <div class="dialog-header">
           <div class="dialog-title">生产报工</div>
-          <VanIcon name="cross" size="18" @click="showReportDialog = false" />
+          <Icon v-if="!submitting" name="cross" size="18" @click="showReportDialog = false" />
         </div>
         <div class="dialog-content">
           <div class="task-info-card" v-if="currentTask">
@@ -175,18 +175,22 @@
             label="完成数量"
             placeholder="请输入完成数量"
             :rules="[{ required: true, message: '请输入完成数量' }]"
+            :disabled="submitting"
           />
-          <ReportProcessSelector v-if="currentTask" :task-id="currentTask.id" :disabled="submitting" @change="reportScope = $event" />
+          <Field v-model="reportForm.defectiveQuantity" type="number" label="不良数量" placeholder="请输入不良数量（可选）" :disabled="submitting" />
+          <ReportProcessSelector v-if="currentTask && showReportDialog" :key="reportSession" ref="processSelectorRef" :task-id="currentTask.id" :disabled="submitting" @change="setReportScope" />
+          <VanButton v-if="quotaReloadNeeded" size="small" @click="reloadQuota">重新加载报工额度</VanButton>
           <Field
             v-model="reportForm.remarks"
             type="textarea"
             label="备注"
             placeholder="请输入备注信息"
             rows="3"
+            :disabled="submitting"
           />
           <div class="form-actions">
-            <VanButton type="default" @click="showReportDialog = false">取消</VanButton>
-            <VanButton type="primary" @click="submitReport" :loading="submitting"
+            <VanButton type="default" :disabled="submitting" @click="showReportDialog = false">取消</VanButton>
+            <VanButton v-permission="'production:reports:create'" type="primary" @click="submitReport" :loading="submitting" :disabled="!reportScope.ready"
               >提交报工</VanButton
             >
           </div>
@@ -218,8 +222,10 @@
   import { getProductionTaskProgress } from '@/utils/productionTask'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import ReportProcessSelector from './components/ReportProcessSelector.vue'
+  import { useAuthStore } from '@/stores/auth'
 
   const router = useRouter()
+  const authStore = useAuthStore()
 
   // 响应式数据
   const searchValue = ref('')
@@ -228,7 +234,16 @@
   const currentTask = ref(null)
   const submitting = ref(false)
   const reportScope = ref({ ready: false, processId: null })
-  const reportForm = reactive({ completed_quantity: '', remarks: '' })
+  const reportForm = reactive({ completed_quantity: '', defectiveQuantity: '', remarks: '' })
+  const reportSession = ref(0)
+  const processSelectorRef = ref(null)
+  const quotaReloadNeeded = ref(false)
+  const setReportScope = scope => {
+    if (String(scope.taskId) !== String(currentTask.value?.id)) return
+    reportScope.value = scope
+    if (scope.ready) quotaReloadNeeded.value = false
+  }
+  const reloadQuota = () => { if (!submitting.value) processSelectorRef.value?.reload() }
 
   // 状态标签（含图标）
   const statusTabs = [
@@ -342,34 +357,43 @@
   }
 
   const reportProgress = (task) => {
-    currentTask.value = task
+    if (submitting.value || !authStore.hasPermission('production:reports:create') || task?.status !== 'in_progress') return
+    currentTask.value = { ...task }
+    reportSession.value += 1
+    reportScope.value = { ready: false, processId: null }
+    quotaReloadNeeded.value = false
     reportForm.completed_quantity = ''
+    reportForm.defectiveQuantity = ''
     reportForm.remarks = ''
     showReportDialog.value = true
   }
 
   const submitReport = async () => {
-    if (submitting.value || !currentTask.value) return
-    if (!reportScope.value.ready) { showToast('请先加载报工工序和额度'); return }
+    if (submitting.value || !showReportDialog.value || !currentTask.value || !authStore.hasPermission('production:reports:create')) return
+    if (!reportScope.value.ready || String(reportScope.value.taskId) !== String(currentTask.value.id)) { showToast('请先加载报工工序和额度'); return }
     if (!reportForm.completed_quantity) {
       showToast('请输入完成数量')
       return
     }
+    const completed = Number(reportForm.completed_quantity)
+    const defective = Number(reportForm.defectiveQuantity || 0)
+    if (!Number.isFinite(completed) || completed <= 0 || completed > reportScope.value.remainingQuantity + 0.000001) return showToast('完成数量必须大于0且不超过剩余可报工额度')
+    if (!Number.isFinite(defective) || defective < 0 || defective > completed) return showToast('不良数量必须在0与完成数量之间')
     submitting.value = true
+    const payload = { taskId: currentTask.value.id, processId: reportScope.value.processId, processName: reportScope.value.processName,
+      expectedReportedQuantity: reportScope.value.reportedQuantity, completedQuantity: completed, defectiveQuantity: defective, remarks: reportForm.remarks }
     try {
-      await productionApi.reportProductionProgress({
-        taskId: currentTask.value.id,
-        processId: reportScope.value.processId,
-        processName: reportScope.value.processName,
-        completed_quantity: Number(reportForm.completed_quantity),
-        remarks: reportForm.remarks
-      })
+      await productionApi.reportProductionProgress(payload)
       showToast('报工成功')
       showReportDialog.value = false
-      onRefresh()
+      try { await onRefresh() } catch { showToast('报工已提交，列表刷新失败，请重新加载') }
     } catch (error) {
       console.error('报工失败:', error)
       showToast(getApiErrorMessage(error, '报工失败'))
+      if (showReportDialog.value && (error?.response?.status === 409 || !error?.response)) {
+        reportScope.value = { ready: false, processId: null }
+        quotaReloadNeeded.value = true
+      }
     } finally {
       submitting.value = false
     }

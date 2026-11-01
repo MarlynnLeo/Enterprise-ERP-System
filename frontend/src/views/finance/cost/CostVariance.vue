@@ -27,6 +27,7 @@
           <!-- 数据表格 -->
           <el-table :data="varianceList" border v-loading="loading" class="table-row-click w-full mt-15"
       @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="orderNumber" label="生产订单号" width="160"></el-table-column>
             <el-table-column prop="productName" label="产品名称" min-width="200"></el-table-column>
             <el-table-column prop="quantity" label="数量" width="80"></el-table-column>
@@ -131,6 +132,7 @@
 
           <!-- 效率差异明细 -->
           <el-table :data="efficiencyList" border v-loading="effLoading" class="w-full mt-md">
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="taskCode" label="任务编号" width="160"></el-table-column>
             <el-table-column prop="productName" label="产品" min-width="180"></el-table-column>
             <el-table-column prop="costCenterName" label="成本中心" width="120"></el-table-column>
@@ -213,6 +215,7 @@
 
           <!-- 按成本中心的产能利用明细 -->
           <el-table :data="capacityList" border v-loading="capLoading" class="w-full mt-md">
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="costCenterName" label="成本中心" width="150"></el-table-column>
             <el-table-column prop="standardCapacity" label="标准产能(h)" width="130"></el-table-column>
             <el-table-column prop="actualUsed" label="实际利用(h)" width="130"></el-table-column>
@@ -239,6 +242,10 @@
       title="成本差异详情"
       mode="view"
       content-width="wide"
+      :detail-navigation="varianceDetailNavigation"
+      :detail-loading="loading || detailLoading"
+      :loading="detailLoading"
+      :detail-record="currentDetail"
     >
       <div v-if="currentDetail">
         <el-descriptions :column="2" border>
@@ -286,7 +293,7 @@
 <script setup>
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, onMounted, computed, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Download } from '@element-plus/icons-vue';
 import { financeApi } from '@/api';
@@ -294,12 +301,15 @@ import { buildApiUrl } from '@/config/app';
 import { formatLocalMonth } from '@/utils/format';
 import { formatCurrency } from '@/utils/helpers/formatters';
 import { parsePaginatedData, parseResponseData } from '@/utils/responseParser'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 
 const activeTab = ref('cost');
 const loading = ref(false);
 const effLoading = ref(false);
 const capLoading = ref(false);
 const detailDialogVisible = ref(false);
+const detailLoading = ref(false);
 const exporting = ref(false);
 
 // 搜索表单
@@ -319,6 +329,29 @@ const pagination = reactive({
 // 数据列表
 const varianceList = ref([]);
 const currentDetail = ref(null);
+let detailLoadedForSession = false
+const detailRequests = usePageRequestScope({ onLeave: () => { detailDialogVisible.value = false } })
+watch(detailDialogVisible, visible => {
+  if (!visible) {
+    detailRequests.start('detail')
+    detailLoading.value = false
+    detailLoadedForSession = false
+  }
+}, { flush: 'sync' })
+const {
+  previousItem: previousVariance,
+  nextItem: nextVariance,
+  hasPrevious: hasPreviousVariance,
+  hasNext: hasNextVariance,
+  setCurrentItem: setCurrentVariance,
+} = useListDetailNavigation(varianceList)
+const varianceDetailNavigation = computed(() => ({
+  hasPrevious: hasPreviousVariance.value,
+  hasNext: hasNextVariance.value,
+  loading: loading.value || detailLoading.value,
+  previous: () => previousVariance.value && viewDetail(previousVariance.value),
+  next: () => nextVariance.value && viewDetail(nextVariance.value),
+}))
 
 // 效率差异数据
 const effDateRange = ref([]);
@@ -450,27 +483,30 @@ const loadCapacityData = async () => {
 
 // 查看详情
 const viewDetail = async (row) => {
+  if (!row?.id) return
+  const isCurrent = detailRequests.start('detail')
+  if (!isCurrent()) return
+  detailLoading.value = true
+  detailDialogVisible.value = true
   try {
     const taskId = row.id;
     const res = await financeApi.cost.getVarianceDetail(taskId);
+    if (!isCurrent()) return
     if (res.data) {
       currentDetail.value = parseResponseData(res);
     } else {
       currentDetail.value = row;
     }
+    setCurrentVariance(row)
+    detailLoadedForSession = true
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取详情失败:', error);
-    currentDetail.value = {
-      ...row,
-      comparison: [
-        { item: '材料成本', standard: 0, actual: 0, variance: row.materialVariance, variance_rate: 0 },
-        { item: '人工成本', standard: 0, actual: 0, variance: row.laborVariance, variance_rate: 0 },
-        { item: '制造费用', standard: 0, actual: 0, variance: row.overheadVariance, variance_rate: 0 },
-        { item: '总成本', standard: row.standardCost, actual: row.actualCost, variance: row.totalVariance, variance_rate: row.varianceRate }
-      ]
-    };
+    ElMessage.error('获取成本差异详情失败，请重试');
+    if (!detailLoadedForSession) detailDialogVisible.value = false
+  } finally {
+    if (isCurrent()) detailLoading.value = false
   }
-  detailDialogVisible.value = true;
 };
 
 // 重置搜索

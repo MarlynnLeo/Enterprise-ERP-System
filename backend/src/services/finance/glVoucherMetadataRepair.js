@@ -397,7 +397,11 @@ async function runVoucherMetadataRepair(
   const lock = apply ? ' LOCK IN SHARE MODE' : '';
   const read = async (table, where = '1=1', params = []) => {
     if (!schema.has(table)) return [];
-    const [rows] = await connection.query(`SELECT * FROM ${table} WHERE ${where}${lock}`, params);
+    const cols = Array.from(schema.get(table)).join(', ');
+    const [rows] = await connection.query(
+      `SELECT ${cols} FROM ${table} WHERE ${where}${lock}`,
+      params
+    );
     return rows;
   };
   const readIds = (table, field, values) => {
@@ -408,7 +412,7 @@ async function runVoucherMetadataRepair(
     await connection.query(apply ? 'START TRANSACTION' : 'START TRANSACTION READ ONLY');
     const ids = uniqueIds(entryIds);
     const [entries] = await connection.query(
-      `SELECT * FROM gl_entries${ids.length ? ` WHERE id IN (${ids.map(() => '?').join(',')})` : ''} ORDER BY id LIMIT ${limit}${apply ? ' FOR UPDATE' : ''}`,
+      `SELECT id, entry_number, entry_date, posting_date, document_type, document_number, active_document_number, period_id, is_posted, is_reversed, reversal_entry_id, description, created_by, approved_by, created_at, updated_at, voucher_word, voucher_number, status, transaction_type, transaction_id, posted_by, posted_at, posting_method, approved_at, attachment_count, approval_comment FROM gl_entries${ids.length ? ` WHERE id IN (${ids.map(() => '?').join(',')})` : ''} ORDER BY id LIMIT ${limit}${apply ? ' FOR UPDATE' : ''}`,
       ids
     );
     const entryKeys = entries.map((entry) => id(entry.id));

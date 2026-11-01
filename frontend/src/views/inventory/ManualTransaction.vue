@@ -82,14 +82,16 @@
     </div>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="手工出入库" :loading="loading" :batch-actions="batchActions" :batch-loading="manualTransactionDetailBusy" :batch-refresh="loadTableData"
+        ref="manualTransactionTableRef"
         :data="tableData"
+        :row-key="manualTransactionRecordKey"
         class="table-row-click w-full"
         v-loading="loading"
         border
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <el-table-column prop="transactionNo" label="单据编号" width="160" />
         <el-table-column label="业务类型" width="120">
           <template #default="{ row }">
@@ -132,11 +134,9 @@
           </template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
-        <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
+        <template #actions="{ row }">
             <div class="table-actions">
-              
+
               <el-button
                 v-if="row.approvalStatus === 'pending'"
                 size="small"
@@ -157,8 +157,7 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -177,14 +176,19 @@
     <!-- 新增/编辑对话框 -->
     <AppDialog
       v-model="dialogVisible"
+      :close-on-press-escape="!submitting"
+      :show-close="!submitting"
+      :before-close="done => { if (!submitting) done() }"
       :title="dialogType === 'create' ? '新建出入库单' : '编辑出入库单'"
       mode="form"
       wide
     >
       <el-form
         ref="formRef"
+        @submit.prevent="handleSubmit"
         :model="form"
         :rules="formRules"
+        :disabled="submitting"
         label-width="100px"
       >
         <el-row :gutter="20">
@@ -382,7 +386,7 @@
       </el-form>
 
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button :disabled="submitting" @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" v-permission="dialogType === 'create' ? 'inventory:manual:create' : 'inventory:manual:update'" @click="handleSubmit" :loading="submitting">确定</el-button>
       </template>
         </AppDialog>
@@ -394,8 +398,11 @@
       mode="view"
       content-width="wide"
       :detail-navigation="manualTransactionViewNavigation"
+      :detail-source="manualTransactionTableRef"
+      :detail-record="currentRecord.transactionNo ? currentRecord : null"
+      :detail-loading="manualTransactionDetailBusy"
     >
-      <div v-loading="viewLoading">
+      <div :aria-busy="viewLoading">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="单据编号">{{ currentRecord.transactionNo }}</el-descriptions-item>
         <el-descriptions-item label="业务类型">
@@ -453,10 +460,10 @@
       <InventoryApprovalPanel
         v-if="currentRecord.id || currentRecord.transactionNo"
         source-type="manual_transaction"
-        :active="viewDialogVisible"
+        :active="viewDialogVisible && !viewLoading"
         :source-id="currentRecord.id"
         :source-no="currentRecord.transactionNo"
-        @changed="loadTableData"
+        @changed="handleManualApprovalChanged"
       />
       </div>
 
@@ -468,14 +475,19 @@
     <!-- 调货对话框 -->
     <AppDialog
       v-model="exchangeDialogVisible"
+      :close-on-press-escape="!exchangeSubmitting"
+      :show-close="!exchangeSubmitting"
+      :before-close="done => { if (!exchangeSubmitting) done() }"
       title="物料调货"
-      mode="view"
-      content-width="wide"
+      mode="form"
+      wide
     >
       <el-form
         ref="exchangeFormRef"
+        @submit.prevent="handleExchangeSubmit"
         :model="exchangeForm"
         :rules="exchangeFormRules"
+        :disabled="exchangeSubmitting"
         label-width="100px"
       >
         <el-row :gutter="20">
@@ -500,7 +512,7 @@
         <el-divider>退回物料（入库）</el-divider>
         <el-row :gutter="20">
           <el-col :span="14">
-            <el-form-item label="退回物料" prop="returnMaterialId">
+            <el-form-item label="退回物料" prop="return_material_id">
               <el-select
                 v-model="exchangeForm.return_material_id"
                 filterable
@@ -527,7 +539,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="10">
-            <el-form-item label="退回数量" prop="returnQuantity">
+            <el-form-item label="退回数量" prop="return_quantity">
               <el-input-number
                 v-model="exchangeForm.return_quantity"
                 :min="0.01"
@@ -552,7 +564,7 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="退回单位成本" prop="returnUnitCost">
+            <el-form-item label="退回单位成本" prop="return_unit_cost">
               <el-input-number
                 v-model="exchangeForm.return_unit_cost"
                 :min="0.000001"
@@ -569,7 +581,7 @@
         <el-divider>补发物料（出库）</el-divider>
         <el-row :gutter="20">
           <el-col :span="14">
-            <el-form-item label="补发物料" prop="issueMaterialId">
+            <el-form-item label="补发物料" prop="issue_material_id">
               <el-select
                 v-model="exchangeForm.issue_material_id"
                 filterable
@@ -596,7 +608,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="10">
-            <el-form-item label="补发数量" prop="issueQuantity">
+            <el-form-item label="补发数量" prop="issue_quantity">
               <el-input-number
                 v-model="exchangeForm.issue_quantity"
                 :min="0.01"
@@ -622,7 +634,7 @@
       </el-form>
 
       <template #footer>
-        <el-button @click="exchangeDialogVisible = false">取消</el-button>
+        <el-button :disabled="exchangeSubmitting" @click="exchangeDialogVisible = false">取消</el-button>
         <el-button
           type="primary"
           v-permission="'inventory:manual:create'"
@@ -683,7 +695,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, onMounted, nextTick, computed } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, nextTick, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Refresh, Check, Delete } from '@element-plus/icons-vue'
@@ -720,6 +732,8 @@ const searchForm = reactive({
 
 // 表格数据
 const tableData = ref([])
+const manualTransactionTableRef = ref(null)
+const manualTransactionRecordKey = item => item?.id ?? item?.transactionNo
 const {
   previousItem: previousViewManualTransaction,
   nextItem: nextViewManualTransaction,
@@ -727,7 +741,7 @@ const {
   hasNext: hasNextViewManualTransaction,
   setCurrentItem: setCurrentViewManualTransaction
 } = useListDetailNavigation(tableData, {
-  getItemKey: (item) => item?.id ?? item?.transactionNo
+  getItemKey: manualTransactionRecordKey
 })
 const loading = ref(false)
 
@@ -750,6 +764,9 @@ const stats = reactive({
 const dialogVisible = ref(false)
 const viewDialogVisible = ref(false)
 const viewLoading = ref(false)
+let viewRequestSequence = 0
+let detailLoadedForSession = false
+const deletingTransaction = ref(false)
 const dialogType = ref('create')
 const formRef = ref(null)
 const submitting = ref(false)
@@ -908,15 +925,15 @@ const loadLocations = async () => {
 // 添加物料行
 const handleAddMaterialRow = () => {
   form.items.push({
-    material_id: null,
-    material_code: '',
-    material_name: '',
+    materialId: null,
+    materialCode: '',
+    materialName: '',
     specification: '',
-    unit_name: '',
-    location_id: null,
+    unitName: '',
+    locationId: null,
     stockQuantity: 0,
     quantity: '',
-    unit_cost: null
+    unitCost: null
   })
 
   // 聚焦到新行的物料编码输入框
@@ -950,9 +967,9 @@ const fetchMaterialSuggestions = async (query, callback) => {
       name: item.name || '未命名',
       specs: item.specification || item.specs || '',
       specification: item.specification || item.specs || '',
-      unit_name: item.unitName || '个',
-      unit_id: item.unitId,
-      location_id: item.locationId || item.defaultLocationId || null,
+      unitName: item.unitName || '个',
+      unitId: item.unitId,
+      locationId: item.locationId || item.defaultLocationId || null,
       stockQuantity: item.stockQuantity || 0
     }))
 
@@ -1153,6 +1170,7 @@ const handleCurrentChange = (val) => {
 
 // 新建
 const handleCreate = () => {
+  if (submitting.value || exchangeSubmitting.value || !authStore.hasPermission('inventory:manual:create')) return
   dialogType.value = 'create'
   Object.assign(form, {
     transactionNo: '',
@@ -1179,78 +1197,108 @@ const handleCreate = () => {
 
 // 查看
 const handleView = async (row) => {
+  if (!row?.transactionNo) return
+  const request = ++viewRequestSequence
+  const keepDetail = detailLoadedForSession
   viewDialogVisible.value = true
   viewLoading.value = true
+  const source = tableData.value.find(item => item.transactionNo === row.transactionNo)
   try {
     const res = await inventoryApi.getManualTransaction(row.transactionNo)
+    if (request !== viewRequestSequence || !viewDialogVisible.value) return
     // axios拦截器已自动解包ResponseHandler格式
-    Object.assign(currentRecord, res.data)
-    setCurrentViewManualTransaction(row)
+    clearManualRecord()
+    Object.assign(currentRecord, source || row, res.data, { items: res.data?.items || [] })
+    setCurrentViewManualTransaction(source || row)
+    detailLoadedForSession = true
+    if (source) {
+      Object.assign(source, currentRecord)
+      manualTransactionTableRef.value?.setCurrentRow?.(source)
+    }
   } catch (error) {
+    if (request !== viewRequestSequence || !viewDialogVisible.value) return
     console.error('获取详情失败:', error)
     ElMessage.error('获取详情失败')
+    if (!keepDetail) viewDialogVisible.value = false
   } finally {
-    viewLoading.value = false
+    if (request === viewRequestSequence) viewLoading.value = false
   }
 }
 
+const clearManualRecord = () => {
+  Object.keys(currentRecord).forEach(key => { delete currentRecord[key] })
+  currentRecord.items = []
+}
+const clearManualDetail = () => {
+  detailLoadedForSession = false
+  viewRequestSequence += 1
+  viewLoading.value = false
+}
+watch(viewDialogVisible, visible => { if (!visible) clearManualDetail() }, { flush: 'sync' })
+onBeforeUnmount(clearManualDetail)
+onDeactivated(() => { viewDialogVisible.value = false; clearManualDetail() })
+
 const handleViewPrevious = () => {
-  if (previousViewManualTransaction.value) handleView(previousViewManualTransaction.value)
+  if (!manualTransactionDetailBusy.value && previousViewManualTransaction.value) handleView(previousViewManualTransaction.value)
 }
 
 const handleViewNext = () => {
-  if (nextViewManualTransaction.value) handleView(nextViewManualTransaction.value)
+  if (!manualTransactionDetailBusy.value && nextViewManualTransaction.value) handleView(nextViewManualTransaction.value)
 }
 
 const manualTransactionViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewManualTransaction.value,
   hasNext: hasNextViewManualTransaction.value,
-  loading: viewLoading.value,
+  loading: manualTransactionDetailBusy.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }))
 
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'inventory:manual:delete',
+    getKey: row => row.transactionNo, getLabel: row => row.transactionNo,
+    canRun: row => row.approvalStatus === 'pending', execute: row => inventoryApi.deleteManualTransaction(row.transactionNo) },
+  ...['approve', 'reject'].map(action => ({ key: action, label: action === 'approve' ? '审核通过' : '驳回',
+    type: action === 'approve' ? 'success' : 'warning', permission: 'inventory:manual:approve',
+    getKey: row => row.transactionNo, getLabel: row => row.transactionNo, canRun: row => row.approvalStatus === 'pending',
+    fields: [{ key: 'remark', label: '审核意见', type: 'textarea', required: action === 'reject' }],
+    execute: (row, values) => inventoryApi.approveManualTransaction(row.id, { action, remark: values.remark }) }))
+]
 // 删除
-const handleDelete = (row) => {
-  // 检查审核状态
-  if (row.approvalStatus === 'approved') {
-    ElMessageBox.confirm(
-      '该单据已审核通过，删除后将回滚库存。确定要删除吗？',
-      '警告',
-      {
-        confirmButtonText: '确定删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-        distinguishCancelAndClose: true
-      }
-    ).then(async () => {
-      try {
-        await inventoryApi.deleteManualTransaction(row.transactionNo)
-        ElMessage.success('删除成功，库存已回滚')
-        loadTableData()
-      } catch (error) {
-        console.error('删除失败:', error)
-        ElMessage.error(getApiErrorMessage(error, '删除失败'))
-      }
-    }).catch(() => {})
-  } else if (row.approvalStatus === 'rejected') {
+const handleDelete = async (row) => {
+  if (!row?.transactionNo || deletingTransaction.value || !canDelete.value) return
+  if (row.approvalStatus === 'rejected') {
     ElMessage.warning('已驳回的单据无需删除')
-  } else {
-    // pending 状态，正常删除
-    ElMessageBox.confirm('确定要删除这个单据吗？', '提示', {
-      confirmButtonText: '确定',
+    return
+  }
+  const transactionNo = row.transactionNo
+  const approved = row.approvalStatus === 'approved'
+  deletingTransaction.value = true
+  try {
+    await ElMessageBox.confirm(approved ? '该单据已审核通过，删除后将回滚库存。确定要删除吗？' : '确定要删除这个单据吗？', approved ? '警告' : '提示', {
+      confirmButtonText: approved ? '确定删除' : '确定',
       cancelButtonText: '取消',
-      type: 'warning'
-    }).then(async () => {
-      try {
-        await inventoryApi.deleteManualTransaction(row.transactionNo)
-        ElMessage.success('删除成功')
-        loadTableData()
-      } catch (error) {
-        console.error('删除失败:', error)
-        ElMessage.error(getApiErrorMessage(error, '删除失败'))
-      }
-    }).catch(() => {})
+      type: 'warning',
+      distinguishCancelAndClose: true
+    })
+    await inventoryApi.deleteManualTransaction(transactionNo)
+    ElMessage.success(approved ? '删除成功，库存已回滚' : '删除成功')
+    if (viewDialogVisible.value && currentRecord.transactionNo === transactionNo) viewDialogVisible.value = false
+    await loadTableData()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    console.error('删除失败:', error)
+    ElMessage.error(getApiErrorMessage(error, '删除失败'))
+  } finally {
+    deletingTransaction.value = false
+  }
+}
+
+const handleManualApprovalChanged = async () => {
+  const transactionNo = currentRecord.transactionNo
+  await loadTableData()
+  if (transactionNo && viewDialogVisible.value && currentRecord.transactionNo === transactionNo) {
+    await handleView({ transactionNo })
   }
 }
 
@@ -1270,6 +1318,7 @@ const handleApprove = (row) => {
 
 // 审核通过
 const handleApproveConfirm = async () => {
+  if (approvalSubmitting.value) return
   try {
     approvalSubmitting.value = true
     await inventoryApi.approveManualTransaction(approvalForm.id, {
@@ -1278,7 +1327,7 @@ const handleApproveConfirm = async () => {
     })
     ElMessage.success('审核通过，库存已更新')
     approvalDialogVisible.value = false
-    loadTableData()
+    await handleManualApprovalChanged()
   } catch (error) {
     console.error('审核失败:', error)
     ElMessage.error('审核失败: ' + (getApiErrorMessage(error, '未知错误')))
@@ -1289,6 +1338,7 @@ const handleApproveConfirm = async () => {
 
 // 审核驳回
 const handleReject = async () => {
+  if (approvalSubmitting.value) return
   try {
     approvalSubmitting.value = true
     await inventoryApi.approveManualTransaction(approvalForm.id, {
@@ -1297,7 +1347,7 @@ const handleReject = async () => {
     })
     ElMessage.success('已驳回该单据')
     approvalDialogVisible.value = false
-    loadTableData()
+    await handleManualApprovalChanged()
   } catch (error) {
     console.error('驳回失败:', error)
     ElMessage.error('操作失败: ' + (getApiErrorMessage(error, '未知错误')))
@@ -1310,6 +1360,9 @@ const handleReject = async () => {
 // 调货对话框
 const exchangeDialogVisible = ref(false)
 const exchangeSubmitting = ref(false)
+const manualTransactionDetailBusy = computed(() => viewLoading.value || loading.value ||
+  deletingTransaction.value || approvalDialogVisible.value || approvalSubmitting.value ||
+  dialogVisible.value || submitting.value || exchangeDialogVisible.value || exchangeSubmitting.value)
 const exchangeFormRef = ref(null)
 
 // 调货表单
@@ -1440,6 +1493,7 @@ const handleIssueMaterialChange = (materialId) => {
 
 // 打开调货对话框
 const handleExchange = () => {
+  if (submitting.value || exchangeSubmitting.value || !authStore.hasPermission('inventory:manual:create')) return
   Object.assign(exchangeForm, {
     transactionDate: formatLocalDate(new Date()),
     remark: '',
@@ -1458,151 +1512,93 @@ const handleExchange = () => {
   exchangeDialogVisible.value = true
 }
 
-// 提交调货
+// 提交调货：从校验开始锁定表单，失败时保留原输入。
 const handleExchangeSubmit = async () => {
-  if (!exchangeFormRef.value) return
-
-  await exchangeFormRef.value.validate(async (valid) => {
-    if (!valid) return
-
-    // 验证仓库是否已设置
-    if (!exchangeForm.return_location_id) {
-      ElMessage.error('退回物料未设置默认仓库，请联系管理员')
+  if (!exchangeFormRef.value || exchangeSubmitting.value || !exchangeDialogVisible.value || !authStore.hasPermission('inventory:manual:create')) return
+  exchangeSubmitting.value = true
+  try {
+    let valid
+    try { valid = await exchangeFormRef.value.validate() } catch { return }
+    if (valid === false || !exchangeDialogVisible.value) return
+    if (!canSubmitExchange.value) {
+      ElMessage.error('退回和补发物料必须设置默认仓库，请联系管理员')
       return
     }
-    if (!exchangeForm.issue_location_id) {
-      ElMessage.error('补发物料未设置默认仓库，请联系管理员')
+    if (['return_quantity', 'issue_quantity', 'return_unit_cost'].some(key => !Number.isFinite(Number(exchangeForm[key])) || Number(exchangeForm[key]) <= 0)) {
+      ElMessage.warning('退回数量、补发数量和退回单位成本必须为大于零的有限数值')
       return
     }
-
-    exchangeSubmitting.value = true
-    try {
-      const data = {
-        transactionDate: exchangeForm.transactionDate,
-        remark: exchangeForm.remark,
-        return_material_id: exchangeForm.return_material_id,
-        return_location_id: exchangeForm.return_location_id,
-        return_quantity: Number(exchangeForm.return_quantity),
-        return_unit_cost: Number(exchangeForm.return_unit_cost),
-        issue_material_id: exchangeForm.issue_material_id,
-        issue_location_id: exchangeForm.issue_location_id,
-        issue_quantity: Number(exchangeForm.issue_quantity)
-      }
-
-      // 调用专用调货接口，在一个事务中创建两个单据
-      const response = await inventoryApi.createExchange(data)
-
-      ElMessage.success(`调货成功！退回单号：${response.data.returnTransactionNo}，补发单号：${response.data.issueTransactionNo}`)
-      exchangeDialogVisible.value = false
-      loadTableData()
-    } catch (error) {
-      console.error('调货失败:', error)
-      ElMessage.error(getApiErrorMessage(error, '调货失败'))
-    } finally {
-      exchangeSubmitting.value = false
+    const data = {
+      transactionDate: exchangeForm.transactionDate, remark: exchangeForm.remark,
+      return_material_id: exchangeForm.return_material_id, return_location_id: exchangeForm.return_location_id,
+      return_quantity: Number(exchangeForm.return_quantity), return_unit_cost: Number(exchangeForm.return_unit_cost),
+      issue_material_id: exchangeForm.issue_material_id, issue_location_id: exchangeForm.issue_location_id,
+      issue_quantity: Number(exchangeForm.issue_quantity)
     }
-  })
+    const response = await inventoryApi.createExchange(data)
+    ElMessage.success(`调货成功！退回单号：${response.data.returnTransactionNo}，补发单号：${response.data.issueTransactionNo}`)
+    exchangeDialogVisible.value = false
+    loadTableData()
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '调货失败'))
+  } finally {
+    exchangeSubmitting.value = false
+  }
 }
 
 // 提交表单
 const handleSubmit = async () => {
-  if (!formRef.value) return
-
-  // 验证明细
-  if (!form.items || form.items.length === 0) {
-    ElMessage.warning('请至少添加一条物料明细')
-    return
-  }
-
-  // 验证每条明细
-  for (let i = 0; i < form.items.length; i++) {
-    const item = form.items[i]
-    if (!item.locationId) {
-      ElMessage.warning(`第${i + 1}行：请选择仓库`)
+  if (!formRef.value || submitting.value || !dialogVisible.value || !authStore.hasPermission('inventory:manual:create')) return
+  submitting.value = true
+  try {
+    let valid
+    try { valid = await formRef.value.validate() } catch { return }
+    if (valid === false || !dialogVisible.value) return
+    if (!form.items?.length) {
+      ElMessage.warning('请至少添加一条物料明细')
       return
     }
-    if (!item.quantity || item.quantity <= 0) {
-      ElMessage.warning(`第${i + 1}行：请输入有效数量`)
-      return
-    }
-    if (isInboundForm.value && (!Number.isFinite(Number(item.unitCost)) || Number(item.unitCost) <= 0)) {
-      ElMessage.warning(`第${i + 1}行：请输入大于0的真实单位成本`)
-      return
-    }
-  }
-
-  await formRef.value.validate(async (valid) => {
-    if (!valid) return
-
-    // 检查是否为出库类型
-    const selectedBusinessType = businessTypesMap.value[form.transactionType]
-    const isOutbound = selectedBusinessType?.category === 'out'
-
-    // 如果是出库，检查库存是否充足
-    if (isOutbound) {
-      const insufficientItems = []
-      for (let i = 0; i < form.items.length; i++) {
-        const item = form.items[i]
-        if (item.quantity > item.stockQuantity) {
-          insufficientItems.push({
-            index: i + 1,
-            material_name: item.materialName,
-            quantity: item.quantity,
-            stock: item.stockQuantity
-          })
-        }
+    for (const [index, item] of form.items.entries()) {
+      if (!item.materialId || !item.locationId) {
+        ElMessage.warning(`第${index + 1}行：请选择物料和仓库`)
+        return
       }
-
-      if (insufficientItems.length > 0) {
-        const messages = insufficientItems.map(item =>
-          `第${item.index}行【${item.materialName}】：需要${item.quantity}，库存${item.stock}`
-        ).join('\n')
-
+      if (!Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0) {
+        ElMessage.warning(`第${index + 1}行：请输入大于零的有效数量`)
+        return
+      }
+      if (isInboundForm.value && (!Number.isFinite(Number(item.unitCost)) || Number(item.unitCost) <= 0)) {
+        ElMessage.warning(`第${index + 1}行：请输入大于0的真实单位成本`)
+        return
+      }
+    }
+    // 确认期间的表单数据和选择保持不变，网络请求使用同一份快照。
+    const data = {
+      transactionType: form.transactionType, transactionDate: form.transactionDate, remark: form.remark || '',
+      items: form.items.map(item => ({ material_id: item.materialId, location_id: item.locationId,
+        quantity: Number(item.quantity), unit_cost: isInboundForm.value ? Number(item.unitCost) : null }))
+    }
+    if (!isInboundForm.value) {
+      const messages = form.items.flatMap((item, index) => Number(item.quantity) > Number(item.stockQuantity)
+        ? [`第${index + 1}行【${item.materialName}】：需要${item.quantity}，库存${item.stockQuantity}`] : [])
+      if (messages.length) {
         try {
-          await ElMessageBox.confirm(
-            `以下物料库存不足：\n${messages}\n\n是否继续创建？（需审核通过后才会出库）`,
-            '库存不足提示',
-            {
-              confirmButtonText: '继续创建',
-              cancelButtonText: '取消',
-              type: 'warning',
-              dangerouslyUseHTMLString: false
-            }
-          )
-        } catch {
-          // 用户点击取消
-          return
-        }
+          await ElMessageBox.confirm(`以下物料库存不足：\n${messages.join('\n')}\n\n是否继续创建？（需审核通过后才会出库）`, '库存不足提示', {
+            confirmButtonText: '继续创建', cancelButtonText: '取消', type: 'warning', dangerouslyUseHTMLString: false
+          })
+        } catch { return }
       }
     }
-
-    submitting.value = true
-    try {
-      const data = {
-        transactionType: form.transactionType,
-        transactionDate: form.transactionDate,
-        remark: form.remark || '',
-        items: form.items.map(item => ({
-          material_id: item.materialId,
-          location_id: item.locationId,
-          quantity: Number(item.quantity),
-          unit_cost: isInboundForm.value ? Number(item.unitCost) : null
-        }))
-      }
-
-      // 只支持创建，不支持编辑（手工出入库单据一旦创建，不应修改，如需修改请删除重建）
-      await inventoryApi.createManualTransaction(data)
-      ElMessage.success('创建成功，等待审核')
-
-      dialogVisible.value = false
-      loadTableData()
-    } catch (error) {
-      console.error('提交失败:', error)
-      ElMessage.error(getApiErrorMessage(error, '提交失败'))
-    } finally {
-      submitting.value = false
-    }
-  })
+    if (!dialogVisible.value) return
+    await inventoryApi.createManualTransaction(data)
+    ElMessage.success('创建成功，等待审核')
+    dialogVisible.value = false
+    loadTableData()
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '提交失败'))
+  } finally {
+    submitting.value = false
+  }
 }
 
 // 初始化

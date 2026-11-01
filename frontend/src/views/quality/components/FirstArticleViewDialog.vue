@@ -5,7 +5,10 @@
  */
 -->
 <template>
-  <AppDialog v-model="dialogVisible" title="首检详情" mode="view">
+  <AppDialog v-model="dialogVisible" title="首检详情" mode="view"
+    :detail-source="detailSource" :detail-record="inspection"
+    :detail-navigation="resolvedDetailNavigation" :detail-loading="detailLoading" :loading="loading"
+    @closed="$emit('closed')">
     <el-descriptions :column="2" border>
       <el-descriptions-item label="检验单号">{{ inspection?.inspectionNo }}</el-descriptions-item>
       <el-descriptions-item label="生产任务号">{{ inspection?.task_code }}</el-descriptions-item>
@@ -45,8 +48,8 @@
         <el-table-column prop="actualValue" label="实测值" />
         <el-table-column prop="result" label="结果" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.result === 'passed' ? 'success' : 'danger'" size="small">
-              {{ row.result === 'passed' ? '合格' : '不合格' }}
+            <el-tag :type="getResultType(row.result)" size="small">
+              {{ getResultText(row.result) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -61,38 +64,35 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
-import { qualityApi } from '@/api/quality'
+import { computed } from 'vue'
 import 'dayjs'
 import { formatDate } from '@/utils/helpers/dateUtils'
 
-const props = defineProps({ visible: Boolean, inspection: Object })
-const emit = defineEmits(['update:visible'])
+const props = defineProps({
+  visible: Boolean,
+  inspection: Object,
+  detailSource: { type: Object, default: null },
+  detailRecord: { type: Object, default: null },
+  detailNavigation: { type: Object, default: null },
+  detailLoading: Boolean,
+  loading: Boolean
+})
+const emit = defineEmits(['update:visible', 'closed'])
 
 const dialogVisible = computed({
   get: () => props.visible,
   set: (val) => emit('update:visible', val)
 })
 
-const inspectionItems = ref([])
-
-// 获取检验项目明细
-const fetchItems = async () => {
-  if (!props.inspection?.id) return
-  try {
-    const res = await qualityApi.getFirstArticleInspection(props.inspection.id)
-    const data = res.data || res
-    inspectionItems.value = data.items || []
-  } catch (error) {
-    console.error('获取检验项目失败:', error)
-  }
-}
-
-watch(() => props.visible, (val) => {
-  if (val && props.inspection?.id) {
-    fetchItems()
-  }
-})
+const inspectionItems = computed(() => (props.inspection?.items || props.inspection?.inspectionItems || []).map(item => ({
+  ...item,
+  standardValue: item.standard || item.standardValue || '-',
+  note: item.remark || item.remarks || item.note || '-',
+  result: ['passed', 'qualified', 'pass', '合格'].includes(item.result) ? 'passed'
+    : ['failed', 'unqualified', 'fail', '不合格'].includes(item.result) ? 'failed' : 'pending'
+})))
+const resolvedDetailNavigation = computed(() => props.detailNavigation ||
+  props.detailSource?.getDetailNavigation?.(props.detailRecord || props.inspection))
 
 // formatDate: 使用公共实现
 const getResultText = (result) => ({

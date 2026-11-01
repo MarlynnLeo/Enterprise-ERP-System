@@ -22,9 +22,9 @@
         </div>
         <div
           class="hero-status"
-          :class="account.status === 'active' || account.isActive ? 'success' : 'default'"
+          :class="(account.status === 'active' || (!account.status && [true, 1, '1'].includes(account.isActive))) ? 'success' : 'default'"
         >
-          {{ account.status === 'active' || account.isActive ? '正常' : '停用' }}
+          {{ (account.status === 'active' || (!account.status && [true, 1, '1'].includes(account.isActive))) ? '正常' : '停用' }}
         </div>
       </div>
 
@@ -32,13 +32,13 @@
       <div class="balance-card">
         <div class="balance-label">当前余额</div>
         <div class="balance-amount">
-          ¥{{ formatMoney(account.balance ?? account.current_balance) }}
+          {{ formatMoney(account.balance ?? account.current_balance) }}
         </div>
         <div class="balance-row">
           <div class="balance-item">
             <span class="balance-sub-label">期初余额</span>
             <span class="balance-sub-value"
-              >¥{{ formatMoney(account.initialBalance ?? account.opening_balance) }}</span
+              >{{ formatMoney(account.initialBalance ?? account.opening_balance) }}</span
             >
           </div>
           <div class="balance-item">
@@ -80,9 +80,9 @@
             <span class="info-label">状态</span>
             <span
               class="info-value"
-              :class="account.status === 'active' || account.isActive ? 'text-green' : 'text-red'"
+              :class="(account.status === 'active' || (!account.status && [true, 1, '1'].includes(account.isActive))) ? 'text-green' : 'text-red'"
             >
-              {{ account.status === 'active' || account.isActive ? '正常' : '停用' }}
+              {{ (account.status === 'active' || (!account.status && [true, 1, '1'].includes(account.isActive))) ? '正常' : '停用' }}
             </span>
           </div>
           <div class="info-item full" v-if="account.notes">
@@ -96,40 +96,23 @@
     <div class="loading-state" v-else-if="loading">
       <Loading size="24px" /><span>加载中...</span>
     </div>
-    <Empty v-else description="账户不存在或加载失败" />
+    <Empty v-else :description="errorMessage || '记录不存在'"><Button plain type="primary" @click="loadDetail">重新加载</Button></Empty>
   </div>
 </template>
 
 <script setup>
-  import { ref, onMounted } from 'vue'
   import { useRoute } from 'vue-router'
-  import { NavBar, Loading, Empty, showToast } from 'vant'
+  import { NavBar, Loading, Empty, Button } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { financeApi } from '@/api'
+  import { useFinanceDetail } from './useFinanceDetail'
+  import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
 
   const route = useRoute()
-  const account = ref(null)
-  const loading = ref(true)
+  const { record: account, loading, errorMessage, reload: loadDetail } = useFinanceDetail(route, id => financeApi.getCashAccountById(id), { scope: path => /^\/finance\/cash\/accounts\/\d+$/.test(path) })
 
-  const formatMoney = (v) => {
-    const n = Number(v)
-    return isNaN(n)
-      ? '0.00'
-      : n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  }
+  const formatMoney = value => formatFinanceMoney(value, financeCurrency(account.value))
 
-  onMounted(async () => {
-    try {
-      const res = await financeApi.getCashAccountById(route.params.id)
-      const d = res.data || res
-      account.value = d.data || d
-    } catch (e) {
-      console.error('加载账户详情失败:', e)
-      showToast('加载失败')
-    } finally {
-      loading.value = false
-    }
-  })
 </script>
 
 <style lang="scss" scoped>

@@ -1,3 +1,4 @@
+import './helpers/registerBusinessTable'
 import { reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -24,7 +25,7 @@ const Select = {
   template: '<div><input v-if="remoteMethod" :disabled="disabled" :placeholder="placeholder" @input="remoteMethod($event.target.value)"/><select :disabled="disabled" :value="modelValue" @change="$emit(\'update:modelValue\', Number($event.target.value) || $event.target.value); $emit(\'change\', Number($event.target.value) || $event.target.value)"><option value="">未关联</option><slot/></select><slot name="footer"/></div>',
 }
 const Dialog = { props: ['modelValue', 'title'], template: '<section v-if="modelValue" :data-dialog="title"><slot/><slot name="footer"/></section>' }
-const Table = { props: ['data'], emits: ['row-click'], template: '<div><div v-for="row in data" :key="row.id" :data-row="row.id" @click="$emit(\'row-click\', row, {}, $event)">{{ row.title }}</div></div>' }
+const Table = { props: ['data'], emits: ['row-click', 'row-dblclick'], template: '<div><div v-for="row in data" :key="row.id" :data-row="row.id" @click="$emit(\'row-click\', row, {}, $event)" @dblclick="$emit(\'row-dblclick\', row, {}, $event)">{{ row.title }}</div></div>' }
 const stubs = {
   PageHeader: Slot, ElCard: Slot, ElRow: Slot, ElCol: Slot, ElButton: Button, ElInput: Input,
   ElSelect: Select, ElOption: { props: ['value', 'label'], template: '<option :value="value">{{ label }}</option>' },
@@ -138,6 +139,10 @@ describe('异常上报页面交互', () => {
     mocks.downloadResource.mockResolvedValue({ data: new Blob(['photo'], { type: 'image/jpeg' }) })
     await open()
     await wrapper.get('[data-row="7"]').trigger('click')
+    await flushPromises()
+    expect(mocks.api.getById).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-dialog="异常详情"]').exists()).toBe(false)
+    await wrapper.get('[data-row="7"]').trigger('dblclick')
     await flushPromises()
     expect(mocks.api.getById).toHaveBeenCalledExactlyOnceWith(7)
     const detail = wrapper.get('[data-dialog="异常详情"]')

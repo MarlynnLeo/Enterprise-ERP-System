@@ -5,12 +5,13 @@
 // manufactured by the script. Inventory approval is a separate finance step.
 const assert = require('node:assert/strict');
 const { snapshot, dataRow, requestByButton } = require('./sales.cjs');
+const { clickRecordAction } = require('./ui-record-actions.cjs');
 const dialogOf = ctx => ctx.page.locator('.el-dialog:visible').last();
 const rows = async (ctx, sql, args = []) => (await ctx.db.query(sql, args))[0];
 const closeEnough = (actual, expected, label) => assert.ok(Math.abs(Number(actual) - Number(expected)) < 0.000001, `${label}: ${actual} != ${expected}`);
 
 async function openListRow(ctx, route, placeholder, value, useSearchButton = false) {
-  await ctx.page.goto(`${ctx.baseUrl}${route}`);
+  await ctx.navigate(`${ctx.baseUrl}${route}`);
   const input = ctx.page.getByPlaceholder(placeholder, { exact: true });
   await input.fill(String(value));
   if (useSearchButton) await ctx.page.getByRole('button', { name: /^查询$|^搜索$/ }).first().click();
@@ -29,7 +30,7 @@ async function submitRequisitions(ctx, requisitionIds) {
       assert.ok(requisition, `关联采购申请 ${id} 存在`);
       const row = await openListRow(ctx, '/purchase/requisitions', '申请单号、合同编码或物料', requisition.requisition_number);
       if (['draft', 'submitted', 'approved'].includes(requisition.status)) {
-        await requestByButton(ctx, 'PUT', `^/api/purchase/requisitions/${id}/status$`, () => row.getByRole('button', { name: /^提交$|^生成剩余订单$/ }).click());
+        await requestByButton(ctx, 'PUT', `^/api/purchase/requisitions/${id}/status$`, () => clickRecordAction(ctx.page, row, /^提交$|^生成剩余订单$/));
       } else assert.equal(requisition.status, 'completed', '只有已提交并生成订单的申请可复用');
       const orders = await rows(ctx, `SELECT id,order_no,supplier_id,status,requisition_id,total_amount,expected_delivery_date
         FROM purchase_orders WHERE requisition_id=? AND deleted_at IS NULL AND status NOT IN ('cancelled','rejected') ORDER BY id`, [id]);
@@ -60,7 +61,7 @@ async function completeOrderDraft(ctx, order) {
     FROM purchase_order_items i JOIN materials m ON m.id=i.material_id WHERE i.order_id=? ORDER BY i.id`, [order.id]);
   const missingPrices = items.filter(item => !(Number(item.price) > 0));
   if (!order.expected_delivery_date || !order.supplier_id || missingPrices.length) {
-    await row.getByRole('button', { name: '编辑', exact: true }).click();
+    await clickRecordAction(ctx.page, row, '编辑');
     const dialog = dialogOf(ctx);
     await dialog.getByText('编辑采购订单', { exact: true }).waitFor();
     if (!order.expected_delivery_date) {
@@ -87,7 +88,7 @@ async function completeOrderDraft(ctx, order) {
   }
   const freshRow = dataRow(ctx.page, order.order_no);
   await requestByButton(ctx, 'PUT', `^/api/purchase/orders/${order.id}/status$`, async () => {
-    await freshRow.getByRole('button', { name: '提交审核', exact: true }).click();
+    await clickRecordAction(ctx.page, freshRow, '提交审核');
     await ctx.page.locator('.el-message-box:visible').getByRole('button', { name: '确定', exact: true }).click();
   });
 }
@@ -104,7 +105,7 @@ async function approvePurchaseOrder(ctx, id) {
     assert.equal(order.status, 'pending', '采购订单应等待工作流审核');
     assert.notEqual(Number(order.created_by), Number(ctx.actors.reviewer.id), '采购审核人与制单人分离');
     const row = await openListRow(ctx, '/purchase/orders', '输入物料编码/物料名称/订单号', order.order_no);
-    await row.getByRole('button', { name: '审核', exact: true }).click();
+    await clickRecordAction(ctx.page, row, '审核');
     const dialog = dialogOf(ctx);
     await dialog.getByText('审核采购订单', { exact: true }).waitFor();
     await dialog.getByPlaceholder('请输入审批意见（选填）').fill('全链路测试：核对销售/生产缺口、供应商及金额，通过');
@@ -123,7 +124,7 @@ async function approvePurchaseOrder(ctx, id) {
 
 async function receiveOrder(ctx, order) {
   const row = await openListRow(ctx, '/purchase/orders', '输入物料编码/物料名称/订单号', order.order_no);
-  await row.getByRole('button', { name: '到货', exact: true }).click();
+  await clickRecordAction(ctx.page, row, '到货');
   const dialog = dialogOf(ctx);
   await dialog.getByText('确认到货', { exact: true }).first().waitFor();
   // The UI carries actual outstanding quantities; do not replace them with a
@@ -150,7 +151,7 @@ async function receiveOrder(ctx, order) {
 
 async function inspectIncoming(ctx, inspection) {
   const row = await openListRow(ctx, '/quality/incoming', '检验单号/物料名称/供应商', inspection.inspection_no);
-  await row.getByRole('button', { name: '检验', exact: true }).click();
+  await clickRecordAction(ctx.page, row, '检验');
   const dialog = dialogOf(ctx);
   await dialog.getByText(`检验操作 - ${inspection.inspection_no}`, { exact: true }).waitFor();
   const firstMeasure = dialog.locator('.measurement-choice').first();
@@ -192,7 +193,7 @@ async function inspectIncoming(ctx, inspection) {
 
 async function completeReceipt(ctx, receipt) {
   const row = await openListRow(ctx, '/purchase/receipts', '请输入收货单号', receipt.receiptNo || receipt.receipt_no, true);
-  await requestByButton(ctx, 'PUT', `^/api/purchase/receipts/${receipt.id}/status$`, () => row.getByRole('button', { name: '入库', exact: true }).click());
+  await requestByButton(ctx, 'PUT', `^/api/purchase/receipts/${receipt.id}/status$`, () => clickRecordAction(ctx.page, row, '入库'));
   const [saved] = await rows(ctx, 'SELECT id,status FROM purchase_receipts WHERE id=?', [receipt.id]);
   assert.equal(saved.status, 'completed');
   const postings = await rows(ctx, `SELECT id,posting_no,source_no,source_id,finance_status,total_value FROM inventory_posting_documents

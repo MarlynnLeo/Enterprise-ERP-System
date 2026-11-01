@@ -1,8 +1,11 @@
 <template>
   <AppDialog
     :model-value="modelValue"
-    :title="isMaintenance ? '保养执行记录' : '故障处理记录'"
+    :title="isInspection ? '设备点检详情' : isMaintenance ? '保养执行记录' : '故障处理记录'"
+    mode="view"
     width="620px"
+    :detail-navigation="{ ...detailNavigation, loading: submitting || detailNavigation?.loading }"
+    :detail-loading="submitting"
     :close-on-click-modal="false"
     :close-on-press-escape="!submitting"
     :show-close="!submitting"
@@ -15,14 +18,23 @@
         <el-descriptions-item label="当前状态">{{
           labels[currentStatus] || currentStatus
         }}</el-descriptions-item>
-        <el-descriptions-item label="完成时间">{{
+        <el-descriptions-item :label="isInspection ? '点检日期' : '完成时间'">{{
+          isInspection ? record.inspectionDate?.slice(0, 10) || record.checkDate?.slice(0, 10) :
           record.completedDate || record.resolvedDate || '尚未完成'
         }}</el-descriptions-item>
         <el-descriptions-item label="原始说明" :span="2">{{
-          record.description || '-'
+          record.description || record.inspectionItems || '-'
         }}</el-descriptions-item>
+        <template v-if="isInspection">
+          <el-descriptions-item label="点检人">{{ record.inspector || record.checker || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="下次点检">{{ record.nextInspectionDate?.slice(0, 10) || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="异常情况" :span="2">{{ record.abnormalItems || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="处理措施" :span="2">{{ record.actionTaken || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="备注" :span="2">{{ record.remarks || '-' }}</el-descriptions-item>
+        </template>
       </el-descriptions>
       <el-form
+        v-if="!isInspection"
         ref="formRef"
         :model="form"
         label-width="110px"
@@ -84,7 +96,7 @@
           /></el-form-item>
         </template>
       </el-form>
-      <p class="record-help">完成时记录处理日期。设备运行状态请在设备台账确认。</p>
+      <p v-if="!isInspection" class="record-help">完成时记录处理日期。设备运行状态请在设备台账确认。</p>
     </template>
     <template #footer>
       <el-button :disabled="submitting" @click="close(false)">关闭</el-button>
@@ -106,6 +118,7 @@ const props = defineProps({
   modelValue: Boolean,
   record: { type: Object, default: null },
   kind: { type: String, required: true },
+  detailNavigation: { type: Object, default: null },
 })
 const emit = defineEmits(['update:modelValue', 'saved'])
 const authStore = useAuthStore()
@@ -131,6 +144,9 @@ const labels = {
   repairing: '维修中',
   resolved: '已解决',
   unresolved: '未解决',
+  pass: '合格',
+  conditional_pass: '有条件合格',
+  fail: '不合格',
 }
 const transitions = {
   pending: ['in_progress'],
@@ -141,6 +157,7 @@ const transitions = {
   unresolved: ['diagnosing', 'repairing'],
 }
 const isMaintenance = computed(() => props.kind === 'maintenance')
+const isInspection = computed(() => props.kind === 'inspection')
 const currentStatus = computed(() => props.record?.status || props.record?.repairStatus)
 const nextStatuses = computed(() => transitions[currentStatus.value] || [])
 const canEdit = computed(
@@ -151,6 +168,7 @@ const finishing = computed(() => ['completed', 'resolved', 'unresolved'].include
 watch(
   () => [props.record, props.modelValue],
   () => {
+    if (!props.modelValue) return
     const record = props.record || {}
     Object.assign(form, {
       status: nextStatuses.value[0] || currentStatus.value,

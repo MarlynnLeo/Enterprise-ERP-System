@@ -28,7 +28,7 @@
       <FinanceQueryCard
         :model="templatesQuery"
         :loading="loadingTemplates"
-        @search="fetchPrintTemplates"
+        @search="handleTemplatesSearch"
         @reset="resetTemplatesQuery"
       >
         <template #basic>
@@ -61,8 +61,8 @@
       </FinanceQueryCard>
 
     <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="打印管理" :loading="loadingTemplates" :batch-actions="batchActions" :batch-loading="savingTemplate || deletingTemplate" :batch-refresh="fetchPrintTemplates"
         :data="printTemplates"
         class="w-full"
         border
@@ -88,8 +88,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="createdAt" label="创建时间" width="180"></el-table-column>
-        <el-table-column label="操作" min-width="375" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
               <el-button size="small" @click="openTemplateDialog(scope.row)" v-permission="'system:print:update'">
                 <el-icon><Edit /></el-icon> 编辑
@@ -102,8 +101,7 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -174,11 +172,15 @@
       :title="currentTemplate.id ? '编辑打印模板' : '添加打印模板'"
       mode="form"
       wide
+      :show-close="!savingTemplate"
+      :close-on-click-modal="!savingTemplate"
+      :close-on-press-escape="!savingTemplate"
     >
       <el-form
         ref="templateFormRef"
         :model="currentTemplate"
         :rules="templateRules"
+        :disabled="savingTemplate"
         label-width="120px"
       >
         <el-form-item label="模板名称" prop="name">
@@ -196,7 +198,7 @@
           </el-select>
         </el-form-item>
 
-        <el-form-item label="模板类型" prop="templateType">
+        <el-form-item label="模板类型" prop="template_type">
           <el-select v-model="currentTemplate.template_type" placeholder="选择模板类型" class="w-full">
             <el-option
               v-for="item in templateTypeOptions"
@@ -209,7 +211,7 @@
 
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="纸张大小" prop="paperSize">
+            <el-form-item label="纸张大小" prop="paper_size">
               <PaperSizeSelect v-model="currentTemplate.paper_size" placeholder="选择纸张大小" />
             </el-form-item>
           </el-col>
@@ -264,7 +266,7 @@
                 <div
                   ref="visualEditor"
                   class="visual-editor"
-                  contenteditable="true"
+                  :contenteditable="!savingTemplate"
                   @input="onVisualEditorInput"
                   v-html="sanitizedVisualContent"
                 ></div>
@@ -318,7 +320,7 @@
 
         <el-form-item label="是否默认">
           <el-switch
-            v-model="currentTemplate.isDefault"
+            v-model="currentTemplate.is_default"
             :active-value="1"
             :inactive-value="0"
             active-text="是"
@@ -339,9 +341,9 @@
 
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="templateDialogVisible = false">取消</el-button>
-          <el-button @click="previewCurrentTemplate" :disabled="!currentTemplate.content">预览当前模板</el-button>
-          <el-button v-permission="currentTemplate.id ? 'system:print:update' : 'system:print:create'" type="primary" @click="savePrintTemplate">保存</el-button>
+          <el-button :disabled="savingTemplate" @click="templateDialogVisible = false">取消</el-button>
+          <el-button @click="previewCurrentTemplate" :disabled="savingTemplate || !currentTemplate.content">预览当前模板</el-button>
+          <el-button v-permission="currentTemplate.id ? 'system:print:update' : 'system:print:create'" type="primary" :loading="savingTemplate" @click="savePrintTemplate">保存</el-button>
         </span>
       </template>
         </AppDialog>
@@ -352,11 +354,12 @@
       title="模板预览"
       mode="preview"
       content-width="full"
-      @opened="onPreviewDialogOpened"
     >
       <div class="preview-container">
         <iframe
           ref="previewIframe"
+          :srcdoc="safePreviewContent"
+          @load="onPreviewFrameLoaded"
           class="chart-box-500"
         ></iframe>
       </div>
@@ -373,7 +376,7 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, reactive, onMounted, computed, watch } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, nextTick, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Edit, View, Delete } from '@element-plus/icons-vue'
@@ -393,7 +396,8 @@ import { normalizePreviewTemplateSyntax, processTemplate } from '../../utils/hel
 // 导入公共组件
 import MarginInputs from '../../components/ui/print/MarginInputs.vue'
 import PaperSizeSelect from '../../components/ui/print/PaperSizeSelect.vue'
-import { sanitizeHtml, writeSafeHtmlDocument } from '@/utils/htmlSecurity'
+import { sanitizeHtml, sanitizePrintHtml } from '@/utils/htmlSecurity'
+import { applyPrintTypography } from '@/utils/typography'
 import { autoFitPrintDocument } from '@/utils/printAutoFit'
 import { useAuthStore } from '@/stores/auth'
 import { getCssTokenValue } from '@/utils/designTokens'
@@ -448,20 +452,11 @@ const printTemplates = ref([])
 const loadingTemplates = ref(false)
 const templatesTotal = ref(0)
 const templateDialogVisible = ref(false)
-const currentTemplate = reactive({
-  name: '',
-  module: '',
-  template_type: '',
-  content: '',
-  paper_size: 'A4',
-  orientation: 'portrait',
-  margin_top: 10,
-  margin_right: 10,
-  margin_bottom: 10,
-  margin_left: 10,
-  isDefault: 0,
-  status: 1
-})
+const currentTemplate = reactive({ ...DEFAULT_TEMPLATE })
+const savingTemplate = ref(false)
+const deletingTemplate = ref(false)
+let templateListVersion = 0
+let disposed = false
 const templateFormRef = ref(null)
 const templateRules = VALIDATION_RULES.template
 const templatesQuery = reactive({
@@ -477,6 +472,7 @@ const templatesQuery = reactive({
 const previewDialogVisible = ref(false)
 const previewContent = ref('')
 const previewIframe = ref(null)
+const safePreviewContent = computed(() => sanitizePrintHtml(previewContent.value))
 
 // 可视化编辑器
 const editMode = ref('visual')
@@ -525,6 +521,7 @@ const fetchCompanyInfo = async () => {
 
 // 保存公司信息
 const saveCompanyInfo = async () => {
+  if (savingCompanyInfo.value || !canWriteCompanySettings.value) return
   try {
     savingCompanyInfo.value = true
 
@@ -551,9 +548,11 @@ const saveCompanyInfo = async () => {
 
 // 打印模板方法
 const fetchPrintTemplates = async () => {
+  const version = ++templateListVersion
   loadingTemplates.value = true
   try {
     const response = await printService.getPrintTemplates(templatesQuery)
+    if (disposed || version !== templateListVersion) return false
 
     const parsed = parsePaginatedData(response, { enableLog: false })
     const templateData = parsed.list
@@ -566,17 +565,25 @@ const fetchPrintTemplates = async () => {
     }))
 
     templatesTotal.value = total
+    return true
   } catch (error) {
+    if (disposed || version !== templateListVersion) return false
     console.error('获取打印模板失败:', error)
     ElMessage.error('获取打印模板失败')
+    return false
   } finally {
-    loadingTemplates.value = false
+    if (version === templateListVersion) loadingTemplates.value = false
   }
+}
+
+const handleTemplatesSearch = () => {
+  templatesQuery.page = 1
+  return fetchPrintTemplates()
 }
 
 const handleTemplatesSizeChange = (val) => {
   templatesQuery.limit = val
-  fetchPrintTemplates()
+  return handleTemplatesSearch()
 }
 
 const handleTemplatesCurrentChange = (val) => {
@@ -589,30 +596,35 @@ const resetTemplatesQuery = () => {
   templatesQuery.module = ''
   templatesQuery.template_type = ''
   templatesQuery.status = ''
-  fetchPrintTemplates()
+  return handleTemplatesSearch()
 }
 
 const openTemplateDialog = (row) => {
+  if (disposed || savingTemplate.value || !authStore.hasPermission(row?.id ? 'system:print:update' : 'system:print:create')) return
+  for (const key of Object.keys(currentTemplate)) delete currentTemplate[key]
+  Object.assign(currentTemplate, DEFAULT_TEMPLATE)
   if (row) {
     // API 返回 camelCase；编辑模型使用 snake_case，统一在边界归一化。
-    Object.assign(currentTemplate, DEFAULT_TEMPLATE, {
-      ...row,
+    Object.assign(currentTemplate, {
+      id: row.id,
+      name: row.name,
+      module: row.module,
+      content: row.content,
       template_type: row.template_type ?? row.templateType ?? '',
       paper_size: row.paper_size ?? row.paperSize ?? 'A4',
       margin_top: row.margin_top ?? row.marginTop ?? 10,
       margin_right: row.margin_right ?? row.marginRight ?? 10,
       margin_bottom: row.margin_bottom ?? row.marginBottom ?? 10,
       margin_left: row.margin_left ?? row.marginLeft ?? 10,
-      isDefault: row.isDefault ?? row.is_default ?? 0,
+      is_default: Number(row.isDefault ?? row.is_default ?? 0),
+      status: Number(row.status ?? 1),
+      orientation: row.orientation,
     })
 
     // 确保orientation值正确
     if (!currentTemplate.orientation || !['portrait', 'landscape'].includes(currentTemplate.orientation)) {
       currentTemplate.orientation = 'portrait'
     }
-  } else {
-    // 新增模式，重置数据
-    Object.assign(currentTemplate, DEFAULT_TEMPLATE)
   }
 
   // 重置编辑模式
@@ -621,52 +633,48 @@ const openTemplateDialog = (row) => {
   updatePreview()
 
   templateDialogVisible.value = true
+  nextTick(() => templateFormRef.value?.clearValidate())
 }
 
 const savePrintTemplate = async () => {
-  if (!templateFormRef.value) return
-
-  await templateFormRef.value.validate(async (valid) => {
-    if (valid) {
-      try {
-        if (currentTemplate.id) {
-          // 更新
-          await printService.updatePrintTemplate(currentTemplate.id, currentTemplate)
-          ElMessage.success('更新打印模板成功')
-        } else {
-          // 新增
-          await printService.createPrintTemplate(currentTemplate)
-          ElMessage.success('添加打印模板成功')
-        }
-        templateDialogVisible.value = false
-
-        // 延迟一下再刷新列表，确保后端数据已更新
-        setTimeout(() => {
-          fetchPrintTemplates()
-        }, 500)
-      } catch (error) {
-        console.error('保存打印模板失败:', error)
-        ElMessage.error('保存打印模板失败')
-      }
-    }
-  })
+  if (disposed || savingTemplate.value || !templateDialogVisible.value || !templateFormRef.value || !authStore.hasPermission(currentTemplate.id ? 'system:print:update' : 'system:print:create')) return
+  savingTemplate.value = true
+  try {
+    const valid = await templateFormRef.value.validate().catch(() => false)
+    if (!valid || disposed) return
+    const draft = { ...currentTemplate }
+    if (draft.id) await printService.updatePrintTemplate(draft.id, draft)
+    else await printService.createPrintTemplate(draft)
+    if (disposed) return
+    ElMessage.success(draft.id ? '更新打印模板成功' : '添加打印模板成功')
+    templateDialogVisible.value = false
+    if (!draft.id) templatesQuery.page = 1
+    const refreshed = await fetchPrintTemplates()
+    if (!refreshed && !disposed) ElMessage.warning('模板已保存，列表刷新失败，请刷新重试')
+  } catch (error) {
+    if (!disposed) ElMessage.error(getApiErrorMessage(error, '保存打印模板失败'))
+  } finally {
+    savingTemplate.value = false
+  }
 }
 
-const deletePrintTemplate = (id) => {
-  ElMessageBox.confirm('确认删除此打印模板?', '提示', {
-    confirmButtonText: '确定',
-    cancelButtonText: '取消',
-    type: 'warning'
-  }).then(async () => {
-    try {
-      await printService.deletePrintTemplate(id)
-      ElMessage.success('删除成功')
-      fetchPrintTemplates()
-    } catch (error) {
-      console.error('删除打印模板失败:', error)
-      ElMessage.error('删除打印模板失败')
-    }
-  }).catch(() => {})
+const deletePrintTemplate = async (id) => {
+  if (disposed || deletingTemplate.value || !authStore.hasPermission('system:print:delete')) return
+  deletingTemplate.value = true
+  try {
+    await ElMessageBox.confirm('确认删除此打印模板?', '提示', {
+      confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning'
+    })
+    await printService.deletePrintTemplate(id)
+    if (disposed) return
+    ElMessage.success('删除成功')
+    if (printTemplates.value.length === 1 && templatesQuery.page > 1) templatesQuery.page -= 1
+    await fetchPrintTemplates()
+  } catch (error) {
+    if (!disposed && error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '删除打印模板失败'))
+  } finally {
+    deletingTemplate.value = false
+  }
 }
 
 const previewTemplate = (template) => {
@@ -684,12 +692,12 @@ const previewTemplate = (template) => {
   }
 }
 
-// 当预览对话框完全打开后，渲染 iframe 内容
-const onPreviewDialogOpened = () => {
+// Content is present when the iframe mounts; only measurement waits for load.
+const onPreviewFrameLoaded = () => {
   if (previewIframe.value && previewContent.value) {
     try {
-      writeSafeHtmlDocument(previewIframe.value.contentWindow, previewContent.value)
       const previewDocument = previewIframe.value.contentDocument
+      applyPrintTypography(previewDocument)
       const fitPreviewText = () => {
         if (previewIframe.value?.contentDocument === previewDocument) {
           autoFitPrintDocument(previewDocument)
@@ -857,6 +865,10 @@ watch(editMode, (newMode) => {
 })
 
 watch(() => currentTemplate.template_type, updatePreview)
+onBeforeUnmount(() => { disposed = true; templateListVersion += 1 })
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'system:print:delete', execute: row => printService.deletePrintTemplate(row.id) }
+]
 </script>
 
 <style scoped>

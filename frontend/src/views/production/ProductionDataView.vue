@@ -75,7 +75,8 @@
             <el-tag size="small">{{ pendingTasks.length }} 项</el-tag>
           </div>
           <div class="list-card__body">
-            <el-table :data="pendingTasks" size="small" max-height="320" stripe>
+            <el-table class="journal-table" :data="pendingTasks" size="small" max-height="320" stripe>
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column prop="code" label="任务编号" width="140" />
               <el-table-column prop="productName" label="产品" min-width="120" show-overflow-tooltip />
               <el-table-column prop="quantity" label="数量" width="80" />
@@ -101,7 +102,8 @@
             <el-tag size="small" type="success">{{ processRates.length }} 道工序</el-tag>
           </div>
           <div class="list-card__body">
-            <el-table :data="processRates" size="small" max-height="320" stripe>
+            <el-table class="journal-table" :data="processRates" size="small" max-height="320" stripe>
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column prop="name" label="工序名称" min-width="140" show-overflow-tooltip />
               <el-table-column prop="total" label="总数" width="70" />
               <el-table-column prop="completed" label="已完成" width="70" />

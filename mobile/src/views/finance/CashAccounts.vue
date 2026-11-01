@@ -20,6 +20,7 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
+  import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
 
   const router = useRouter()
 
@@ -37,9 +38,7 @@
         { label: '币种', field: (item) => item.currency || item.currencyCode || 'CNY' },
         {
           label: '余额',
-          field: (item) => item.balance ?? item.current_balance ?? 0,
-          prefix: '¥',
-          format: 'money'
+          field: item => formatFinanceMoney(item.balance ?? item.currentBalance ?? item.current_balance, financeCurrency(item))
         }
       ],
       status: {

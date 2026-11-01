@@ -216,10 +216,11 @@ describe('mobile authentication session isolation', () => {
     expect(auth.permissionsLoaded).toBe(false)
   })
 
-  test.each([1, 2])('resets the previous theme only when the profile confirms account %s', async (id) => {
-    await useTheme().setTheme('workspace', { syncServer: false })
+  test.each([1, 2])('resets the previous font preference only when the profile confirms account %s', async (id) => {
+    await useTheme().setTheme('workspace', { syncServer: false, settings: { fontSize: 18 } })
     api.get.mockResolvedValueOnce({ data: { id, username: `user-${id}` } })
     expect(await auth.fetchUserProfile()).toBe(true)
-    expect(useTheme().currentThemeName.value).toBe(id === 1 ? 'workspace' : 'kacon')
+    expect(useTheme().currentThemeName.value).toBe('workspace')
+    expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe(id === 1 ? '18px' : '14px')
   })
 })

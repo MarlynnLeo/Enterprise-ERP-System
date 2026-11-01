@@ -11,6 +11,28 @@
     <PageHeader :title="pageTitle" subtitle="管理会计凭证与分录">
       <template #actions>
         <el-button
+          v-if="unapprovedCount > 0"
+          type="success"
+          plain
+          :icon="Check"
+          :loading="entryAction === 'batch-approve'"
+          :disabled="loading || !!entryAction || batchBusy"
+          @click="handleBatchApprove"
+          v-permission="'finance:entries:approve'">
+          批量审核 ({{ unapprovedCount }})
+        </el-button>
+        <el-button
+          v-if="unpostedCount > 0"
+          type="warning"
+          plain
+          :icon="DocumentChecked"
+          :loading="entryAction === 'batch-post'"
+          :disabled="loading || !!entryAction || batchBusy"
+          @click="handleBatchPost"
+          v-permission="'finance:entries:approve'">
+          批量记账 ({{ unpostedCount }})
+        </el-button>
+        <el-button
           type="primary"
           :icon="Plus"
           @click="openEntryDialog"
@@ -47,11 +69,11 @@
         <el-form-item label="单据类型" v-if="!fixedType">
           <el-select v-model="searchForm.documentType" placeholder="选择单据类型" clearable>
             <el-option
-              v-for="type in glConfig.documentTypes"
-              :key="type"
-              :label="type"
-              :value="type"
-            />
+            v-for="type in glConfig.documentTypes"
+            :key="typeof type === 'object' ? type.value : type"
+            :label="formatDocumentType(type)"
+            :value="typeof type === 'object' ? type.value : type"
+          />
           </el-select>
         </el-form-item>
         <el-form-item label="会计期间">
@@ -104,13 +126,27 @@
           <strong>凭证序时簿</strong>
           <span class="journal-hint">单击选中分录，双击查看凭证</span>
         </div>
-        <div class="journal-actions">
+        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
           <el-button size="small" :icon="View" :disabled="!selectedEntry || loading" @click="viewEntry(selectedEntry)" v-permission="'finance:entries:view'">查看凭证</el-button>
           <el-button size="small" :icon="Check" :loading="entryAction === 'post'" :disabled="!selectedEntry || loading || !!entryAction || selectedEntry.isPosted || selectedEntry.isReversed" @click="postEntry(selectedEntry)" v-permission="'finance:entries:approve'">过账</el-button>
           <el-button size="small" :icon="RefreshLeft" :title="reversalUnavailableReason(selectedEntry)" :disabled="!selectedEntry || loading || !!entryAction || !canReverseEntry(selectedEntry)" @click="reverseEntry(selectedEntry)" v-permission="'finance:entries:approve'">冲销</el-button>
           <el-button size="small" :icon="Delete" :loading="entryAction === 'delete'" :disabled="!selectedEntry || loading || !!entryAction || selectedEntry.isPosted || selectedEntry.isReversed" @click="deleteEntry(selectedEntry)" v-permission="'finance:entries:delete'">删除</el-button>
           <el-button size="small" :icon="Refresh" :disabled="loading" @click="loadEntries">刷新</el-button>
         </div>
+        <BatchActionBar
+          v-show="checkedRows.length > 1"
+          :rows="checkedRows"
+          :actions="batchActions"
+          :refresh="loadEntries"
+          :loading="loading || !!entryAction || reverseSubmitting"
+          @complete="handleBatchComplete"
+          @busy-change="onBatchBusyChange"
+        >
+          <template #default="{ busy }">
+            <span>已勾选 {{ checkedRows.length }} 条</span>
+            <el-button size="small" :disabled="(loading || !!entryAction || reverseSubmitting) || busy" @click="loadEntries">刷新</el-button>
+          </template>
+        </BatchActionBar>
       </div>
       <div class="journal-selection" aria-live="polite">
         <template v-if="selectedEntry">
@@ -136,8 +172,10 @@
         scrollbar-always-on
         v-loading="loading"
         @row-click="selectJournalRow"
-        @row-dblclick="row => viewEntry(row.entry)"
-      >
+        @row-dblclick="viewJournalRow"
+        @selection-change="onBatchSelectionChange"
+        >
+        <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
         <el-table-column
           v-for="column in JOURNAL_COLUMNS"
           :key="column.prop"
@@ -149,7 +187,14 @@
           :class-name="column.header ? 'voucher-header-cell' : ''"
           show-overflow-tooltip
         >
-          <template #default="{ row }">{{ journalCellValue(row, column) }}</template>
+          <template #default="{ row }">
+            <template v-if="row && ['accountCode', 'accountName'].includes(column.prop) && (row.accountId || row.accountCode)">
+              <el-link type="primary" :underline="false" @click.stop="openAccountSubLedger(row)" title="穿透联查该科目明细账">
+                {{ journalCellValue(row, column) }}
+              </el-link>
+            </template>
+            <template v-else>{{ journalCellValue(row, column) }}</template>
+          </template>
         </el-table-column>
         <template #empty>{{ listError ? '凭证数据加载失败，请重试' : '暂无符合条件的凭证' }}</template>
       </el-table>
@@ -185,11 +230,37 @@
       mode="view"
       width="1000px"
       :loading="detailLoading"
+      :detail-navigation="entryDetailNavigation"
     >
       <template #header>
         <div class="dialog-header">
-          <span class="dialog-title">凭证明细</span>
-          <el-button v-permission="'finance:entries:view'" type="primary" size="small" :disabled="printLoading || detailLoading || !!detailError || !currentEntry.id" @click="handlePrint" :icon="Printer">打印凭证</el-button>
+          <div class="dialog-header-left">
+            <span class="dialog-title">凭证明细</span>
+            <span v-if="currentEntryIndex >= 0" class="dialog-page-tag">
+              第 {{ currentEntryIndex + 1 }} / {{ entriesList.length }} 条
+            </span>
+          </div>
+          <div class="dialog-header-actions">
+            <el-button
+              size="small"
+              :icon="Notebook"
+              :disabled="detailLoading || !currentEntry.id"
+              @click="handleOpenSubLedger"
+              :title="subLedgerButtonTitle"
+            >
+              明细账簿
+            </el-button>
+            <el-button
+              v-permission="'finance:entries:view'"
+              type="primary"
+              size="small"
+              :disabled="printLoading || detailLoading || !!detailError || !currentEntry.id"
+              @click="handlePrint"
+              :icon="Printer"
+            >
+              打印凭证
+            </el-button>
+          </div>
         </div>
       </template>
       <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" show-icon>
@@ -200,7 +271,18 @@
         :entry="currentEntry"
         :items="currentEntryItems"
         @open-entry="id => loadEntryDetail({ id })"
+        @select-line="handleActiveItemChange"
       />
+      <template #record-actions>
+        <template v-if="currentEntry.id && !detailError">
+          <el-button size="small" :icon="Check" :loading="entryAction === 'post'" :disabled="loading || detailLoading || !!entryAction || currentEntry.isPosted || currentEntry.isReversed" @click="postEntry(currentEntry)" v-permission="'finance:entries:approve'">过账</el-button>
+          <el-button size="small" :icon="RefreshLeft" :title="reversalUnavailableReason(currentEntry)" :disabled="loading || detailLoading || !!entryAction || !canReverseEntry(currentEntry)" @click="reverseEntry(currentEntry)" v-permission="'finance:entries:approve'">冲销</el-button>
+          <el-button size="small" :icon="Delete" :loading="entryAction === 'delete'" :disabled="loading || detailLoading || !!entryAction || currentEntry.isPosted || currentEntry.isReversed" @click="deleteEntry(currentEntry)" v-permission="'finance:entries:delete'">删除</el-button>
+        </template>
+      </template>
+      <template #footer>
+        <el-button @click="detailDialogVisible = false">关闭</el-button>
+      </template>
     </AppDialog>
 
     <!-- 冲销凭证对话框 -->
@@ -298,20 +380,24 @@
 </template>
 
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { JOURNAL_COLUMNS, buildJournalRows, journalCellValue, formatJournalAmount } from './entries/journalGrid'
-import { voucherStatus, postingMethodLabel, reversalUnavailableReason, isManualVoucher, normalizeVoucherPeriod, isOpenVoucherPeriod } from './entries/voucherPresentation'
+import { voucherStatus, postingMethodLabel, reversalUnavailableReason, isManualVoucher, normalizeVoucherPeriod, isOpenVoucherPeriod, formatDocumentType } from './entries/voucherPresentation'
 import { appendVoucherPrintAudit } from './entries/voucherPrintAudit'
+import { buildVoucherLedgerTarget } from './entries/ledgerNavigation'
 // Vue核心和路由
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { formatDate } from '@/utils/helpers/dateUtils'
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 // Element Plus
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
-import { Plus, Printer, Check, RefreshLeft, Delete, View, Refresh } from '@element-plus/icons-vue';
+import { Plus, Printer, Check, RefreshLeft, Delete, View, Refresh, Notebook, DocumentChecked } from '@element-plus/icons-vue';
 
 // Pinia Stores
 import { useFinanceStore } from '@/stores/finance';
@@ -323,6 +409,8 @@ import printService from '@/services/printService'
 import EntryFormDialog from './entries/EntryFormDialog.vue'
 import EntryVoucherSheet from './entries/EntryVoucherSheet.vue'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { isOperationRowClick } from '@/utils/tableRowView'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 
 // Props定义
 const props = defineProps({
@@ -341,6 +429,7 @@ const { glConfig } = storeToRefs(financeStore);
 
 // 路由
 const route = useRoute();
+const router = useRouter();
 
 // 页面标题
 const pageTitle = computed(() => props.fixedType || route.query.type || '会计凭证管理');
@@ -368,7 +457,18 @@ const journalTotals = computed(() => entriesList.value.reduce((totals, entry) =>
   debit: totals.debit + (Number(entry.totalDebit) || 0),
   credit: totals.credit + (Number(entry.totalCredit) || 0),
 }), { debit: 0, credit: 0 }));
-const selectJournalRow = row => { selectedRowKey.value = row.rowKey; };
+const selectJournalRow = (row, column, event) => {
+  if (loading.value || !row || isOperationRowClick(column, event)) {
+    // Element Plus updates its current row before emitting row-click.
+    journalTable.value?.setCurrentRow?.(journalRows.value.find(item => item.rowKey === selectedRowKey.value));
+    return;
+  }
+  selectedRowKey.value = row.rowKey;
+};
+const viewJournalRow = (row, column, event) => {
+  if (loading.value || !row || isOperationRowClick(column, event)) return;
+  viewEntry(row.entry);
+};
 
 // 统计数据
 const statistics = reactive({
@@ -377,6 +477,81 @@ const statistics = reactive({
   unposted: 0,
   totalAmount: 0
 });
+
+// 凭证详情列表导航（对标 Materials.vue）
+const {
+  currentIndex: currentEntryIndex,
+  previousItem: previousEntry,
+  nextItem: nextEntry,
+  hasPrevious: hasPreviousEntry,
+  hasNext: hasNextEntry,
+  setCurrentItem: setCurrentEntry
+} = useListDetailNavigation(entriesList);
+
+const currentActiveItem = ref(null);
+
+const handleActiveItemChange = (item) => {
+  currentActiveItem.value = item;
+};
+
+const handleViewPrevious = () => {
+  if (previousEntry.value) {
+    viewEntry(previousEntry.value);
+  }
+};
+
+const handleViewNext = () => {
+  if (nextEntry.value) {
+    viewEntry(nextEntry.value);
+  }
+};
+
+const entryDetailNavigation = computed(() => ({
+  hasPrevious: hasPreviousEntry.value,
+  hasNext: hasNextEntry.value,
+  loading: detailLoading.value,
+  previous: handleViewPrevious,
+  next: handleViewNext
+}));
+
+const handleDetailKeydown = (e) => {
+  if (!detailDialogVisible.value) return;
+  const activeEl = document.activeElement;
+  const isInput = activeEl && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName);
+  if (isInput) return;
+
+  if (e.key === 'PageUp' || (e.altKey && e.key === 'ArrowLeft')) {
+    e.preventDefault();
+    if (hasPreviousEntry.value && !detailLoading.value) {
+      handleViewPrevious();
+    }
+  } else if (e.key === 'PageDown' || (e.altKey && e.key === 'ArrowRight')) {
+    e.preventDefault();
+    if (hasNextEntry.value && !detailLoading.value) {
+      handleViewNext();
+    }
+  }
+};
+
+const subLedgerTarget = computed(() => {
+  const item = currentActiveItem.value || currentEntryItems.value?.[0];
+  return buildVoucherLedgerTarget(item, { entryDate: currentEntry.value?.entryDate });
+});
+
+const subLedgerButtonTitle = computed(() => {
+  const target = subLedgerTarget.value;
+  if (!target) return '当前凭证无有效分录科目';
+  return `联查 ${target.title}（期间：${target.query.startMonth}）`;
+});
+
+const handleOpenSubLedger = () => {
+  const target = subLedgerTarget.value;
+  if (!target) {
+    ElMessage.warning('当前凭证无分录或未选定有效科目');
+    return;
+  }
+  router.push(target);
+};
 
 // 详情对话框相关
 const detailDialogVisible = ref(false);
@@ -567,22 +742,6 @@ const searchForm = reactive({
   isPosted: ''
 });
 
-// 英文 document_type -> 中文显示标签
-const DOCUMENT_TYPE_LABELS = {
-  receipt: '收据',
-  invoice: '发票',
-  payment: '付款单',
-  collection: '收款单',
-  transfer: '转账单',
-  adjustment: '调整单',
-  profit_loss_transfer: '损益结转',
-  year_end_transfer: '年度结转',
-  sales_outbound: '销售出库',
-  outsourced_issue: '委外发料',
-  outsourced_receipt: '委外入库',
-  production_cost_transfer: '生产成本结转',
-  inventory_reclass: '库存重分类',
-};
 
 // API 已 camel（toGlEntryApi）
 const normalizeEntryRow = (entry) => ({
@@ -604,9 +763,11 @@ const normalizeEntryRow = (entry) => ({
   technicalId: entry.technicalId || entry.entryNumber,
   entryDate: formatDate(entry.entryDate),
   postingDate: formatDate(entry.postingDate),
-  documentType: DOCUMENT_TYPE_LABELS[entry.documentType] || entry.documentType,
+  documentType: entry.documentTypeLabel || formatDocumentType(entry.documentType),
+  documentTypeLabel: entry.documentTypeLabel || formatDocumentType(entry.documentType),
   rawDocumentType: entry.documentType,
   transactionType: entry.transactionType,
+  transactionTypeLabel: entry.transactionTypeLabel || formatDocumentType(entry.transactionType),
   transactionId: entry.transactionId,
   hasBusinessLinks: entry.hasBusinessLinks,
   documentNumber: entry.documentNumber,
@@ -798,9 +959,8 @@ const loadEntryDetail = async (request) => {
   detailRequest = request;
   detailLoading.value = true;
   detailError.value = '';
-  currentEntry.value = {};
-  currentEntryItems.value = [];
   detailDialogVisible.value = true;
+
   try {
     if (!Number.isSafeInteger(Number(request.id)) || Number(request.id) <= 0) {
       throw new Error('凭证编号无效，请重新选择凭证');
@@ -819,19 +979,26 @@ const loadEntryDetail = async (request) => {
     if (!Array.isArray(items)) throw new Error('凭证明细数据不完整，请重新加载');
     currentEntry.value = entry;
     currentEntryItems.value = items;
+    currentActiveItem.value = items[0] || null;
+    setCurrentEntry(request.row || entriesList.value.find(item => String(item.id) === String(request.id)) || entry);
     if (request.routeId && String(route.query.entryId) === request.routeId) {
       openedRouteEntryId.value = request.routeId;
     }
   } catch (error) {
     if (!isCurrent()) return;
     console.error('加载凭证明细失败:', error);
-    detailError.value = getApiErrorMessage(error, '加载凭证明细失败，请重试');
+    const message = getApiErrorMessage(error, '加载凭证明细失败，请重试');
+    if (currentEntry.value?.id) ElMessage.error(message);
+    else detailError.value = message;
   } finally {
     if (isCurrent()) detailLoading.value = false;
   }
 };
 
-const viewEntry = row => loadEntryDetail({ id: row.id, row });
+const viewEntry = (row) => {
+  if (!row) return;
+  loadEntryDetail({ id: row.id, row });
+};
 const retryEntryDetail = () => { if (detailRequest && !detailLoading.value) return loadEntryDetail(detailRequest); };
 
 const openRouteEntryDetail = () => {
@@ -841,9 +1008,102 @@ const openRouteEntryDetail = () => {
   return loadEntryDetail({ id: entryId, row, routeId: String(entryId) });
 };
 
+
+// 老 A3 经典功能：批量审核与批量记账（对标 A3 asse_sign 与 cb_sign）
+const unapprovedEntries = computed(() =>
+  batchEntryTargets.value.filter(e => !e.isPosted && !e.isReversed && (!e.status || e.status === 'draft' || e.status === 'pending' || !e.approverName))
+);
+const unapprovedCount = computed(() => unapprovedEntries.value.length);
+
+const handleBatchApprove = async () => {
+  if (loading.value || entryAction.value || batchBusy.value) return;
+  if (unapprovedCount.value === 0) {
+    ElMessage.info('当前页没有待审核的草稿凭证');
+    return;
+  }
+  const ids = unapprovedEntries.value.map(e => e.id);
+  const selectionSnapshot = [...checkedRows.value];
+  entryAction.value = 'batch-approve';
+  try {
+    await ElMessageBox.confirm(
+      `确认对${selectionSnapshot.length ? '勾选的' : '当前页的'} ${unapprovedCount.value} 张草稿凭证进行批量审核吗？`,
+      '批量审核确认',
+      { confirmButtonText: '立即审核', cancelButtonText: '取消', type: 'info' }
+    );
+    const res = await financeApi.batchApproveEntries(ids);
+    const data = res.data;
+    if (data.failedCount === 0) {
+      ElMessage.success(`批量审核全部成功，共 ${data.successCount} 张凭证已审核`);
+    } else {
+      ElMessageBox.alert(
+        `批量审核完成：成功 ${data.successCount} 张，失败 ${data.failedCount} 张。\n失败明细：${data.failedList.map(f => `凭证 #${f.id}: ${f.reason}`).join('; ')}`,
+        '批量审核结果',
+        { type: 'warning' }
+      );
+    }
+    await loadEntries();
+    if (selectionSnapshot.length) await retainBatchEntryFailures(selectionSnapshot, ids, data);
+  } catch (err) {
+    if (err !== 'cancel' && err !== 'close') {
+      ElMessage.error(getApiErrorMessage(err, '批量审核失败'));
+    }
+  } finally {
+    entryAction.value = '';
+  }
+};
+
+// 老 A3 经典功能：未过账凭证计算与批量记账
+const unpostedEntries = computed(() => batchEntryTargets.value.filter(e => !e.isPosted && !e.isReversed));
+const unpostedCount = computed(() => unpostedEntries.value.length);
+
+const handleBatchPost = async () => {
+  if (loading.value || entryAction.value || batchBusy.value) return;
+  if (unpostedCount.value === 0) {
+    ElMessage.info('当前页没有待记账的凭证');
+    return;
+  }
+  const ids = unpostedEntries.value.map(e => e.id);
+  const selectionSnapshot = [...checkedRows.value];
+  entryAction.value = 'batch-post';
+  try {
+    await ElMessageBox.confirm(
+      `确认对${selectionSnapshot.length ? '勾选的' : '当前页的'} ${unpostedCount.value} 张未过账凭证进行批量记账吗？`,
+      '批量记账确认',
+      { confirmButtonText: '立即记账', cancelButtonText: '取消', type: 'warning' }
+    );
+    const res = await financeApi.batchPostEntries(ids);
+    const data = res.data;
+    if (data.failedCount === 0) {
+      ElMessage.success(`批量记账全部成功，共 ${data.successCount} 张凭证已过账`);
+    } else {
+      ElMessageBox.alert(
+        `批量记账完成：成功 ${data.successCount} 张，失败 ${data.failedCount} 张。\n失败明细：${data.failedList.map(f => `凭证 #${f.id}: ${f.reason}`).join('; ')}`,
+        '批量记账结果',
+        { type: 'warning' }
+      );
+    }
+    await loadEntries();
+    if (selectionSnapshot.length) await retainBatchEntryFailures(selectionSnapshot, ids, data);
+  } catch (err) {
+    if (err !== 'cancel' && err !== 'close') {
+      ElMessage.error(getApiErrorMessage(err, '批量记账失败'));
+    }
+  } finally {
+    entryAction.value = '';
+  }
+};
+
+// 老 A3 经典功能：从分录行穿透联查科目明细账
+const openAccountSubLedger = (row) => {
+  if (!row?.accountId) return;
+  const period = periods.value.find(p => String(p.id) === String(row.periodId));
+  const target = buildVoucherLedgerTarget(row, { ...period, entryDate: row.entryDate });
+  if (target) router.push(target);
+};
+
 // 过账凭证
 const postEntry = async (row) => {
-  if (!row || row.isPosted || row.isReversed || entryAction.value) return;
+  if (!row || row.isPosted || row.isReversed || entryAction.value || batchBusy.value) return;
   entryAction.value = 'post';
   try {
     await ElMessageBox.confirm('确认要过账该凭证吗？过账后将无法修改或删除。', '确认过账', {
@@ -852,6 +1112,9 @@ const postEntry = async (row) => {
     await financeApi.postEntry(row.id);
     ElMessage.success('过账成功');
     await loadEntries();
+    if (detailDialogVisible.value && String(currentEntry.value.id) === String(row.id)) {
+      await loadEntryDetail({ id: row.id });
+    }
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(getApiErrorMessage(error, '过账凭证失败'));
@@ -893,7 +1156,7 @@ const resetReversalForm = (row) => {
 
 // 冲销凭证
 const reverseEntry = async (row) => {
-  if (entryAction.value || reverseSubmitting.value) return;
+  if (entryAction.value || reverseSubmitting.value || batchBusy.value) return;
   entryAction.value = 'reverse';
   try {
     if (!canReverseEntry(row)) {
@@ -958,7 +1221,8 @@ const submitReverseEntry = async () => {
 
   reverseSubmitting.value = true;
   try {
-    await financeApi.reverseEntry(reversingEntry.value.id, {
+    const entryId = reversingEntry.value.id;
+    await financeApi.reverseEntry(entryId, {
       entry_date: reversalForm.entry_date,
       posting_date: reversalForm.posting_date,
       period_id: reversalForm.period_id,
@@ -968,6 +1232,9 @@ const submitReverseEntry = async () => {
     reverseDialogVisible.value = false;
     reversingEntry.value = null;
     await loadEntries();
+    if (detailDialogVisible.value && String(currentEntry.value.id) === String(entryId)) {
+      await loadEntryDetail({ id: entryId });
+    }
   } catch (error) {
     console.error('冲销凭证失败:', error);
     ElMessage.error(getApiErrorMessage(error, '冲销凭证失败'));
@@ -978,7 +1245,7 @@ const submitReverseEntry = async () => {
 
 // 删除凭证
 const deleteEntry = async (row) => {
-  if (!row || row.isPosted || row.isReversed || entryAction.value) return;
+  if (!row || row.isPosted || row.isReversed || entryAction.value || batchBusy.value) return;
   entryAction.value = 'delete';
   try {
     await ElMessageBox.confirm('确认要删除该凭证吗？此操作不可逆。', '警告', {
@@ -986,6 +1253,9 @@ const deleteEntry = async (row) => {
     });
     await financeApi.deleteEntry(row.id);
     ElMessage.success('删除成功');
+    if (detailDialogVisible.value && String(currentEntry.value.id) === String(row.id)) {
+      detailDialogVisible.value = false;
+    }
     await loadEntries();
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
@@ -1030,6 +1300,7 @@ const handleCurrentChange = (page) => {
 onMounted(() => {
   loadPeriods();
   financeStore.loadSettings();
+  window.addEventListener('keydown', handleDetailKeydown);
 });
 
 // 监听fixedType和路由变化，重新加载数据
@@ -1051,7 +1322,27 @@ watch(detailDialogVisible, visible => {
   }
 }, { flush: 'sync' });
 
-onBeforeUnmount(() => { disposed = true; listSequence++; detailSequence++; });
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleDetailKeydown); disposed = true; listSequence++; detailSequence++; });
+
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(journalRows, journalTable, { getKey: row => String(row.id) })
+const batchActions = createFinanceBatchActions('entries', financeApi, {
+  canReverseEntry, reversalUnavailableReason, chooseDefaultReversalPeriod, formatPeriodLabel, isDateInPeriod,
+  getOpenPeriods: () => openPeriods.value,
+})
+const batchEntryTargets = computed(() => checkedRows.value.length
+  ? [...new Map(checkedRows.value.map(row => [String(row.id), row.entry || row])).values()]
+  : entriesList.value)
+watch(checkedRows, rows => {
+  if (rows.length === 1) selectedRowKey.value = rows[0].rowKey
+})
+const retainBatchEntryFailures = (selectionSnapshot, requestedIds, data) => {
+  const requested = new Set(requestedIds.map(String))
+  const failures = new Set((data.failedList || []).map(item => String(item.id)))
+  return handleBatchComplete({ results: selectionSnapshot.map(row => ({
+    row, status: !requested.has(String(row.id)) ? 'skipped' : failures.has(String(row.id)) ? 'failed' : 'success',
+  })) })
+}
 </script>
 
 <style scoped>
@@ -1177,18 +1468,53 @@ onBeforeUnmount(() => { disposed = true; listSequence++; detailSequence++; });
 }
 
 /* 打印对话框头部样式 */
+
+.dialog-header-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dialog-page-tag {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 2px 8px;
+  background-color: var(--el-fill-color-light, #f0f2f5);
+  color: var(--el-text-color-secondary, #606266);
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dialog-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
 .dialog-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   width: 100%;
-  padding-right: 40px;
+  min-width: 0;
+  padding-right: 0;
 }
 
 .dialog-title {
+  flex: 0 0 auto;
   font-size: 18px;
   font-weight: 600;
   color: var(--color-text-primary);
+  white-space: nowrap;
 }
 
 .reversal-summary {

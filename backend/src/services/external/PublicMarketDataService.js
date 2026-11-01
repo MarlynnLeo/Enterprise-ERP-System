@@ -8,7 +8,8 @@
  * 设计：任一源失败自动试下一源；全部失败抛错由上层回退缓存/配置价。
  */
 
-const { httpGet } = require('../../utils/httpClient');
+const { httpGet, httpPost } = require('../../utils/httpClient');
+const querystring = require('querystring');
 const { logger } = require('../../utils/logger');
 
 const DEFAULT_TIMEOUT = 8000;
@@ -103,125 +104,205 @@ async function fetchExchangeRate(base = 'USD', quote = 'CNY') {
   throw new Error(`All FX sources failed: ${errors.join(' | ')}`);
 }
 
-// ==================== 金属价格 ====================
+// ==================== 国内官方与权威现货行情源 ====================
 
-const TROY_OUNCE_GRAMS = 31.1034768;
-const LB_PER_METRIC_TON = 2204.62262185;
+/**
+ * 1. 长江有色金属网现货行情：铜、银
+ * 来源: https://www.ccmn.cn/cjxh.shtml
+ */
+async function fetchCcmnPrices() {
+  const postData = querystring.stringify({
+    marketVmid: '40288092327140f601327141c0560001', // 长江现货
+  });
 
-const USD_SANITY = Object.freeze({
-  GOLD: { min: 2500, max: 9000 },
-  SILVER: { min: 20, max: 200 },
-  ALUMINUM: { min: 1500, max: 8000 },
-  COPPER: { min: 4000, max: 25000 },
-});
-
-const METALS = Object.freeze({
-  GOLD: {
-    name: '黄金',
-    unitUsd: 'oz',
-    sources: [
-      { name: 'gold-api:XAU', fetch: () => fetchGoldApiSpot('XAU') },
-      { name: 'yahoo:GC=F', fetch: () => fetchYahooQuote('GC=F') },
-    ],
-  },
-  SILVER: {
-    name: '白银',
-    unitUsd: 'oz',
-    sources: [
-      { name: 'gold-api:XAG', fetch: () => fetchGoldApiSpot('XAG') },
-      { name: 'yahoo:SI=F', fetch: () => fetchYahooQuote('SI=F') },
-    ],
-  },
-  ALUMINUM: {
-    name: '铝',
-    unitUsd: 'ton',
-    sources: [{ name: 'yahoo:ALI=F', fetch: () => fetchYahooQuote('ALI=F') }],
-  },
-  COPPER: {
-    name: '铜',
-    unitUsd: 'lb',
-    sources: [{ name: 'yahoo:HG=F', fetch: () => fetchYahooQuote('HG=F') }],
-  },
-});
-
-function assertUsdRange(symbol, usdPrice) {
-  const bound = USD_SANITY[symbol];
-  const value = Number(usdPrice);
-  if (!bound) return value;
-  if (!Number.isFinite(value) || value < bound.min || value > bound.max) {
-    throw new Error(`${symbol} usd ${value} outside ${bound.min}-${bound.max}`);
-  }
-  return value;
-}
-
-async function fetchYahooQuote(ticker) {
-  const data = await getJson(
-    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}`,
-    null,
-    10000
-  );
-  const meta = data?.chart?.result?.[0]?.meta;
-  const price = meta?.regularMarketPrice ?? meta?.previousClose;
-  if (!Number.isFinite(Number(price))) {
-    throw new Error(`Yahoo quote missing for ${ticker}`);
-  }
-  return { price: Number(price), source: `yahoo:${ticker}` };
-}
-
-async function fetchGoldApiSpot(code) {
-  const data = await getJson(`https://api.gold-api.com/price/${code}`, null, 8000);
-  const price = Number(data?.price);
-  if (!Number.isFinite(price) || price <= 0) {
-    throw new Error(`gold-api missing ${code}`);
-  }
-  return { price, source: `gold-api:${code}` };
-}
-
-async function fetchMetalUsd(symbol) {
-  const def = METALS[symbol];
-  const errors = [];
-  for (const src of def.sources) {
-    try {
-      const quote = await src.fetch();
-      let usd = quote.price;
-      if (def.unitUsd === 'lb') usd *= LB_PER_METRIC_TON;
-      return { usdPerUnit: assertUsdRange(symbol, usd), source: quote.source || src.name };
-    } catch (error) {
-      errors.push(`${src.name}: ${error.message}`);
-      logger.warn(`[PublicMarket] ${symbol} ${src.name} failed: ${error.message}`);
+  const response = await httpPost(
+    'https://www.ccmn.cn/shop/historyData/getCorpStmarketPriceList',
+    postData,
+    {
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'User-Agent': UA['User-Agent'],
+        'X-Requested-With': 'XMLHttpRequest',
+        Referer: 'https://www.ccmn.cn/cjxh.shtml',
+      },
+      timeout: 10000,
+      retries: 1,
     }
+  );
+
+  const json = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+  if (!json?.success || !Array.isArray(json?.body?.priceList)) {
+    throw new Error('长江有色网返回数据结构异常');
   }
-  throw new Error(errors.join(' | '));
+
+  const list = json.body.priceList;
+  const copperItem = list.find(
+    (item) => item.productSortName === '1#铜' || item.productSortName?.includes('铜')
+  );
+  const silverItem = list.find(
+    (item) => item.productSortName === '1#白银' || item.productSortName?.includes('白银')
+  );
+
+  const result = {};
+
+  if (copperItem && Number.isFinite(Number(copperItem.avgPrice))) {
+    const avgPrice = Number(copperItem.avgPrice);
+    const change = Number(copperItem.highsLowsAmount || 0);
+    const prevPrice = avgPrice - change;
+    const changePercent = prevPrice > 0 ? (change / prevPrice) * 100 : 0;
+    result.COPPER = {
+      name: '铜',
+      symbol: 'COPPER',
+      price: avgPrice,
+      change,
+      changePercent: parseFloat(changePercent.toFixed(2)),
+      unit: '¥/吨',
+      source: 'ccmn:长江现货',
+    };
+  }
+
+  if (silverItem && Number.isFinite(Number(silverItem.avgPrice))) {
+    const rawAvgPrice = Number(silverItem.avgPrice);
+    // 长江白银现货单位为 元/千克，换算为 元/克 (除以 1000)
+    const price = rawAvgPrice / 1000;
+    const change = Number(silverItem.highsLowsAmount || 0) / 1000;
+    const prevPrice = price - change;
+    const changePercent = prevPrice > 0 ? (change / prevPrice) * 100 : 0;
+    result.SILVER = {
+      name: '白银',
+      symbol: 'SILVER',
+      price: parseFloat(price.toFixed(3)),
+      change: parseFloat(change.toFixed(3)),
+      changePercent: parseFloat(changePercent.toFixed(2)),
+      unit: '¥/克',
+      source: 'ccmn:长江现货',
+    };
+  }
+
+  return result;
 }
 
 /**
- * 拉取金属人民币价。金/银优先现货，失败再期货；铝/铜走期货。
+ * 2. 上海黄金交易所：黄金延时行情
+ * 来源: https://www.sge.com.cn/sjzx/yshqbg
  */
-async function fetchMetalPricesCny(usdCnyRate) {
-  if (!Number.isFinite(Number(usdCnyRate)) || usdCnyRate <= 0) {
-    throw new Error('usdCnyRate required');
+async function fetchSgeGoldPrice() {
+  const response = await httpGet('https://www.sge.com.cn/sjzx/yshqbg', {
+    headers: UA,
+    timeout: 10000,
+    retries: 1,
+  });
+
+  const html = String(response.data || '');
+  // 正则提取 Au99.99 所在的行数据：<td align="center" height="40">Au99.99</td>s*<td align="center"><span[^>]*>([0-9.]+)</span></td>
+  const regex =
+    /<td[^>]*>\s*Au99\.99\s*<\/td>\s*<td[^>]*>\s*(?:<span[^>]*>)?\s*([0-9.]+)\s*(?:<\/span>)?\s*<\/td>/i;
+  const match = html.match(regex);
+  if (!match) {
+    throw new Error('未在上海黄金交易所行情页匹配到 Au99.99 价格');
   }
+
+  const price = parseFloat(match[1]);
+  if (!Number.isFinite(price) || price <= 0) {
+    throw new Error('Au99.99 价格数据无效: ' + match[1]);
+  }
+
+  return {
+    GOLD: {
+      name: '黄金',
+      symbol: 'GOLD',
+      price: parseFloat(price.toFixed(2)),
+      unit: '¥/克',
+      source: 'sge:Au99.99',
+    },
+  };
+}
+
+/**
+ * 3. 江西保太集团官网：铝价（楷鑫专用 ADC12 销售价格）
+ * 来源: https://baotaigroup.com.cn/#
+ */
+async function fetchBaotaiAluminumPrice() {
+  const response = await httpGet('https://baotaigroup.com.cn/', {
+    headers: UA,
+    timeout: 10000,
+    retries: 1,
+  });
+
+  const html = String(response.data || '');
+  // 匹配 ADC12 铝合金锭销售价格（今日价格与昨日价格）
+  const regex =
+    /class="table_mid_item1[^"]*"[^>]*>\s*ADC12\s*<\/p>\s*<p class="table_mid_item2[^"]*"[^>]*><b>\s*([0-9.]+)\s*<\/b><\/p>\s*<p class="table_mid_item3[^"]*"[^>]*><b>\s*([0-9.]+)\s*<\/b><\/p>/i;
+  const match = html.match(regex);
+  if (!match) {
+    throw new Error('未在保太集团官网匹配到 ADC12 铝合金价格');
+  }
+
+  const todayPrice = parseFloat(match[1]);
+  const yesterdayPrice = parseFloat(match[2]);
+  if (!Number.isFinite(todayPrice) || todayPrice <= 0) {
+    throw new Error('保太 ADC12 铝价无效: ' + match[1]);
+  }
+
+  const change = todayPrice - yesterdayPrice;
+  const changePercent = yesterdayPrice > 0 ? (change / yesterdayPrice) * 100 : 0;
+
+  return {
+    ALUMINUM: {
+      name: '铝',
+      symbol: 'ALUMINUM',
+      price: parseFloat(todayPrice.toFixed(2)),
+      change: parseFloat(change.toFixed(2)),
+      changePercent: parseFloat(changePercent.toFixed(2)),
+      unit: '¥/吨',
+      source: 'baotai:ADC12(楷鑫专用)',
+    },
+  };
+}
+
+/**
+ * 聚合拉取国内指定官方/权威渠道的金属价格
+ * - 铜、白银: 长江有色金属现货网 (ccmn)
+ * - 黄金: 上海黄金交易所延时行情 (sge)
+ * - 铝: 保太集团官网 ADC12 (baotai 楷鑫专用)
+ */
+async function fetchDomesticMetalPrices() {
   const result = {};
   const errors = [];
 
-  for (const [symbol, def] of Object.entries(METALS)) {
-    try {
-      const quote = await fetchMetalUsd(symbol);
-      result[symbol] = {
-        price: quote.usdPerUnit * usdCnyRate,
-        usdPrice: quote.usdPerUnit,
-        source: quote.source,
-        name: def.name,
-        unit: def.unitUsd === 'oz' ? '¥/盎司' : '¥/吨',
-      };
-    } catch (error) {
-      errors.push(`${symbol}: ${error.message}`);
-    }
+  // 并行获取
+  const [ccmnRes, sgeRes, baotaiRes] = await Promise.allSettled([
+    fetchCcmnPrices(),
+    fetchSgeGoldPrice(),
+    fetchBaotaiAluminumPrice(),
+  ]);
+
+  if (ccmnRes.status === 'fulfilled') {
+    if (ccmnRes.value.COPPER) result.COPPER = ccmnRes.value.COPPER;
+    if (ccmnRes.value.SILVER) result.SILVER = ccmnRes.value.SILVER;
+  } else {
+    errors.push(`CCMN: ${ccmnRes.reason?.message}`);
+    logger.warn(`[PublicMarket] 长江现货抓取失败: ${ccmnRes.reason?.message}`);
+  }
+
+  if (sgeRes.status === 'fulfilled') {
+    if (sgeRes.value.GOLD) result.GOLD = sgeRes.value.GOLD;
+  } else {
+    errors.push(`SGE: ${sgeRes.reason?.message}`);
+    logger.warn(`[PublicMarket] 上金所黄金抓取失败: ${sgeRes.reason?.message}`);
+  }
+
+  if (baotaiRes.status === 'fulfilled') {
+    if (baotaiRes.value.ALUMINUM) result.ALUMINUM = baotaiRes.value.ALUMINUM;
+  } else {
+    errors.push(`Baotai: ${baotaiRes.reason?.message}`);
+    logger.warn(`[PublicMarket] 保太集团铝价抓取失败: ${baotaiRes.reason?.message}`);
   }
 
   if (Object.keys(result).length === 0) {
-    throw new Error(`All metal sources failed: ${errors.join(' | ')}`);
+    throw new Error(`国内金属行情全部获取失败: ${errors.join(' | ')}`);
   }
+
   return result;
 }
 
@@ -284,11 +365,9 @@ async function fetchWttrIn(city) {
 }
 
 module.exports = {
+  fetchDomesticMetalPrices,
   fetchExchangeRate,
-  fetchMetalPricesCny,
   fetchOpenMeteoCurrent,
   fetchWttrIn,
   FX_SOURCES,
-  METALS,
-  TROY_OUNCE_GRAMS,
 };

@@ -16,6 +16,7 @@ const { calculateLines } = require('../../../utils/money');
 const { parsePagination } = require('../../../utils/safePagination');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const { SALES_QUOTATION_TRANSITIONS } = require('../../../constants/statusRegistry');
+const retryDeadlockedTransaction = require('../../../utils/retryDeadlockedTransaction');
 const {
   validationError,
   assertSalesLineQuantities,
@@ -288,7 +289,7 @@ exports.getSalesQuotation = async (req, res) => {
   }
 };
 
-exports.createSalesQuotation = async (req, res) => {
+const createSalesQuotationRecord = async (req) => {
   // 获取数据库连接
   const conn = await getConnection();
 
@@ -378,30 +379,34 @@ exports.createSalesQuotation = async (req, res) => {
     // 提交事务
     await conn.commit();
 
-    ResponseHandler.success(
-      res,
-      {
-        id: quotationId,
-        quotation_no: quotationNo,
-        message: 'Quotation created successfully',
-      },
-      '创建成功',
-      201
-    );
+    return {
+      id: quotationId,
+      quotation_no: quotationNo,
+      message: 'Quotation created successfully',
+    };
   } catch (error) {
     // 回滚事务
     await conn.rollback();
-    logger.error('Error creating sales quotation:', error);
-    ResponseHandler.error(
-      res,
-      error.message || 'Error creating sales quotation',
-      'SERVER_ERROR',
-      error.statusCode || 500,
-      error
-    );
+    throw error;
   } finally {
     // 释放连接
     conn.release();
+  }
+};
+
+exports.createSalesQuotation = async (req, res) => {
+  try {
+    const quotation = await retryDeadlockedTransaction(() => createSalesQuotationRecord(req));
+    return ResponseHandler.success(res, quotation, '创建成功', 201);
+  } catch (error) {
+    logger.error('Error creating sales quotation:', error);
+    return ResponseHandler.error(
+      res,
+      error.message || 'Error creating sales quotation',
+      error.code || 'SERVER_ERROR',
+      error.statusCode || 500,
+      error
+    );
   }
 };
 

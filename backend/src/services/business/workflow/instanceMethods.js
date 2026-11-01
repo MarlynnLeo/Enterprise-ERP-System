@@ -523,7 +523,8 @@ module.exports = {
 
   /** 查询我发起的审批 */
   async getMyInitiated(userId, params = {}) {
-    const { status, page = 1, pageSize = 20 } = params;
+    const { status, page = 1 } = params;
+    const pageSize = params.page_size ?? params.pageSize ?? 20;
     const pagination = parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
     let where = 'WHERE wi.initiator_id = ? AND wi.deleted_at IS NULL';
     const values = [userId];
@@ -552,7 +553,8 @@ module.exports = {
 
   /** 查询我待审批的 */
   async getMyPending(userId, params = {}) {
-    const { page = 1, pageSize = 20 } = params;
+    const { page = 1 } = params;
+    const pageSize = params.page_size ?? params.pageSize ?? 20;
     const pagination = parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
 
     const businessStatusSql = this._buildPendingBusinessStatusSql();

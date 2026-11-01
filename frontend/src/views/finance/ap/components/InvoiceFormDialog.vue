@@ -25,9 +25,9 @@
             <el-table-column label="数量" width="120"><template #default="{ row }"><el-input-number v-model="row.quantity" :min="0.0001" :precision="4" :controls="false" class="w-full" @change="recalculate(row)" /></template></el-table-column>
             <el-table-column label="单价" width="120"><template #default="{ row }"><el-input-number v-model="row.unitPrice" :min="0" :precision="4" :controls="false" class="w-full" @change="recalculate(row)" /></template></el-table-column>
             <el-table-column label="金额" width="110"><template #default="{ row }">{{ formatSettlementAmount(lineAmount(row), form) }}</template></el-table-column>
-            <el-table-column label="操作" min-width="70" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"><template #default="{ $index }"><el-button type="danger" size="small" @click="editable.items.splice($index, 1)">删除</el-button></template></el-table-column>
+            <el-table-column label="操作" min-width="70" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"><template #default="{ $index }"><el-button v-permission="form.id ? 'finance:ap:update' : 'finance:ap:create'" type="danger" size="small" @click="editable.items.splice($index, 1)">删除</el-button></template></el-table-column>
           </el-table>
-          <el-button class="mt-md" @click="addItem">添加明细项</el-button>
+          <el-button v-permission="form.id ? 'finance:ap:update' : 'finance:ap:create'" class="mt-md" @click="addItem">添加明细项</el-button>
         </div>
       </el-form-item>
       <el-form-item label="税率" prop="taxRate"><el-select v-model="editable.taxRate"><el-option v-for="rate in financeStore.vatRateOptions" :key="rate" :value="rate" :label="financeStore.formatTaxRate(rate)" /></el-select></el-form-item>

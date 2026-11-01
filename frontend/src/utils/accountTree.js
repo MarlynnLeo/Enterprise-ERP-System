@@ -58,12 +58,14 @@ export function filterAccountTree(tree, filters) {
   const code = String(filters.account_code || '').trim().toLowerCase();
   const name = String(filters.account_name || '').trim().toLowerCase();
   const type = filters.account_type;
-  if (!code && !name && !type) return tree;
+  const charVal = filters.account_char;
+  if (!code && !name && !type && !charVal) return tree;
 
   const filterNodes = nodes => nodes.flatMap(node => {
     const matches = String(node.accountCode).toLowerCase().includes(code)
       && String(node.accountName).toLowerCase().includes(name)
-      && (!type || node.accountType === type);
+      && (!type || node.accountType === type)
+      && (!charVal || node.accountChar === charVal);
     if (matches) return [node];
     const children = filterNodes(node.children || []);
     return children.length ? [{ ...node, children }] : [];

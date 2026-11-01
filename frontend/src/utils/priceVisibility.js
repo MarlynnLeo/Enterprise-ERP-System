@@ -20,6 +20,7 @@ export const MATERIAL_PRICE_UPDATE_PERMISSIONS = [
   'finance:cost:update',
   'purchase:price:update',
   'sales:price:update',
+  'inventory:value:update',
 ]
 
 export function canViewMaterialPrices(hasPermission) {

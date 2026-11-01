@@ -223,7 +223,7 @@ class ReconciliationModel {
   static async getMatchedTransactions(statementItemId) {
     const itemId = requirePositiveInteger(statementItemId, 'statementItemId');
     const [rows] = await db.pool.execute(
-      `SELECT bt.*
+      `SELECT bt.id, bt.transaction_number, bt.bank_account_id, bt.transaction_date, bt.transaction_type, bt.amount, bt.reference_number, bt.description, bt.is_reconciled, bt.reconciliation_date, bt.related_party, bt.created_at, bt.updated_at, bt.created_by, bt.updated_by, bt.related_invoice_id, bt.related_invoice_type, bt.tax_return_id, bt.gl_entry_id, bt.audit_status, bt.auditor_id, bt.audit_time, bt.audit_remark, bt.submitted_by, bt.submitted_at, bt.reconcile_confirmed_by, bt.reconcile_confirmed_at, bt.status, bt.approved_by, bt.approved_at, bt.reject_reason, bt.category, bt.payment_method
        FROM bank_reconciliation_matches m
        JOIN bank_transactions bt ON bt.id = m.bank_transaction_id
        WHERE m.statement_item_id = ?
@@ -248,7 +248,7 @@ class ReconciliationModel {
 
     const item = items[0];
     const [rows] = await db.pool.execute(
-      `SELECT bt.*
+      `SELECT bt.id, bt.transaction_number, bt.bank_account_id, bt.transaction_date, bt.transaction_type, bt.amount, bt.reference_number, bt.description, bt.is_reconciled, bt.reconciliation_date, bt.related_party, bt.created_at, bt.updated_at, bt.created_by, bt.updated_by, bt.related_invoice_id, bt.related_invoice_type, bt.tax_return_id, bt.gl_entry_id, bt.audit_status, bt.auditor_id, bt.audit_time, bt.audit_remark, bt.submitted_by, bt.submitted_at, bt.reconcile_confirmed_by, bt.reconcile_confirmed_at, bt.status, bt.approved_by, bt.approved_at, bt.reject_reason, bt.category, bt.payment_method
        FROM bank_transactions bt
        LEFT JOIN bank_reconciliation_matches m ON m.bank_transaction_id = bt.id
        WHERE bt.bank_account_id = ?
@@ -330,7 +330,7 @@ class ReconciliationModel {
 
       const placeholders = transactionIds.map(() => '?').join(',');
       const [transactions] = await connection.execute(
-        `SELECT bt.*, m.id AS existing_match_id
+        `SELECT bt.id, bt.transaction_number, bt.bank_account_id, bt.transaction_date, bt.transaction_type, bt.amount, bt.reference_number, bt.description, bt.is_reconciled, bt.reconciliation_date, bt.related_party, bt.created_at, bt.updated_at, bt.created_by, bt.updated_by, bt.related_invoice_id, bt.related_invoice_type, bt.tax_return_id, bt.gl_entry_id, bt.audit_status, bt.auditor_id, bt.audit_time, bt.audit_remark, bt.submitted_by, bt.submitted_at, bt.reconcile_confirmed_by, bt.reconcile_confirmed_at, bt.status, bt.approved_by, bt.approved_at, bt.reject_reason, bt.category, bt.payment_method, m.id AS existing_match_id
          FROM bank_transactions bt
          LEFT JOIN bank_reconciliation_matches m ON m.bank_transaction_id = bt.id
          WHERE bt.id IN (${placeholders}) AND bt.bank_account_id = ?

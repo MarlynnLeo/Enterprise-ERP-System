@@ -226,7 +226,7 @@ async function assertEntryAuxiliaries(
       'deleted_at IS NULL AND (is_active = 1 OR is_active IS NULL)',
       '成本中心',
     ],
-    ['customer_id', 'customers', 'status = 1', '客户'],
+    ['customer_id', 'customers', "CAST(status AS CHAR) IN ('1','active')", '客户'],
     ['supplier_id', 'suppliers', 'status = 1', '供应商'],
     ['employee_id', 'users', 'status = 1', '员工', 'user'],
     ['employee_id', 'hr_employees', "employment_status = 'active'", '员工', 'hr'],

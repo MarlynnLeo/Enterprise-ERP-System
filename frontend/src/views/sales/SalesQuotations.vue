@@ -82,15 +82,16 @@
       </el-card>
       </div>
     <!-- 报价单表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="销售报价管理" :loading="loading" :batch-actions="batchActions" :batch-refresh="fetchData"
+        ref="quotationTableRef"
         :data="quotations"
         border
         class="table-row-click w-full"
         v-loading="loading"
         table-layout="fixed"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <template #empty>
           <EmptyState description="暂无报价单数据" />
         </template>
@@ -120,11 +121,9 @@
             <el-tag :type="getStatusType(scope.row.status)">{{ getStatusLabel(scope.row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="350" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
-              
+
               <el-button
                 v-if="scope.row.status === 'draft'"
                 size="small"
@@ -163,8 +162,7 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
       <!-- 分页 -->
       <div class="pagination-container">
         <el-pagination
@@ -183,13 +181,13 @@
     </el-card>
 
     <!-- 创建/编辑报价单对话框 -->
-    <AppDialog
+    <AppDialog :loading="dialogLoading || quotationSaving"
       v-model="dialogVisible"
       :title="dialogType === 'create' ? '创建报价单' : '编辑报价单'"
       mode="form"
       wide
     >
-      <div v-loading="dialogLoading">
+      <div :aria-busy="dialogLoading">
       <el-form :model="quotationForm" ref="quotationFormRef" :rules="rules" label-width="100px">
         <el-form-item label="客户" prop="customerId">
           <el-select
@@ -378,7 +376,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button v-permission="dialogType === 'create' ? 'sales:quotations:create' : 'sales:quotations:update'" type="primary" @click="submitQuotation" :loading="dialogLoading">保存</el-button>
+          <el-button v-permission="dialogType === 'create' ? 'sales:quotations:create' : 'sales:quotations:update'" type="primary" @click="submitQuotation" :loading="quotationSaving" :disabled="dialogLoading">保存</el-button>
         </span>
       </template>
         </AppDialog>
@@ -389,8 +387,11 @@
       mode="view"
       content-width="wide"
       :detail-navigation="quotationViewNavigation"
+      :detail-source="quotationTableRef"
+      :detail-record="currentQuotation"
+      :detail-loading="viewDialogLoading"
     >
-      <div v-loading="viewDialogLoading">
+      <div :aria-busy="viewDialogLoading">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="报价单号">{{ currentQuotation.quotationNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="客户名称">{{ currentQuotation.customerName || '-' }}</el-descriptions-item>
@@ -430,7 +431,7 @@ import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { formatDate, formatDateTime } from '@/utils/helpers/dateUtils'
 import { formatCurrency } from '@/utils/helpers/formatters'
 import dayjs from 'dayjs'
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch, onBeforeUnmount, onDeactivated } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { baseDataApi, salesApi } from '@/api'
@@ -476,11 +477,25 @@ const customers = ref([])
 const customerLoading = ref(false)
 const dialogVisible = ref(false)
 const dialogLoading = ref(false)
+const quotationSaving = ref(false)
 const dialogType = ref('create')
 const quotationFormRef = ref(null)
+const quotationTableRef = ref(null)
 // 查看对话框控制
 const viewDialogVisible = ref(false)
 const viewDialogLoading = ref(false)
+let detailRequestSequence = 0
+let detailLoadedForSession = false
+let editRequestSequence = 0
+watch(viewDialogVisible, visible => {
+  if (!visible) { detailLoadedForSession = false; detailRequestSequence += 1; viewDialogLoading.value = false }
+}, { flush: 'sync' })
+watch(dialogVisible, visible => {
+  if (!visible) { editRequestSequence += 1; dialogLoading.value = false }
+}, { flush: 'sync' })
+const invalidateDialogs = () => { detailRequestSequence += 1; editRequestSequence += 1 }
+onBeforeUnmount(invalidateDialogs)
+onDeactivated(() => { invalidateDialogs(); viewDialogVisible.value = false; dialogVisible.value = false })
 const currentQuotation = ref({
   quotationNo: '',
   customerName: '',
@@ -766,6 +781,9 @@ const calculateTotalAmount = () => {
 }
 // 显示创建对话框
 const showCreateDialog = () => {
+  if (quotationSaving.value) return
+  editRequestSequence += 1
+  dialogLoading.value = false
   dialogType.value = 'create'
   selectedProductId.value = '' // 重置选中的产品ID
   quotationForm.value = {
@@ -786,61 +804,89 @@ const showCreateDialog = () => {
 }
 // 提交报价单
 const submitQuotation = async () => {
-  if (!quotationFormRef.value) return
-
-  await quotationFormRef.value.validate(async (valid) => {
-    if (valid) {
-      try {
-        dialogLoading.value = true
-
-        const invalidPriceItem = quotationForm.value.items.find(item => toMoneyNumber(item.quantity) > 0 && toMoneyNumber(item.unitPrice) === null)
-        if (invalidPriceItem) {
-          ElMessage.error(`产品 ${invalidPriceItem.productName || invalidPriceItem.productId || ''} 缺少有效单价，无法保存报价`)
-          dialogLoading.value = false
-          return
-        }
-
-        // 计算总金额
-        const totalAmount = quotationForm.value.items.reduce((sum, item) => {
-          return sum + ((toMoneyNumber(item.quantity) || 0) * (toMoneyNumber(item.unitPrice) || 0))
-        }, 0)
-
-        // 构建提交数据
-        const quotationData = {
-          quotation: {
-            customerId: quotationForm.value.customerId,
-            remarks: quotationForm.value.remarks,
-            totalAmount: totalAmount,
-            validityDate: quotationForm.value.validityDate,
-            status: 'draft'
-          },
-          items: quotationForm.value.items.map(item => ({
-            productId: item.productId,
-            quantity: toMoneyNumber(item.quantity) || 0,
-            unitPrice: toMoneyNumber(item.unitPrice),
-            totalPrice: (toMoneyNumber(item.quantity) || 0) * (toMoneyNumber(item.unitPrice) || 0)
-          }))
-        }
-
-        if (dialogType.value === 'create') {
-          await salesApi.createQuotation(quotationData)
-          ElMessage.success('报价单创建成功')
-        } else {
-          await salesApi.updateQuotation(quotationForm.value.id, quotationData)
-          ElMessage.success('报价单更新成功')
-        }
-
-        dialogVisible.value = false
-        fetchData() // 刷新数据
-      } catch (error) {
-        console.error('保存报价单失败:', error)
-        ElMessage.error('保存报价单失败')
-      } finally {
-        dialogLoading.value = false
-      }
+  if (!dialogVisible.value || !quotationFormRef.value || dialogLoading.value || quotationSaving.value) return
+  quotationSaving.value = true
+  try {
+    const valid = await quotationFormRef.value.validate().catch(() => false)
+    if (!valid) return
+    if (!quotationForm.value.items.length) {
+      ElMessage.error('请添加至少一项报价产品')
+      return
     }
-  })
+    const invalidLine = quotationForm.value.items.findIndex(
+      (item) => !item.productId || toMoneyNumber(item.quantity) === null || toMoneyNumber(item.quantity) <= 0
+    )
+    if (invalidLine >= 0) {
+      ElMessage.error(`第 ${invalidLine + 1} 行请选择产品并填写有效的正数数量`)
+      return
+    }
+    const invalidPriceItem = quotationForm.value.items.find(
+      (item) => toMoneyNumber(item.unitPrice) === null || toMoneyNumber(item.unitPrice) < 0
+    )
+    if (invalidPriceItem) {
+      ElMessage.error(
+        `产品 ${invalidPriceItem.productName || invalidPriceItem.productId || ''} 缺少有效单价，无法保存报价`
+      )
+      return
+    }
+
+    // 计算总金额
+    const totalAmount = quotationForm.value.items.reduce((sum, item) => {
+      return sum + (toMoneyNumber(item.quantity) || 0) * (toMoneyNumber(item.unitPrice) || 0)
+    }, 0)
+
+    // 构建提交数据
+    const quotationData = {
+      quotation: {
+        customerId: quotationForm.value.customerId,
+        remarks: quotationForm.value.remarks,
+        totalAmount: totalAmount,
+        validityDate: quotationForm.value.validityDate,
+        status: 'draft'
+      },
+      items: quotationForm.value.items.map((item) => ({
+        productId: item.productId,
+        quantity: toMoneyNumber(item.quantity) || 0,
+        unitPrice: toMoneyNumber(item.unitPrice),
+        totalPrice: (toMoneyNumber(item.quantity) || 0) * (toMoneyNumber(item.unitPrice) || 0)
+      }))
+    }
+
+    if (dialogType.value === 'create') {
+      await salesApi.createQuotation(quotationData)
+      ElMessage.success('报价单创建成功')
+    } else {
+      await salesApi.updateQuotation(quotationForm.value.id, quotationData)
+      ElMessage.success('报价单更新成功')
+    }
+
+    dialogVisible.value = false
+    fetchData() // 刷新数据
+  } catch (error) {
+    console.error('保存报价单失败:', error)
+    ElMessage.error('保存报价单失败')
+  } finally {
+    quotationSaving.value = false
+  }
 }
+
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'sales:quotations:delete',
+    canRun: row => row.status === 'draft', execute: row => salesApi.deleteQuotation(row.id) },
+  { key: 'confirm', label: '确认', type: 'success', permission: 'sales:quotations:update',
+    canRun: row => row.status === 'draft', execute: async row => {
+      const response = await salesApi.getQuotation(row.id)
+      const current = response.data
+      if (current?.status !== 'draft') throw new Error('报价单状态已变化，请刷新后重试')
+      return salesApi.updateQuotation(row.id, { quotation: { customerId: current.customerId,
+        totalAmount: current.totalAmount, validityDate: current.validityDate, remarks: current.remarks || '', status: 'accepted' }, items: current.items || [] })
+    } },
+  { key: 'convert', label: '下推销售订单', type: 'success', permission: 'sales:quotations:update',
+    canRun: row => row.status === 'accepted' && !row.orderId,
+    description: '每张报价单分别生成销售订单，并按库存缺口办理备货。',
+    execute: row => salesApi.convertQuotationToOrder(row.id),
+    successMessage: response => response?.data?.followUp?.status === 'failed' ? `订单已生成；${response.data.followUp.message || '备货处理失败，请检查配置'}` : '销售订单已生成' }
+]
 // 删除报价单
 const handleDelete = async (row) => {
   try {
@@ -898,15 +944,19 @@ const _refreshData = () => {
 }
 // 查看报价单详情
 const handleView = async (row) => {
+  const request = ++detailRequestSequence
+  const keepDetail = detailLoadedForSession
   viewDialogVisible.value = true
   viewDialogLoading.value = true
   try {
     // 获取报价单详情
     const response = await salesApi.getQuotation(row.id)
+    if (request !== detailRequestSequence || !viewDialogVisible.value) return
     if (response && response.data) {
       const quotation = response.data
       // 设置查看数据
       currentQuotation.value = {
+        id: quotation.id || row.id,
         quotationNo: quotation.quotationNo || '-',
         customerName: quotation.customerName || '-',
         validityDate: quotation.validityDate || '',
@@ -917,12 +967,15 @@ const handleView = async (row) => {
         items: quotation.items || []
       }
       setCurrentViewQuotation(row)
+      detailLoadedForSession = true
     }
   } catch (error) {
+    if (request !== detailRequestSequence || !viewDialogVisible.value) return
     console.error('获取报价单详情失败:', error)
     ElMessage.error('获取报价单详情失败')
+    if (!keepDetail) viewDialogVisible.value = false
   } finally {
-    viewDialogLoading.value = false
+    if (request === detailRequestSequence) viewDialogLoading.value = false
   }
 }
 
@@ -943,6 +996,8 @@ const quotationViewNavigation = computed(() => ({
 }))
 // 编辑报价单
 const handleEdit = async (row) => {
+  if (quotationSaving.value) return
+  const request = ++editRequestSequence
   dialogType.value = 'edit'
   dialogVisible.value = true
   dialogLoading.value = true
@@ -950,6 +1005,7 @@ const handleEdit = async (row) => {
 
   try {
     const response = await salesApi.getQuotation(row.id)
+    if (request !== editRequestSequence || !dialogVisible.value) return
     if (response && response.data) {
       const quotationData = response.data
       quotationForm.value = {
@@ -975,11 +1031,12 @@ const handleEdit = async (row) => {
       products.value = [...new Map([...products.value, ...selectedProducts].map(product => [Number(product.id), product])).values()]
     }
   } catch (error) {
+    if (request !== editRequestSequence || !dialogVisible.value) return
     console.error('获取报价单数据失败:', error)
     ElMessage.error('获取报价单数据失败')
     dialogVisible.value = false
   } finally {
-    dialogLoading.value = false
+    if (request === editRequestSequence) dialogLoading.value = false
   }
 }
 // 转为销售订单

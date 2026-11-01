@@ -55,6 +55,12 @@ function forbiddenError(message) {
   return error;
 }
 
+const getArrivalIdempotencyKey = (req) =>
+  req.headers?.['x-idempotency-key'] ??
+  req.headers?.['idempotency-key'] ??
+  req.body?.idempotencyKey ??
+  req.body?.idempotency_key;
+
 function hasProvidedUnitPrice(item) {
   const keys = ['price', 'unit_price', 'unitPrice'];
   return keys.some((key) => item[key] !== null && item[key] !== undefined && item[key] !== '');
@@ -1447,7 +1453,11 @@ const updateOrderItemsReceived = async (req, res) => {
       return ResponseHandler.error(res, '缺少物料收货信息', 'VALIDATION_ERROR', 400);
     }
 
-    const result = await PurchaseReceiveInspectionService.receiveWithIncomingInspection(id, items);
+    const result = await PurchaseReceiveInspectionService.receiveWithIncomingInspection(
+      id,
+      items,
+      getArrivalIdempotencyKey(req)
+    );
 
     return ResponseHandler.success(res, result, '收货并生成来料检验单成功');
   } catch (error) {
@@ -1465,7 +1475,11 @@ const receiveWithIncomingInspection = async (req, res) => {
     const { id } = req.params;
     const { items } = req.body;
 
-    const result = await PurchaseReceiveInspectionService.receiveWithIncomingInspection(id, items);
+    const result = await PurchaseReceiveInspectionService.receiveWithIncomingInspection(
+      id,
+      items,
+      getArrivalIdempotencyKey(req)
+    );
 
     return ResponseHandler.success(res, result, '收货并生成来料检验单成功');
   } catch (error) {

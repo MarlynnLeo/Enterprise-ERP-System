@@ -16,8 +16,14 @@
     :title="`检验详情 - ${inspection?.inspectionNo || inspection?.inspectionNo || ''}`"
     mode="view"
     content-width="wide"
+    :detail-navigation="resolvedDetailNavigation"
+    :detail-source="detailSource"
+    :detail-record="inspection"
+    :detail-loading="loading || detailLoading"
+    :loading="loading"
+    @closed="handleClosed"
   >
-    <div v-loading="loading">
+    <div :aria-busy="loading">
       <template v-if="inspection">
         <el-descriptions :column="3" border>
           <el-descriptions-item label="检验单号">{{ inspection.inspectionNo }}</el-descriptions-item>
@@ -94,12 +100,14 @@
     </div>
     <template #footer>
       <el-button @click="dialogVisible = false">关闭</el-button>
-      <el-button v-permission="'quality:inspections:update'" v-if="inspection?.status === 'pending'" type="primary" @click="handleGoInspect">去检验</el-button>
+      <el-button v-permission="'quality:inspections:update'" v-if="!detailSource && inspection?.status === 'pending'" type="primary" :disabled="loading || detailLoading" @click="handleGoInspect">去检验</el-button>
     </template>
   </AppDialog>
 </template>
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { getApiErrorMessage } from '@/utils/errorHandler'
 import { getQualityStatusText, getQualityStatusColor } from '@/constants/systemConstants'
 import {
   fetchInspectionDetailWithItems,
@@ -113,15 +121,27 @@ import { getInspectionSampleQuantity, getInspectionSamplingPlan } from '@/utils/
 import AttachmentUpload from '@/components/AttachmentUpload.vue'
 const props = defineProps({
   visible: Boolean,
-  row: { type: Object, default: null }
+  row: { type: Object, default: null },
+  detailSource: { type: Object, default: null },
+  detailRecord: { type: Object, default: null },
+  detailNavigation: { type: Object, default: null },
+  detailLoading: Boolean,
+  refreshKey: { type: Number, default: 0 }
 })
-const emit = defineEmits(['update:visible', 'inspect'])
+const emit = defineEmits(['update:visible', 'inspect', 'loaded', 'closed'])
 const dialogVisible = computed({
   get: () => props.visible,
-  set: (val) => emit('update:visible', val)
+  set: (val) => {
+    if (!val) clearInspectionDetail()
+    emit('update:visible', val)
+  }
 })
 const loading = ref(false)
 const inspection = ref(null)
+let detailRequestSequence = 0
+let detailReady = false
+const resolvedDetailNavigation = computed(() => props.detailNavigation ||
+  props.detailSource?.getDetailNavigation?.(inspection.value || props.detailRecord || props.row))
 const getMeasurement = (row, index) => {
   const dynamic = row?.measurements?.find((measurement, measurementIndex) =>
     Number(measurement?.sample_no ?? measurement?.sampleNo ?? measurementIndex + 1) === index
@@ -129,29 +149,49 @@ const getMeasurement = (row, index) => {
   const value = dynamic?.measured_value ?? dynamic?.measuredValue ?? dynamic?.value ?? row?.[`measure${index}`] ?? row?.[`measure_${index}`] ?? null
   return formatInspectionMeasurement(row, value)
 }
-// 监听弹窗打开时加载数据
-watch(() => props.visible, async (val) => {
-  if (val && props.row) {
-    loading.value = true
-    try {
-      inspection.value = await fetchInspectionDetailWithItems(
-        props.row.id,
-        props.row,
-        extractMaterialNameSimple,
-        extractMaterialSpecsSimple,
-        extractSupplierNameSimple
-      )
-    } catch (error) {
-      console.error('获取检验单详情失败:', error)
-      inspection.value = props.row
-    } finally {
-      loading.value = false
-    }
+const clearInspectionDetail = () => {
+  detailReady = false
+  detailRequestSequence += 1
+  loading.value = false
+}
+const handleClosed = () => {
+  if (props.visible) return
+  inspection.value = null
+  emit('closed')
+}
+const loadInspectionDetail = async () => {
+  const row = props.row
+  const request = ++detailRequestSequence
+  loading.value = true
+  try {
+    const detail = await fetchInspectionDetailWithItems(
+      row.id, row, extractMaterialNameSimple, extractMaterialSpecsSimple, extractSupplierNameSimple
+    )
+    if (request !== detailRequestSequence || !props.visible) return
+    inspection.value = detail
+    detailReady = true
+    emit('loaded', detail)
+  } catch (error) {
+    if (request !== detailRequestSequence || !props.visible) return
+    console.error('获取检验单详情失败:', error)
+    ElMessage.error(getApiErrorMessage(error, '获取检验单详情失败'))
+    if (!detailReady) dialogVisible.value = false
+  } finally {
+    if (request === detailRequestSequence) loading.value = false
   }
-})
+}
+watch(() => [props.visible, props.row, props.refreshKey], ([visible, row]) => {
+  if (visible && row?.id) loadInspectionDetail()
+  else clearInspectionDetail()
+}, { immediate: true })
+watch(() => props.visible, visible => { if (!visible) clearInspectionDetail() }, { flush: 'sync' })
+onBeforeUnmount(clearInspectionDetail)
+onDeactivated(clearInspectionDetail)
 const handleGoInspect = () => {
+  if (loading.value || props.detailLoading || inspection.value?.status !== 'pending') return
+  const row = inspection.value
   dialogVisible.value = false
-  emit('inspect', inspection.value)
+  emit('inspect', row)
 }
 </script>
 <style scoped>

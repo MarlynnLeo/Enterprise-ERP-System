@@ -69,14 +69,16 @@
       </el-card>
     </div>
     <!-- 数据表格 -->
-    <el-card class="data-card" :class="{ 'has-floating-bar': selectedRows.length > 0 }">
-      <el-table
+    <el-card class="data-card journal-card" :class="{ 'has-floating-bar': selectedRows.length > 0 }">
+      <BusinessTable title="发货统计" :loading="loading"
         ref="deliveryTableRef"
         :data="tableData"
+        :row-key="deliveryRecordKey"
         border
         class="w-full"
         v-loading="loading"
         table-layout="fixed"
+        @row-open="viewDeliveryDetails"
         @selection-change="handleSelectionChange"
       >
         <el-table-column type="selection" width="55" fixed :selectable="checkSelectable" />
@@ -149,8 +151,7 @@
             {{ formatDate(row.deliveryDate) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="200" fixed="right" resizable align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
+        <template #actions="{ row, detail }">
             <el-button
               v-if="canShip(row)"
               type="success"
@@ -160,15 +161,15 @@
               <el-icon><Van /></el-icon> 发货
             </el-button>
             <el-button
+              v-if="!detail"
               type="primary"
               size="small"
-              @click="viewDeliveryDetails(row.orderId)"
+              @click="viewDeliveryDetails(row)"
             >
               查看明细
             </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
       <!-- 分页 -->
       <div class="pagination-container">
         <el-pagination
@@ -191,6 +192,11 @@
       title="发货明细"
       mode="view"
       content-width="wide"
+      :detail-source="deliveryTableRef"
+      :detail-record="orderDetails ? currentDeliveryRow : null"
+      :detail-navigation="deliveryDetailNavigation"
+      :loading="detailLoading"
+      :detail-loading="detailLoading || loading || shippingLoading || shippingDialogVisible"
     >
       <div v-if="orderDetails">
         <div class="order-info">
@@ -372,7 +378,7 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { useDictionaryStore } from '@/stores/dictionary'
 import { parseListData } from '@/utils/responseParser'
 import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants'
-import { ref, reactive, onMounted } from 'vue'
+import { computed, ref, reactive, watch, onMounted, onDeactivated, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Download, Van, Select, Close } from '@element-plus/icons-vue'
@@ -389,6 +395,7 @@ const _TABLE_HEIGHT = 'calc(100vh - 280px)' // 与销售出库页面保持一致
 // 数据定义
 const loading = ref(false)
 const tableData = ref([])
+const deliveryRecordKey = row => row.orderItemId ?? `${row.orderId}:${row.materialId}`
 const total = ref(0)
 const currentPage = ref(1)
 const pageSize = ref(DEFAULT_PAGE_SIZE)
@@ -408,6 +415,23 @@ const searchForm = reactive({
 // 发货明细对话框
 const detailDialogVisible = ref(false)
 const orderDetails = ref(null)
+const currentDeliveryRow = ref(null)
+const detailLoading = ref(false)
+let detailRequestSequence = 0
+let detailLoadedForSession = false
+const resetDeliveryDetail = () => {
+  detailLoadedForSession = false
+  detailRequestSequence += 1
+  detailLoading.value = false
+}
+watch(detailDialogVisible, visible => {
+  if (!visible) resetDeliveryDetail()
+}, { flush: 'sync' })
+onDeactivated(() => {
+  detailDialogVisible.value = false
+  resetDeliveryDetail()
+})
+onBeforeUnmount(resetDeliveryDetail)
 // 多选数据
 const selectedRows = ref([])
 // 发货对话框
@@ -497,15 +521,33 @@ const viewOrderDetails = (orderId) => {
   window.open(`/sales/orders?orderId=${orderId}`, '_blank')
 }
 // 查看发货明细
-const viewDeliveryDetails = async (orderId) => {
+const viewDeliveryDetails = async (record) => {
+  const orderId = record && typeof record === 'object' ? record.orderId : record
+  if (orderId == null || shippingDialogVisible.value || shippingLoading.value) return false
+  const request = ++detailRequestSequence
+  const keepDetail = detailLoadedForSession
+  const row = record && typeof record === 'object'
+    ? tableData.value.find(row => String(deliveryRecordKey(row)) === String(deliveryRecordKey(record))) || record
+    : tableData.value.find(row => String(row.orderId) === String(orderId)) || { orderId }
+  detailLoading.value = true
+  detailDialogVisible.value = true
   try {
     const response = await salesApi.getOrderDeliveryDetails(orderId)
+    if (request !== detailRequestSequence || !detailDialogVisible.value) return false
     // axios拦截器已自动解包ResponseHandler格式
     orderDetails.value = response.data
-    detailDialogVisible.value = true
+    detailLoadedForSession = true
+    currentDeliveryRow.value = row
+    deliveryTableRef.value?.setCurrentRow?.(row)
+    return true
   } catch (error) {
+    if (request !== detailRequestSequence || !detailDialogVisible.value) return false
     console.error('获取发货明细失败:', error)
     ElMessage.error('获取发货明细失败: ' + (getApiErrorMessage(error, '网络错误')))
+    if (!keepDetail) detailDialogVisible.value = false
+    return false
+  } finally {
+    if (request === detailRequestSequence) detailLoading.value = false
   }
 }
 // 工具函数
@@ -575,6 +617,13 @@ const handleSelectionChange = (selection) => {
 }
 // 表格引用
 const deliveryTableRef = ref(null)
+const deliveryDetailNavigation = computed(() => {
+  const navigation = deliveryTableRef.value?.getDetailNavigation?.(currentDeliveryRow.value)
+  return navigation ? {
+    ...navigation,
+    loading: detailLoading.value || loading.value || shippingLoading.value || shippingDialogVisible.value
+  } : null
+})
 // 清空选择
 const clearSelection = () => {
   selectedRows.value = []
@@ -611,6 +660,7 @@ const handleSingleShipping = (row) => {
     return
   }
 
+  detailDialogVisible.value = false
   isBatchShipping.value = false
   shippingItems.value = [{
     ...row,
@@ -633,6 +683,7 @@ const handleBatchShipping = () => {
     return
   }
 
+  detailDialogVisible.value = false
   isBatchShipping.value = true
   shippingItems.value = selectedRows.value.map(row => ({
     ...row,
@@ -727,7 +778,7 @@ const confirmShipping = async () => {
     })
     shippingDialogVisible.value = false
     selectedRows.value = []
-    fetchDeliveryStats() // 刷新列表
+    await fetchDeliveryStats() // 刷新列表
   } catch (error) {
     // 用户取消操作
     if (error === 'cancel') {

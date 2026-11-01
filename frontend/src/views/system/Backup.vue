@@ -27,24 +27,16 @@
         {{ lastVerification.filename }} 校验{{ lastVerification.valid ? '通过' : '未通过' }}
       </template>
       <div class="verify-summary">
-        <span>表结构 {{ lastVerification.table_count }}</span>
-        <span>INSERT {{ lastVerification.insert_count }}</span>
-        <span>语句 {{ lastVerification.statement_count }}</span>
+        <span>表结构 {{ lastVerification.tableCount }}</span>
+        <span>INSERT {{ lastVerification.insertCount }}</span>
+        <span>语句 {{ lastVerification.statementCount }}</span>
         <span>SHA256 {{ lastVerification.checksum }}</span>
       </div>
     </el-alert>
 
-    <el-card class="data-card">
-      <el-table :data="backups" v-loading="loading" border stripe>
-        <el-table-column type="expand">
-          <template #default="{ row }">
-            <div class="backup-detail">
-              <div>文件名：{{ row.filename }}</div>
-              <div>校验和：{{ row.checksum || '-' }}</div>
-              <div>消息：{{ row.message || '-' }}</div>
-            </div>
-          </template>
-        </el-table-column>
+    <el-card class="data-card journal-card">
+      <BusinessTable title="数据备份" :loading="loading" :data="backups" v-loading="loading" border stripe>
+
         <el-table-column prop="filename" label="文件名" min-width="220" />
         <el-table-column label="大小" width="120">
           <template #default="{ row }">{{ formatSize(row.fileSize) }}</template>
@@ -59,8 +51,13 @@
         <el-table-column prop="createdAt" label="创建时间" width="180">
           <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" min-width="220" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
+        <el-table-column prop="checksum" label="校验和" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.checksum || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="message" label="消息" min-width="240" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.message || '-' }}</template>
+        </el-table-column>
+        <template #actions="{ row }">
             <div class="table-actions">
               <el-button
                 size="small"
@@ -80,23 +77,27 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
     </el-card>
   </div>
 </template>
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { onMounted, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { CircleCheck, Download, Plus, Refresh } from '@element-plus/icons-vue'
 import { systemApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
 
 const backups = ref([])
 const loading = ref(false)
 const creating = ref(false)
 const lastVerification = ref(null)
+const authStore = useAuthStore()
+let listVersion = 0
+let verificationVersion = 0
+const downloading = ref(false)
 
 const getPayload = (response) => response?.data?.data ?? response?.data ?? response
 
@@ -113,17 +114,23 @@ const formatDate = (value) => {
 }
 
 const loadBackups = async () => {
+  const version = ++listVersion
   loading.value = true
   try {
-    backups.value = getPayload(await systemApi.getBackups()) || []
+    const rows = getPayload(await systemApi.getBackups())
+    if (version !== listVersion) return
+    backups.value = Array.isArray(rows) ? rows : []
   } catch (error) {
+    if (version !== listVersion) return
+    backups.value = []
     ElMessage.error(getApiErrorMessage(error, '加载备份列表失败'))
   } finally {
-    loading.value = false
+    if (version === listVersion) loading.value = false
   }
 }
 
 const createBackup = async () => {
+  if (creating.value || !authStore.hasPermission('system:backup:create')) return
   creating.value = true
   try {
     await systemApi.createBackup()
@@ -137,19 +144,28 @@ const createBackup = async () => {
 }
 
 const verifyBackup = async (row) => {
+  if (!authStore.hasPermission('system:backup:view')) return
+  const version = ++verificationVersion
+  const filename = row.filename
+  lastVerification.value = null
   try {
-    lastVerification.value = getPayload(await systemApi.verifyBackup(row.filename))
+    const result = getPayload(await systemApi.verifyBackup(filename))
+    if (version !== verificationVersion) return
+    lastVerification.value = result
     if (lastVerification.value?.valid) {
       ElMessage.success('备份校验通过')
     } else {
       ElMessage.error('备份校验未通过')
     }
   } catch (error) {
+    if (version !== verificationVersion) return
     ElMessage.error(getApiErrorMessage(error, '备份校验失败'))
   }
 }
 
 const downloadBackup = async (row) => {
+  if (downloading.value || !authStore.hasPermission('system:backup:download')) return
+  downloading.value = true
   try {
     const response = await systemApi.downloadBackup(row.filename)
     const blob = new Blob([response.data], { type: 'application/sql' })
@@ -163,10 +179,13 @@ const downloadBackup = async (row) => {
     URL.revokeObjectURL(url)
   } catch (error) {
     ElMessage.error(getApiErrorMessage(error, '下载失败'))
+  } finally {
+    downloading.value = false
   }
 }
 
 onMounted(loadBackups)
+onBeforeUnmount(() => { listVersion += 1; verificationVersion += 1 })
 </script>
 
 <style scoped>

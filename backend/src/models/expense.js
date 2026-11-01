@@ -134,6 +134,7 @@ async function linkExpensePaymentDocuments({
 async function getExistingExpensePaymentResult(connection, expense) {
   if (!expense.payment_transaction_id) return null;
 
+  // 调用者已锁费用单；幂等返回不修改账户或流水，不再反序锁流水 -> 账户。
   const [transactions] = await connection.execute(
     `SELECT bt.id, bt.transaction_number, bt.amount, bt.gl_entry_id,
             ba.current_balance, ge.entry_number
@@ -141,8 +142,7 @@ async function getExistingExpensePaymentResult(connection, expense) {
      LEFT JOIN bank_accounts ba ON ba.id = bt.bank_account_id
      LEFT JOIN gl_entries ge ON ge.id = bt.gl_entry_id
      WHERE bt.id = ?
-     LIMIT 1
-     FOR UPDATE`,
+     LIMIT 1`,
     [expense.payment_transaction_id]
   );
 
@@ -408,7 +408,7 @@ const expenseModel = {
     try {
       let sql = `
         SELECT
-          c.*,
+          c.id, c.name, c.code, c.parent_id, c.description, c.status, c.sort_order, c.created_at, c.updated_at, c.gl_account_code, c.deleted_at,
           pc.name as parent_name
         FROM expense_categories c
         LEFT JOIN expense_categories pc ON c.parent_id = pc.id
@@ -712,12 +712,32 @@ const expenseModel = {
           c.code as category_code,
           pc.name as parent_category_name,
           u.real_name as created_by_name,
-          au.real_name as approved_by_name
+          au.real_name as approved_by_name,
+          bt.gl_entry_id as gl_entry_id,
+          bt.gl_entry_id as glEntryId,
+          ge.voucher_word as voucher_word,
+          ge.voucher_word as voucherWord,
+          ge.voucher_number as voucher_number,
+          ge.voucher_number as voucherNumber,
+          ge.entry_number as voucher_entry_number,
+          ge.entry_number as voucherEntryNumber,
+          CASE
+            WHEN ge.voucher_word IS NOT NULL AND ge.voucher_number IS NOT NULL THEN CONCAT(ge.voucher_word, '-', LPAD(ge.voucher_number, 4, '0'))
+            WHEN ge.voucher_number IS NOT NULL THEN CAST(ge.voucher_number AS CHAR)
+            ELSE ge.entry_number
+          END as voucher_display_number,
+          CASE
+            WHEN ge.voucher_word IS NOT NULL AND ge.voucher_number IS NOT NULL THEN CONCAT(ge.voucher_word, '-', LPAD(ge.voucher_number, 4, '0'))
+            WHEN ge.voucher_number IS NOT NULL THEN CAST(ge.voucher_number AS CHAR)
+            ELSE ge.entry_number
+          END as voucherDisplayNumber
         FROM expenses e
         LEFT JOIN expense_categories c ON e.category_id = c.id
         LEFT JOIN expense_categories pc ON c.parent_id = pc.id
         LEFT JOIN users u ON e.created_by = u.id
         LEFT JOIN users au ON e.approved_by = au.id
+        LEFT JOIN bank_transactions bt ON e.payment_transaction_id = bt.id
+        LEFT JOIN gl_entries ge ON bt.gl_entry_id = ge.id
         ${scopeClause.join || ''}
         ${whereClause}
         ORDER BY e.created_at DESC`,
@@ -1092,6 +1112,18 @@ const expenseModel = {
         );
 
         if (debitAccounts.length > 0 && creditAccounts.length > 0) {
+          // A department budget must reject an unassigned expense before the
+          // GL auxiliary validator obscures the actionable cost-center error.
+          if (!budgetDepartmentId) {
+            const budgetCheck = await BudgetControlService.checkBudgetAvailability(
+              debitAccounts[0].id,
+              null,
+              expenseAmount,
+              paymentDate,
+              connection
+            );
+            if (budgetCheck.budget && !budgetCheck.available) throw new Error(budgetCheck.reason);
+          }
           // 获取当前会计期间
           const [periods] = await connection.execute(
             `SELECT id FROM gl_periods
@@ -1125,6 +1157,7 @@ const expenseModel = {
                 debit_amount: expenseAmount,
                 credit_amount: 0,
                 cost_center_id: costCenterId,
+                department_id: budgetDepartmentId,
                 description: `费用: ${expense.title}`,
               },
               {
@@ -1497,6 +1530,22 @@ const expenseModel = {
       let reversalBankTransactionId = null;
       let originalBankEntryId = null;
       if (bankTransactionId) {
+        // 先定位并锁账户，再锁流水。定位读可能来自 RR 快照，锁后须核对归属。
+        let bankAccountId = expense.payment_bank_account_id;
+        if (!bankAccountId) {
+          const [locations] = await connection.execute(
+            'SELECT bank_account_id FROM bank_transactions WHERE id = ?',
+            [bankTransactionId]
+          );
+          bankAccountId = locations[0]?.bank_account_id;
+        }
+        if (!bankAccountId) throw new Error('关联银行流水不存在，无法作废付款');
+        const [accounts] = await connection.execute(
+          'SELECT id FROM bank_accounts WHERE id = ? FOR UPDATE',
+          [bankAccountId]
+        );
+        if (accounts.length === 0) throw new Error('付款账户不存在');
+
         const [bankTxs] = await connection.execute(
           `SELECT id, transaction_number, bank_account_id, amount, is_reconciled, gl_entry_id
            FROM bank_transactions WHERE id = ? FOR UPDATE`,
@@ -1506,17 +1555,12 @@ const expenseModel = {
           throw new Error('关联银行流水不存在，无法作废付款');
         }
         const bankTx = bankTxs[0];
+        if (Number(bankTx.bank_account_id) !== Number(bankAccountId)) {
+          throw new Error('关联银行流水账户已变更，请刷新后重试');
+        }
         originalBankEntryId = bankTx.gl_entry_id;
         if (isTruthyFlag(bankTx.is_reconciled)) {
           throw new Error('关联银行流水已对账，请先取消对账后再作废付款');
-        }
-
-        const [accounts] = await connection.execute(
-          'SELECT id FROM bank_accounts WHERE id = ? FOR UPDATE',
-          [bankTx.bank_account_id]
-        );
-        if (accounts.length === 0) {
-          throw new Error('付款账户不存在');
         }
 
         const reversalDate = currentDateString();
@@ -1541,6 +1585,20 @@ const expenseModel = {
           ]
         );
         reversalBankTransactionId = reversalBankTransaction.insertId;
+        await DocumentLinkService.createLink(
+          {
+            source_type: DocType.BANK_TRANSACTION,
+            source_id: bankTx.id,
+            source_code: bankTx.transaction_number,
+            target_type: DocType.BANK_TRANSACTION,
+            target_id: reversalBankTransactionId,
+            target_code: reversalNumber,
+            link_type: 'related',
+            remark: `费用付款冲销: ${expense.expense_number}`,
+            created_by: voidedBy,
+          },
+          connection
+        );
         await connection.execute(
           'UPDATE bank_accounts SET current_balance = current_balance + ?, last_transaction_date = ? WHERE id = ?',
           [bankTx.amount, reversalDate, bankTx.bank_account_id]

@@ -11,7 +11,7 @@ async function main() {
     const page = ctx.page;
     const navigate = async (route, endpoint) => {
       const pending = page.waitForResponse(response => new URL(response.url()).pathname === endpoint && response.request().method() === 'GET');
-      await page.goto(ctx.baseUrl + route);
+      await ctx.navigate(ctx.baseUrl + route);
       const response = await pending;
       assert.equal(response.status(), 200);
       await page.waitForLoadState('networkidle');

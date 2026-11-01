@@ -1,14 +1,14 @@
 <template>
   <div class="bom-table-container">
-    <el-table
+    <BusinessTable title="BOM列表" :loading="loading" :batch-actions="batchActions" :batch-loading="batchLoading" :batch-refresh="batchRefresh"
       v-loading="loading"
       :data="tableData"
       border
       class="table-row-click w-full"
       ref="tableRef"
       @selection-change="handleSelectionChange"
-    
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
       <template #empty>
         <EmptyState description="暂无BOM数据" />
       </template>
@@ -51,11 +51,9 @@
         </template>
       </el-table-column>
       <el-table-column prop="remark" label="备注" min-width="150" show-overflow-tooltip></el-table-column>
-      <el-table-column label="操作" min-width="360" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-        <template #default="scope">
+      <template #actions="scope">
           <div class="table-actions">
-          
+
           <!-- 历史版本只显示查看按钮 -->
           <template v-if="!isHistoryVersion(scope.row)">
             <el-button
@@ -112,8 +110,7 @@
           </template>
           </div>
         </template>
-      </el-table-column>
-    </el-table>
+    </BusinessTable>
     <!-- 分页 -->
     <div class="pagination-container">
       <el-pagination
@@ -131,10 +128,23 @@
 </template>
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { ref } from 'vue'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { Edit, Delete, Check, Close, RefreshRight } from '@element-plus/icons-vue'
 import { DateFormatter } from '@/utils/commonHelpers'
+const tableRef = ref(null)
+// Forward only the explicit detail adapter from this list's BusinessTable.
+defineExpose({
+  getDetailNavigation: row => tableRef.value?.getDetailNavigation?.(row),
+  getDetailRecord: row => tableRef.value?.getDetailRecord?.(row),
+  getDetailKey: row => tableRef.value?.getDetailKey?.(row),
+  hasRecordActions: () => tableRef.value?.hasRecordActions?.() || false,
+  renderRecordActions: row => tableRef.value?.renderRecordActions?.(row)
+})
 const _props = defineProps({
+  batchActions: { type: Array, default: () => [] },
+  batchRefresh: { type: Function, default: undefined },
+  batchLoading: { type: Boolean, default: false },
   tableData: {
     type: Array,
     default: () => []

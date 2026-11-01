@@ -8,6 +8,7 @@ import EntryDetail from '@/views/finance/EntryDetail.vue'
 const require = createRequire(import.meta.url)
 const { toGlEntryApi, toGlEntryItemApi } = require('../../backend/src/utils/finance/glFieldMap')
 const state = vi.hoisted(() => ({ financeApi: { getEntry: vi.fn(), approveEntry: vi.fn() }, api: { get: vi.fn() }, route: null }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
 vi.mock('@/api', () => ({ financeApi: state.financeApi, default: state.api }))
 vi.mock('vue-router', () => ({ useRoute: () => state.route }))
 vi.mock('vant', async original => ({ ...await original(), showConfirmDialog: vi.fn(), showToast: vi.fn() }))

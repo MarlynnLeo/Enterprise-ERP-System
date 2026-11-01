@@ -326,5 +326,10 @@
   "20261017000200_complete_gl_voucher_fields.js": "ab4f6841e3d0487db00e5cbeecefe2c7389a488c84b585d411d77ad77f2f846e",
   "20261017000300_add_settlement_currency_evidence.js": "a37e4278cd54fb7aff09453cd91d0212368c720bcd78a2d0e7bac28236181404",
   "20261017000400_preserve_invoice_exchange_rate_precision.js": "6c293a460d34a855fd0f024307c3fbd58a140442873b42db6efc8708f3619c9c",
-  "20261017000500_add_settlement_request_evidence.js": "845bb93a8e96eaef71e0b188be3aaa1b756187430ff12f7570e5fdf07d751e26"
+  "20261017000500_add_settlement_request_evidence.js": "845bb93a8e96eaef71e0b188be3aaa1b756187430ff12f7570e5fdf07d751e26",
+  "20261020000100_add_a3_gl_account_fields.js": "54047e00b725736e1e75e0132a056d9be52c6c4306d2402f843c87fca2dde284",
+  "20261023000100_add_gl_reversal_audit_fields.js": "1d2ff7e88b0525135bd412e756638ebad6bbfbb7c0f2dbabe9490aff197f2821",
+  "20261023000200_add_cash_voucher_metadata.js": "108b6479125edc4b6b3538f419f4fd25c5a6ffc726638792ebee36ddcba97e4e",
+  "20261023000300_add_salary_gl_entry_link.js": "8ea18f7612593f388568cf329c9b92042c652ad702ba3e0b0bcb371d1a1b37b3",
+  "20261030000001_add_purchase_arrival_requests.js": "0e6351d7927ecab7cc42c619cff9721083ef2bc952f7824e5686d3379fed84bf"
 }

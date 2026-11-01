@@ -37,7 +37,7 @@ function fixture(kind, { total = '0.03', rate = '6.5', bankCurrency = 'USD', ori
     execute: jest.fn(async (sql, values = []) => {
       if (sql.includes(`FROM ${kind}_invoices WHERE id`)) return [[{ ...state.invoice }]];
       if (sql.includes('SELECT e.id FROM gl_entries e')) return [[{ id: 800 }]];
-      if (sql.includes('SELECT * FROM gl_entry_items WHERE entry_id')) return [[{ ...control }]];
+      if (sql.includes('FROM gl_entry_items WHERE entry_id')) return [[{ ...control }]];
       if (sql.includes(`FROM ${kind}_${action}_items si JOIN`)) return [state.items.filter((item) => state.headers.find((header) => header.id === item.parent_id)?.status !== 'void').map((item) => ({ ...item, currency_code: 'USD', exchange_rate: rate }))];
       if (sql.includes(`INSERT INTO ${kind}_${action}s`)) {
         const header = { id: 500 + state.headers.length, amount: values[3], currency_code: values.at(-3), exchange_rate: values.at(-2), base_amount: values.at(-1), status: 'normal' };

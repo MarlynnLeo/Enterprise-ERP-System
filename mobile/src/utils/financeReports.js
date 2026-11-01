@@ -48,6 +48,7 @@ export const normalizeIncomeStatement = data => {
     summary: {
       totalRevenue: total('INCOME'),
       totalCost: -total('COST') || 0,
+      totalExpense: -(total('COST') + total('EXPENSE')) || 0,
       netProfit: total('NET_INCOME'),
     },
     sections: data.map(row => ({

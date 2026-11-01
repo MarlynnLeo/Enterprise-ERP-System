@@ -7,59 +7,36 @@ const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
 const { calculateLines, normalizeTaxRate } = require('../utils/money');
 const { financeConfig } = require('../config/financeConfig');
+const customerService = require('../services/customerService');
+const { mapKeysToSnake } = require('../utils/fieldMap');
+
+function customerInput(customer) {
+  const data = mapKeysToSnake(customer || {});
+  if (data.contact_phone === undefined && data.phone !== undefined) {
+    data.contact_phone = data.phone;
+  }
+  return data;
+}
 
 class SalesDao {
   // ==========================================
   // 客户查询 (Customers)
   // ==========================================
   static async getCustomers() {
-    const [rows] = await pool.execute(
-      'SELECT id, code, name, contact_person, phone, email, address, credit_limit, status, created_at, updated_at, contact_phone, remark, customer_type, deleted_at FROM customers'
-    );
-    return rows;
+    const result = await customerService.getAllCustomers(1, null);
+    return result.items;
   }
 
   static async getCustomer(id) {
-    const [rows] = await pool.execute(
-      'SELECT id, code, name, contact_person, phone, email, address, credit_limit, status, created_at, updated_at, contact_phone, remark, customer_type, deleted_at FROM customers WHERE id = ?',
-      [id]
-    );
-    return rows[0];
+    return customerService.getCustomerById(id);
   }
 
   static async createCustomer(customer) {
-    const [result] = await pool.execute(
-      'INSERT INTO customers (code, name, contact_person, phone, contact_phone, email, address, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [
-        customer.code || null,
-        customer.name,
-        customer.contactPerson,
-        customer.phone,
-        customer.phone,
-        customer.email,
-        customer.address,
-        customer.status,
-      ]
-    );
-    return this.getCustomer(result.insertId);
+    return customerService.createCustomer(customerInput(customer));
   }
 
   static async updateCustomer(id, customer) {
-    await pool.execute(
-      'UPDATE customers SET code = COALESCE(?, code), name = ?, contact_person = ?, phone = ?, contact_phone = ?, email = ?, address = ?, status = ? WHERE id = ? AND deleted_at IS NULL',
-      [
-        customer.code || null,
-        customer.name,
-        customer.contactPerson,
-        customer.phone,
-        customer.phone,
-        customer.email,
-        customer.address,
-        customer.status,
-        id,
-      ]
-    );
-    return this.getCustomer(id);
+    return customerService.updateCustomer(id, customerInput(customer));
   }
 
   // ==========================================

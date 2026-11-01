@@ -19,6 +19,7 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
+  import { extractApiList, toPagedResponse } from '@/utils/apiHelper'
 
   const router = useRouter()
 
@@ -28,21 +29,23 @@
     fields: {
       id: 'customerId',
       title: 'customerName',
-      subtitle: (item) => `${item.invoiceCount || 0} 张发票`,
+      subtitle: (item) => item.contactPerson ? `联系人: ${item.contactPerson}` : '客户',
       icon: 'chart-trending-o',
       details: [
         { label: '应收总额', field: 'totalAmount', format: 'money', prefix: '¥' },
-        { label: '未收余额', field: 'balanceAmount', format: 'money', prefix: '¥' },
+        { label: '30天内', field: 'within30Days', format: 'money', prefix: '¥' },
         { label: '当前', field: 'currentAmount', format: 'money', prefix: '¥' }
       ]
     }
   }))
 
   const loadData = async (params) => {
-    return await financeApi.getARAging(params)
+    const { search, ...query } = params
+    if (search?.trim()) query.customerName = search.trim()
+    return toPagedResponse(extractApiList(await financeApi.getARAging(query)))
   }
 
   const handleItemClick = (item) => {
-    router.push(`/finance/ar/invoices?customerId=${item.customerId}`)
+    if (item.customerId) router.push(`/finance/ar/invoices?customerId=${item.customerId}`)
   }
 </script>

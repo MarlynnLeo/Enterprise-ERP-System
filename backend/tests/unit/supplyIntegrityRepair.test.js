@@ -31,7 +31,7 @@ const { INVENTORY_CHECK_TRANSITIONS } = load('src/constants/statusRegistry.js', 
   './systemConstants': load('src/constants/systemConstants.js', {}),
 });
 
-function inventoryFixture({ actual = 8, status = 'in_progress', extraItems = [], pendingMaterialId = null } = {}) {
+function inventoryFixture({ actual = 8, status = 'in_progress', extraItems = [], pendingMaterialId = null, currentByMaterial = {} } = {}) {
   let state = {
     check: { id: 9, check_no: 'TEST-9', status, location_id: 1, check_date: '2026-10-01' },
     items: [{ id: 90, material_id: 3, system_quantity: 10, actual_quantity: actual, remark: 'counted', unit_id: 1 }, ...extraItems],
@@ -48,7 +48,7 @@ function inventoryFixture({ actual = 8, status = 'in_progress', extraItems = [],
       sql = sql.replace(/\s+/g, ' ').trim();
       if (/^SELECT.+FROM inventory_checks/s.test(sql)) return [[state.check]];
       if (/^SELECT.+FROM inventory_check_items/s.test(sql)) return [state.items];
-      if (/^SELECT.+FROM inventory_ledger/s.test(sql)) return [[{ quantity: 10 }]];
+      if (/^SELECT.+FROM inventory_ledger/s.test(sql)) return [[{ quantity: currentByMaterial[args[0]] ?? 10 }]];
       if (/^SELECT.+FROM inventory_posting_lines/s.test(sql)) {
         expect(sql).toContain('FOR UPDATE');
         expect(events).toContain(`lock:${args[0]}:${args[1]}`);
@@ -90,6 +90,16 @@ function inventoryFixture({ actual = 8, status = 'in_progress', extraItems = [],
 }
 
 describe('SC-01 inventory counts', () => {
+  test('formal movement after counting blocks adjustment before any ledger write', async () => {
+    const fixture = inventoryFixture({ status: 'pending', currentByMaterial: { 5: 12 }, extraItems: [
+      { id: 92, material_id: 5, system_quantity: 10, actual_quantity: 8, unit_id: 1 }
+    ] });
+    expect(await fixture.call('adjustInventory', {})).toMatchObject({ status: 409, code: 'INVENTORY_CHECK_SNAPSHOT_CHANGED' });
+    expect(fixture.ledger).toEqual([]);
+    expect(fixture.state.check.status).toBe('pending');
+    expect(fixture.events).toContain('rollback');
+    expect(fixture.events).not.toContain('commit');
+  });
   test('pending financial movement blocks count adjustment without writing a second movement', async () => {
     const fixture = inventoryFixture({ actual: 12, status: 'pending', pendingMaterialId: 3 });
     expect(await fixture.call('adjustInventory', {})).toMatchObject({ status: 409, code: 'PENDING_INVENTORY_APPROVAL' });
@@ -292,6 +302,7 @@ function ecnFixture(items = [change()], options = {}) {
     '../../config/db': { pool }, '../../utils/softDelete': {}, '../../utils/responseHandler': { ResponseHandler },
     '../../utils/logger': { logger }, '../../utils/safePagination': {}, '../../utils/fieldMap': fieldMap,
     '../../services/business/ExchangeRateService': {}, '../../services/BomExplosionService': service,
+    '../../services/business/hr/performanceInput': require('../../src/services/business/hr/performanceInput'),
   });
   async function implement() {
     const response = {};

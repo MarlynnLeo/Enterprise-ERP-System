@@ -181,6 +181,17 @@ function toInvoiceApi(row, kind = 'ap') {
     // 关联业务订单（销售订单 / 采购订单），列表跳转用
     relatedOrderId: row.related_order_id ?? row.relatedOrderId ?? null,
     relatedOrderNo: row.related_order_no ?? row.relatedOrderNo ?? null,
+    // 对标 A3 财务数据链：反向关联总账记账凭证（vcrtype, vcrno）
+    voucherId: row.voucher_id ?? row.voucherId ?? null,
+    voucherNumber: row.voucher_number ?? row.voucherNumber ?? null,
+    voucherWord: row.voucher_word ?? row.voucherWord ?? null,
+    voucherEntryNumber: row.voucher_entry_number ?? row.voucherEntryNumber ?? null,
+    voucherDisplayNumber:
+      row.voucher_word && row.voucher_number
+        ? `${row.voucher_word}-${String(row.voucher_number).padStart(typeof row.voucher_number === 'number' ? 4 : 0, '0')}`
+        : row.voucher_number
+          ? String(row.voucher_number)
+          : (row.voucher_entry_number ?? null),
     createdBy: row.created_by ?? row.createdBy ?? null,
     updatedBy: row.updated_by ?? row.updatedBy ?? null,
     approvedBy: row.approved_by ?? row.approvedBy ?? null,
@@ -357,8 +368,18 @@ function toPaymentApi(row) {
     bankAccountName: row.bank_account_name ?? row.bankAccountName ?? null,
     status: row.status ?? 'normal',
     notes: row.notes ?? null,
-    invoiceNumber: row.invoice_number ?? row.invoiceNumber ?? null,
-    invoiceId: row.invoice_id ?? row.invoiceId ?? null,
+    invoiceNumber:
+      row.invoice_number ??
+      row.invoiceNumber ??
+      row.items?.[0]?.invoice_number ??
+      row.items?.[0]?.invoiceNumber ??
+      null,
+    invoiceId:
+      row.invoice_id ??
+      row.invoiceId ??
+      row.items?.[0]?.invoice_id ??
+      row.items?.[0]?.invoiceId ??
+      null,
     createdAt: formatDate(row.created_at ?? row.createdAt),
     voidedAt: row.voided_at ?? row.voidedAt ?? null,
     voidedBy: row.voided_by ?? row.voidedBy ?? null,
@@ -373,6 +394,10 @@ function toPaymentApi(row) {
 
 function fromPaymentListQuery(query = {}) {
   const filters = {};
+  const keyword = [query.keyword, query.search].find(
+    (value) => typeof value === 'string' && value.trim()
+  );
+  if (keyword) filters.keyword = keyword.trim();
   if (query.paymentNumber) filters.payment_number = query.paymentNumber;
   if (query.supplierName) filters.supplier_name = query.supplierName;
   if (query.supplierId) filters.supplier_id = query.supplierId;
@@ -380,6 +405,7 @@ function fromPaymentListQuery(query = {}) {
   if (query.endDate) filters.end_date = query.endDate;
   if (query.paymentMethod) filters.payment_method = query.paymentMethod;
   if (query.status) filters.status = query.status;
+  if (query.invoiceNumber) filters.invoice_number = query.invoiceNumber;
   return filters;
 }
 
@@ -415,8 +441,18 @@ function toReceiptApi(row) {
     bankAccountName: row.bank_account_name ?? row.bankAccountName ?? null,
     status: row.status ?? 'normal',
     notes: row.notes ?? null,
-    invoiceNumber: row.invoice_number ?? row.invoiceNumber ?? null,
-    invoiceId: row.invoice_id ?? row.invoiceId ?? null,
+    invoiceNumber:
+      row.invoice_number ??
+      row.invoiceNumber ??
+      row.items?.[0]?.invoice_number ??
+      row.items?.[0]?.invoiceNumber ??
+      null,
+    invoiceId:
+      row.invoice_id ??
+      row.invoiceId ??
+      row.items?.[0]?.invoice_id ??
+      row.items?.[0]?.invoiceId ??
+      null,
     createdAt: formatDate(row.created_at ?? row.createdAt),
     voidedAt: row.voided_at ?? row.voidedAt ?? null,
     voidedBy: row.voided_by ?? row.voidedBy ?? null,
@@ -431,6 +467,10 @@ function toReceiptApi(row) {
 
 function fromReceiptListQuery(query = {}) {
   const filters = {};
+  const keyword = [query.keyword, query.search].find(
+    (value) => typeof value === 'string' && value.trim()
+  );
+  if (keyword) filters.keyword = keyword.trim();
   if (query.receiptNumber) filters.receipt_number = query.receiptNumber;
   if (query.customerName) filters.customer_name = query.customerName;
   if (query.customerId) filters.customer_id = query.customerId;

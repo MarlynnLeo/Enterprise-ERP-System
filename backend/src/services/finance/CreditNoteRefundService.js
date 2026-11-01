@@ -28,13 +28,13 @@ class CreditNoteRefundService {
     try {
       await connection.beginTransaction();
       const [invoices] = await connection.execute(
-        `SELECT * FROM ${kind}_invoices WHERE id = ? FOR UPDATE`,
+        `SELECT ${kind === 'ar' ? 'id, invoice_number, customer_invoice_number, customer_id, invoice_date, due_date, total_amount, amount_excluding_tax, tax_amount, tax_rate, paid_amount, balance_amount, currency_code, exchange_rate, status, terms, notes, source_type, source_id, created_by, updated_by, created_at, updated_at, approved_by, approved_at' : 'id, invoice_number, supplier_invoice_number, supplier_id, invoice_date, due_date, total_amount, amount_excluding_tax, tax_amount, tax_rate, paid_amount, balance_amount, currency_code, exchange_rate, status, terms, notes, created_at, updated_at, source_type, source_id, created_by, updated_by, approved_by, approved_at'} FROM ${kind}_invoices WHERE id = ? FOR UPDATE`,
         [data.invoiceId]
       );
       const invoice = invoices[0];
       if (!invoice) throw new Error('红字发票不存在');
       const [existing] = await connection.execute(
-        `SELECT r.*, i.invoice_id FROM ${table} r JOIN ${kind === 'ar' ? 'ar_receipt_items' : 'ap_payment_items'} i ON i.${kind === 'ar' ? 'receipt_id' : 'payment_id'} = r.id WHERE r.refund_request_id = ?`,
+        `SELECT ${kind === 'ar' ? 'r.id, r.receipt_number, r.customer_id, r.receipt_date, r.total_amount, r.payment_method, r.reference_number, r.bank_account_id, r.notes, r.status, r.voided_at, r.voided_by, r.void_reason, r.created_by, r.updated_by, r.created_at, r.updated_at, r.refund_request_id, r.currency_code, r.exchange_rate, r.base_amount, r.idempotency_key, r.idempotency_hash' : 'r.id, r.payment_number, r.supplier_id, r.payment_date, r.total_amount, r.payment_method, r.reference_number, r.bank_account_id, r.notes, r.status, r.voided_at, r.voided_by, r.void_reason, r.created_by, r.updated_by, r.created_at, r.updated_at, r.approval_id, r.refund_request_id, r.currency_code, r.exchange_rate, r.base_amount, r.idempotency_key, r.idempotency_hash'}, i.invoice_id FROM ${table} r JOIN ${kind === 'ar' ? 'ar_receipt_items' : 'ap_payment_items'} i ON i.${kind === 'ar' ? 'receipt_id' : 'payment_id'} = r.id WHERE r.refund_request_id = ?`,
         [data.requestId]
       );
       if (existing.length) {

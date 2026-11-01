@@ -4,6 +4,7 @@
 const EmployeeSkillService = require('../../services/business/EmployeeSkillService');
 const { ResponseHandler } = require('../../utils/responseHandler');
 const { logger } = require('../../utils/logger');
+const { mapKeysToSnake } = require('../../utils/fieldMap');
 
 module.exports = {
   async getList(req, res) {
@@ -29,7 +30,7 @@ module.exports = {
 
   async create(req, res) {
     try {
-      const data = await EmployeeSkillService.create(req.body, req);
+      const data = await EmployeeSkillService.create(mapKeysToSnake(req.body), req);
       ResponseHandler.success(res, data, '创建成功');
     } catch (error) {
       logger.error('创建技能失败:', error);
@@ -49,7 +50,7 @@ module.exports = {
 
   async update(req, res) {
     try {
-      const data = await EmployeeSkillService.update(req.params.id, req.body, req);
+      const data = await EmployeeSkillService.update(req.params.id, mapKeysToSnake(req.body), req);
       if (!data) return ResponseHandler.notFound(res, '技能记录不存在');
       ResponseHandler.success(res, data, '更新成功');
     } catch (error) {

@@ -41,7 +41,7 @@ class ThreeWayMatchService {
     try {
       await connection.beginTransaction();
       const [receipts] = await connection.execute(
-        `SELECT pr.*, s.name AS supplier_name
+        `SELECT pr.id, pr.receipt_no, pr.order_id, pr.order_no, pr.supplier_id, pr.supplier_name, pr.warehouse_id, pr.warehouse_name, pr.receipt_date, pr.operator, pr.inspection_id, pr.idempotency_key, pr.idempotency_hash, pr.active_inspection_key, pr.remarks, pr.total_amount, pr.total_tax_amount, pr.from_inspection, pr.status, pr.invoice_status, pr.created_at, pr.updated_at, pr.deleted_at, pr.created_by, s.name AS supplier_name
          FROM purchase_receipts pr
          LEFT JOIN suppliers s ON pr.supplier_id = s.id
          WHERE pr.id = ? AND pr.deleted_at IS NULL
@@ -52,7 +52,7 @@ class ThreeWayMatchService {
       const receipt = receipts[0];
 
       const [items] = await connection.execute(
-        `SELECT pri.*, poi.id AS po_item_id, poi.price AS po_price, poi.quantity AS po_qty
+        `SELECT pri.id, pri.receipt_id, pri.order_item_id, pri.material_id, pri.material_code, pri.material_name, pri.specification, pri.unit, pri.unit_id, pri.ordered_quantity, pri.quantity, pri.received_quantity, pri.qualified_quantity, pri.batch_number, pri.price, pri.tax_rate, pri.amount_excluding_tax, pri.tax_amount, pri.total_amount, pri.remarks, pri.from_inspection, pri.created_at, pri.updated_at, poi.id AS po_item_id, poi.price AS po_price, poi.quantity AS po_qty
          FROM purchase_receipt_items pri
          LEFT JOIN purchase_order_items poi
            ON poi.order_id = ? AND poi.material_id = pri.material_id
@@ -70,12 +70,9 @@ class ThreeWayMatchService {
       }
 
       const tol = await this.getTolerances();
-      let matchNo;
-      try {
-        matchNo = await CodeGeneratorService.nextCode('ap_match', connection);
-      } catch {
-        matchNo = `APM${Date.now()}`;
-      }
+      // Number allocation participates in this transaction. A disabled rule or
+      // database failure must abort the match rather than bypass numbering controls.
+      const matchNo = await CodeGeneratorService.nextCode('ap_match', connection);
 
       const lines = items.map((it) => {
         const poQty = Number(it.po_qty ?? it.ordered_quantity ?? 0);
@@ -181,7 +178,7 @@ class ThreeWayMatchService {
 
   static async getById(id) {
     const [headers] = await db.pool.execute(
-      `SELECT h.*, s.name AS supplier_name, pr.receipt_no, po.order_no AS po_no
+      `SELECT h.id, h.match_no, h.supplier_id, h.purchase_order_id, h.purchase_receipt_id, h.ap_invoice_id, h.supplier_invoice_number, h.match_date, h.po_amount, h.receipt_amount, h.invoice_amount, h.qty_variance, h.amount_variance, h.qty_tolerance_pct, h.amount_tolerance, h.status, h.match_result, h.remark, h.created_by, h.confirmed_by, h.confirmed_at, h.created_at, h.updated_at, s.name AS supplier_name, pr.receipt_no, po.order_no AS po_no
        FROM ap_match_headers h
        LEFT JOIN suppliers s ON h.supplier_id = s.id
        LEFT JOIN purchase_receipts pr ON h.purchase_receipt_id = pr.id

@@ -5,6 +5,7 @@
  */
 
 const { pool } = require('../../config/db');
+const { normalizeThemeSettings } = require('../../config/themeConfig');
 
 class ThemeService {
   /**
@@ -24,8 +25,9 @@ class ThemeService {
    * @param {string} themeSettingsJson - 序列化后的 JSON 字符串
    */
   static async saveUserThemeSettings(userId, themeSettingsJson) {
+    const normalized = JSON.stringify(normalizeThemeSettings(themeSettingsJson));
     await pool.execute('UPDATE users SET theme_settings = ?, updated_at = NOW() WHERE id = ?', [
-      themeSettingsJson,
+      normalized,
       userId,
     ]);
   }

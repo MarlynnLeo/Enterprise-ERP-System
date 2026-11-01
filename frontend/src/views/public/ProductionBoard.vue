@@ -12,7 +12,8 @@
             <el-icon><Clock /></el-icon>
             更新时间: {{ updateTime }}
           </div>
-          <el-button type="primary" :icon="Setting" circle @click="showSettings = true" title="看板设置" />
+          <el-button :loading="loading" @click="fetchBoardData">刷新看板</el-button>
+          <el-button type="primary" :icon="Setting" circle @click="openSettings" title="看板设置" />
         </div>
       </div>
     </div>
@@ -93,13 +94,15 @@
         <el-button type="primary" @click="saveSettings">保存设置</el-button>
       </template>
         </AppDialog>
+    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
+    <el-button v-if="loadError" :loading="loading" @click="fetchBoardData">重新加载看板</el-button>
     <!-- 加载状态 -->
-    <div v-if="loading" class="loading-container">
+    <div v-if="loading && !hasLoaded" class="loading-container">
       <el-icon class="is-loading" :size="50"><Loading /></el-icon>
       <p>加载中...</p>
     </div>
     <!-- 主要内容 -->
-    <div v-else class="board-content">
+    <div v-else-if="hasLoaded" class="board-content">
       <!-- 根据配置动态渲染各模块 -->
       <template v-for="cardKey in cardOrder" :key="cardKey">
         <!-- 今日统计卡片 -->
@@ -141,7 +144,7 @@
             <div class="stat-info">
               <div class="stat-label">检验合格率</div>
               <div class="stat-value">{{ boardData.inspectionStats?.passRate || 0 }}%</div>
-              <div class="stat-sub">{{ boardData.inspectionStats?.passed || 0 }}/{{ boardData.inspectionStats?.total || 0 }}</div>
+              <div class="stat-sub">{{ boardData.inspectionStats?.passed || 0 }}/{{ boardData.inspectionStats?.decided || 0 }} 已判定</div>
             </div>
           </div>
         </div>
@@ -254,6 +257,7 @@
               class="w-full"
               :height="autoScroll ? visibleRows * 48 + 48 : undefined"
             >
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column prop="code" label="计划编号" width="150" />
               <el-table-column prop="name" label="计划名称" min-width="130" />
               <el-table-column prop="productCode" label="产品编码" width="200" />
@@ -302,8 +306,12 @@ import { parseResponseData } from '@/utils/responseParser'
 const loading = ref(true)
 const boardData = ref({})
 const updateTime = ref('')
+const hasLoaded = ref(false)
+const loadError = ref('')
 let refreshTimer = null
 let boardDataRequest = null
+let boardRequestSequence = 0
+let disposed = false
 // ========== 看板配置相关 ==========
 const STORAGE_KEY = 'production_board_config'
 // 所有可用的卡片选项
@@ -339,6 +347,7 @@ let dragIndex = null
 // 滚动相关
 const tableRef = ref(null)
 let scrollTimer = null
+let scrollStartTimer = null
 let isPaused = false
 let currentScrollTop = 0
 // 加载配置
@@ -347,21 +356,24 @@ const loadConfig = () => {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (saved) {
       const config = JSON.parse(saved)
-      cardConfig.value = config.cards || [...defaultCardConfig]
-      cardOrder.value = config.order || [...defaultCardOrder]
-      recentPlansLimit.value = config.recentPlansLimit || defaultRecentPlansLimit
-      autoScroll.value = config.autoScroll ?? defaultAutoScroll
-      scrollSpeed.value = config.scrollSpeed || defaultScrollSpeed
-      visibleRows.value = config.visibleRows || defaultVisibleRows
+      const validCards = value => Array.isArray(value) ? [...new Set(value.filter(key => defaultCardOrder.includes(key)))] : [...defaultCardConfig]
+      cardConfig.value = validCards(config.cards)
+      const order = validCards(config.order)
+      cardOrder.value = [...order, ...defaultCardOrder.filter(key => !order.includes(key))]
+      recentPlansLimit.value = Number.isInteger(config.recentPlansLimit) && config.recentPlansLimit >= 1 && config.recentPlansLimit <= 30 ? config.recentPlansLimit : defaultRecentPlansLimit
+      autoScroll.value = config.autoScroll === true
+      scrollSpeed.value = Number.isFinite(config.scrollSpeed) && config.scrollSpeed >= 1 && config.scrollSpeed <= 60 ? config.scrollSpeed : defaultScrollSpeed
+      visibleRows.value = Number.isInteger(config.visibleRows) && config.visibleRows >= 1 && config.visibleRows <= 30 ? config.visibleRows : defaultVisibleRows
     }
   } catch (e) {
     console.error('加载看板配置失败:', e)
   }
 }
 // 打开设置时初始化编辑副本
-const _openSettings = () => {
+const openSettings = () => {
   tempCardConfig.value = [...cardConfig.value]
   tempCardOrder.value = [...cardOrder.value]
+  tempRecentPlansLimit.value = recentPlansLimit.value
   tempAutoScroll.value = autoScroll.value
   tempScrollSpeed.value = scrollSpeed.value
   tempVisibleRows.value = visibleRows.value
@@ -435,34 +447,45 @@ const resetSettings = () => {
 const flowSteps = PRODUCTION_FLOW_STEPS
 // 获取看板数据
 const fetchBoardData = async () => {
-  if (boardDataRequest) {
-    return boardDataRequest
+  if (disposed) return
+  const limit = recentPlansLimit.value
+  if (boardDataRequest?.limit === limit) {
+    return boardDataRequest.promise
   }
-
-  boardDataRequest = (async () => {
+  const request = ++boardRequestSequence
+  loading.value = true
+  loadError.value = ''
+  const pending = (async () => {
   try {
     // 使用封装层 api（自动附带 Token、错误拦截）
-    const response = await productionApi.getPublicProductionBoard({ limit: recentPlansLimit.value })
+    const response = await productionApi.getPublicProductionBoard({ limit })
+    if (request !== boardRequestSequence || disposed) return
     // 封装层已剥离外层 wrapper，response.data 即为业务数据
     const resData = parseResponseData(response)
-    if (resData) {
-      boardData.value = resData
-      updateTime.value = new Date(resData.updatedAt).toLocaleString('zh-CN')
-    }
+    if (!resData || !resData.flowStats || !Array.isArray(resData.recentPlans)) throw new Error('看板数据不完整，请重新加载')
+    boardData.value = resData
+    hasLoaded.value = true
+    const timestamp = new Date(resData.updatedAt)
+    updateTime.value = Number.isFinite(timestamp.getTime()) ? timestamp.toLocaleString('zh-CN') : '刚刚'
   } catch (error) {
+    if (request !== boardRequestSequence || disposed) return
+    loadError.value = hasLoaded.value ? '看板刷新失败，当前显示上次成功加载的数据，请重新加载' : '看板加载失败，请重新加载'
     console.error('获取看板数据失败:', error)
   } finally {
-    loading.value = false
-    boardDataRequest = null
+    if (request === boardRequestSequence && !disposed) {
+      loading.value = false
+      boardDataRequest = null
+    }
   }
   })()
-
-  return boardDataRequest
+  boardDataRequest = { limit, promise: pending }
+  return pending
 }
 // 获取步骤数量
 const getStepCount = (status) => {
-  const plans = boardData.value.flowStats?.plans[status] || 0
-  const tasks = boardData.value.flowStats?.tasks[status] || 0
+  const dtoKey = status.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())
+  const plans = Number(boardData.value.flowStats?.plans?.[status] ?? boardData.value.flowStats?.plans?.[dtoKey]) || 0
+  const tasks = Number(boardData.value.flowStats?.tasks?.[status] ?? boardData.value.flowStats?.tasks?.[dtoKey]) || 0
   return plans + tasks
 }
 // 获取状态类型
@@ -504,9 +527,11 @@ const getProgressColor = (percentage) => {
 }
 // ========== 自动滚动相关 ==========
 const startAutoScroll = () => {
-  if (!autoScroll.value || !tableRef.value) return
+  if (disposed || !autoScroll.value || !tableRef.value) return
+  stopAutoScroll()
   // 等待 DOM 更新
   nextTick(() => {
+    if (disposed || !autoScroll.value) return
     const tableEl = tableRef.value?.$el
     if (!tableEl) return
     // el-table 的滚动容器
@@ -530,6 +555,7 @@ const startAutoScroll = () => {
   })
 }
 const stopAutoScroll = () => {
+  if (scrollStartTimer) { clearTimeout(scrollStartTimer); scrollStartTimer = null }
   if (scrollTimer) {
     clearInterval(scrollTimer)
     scrollTimer = null
@@ -546,7 +572,7 @@ const resumeScroll = () => {
 watch(() => boardData.value.recentPlans, () => {
   if (autoScroll.value) {
     stopAutoScroll()
-    setTimeout(() => startAutoScroll(), 500) // 延迟启动，确保表格渲染完成
+    scrollStartTimer = setTimeout(() => { scrollStartTimer = null; startAutoScroll() }, 500)
   }
 })
 // 生命周期
@@ -567,6 +593,9 @@ onMounted(() => {
   }
 })
 onUnmounted(() => {
+  disposed = true
+  boardRequestSequence += 1
+  boardDataRequest = null
   if (refreshTimer) {
     clearInterval(refreshTimer)
   }
@@ -607,6 +636,8 @@ onUnmounted(() => {
 .header-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: 16px;
 }
 .update-time {
@@ -706,7 +737,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   min-height: 400px;
-  color: var(--color-on-primary);
+  color: var(--color-text-secondary);
   font-size: 18px;
 }
 .board-content {
@@ -937,6 +968,29 @@ onUnmounted(() => {
   }
   .completion-section {
     grid-template-columns: 1fr;
+  }
+
+  .card-checkbox-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .card-order-item {
+    flex-wrap: wrap;
+    padding-inline: 12px;
+  }
+
+  .scroll-row {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .scroll-row > span:first-child {
+    width: 100%;
+  }
+
+  .scroll-row > .el-slider {
+    flex: 1 1 140px;
+    min-width: 0;
   }
 }
 </style>

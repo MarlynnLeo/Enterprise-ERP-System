@@ -120,7 +120,7 @@ describe('replacement deliveries await their own quality decision', () => {
     await controller.confirmReceipt(
       {
         params: { id: '10' },
-        body: { receivedQuantity: 6, actualDate: '2026-09-20' },
+        body: { receivedQuantity: 6, expectedReceivedQuantity: 0, actualDate: '2026-09-20' },
         user: { id: 8, real_name: 'Receiver' },
       },
       res

@@ -48,15 +48,17 @@
           </div>
         </div>
       </template>
-      <Empty v-else description="暂无报表数据" />
+      <Empty v-else :description="errorMessage || '暂无报表数据'"><Button plain type="primary" @click="loadReport">重新加载</Button></Empty>
     </div>
   </div>
 </template>
 
 <script setup>
-  import { ref, onMounted } from 'vue'
-  import { NavBar, Loading, Empty } from 'vant'
+  import { ref, onMounted, onBeforeUnmount } from 'vue'
+  import { NavBar, Loading, Empty, Button } from 'vant'
   import { financeApi } from '@/api'
+  import { extractApiData } from '@/utils/apiHelper'
+  import { getApiErrorMessage } from '@/utils/errorHandler'
   import dayjs from 'dayjs'
 
   const now = dayjs()
@@ -64,29 +66,40 @@
   const endDate = ref(now.format('YYYY-MM-DD'))
   const loading = ref(true)
   const reportData = ref([])
+  const errorMessage = ref('')
+  let sequence = 0
+  let disposed = false
+  onBeforeUnmount(() => { disposed = true; sequence += 1 })
 
   const fm = (v) => {
     const n = Number(v)
-    return isNaN(n)
-      ? '0.00'
+    return v === null || v === undefined || v === '' || !Number.isFinite(n)
+      ? '—'
       : n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   }
 
   const loadReport = async () => {
+    const token = ++sequence
+    const current = () => !disposed && token === sequence
     loading.value = true
+    reportData.value = []
+    errorMessage.value = ''
     try {
       const res = await financeApi.getCashFlowStatement({
         startDate: startDate.value,
         endDate: endDate.value
       })
-      const d = res.data || res
-      reportData.value = d.data || d || []
-      if (!Array.isArray(reportData.value)) reportData.value = []
+      if (!current()) return
+      const rows = extractApiData(res, null)
+      const amountKeys = ['lastMonthBalance', 'currentMonthIncome', 'currentMonthExpense', 'currentMonthBalance']
+      if (!Array.isArray(rows) || rows.some(row => !row?.id || !row.name || amountKeys.some(key => row[key] == null || row[key] === '' || !Number.isFinite(Number(row[key]))))) {
+        throw new Error('报表数据不完整，请重新加载')
+      }
+      reportData.value = rows
     } catch (e) {
-      console.error('加载出纳报表失败:', e)
-      reportData.value = []
+      if (current()) errorMessage.value = getApiErrorMessage(e, '加载出纳报表失败，请重试')
     } finally {
-      loading.value = false
+      if (current()) loading.value = false
     }
   }
 

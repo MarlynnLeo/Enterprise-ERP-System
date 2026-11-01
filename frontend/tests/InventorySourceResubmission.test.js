@@ -136,7 +136,7 @@ describe.each(cases)('$name source resubmission', config => {
     mocks.get.mockReturnValueOnce(pending.promise)
     const old = config.open(wrapper.vm, 12)
     await flushPromises()
-    expect(wrapper.vm[config.detail].id).toBeUndefined()
+    expect(wrapper.vm[config.detail].id).toBe(11)
     expect(retryButton()).toBeUndefined()
     await config.open(wrapper.vm, 13)
     pending.resolve({ data: { ...sourceDocument, id: 12 } })

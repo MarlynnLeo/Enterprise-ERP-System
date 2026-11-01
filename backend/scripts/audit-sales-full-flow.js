@@ -15,7 +15,7 @@ const args = process.argv.slice(2);
 const database = args[args.indexOf('--database') + 1];
 assert.ok(args.includes('--write'), 'Explicit --write is required for isolated fixtures');
 assert.match(database || '', /^erp_sales_audit_test_\d{8}(?:_\w+)?$/, 'Only a dedicated sales audit database is allowed');
-const outDir = path.join(__dirname, '..', 'logs', 'sales-audit-20260914');
+const outDir = path.join(__dirname, '..', 'logs', database.replace('erp_sales_audit_test_', 'sales-audit-'));
 const runDir = path.join(outDir, 'runs', `${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}`);
 fs.mkdirSync(runDir, { recursive: true });
 require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
@@ -809,7 +809,8 @@ async function auditRepairBoundaries() {
     assert.equal((await rows(query,[exchange.exchangeNo])).length,0);
     await approveInventoryPosting(db,finance.api,exchange.exchangeNo,{businessApi:api});
     const entries=await eventually(()=>rows(query,[exchange.exchangeNo]),value=>value.length===1,'换货税额凭证未生成');
-    const lines=await rows('SELECT account_id,debit_amount,credit_amount FROM gl_entry_items WHERE entry_id=?',[entries[0].id]);
+    const lines=await rows('SELECT account_id,debit_amount,credit_amount,customer_id FROM gl_entry_items WHERE entry_id=?',[entries[0].id]);
+    assert.ok(lines.length > 0 && lines.every(line => Number(line.customer_id) === Number(ctx.customerIds[0])), '换货差价凭证必须保留真实客户辅助核算');
     const service=require('../src/services/external/FinanceIntegrationService');
     const accounts=await service.resolveAccountIds(['ACCOUNTS_RECEIVABLE','SALES_REVENUE','VAT_OUTPUT_TAX']);
     const balance=key=>lines.filter(line=>Number(line.account_id)===Number(accounts[key])).reduce((sum,line)=>sum+Math.round(Number(line.debit_amount)*100)-Math.round(Number(line.credit_amount)*100),0)/100;
@@ -1093,7 +1094,8 @@ async function auditRepairBoundaries() {
     assert.equal((await rows(query,[exchange.exchangeNo])).length,0);
     await approveInventoryPosting(db,finance.api,exchange.exchangeNo,{businessApi:api});
     const entries=await eventually(()=>rows(query,[exchange.exchangeNo]),r=>r.length>0,'换货差价凭证未生成');assert.equal(entries.length,1);
-    const lines=await rows('SELECT account_id,debit_amount,credit_amount FROM gl_entry_items WHERE entry_id=?',[entries[0].id]);evidence({difference,lines});
+    const lines=await rows('SELECT account_id,debit_amount,credit_amount,customer_id FROM gl_entry_items WHERE entry_id=?',[entries[0].id]);evidence({difference,lines});
+    assert.ok(lines.length > 0 && lines.every(line => Number(line.customer_id) === Number(ctx.customerIds[0])), '换货差价凭证必须保留真实客户辅助核算');
     const accounts=await require('../src/services/external/FinanceIntegrationService').resolveAccountIds(['ACCOUNTS_RECEIVABLE','SALES_REVENUE']);
     const receivable=lines.find(l=>Number(l.account_id)===Number(accounts.ACCOUNTS_RECEIVABLE));
     assert.equal(Number(receivable.debit_amount)-Number(receivable.credit_amount),difference);

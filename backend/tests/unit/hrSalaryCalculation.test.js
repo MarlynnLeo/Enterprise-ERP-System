@@ -56,4 +56,19 @@ describe('salary calculation preserves configured amounts and full attendance ru
     await SalaryService.calculatePeriodSalary('2026-09');
     expect(calculatedRow()[15]).toBeCloseTo(0);
   });
+  test.each([0, 1])('an employee with days outside employment receives no full-attendance bonus even with %s allowed late punches', async lateCount => {
+    attendance.absent_from_position = '0.5';
+    attendance.late_count = lateCount;
+    attendance.full_attendance = 1;
+    rules = [{ rule_key: 'late_cancel_allowance', rule_value: '{"cancel":false}' }];
+    await SalaryService.calculatePeriodSalary('2026-09');
+    expect(calculatedRow()[13]).toBe(0);
+  });
+  test.each(['{bad', '{"amount":-100}', '{"amount":"100"}'])('corrupt stored rule %s aborts salary calculation without writing', async ruleValue => {
+    rules = [{ rule_key: 'full_attendance_bonus', rule_value: ruleValue }];
+    await expect(SalaryService.calculatePeriodSalary('2026-09')).rejects.toMatchObject({ statusCode: 400 });
+    expect(connection.query.mock.calls.some(([sql]) => /^(?:INSERT|UPDATE|DELETE)/.test(sql.trim()))).toBe(false);
+    expect(connection.rollback).toHaveBeenCalledTimes(1);
+    expect(connection.release).toHaveBeenCalledTimes(1);
+  });
 });

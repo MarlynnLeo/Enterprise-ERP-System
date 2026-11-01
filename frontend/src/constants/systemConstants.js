@@ -14,6 +14,9 @@ import { startCase } from 'lodash-es';
 // 防御性编程：在面临新部署、后端升级数据丢失或外网波动时兜底显示
 const FALLBACK_DICTIONARY = {
   inventory_transaction: {
+    inventory_inbound: { name: '入库单', color: 'success' },
+    inventory_outbound: { name: '出库单', color: 'danger' },
+    inventory_transfer: { name: '调拨单', color: 'info' },
     inbound: { name: '其他入库', color: 'success' },
     outbound: { name: '其他出库', color: 'danger' },
     in: { name: '入库', color: 'success' },
@@ -59,6 +62,12 @@ const FALLBACK_DICTIONARY = {
     cancelled: { name: '已取消', color: 'danger' }
   },
   gl_transaction_type: {
+    inventory_inbound: { name: '库存入库', color: 'success' },
+    inventory_outbound: { name: '库存出库', color: 'danger' },
+    sales_outbound: { name: '销售出库', color: 'primary' },
+    outsourced_issue: { name: '委外发料', color: 'warning' },
+    outsourced_receipt: { name: '委外入库', color: 'success' },
+    purchase_invoice: { name: '采购发票', color: 'primary' },
     PRODUCTION_MATERIAL: { name: '生产领料', color: 'warning' },
     PRODUCTION_LABOR: { name: '人工成本', color: 'primary' },
     PRODUCTION_OVERHEAD: { name: '制造费用', color: 'primary' },
@@ -289,6 +298,7 @@ const FALLBACK_DICTIONARY = {
     closed: { name: '已归档', color: 'info' },
   },
   performance_eval_status: {
+    draft: { name: '草稿', color: 'info' },
     pending_self: { name: '待自评', color: 'warning' },
     pending_manager: { name: '待主管评', color: 'warning' },
     completed: { name: '已完成', color: 'success' },
@@ -679,6 +689,8 @@ export const getWarehouseTypeColor = (code) => getColor('warehouse_type', code);
 export const getInventoryTransactionTypeText = (code) => getText('inventory_transaction', code);
 export const getInventoryTransactionTypeColor = (code) => getColor('inventory_transaction', code);
 const INVENTORY_INBOUND_TYPE_ALIASES = Object.freeze({
+    inventory_inbound: 'inbound',
+    inventory_outbound: 'outbound',
   other: 'inbound',
   purchase: 'purchase_inbound',
   production: 'production_inbound',

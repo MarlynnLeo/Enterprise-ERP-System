@@ -51,9 +51,17 @@ function normalizeBalanceDate(value) {
 }
 
 function normalizeManualAmount(value) {
-  const amount =
-    value === undefined || value === null || value === '' ? 0 : Number.parseFloat(value);
-  if (!Number.isFinite(amount) || amount < 0) {
+  if (
+    value !== undefined &&
+    value !== null &&
+    value !== '' &&
+    ((typeof value !== 'string' && typeof value !== 'number') ||
+      (typeof value === 'string' && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())))
+  ) {
+    throw new Error('手工期初余额金额必须为非负数（non-negative）');
+  }
+  const amount = value === undefined || value === null || value === '' ? 0 : Number(value);
+  if (!Number.isFinite(amount) || amount < 0 || !Number.isSafeInteger(Math.round(amount * 100))) {
     // 保留旧调用方依赖的英文关键字；HTTP 响应层会统一转换为中文提示。
     throw new Error('手工期初余额金额必须为非负数（non-negative）');
   }
@@ -405,10 +413,27 @@ async function getPreview(balanceDate) {
 }
 
 async function initialize({ balanceDate, manualBalances, setBy }) {
+  if (manualBalances != null && !Array.isArray(manualBalances))
+    throw new Error('手工期初余额明细必须为列表');
+  const manualByAccountId = new Map();
+  for (const item of manualBalances || []) {
+    const accountId = Number(item?.accountId);
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      Array.isArray(item) ||
+      typeof item.accountId === 'boolean' ||
+      !Number.isInteger(accountId) ||
+      accountId <= 0 ||
+      accountId > 2147483647
+    ) {
+      throw new Error('手工期初余额必须选择有效科目');
+    }
+    if (manualByAccountId.has(accountId)) throw new Error('手工期初余额明细中存在重复科目');
+    normalizeManualAmount(item.amount);
+    manualByAccountId.set(accountId, item);
+  }
   const preview = await getPreview(balanceDate);
-  const manualByAccountId = new Map(
-    (manualBalances || []).map((item) => [Number(item.accountId), item])
-  );
   const systemAccountIds = new Set(
     preview.rows.filter((row) => !row.manual_allowed).map((row) => Number(row.id))
   );

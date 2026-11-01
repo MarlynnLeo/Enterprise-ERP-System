@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const db = require('../../config/db');
 const { logger } = require('../../utils/logger');
 const QualityInspection = require('../../models/qualityInspection');
@@ -16,8 +17,35 @@ const createBusinessError = (message, statusCode = 400) => {
 
 const todayString = currentDateString;
 
+const arrivalRequestEvidence = (orderId, receivingItems, optionalKey) => {
+  if (optionalKey == null) return null;
+  if (typeof optionalKey !== 'string' || !optionalKey.trim() || optionalKey.trim().length > 191) {
+    throw createBusinessError('到货幂等键必须为1至191位字符串');
+  }
+  const key = optionalKey.trim();
+  // Hash supplied business fields rather than generated batches or current
+  // order state, so an unchanged retry can return the original arrival.
+  const items = receivingItems.map((item) => ({
+    orderItemId: item.orderItemId == null ? null : Number(item.orderItemId),
+    materialId: item.material_id,
+    receiveQuantity: item.receive_quantity,
+    batchNo: item.batchNo || null,
+    materialCode: item.materialCode || null,
+    supplierMaterialCode: item.material_code || item.materialCode || null,
+    materialName: item.materialName || null,
+    unit: item.unitName || item.unit || null,
+    unitId: Number(item.unitId) || null,
+    templateId: Number(item.templateId) || null,
+  }));
+  const hash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ version: 1, orderId, items }))
+    .digest('hex');
+  return { key, hash };
+};
+
 class PurchaseReceiveInspectionService {
-  static async receiveWithIncomingInspection(orderId, items) {
+  static async receiveWithIncomingInspection(orderId, items, optionalKey) {
     const cleanOrderId = Number(orderId);
     if (!Number.isInteger(cleanOrderId) || cleanOrderId <= 0) {
       throw createBusinessError('采购订单ID无效');
@@ -44,12 +72,35 @@ class PurchaseReceiveInspectionService {
       throw createBusinessError('没有有效的收货物料');
     }
 
+    const arrivalRequest = arrivalRequestEvidence(cleanOrderId, receivingItems, optionalKey);
     const connection = await db.pool.getConnection();
 
     try {
       await connection.beginTransaction();
 
       let order = await this.getOrderContext(connection, cleanOrderId);
+      // The source-order lock serializes arrivals. Replay before validating
+      // current status/quantity because the first attempt may have completed.
+      if (arrivalRequest) {
+        const [priorRequests] = await connection.query(
+          `SELECT payload_hash, result_json FROM purchase_arrival_requests
+           WHERE order_id = ? AND idempotency_key = ? FOR UPDATE`,
+          [cleanOrderId, arrivalRequest.key]
+        );
+        if (priorRequests.length) {
+          if (priorRequests[0].payload_hash !== arrivalRequest.hash) {
+            throw Object.assign(createBusinessError('相同到货幂等键不能用于不同的请求内容', 409), {
+              code: 'IDEMPOTENCY_CONFLICT',
+            });
+          }
+          const original =
+            typeof priorRequests[0].result_json === 'string'
+              ? JSON.parse(priorRequests[0].result_json)
+              : priorRequests[0].result_json;
+          await connection.rollback();
+          return { ...original, idempotentReplay: true };
+        }
+      }
       if (order.status === 'cancelled') {
         throw createBusinessError('已取消的采购订单不能收货');
       }
@@ -137,13 +188,7 @@ class PurchaseReceiveInspectionService {
         connection
       );
 
-      await connection.commit();
-
-      logger.info(
-        `[PurchaseReceiveInspectionService] 订单${cleanOrderId}收货并生成${inspections.length}张来料检验单`
-      );
-
-      return {
+      const result = {
         orderId: cleanOrderId,
         orderNo: order.order_no,
         successCount: inspections.length,
@@ -152,6 +197,21 @@ class PurchaseReceiveInspectionService {
         inspections,
         orderStatus: orderStatus?.status || order.status,
       };
+      if (arrivalRequest) {
+        await connection.query(
+          `INSERT INTO purchase_arrival_requests
+             (order_id, idempotency_key, payload_hash, result_json)
+           VALUES (?, ?, ?, ?)`,
+          [cleanOrderId, arrivalRequest.key, arrivalRequest.hash, JSON.stringify(result)]
+        );
+      }
+      await connection.commit();
+
+      logger.info(
+        `[PurchaseReceiveInspectionService] 订单${cleanOrderId}收货并生成${inspections.length}张来料检验单`
+      );
+
+      return result;
     } catch (error) {
       await connection.rollback();
       logger.error('[PurchaseReceiveInspectionService] 收货并生成来料检验失败:', error);

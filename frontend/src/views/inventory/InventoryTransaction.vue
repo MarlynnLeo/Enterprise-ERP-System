@@ -99,15 +99,17 @@
     </div>
 
     <!-- 流水记录列表 -->
-    <el-card class="data-card" v-if="activeTab && transactionList">
+    <el-card class="data-card journal-card" v-if="activeTab && transactionList">
       <el-tabs v-model="activeTab" @tab-click="handleTabChange">
         <el-tab-pane label="流水列表" name="list">
-          <el-table
+          <BusinessTable title="库存流水报表" :loading="loading"
+            ref="transactionTableRef"
             :data="transactionList"
+            :row-key="transactionRecordKey"
             border
             class="table-row-click w-full"
             v-loading="loading"
-            @row-click="(row, column, event) => handleTableRowView(row, column, event, () => showTransactionDetail(row))">
+            @row-open="(row, column, event) => handleTableRowView(row, column, event, () => showTransactionDetail(row))">
             <el-table-column prop="transactionNo" label="流水编号" width="150" show-overflow-tooltip />
             <el-table-column prop="transactionTime" label="交易时间" width="160" show-overflow-tooltip>
               <template #default="scope">
@@ -153,7 +155,7 @@
                 {{ scope.row?.remarks || '-' }}
               </template>
             </el-table-column>
-                      </el-table>
+                      </BusinessTable>
 
           <!-- 分页 -->
           <div class="pagination-container" v-if="pagination">
@@ -210,6 +212,9 @@
       mode="view"
       content-width="wide"
       :detail-navigation="transactionViewNavigation"
+      :detail-source="transactionTableRef"
+      :detail-record="currentTransaction"
+      :detail-loading="loading"
     >
       <el-descriptions :column="2" border v-if="currentTransaction">
         <el-descriptions-item label="流水编号">{{ currentTransaction.transactionNo || '-' }}</el-descriptions-item>
@@ -259,6 +264,8 @@ import dayjs from 'dayjs'
 const dictionaryStore = useDictionaryStore()
 // 页面数据
 const loading = ref(false)
+const transactionTableRef = ref(null)
+const transactionRecordKey = item => item?.id ?? item?.transactionId ?? item?.transactionNo
 const transactionList = ref([])
 const {
   previousItem: previousViewTransaction,
@@ -267,7 +274,7 @@ const {
   hasNext: hasNextViewTransaction,
   setCurrentItem: setCurrentViewTransaction
 } = useListDetailNavigation(transactionList, {
-  getItemKey: (item) => item?.id ?? item?.transactionId ?? item?.transactionNo
+  getItemKey: transactionRecordKey
 })
 const activeTab = ref('list')
 const transactionTypeOptions = computed(() =>
@@ -856,6 +863,7 @@ const getQuantityPrefix = (row) => {
 }
 // 打开交易详情
 const showTransactionDetail = (row) => {
+  transactionTableRef.value?.setCurrentRow?.(row)
   // 使用服务器提供的变动前后数量数据
   if (row.beforeQuantity !== undefined && row.afterQuantity !== undefined) {
     currentTransaction.value = row
@@ -887,17 +895,17 @@ const showTransactionDetail = (row) => {
 }
 
 const handleViewPrevious = () => {
-  if (previousViewTransaction.value) showTransactionDetail(previousViewTransaction.value)
+  if (!loading.value && previousViewTransaction.value) showTransactionDetail(previousViewTransaction.value)
 }
 
 const handleViewNext = () => {
-  if (nextViewTransaction.value) showTransactionDetail(nextViewTransaction.value)
+  if (!loading.value && nextViewTransaction.value) showTransactionDetail(nextViewTransaction.value)
 }
 
 const transactionViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewTransaction.value,
   hasNext: hasNextViewTransaction.value,
-  loading: false,
+  loading: loading.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }))
@@ -1015,12 +1023,14 @@ const _sanitizeHtml = (html) => {
 }
 .chart-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--spacing-lg);
   margin-bottom: var(--spacing-lg);
 }
 .chart-card {
-  flex: 1;
+  flex: 1 1 320px;
+  min-width: 0;
   min-height: 350px;
 }
 .chart-title {

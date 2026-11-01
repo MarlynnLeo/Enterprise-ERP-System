@@ -610,15 +610,25 @@ const apModel = {
   getInvoiceById: async (id) => {
     // 查询发票主数据
     const [invoices] = await db.pool.execute(
-      `SELECT a.*,
+      `SELECT a.id, a.invoice_number, a.supplier_invoice_number, a.supplier_id, a.invoice_date, a.due_date, a.total_amount, a.amount_excluding_tax, a.tax_amount, a.tax_rate, a.paid_amount, a.balance_amount, a.currency_code, a.exchange_rate, a.status, a.terms, a.notes, a.created_at, a.updated_at, a.source_type, a.source_id, a.created_by, a.updated_by, a.approved_by, a.approved_at,
               DATE_FORMAT(a.invoice_date, '%Y-%m-%d') as invoice_date,
               DATE_FORMAT(a.due_date, '%Y-%m-%d') as due_date,
               DATE_FORMAT(a.created_at, '%Y-%m-%d') as created_at,
               s.name as supplier_name,
-              COALESCE(NULLIF(TRIM(approver.real_name), ''), approver.username) as approved_by_name
+              COALESCE(NULLIF(TRIM(approver.real_name), ''), approver.username) as approved_by_name,
+              gle.id AS voucher_id,
+              gle.voucher_word AS voucher_word,
+              gle.voucher_number AS voucher_number,
+              gle.entry_number AS voucher_entry_number
        FROM ap_invoices a
        LEFT JOIN suppliers s ON a.supplier_id = s.id
        LEFT JOIN users approver ON approver.id = a.approved_by
+       LEFT JOIN (
+         SELECT id, document_number, voucher_word, voucher_number, entry_number,
+                ROW_NUMBER() OVER (PARTITION BY document_number ORDER BY id DESC) as rn
+         FROM gl_entries
+         WHERE is_reversed = 0
+       ) gle ON gle.document_number = a.invoice_number AND gle.rn = 1
        WHERE a.id = ?`,
       [id]
     );
@@ -754,10 +764,20 @@ const apModel = {
               COALESCE(NULLIF(TRIM(approver.real_name), ''), approver.username) AS approved_by_name,
               DATE_FORMAT(a.created_at, '%Y-%m-%d') AS created_at,
               COALESCE(po_direct.id, pr.order_id, po_from_receipt.id) AS related_order_id,
-              COALESCE(po_direct.order_no, pr.order_no, po_from_receipt.order_no) AS related_order_no
+              COALESCE(po_direct.order_no, pr.order_no, po_from_receipt.order_no) AS related_order_no,
+              gle.id AS voucher_id,
+              gle.voucher_word AS voucher_word,
+              gle.voucher_number AS voucher_number,
+              gle.entry_number AS voucher_entry_number
         FROM ap_invoices a
         LEFT JOIN suppliers s ON a.supplier_id = s.id
         LEFT JOIN users approver ON approver.id = a.approved_by
+       LEFT JOIN (
+         SELECT id, document_number, voucher_word, voucher_number, entry_number,
+                ROW_NUMBER() OVER (PARTITION BY document_number ORDER BY id DESC) as rn
+         FROM gl_entries
+         WHERE is_reversed = 0
+       ) gle ON gle.document_number = a.invoice_number AND gle.rn = 1
         LEFT JOIN purchase_orders po_direct
           ON a.source_type = 'purchase_order' AND a.source_id = po_direct.id AND po_direct.deleted_at IS NULL
         LEFT JOIN purchase_receipts pr
@@ -788,7 +808,7 @@ const apModel = {
       await connection.beginTransaction();
 
       const [invoices] = await connection.execute(
-        `SELECT a.*, s.name as supplier_name
+        `SELECT a.id, a.invoice_number, a.supplier_invoice_number, a.supplier_id, a.invoice_date, a.due_date, a.total_amount, a.amount_excluding_tax, a.tax_amount, a.tax_rate, a.paid_amount, a.balance_amount, a.currency_code, a.exchange_rate, a.status, a.terms, a.notes, a.created_at, a.updated_at, a.source_type, a.source_id, a.created_by, a.updated_by, a.approved_by, a.approved_at, s.name as supplier_name
          FROM ap_invoices a
          LEFT JOIN suppliers s ON a.supplier_id = s.id
          WHERE a.id = ?
@@ -1505,7 +1525,7 @@ const apModel = {
 
       // 获取付款明细
       const [items] = await db.pool.execute(
-        `SELECT pi.*, i.invoice_number
+        `SELECT pi.id, pi.payment_id, pi.invoice_id, pi.amount, pi.discount_amount, pi.created_at, pi.base_settlement_amount, i.invoice_number
          FROM ap_payment_items pi
          LEFT JOIN ap_invoices i ON pi.invoice_id = i.id
          WHERE pi.payment_id = ?`,
@@ -1564,6 +1584,16 @@ const apModel = {
         params.push(`%${filters.payment_number}%`);
       }
 
+      if (filters.keyword) {
+        query += ` AND (p.payment_number LIKE ? OR s.name LIKE ? OR EXISTS (
+          SELECT 1 FROM ap_payment_items pi
+          JOIN ap_invoices i ON pi.invoice_id = i.id
+          WHERE pi.payment_id = p.id AND i.invoice_number LIKE ?
+        ))`;
+        const keyword = `%${filters.keyword}%`;
+        params.push(keyword, keyword, keyword);
+      }
+
       if (filters.supplier_id) {
         query += ' AND p.supplier_id = ?';
         params.push(filters.supplier_id);
@@ -1596,6 +1626,16 @@ const apModel = {
         params.push(filters.status);
       }
 
+      // 按发票编号过滤（通过关联表查询）
+      if (filters.invoice_number) {
+        query += ` AND EXISTS (
+          SELECT 1 FROM ap_payment_items pi
+          JOIN ap_invoices i ON pi.invoice_id = i.id
+          WHERE pi.payment_id = p.id AND i.invoice_number = ?
+        )`;
+        params.push(filters.invoice_number);
+      }
+
       if (scopeClause.where) {
         query += scopeClause.where;
         params.push(...(scopeClause.params || []));
@@ -1622,6 +1662,15 @@ const apModel = {
       if (filters.payment_number) {
         countQuery += ' AND p.payment_number LIKE ?';
         countParams.push(`%${filters.payment_number}%`);
+      }
+      if (filters.keyword) {
+        countQuery += ` AND (p.payment_number LIKE ? OR s.name LIKE ? OR EXISTS (
+          SELECT 1 FROM ap_payment_items pi
+          JOIN ap_invoices i ON pi.invoice_id = i.id
+          WHERE pi.payment_id = p.id AND i.invoice_number LIKE ?
+        ))`;
+        const keyword = `%${filters.keyword}%`;
+        countParams.push(keyword, keyword, keyword);
       }
 
       if (filters.supplier_id) {
@@ -1654,6 +1703,15 @@ const apModel = {
       if (filters.status) {
         countQuery += ' AND p.status = ?';
         countParams.push(filters.status);
+      }
+
+      if (filters.invoice_number) {
+        countQuery += ` AND EXISTS (
+          SELECT 1 FROM ap_payment_items pi
+          JOIN ap_invoices i ON pi.invoice_id = i.id
+          WHERE pi.payment_id = p.id AND i.invoice_number = ?
+        )`;
+        countParams.push(filters.invoice_number);
       }
 
       if (scopeClause.where) {
@@ -1698,7 +1756,7 @@ const apModel = {
 
       // 1. 获取付款记录详情
       const [payments] = await connection.execute(
-        `SELECT p.*, pi.invoice_id, pi.amount as item_amount, pi.discount_amount as item_discount_amount
+        `SELECT p.id, p.payment_number, p.supplier_id, p.payment_date, p.total_amount, p.payment_method, p.reference_number, p.bank_account_id, p.notes, p.status, p.voided_at, p.voided_by, p.void_reason, p.created_by, p.updated_by, p.created_at, p.updated_at, p.approval_id, p.refund_request_id, p.currency_code, p.exchange_rate, p.base_amount, p.idempotency_key, p.idempotency_hash, pi.invoice_id, pi.amount as item_amount, pi.discount_amount as item_discount_amount
          FROM ap_payments p
          LEFT JOIN ap_payment_items pi ON p.id = pi.payment_id
          WHERE p.id = ?
@@ -1781,6 +1839,21 @@ const apModel = {
         BANK_BACKED_PAYMENT_METHODS.has(payment.payment_method)
       ) {
         try {
+          // 余额服务当前读会锁账户全部已审核流水，撤销也必须先锁账户再锁流水。
+          const [bankAccounts] = await connection.execute(
+            'SELECT id, current_balance FROM bank_accounts WHERE id = ? FOR UPDATE',
+            [payment.bank_account_id]
+          );
+          if (bankAccounts.length === 0) {
+            throw new Error('付款账户不存在，无法冲销银行交易');
+          }
+          if (Number(payment.total_amount) < 0) {
+            assertBankBalanceSufficient(
+              toCents(bankAccounts[0].current_balance),
+              -toCents(payment.total_amount)
+            );
+          }
+
           // 获取原银行交易记录
           const [bankTxs] = await connection.execute(
             `SELECT id, transaction_number, bank_account_id, transaction_date, transaction_type, amount, reference_number, description, is_reconciled, reconciliation_date, related_party, created_at, updated_at, created_by, updated_by, related_invoice_id, related_invoice_type, tax_return_id, gl_entry_id, audit_status, auditor_id, audit_time, audit_remark, submitted_by, submitted_at, reconcile_confirmed_by, reconcile_confirmed_at, status, approved_by, approved_at, reject_reason, category, payment_method FROM bank_transactions
@@ -1804,20 +1877,6 @@ const apModel = {
           originalBankTransactionId = originalTx.id;
           originalBankTransactionNumber = originalTx.transaction_number;
           reversalBankTransactionNumber = `${payment.payment_number}-VOID`;
-
-          const [bankAccounts] = await connection.execute(
-            'SELECT id, current_balance FROM bank_accounts WHERE id = ? FOR UPDATE',
-            [payment.bank_account_id]
-          );
-          if (bankAccounts.length === 0) {
-            throw new Error('付款账户不存在，无法冲销银行交易');
-          }
-          if (Number(payment.total_amount) < 0) {
-            assertBankBalanceSufficient(
-              toCents(bankAccounts[0].current_balance),
-              -toCents(payment.total_amount)
-            );
-          }
 
           const [reversalBankTxResult] = await connection.execute(
             `INSERT INTO bank_transactions
@@ -1945,11 +2004,6 @@ const apModel = {
 
       await connection.commit();
       logger.info(`[作废付款] 付款记录 ${payment.payment_number} 已成功作废`);
-
-      if (connection) {
-        connection.release();
-        connection = null;
-      }
 
       return true;
     } catch (error) {
@@ -2371,7 +2425,7 @@ const apModel = {
 
     return {
       side: 'ap',
-      asOf: new Date().toISOString().slice(0, 10),
+      asOf: currentDateString(),
       settlementKey: key,
       summary,
       details: details.map((row) => ({
@@ -2404,7 +2458,7 @@ apModel.ensureConfirmationGlEntry = async (id, options = {}) => {
   try {
     await connection.beginTransaction();
     const [invoices] = await connection.execute(
-      `SELECT a.*, s.name as supplier_name
+      `SELECT a.id, a.invoice_number, a.supplier_invoice_number, a.supplier_id, a.invoice_date, a.due_date, a.total_amount, a.amount_excluding_tax, a.tax_amount, a.tax_rate, a.paid_amount, a.balance_amount, a.currency_code, a.exchange_rate, a.status, a.terms, a.notes, a.created_at, a.updated_at, a.source_type, a.source_id, a.created_by, a.updated_by, a.approved_by, a.approved_at, s.name as supplier_name
          FROM ap_invoices a
          LEFT JOIN suppliers s ON a.supplier_id = s.id
         WHERE a.id = ?

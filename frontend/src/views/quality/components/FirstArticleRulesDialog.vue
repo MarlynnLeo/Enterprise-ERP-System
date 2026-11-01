@@ -10,9 +10,10 @@
     title="首检规则配置"
     mode="form"
     wide
+    :loading="initialLoading || loading"
   >
     <div class="mb-md">
-      <el-button v-permission="'quality:settings:create'" type="primary" @click="showAddRule = true"><el-icon><Plus /></el-icon>添加规则</el-button>
+      <el-button v-permission="'quality:settings:create'" type="primary" @click="openAddRule"><el-icon><Plus /></el-icon>添加规则</el-button>
       <el-alert type="info" :closable="false" class="mt-10">
         <template #title>
           <span>默认规则：首检数量 <b>{{ DEFAULT_QTY }}只</b>，生产数量小于 <b>{{ DEFAULT_FULL_INSPECTION_THRESHOLD }}只</b> 时全检。可针对特定产品配置个性化规则。</span>
@@ -20,7 +21,7 @@
       </el-alert>
     </div>
 
-    <el-table :data="rulesList" border v-loading="loading">
+    <el-table :data="rulesList" border :aria-busy="loading">
       <el-table-column prop="productCode" label="产品编码" min-width="120" />
       <el-table-column prop="productName" label="产品名称" min-width="150" />
       <el-table-column prop="firstArticleQty" label="首检数量" width="100" />
@@ -103,7 +104,7 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -124,6 +125,8 @@ const dialogVisible = computed({
 const { DEFAULT_QTY, DEFAULT_FULL_INSPECTION_THRESHOLD } = FIRST_ARTICLE_CONFIG
 
 const loading = ref(false)
+const initialLoading = ref(false)
+let loadSession = 0
 const submitting = ref(false)
 const loadingProducts = ref(false)
 let searchTimeout = null
@@ -146,31 +149,43 @@ const getDefaultRuleForm = () => ({
 })
 
 const ruleForm = ref(getDefaultRuleForm())
+const openAddRule = () => {
+  editingRule.value = null
+  ruleForm.value = getDefaultRuleForm()
+  showAddRule.value = true
+}
 const ruleFormRules = { product_id: [{ required: true, message: '请选择产品', trigger: 'change' }] }
 
 const fetchRules = async () => {
+  const session = loadSession
   loading.value = true
   try {
     const res = await qualityApi.getFirstArticleRules()
+    if (session !== loadSession || !props.visible) return
     rulesList.value = res.data || res || []
   } catch (error) {
+    if (session !== loadSession || !props.visible) return
     console.error('获取首检规则失败:', error)
   } finally {
-    loading.value = false
+    if (session === loadSession) loading.value = false
   }
 }
 
 // 初始加载产品列表（无搜索条件）
 const fetchProducts = async () => {
+  const session = loadSession
+  const searchId = ++currentSearchId
   loadingProducts.value = true
   try {
     const res = await loadMaterials(materialApi, { type: 'product', pageSize: 50 })
+    if (session !== loadSession || searchId !== currentSearchId || !props.visible) return
     productOptions.value = mapMaterialData(res)
   } catch (error) {
+    if (session !== loadSession || searchId !== currentSearchId || !props.visible) return
     console.error('获取产品列表失败:', error)
     productOptions.value = []
   } finally {
-    loadingProducts.value = false
+    if (searchId === currentSearchId) loadingProducts.value = false
   }
 }
 
@@ -200,12 +215,14 @@ const debouncedSearchProducts = (query) => {
 }
 
 const fetchTemplates = async () => {
+  const session = loadSession
   try {
     const res = await qualityApi.getTemplates({
       inspection_type: 'first_article',
       status: 'active',
       pageSize: 50
     })
+    if (session !== loadSession || !props.visible) return
     templateOptions.value = (res.data || res)?.list || res.data || res || []
   } catch (error) {
     console.error('获取模板列表失败:', error)
@@ -241,8 +258,6 @@ const handleSaveRule = async () => {
     }
     ElMessage.success('保存成功')
     showAddRule.value = false
-    editingRule.value = null
-    ruleForm.value = getDefaultRuleForm()
     fetchRules()
   } catch (error) {
     ElMessage.error(getApiErrorMessage(error, '保存失败'))
@@ -251,5 +266,15 @@ const handleSaveRule = async () => {
   }
 }
 
-watch(() => props.visible, (val) => { if (val) { fetchRules(); fetchProducts(); fetchTemplates() } })
+watch(() => props.visible, async visible => {
+  const session = ++loadSession
+  currentSearchId += 1
+  clearTimeout(searchTimeout)
+  showAddRule.value = false
+  if (!visible) { initialLoading.value = false; loading.value = false; loadingProducts.value = false; return }
+  initialLoading.value = true
+  await Promise.all([fetchRules(), fetchProducts(), fetchTemplates()])
+  if (session === loadSession) initialLoading.value = false
+}, { immediate: true })
+onBeforeUnmount(() => { loadSession += 1; currentSearchId += 1; clearTimeout(searchTimeout) })
 </script>

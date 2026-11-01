@@ -1,16 +1,20 @@
-﻿<template>
-  <!-- 定价设置抽屉 -->
-  <el-drawer
+<template>
+  <!-- 定价设置 -->
+  <AppDialog
     v-model="visible"
     title="定价设置"
-    size="600px"
-    destroy-on-close
+    mode="form"
+    width="600px"
+    :loading="activeTab === 'strategy-fields' && fieldsLoading"
+    :show-close="!batchBusy && !fieldsMutating && !saving"
+    :close-on-click-modal="false"
+    :close-on-press-escape="!batchBusy && !fieldsMutating && !saving"
   >
     <div class="settings-content">
-      <el-tabs v-model="activeTab">
+      <el-tabs v-model="activeTab" :inert="saving">
         <!-- 预警阈值设置 -->
         <el-tab-pane label="预警阈值" name="thresholds">
-          <el-form label-width="150px" class="settings-form">
+          <el-form :disabled="saving" label-width="150px" class="settings-form">
             <el-form-item label="低利润率阈值 (%)">
               <el-input-number
                 :model-value="form.lowMarginThreshold"
@@ -58,11 +62,22 @@
         <!-- 策略字段管理 -->
         <el-tab-pane label="策略字段" name="strategy-fields">
           <div class="strategy-fields-header">
-            <el-button v-permission="'finance:pricing:create'" type="primary" @click="$emit('add-field')">
+            <el-button v-permission="'finance:pricing:create'" type="primary" :disabled="fieldsLoading || fieldsMutating || batchBusy" @click="$emit('add-field')">
               <el-icon><Plus /></el-icon> 新增字段
             </el-button>
           </div>
-          <el-table :data="strategyFields" border stripe v-loading="fieldsLoading" max-height="400">
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="refreshFields"
+            :loading="fieldsLoading || fieldsMutating"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
+          />
+          <el-table ref="fieldTableRef" :data="strategyFields" row-key="id" border stripe :aria-busy="fieldsLoading" max-height="400"
+            @selection-change="onBatchSelectionChange">
+            <el-table-column type="selection" width="45" fixed="left" :selectable="() => !fieldsLoading && !fieldsMutating && !batchBusy" />
             <el-table-column prop="fieldLabel" label="显示标签" min-width="120" />
             <el-table-column prop="fieldName" label="字段名" width="150">
               <template #default="{ row }">
@@ -87,20 +102,22 @@
             <el-table-column prop="isActive" label="状态" width="80">
               <template #default="{ row }">
                 <el-switch
+                  v-permission="'finance:pricing:update'"
                   :model-value="row.isActive"
                   :active-value="1"
                   :inactive-value="0"
+                  :disabled="fieldsLoading || fieldsMutating || batchBusy || checkedRows.length > 1"
                   @change="$emit('toggle-field', row, $event)"
                 />
               </template>
             </el-table-column>
-            <el-table-column label="操作" min-width="200" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
+            <el-table-column v-if="checkedRows.length < 2 && !batchBusy" label="操作" min-width="200" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
               <template #default="{ row }">
                 <div class="table-actions">
-                  <el-button size="small" @click="$emit('edit-field', row)" v-permission="'finance:pricing:update'">
+                  <el-button size="small" :disabled="fieldsLoading || fieldsMutating" @click="$emit('edit-field', row)" v-permission="'finance:pricing:update'">
                     <el-icon><Edit /></el-icon> 编辑
                   </el-button>
-                  <el-button type="danger" size="small" @click="$emit('delete-field', row)" v-permission="'finance:pricing:delete'">
+                  <el-button type="danger" size="small" :disabled="fieldsLoading || fieldsMutating" @click="$emit('delete-field', row)" v-permission="'finance:pricing:delete'">
                     <el-icon><Delete /></el-icon> 删除
                   </el-button>
                 </div>
@@ -113,18 +130,22 @@
 
     <template #footer>
       <div class="drawer-footer">
-        <el-button v-permission="'finance:pricing:update'" type="info" plain @click="$emit('reset')" v-if="activeTab === 'thresholds'">恢复默认</el-button>
+        <el-button v-permission="'finance:pricing:update'" type="info" plain :disabled="saving" @click="$emit('reset')" v-if="activeTab === 'thresholds'">恢复默认</el-button>
         <div class="flex-1"></div>
-        <el-button @click="visible = false">取消</el-button>
-        <el-button v-permission="'finance:pricing:update'" type="primary" @click="$emit('save')" v-if="activeTab === 'thresholds'">保存设置</el-button>
+        <el-button :disabled="batchBusy || fieldsMutating || saving" @click="visible = false">取消</el-button>
+        <el-button v-permission="'finance:pricing:update'" type="primary" :loading="saving" @click="$emit('save')" v-if="activeTab === 'thresholds'">保存设置</el-button>
       </div>
     </template>
-  </el-drawer>
+  </AppDialog>
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import { computed, ref } from 'vue';
 import { Plus, Check, Close, Edit, Delete } from '@element-plus/icons-vue';
+import { financeApi } from '@/api/finance';
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection';
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions';
 
 const props = defineProps({
   modelValue: Boolean,
@@ -137,6 +158,9 @@ const props = defineProps({
     default: () => []
   },
   fieldsLoading: Boolean,
+  fieldsMutating: Boolean,
+  saving: Boolean,
+  refreshFields: Function,
   activeTab: {
     type: String,
     default: 'thresholds'
@@ -157,7 +181,7 @@ const emit = defineEmits([
 
 const visible = computed({
   get: () => props.modelValue,
-  set: (val) => emit('update:modelValue', val)
+  set: (val) => { if (!batchBusy.value && !props.fieldsMutating && !props.saving) emit('update:modelValue', val); }
 });
 
 const activeTab = computed({
@@ -168,6 +192,9 @@ const activeTab = computed({
 const updateFormField = (field, value) => {
   emit('update:form', { ...props.form, [field]: value });
 };
+const fieldTableRef = ref(null);
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(() => props.strategyFields, fieldTableRef);
+const batchActions = createFinanceBatchActions('strategyFields', financeApi);
 </script>
 
 <style scoped>

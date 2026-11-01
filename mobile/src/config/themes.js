@@ -3,7 +3,7 @@
  * Keep this list aligned with the PC theme preset IDs.
  */
 
-export const themes = Object.freeze([
+const themePresets = Object.freeze([
   {
     name: 'default',
     label: '默认主题',
@@ -137,7 +137,9 @@ export const themes = Object.freeze([
   }
 ])
 
-export const defaultThemeName = 'kacon'
+export const defaultThemeName = 'workspace'
+// Keep the other presets available in source while the product uses one theme.
+export const themes = Object.freeze(themePresets.filter(theme => theme.name === defaultThemeName))
 
 export const getTheme = (name) => {
   return themes.find((theme) => theme.name === name) || themes.find((theme) => theme.name === defaultThemeName)

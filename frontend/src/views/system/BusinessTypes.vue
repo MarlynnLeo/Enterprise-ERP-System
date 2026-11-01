@@ -49,9 +49,9 @@
     </FinanceQueryCard>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table class="table-row-click" :data="tableData" v-loading="loading" border stripe
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="tableRef" title="系统字典管理" :loading="loading" class="table-row-click" :data="tableData" v-loading="loading" border stripe :batch-actions="batchActions" :batch-loading="submitting || detailActionLoading" :batch-refresh="refreshBatchDictionary"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <el-table-column prop="groupCode" label="字典分组" width="180" show-overflow-tooltip>
           <template #default="{ row }">
             <span style="font-weight: bold; color: var(--color-primary)">{{ row.groupCode || 'inventory_transaction' }}</span>
@@ -94,9 +94,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
+        <template #actions="{ row }">
             <div class="table-actions">
               <el-popconfirm
                 v-if="row.status !== 1 && String(row.status) !== '1'"
@@ -139,8 +137,7 @@
               </el-popconfirm>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
     </el-card>
 
     <!-- 新增/编辑/查看对话框 -->
@@ -148,8 +145,14 @@
       v-model="dialogVisible"
       :title="dialogTitle"
       :mode="dialogType === 'view' ? 'view' : 'form'"
+      :detail-source="tableRef"
+      :detail-record="dialogType === 'view' ? form : null"
+      :detail-loading="detailActionLoading"
       width="640px"
       content-width="wide"
+      :show-close="!submitting"
+      :close-on-click-modal="!submitting"
+      :close-on-press-escape="!submitting"
     >
       <template v-if="dialogType === 'view'">
         <el-descriptions :column="1" border class="mb-20">
@@ -176,6 +179,7 @@
         v-else
         ref="formRef"
         :model="form"
+        :disabled="submitting"
         :rules="formRules"
         label-width="100px"
       >
@@ -245,7 +249,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">{{ dialogType === 'view' ? '关闭' : '取消' }}</el-button>
+        <el-button :disabled="submitting" @click="dialogVisible = false">{{ dialogType === 'view' ? '关闭' : '取消' }}</el-button>
         <el-button v-if="dialogType !== 'view'" v-permission="dialogType === 'create' ? 'system:business-types:create' : 'system:business-types:update'" type="primary" @click="handleSubmit" :loading="submitting">确定</el-button>
       </template>
     </AppDialog>
@@ -261,6 +265,7 @@ import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Check, Close, Edit, Delete } from '@element-plus/icons-vue'
 import { systemApi } from '@/api'
 import { useDictionaryStore } from '@/stores/dictionary'
+import { useAuthStore } from '@/stores/auth'
 import {
   BUSINESS_TYPE_CATEGORY_OPTIONS,
   getBusinessTypeCategoryName,
@@ -268,6 +273,7 @@ import {
 } from '@/constants/systemConstants'
 
 const dictionaryStore = useDictionaryStore()
+const authStore = useAuthStore()
 
 // 搜索表单
 const searchForm = reactive({
@@ -292,7 +298,9 @@ const loadBusinessGroups = async () => {
 
 // 表格数据
 const tableData = ref([])
+const tableRef = ref(null)
 const loading = ref(false)
+const detailActionLoading = ref(false)
 
 // 对话框
 const dialogVisible = ref(false)
@@ -307,6 +315,7 @@ const submitting = ref(false)
 
 // 表单数据初始值
 const getInitialFormData = () => ({
+  id: null,
   groupCode: 'inventory_transaction',
   code: '',
   name: '',
@@ -322,6 +331,13 @@ const getInitialFormData = () => ({
 
 // 表单数据
 const form = reactive(getInitialFormData())
+const tagOptions = [
+  { value: 'info', label: '默认' },
+  { value: 'primary', label: '主色' },
+  { value: 'success', label: '成功' },
+  { value: 'warning', label: '警告' },
+  { value: 'danger', label: '危险' }
+]
 
 // 表单验证规则
 const formRules = {
@@ -390,6 +406,7 @@ const resetSearch = () => {
 
 // 新建
 const handleCreate = () => {
+  if (submitting.value || detailActionLoading.value || !authStore.hasPermission('system:business-types:create')) return
   dialogType.value = 'create'
   Object.assign(form, getInitialFormData())
   dialogVisible.value = true
@@ -397,6 +414,7 @@ const handleCreate = () => {
 
 // 编辑
 const handleEdit = (row) => {
+  if (submitting.value || detailActionLoading.value || !authStore.hasPermission('system:business-types:update')) return
   dialogType.value = 'edit'
   Object.assign(form, { ...row })
   dialogVisible.value = true
@@ -404,49 +422,53 @@ const handleEdit = (row) => {
 
 // 查看
 const handleView = (row) => {
+  if (submitting.value || detailActionLoading.value) return
   dialogType.value = 'view'
-  Object.assign(form, { ...row })
+  Object.assign(form, getInitialFormData(), row)
   dialogVisible.value = true
 }
 
 // 提交表单
 const handleSubmit = async () => {
-  if (!formRef.value) return
-
-  await formRef.value.validate(async (valid) => {
-    if (!valid) return
-
-    submitting.value = true
-    try {
-      if (dialogType.value === 'create') {
-        await systemApi.createBusinessType(form)
+  if (!formRef.value || submitting.value || detailActionLoading.value || dialogType.value === 'view') return
+  if (!authStore.hasPermission(dialogType.value === 'create' ? 'system:business-types:create' : 'system:business-types:update')) return
+  submitting.value = true
+  const mode = dialogType.value
+  const payload = { ...form }
+  try {
+      const valid = await formRef.value.validate().catch(() => false)
+      if (!valid) return
+      if (mode === 'create') {
+        await systemApi.createBusinessType(payload)
         ElMessage.success('创建成功')
       } else {
-        await systemApi.updateBusinessType(form.id, form)
+        await systemApi.updateBusinessType(payload.id, payload)
         ElMessage.success('更新成功')
       }
       dialogVisible.value = false
       await refreshGlobalDictionary()
       loadBusinessGroups()
       loadTableData()
-    } catch (error) {
+  } catch (error) {
       console.error('操作失败:', error)
       ElMessage.error(getApiErrorMessage(error, '操作失败'))
-    } finally {
-      submitting.value = false
-    }
-  })
+  } finally {
+    submitting.value = false
+  }
 }
 
 // 状态变更
 const handleStatusChange = async (row, newStatus) => {
+  if (detailActionLoading.value || submitting.value || !authStore.hasPermission('system:business-types:update')) return
   // 如果状态没有变化，不执行任何操作
   if (row.status === newStatus) {
     return
   }
 
   const oldStatus = row.status
+  detailActionLoading.value = true
   row.status = newStatus // 先更新UI
+  if (dialogType.value === 'view' && form.id === row.id) form.status = newStatus
 
   try {
     await systemApi.updateBusinessType(row.id, { status: newStatus })
@@ -456,16 +478,22 @@ const handleStatusChange = async (row, newStatus) => {
     console.error('状态更新失败:', error)
     ElMessage.error(getApiErrorMessage(error, '状态更新失败'))
     row.status = oldStatus // 回滚状态
+    if (dialogType.value === 'view' && form.id === row.id) form.status = oldStatus
+  } finally {
+    detailActionLoading.value = false
   }
 }
 
 // 删除
 const handleDelete = async (row) => {
+  if (detailActionLoading.value || submitting.value || !authStore.hasPermission('system:business-types:delete')) return
   if (row.isSystem) {
     ElMessage.warning('系统内置业务类型不能删除')
     return
   }
 
+  const id = row.id
+  detailActionLoading.value = true
   try {
     await ElMessageBox.confirm('确定要删除该业务类型吗？', '提示', {
       confirmButtonText: '确定',
@@ -473,17 +501,18 @@ const handleDelete = async (row) => {
       type: 'warning'
     })
 
-    await systemApi.deleteBusinessType(row.id)
+    await systemApi.deleteBusinessType(id)
     ElMessage.success('删除成功')
+    if (dialogType.value === 'view' && form.id === id) dialogVisible.value = false
     await refreshGlobalDictionary()
     loadBusinessGroups()
     loadTableData()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('删除失败:', error)
       ElMessage.error(getApiErrorMessage(error, '删除失败'))
     }
-  }
+  } finally { detailActionLoading.value = false }
 }
 
 // 初始化
@@ -491,6 +520,15 @@ onMounted(() => {
   loadBusinessGroups()
   loadTableData()
 })
+const refreshBatchDictionary = async () => {
+  await refreshGlobalDictionary()
+  return Promise.all([loadBusinessGroups(), loadTableData()])
+}
+const batchActions = [
+  { key: 'enable', label: '启用', type: 'success', permission: 'system:business-types:update', canRun: row => String(row.status) !== '1', execute: row => systemApi.updateBusinessType(row.id, { status: 1 }) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: 'system:business-types:update', canRun: row => String(row.status) === '1', execute: row => systemApi.updateBusinessType(row.id, { status: 0 }) },
+  { key: 'delete', label: '删除', type: 'danger', permission: 'system:business-types:delete', canRun: row => !row.isSystem && String(row.status) !== '1', skipReason: row => row.isSystem ? '系统内置业务类型不能删除' : '请先禁用业务类型', execute: row => systemApi.deleteBusinessType(row.id) }
+]
 </script>
 
 <style scoped>

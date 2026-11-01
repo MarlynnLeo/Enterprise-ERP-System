@@ -116,7 +116,7 @@
     <!-- 底部操作栏 -->
     <div
       class="bottom-bar"
-      v-permission="'inventory:check:update'"
+      v-permission="['inventory:check:update', 'inventory:stock:adjust']"
       v-if="
         detail.id &&
         (detail.status === 'draft' || detail.status === 'in_progress' || detail.status === 'pending')
@@ -124,6 +124,7 @@
     >
       <template v-if="detail.status === 'draft'">
         <VanButton
+          v-permission="'inventory:check:update'"
           type="default"
           round
           size="small"
@@ -132,6 +133,7 @@
           >编辑</VanButton
         >
         <VanButton
+          v-permission="'inventory:check:update'"
           type="primary"
           round
           size="small"
@@ -143,6 +145,7 @@
       </template>
       <VanButton
         v-if="detail.status === 'in_progress'"
+        v-permission="'inventory:check:update'"
         type="default"
         round
         size="small"
@@ -152,6 +155,7 @@
       >
       <VanButton
         v-if="detail.status === 'in_progress'"
+        v-permission="'inventory:check:update'"
         type="primary"
         round
         size="small"
@@ -162,6 +166,7 @@
       >
       <VanButton
         v-if="detail.status === 'pending' && hasDifference && quantitiesComplete"
+        v-permission="'inventory:stock:adjust'"
         type="warning"
         round
         block
@@ -171,6 +176,7 @@
       >
       <VanButton
         v-if="detail.status === 'pending' && !hasDifference && quantitiesComplete"
+        v-permission="'inventory:check:update'"
         type="success"
         round
         block
@@ -183,7 +189,7 @@
 </template>
 
 <script setup>
-  import { ref, computed, onMounted } from 'vue'
+  import { ref, computed, watch, onBeforeUnmount } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
   import {
     NavBar,
@@ -203,6 +209,9 @@
   const loading = ref(true)
   const submitting = ref(false)
   const detail = ref({})
+  let detailRequest = 0
+  let disposed = false
+  const isCurrentOrder = id => !disposed && String(route.params.id) === String(id)
 
   const itemDifferences = computed(() => (detail.value.items || []).map(checkItemDifference))
   const quantitiesComplete = computed(() =>
@@ -216,15 +225,21 @@
   )
 
   const loadDetail = async () => {
+    const id = route.params.id
+    const request = ++detailRequest
+    const isCurrent = () => isCurrentOrder(id) && request === detailRequest
     loading.value = true
+    detail.value = {}
     try {
-      const res = await inventoryApi.getCheckDetail(route.params.id)
+      const res = await inventoryApi.getCheckDetail(id)
+      if (!isCurrent()) return
       detail.value = res?.data || {}
     } catch (e) {
+      if (!isCurrent()) return
       console.error('获取盘点单详情失败:', e)
       showToast('加载失败')
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
   }
 
@@ -267,7 +282,9 @@
   }
 
   const handleUpdateStatus = async (newStatus) => {
-    if (submitting.value) return
+    if (submitting.value || loading.value || !detail.value?.id) return
+    const id = detail.value.id
+    submitting.value = true
     try {
       const resultItems = ['pending', 'completed'].includes(newStatus)
         ? buildCheckResultItems(detail.value.items) : null
@@ -279,38 +296,43 @@
         title: '确认操作',
         message: `确定要将状态更新为"${getStatusText(newStatus)}"吗？`
       })
-      submitting.value = true
+      if (!isCurrentOrder(id)) return
       if (newStatus === 'pending') {
-        await inventoryApi.submitCheckResult(detail.value.id, { items: resultItems })
+        await inventoryApi.submitCheckResult(id, { items: resultItems })
       } else {
-        await inventoryApi.updateCheckStatus(detail.value.id, newStatus)
+        await inventoryApi.updateCheckStatus(id, newStatus)
       }
+      if (!isCurrentOrder(id)) return
       showToast('状态更新成功')
       await loadDetail()
     } catch (e) {
-      if (e !== 'cancel') showToast(getApiErrorMessage(e, '操作失败'))
+      if (isCurrentOrder(id) && e !== 'cancel' && e !== 'close') showToast(getApiErrorMessage(e, '操作失败'))
     } finally {
       submitting.value = false
     }
   }
 
   const handleAdjust = async () => {
-    if (submitting.value) return
+    if (submitting.value || loading.value || !detail.value?.id) return
+    const id = detail.value.id
+    submitting.value = true
     try {
       buildCheckResultItems(detail.value.items)
       await showConfirmDialog({ title: '调整库存', message: '确定要根据盘点结果调整库存吗？' })
-      submitting.value = true
-      await inventoryApi.adjustInventory(detail.value.id)
-      showToast('库存调整成功')
+      if (!isCurrentOrder(id)) return
+      await inventoryApi.adjustInventory(id)
+      if (!isCurrentOrder(id)) return
+      showToast('调整已提交，待财务审核后更新正式库存')
       await loadDetail()
     } catch (e) {
-      if (e !== 'cancel') showToast(getApiErrorMessage(e, '操作失败'))
+      if (isCurrentOrder(id) && e !== 'cancel' && e !== 'close') showToast(getApiErrorMessage(e, '操作失败'))
     } finally {
       submitting.value = false
     }
   }
 
-  onMounted(() => loadDetail())
+  watch(() => route.params.id, loadDetail, { immediate: true })
+  onBeforeUnmount(() => { disposed = true; detailRequest += 1 })
 </script>
 
 <style lang="scss" scoped>

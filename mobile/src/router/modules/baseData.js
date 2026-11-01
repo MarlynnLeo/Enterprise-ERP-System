@@ -41,8 +41,8 @@ export const baseDataRoutes = [
   {
     path: '/basedata/boms/:id',
     name: 'BOMDetail',
-    component: () => import('@/views/common/RecordDetail.vue'),
-    meta: { title: 'BOM详情', permission: 'basedata', resource: 'baseBom' }
+    component: () => import('@/views/baseData/BOMDetail.vue'),
+    meta: { title: 'BOM详情', permission: 'basedata' }
   },
   {
     path: '/basedata/customers',

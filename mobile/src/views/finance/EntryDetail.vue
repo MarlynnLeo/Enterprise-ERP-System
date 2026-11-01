@@ -113,11 +113,13 @@
   import { useRoute } from 'vue-router'
   import { NavBar, Loading, Empty, Button, Icon as VanIcon, showToast, showConfirmDialog } from 'vant'
   import { financeApi, default as api } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
   import { extractApiData } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import dayjs from 'dayjs'
 
   const route = useRoute()
+  const auth = useAuthStore()
   const entry = ref(null)
   const items = ref([])
   const loading = ref(true)
@@ -126,7 +128,8 @@
   let requestSequence = 0
   let actionSequence = 0
   let disposed = false
-  const canPost = computed(() => entry.value?.isPosted === false && !entry.value?.isReversed && !loading.value && !posting.value)
+  const canPostState = () => entry.value?.isPosted === false && !entry.value?.isReversed && !loading.value
+  const canPost = computed(() => canPostState() && !posting.value)
   const statusText = computed(() => entry.value?.isReversed ? '已冲销' : entry.value?.isPosted ? '已过账' : '草稿')
 
   const formatMoney = (amount) => {
@@ -175,14 +178,14 @@
   }
 
   const handlePost = async () => {
-    if (!canPost.value) return
+    if (!canPost.value || !auth.hasPermission('finance:entries:approve')) return
     const id = entry.value.id
     const sequence = ++actionSequence
     const isCurrent = () => !disposed && sequence === actionSequence && String(route.params.id) === String(id)
     posting.value = true
     try {
       await showConfirmDialog({ title: '确认过账', message: '过账后凭证将无法修改，确认过账？' })
-      if (!isCurrent()) return
+      if (!isCurrent() || !auth.hasPermission('finance:entries:approve') || !canPostState()) return
       await financeApi.approveEntry(id)
       if (!isCurrent()) return
       showToast('过账成功')

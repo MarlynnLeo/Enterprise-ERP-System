@@ -12,8 +12,16 @@
     - 传入 width 时用指定宽度
 -->
 <template>
+  <Teleport to="body">
+    <div v-if="pendingOpen" ref="pendingRef" class="app-dialog__pending" role="status" aria-live="polite">
+      <span class="app-dialog__spinner" aria-hidden="true" />
+      <span>正在加载，请稍候</span>
+      <button v-if="showClose" type="button" class="app-dialog__cancel-pending" @click="cancelPendingOpen">取消</button>
+    </div>
+  </Teleport>
   <el-dialog
-    :model-value="modelValue"
+    v-bind="$attrs"
+    :model-value="dialogVisible"
     :title="title"
     :width="resolvedWidth"
     :align-center="!resolvedFullscreen"
@@ -29,7 +37,7 @@
     @update:model-value="onUpdateVisible"
     @open="$emit('open')"
     @opened="$emit('opened')"
-    @close="$emit('close')"
+    @close="onDialogClose"
     @closed="$emit('closed')"
   >
     <template v-if="$slots.header || mode === 'preview'" #header>
@@ -52,25 +60,35 @@
       </div>
     </template>
 
-    <div v-loading="loading" :class="bodyClass">
-      <slot />
+    <div :class="['app-dialog__content', bodyClass]" :aria-busy="detailBusy">
+      <div v-if="detailBusy" class="app-dialog__progress" role="progressbar" aria-label="正在加载" />
+      <div :inert="detailBusy ? true : undefined">
+        <slot />
+      </div>
     </div>
 
-    <template v-if="$slots.footer || detailNavigation" #footer>
+    <template v-if="$slots.footer || resolvedDetailNavigation || hasRecordActions" #footer>
       <div class="app-dialog__footer">
-        <div v-if="detailNavigation" class="app-dialog__navigation">
+        <div v-if="resolvedDetailNavigation" class="app-dialog__navigation">
           <el-button
-            :disabled="detailNavigation.loading || !detailNavigation.hasPrevious"
-            @click="detailNavigation.previous"
+            :disabled="detailBusy || !resolvedDetailNavigation.hasPrevious"
+            @click="resolvedDetailNavigation.previous"
           >
             上一条
           </el-button>
           <el-button
-            :disabled="detailNavigation.loading || !detailNavigation.hasNext"
-            @click="detailNavigation.next"
+            :disabled="detailBusy || !resolvedDetailNavigation.hasNext"
+            @click="resolvedDetailNavigation.next"
           >
             下一条
           </el-button>
+        </div>
+        <div v-if="hasRecordActions" :key="recordActionKey" ref="recordActionsRef" :class="detailBusy ? 'app-dialog__record-actions-placeholder' : 'app-dialog__record-actions'" :style="recordActionPlaceholder" :aria-hidden="detailBusy || undefined" :role="detailBusy ? undefined : 'toolbar'" :aria-label="detailBusy ? undefined : '当前记录操作'">
+          <template v-if="!detailBusy">
+            <slot name="record-actions" :row="detailActionRecord">
+              <DetailRecordActions :source="detailSource" :record="detailActionRecord" />
+            </slot>
+          </template>
         </div>
         <div class="app-dialog__footer-actions">
           <slot name="footer">
@@ -83,8 +101,10 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, defineComponent, ref, useSlots, watch } from 'vue'
 import { Close, FullScreen } from '@element-plus/icons-vue'
+
+defineOptions({ inheritAttrs: false })
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -118,8 +138,66 @@ const props = defineProps({
   customClass: { type: [String, Array, Object], default: '' },
   beforeClose: { type: Function, default: undefined },
   /** 当前页列表详情导航，传入后在页脚统一展示上一条/下一条 */
-  detailNavigation: { type: Object, default: null }
+  detailNavigation: { type: Object, default: null },
+  /** Explicit list adapter: navigation and the same permission-aware row actions. */
+  detailSource: { type: Object, default: null },
+  detailRecord: { type: Object, default: null },
+  detailLoading: { type: Boolean, default: false }
 })
+const slots = useSlots()
+
+// Render the existing table slot in a component render effect so status and
+// permission changes stay reactive in both the list and the detail dialog.
+const DetailRecordActions = defineComponent({
+  name: 'DetailRecordActions',
+  props: { source: Object, record: Object },
+  setup: (recordProps) => () => recordProps.source?.renderRecordActions?.(recordProps.record) || null
+})
+
+const resolvedDetailNavigation = computed(() => props.mode === 'view'
+  ? props.detailNavigation || (props.detailRecord
+    ? props.detailSource?.getDetailNavigation?.(props.detailRecord) : null)
+  : null)
+const detailBusy = computed(() => props.loading || props.detailLoading || Boolean(resolvedDetailNavigation.value?.loading))
+// Wait for the first complete record. Later refreshes keep the same dialog open.
+const hasPresented = ref(false)
+watch(() => props.modelValue, open => {
+  if (!open) hasPresented.value = false
+}, { flush: 'sync' })
+watch([() => props.modelValue, detailBusy], ([open, busy]) => {
+  if (open && !busy) hasPresented.value = true
+}, { immediate: true, flush: 'post' })
+const dialogVisible = computed(() => props.modelValue && hasPresented.value)
+const pendingOpen = computed(() => props.modelValue && !hasPresented.value)
+const pendingRef = ref(null)
+watch(pendingOpen, (pending, _, onCleanup) => {
+  if (!pending) return
+  const handleEscape = event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !props.closeOnPressEscape) return
+    const pendingDialogs = document.querySelectorAll('.app-dialog__pending')
+    if (pendingDialogs[pendingDialogs.length - 1] !== pendingRef.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    cancelPendingOpen()
+  }
+  document.addEventListener('keydown', handleEscape, true)
+  onCleanup(() => document.removeEventListener('keydown', handleEscape, true))
+}, { immediate: true, flush: 'post' })
+
+const detailActionRecord = computed(() => props.detailSource?.getDetailRecord?.(props.detailRecord) || props.detailRecord)
+const hasRecordActions = computed(() => props.mode === 'view' && Boolean(
+  slots['record-actions'] || (detailActionRecord.value && props.detailSource?.hasRecordActions?.())
+))
+const recordActionKey = computed(() => props.detailSource?.getDetailKey?.(detailActionRecord.value) ?? detailActionRecord.value?.id ?? 'record-actions')
+const recordActionsRef = ref(null)
+const recordActionPlaceholder = ref(undefined)
+// Removing unsafe actions during a refresh must not resize the dialog footer.
+watch(detailBusy, busy => {
+  const bounds = busy ? recordActionsRef.value?.getBoundingClientRect() : null
+  recordActionPlaceholder.value = bounds?.width && bounds?.height
+    ? { minWidth: `${bounds.width}px`, minHeight: `${bounds.height}px` }
+    : undefined
+}, { flush: 'sync' })
 
 const emit = defineEmits([
   'update:modelValue',
@@ -201,9 +279,103 @@ const bodyClass = computed(() => {
 const onUpdateVisible = (val) => {
   emit('update:modelValue', val)
 }
+const onDialogClose = () => {
+  // Element Plus updates v-model after the leave animation for X/Escape.
+  // Invalidate the page's request owner as soon as closing starts.
+  if (props.modelValue) onUpdateVisible(false)
+  emit('close')
+}
+const cancelPendingOpen = () => {
+  const close = () => onUpdateVisible(false)
+  if (props.beforeClose) props.beforeClose(close)
+  else close()
+}
 </script>
 
 <style scoped>
+.app-dialog__pending {
+  position: fixed;
+  top: 84px;
+  left: 50%;
+  z-index: var(--app-dialog-z-index, 3000);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 24px);
+  padding: 12px 18px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: var(--el-border-radius-base, 4px);
+  background: var(--el-bg-color-overlay);
+  box-shadow: var(--el-box-shadow-light);
+  color: var(--el-text-color-regular);
+  transform: translateX(-50%);
+  animation: app-dialog-pending-in 0.15s 0.15s both;
+}
+
+.app-dialog__spinner {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--el-border-color-light);
+  border-top-color: var(--el-color-primary);
+  border-radius: 50%;
+  animation: app-dialog-loading-spin 0.8s linear infinite;
+}
+
+.app-dialog__cancel-pending {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.app-dialog__content {
+  position: relative;
+}
+
+.app-dialog__progress {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--el-color-primary-light-9);
+}
+
+.app-dialog__progress::after {
+  content: '';
+  display: block;
+  width: 35%;
+  height: 100%;
+  background: var(--el-color-primary);
+  animation: app-dialog-loading-progress 1.2s ease-in-out infinite;
+}
+
+@keyframes app-dialog-pending-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes app-dialog-loading-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes app-dialog-loading-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(385%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-dialog__pending,
+  .app-dialog__spinner,
+  .app-dialog__progress::after {
+    animation: none;
+  }
+}
+
 .app-dialog__header {
   display: flex;
   align-items: center;
@@ -220,9 +392,8 @@ const onUpdateVisible = (val) => {
   font-size: 16px;
   font-weight: 600;
   color: var(--color-text-primary, var(--el-text-color-primary));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .app-dialog__footer {
@@ -230,32 +401,44 @@ const onUpdateVisible = (val) => {
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 24px;
+  width: 100%;
+  gap: var(--app-dialog-action-group-gap, 24px);
 }
 
 .app-dialog__navigation,
+.app-dialog__record-actions,
+.app-dialog__record-actions-placeholder,
 .app-dialog__footer-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   min-width: 0;
-  gap: 8px;
+  gap: var(--app-dialog-action-gap, 12px);
 }
 
 .app-dialog__footer-actions {
   justify-content: flex-end;
 }
 
+.app-dialog__footer-actions:has(> .dialog-footer) {
+  flex: 1 1 auto;
+}
+
 .app-dialog__navigation :deep(.el-button + .el-button),
+.app-dialog__record-actions :deep(.el-button + .el-button),
 .app-dialog__footer-actions :deep(.el-button + .el-button) {
   margin-left: 0;
+}
+
+.app-dialog__record-actions {
+  justify-content: flex-end;
 }
 
 .app-dialog__header-actions {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--app-dialog-action-gap, 12px);
 }
 
 .app-dialog-view-body,

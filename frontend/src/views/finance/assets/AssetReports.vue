@@ -2,8 +2,8 @@
   <div class="module-page asset-reports-container" v-loading="loading" element-loading-text="正在加载资产报表数据...">
     <PageHeader title="资产报表" subtitle="资产统计与分析">
       <template #actions>
-<el-button @click="loadData" :icon="Refresh">刷新数据</el-button>
-          <el-button v-permission="'finance:assets:export'" type="primary" :icon="Download" @click="exportReports">导出报告</el-button>
+<el-button @click="loadData" :icon="Refresh" :loading="loading">刷新数据</el-button>
+          <el-button v-permission="'finance:assets:export'" type="primary" :icon="Download" :disabled="!reportReady" @click="exportReports">导出报告</el-button>
       </template>
     </PageHeader>
 
@@ -99,6 +99,10 @@ import { alphaColor, getCssTokenValue } from '@/utils/designTokens'
 const loading = ref(false)
 const forecastLoading = ref(false)
 const forecastMonths = ref(6)
+const dataLoaded = ref(false)
+const forecastLoaded = ref(false)
+const reportReady = computed(() => dataLoaded.value && forecastLoaded.value && !loading.value && !forecastLoading.value)
+let forecastRequestId = 0
 
 // 概览数据
 const summary = reactive({
@@ -139,6 +143,8 @@ const formatMoney = (val) => {
 }
 
 const loadData = async () => {
+  if (loading.value) return
+  dataLoaded.value = false
   loading.value = true
   try {
     // 1. 获取汇总概览 (复用原有的统计接口)
@@ -159,6 +165,7 @@ const loadData = async () => {
     renderStatusChart(dashData.statusStats)
     renderCategoryChart(dashData.categoryStats)
     renderTrendChart(dashData.trendStats)
+    dataLoaded.value = true
 
   } catch (err) {
     ElMessage.error('加载看板数据失败')
@@ -172,16 +179,21 @@ const loadData = async () => {
 }
 
 const loadForecast = async () => {
+  const requestId = ++forecastRequestId
   forecastLoading.value = true
+  forecastLoaded.value = false
   try {
     const res = await financeApi.getAssetDepreciationForecast({ months: forecastMonths.value })
+    if (requestId !== forecastRequestId) return
     const forecastData = parseDataObject(res, { enableLog: false })
     reportSnapshot.forecast = Array.isArray(forecastData) ? forecastData : []
     renderForecastChart(forecastData)
+    forecastLoaded.value = true
   } catch {
+    if (requestId !== forecastRequestId) return
     ElMessage.error('加载预测数据失败')
   } finally {
-    forecastLoading.value = false
+    if (requestId === forecastRequestId) forecastLoading.value = false
   }
 }
 
@@ -337,6 +349,7 @@ const renderForecastChart = (data = []) => {
 }
 
 const exportReports = () => {
+  if (!reportReady.value) return
   const rows = [
     ['资产总数', summary.totalAssets],
     ['资产原值', summary.totalValue],
@@ -351,9 +364,9 @@ const exportReports = () => {
     ['类别', '数量', '金额'],
     ...reportSnapshot.categoryStats.map(item => [item.category, item.count, item.amount]),
     [],
-    ['折旧趋势'],
-    ['期间', '折旧额'],
-    ...reportSnapshot.trendStats.map(item => [item.period || item.month, item.amount]),
+    ['资产新增趋势'],
+    ['月份', '新增数量', '新增原值'],
+    ...reportSnapshot.trendStats.map(item => [item.month, item.count, item.totalValue]),
     [],
     ['折旧预测'],
     ['月份', '预计折旧额'],

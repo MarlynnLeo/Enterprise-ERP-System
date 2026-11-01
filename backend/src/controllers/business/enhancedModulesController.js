@@ -47,6 +47,13 @@ function normalizePositiveQueryId(value) {
 // mapKeys 在下方 exchangeRates 前已复用声明；codingRules 使用局部 require 避免 TDZ
 const { mapKeysToSnake: _toSnake } = require('../../utils/fieldMap');
 
+function codingRuleError(res, error) {
+  const status = [400, 404, 409].includes(error.statusCode) ? error.statusCode : 500;
+  const code =
+    error.code || { 400: 'VALIDATION_ERROR', 404: 'NOT_FOUND', 409: 'CONFLICT' }[status] || 'ERROR';
+  return ResponseHandler.error(res, error.message, code, status);
+}
+
 const codingRules = {
   async getList(req, res) {
     try {
@@ -73,7 +80,7 @@ const codingRules = {
       );
     } catch (e) {
       logger.error('创建编码规则失败:', e);
-      ResponseHandler.error(res, e.message);
+      codingRuleError(res, e);
     }
   },
   async update(req, res) {
@@ -85,7 +92,7 @@ const codingRules = {
       );
     } catch (e) {
       logger.error('更新编码规则失败:', e);
-      ResponseHandler.error(res, e.message);
+      codingRuleError(res, e);
     }
   },
   async preview(req, res) {
@@ -108,7 +115,7 @@ const codingRules = {
       );
     } catch (e) {
       logger.error('重置编码序列失败:', e);
-      ResponseHandler.error(res, e.message);
+      codingRuleError(res, e);
     }
   },
   async deleteRule(req, res) {
@@ -120,7 +127,7 @@ const codingRules = {
       );
     } catch (e) {
       logger.error('删除编码规则失败:', e);
-      ResponseHandler.error(res, e.message);
+      codingRuleError(res, e);
     }
   },
   async getSequences(req, res) {
@@ -316,6 +323,20 @@ const exchangeRates = {
 };
 
 // ==================== 绩效管理 ====================
+const performanceInput = require('../../services/business/hr/performanceInput');
+const performanceError = (res, error) =>
+  ResponseHandler.error(
+    res,
+    error.message,
+    error.statusCode === 404
+      ? 'NOT_FOUND'
+      : error.statusCode === 409
+        ? 'CONFLICT'
+        : error.statusCode === 400
+          ? 'VALIDATION_ERROR'
+          : 'OPERATION_ERROR',
+    error.statusCode || 500
+  );
 const performance = {
   // 指标库
   async getIndicators(req, res) {
@@ -350,7 +371,7 @@ const performance = {
   },
   async createIndicator(req, res) {
     try {
-      const d = req.body;
+      const d = performanceInput.indicatorInput(req.body, true);
       const [r] = await pool.query(
         'INSERT INTO performance_indicators (code, name, category, description, unit, target_value, weight, scoring_method, formula) VALUES (?,?,?,?,?,?,?,?,?)',
         [
@@ -372,14 +393,14 @@ const performance = {
       ResponseHandler.success(res, row, '创建成功');
     } catch (e) {
       logger.error('创建绩效指标失败:', e);
-      ResponseHandler.error(res, e.message);
+      performanceError(res, e);
     }
   },
   async updateIndicator(req, res) {
     try {
-      const d = req.body;
-      await pool.query(
-        'UPDATE performance_indicators SET name=?, category=?, description=?, unit=?, target_value=?, weight=?, scoring_method=?, formula=?, is_active=? WHERE id=?',
+      const d = performanceInput.indicatorInput(req.body, false);
+      const [result] = await pool.query(
+        'UPDATE performance_indicators SET name=?, category=?, description=?, unit=?, target_value=?, weight=?, scoring_method=?, formula=?, is_active=? WHERE id=? AND deleted_at IS NULL',
         [
           d.name,
           d.category,
@@ -393,10 +414,12 @@ const performance = {
           req.params.id,
         ]
       );
+      if (!result.affectedRows)
+        return ResponseHandler.error(res, '指标不存在或已删除', 'NOT_FOUND', 404);
       ResponseHandler.success(res, null, '更新成功');
     } catch (e) {
       logger.error('更新绩效指标失败:', e);
-      ResponseHandler.error(res, e.message);
+      performanceError(res, e);
     }
   },
   async deleteIndicator(req, res) {
@@ -425,7 +448,7 @@ const performance = {
   },
   async createPeriod(req, res) {
     try {
-      const d = req.body;
+      const d = performanceInput.periodInput(req.body);
       const userId = req.user?.id;
       const [r] = await pool.query(
         'INSERT INTO performance_periods (name, type, start_date, end_date, status, created_by) VALUES (?,?,?,?,?,?)',
@@ -434,25 +457,58 @@ const performance = {
       ResponseHandler.success(res, { id: r.insertId }, '创建成功');
     } catch (e) {
       logger.error('创建考核周期失败:', e);
-      ResponseHandler.error(res, e.message);
+      performanceError(res, e);
     }
   },
   async updatePeriodStatus(req, res) {
+    let conn;
     try {
-      await pool.query('UPDATE performance_periods SET status = ? WHERE id = ?', [
-        req.body.status,
-        req.params.id,
-      ]);
+      const next = req.body?.status;
+      const transitions = {
+        draft: 'in_progress',
+        in_progress: 'scoring',
+        scoring: 'completed',
+        completed: 'archived',
+      };
+      if (!Object.values(transitions).includes(next)) performanceInput.invalid('考核周期状态无效');
+      conn = await pool.getConnection();
+      await conn.beginTransaction();
+      const [[period]] = await conn.query(
+        'SELECT id, status FROM performance_periods WHERE id = ? FOR UPDATE',
+        [req.params.id]
+      );
+      if (!period) performanceInput.invalid('考核周期不存在', 404);
+      if (transitions[period.status] !== next)
+        performanceInput.invalid('考核周期状态已改变，请刷新后重试', 409);
+      if (next === 'completed') {
+        const [evaluations] = await conn.query(
+          'SELECT id, status FROM performance_evaluations WHERE period_id = ? FOR UPDATE',
+          [period.id]
+        );
+        if (!evaluations.length || evaluations.some((item) => item.status !== 'completed'))
+          performanceInput.invalid('请完成本周期全部员工评估后再结束考核', 409);
+      }
+      await conn.query('UPDATE performance_periods SET status = ? WHERE id = ?', [next, period.id]);
+      await conn.commit();
       ResponseHandler.success(res, null, '状态已更新');
     } catch (e) {
+      if (conn) await conn.rollback();
       logger.error('更新考核状态失败:', e);
-      ResponseHandler.error(res, e.message);
+      performanceError(res, e);
+    } finally {
+      conn?.release();
     }
   },
   // 评估
   async getEvaluations(req, res) {
     try {
-      const { period_id, department_id, status, page = 1, pageSize = 20 } = req.query;
+      const {
+        period_id,
+        department_id,
+        status,
+        page = 1,
+        page_size: pageSize = 20,
+      } = mapKeysToSnake(req.query || {});
       const pagination = parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
       let where = 'WHERE 1=1';
       const vals = [];
@@ -516,24 +572,55 @@ const performance = {
   },
   async createEvaluation(req, res) {
     try {
-      const d = req.body;
-      if (!canAccessDepartment(req, d.department_id))
-        return ResponseHandler.forbidden(res, '无权创建该部门绩效评估');
+      const d = performanceInput.evaluationInput(req.body, req.user?.id);
       const conn = await pool.getConnection();
       try {
         await conn.beginTransaction();
+        const [[period]] = await conn.query(
+          'SELECT id, status FROM performance_periods WHERE id = ? FOR UPDATE',
+          [d.period_id]
+        );
+        if (!period) performanceInput.invalid('考核周期不存在', 404);
+        if (period.status !== 'in_progress')
+          performanceInput.invalid('仅进行中的周期允许发起评估', 409);
+        const [[employee]] = await conn.query(
+          "SELECT id, name, department_id FROM hr_employees WHERE id = ? AND employment_status <> 'left'",
+          [d.employee_id]
+        );
+        if (!employee) performanceInput.invalid('员工不存在或已离职');
+        if (!canAccessDepartment(req, employee.department_id))
+          performanceInput.invalid('无权创建该部门绩效评估', 403);
+        const [[evaluator]] = await conn.query('SELECT id FROM users WHERE id = ? AND status = ?', [
+          d.evaluator_id,
+          1,
+        ]);
+        if (!evaluator) performanceInput.invalid('考核人不存在或已删除');
+        const ids = d.items.map((item) => item.indicator_id);
+        const [indicators] = await conn.query(
+          `SELECT id, name, weight, target_value FROM performance_indicators WHERE id IN (${ids.map(() => '?').join(',')}) AND is_active = 1 AND deleted_at IS NULL FOR UPDATE`,
+          ids
+        );
+        if (indicators.length !== ids.length)
+          performanceInput.invalid('部分考核指标不存在或已停用');
+        const byId = new Map(indicators.map((item) => [Number(item.id), item]));
+        const snapshotItems = d.items.map((item) => ({
+          ...byId.get(item.indicator_id),
+          weight: item.weight ?? Number(byId.get(item.indicator_id).weight),
+        }));
+        const weight = snapshotItems.reduce((sum, item) => sum + item.weight, 0);
+        if (Math.abs(weight - 100) > 0.001) performanceInput.invalid('考核指标权重合计必须为100%');
         const [r] = await conn.query(
           `INSERT INTO performance_evaluations (period_id, employee_id, employee_name, department_id, evaluator_id, status)
            VALUES (?,?,?,?,?,?)`,
-          [d.period_id, d.employee_id, d.employee_name, d.department_id, d.evaluator_id, 'draft']
+          [d.period_id, employee.id, employee.name, employee.department_id, d.evaluator_id, 'draft']
         );
         const evalId = r.insertId;
-        if (d.items) {
-          for (const item of d.items) {
+        if (snapshotItems.length) {
+          for (const item of snapshotItems) {
             await conn.query(
               `INSERT INTO performance_evaluation_items (evaluation_id, indicator_id, indicator_name, weight, target_value)
                VALUES (?,?,?,?,?)`,
-              [evalId, item.indicator_id, item.indicator_name, item.weight || 0, item.target_value]
+              [evalId, item.id, item.name, item.weight, item.target_value]
             );
           }
         }
@@ -547,25 +634,44 @@ const performance = {
       }
     } catch (e) {
       logger.error('创建绩效评估失败:', e);
-      ResponseHandler.error(res, e.message);
+      if (e.code === 'ER_DUP_ENTRY')
+        return ResponseHandler.error(res, '该员工本周期已有评估', 'CONFLICT', 409);
+      performanceError(res, e);
     }
   },
   async scoreEvaluation(req, res) {
     try {
-      const { items, evaluator_comment, total_score, grade } = mapKeysToSnake(req.body || {});
-      const [[evaluation]] = await pool.query(
-        'SELECT department_id FROM performance_evaluations WHERE id = ?',
-        [req.params.id]
+      const { items, evaluator_comment, total_score, grade } = performanceInput.scoreInput(
+        req.body
       );
-      if (!evaluation || !canAccessDepartment(req, evaluation.department_id))
-        return ResponseHandler.forbidden(res, '无权评分该绩效评估');
       const conn = await pool.getConnection();
       try {
         await conn.beginTransaction();
+        const [[evaluation]] = await conn.query(
+          `SELECT pe.id, pe.department_id, pe.status, pp.status AS period_status
+           FROM performance_evaluations pe JOIN performance_periods pp ON pp.id = pe.period_id
+           WHERE pe.id = ? FOR UPDATE`,
+          [req.params.id]
+        );
+        if (!evaluation) performanceInput.invalid('绩效评估不存在', 404);
+        if (!canAccessDepartment(req, evaluation.department_id))
+          performanceInput.invalid('无权评分该绩效评估', 403);
+        if (
+          evaluation.status === 'completed' ||
+          !['in_progress', 'scoring'].includes(evaluation.period_status)
+        )
+          performanceInput.invalid('评估或考核周期已结束，不能重复评分', 409);
+        const [existingItems] = await conn.query(
+          'SELECT id FROM performance_evaluation_items WHERE evaluation_id = ? FOR UPDATE',
+          [evaluation.id]
+        );
+        const itemIds = new Set(existingItems.map((item) => Number(item.id)));
+        if (items.length !== itemIds.size || items.some((item) => !itemIds.has(item.id)))
+          performanceInput.invalid('评分明细与当前评估不一致，请刷新后重试');
         if (items) {
           for (const item of items) {
             await conn.query(
-              'UPDATE performance_evaluation_items SET self_score=?, manager_score=?, final_score=?, actual_value=?, remark=? WHERE id=?',
+              'UPDATE performance_evaluation_items SET self_score=?, manager_score=?, final_score=?, actual_value=?, remark=? WHERE id=? AND evaluation_id=?',
               [
                 item.self_score,
                 item.manager_score,
@@ -573,20 +679,14 @@ const performance = {
                 item.actual_value,
                 item.remark,
                 item.id,
+                evaluation.id,
               ]
             );
           }
         }
         await conn.query(
           'UPDATE performance_evaluations SET total_score=?, grade=?, evaluator_comment=?, status=?, completed_at=IF(?="completed",NOW(),completed_at) WHERE id=?',
-          [
-            total_score,
-            grade,
-            evaluator_comment,
-            req.body.status || 'completed',
-            req.body.status || 'completed',
-            req.params.id,
-          ]
+          [total_score, grade, evaluator_comment, 'completed', 'completed', req.params.id]
         );
         await conn.commit();
         ResponseHandler.success(res, null, '评分已保存');
@@ -598,7 +698,7 @@ const performance = {
       }
     } catch (e) {
       logger.error('绩效评分失败:', e);
-      ResponseHandler.error(res, e.message);
+      performanceError(res, e);
     }
   },
 };
@@ -1737,18 +1837,51 @@ const alerts = {
   async update(req, res) {
     try {
       const d = _toSnake(req.body || {});
+      const fields = [];
+      const values = [];
+      for (const field of [
+        'name',
+        'condition_params',
+        'severity',
+        'notify_roles',
+        'notify_users',
+        'is_active',
+        'check_interval_minutes',
+      ]) {
+        if (!Object.prototype.hasOwnProperty.call(d, field)) continue;
+        let value = d[field];
+        if (field === 'name') {
+          if (typeof value !== 'string' || !value.trim())
+            return ResponseHandler.validationError(res, '告警名称不能为空');
+          value = value.trim();
+        } else if (field === 'severity') {
+          if (!['critical', 'warning', 'info'].includes(value))
+            return ResponseHandler.validationError(res, '告警级别无效');
+        } else if (field === 'is_active') {
+          if (![0, 1, '0', '1', true, false].includes(value))
+            return ResponseHandler.validationError(res, '启用状态无效');
+          value = Number(value);
+        } else if (field === 'check_interval_minutes') {
+          value = Number(value);
+          if (!Number.isSafeInteger(value) || value < 1 || value > 2147483647)
+            return ResponseHandler.validationError(res, '检查间隔必须是正整数分钟');
+        } else if (value != null) {
+          try {
+            if (typeof value === 'string') value = JSON.parse(value);
+          } catch {
+            return ResponseHandler.validationError(res, '告警配置JSON格式无效');
+          }
+          if (typeof value !== 'object' || (field !== 'condition_params' && !Array.isArray(value)))
+            return ResponseHandler.validationError(res, '告警配置格式无效');
+          value = JSON.stringify(value);
+        }
+        fields.push(`${field}=?`);
+        values.push(value);
+      }
+      if (!fields.length) return ResponseHandler.validationError(res, '未提供可更新的告警配置');
       const [result] = await pool.query(
-        'UPDATE business_alerts SET name=?, condition_params=?, severity=?, notify_roles=?, notify_users=?, is_active=?, check_interval_minutes=? WHERE id=?',
-        [
-          d.name,
-          d.condition_params ? JSON.stringify(d.condition_params) : null,
-          d.severity,
-          d.notify_roles ? JSON.stringify(d.notify_roles) : null,
-          d.notify_users ? JSON.stringify(d.notify_users) : null,
-          d.is_active ?? 1,
-          d.check_interval_minutes || 60,
-          req.params.id,
-        ]
+        `UPDATE business_alerts SET ${fields.join(', ')} WHERE id=?`,
+        [...values, req.params.id]
       );
       if (result.affectedRows === 0) return ResponseHandler.notFound(res, '业务告警不存在');
       ResponseHandler.success(res, null, '更新成功');

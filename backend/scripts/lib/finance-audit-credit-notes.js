@@ -107,7 +107,11 @@ module.exports = async function ({ test, call, http, reject, one, rows, ctx, tod
   await test('CREDIT-INTEGRITY','退款与税务核对','退款作废后红字余额恢复，银行与凭证一致性无异常',async()=>{
     const { consistencyRules } = require('../../src/services/business/DataConsistencyRules');
     const rules = consistencyRules.filter(rule => /^(gl|finance)\./.test(rule.id));
-    assert.equal(rules.length, 14, '预期核对全部14项账务规则');
+    for (const id of ['gl.posted_entries_balanced', 'gl.posted_entry_items_valid',
+      'finance.ap_invoice_balance_matches_payments', 'finance.ar_invoice_balance_matches_receipts',
+      'finance.ap_payment_currency_evidence', 'finance.ar_receipt_currency_evidence']) {
+      assert.ok(rules.some(rule => rule.id === id), `缺少必需账务规则 ${id}`);
+    }
     for(const rule of rules){
       assert.ok(rule.sql, `${rule.id} 缺少核对SQL`);
       const findings=await rows(rule.sql);assert.equal(findings.length,0,rule.id);

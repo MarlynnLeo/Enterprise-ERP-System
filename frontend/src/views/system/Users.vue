@@ -50,14 +50,14 @@
     </FinanceQueryCard>
 
     <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="tableRef" title="用户管理" :loading="loading" :batch-actions="batchActions" :batch-loading="statusLoading || saveLoading" :batch-refresh="loadUsers"
         :data="userList"
         class="table-row-click w-full"
         border
         v-loading="loading"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <template #empty>
           <EmptyState description="暂无用户数据" />
         </template>
@@ -91,34 +91,23 @@
           </template>
         </el-table-column>
         <el-table-column prop="createTime" label="创建时间" width="180"></el-table-column>
-        <el-table-column label="操作" min-width="410" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
-              <el-popconfirm
+              <el-button
                 v-if="String(scope.row.status) !== '1'"
-                title="确定要启用该用户吗？"
-                @confirm="handleToggleStatus(scope.row)"
+                size="small" type="success" v-permission="'system:users:update'"
+                :loading="statusLoading" @click="handleToggleStatus(scope.row)"
               >
-                <template #reference>
-                  <el-button size="small" type="success" v-permission="'system:users:update'">
-                    <el-icon><Check /></el-icon> 启用
-                  </el-button>
-                </template>
-              </el-popconfirm>
+                <el-icon><Check /></el-icon> 启用
+              </el-button>
 
-              <el-popconfirm
+              <el-button
                 v-if="String(scope.row.status) === '1'"
-                title="确定要禁用该用户吗？"
-                @confirm="handleToggleStatus(scope.row)"
-                confirm-button-type="danger"
+                size="small" type="warning" v-permission="'system:users:update'"
+                :loading="statusLoading" @click="handleToggleStatus(scope.row)"
               >
-                <template #reference>
-                  <el-button size="small" type="warning" v-permission="'system:users:update'">
-                    <el-icon><Close /></el-icon> 禁用
-                  </el-button>
-                </template>
-              </el-popconfirm>
+                <el-icon><Close /></el-icon> 禁用
+              </el-button>
 
 
               <el-button
@@ -145,8 +134,7 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -168,8 +156,17 @@
       v-model="dialogVisible"
       :title="dialogTitle"
       :mode="isViewMode ? 'view' : 'form'"
+      :detail-source="tableRef"
+      :detail-navigation="detailNavigation"
+      :detail-record="detailRecord"
+      :detail-loading="detailLoading"
+      :loading="detailLoading"
+      @closed="clearClosedUser"
       width="640px"
       content-width="wide"
+      :show-close="!saveLoading"
+      :close-on-click-modal="!saveLoading"
+      :close-on-press-escape="!saveLoading"
     >
       <template v-if="isViewMode">
         <el-descriptions :column="2" border class="mb-20">
@@ -238,7 +235,7 @@
         </div>
       </template>
 
-      <el-form v-else :model="userForm" :rules="userRules" ref="userFormRef" label-width="110px">
+      <el-form v-else :model="userForm" :disabled="saveLoading" :rules="userRules" ref="userFormRef" label-width="110px">
         <el-form-item label="用户名" prop="username">
           <el-input v-model="userForm.username" placeholder="请输入用户名" :disabled="userForm.id"></el-input>
         </el-form-item>
@@ -321,8 +318,8 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="dialogVisible = false">{{ isViewMode ? '关闭' : '取消' }}</el-button>
-          <el-button v-if="!isViewMode" v-permission="userForm.id ? 'system:users:update' : 'system:users:create'" type="primary" @click="saveUser" :loading="saveLoading">确认</el-button>
+          <el-button :disabled="saveLoading" @click="dialogVisible = false">{{ isViewMode ? '关闭' : '取消' }}</el-button>
+          <el-button v-if="!isViewMode" v-permission="userForm.id ? 'system:users:update' : 'system:users:create'" type="primary" @click="saveUser" :loading="saveLoading" :disabled="detailLoading">确认</el-button>
         </span>
       </template>
     </AppDialog>
@@ -331,7 +328,7 @@
 
 <script setup>
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, computed, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Plus, Check, Close, Edit, Key, Unlock, EditPen, CircleCheck } from '@element-plus/icons-vue';
@@ -339,6 +336,7 @@ import { systemApi } from '@/api';
 import { getUserStatusText, getUserStatusColor } from '@/constants/systemConstants';
 import { resolvePersonBySignatureCode, resolveSignatureCode, PRESET_SIGNATURE_OPTIONS } from '@/constants/signatureConstants';
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { useAuthStore } from '@/stores/auth'
 // 权限计算属性
 
 
@@ -356,6 +354,8 @@ const getStatusType = (status) => {
   return numStatus === 1 ? getUserStatusColor('active') : getUserStatusColor('disabled');
 };
 const saveLoading = ref(false);
+const statusLoading = ref(false);
+const authStore = useAuthStore();
 
 // 分页相关
 const total = ref(0);
@@ -367,6 +367,28 @@ const dialogVisible = ref(false);
 const dialogTitle = ref('新增用户');
 const isViewMode = ref(false);
 const userFormRef = ref(null);
+const tableRef = ref(null);
+const detailLoading = ref(false);
+const detailCursor = ref(null);
+const detailRecord = ref(null);
+let detailRequestId = 0;
+let detailReady = false;
+const detailNavigation = computed(() => isViewMode.value && detailCursor.value
+  ? tableRef.value?.getDetailNavigation(detailCursor.value) : null);
+watch(dialogVisible, (visible) => {
+  if (visible) return;
+  detailReady = false;
+  detailRequestId++;
+  detailLoading.value = false;
+}, { flush: 'sync' });
+const clearClosedUser = () => {
+  if (dialogVisible.value) return;
+  detailCursor.value = null;
+  detailRecord.value = null;
+  resetUserForm();
+};
+onBeforeUnmount(() => { detailRequestId++; });
+onDeactivated(() => { dialogVisible.value = false; detailRequestId++; });
 
 // 数据列表
 const userList = ref([]);
@@ -573,30 +595,39 @@ const resetSearch = () => {
 
 // 新增用户
 const showAddDialog = () => {
+  if (saveLoading.value) return;
+  detailRequestId++;
+  detailLoading.value = false;
+  detailCursor.value = null;
+  detailRecord.value = null;
   dialogTitle.value = '新增用户';
   isViewMode.value = false;
   resetUserForm();
   dialogVisible.value = true;
+  detailReady = true;
 };
 
 // 查看用户
 const handleView = async (row) => {
-  isViewMode.value = true;
-  await loadUserDataForDialog(row, '查看用户');
+  if (saveLoading.value) return;
+  await loadUserDataForDialog(row, '查看用户', true);
 };
 
 // 编辑用户
 const handleEdit = async (row) => {
-  isViewMode.value = false;
-  await loadUserDataForDialog(row, '编辑用户');
+  if (saveLoading.value) return;
+  await loadUserDataForDialog(row, '编辑用户', false);
 };
 
-const loadUserDataForDialog = async (row, displayTitle) => {
-  dialogTitle.value = displayTitle;
-  resetUserForm();
+const loadUserDataForDialog = async (row, displayTitle, viewMode) => {
+  const requestId = ++detailRequestId;
+  const isCurrent = () => requestId === detailRequestId && dialogVisible.value;
+  detailLoading.value = true;
+  dialogVisible.value = true;
 
   try {
     const response = await systemApi.getUser(row.id);
+    if (!isCurrent()) return;
     // 拦截器已解包，response.data 就是业务数据
     const user = response.data;
 
@@ -605,6 +636,10 @@ const loadUserDataForDialog = async (row, displayTitle) => {
     }
 
     // 填充表单数据
+    resetUserForm();
+    dialogTitle.value = displayTitle;
+    isViewMode.value = viewMode;
+    detailCursor.value = row;
     userForm.id = user.id;
     userForm.username = user.username;
     userForm.name = user.realName || '';
@@ -622,35 +657,56 @@ const loadUserDataForDialog = async (row, displayTitle) => {
     userForm.signatureCode = user.signatureCode || '';
 
     userForm.status = user.status === undefined ? 1 : Number(user.status);
-
-    dialogVisible.value = true;
+    detailRecord.value = {
+      ...row, ...user,
+      status: userForm.status,
+      loginLocked: user.loginLocked === true || Number(user.loginLocked) === 1
+    };
+    const listedUser = userList.value.find(item => String(item.id) === String(user.id));
+    if (listedUser) Object.assign(listedUser, detailRecord.value);
+    detailReady = true;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取用户详情失败:', error);
     ElMessage.error(`获取用户详情失败: ${getApiErrorMessage(error, '请稍后重试')}`);
+    if (!detailReady) dialogVisible.value = false;
+  } finally {
+    if (isCurrent()) detailLoading.value = false;
   }
 };
 
 // 切换用户状态
-const handleToggleStatus = (row) => {
+const handleToggleStatus = async (row) => {
+  if (statusLoading.value || !row?.id || !authStore.hasPermission('system:users:update')) return
+  statusLoading.value = true
   // 确保状态是数字类型，并处理可能的字符串类型
   const currentStatus = Number(row.status) === 1 ? 1 : 0
   const statusText = currentStatus === 1 ? '禁用' : '启用'
   const newStatus = currentStatus === 1 ? 0 : 1
+  const userId = row.id
 
-  ElMessageBox.confirm(
-    `确认要${statusText}该用户吗？`,
-    '提示',
-    {
-      confirmButtonText: '确认',
-      cancelButtonText: '取消',
-      type: 'warning'
-    }
-  ).then(async () => {
+  try {
+    await ElMessageBox.confirm(
+      `确认要${statusText}该用户吗？`,
+      '提示',
+      {
+        confirmButtonText: '确认',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    )
+    if (!authStore.hasPermission('system:users:update')) return
     try {
-      await systemApi.updateUserStatus(row.id, { status: newStatus })
+      await systemApi.updateUserStatus(userId, { status: newStatus })
       ElMessage.success(`${statusText}成功`)
       // 直接更新本地状态，不重新加载列表
       row.status = newStatus
+      const listedUser = userList.value.find(user => user.id === userId)
+      if (listedUser) listedUser.status = newStatus
+      if (isViewMode.value && detailRecord.value?.id === userId && userForm.id === userId) {
+        userForm.status = newStatus
+        detailRecord.value.status = newStatus
+      }
     } catch (error) {
       console.error(`${statusText}失败:`, error)
 
@@ -659,11 +715,16 @@ const handleToggleStatus = (row) => {
 
       ElMessage.error(errorMsg)
     }
-  }).catch(() => {})
+  } catch {
+    // 取消确认不修改账号状态。
+  } finally {
+    statusLoading.value = false
+  }
 }
 
 // 重置密码
 const handleResetPassword = (row) => {
+  if (saveLoading.value || statusLoading.value) return;
   ElMessageBox.prompt(
     '请输入新密码',
     '重置密码',
@@ -677,6 +738,8 @@ const handleResetPassword = (row) => {
       }
     }
   ).then(async ({ value }) => {
+    if (saveLoading.value || statusLoading.value) return;
+    saveLoading.value = true;
     try {
       await systemApi.resetUserPassword(row.id, { password: value })
       ElMessage.success('密码重置成功')
@@ -687,6 +750,8 @@ const handleResetPassword = (row) => {
       const errorMsg = getApiErrorMessage(error, '密码重置失败')
 
       ElMessage.error(errorMsg)
+    } finally {
+      saveLoading.value = false;
     }
   }).catch(() => {})
 }
@@ -707,6 +772,9 @@ const handleUnlockLogin = (row) => {
       row.loginLocked = false
       row.failedLoginAttempts = 0
       row.lockedUntil = null
+      if (isViewMode.value && detailRecord.value?.id === row.id) {
+        Object.assign(detailRecord.value, { loginLocked: false, failedLoginAttempts: 0, lockedUntil: null })
+      }
       ElMessage.success('登录限制已解除')
     } catch (error) {
       console.error('解除登录限制失败:', error)
@@ -733,7 +801,7 @@ const resetUserForm = () => {
 
 // 保存用户
 const saveUser = async () => {
-  if (!userFormRef.value) return;
+  if (!userFormRef.value || detailLoading.value || isViewMode.value) return;
 
   // 🔒 防止重复提交：在验证之前就检查 loading 状态
   if (saveLoading.value) {
@@ -810,6 +878,11 @@ onMounted(async () => {
   await loadRoleOptions();
   loadUsers();
 });
+const batchActions = [
+  { key: 'enable', label: '启用', type: 'success', permission: 'system:users:update', canRun: row => String(row.status) !== '1', execute: row => systemApi.updateUserStatus(row.id, { status: 1 }) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: 'system:users:update', canRun: row => String(row.status) === '1', execute: row => systemApi.updateUserStatus(row.id, { status: 0 }) },
+  { key: 'unlock', label: '解除锁定', type: 'warning', permission: 'system:users:update', canRun: row => Boolean(row.loginLocked), execute: row => systemApi.unlockUserLogin(row.id) }
+]
 </script>
 
 <style scoped>

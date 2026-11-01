@@ -6,13 +6,15 @@
     mode="form"
     width="500px"
     :close-on-click-modal="false"
+    :show-close="!submitting"
+    :close-on-press-escape="!submitting"
   >
-    <el-form :model="form" label-width="100px" ref="formRef">
+    <el-form :model="form" :disabled="submitting" label-width="100px" ref="formRef">
       <el-form-item label="物料编码">
-        <el-input :value="form.materialCode" disabled />
+        <el-input :model-value="form.materialCode" disabled />
       </el-form-item>
       <el-form-item label="物料名称">
-        <el-input :value="form.materialName" disabled />
+        <el-input :model-value="form.materialName" disabled />
       </el-form-item>
       <el-form-item label="原始采购价">
         <el-input-number
@@ -29,7 +31,7 @@
           :precision="2"
           :step="0.01"
           class="w-full"
-          @update:model-value="updateFormField('adjusted_price', $event)"
+          @update:model-value="updateFormField('adjustedPrice', $event)"
         />
       </el-form-item>
       <el-form-item label="调整原因" prop="adjustmentReason" required>
@@ -38,12 +40,12 @@
           type="textarea"
           :rows="3"
           placeholder="请输入调整原因"
-          @update:model-value="updateFormField('adjustment_reason', $event)"
+          @update:model-value="updateFormField('adjustmentReason', $event)"
         />
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="handleClose">取消</el-button>
+      <el-button :disabled="submitting" @click="handleClose">取消</el-button>
       <el-button v-permission="'finance:pricing:update'" type="primary" @click="handleSave" :loading="submitting">保存</el-button>
     </template>
     </AppDialog>
@@ -65,7 +67,7 @@ const emit = defineEmits(['update:modelValue', 'update:form', 'save']);
 
 const visible = computed({
   get: () => props.modelValue,
-  set: (val) => emit('update:modelValue', val)
+  set: (val) => { if (!props.submitting) emit('update:modelValue', val); }
 });
 
 const handleClose = () => {
@@ -73,10 +75,12 @@ const handleClose = () => {
 };
 
 const updateFormField = (field, value) => {
+  if (props.submitting) return;
   emit('update:form', { ...props.form, [field]: value });
 };
 
 const handleSave = () => {
+  if (props.submitting) return;
   emit('save');
 };
 </script>

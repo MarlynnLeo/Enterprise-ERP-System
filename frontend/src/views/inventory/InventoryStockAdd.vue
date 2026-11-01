@@ -15,6 +15,7 @@
       mode="form"
       width="600px"
       @close="handleClose"
+      @closed="!modelValue && resetForm()"
     >
 
       <!-- 表单 -->
@@ -190,7 +191,6 @@ const rules = {
 // ===== 事件处理函数 =====
 // 关闭对话框
 const handleClose = () => {
-  resetForm()
   emit('update:modelValue', false)
 }
 // ===== 物料搜索相关函数 =====

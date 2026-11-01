@@ -107,6 +107,12 @@ router.get(
 // 考勤规则配置
 router.get('/attendance/rules', attendanceRead, hrController.getAttendanceRules);
 router.put(
+  '/attendance/rules',
+  authenticateToken,
+  requirePermission('hr:attendance:update'),
+  hrController.updateAttendanceRules
+);
+router.put(
   '/attendance/rules/:id',
   authenticateToken,
   requirePermission('hr:attendance:update'),

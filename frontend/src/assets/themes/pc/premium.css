@@ -138,6 +138,7 @@
   --shell-header-bg: rgba(5, 5, 5, 0.96);
   --erp-table-fixed-cell-bg: var(--color-bg-base);
   --erp-table-fixed-header-bg: var(--color-bg-section);
+  --erp-table-header-image: linear-gradient(180deg, #161618 0%, #101012 100%);
   --erp-table-fixed-current-bg: var(--color-bg-section);
   --erp-table-fixed-striped-bg: var(--color-bg-section);
   --erp-table-fixed-border-color: rgba(255, 255, 255, 0.08);

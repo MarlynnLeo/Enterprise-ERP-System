@@ -1,8 +1,10 @@
-const DEFAULT_THEME_PRESET_ID = 'kacon';
+const DEFAULT_THEME_PRESET_ID = 'workspace';
 const DEFAULT_FONT_SIZE = 14;
-const THEME_MODES = Object.freeze(['light', 'dark', 'system']);
-const HEX_COLOR_PATTERN = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+const THEME_MODES = Object.freeze(['light']);
+const ENABLED_THEME_PRESET_IDS = Object.freeze([DEFAULT_THEME_PRESET_ID]);
 
+// Retain dormant preset definitions so they can be restored later. Only the
+// classic workspace preset is currently enabled for user settings.
 const THEME_PRESETS = Object.freeze({
   default: Object.freeze({
     id: 'default',
@@ -76,7 +78,7 @@ const DEFAULT_THEME_SETTINGS = Object.freeze({
 const getDefaultThemeSettings = () => ({ ...DEFAULT_THEME_SETTINGS });
 
 const isThemePreset = (presetId) =>
-  typeof presetId === 'string' && Object.hasOwn(THEME_PRESETS, presetId);
+  typeof presetId === 'string' && ENABLED_THEME_PRESET_IDS.includes(presetId);
 
 const normalizeFontSize = (value) => {
   if (!['number', 'string'].includes(typeof value) || String(value).trim() === '')
@@ -104,23 +106,8 @@ const parseThemeSettings = (settings) => {
 
 const normalizeThemeSettings = (settings) => {
   const source = parseThemeSettings(settings);
-  const preset = isThemePreset(source.preset)
-    ? THEME_PRESETS[source.preset]
-    : THEME_PRESETS[DEFAULT_THEME_PRESET_ID];
-  let primaryColor =
-    typeof source.primaryColor === 'string' && HEX_COLOR_PATTERN.test(source.primaryColor)
-      ? source.primaryColor.toUpperCase()
-      : preset.primaryColor;
-  if (primaryColor.length === 4) {
-    primaryColor = `#${[...primaryColor.slice(1)].map((channel) => channel.repeat(2)).join('')}`;
-  }
-  // Stored premium settings used white before the shared palette was corrected.
-  if (preset.id === 'premium' && primaryColor === '#FFFFFF') primaryColor = preset.primaryColor;
-
   return {
-    theme: preset.mode,
-    preset: preset.id,
-    primaryColor,
+    ...DEFAULT_THEME_SETTINGS,
     fontSize: normalizeFontSize(source.fontSize),
   };
 };
@@ -134,24 +121,9 @@ const validateThemeSettings = (settings) => {
     return errors;
   }
 
-  const requiredFields = ['theme', 'preset', 'primaryColor', 'fontSize'];
-  const missingFields = requiredFields.filter((field) => !Object.hasOwn(source, field));
-  if (missingFields.length > 0) {
-    errors.required = `缺少必需字段: ${missingFields.join(', ')}`;
-  }
-
-  if (!THEME_MODES.includes(source.theme)) {
-    errors.theme = `主题模式必须是: ${THEME_MODES.join(', ')}`;
-  }
-
-  if (!isThemePreset(source.preset)) {
-    errors.preset = `主题预设不存在: ${source.preset}`;
-  }
-
-  if (typeof source.primaryColor !== 'string' || !HEX_COLOR_PATTERN.test(source.primaryColor)) {
-    errors.primaryColor = '主题主色必须是十六进制颜色值';
-  }
-
+  // Theme, preset and color from older clients are accepted but normalized to
+  // the fixed classic palette. Font size is the only remaining user option.
+  if (!Object.hasOwn(source, 'fontSize')) return errors;
   const fontSize = Number(source.fontSize);
   if (
     !['number', 'string'].includes(typeof source.fontSize) ||
@@ -169,6 +141,7 @@ module.exports = {
   DEFAULT_FONT_SIZE,
   DEFAULT_THEME_PRESET_ID,
   DEFAULT_THEME_SETTINGS,
+  ENABLED_THEME_PRESET_IDS,
   THEME_MODES,
   THEME_PRESETS,
   getDefaultThemeSettings,

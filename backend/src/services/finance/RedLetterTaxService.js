@@ -13,7 +13,7 @@ class RedLetterTaxService {
   static async getContext(connection, kind, invoiceId) {
     if (!['ar', 'ap'].includes(kind)) throw new Error('红字发票类型无效');
     const [invoices] = await connection.execute(
-      `SELECT * FROM ${kind}_invoices WHERE id = ? FOR UPDATE`,
+      `SELECT ${kind === 'ar' ? 'id, invoice_number, customer_invoice_number, customer_id, invoice_date, due_date, total_amount, amount_excluding_tax, tax_amount, tax_rate, paid_amount, balance_amount, currency_code, exchange_rate, status, terms, notes, source_type, source_id, created_by, updated_by, created_at, updated_at, approved_by, approved_at' : 'id, invoice_number, supplier_invoice_number, supplier_id, invoice_date, due_date, total_amount, amount_excluding_tax, tax_amount, tax_rate, paid_amount, balance_amount, currency_code, exchange_rate, status, terms, notes, created_at, updated_at, source_type, source_id, created_by, updated_by, approved_by, approved_at'} FROM ${kind}_invoices WHERE id = ? FOR UPDATE`,
       [invoiceId]
     );
     const invoice = invoices[0];
@@ -38,7 +38,7 @@ class RedLetterTaxService {
       );
     }
     const [returns] = await connection.execute(
-      `SELECT * FROM ${kind === 'ar' ? 'sales_returns' : 'purchase_returns'} WHERE id = ?`,
+      `SELECT ${kind === 'ar' ? 'id, return_no, order_id, outbound_id, return_date, return_reason, status, remarks, created_by, created_at, updated_at, deleted_at' : 'id, return_no, receipt_id, receipt_no, source_type, supplier_id, supplier_name, warehouse_id, warehouse_name, return_date, reason, total_amount, operator, remarks, status, created_at, updated_at, deleted_at, created_by'} FROM ${kind === 'ar' ? 'sales_returns' : 'purchase_returns'} WHERE id = ?`,
       [invoice.source_id]
     );
     if (!returns[0]) throw new Error('退货来源不存在');
@@ -89,7 +89,7 @@ class RedLetterTaxService {
       const { invoice, returned } = await this.getContext(connection, kind, invoiceId);
       const partner = kind === 'ar' ? 'customer_id' : 'supplier_id';
       const [candidates] = await connection.execute(
-        `SELECT * FROM tax_invoices WHERE ${partner} = ? AND total_amount > 0 AND status IN ('已认证', '已抵扣') ORDER BY invoice_date DESC, id DESC`,
+        `SELECT id, invoice_type, invoice_number, invoice_code, invoice_date, supplier_id, customer_id, supplier_or_customer_name, supplier_tax_number, amount_excluding_tax, tax_rate, tax_amount, total_amount, status, certification_date, deduction_date, related_document_type, related_document_id, gl_entry_id, remark, created_by, created_at, updated_at, active_related_document_id, original_tax_invoice_id FROM tax_invoices WHERE ${partner} = ? AND total_amount > 0 AND status IN ('已认证', '已抵扣') ORDER BY invoice_date DESC, id DESC`,
         [invoice[partner]]
       );
       const rows = [];
@@ -121,7 +121,7 @@ class RedLetterTaxService {
       await connection.beginTransaction();
       const { invoice, returned } = await this.getContext(connection, kind, data.invoiceId);
       const [originals] = await connection.execute(
-        'SELECT * FROM tax_invoices WHERE id = ? FOR UPDATE',
+        'SELECT id, invoice_type, invoice_number, invoice_code, invoice_date, supplier_id, customer_id, supplier_or_customer_name, supplier_tax_number, amount_excluding_tax, tax_rate, tax_amount, total_amount, status, certification_date, deduction_date, related_document_type, related_document_id, gl_entry_id, remark, created_by, created_at, updated_at, active_related_document_id, original_tax_invoice_id FROM tax_invoices WHERE id = ? FOR UPDATE',
         [data.originalTaxInvoiceId]
       );
       const original = originals[0];

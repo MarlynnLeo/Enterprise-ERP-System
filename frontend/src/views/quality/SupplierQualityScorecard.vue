@@ -3,38 +3,30 @@
     <PageHeader title="供应商质量计分卡" subtitle="供应商质量绩效评估">
       <template #actions>
         <el-button v-permission="'quality:supplier-quality:update'" type="primary" @click="handleCalculate" :loading="calculating">
-              <el-icon><Cpu /></el-icon>计算本月得分
-            </el-button>
+          <el-icon><Cpu /></el-icon>计算本月得分
+        </el-button>
+        <el-button v-permission="'quality:supplier-quality:view'" @click="fetchRanking">查看排名</el-button>
       </template>
     </PageHeader>
 
-    <!-- 顶部操作栏 -->
-    <el-card class="data-card">
-      <template #header>
-        <div class="card-header">
-          <span>供应商质量计分卡</span>
-          <div>
-            <el-date-picker v-model="selectedPeriod" type="month" value-format="YYYY-MM"
-              placeholder="选择月份" class="form-control-md mr-sm" @change="fetchScores" />
-          </div>
-        </div>
-      </template>
-
-      <!-- 搜索 -->
-      <el-row :gutter="20" class="search-container">
-        <el-col :span="5">
-          <el-select  v-model="filterGrade" placeholder="等级筛选" clearable @change="fetchScores">
+    <FinanceQueryCard :model="searchForm" :loading="loading" @search="handleSearch" @reset="handleReset">
+      <template #basic>
+        <el-form-item label="考核月份">
+          <el-date-picker v-model="searchForm.period" type="month" value-format="YYYY-MM"
+            placeholder="选择月份" />
+        </el-form-item>
+        <el-form-item label="供应商等级">
+          <el-select v-model="searchForm.grade" placeholder="全部等级" clearable>
             <el-option v-for="item in dictStore.getOptions('supplier_quality_grade')" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
-        </el-col>
-        <el-col :span="4">
-          <el-button v-permission="'quality:supplier-quality:view'" @click="fetchRanking">查看排名</el-button>
-        </el-col>
-      </el-row>
+        </el-form-item>
+      </template>
+    </FinanceQueryCard>
 
+    <el-card class="data-card journal-card">
       <!-- 表格 -->
-      <el-table v-loading="loading" :data="tableData" border class="w-full"
-        :row-class-name="tableRowClassName" @row-click="handleRowClick">
+      <BusinessTable title="供应商质量计分卡" :loading="loading" v-loading="loading" :data="tableData" border class="w-full"
+        :row-class-name="tableRowClassName" @row-open="handleRowClick">
         <el-table-column prop="supplierName" label="供应商" width="300" show-overflow-tooltip />
         <el-table-column prop="period" label="月份" width="100" />
         <el-table-column label="来料质量">
@@ -90,7 +82,7 @@
             </template>
           </el-table-column>
         </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <div class="pagination-container">
         <el-pagination v-model:current-page="currentPage" v-model:page-size="pageSize"
@@ -103,7 +95,8 @@
     <!-- 排名弹窗 -->
     <AppDialog
       v-model="rankingVisible"
-      :title="`${selectedPeriod || '当月'} 供应商质量排名`"
+      :title="`${rankingPeriod || '当月'} 供应商质量排名`"
+      :loading="rankingSession.loading.value"
       mode="form"
       width="700px"
     >
@@ -138,6 +131,7 @@
     <!-- 趋势弹窗 -->
     <AppDialog
       v-model="trendVisible"
+      :loading="trendSession.loading.value"
       :title="`${trendSupplierName} - 质量趋势`"
       mode="form"
       width="800px"
@@ -167,11 +161,12 @@
 <script setup>
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { useDictionaryStore } from '@/stores/dictionary'
-import { ref, onMounted } from 'vue';
+import { ref, reactive, onMounted, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Cpu } from '@element-plus/icons-vue';
 import { qualityApi } from '@/api/quality';
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import dayjs from 'dayjs';
 
 const dictStore = useDictionaryStore()
@@ -184,13 +179,21 @@ const currentPage = ref(1);
 const pageSize = ref(getThemeDefaultPageSize(20));
 const selectedPeriod = ref(dayjs().format('YYYY-MM'));
 const filterGrade = ref('');
+const searchForm = reactive({ period: selectedPeriod.value, grade: filterGrade.value });
 
 const rankingVisible = ref(false);
 const rankingData = ref([]);
+const rankingPeriod = ref('');
+const rankingSession = useDialogLoadSession(rankingVisible);
+let rankingReady = false;
+watch(rankingVisible, visible => { if (!visible) rankingReady = false; }, { flush: 'sync' });
 
 const trendVisible = ref(false);
 const trendData = ref([]);
 const trendSupplierName = ref('');
+const trendSession = useDialogLoadSession(trendVisible);
+let trendReady = false;
+watch(trendVisible, visible => { if (!visible) trendReady = false; }, { flush: 'sync' });
 
 const gradeType = (g) => ({ A: 'success', B: '', C: 'warning', D: 'danger' }[g] || 'info')
 const gradeClass = (g) =>
@@ -223,6 +226,19 @@ const fetchScores = async () => {
   finally { loading.value = false; }
 };
 
+const handleSearch = () => {
+  selectedPeriod.value = searchForm.period;
+  filterGrade.value = searchForm.grade;
+  currentPage.value = 1;
+  return fetchScores();
+};
+
+const handleReset = () => {
+  searchForm.period = dayjs().format('YYYY-MM');
+  searchForm.grade = '';
+  return handleSearch();
+};
+
 const handleCalculate = async () => {
   if (!selectedPeriod.value) { ElMessage.warning('请选择月份'); return; }
   await ElMessageBox.confirm(`确定要计算 ${selectedPeriod.value} 的供应商质量得分吗？`, '提示', { type: 'info' });
@@ -238,29 +254,46 @@ const handleCalculate = async () => {
 
 const fetchRanking = async () => {
   if (!selectedPeriod.value) { ElMessage.warning('请选择月份'); return; }
+  const period = selectedPeriod.value;
+  const session = rankingSession.begin();
+  if (!session) return;
   try {
-    const res = await qualityApi.getSupplierRanking({ period: selectedPeriod.value });
+    const res = await qualityApi.getSupplierRanking({ period });
+    if (!session.isCurrent()) return;
     rankingData.value = (res.data || res) || [];
-    rankingVisible.value = true;
-  } catch { ElMessage.error('获取排名失败'); }
+    rankingPeriod.value = period;
+    rankingReady = true;
+  } catch {
+    if (session.isCurrent()) {
+      ElMessage.error('获取排名失败');
+      if (!rankingReady) rankingVisible.value = false;
+    }
+  }
+  finally { session.finish(); }
 };
 
 const handleRowClick = async (row) => {
+  const session = trendSession.begin();
+  if (!session) return;
   try {
     const res = await qualityApi.getSupplierTrend(row.supplierId);
+    if (!session.isCurrent()) return;
     trendData.value = (res.data || res) || [];
     trendSupplierName.value = row.supplierName;
-    trendVisible.value = true;
-  } catch { ElMessage.error('获取趋势失败'); }
+    trendReady = true;
+  } catch {
+    if (session.isCurrent()) {
+      ElMessage.error('获取趋势失败');
+      if (!trendReady) trendVisible.value = false;
+    }
+  }
+  finally { session.finish(); }
 };
 
 onMounted(fetchScores);
 </script>
 
 <style scoped>
-.supplier-quality-container { padding: 20px; }
-.card-header { display: flex; justify-content: space-between; align-items: center; }
-.search-container { margin-bottom: 16px; }
 .pagination-container { margin-top: 20px; display: flex; justify-content: flex-end; }
 .rank-top { font-size: 20px; }
 

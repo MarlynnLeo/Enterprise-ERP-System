@@ -17,7 +17,14 @@
 
       <CellGroup inset title="收款信息">
         <Field v-model="form.receiptDate" label="收款日期" type="date" :rules="[{ required: true, message: '请选择收款日期' }]" />
+        <Field :model-value="form.currencyCode" label="结算币种" readonly />
         <Field v-model="form.amount" label="收款金额" type="number" placeholder="请输入收款金额" :rules="[{ required: true, message: '请输入收款金额' }]" />
+        <Field v-if="form.currencyCode === 'USD'" :model-value="invoiceRateText" label="发票确认汇率" readonly />
+        <Field v-if="form.currencyCode === 'USD'" :model-value="baseAmountText" label="本位币参考金额" readonly />
+        <div v-if="form.currencyCode === 'USD'" class="rate-confirmation">
+          <Checkbox v-model="form.rateConfirmed">已核对并确认按此发票汇率收款</Checkbox>
+          <p>金额按美元填写，须选择美元银行账户；仅支持发票确认汇率。</p>
+        </div>
         <Field :model-value="paymentMethodText" label="支付方式" readonly is-link @click="showMethodSheet = true" />
         <Field v-if="form.paymentMethod !== 'cash'" :model-value="selectedAccountText" label="收款账户"
           placeholder="请选择收款账户" readonly is-link @click="openAccountSheet"
@@ -27,7 +34,7 @@
       </CellGroup>
 
       <div class="submit-bar">
-        <VanButton round block type="primary" native-type="submit" :loading="submitting" :disabled="submitted">保存收款</VanButton>
+        <VanButton round block type="primary" native-type="submit" :loading="submitting" :disabled="submitted" v-permission="'finance:ar:receive'">保存收款</VanButton>
       </div>
     </VanForm>
 
@@ -36,7 +43,7 @@
       <Search v-model="invoiceKeyword" placeholder="搜索发票号、客户" @search="searchInvoices" @clear="searchInvoices" />
       <div class="selection-options">
         <Cell v-for="invoice in invoices" :key="invoice.id" :title="invoice.invoiceNumber"
-          :label="invoice.customerName" :value="formatMoney(invoice.balanceAmount)" is-link @click="selectInvoice(invoice)" />
+          :label="invoice.customerName" :value="formatMoney(invoice.balanceAmount, financeCurrency(invoice))" is-link @click="selectInvoice(invoice)" />
         <Empty v-if="invoicesInitialized && !invoicesLoading && !invoices.length && !invoicesError" description="暂无匹配的待收款发票" />
         <VanButton v-if="invoicesError" block plain @click="loadMoreInvoices()">加载失败，点击重试</VanButton>
         <VanButton v-else-if="!invoicesFinished" block plain :loading="invoicesLoading" @click="loadMoreInvoices()">加载更多</VanButton>
@@ -46,9 +53,9 @@
       <NavBar title="选择收款账户" right-text="关闭" @click-right="showAccountSheet = false" />
       <Search v-model="accountKeyword" placeholder="搜索账户名称" @search="searchAccounts" @clear="searchAccounts" />
       <div class="selection-options">
-        <Cell v-for="account in accounts" :key="account.id" :title="account.accountName"
-          :label="`${account.bankName || ''} · ${account.accountNumber || ''}`" is-link @click="selectAccount(account)" />
-        <Empty v-if="accountsInitialized && !accountsLoading && !accounts.length && !accountsError" description="暂无可用收款账户" />
+        <Cell v-for="account in availableAccounts" :key="account.id" :title="account.accountName"
+          :label="`${account.bankName || ''} · ${account.accountNumber || ''} · ${financeCurrency(account)}`" is-link @click="selectAccount(account)" />
+        <Empty v-if="accountsInitialized && accountsFinished && !accountsLoading && !availableAccounts.length && !accountsError" :description="`暂无可用的 ${form.currencyCode} 收款账户`" />
         <VanButton v-if="accountsError" block plain @click="loadMoreAccounts()">加载失败，点击重试</VanButton>
         <VanButton v-else-if="!accountsFinished" block plain :loading="accountsLoading" @click="loadMoreAccounts()">加载更多</VanButton>
       </div>
@@ -60,15 +67,18 @@
 <script setup>
   import { computed, onBeforeUnmount, reactive, ref } from 'vue'
   import { useRouter } from 'vue-router'
-  import { ActionSheet, Button as VanButton, Cell, CellGroup, Empty, Field, Form as VanForm, NavBar, Popup, Search, showToast } from 'vant'
+  import { ActionSheet, Button as VanButton, Cell, CellGroup, Checkbox, Empty, Field, Form as VanForm, NavBar, Popup, Search, showToast } from 'vant'
   import { financeApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
   import { extractApiData } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import { usePagination } from '@/composables/usePagination'
   import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
   import dayjs from 'dayjs'
+  import { financeCurrency, formatFinanceMoney, settlementAccountMatches, validInvoiceRate, validSettlementAmount } from '@/utils/financeCurrency'
 
   const router = useRouter()
+  const auth = useAuthStore()
   const submitting = ref(false)
   const submitted = ref(false)
   let disposed = false
@@ -95,6 +105,9 @@
     invoiceId: '',
     receiptDate: dayjs().format('YYYY-MM-DD'),
     amount: '',
+    currencyCode: 'CNY',
+    exchangeRate: 1,
+    rateConfirmed: false,
     paymentMethod: 'cash',
     bankAccountId: '',
     referenceNumber: '',
@@ -102,14 +115,18 @@
   })
   const { markSaved } = useUnsavedChanges(form, { busy: submitting })
 
-  const paymentMethodActions = [
+  const paymentMethods = [
     { name: '现金', value: 'cash' },
     { name: '银行转账', value: 'bank_transfer' },
     { name: '支票', value: 'check' },
     { name: '电子支付', value: 'electronic' },
   ]
+  const paymentMethodActions = computed(() => paymentMethods.filter(item => form.currencyCode !== 'USD' || item.value !== 'cash'))
 
-  const paymentMethodText = computed(() => paymentMethodActions.find((item) => item.value === form.paymentMethod)?.name || '现金')
+  const paymentMethodText = computed(() => paymentMethods.find((item) => item.value === form.paymentMethod)?.name || '现金')
+  const availableAccounts = computed(() => accounts.value.filter(account => settlementAccountMatches(account, form.currencyCode)))
+  const invoiceRateText = computed(() => validInvoiceRate(selectedInvoice.value) == null ? '汇率缺失，请先核对发票' : `1 USD = ${form.exchangeRate} CNY`)
+  const baseAmountText = computed(() => form.exchangeRate && validSettlementAmount(form.amount) ? formatFinanceMoney(Number(form.amount) * Number(form.exchangeRate)) : '—')
 
   const selectedInvoiceText = computed(() => {
     const invoice = selectedInvoice.value
@@ -117,16 +134,12 @@
     return `${invoice.invoiceNumber || invoice.code || '未命名发票'} · ${invoice.customerName || '客户'}`
   })
 
-  const formatMoney = (value) => {
-    if (value === null || value === undefined || value === '') return '--'
-    const amount = Number(value)
-    return Number.isNaN(amount) ? '--' : `¥${amount.toFixed(2)}`
-  }
+  const formatMoney = formatFinanceMoney
 
   const selectedAccountText = computed(() => selectedAccount.value
-    ? `${selectedAccount.value.accountName} · ${selectedAccount.value.accountNumber || ''}` : '')
+    ? `${selectedAccount.value.accountName} · ${selectedAccount.value.accountNumber || ''} · ${financeCurrency(selectedAccount.value)}` : '')
   const searchInvoices = () => refreshInvoices({ keyword: invoiceKeyword.value.trim() || undefined })
-  const searchAccounts = () => refreshAccounts({ keyword: accountKeyword.value.trim() || undefined })
+  const searchAccounts = () => refreshAccounts({ keyword: accountKeyword.value.trim() || undefined, currencyCode: form.currencyCode })
 
   const openInvoiceSheet = () => {
     if (submitting.value || submitted.value || disposed) return
@@ -136,9 +149,19 @@
 
   const selectInvoice = (invoice) => {
     if (submitting.value || submitted.value || disposed) return
+    const currency = financeCurrency(invoice)
+    if (!['CNY', 'USD'].includes(currency)) return showToast('目前仅支持人民币或美元收款')
     selectedInvoice.value = invoice
     form.invoiceId = invoice.id
     form.amount = String(invoice.balanceAmount ?? '')
+    form.currencyCode = currency
+    form.exchangeRate = validInvoiceRate(invoice)
+    form.rateConfirmed = false
+    if (currency === 'USD') form.paymentMethod = 'bank_transfer'
+    if (!settlementAccountMatches(selectedAccount.value, currency)) {
+      selectedAccount.value = null
+      form.bankAccountId = ''
+    }
     showInvoiceSheet.value = false
   }
   const openAccountSheet = () => {
@@ -148,6 +171,7 @@
   }
   const selectAccount = (account) => {
     if (submitting.value || submitted.value || disposed) return
+    if (!settlementAccountMatches(account, form.currencyCode)) return showToast(`请选择可用的 ${form.currencyCode} 收款账户`)
     selectedAccount.value = account
     form.bankAccountId = account.id
     showAccountSheet.value = false
@@ -155,6 +179,7 @@
 
   const selectMethod = (action) => {
     if (submitting.value || submitted.value || disposed) return
+    if (form.currencyCode === 'USD' && action.value === 'cash') return showToast('美元收款须使用美元银行账户')
     form.paymentMethod = action.value
     if (action.value === 'cash') {
       form.bankAccountId = ''
@@ -164,12 +189,17 @@
 
   const submitForm = async () => {
     if (submitting.value || submitted.value || disposed) return
+    if (!auth.hasPermission('finance:ar:receive')) return showToast('当前账号无权创建收款')
     if (!form.invoiceId) return showToast('请选择或填写应收发票')
-    if (!Number.isFinite(Number(form.amount)) || Number(form.amount) <= 0) return showToast('收款金额必须为有效正数')
+    if (!validSettlementAmount(form.amount)) return showToast('收款金额必须大于0且最多保留两位小数')
     const balance = Number(selectedInvoice.value?.balanceAmount)
     if (!Number.isFinite(balance) || balance <= 0) return showToast('发票余额无效，请重新选择发票')
     if (Number(form.amount) > balance) return showToast('收款金额不能超过发票未收余额')
+    if (form.currencyCode === 'USD' && (!form.exchangeRate || Number(form.exchangeRate) !== validInvoiceRate(selectedInvoice.value))) return showToast('发票确认汇率无效，请先核对发票')
+    if (form.currencyCode === 'USD' && !form.rateConfirmed) return showToast('请核对并确认发票汇率')
+    if (form.currencyCode === 'USD' && form.paymentMethod === 'cash') return showToast('美元收款须使用美元银行账户')
     if (form.paymentMethod !== 'cash' && !form.bankAccountId) return showToast('请选择收款账户')
+    if (form.paymentMethod !== 'cash' && !settlementAccountMatches(selectedAccount.value, form.currencyCode)) return showToast(`请选择可用的 ${form.currencyCode} 收款账户`)
 
     submitting.value = true
     showInvoiceSheet.value = false
@@ -181,6 +211,8 @@
         invoiceId: Number(submittedForm.invoiceId),
         receiptDate: submittedForm.receiptDate,
         amount: Number(submittedForm.amount),
+        currencyCode: submittedForm.currencyCode,
+        exchangeRate: Number(submittedForm.exchangeRate),
         paymentMethod: submittedForm.paymentMethod,
         bankAccountId: submittedForm.paymentMethod === 'cash' ? undefined : Number(submittedForm.bankAccountId),
         referenceNumber: submittedForm.referenceNumber || undefined,
@@ -192,7 +224,8 @@
       showToast({ type: 'success', message: '收款已创建' })
       markSaved(submittedForm)
       submitting.value = false
-      await router.replace(id ? `/finance/ar/receipts/${id}` : '/finance/ar/receipts')
+      if (auth.hasPermission('finance:ar:view')) await router.replace(id ? `/finance/ar/receipts/${id}` : '/finance/ar/receipts')
+      else await router.replace('/finance')
     } catch (error) {
       if (!disposed) showToast(submitted.value
         ? '收款已创建，页面跳转失败，请从收款列表查看'
@@ -216,6 +249,8 @@
   }
   .selection-picker { height: 70vh; display: flex; flex-direction: column; }
   .selection-options { overflow-y: auto; flex: 1; padding-bottom: var(--app-fixed-control-padding-bottom); }
+  .rate-confirmation { padding: 12px 16px; font-size: 13px; }
+  .rate-confirmation p { color: var(--text-secondary); margin: 8px 0 0; }
 
   .submit-bar {
     position: fixed;

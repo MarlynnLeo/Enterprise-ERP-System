@@ -15,8 +15,8 @@
           <div class="hero-title">{{ receipt.customerName || '未知客户' }}</div>
           <div class="hero-sub">{{ receipt.receiptNumber }}</div>
         </div>
-        <div class="hero-status" :class="receipt.status === 'void' ? 'danger' : 'success'">
-          {{ receipt.status === 'void' ? '已作废' : '正常' }}
+        <div class="hero-status" :class="['void', '已作废'].includes(receipt.status) ? 'danger' : 'success'">
+          {{ ['void', '已作废'].includes(receipt.status) ? '已作废' : '正常' }}
         </div>
       </div>
 
@@ -24,7 +24,7 @@
         <div class="amount-row">
           <div class="amount-item">
             <span class="amount-label">收款金额</span>
-            <span class="amount-value primary">¥{{ fm(receipt.totalAmount) }}</span>
+            <span class="amount-value primary">{{ fm(receipt.totalAmount) }}</span>
           </div>
           <div class="amount-item">
             <span class="amount-label">收款日期</span>
@@ -49,7 +49,7 @@
           <div class="payment-left">
             <div class="payment-invoice">{{ item.invoiceNumber || '—' }}</div>
           </div>
-          <div class="payment-amount">¥{{ fm(item.amount) }}</div>
+          <div class="payment-amount">{{ fm(item.amount) }}</div>
         </div>
       </div>
 
@@ -59,13 +59,13 @@
       </div>
 
       <!-- 操作按钮 -->
-      <div class="action-section" v-if="receipt.status !== 'void' && receipt.status !== '已作废'" v-permission="'finance:ar:receive'">
-        <VanButton round block type="danger" @click="openVoidDialog" :loading="actionLoading">
+      <div class="action-section" v-if="canAct || actionLoading" v-permission="'finance:ar:receive'">
+        <VanButton round block type="danger" @click="openVoidDialog" :loading="actionLoading" :disabled="actionLoading">
           作废收款
         </VanButton>
       </div>
 
-      <Popup v-model:show="showVoidDialog" position="bottom" round>
+      <Popup v-model:show="showVoidDialog" position="bottom" round :close-on-click-overlay="!actionLoading" :close-on-popstate="!actionLoading">
         <div class="void-dialog">
           <div class="dialog-title">作废收款</div>
           <Field
@@ -78,8 +78,8 @@
             placeholder="请输入作废原因"
           />
           <div class="dialog-actions">
-            <VanButton round block @click="showVoidDialog = false">取消</VanButton>
-            <VanButton round block type="danger" @click="handleVoid" :loading="actionLoading">
+            <VanButton round block :disabled="actionLoading" @click="showVoidDialog = false">取消</VanButton>
+            <VanButton round block type="danger" @click="handleVoid" :loading="actionLoading" :disabled="actionLoading">
               确认作废
             </VanButton>
           </div>
@@ -90,76 +90,47 @@
     <div class="loading-state" v-else-if="loading">
       <Loading size="24px" /><span>加载中...</span>
     </div>
-    <Empty v-else description="收款记录不存在" />
+    <Empty v-else :description="errorMessage || '收款记录不存在'"><VanButton plain type="primary" @click="loadDetail">重新加载</VanButton></Empty>
   </div>
 </template>
 
 <script setup>
-  import { ref, onMounted } from 'vue'
+  import { ref, watch } from 'vue'
   import { useRoute } from 'vue-router'
-  import { NavBar, Loading, Empty, Button as VanButton, Popup, Field, showToast, showConfirmDialog } from 'vant'
+  import { NavBar, Loading, Empty, Button as VanButton, Popup, Field, showToast } from 'vant'
   import Icon from '@/components/icons/index.vue'
   import { financeApi } from '@/api'
   import dayjs from 'dayjs'
-  import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
+  import { useFinanceDetail } from './useFinanceDetail'
+  import { useFinanceAction } from './useFinanceAction'
 
   const route = useRoute()
-  const receipt = ref(null)
-  const loading = ref(true)
-  const actionLoading = ref(false)
+  const detail = useFinanceDetail(route, id => financeApi.getARReceiptById(id), { scope: path => /^\/finance\/ar\/receipts\/\d+$/.test(path) })
+  const { record: receipt, loading, errorMessage, reload: loadDetail } = detail
+  const { busy: actionLoading, canAct, run } = useFinanceAction(route, detail, 'finance:ar:receive', record => ['normal', '正常'].includes(record?.status))
   const showVoidDialog = ref(false)
   const voidReason = ref('')
 
   const fd = (d) => (d ? dayjs(d).format('YYYY-MM-DD') : '—')
-  const fm = (v) => {
-    const n = Number(v)
-    return isNaN(n)
-      ? '0.00'
-      : n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  }
+  const fm = value => formatFinanceMoney(value, financeCurrency(receipt.value))
 
-  const loadDetail = async () => {
-    try {
-      const res = await financeApi.getARReceiptById(route.params.id)
-      const d = res.data || res
-      receipt.value = d.data || d
-    } catch (e) {
-      console.error('加载收款详情失败:', e)
-    } finally {
-      loading.value = false
-    }
-  }
-
+  watch(() => [route.path, route.params.id], () => { showVoidDialog.value = false; voidReason.value = '' })
   const openVoidDialog = () => {
+    if (!canAct.value) return
     voidReason.value = ''
     showVoidDialog.value = true
   }
-
-  // 作废收款
-  const handleVoid = async () => {
-    if (actionLoading.value || !receipt.value?.id) return
-    const recordId = receipt.value.id
+  const handleVoid = () => {
+    if (!canAct.value || !showVoidDialog.value) return
     const reason = voidReason.value.trim()
-    if (!reason) {
-      showToast('请填写作废原因')
-      return
-    }
-
-    actionLoading.value = true
-    try {
-      await showConfirmDialog({ title: '作废确认', message: '确定作废此收款记录？此操作不可撤销。' })
-      await financeApi.voidARReceipt(recordId, reason)
-      showToast('收款已作废')
-      showVoidDialog.value = false
-      await loadDetail()
-    } catch (e) {
-      if (e !== 'cancel') showToast(getApiErrorMessage(e, '操作失败'))
-    } finally {
-      actionLoading.value = false
-    }
+    if (!reason || reason.length > 200) return showToast('请填写200字以内的作废原因')
+    return run({
+      title: '作废确认', message: '确定作废此收款记录？此操作不可撤销。',
+      request: id => financeApi.voidARReceipt(id, reason), success: '收款已作废',
+      afterSuccess: () => { showVoidDialog.value = false }
+    })
   }
-
-  onMounted(loadDetail)
 </script>
 
 <style lang="scss" scoped>

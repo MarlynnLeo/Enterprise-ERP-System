@@ -179,6 +179,7 @@
   --color-border: var(--color-border-base);
   --erp-table-fixed-cell-bg: color-mix(in srgb, var(--color-bg-light) 92%, var(--color-bg-page));
   --erp-table-fixed-header-bg: color-mix(in srgb, var(--color-primary) 8%, var(--color-bg-light));
+  --erp-table-header-image: linear-gradient(180deg, rgba(0, 195, 255, 0.12) 0%, rgba(15, 20, 25, 0.95) 100%);
   --erp-table-fixed-hover-bg: color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-hover));
   --erp-table-fixed-current-bg: color-mix(in srgb, var(--color-primary) 14%, var(--color-bg-section));
   --erp-table-fixed-striped-bg: color-mix(in srgb, var(--color-bg-hover) 76%, var(--color-bg-page));

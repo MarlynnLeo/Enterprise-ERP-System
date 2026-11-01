@@ -9,6 +9,8 @@
         </div>
       </template>
     </PageHeader>
+    <el-alert v-if="budgetOptionsError" type="error" title="预算选项未完整加载，请重试" :closable="false" />
+    <el-button v-if="budgetOptionsError" :loading="budgetOptionsLoading" @click="fetchBudgetList">重试加载预算</el-button>
 
     <!-- 功能标签页 -->
     <el-tabs v-model="activeTab" type="border-card" class="ai-tabs">
@@ -18,7 +20,7 @@
         <div class="tab-header">
           <el-form :inline="true" class="search-form" >
             <el-form-item label="目标年度">
-              <el-date-picker v-model="recYear" type="year" placeholder="选择年度" value-format="YYYY" />
+              <el-date-picker v-model="recYear" :disabled="loading.createBudget" type="year" placeholder="选择年度" value-format="YYYY" />
             </el-form-item>
             <el-form-item>
               <el-button type="primary" @click="fetchRecommendation" :loading="loading.recommendation">
@@ -87,7 +89,7 @@
             <template #header>
               <div class="flex-between">
                 <span><el-icon class="icon-mid"><List /></el-icon> 科目预算建议明细</span>
-                <el-button v-permission="'finance:budgets:create'" type="success" size="small" @click="createBudgetFromAI" :loading="loading.createBudget" :disabled="!selectedRecs.length">
+                <el-button v-permission="'finance:budgets:create'" type="success" size="small" @click="createBudgetFromAI" :loading="loading.createBudget" :disabled="!selectedRecs.length || loading.recommendation || recommendedYear !== recYear">
                   <el-icon><Promotion /></el-icon> 一键生成预算 ({{ selectedRecs.length }}项)
                 </el-button>
               </div>
@@ -141,7 +143,7 @@
           <el-form :inline="true" class="search-form" >
             <el-form-item label="选择预算">
               <el-select v-model="anomalyBudgetId" placeholder="请选择预算">
-                <el-option v-for="b in budgetList" :key="b.id" :label="b.budget_name" :value="b.id" />
+                <el-option v-for="b in budgetList" :key="b.id" :label="b.budgetName" :value="b.id" />
               </el-select>
             </el-form-item>
             <el-form-item>
@@ -194,6 +196,7 @@
           <!-- 异常列表 -->
           <el-card shadow="hover" class="mt-md"><template #header>异常清单</template>
             <el-table :data="anomalies.anomalies" border stripe max-height="400">
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="严重度" width="80">
                 <template #default="{ row }">
                   <el-tag :type="row.severity === '严重' ? 'danger' : row.severity === '警告' ? 'warning' : 'info'" effect="dark" size="small">{{ row.severity }}</el-tag>
@@ -238,7 +241,7 @@
           <el-form :inline="true" class="search-form" >
             <el-form-item label="选择预算">
               <el-select v-model="optBudgetId" placeholder="请选择预算">
-                <el-option v-for="b in budgetList" :key="b.id" :label="b.budget_name" :value="b.id" />
+                <el-option v-for="b in budgetList" :key="b.id" :label="b.budgetName" :value="b.id" />
               </el-select>
             </el-form-item>
             <el-form-item>
@@ -293,6 +296,7 @@
           <!-- 资金调配方案 -->
           <el-card shadow="hover" class="mt-md"><template #header>资金调配方案</template>
             <el-table :data="optimization.adjustments" border stripe max-height="350">
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="优先级" width="70">
                 <template #default="{ row }"><el-tag :type="row.priority === '高' ? 'danger' : row.priority === '中' ? 'warning' : 'info'" size="small">{{ row.priority }}</el-tag></template>
               </el-table-column>
@@ -412,7 +416,7 @@
           <el-form :inline="true" class="search-form" >
             <el-form-item label="选择预算">
               <el-select v-model="reportBudgetId" placeholder="请选择预算">
-                <el-option v-for="b in budgetList" :key="b.id" :label="b.budget_name" :value="b.id" />
+                <el-option v-for="b in budgetList" :key="b.id" :label="b.budgetName" :value="b.id" />
               </el-select>
             </el-form-item>
             <el-form-item>
@@ -453,6 +457,7 @@
           <el-card v-if="report.report?.anomalies?.length" shadow="hover" class="report-section">
             <template #header><span class="report-header"><el-icon class="icon-mid-danger"><Warning /></el-icon> 异常项清单</span></template>
             <el-table :data="report.report.anomalies" border stripe size="small">
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column prop="account" label="科目" min-width="120" />
               <el-table-column label="严重度" width="80">
                 <template #default="{ row }"><el-tag :type="row.severity === '严重' ? 'danger' : row.severity === '警告' ? 'warning' : 'info'" size="small" effect="dark">{{ row.severity }}</el-tag></template>
@@ -466,6 +471,7 @@
           <el-card v-if="report.report?.action_plan?.length" shadow="hover" class="report-section">
             <template #header><span class="report-header"><el-icon class="icon-mid"><List /></el-icon> 行动计划</span></template>
             <el-table :data="report.report.action_plan" border stripe size="small">
+              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="优先级" width="80">
                 <template #default="{ row }"><el-tag :type="row.priority === '紧急' ? 'danger' : row.priority === '重要' ? 'warning' : 'info'" size="small" effect="dark">{{ row.priority }}</el-tag></template>
               </el-table-column>
@@ -489,9 +495,10 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, onMounted, onBeforeUnmount, nextTick, h } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount, nextTick, h } from 'vue'
 import { useRouter } from 'vue-router'
 import { financeApi } from '@/api/finance'
+import { loadBudgetOptions } from '@/utils/budgetOptions'
 import { API_CONFIG } from '@/config/app'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -562,6 +569,9 @@ const activeTab = ref('recommendation')
 const AI_TIMEOUT = { timeout: API_CONFIG.longTimeoutMs }
 const loading = ref({ recommendation: false, anomalies: false, optimization: false, comparison: false, report: false, createBudget: false })
 const budgetList = ref([])
+const budgetOptionsLoading = ref(false)
+const budgetOptionsError = ref(false)
+let budgetOptionsVersion = 0
 const usageStats = ref({ call_count: 0, total_tokens: 0 })
 const selectedRecs = ref([])
 const recTableRef = ref(null)
@@ -569,6 +579,8 @@ const recTableRef = ref(null)
 // 各功能数据
 const recYear = ref(String(new Date().getFullYear() + 1))
 const recommendation = ref(null)
+const recommendedYear = ref(null)
+let recommendationVersion = 0
 const anomalyBudgetId = ref('')
 const anomalies = ref(null)
 const optBudgetId = ref('')
@@ -578,6 +590,20 @@ const cmpYear2 = ref(String(new Date().getFullYear()))
 const comparison = ref(null)
 const reportBudgetId = ref('')
 const report = ref(null)
+const analysisVersions = { anomalies: 0, optimization: 0, comparison: 0, report: 0 }
+watch(recYear, () => {
+  recommendationVersion += 1
+  loading.value.recommendation = false
+  recommendation.value = null
+  recommendedYear.value = null
+  selectedRecs.value = []
+})
+for (const [key, source, result] of [
+  ['anomalies', anomalyBudgetId, anomalies], ['optimization', optBudgetId, optimization],
+  ['comparison', () => [cmpYear1.value, cmpYear2.value], comparison], ['report', reportBudgetId, report],
+]) {
+  watch(source, () => { analysisVersions[key] += 1; result.value = null; loading.value[key] = false })
+}
 
 // 图表引用
 const recBarChart = ref(null)
@@ -739,54 +765,77 @@ const renderComparisonChart = () => {
 
 // ==================== 数据获取 ====================
 const fetchBudgetList = async () => {
-  try { const res = await financeApi.budgets.getList(); budgetList.value = res.data.list || res.data || [] }
-  catch (e) { console.error('获取预算列表失败:', e) }
+  const version = ++budgetOptionsVersion
+  budgetOptionsLoading.value = true
+  budgetOptionsError.value = false
+  budgetList.value = []
+  try {
+    const rows = await loadBudgetOptions({}, { isCurrent: () => version === budgetOptionsVersion })
+    if (version === budgetOptionsVersion && rows) budgetList.value = rows
+  } catch (e) {
+    if (version !== budgetOptionsVersion) return
+    budgetOptionsError.value = true
+    console.error('获取预算列表失败:', e)
+  } finally { if (version === budgetOptionsVersion) budgetOptionsLoading.value = false }
 }
 
 const fetchRecommendation = async () => {
+  if (loading.value.createBudget || loading.value.recommendation || !/^\d{4}$/.test(recYear.value)) return
+  const year = recYear.value
+  const version = ++recommendationVersion
+  selectedRecs.value = []
+  recommendedYear.value = null
   loading.value.recommendation = true; recommendation.value = null
   try {
-    const res = await financeApi.budgets.getAiRecommendation({ year: recYear.value }, AI_TIMEOUT)
+    const res = await financeApi.budgets.getAiRecommendation({ year }, AI_TIMEOUT)
+    if (version !== recommendationVersion || year !== recYear.value) return
     recommendation.value = res.data
+    recommendedYear.value = year
     ElMessage.success(`AI 已生成${res.data?.recommendations?.length || 0}个科目的预算建议`)
     renderRecCharts()
     fetchUsageStats()
-  } catch (e) { ElMessage.error('AI 预算建议生成失败: ' + (getApiErrorMessage(e, '未知错误'))); console.error(e) }
-  finally { loading.value.recommendation = false }
+  } catch (e) {
+    if (version !== recommendationVersion || year !== recYear.value) return
+    ElMessage.error('AI 预算建议生成失败: ' + (getApiErrorMessage(e, '未知错误')))
+    console.error(e)
+  }
+  finally { if (version === recommendationVersion) loading.value.recommendation = false }
 }
 
 // 一键生成预算到预算管理
 const createBudgetFromAI = async () => {
+  if (loading.value.createBudget || loading.value.recommendation || recommendedYear.value !== recYear.value) return
   if (!selectedRecs.value.length) {
     ElMessage.warning('请先勾选需要纳入预算的科目')
     return
   }
+  const year = recYear.value
+  const recommendations = selectedRecs.value.map(r => ({
+    accountCode: r.accountCode, accountName: r.accountName,
+    recommendedBudget: r.recommendedBudget, confidence: r.confidence,
+  }))
+  loading.value.createBudget = true
   try {
     await ElMessageBox.confirm(
-      `将为 ${recYear.value} 年创建预算，包含 ${selectedRecs.value.length} 个科目，总金额 ${formatMoney(selectedRecs.value.reduce((s, r) => s + (parseFloat(r.recommendedBudget) || 0), 0))}`,
+      `将为 ${year} 年创建预算，包含 ${recommendations.length} 个科目，总金额 ${formatMoney(recommendations.reduce((s, r) => s + (parseFloat(r.recommendedBudget) || 0), 0))}`,
       '确认生成预算',
       { type: 'info', confirmButtonText: '生成预算', cancelButtonText: '取消' }
     )
-  } catch { return }
-
-  loading.value.createBudget = true
+  } catch { loading.value.createBudget = false; return }
   try {
     const res = await financeApi.budgets.createFromAi({
-      budgetYear: parseInt(recYear.value),
-      budgetName: `${recYear.value}年AI智能预算`,
-      recommendations: selectedRecs.value.map(r => ({
-        accountCode: r.accountCode,
-        accountName: r.accountName,
-        recommendedBudget: r.recommendedBudget,
-        confidence: r.confidence,
-      })),
+      budgetYear: parseInt(year),
+      budgetName: `${year}年AI智能预算`,
+      recommendations,
     }, AI_TIMEOUT)
+    selectedRecs.value = []
+    recTableRef.value?.clearSelection()
     ElMessage.success(`预算创建成功！编号: ${res.data.budgetNo}`)
     try {
       await ElMessageBox.confirm('预算已创建为草稿状态，是否立即跳转到预算管理页面？', '创建成功', {
         type: 'success', confirmButtonText: '去查看', cancelButtonText: '留在当前页'
       })
-      router.push('/finance/budget/list')
+      await router.push('/finance/budget/list')
     } catch { /* 用户选择留在当前页 */ }
   } catch (e) {
     ElMessage.error('预算创建失败: ' + (getApiErrorMessage(e, '未知错误')))
@@ -796,52 +845,68 @@ const createBudgetFromAI = async () => {
 }
 
 const fetchAnomalies = async () => {
+  if (!anomalyBudgetId.value || loading.value.anomalies) return
+  const version = ++analysisVersions.anomalies
+  const budgetId = anomalyBudgetId.value
   loading.value.anomalies = true; anomalies.value = null
   try {
-    const res = await financeApi.budgets.getAiAnomalies(anomalyBudgetId.value, AI_TIMEOUT)
+    const res = await financeApi.budgets.getAiAnomalies(budgetId, AI_TIMEOUT)
+    if (version !== analysisVersions.anomalies || budgetId !== anomalyBudgetId.value) return
     anomalies.value = res.data
     const count = res.data?.summary?.total || 0
     count > 0 ? ElMessage.warning(`AI 检测到${count}个异常项`) : ElMessage.success('AI 未检测到异常')
     renderAnomalyChart()
     fetchUsageStats()
-  } catch (e) { ElMessage.error('AI 异常检测失败: ' + (getApiErrorMessage(e, '未知错误'))); console.error(e) }
-  finally { loading.value.anomalies = false }
+  } catch (e) { if (version === analysisVersions.anomalies) ElMessage.error('AI 异常检测失败: ' + getApiErrorMessage(e, '未知错误')) }
+  finally { if (version === analysisVersions.anomalies) loading.value.anomalies = false }
 }
 
 const fetchOptimization = async () => {
+  if (!optBudgetId.value || loading.value.optimization) return
+  const version = ++analysisVersions.optimization
+  const budgetId = optBudgetId.value
   loading.value.optimization = true; optimization.value = null
   try {
-    const res = await financeApi.budgets.getAiOptimization(optBudgetId.value, AI_TIMEOUT)
+    const res = await financeApi.budgets.getAiOptimization(budgetId, AI_TIMEOUT)
+    if (version !== analysisVersions.optimization || budgetId !== optBudgetId.value) return
     optimization.value = res.data
     ElMessage.success(`AI 评估完成: 健康度 ${res.data?.health_score || 0}分 (${res.data?.health_level || ''})`)
     renderHealthGauge()
     renderSankeyChart()
     fetchUsageStats()
-  } catch (e) { ElMessage.error('AI 优化分析失败: ' + (getApiErrorMessage(e, '未知错误'))); console.error(e) }
-  finally { loading.value.optimization = false }
+  } catch (e) { if (version === analysisVersions.optimization) ElMessage.error('AI 优化分析失败: ' + getApiErrorMessage(e, '未知错误')) }
+  finally { if (version === analysisVersions.optimization) loading.value.optimization = false }
 }
 
 const fetchComparison = async () => {
+  if (loading.value.comparison || !/^\d{4}$/.test(cmpYear1.value) || !/^\d{4}$/.test(cmpYear2.value)) return
+  const version = ++analysisVersions.comparison
+  const year1 = cmpYear1.value, year2 = cmpYear2.value
   loading.value.comparison = true; comparison.value = null
   try {
-    const res = await financeApi.budgets.getAiYearComparison({ year1: cmpYear1.value, year2: cmpYear2.value }, AI_TIMEOUT)
+    const res = await financeApi.budgets.getAiYearComparison({ year1, year2 }, AI_TIMEOUT)
+    if (version !== analysisVersions.comparison || year1 !== cmpYear1.value || year2 !== cmpYear2.value) return
     comparison.value = res.data
     ElMessage.success(`AI 已完成${cmpYear1.value}vs${cmpYear2.value}对比分析`)
     renderComparisonChart()
     fetchUsageStats()
-  } catch (e) { ElMessage.error('AI 年度对比失败: ' + (getApiErrorMessage(e, '未知错误'))); console.error(e) }
-  finally { loading.value.comparison = false }
+  } catch (e) { if (version === analysisVersions.comparison) ElMessage.error('AI 年度对比失败: ' + getApiErrorMessage(e, '未知错误')) }
+  finally { if (version === analysisVersions.comparison) loading.value.comparison = false }
 }
 
 const fetchReport = async () => {
+  if (!reportBudgetId.value || loading.value.report) return
+  const version = ++analysisVersions.report
+  const budgetId = reportBudgetId.value
   loading.value.report = true; report.value = null
   try {
-    const res = await financeApi.budgets.getAiComprehensiveReport(reportBudgetId.value, AI_TIMEOUT)
+    const res = await financeApi.budgets.getAiComprehensiveReport(budgetId, AI_TIMEOUT)
+    if (version !== analysisVersions.report || budgetId !== reportBudgetId.value) return
     report.value = res.data
     ElMessage.success('AI 综合报告已生成')
     fetchUsageStats()
-  } catch (e) { ElMessage.error('AI 综合报告失败: ' + (getApiErrorMessage(e, '未知错误'))); console.error(e) }
-  finally { loading.value.report = false }
+  } catch (e) { if (version === analysisVersions.report) ElMessage.error('AI 综合报告失败: ' + getApiErrorMessage(e, '未知错误')) }
+  finally { if (version === analysisVersions.report) loading.value.report = false }
 }
 
 // 统一的 resize 处理函数
@@ -866,6 +931,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  budgetOptionsVersion += 1
+  recommendationVersion += 1
+  for (const key of Object.keys(analysisVersions)) analysisVersions[key] += 1
   window.removeEventListener('resize', handleResize)
   // 销毁所有 ECharts 实例
   const chartEls = [

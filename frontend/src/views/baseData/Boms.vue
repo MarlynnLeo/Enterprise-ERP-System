@@ -69,6 +69,9 @@
     <!-- 表格区域 -->
     <el-card class="data-card">
       <BomTable
+        :batch-actions="batchActions" :batch-loading="detailActionLoading || copyLoading"
+        :batch-refresh="fetchData"
+        ref="detailTableRef"
         :tableData="tableData"
         :loading="loading"
         :total="total"
@@ -105,6 +108,8 @@
       :bomData="currentViewBom"
       :can-locate-bom="canLocateBom"
       :detail-navigation="bomViewNavigation"
+      :detail-source="detailTableRef"
+      :loading="viewLoading || detailActionLoading || loading"
       @locate="handleLocateMaterial"
     />
 
@@ -128,7 +133,7 @@
     <AppDialog
       v-model="copyDialogVisible"
       title="复制BOM"
-      mode="view"
+      mode="form"
       width="500px"
     >
       <el-form label-width="100px">
@@ -197,7 +202,7 @@
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, onMounted, computed } from 'vue';
+import { ref, reactive, onMounted, computed, watch, onDeactivated, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Plus, MoreFilled, Select, CopyDocument, Files, Position, Download, Upload, Switch } from '@element-plus/icons-vue';
@@ -236,7 +241,14 @@ const viewDialogVisible = ref(false);
 const dialogTitle = ref('新增BOM');
 const currentEditBom = ref(null);
 const currentViewBom = ref(null);
+const detailTableRef = ref(null);
+const detailActionLoading = ref(false);
+let viewRequest = 0;
 const viewLoading = ref(false);
+const invalidateView = () => { viewRequest += 1; viewLoading.value = false; };
+watch(viewDialogVisible, visible => { if (!visible) invalidateView(); }, { flush: 'sync' });
+onDeactivated(() => { viewDialogVisible.value = false; invalidateView(); });
+onBeforeUnmount(invalidateView);
 const {
   previousItem: previousViewBom,
   nextItem: nextViewBom,
@@ -338,6 +350,7 @@ const handleAdd = () => {
 };
 
 const handleEdit = async (row) => {
+  viewDialogVisible.value = false;
   dialogTitle.value = '编辑BOM';
   // 需要获取详情，包括明细
   try {
@@ -351,6 +364,7 @@ const handleEdit = async (row) => {
 
 // 升版操作：先审核当前BOM，再打开编辑（后端自动触发版本升级+历史保留）
 const handleUpgrade = async (row) => {
+  viewDialogVisible.value = false;
   try {
     // 先审核当前草稿
     await bomApi.approveBom(row.id);
@@ -370,10 +384,12 @@ const handleUpgrade = async (row) => {
 const loadViewBom = async (row) => {
   if (!row || viewLoading.value) return false;
 
+  const request = ++viewRequest;
   viewLoading.value = true;
   try {
     let detail = await bomApi.getBom(row.id);
     detail = parseDataObject(detail);
+    if (request !== viewRequest) return false;
     if (Array.isArray(detail.detailsTree) && detail.detailsTree.length > 0) {
       detail.details = detail.detailsTree;
     } else if (detail.details) {
@@ -394,13 +410,14 @@ const loadViewBom = async (row) => {
     }
 
     currentViewBom.value = detail;
+    tableData.value = tableData.value.map(item => String(item.id) === String(row.id) ? { ...item, ...detail } : item);
     setCurrentViewBom(row);
     return true;
   } catch {
-    ElMessage.error('获取详情失败');
+    if (request === viewRequest) ElMessage.error('获取详情失败');
     return false;
   } finally {
-    viewLoading.value = false;
+    if (request === viewRequest) viewLoading.value = false;
   }
 };
 
@@ -409,48 +426,63 @@ const handleView = async (row) => {
 };
 
 const handleViewPrevious = () => {
-  if (previousViewBom.value) loadViewBom(previousViewBom.value);
+  if (!loading.value && !detailActionLoading.value && previousViewBom.value) loadViewBom(previousViewBom.value);
 };
 
 const handleViewNext = () => {
-  if (nextViewBom.value) loadViewBom(nextViewBom.value);
+  if (!loading.value && !detailActionLoading.value && nextViewBom.value) loadViewBom(nextViewBom.value);
 };
 
 const bomViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewBom.value,
   hasNext: hasNextViewBom.value,
-  loading: viewLoading.value,
+  loading: viewLoading.value || loading.value || detailActionLoading.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }));
 
 const handleDelete = async (row) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await bomApi.deleteBom(row.id);
     ElMessage.success('删除成功');
-    fetchData();
+    if (String(currentViewBom.value?.id) === String(row.id)) viewDialogVisible.value = false;
+    await fetchData();
   } catch (error) {
     ElMessage.error(getApiErrorMessage(error, '删除失败'));
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
 const handleApprove = async (row) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await bomApi.approveBom(row.id);
     ElMessage.success('审核成功');
-    fetchData();
+    await fetchData();
+    if (viewDialogVisible.value && String(currentViewBom.value?.id) === String(row.id)) await loadViewBom(row);
   } catch (error) {
     ElMessage.error(getApiErrorMessage(error, '审核失败'));
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
 const handleUnapprove = async (row) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await bomApi.unapproveBom(row.id);
     ElMessage.success('反审成功');
-    fetchData();
+    await fetchData();
+    if (viewDialogVisible.value && String(currentViewBom.value?.id) === String(row.id)) await loadViewBom(row);
   } catch (error) {
     ElMessage.error(getApiErrorMessage(error, '反审失败'));
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
@@ -528,13 +560,15 @@ const handleExportBom = async () => {
 
 // 导入BOM
 const handleImportBom = () => {
+  if (detailActionLoading.value) return;
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = '.xlsx,.xls';
   input.onchange = async (e) => {
     const file = e.target.files[0];
-    if (!file) return;
+    if (!file || detailActionLoading.value) return;
 
+    detailActionLoading.value = true;
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -545,6 +579,8 @@ const handleImportBom = () => {
     } catch (error) {
       console.error('导入BOM失败:', error);
       ElMessage.error(getApiErrorMessage(error, '导入BOM失败'));
+    } finally {
+      detailActionLoading.value = false;
     }
   };
   input.click();
@@ -736,4 +772,10 @@ const handleReplaceBom = async () => {
   }
 };
 
+const isBatchBomApproved = row => row.approved !== undefined ? Number(row.approved) === 1 : row.approvedBy != null
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'basedata:boms:delete', canRun: row => Number(row.status) !== 2 && !isBatchBomApproved(row), execute: row => bomApi.deleteBom(row.id) },
+  { key: 'approve', label: '审核', type: 'success', permission: 'basedata:boms:approve', canRun: row => Number(row.status) !== 2 && !isBatchBomApproved(row), execute: row => bomApi.approveBom(row.id) },
+  { key: 'unapprove', label: '反审', type: 'warning', permission: 'basedata:boms:approve', canRun: row => Number(row.status) !== 2 && isBatchBomApproved(row), execute: row => bomApi.unapproveBom(row.id) }
+]
 </script>

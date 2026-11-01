@@ -8,64 +8,111 @@
 const { pool } = require('../../config/db');
 const { logger } = require('../../utils/logger');
 const { ResponseHandler } = require('../../utils/responseHandler');
+const ScopeGuard = require('../../authorization/ScopeGuard');
+
+async function boardSources(req, includeQuality = false) {
+  const policies = [
+    ['production_plan', 'scope_plan'],
+    ['production_task', 'scope_task'],
+  ];
+  if (includeQuality)
+    policies.push(
+      ['quality_inspection', 'scope_inspection'],
+      ['inventory_inbound', 'scope_inbound']
+    );
+  const clauses = await Promise.all(
+    policies.map(([policy, alias]) =>
+      ScopeGuard.applyListScope(req, policy, {
+        tableAlias: alias,
+        ownerAlias: `board_${alias}_owner`,
+        accessMode: 'read',
+      })
+    )
+  );
+  const [plan, task, inspection, inbound] = clauses;
+  let cte = `WITH visible_plans AS (
+    SELECT scope_plan.* FROM production_plans scope_plan ${plan.join || ''}
+    WHERE scope_plan.deleted_at IS NULL ${plan.where || ''}
+  ), visible_tasks AS (
+    SELECT scope_task.* FROM production_tasks scope_task ${task.join || ''}
+    WHERE scope_task.deleted_at IS NULL ${task.where || ''}
+  )`;
+  if (includeQuality)
+    cte += `, visible_inspections AS (
+    SELECT scope_inspection.* FROM quality_inspections scope_inspection
+    JOIN visible_tasks board_task ON board_task.id = COALESCE(scope_inspection.task_id, scope_inspection.reference_id)
+    ${inspection.join || ''}
+    WHERE scope_inspection.deleted_at IS NULL AND scope_inspection.inspection_type = 'final' ${inspection.where || ''}
+  ), visible_inbounds AS (
+    SELECT scope_inbound.* FROM inventory_inbound scope_inbound
+    JOIN visible_inspections board_inspection ON board_inspection.id = scope_inbound.inspection_id
+    ${inbound.join || ''}
+    WHERE scope_inbound.deleted_at IS NULL AND COALESCE(scope_inbound.is_deleted, 0) = 0
+      AND scope_inbound.inbound_type = 'production'
+      AND scope_inbound.status NOT IN ('cancelled', 'reversed') ${inbound.where || ''}
+  )`;
+  const params = clauses.flatMap((clause) => clause.params || []);
+  return (sql, values = []) => pool.query(`${cte} ${sql}`, [...params, ...values]);
+}
 
 /**
  * 获取生产流程看板数据
  */
 exports.getProductionBoardData = async (req, res) => {
   try {
+    const queryBoard = await boardSources(req, true);
     // 获取最近计划的显示条数，默认12条，最大30条
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 12, 1), 30);
 
     // 1. 获取各状态的计划数量
-    const [planStats] = await pool.query(`
+    const [planStats] = await queryBoard(`
       SELECT
         status,
         COUNT(*) as count
-      FROM production_plans
+      FROM visible_plans
       WHERE deleted_at IS NULL
       GROUP BY status
     `);
 
     // 2. 获取各状态的任务数量
-    const [taskStats] = await pool.query(`
+    const [taskStats] = await queryBoard(`
       SELECT
         status,
         COUNT(*) as count
-      FROM production_tasks
+      FROM visible_tasks
       WHERE deleted_at IS NULL
       GROUP BY status
     `);
 
     // 3. 获取今日生产统计
-    const [todayStats] = await pool.query(`
+    const [todayStats] = await queryBoard(`
       SELECT
         COUNT(*) as plans_count,
         SUM(CASE WHEN pp.status = 'completed' THEN 1 ELSE 0 END) as completed_plans,
         (
           SELECT COUNT(*)
-          FROM production_tasks pt
-          JOIN production_plans p2 ON pt.plan_id = p2.id
+          FROM visible_tasks pt
+          JOIN visible_plans p2 ON pt.plan_id = p2.id
           WHERE DATE(p2.created_at) = CURDATE()
             AND p2.deleted_at IS NULL
             AND pt.deleted_at IS NULL
         ) as tasks_count,
         (
           SELECT COUNT(*)
-          FROM production_tasks pt
-          JOIN production_plans p2 ON pt.plan_id = p2.id
+          FROM visible_tasks pt
+          JOIN visible_plans p2 ON pt.plan_id = p2.id
           WHERE DATE(p2.created_at) = CURDATE()
             AND p2.deleted_at IS NULL
             AND pt.deleted_at IS NULL
             AND pt.status = 'completed'
         ) as completed_tasks
-      FROM production_plans pp
+      FROM visible_plans pp
       WHERE DATE(pp.created_at) = CURDATE()
         AND pp.deleted_at IS NULL
     `);
 
     // 4. 获取最近的生产计划（动态条数）
-    const [recentPlans] = await pool.query(
+    const [recentPlans] = await queryBoard(
       `
       SELECT
         pp.id,
@@ -78,9 +125,9 @@ exports.getProductionBoardData = async (req, res) => {
         m.code as product_code,
         m.name as product_name,
         u.name as unit,
-        (SELECT COUNT(*) FROM production_tasks WHERE plan_id = pp.id AND deleted_at IS NULL) as task_count,
-        (SELECT COUNT(*) FROM production_tasks WHERE plan_id = pp.id AND deleted_at IS NULL AND status = 'completed') as completed_task_count
-      FROM production_plans pp
+        (SELECT COUNT(*) FROM visible_tasks WHERE plan_id = pp.id AND status <> 'cancelled') as task_count,
+        (SELECT COUNT(*) FROM visible_tasks WHERE plan_id = pp.id AND status = 'completed') as completed_task_count
+      FROM visible_plans pp
       LEFT JOIN materials m ON pp.product_id = m.id
       LEFT JOIN units u ON m.unit_id = u.id
       WHERE pp.deleted_at IS NULL
@@ -90,7 +137,7 @@ exports.getProductionBoardData = async (req, res) => {
     );
 
     // 5. 获取工序完成率统计
-    const [processStats] = await pool.query(`
+    const [processStats] = await queryBoard(`
       SELECT
         COUNT(*) as total_processes,
         SUM(CASE WHEN pp.status = 'completed' THEN 1 ELSE 0 END) as completed_processes,
@@ -98,30 +145,29 @@ exports.getProductionBoardData = async (req, res) => {
         SUM(CASE WHEN pp.status = 'pending' THEN 1 ELSE 0 END) as pending_processes,
         SUM(CASE WHEN pp.status = 'warehousing' THEN 1 ELSE 0 END) as warehousing_processes
       FROM production_processes pp
-      JOIN production_tasks pt ON pp.task_id = pt.id AND pt.deleted_at IS NULL
+      JOIN visible_tasks pt ON pp.task_id = pt.id AND pt.status <> 'cancelled'
+      WHERE pp.status <> 'cancelled'
     `);
 
     // 6. 获取检验统计
-    const [inspectionStats] = await pool.query(`
+    const [inspectionStats] = await queryBoard(`
       SELECT
         COUNT(*) as total_inspections,
-        SUM(CASE WHEN status = 'passed' THEN 1 ELSE 0 END) as passed_inspections,
+        SUM(CASE WHEN status = 'passed' OR (status = 'completed' AND qualified_quantity > 0 AND unqualified_quantity = 0) THEN 1 ELSE 0 END) as passed_inspections,
         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failed_inspections,
-        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_inspections
-      FROM quality_inspections
-      WHERE inspection_type = 'final'
-        AND deleted_at IS NULL
+        SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END) as pending_inspections,
+        SUM(CASE WHEN status IN ('passed', 'failed', 'partial', 'completed') THEN 1 ELSE 0 END) as decided_inspections
+      FROM visible_inspections
     `);
 
-    // 7. 获取入库统计（通过检验单关联判断是生产入库）
-    const [inboundStats] = await pool.query(`
+    // 7. 生产入库必须具有可见任务的成品终检来源，来料检验采购入库不计入。
+    const [inboundStats] = await queryBoard(`
       SELECT
         COUNT(*) as total_inbounds,
         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed_inbounds,
         SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) as confirmed_inbounds,
         SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) as draft_inbounds
-      FROM inventory_inbound
-      WHERE inspection_id IS NOT NULL
+      FROM visible_inbounds
     `);
 
     // 格式化计划状态统计
@@ -135,12 +181,11 @@ exports.getProductionBoardData = async (req, res) => {
       inspection: 0,
       warehousing: 0,
       completed: 0,
+      cancelled: 0,
     };
 
     planStats.forEach((stat) => {
-      if (Object.prototype.hasOwnProperty.call(planStatusMap, stat.status)) {
-        planStatusMap[stat.status] = Number(stat.count);
-      }
+      planStatusMap[stat.status] = Number(stat.count);
     });
 
     // 格式化任务状态统计
@@ -166,10 +211,12 @@ exports.getProductionBoardData = async (req, res) => {
     // 计算完成率
     const totalPlans = Object.values(planStatusMap).reduce((a, b) => a + b, 0);
     const totalTasks = Object.values(taskStatusMap).reduce((a, b) => a + b, 0);
+    const activePlans = totalPlans - planStatusMap.cancelled;
+    const activeTasks = totalTasks - taskStatusMap.cancelled;
     const planCompletionRate =
-      totalPlans > 0 ? ((planStatusMap.completed / totalPlans) * 100).toFixed(2) : 0;
+      activePlans > 0 ? ((planStatusMap.completed / activePlans) * 100).toFixed(2) : 0;
     const taskCompletionRate =
-      totalTasks > 0 ? ((taskStatusMap.completed / totalTasks) * 100).toFixed(2) : 0;
+      activeTasks > 0 ? ((taskStatusMap.completed / activeTasks) * 100).toFixed(2) : 0;
 
     // 计算工序完成率
     const processData = processStats[0] || {
@@ -191,8 +238,10 @@ exports.getProductionBoardData = async (req, res) => {
       pending_inspections: 0,
     };
     const inspectionPassRate =
-      inspectionData.total_inspections > 0
-        ? ((inspectionData.passed_inspections / inspectionData.total_inspections) * 100).toFixed(2)
+      inspectionData.decided_inspections > 0
+        ? ((inspectionData.passed_inspections / inspectionData.decided_inspections) * 100).toFixed(
+            2
+          )
         : 0;
 
     // 计算入库完成率
@@ -215,6 +264,8 @@ exports.getProductionBoardData = async (req, res) => {
         tasks: taskStatusMap,
         totalPlans,
         totalTasks,
+        activePlans,
+        activeTasks,
         planCompletionRate: Number(planCompletionRate),
         taskCompletionRate: Number(taskCompletionRate),
       },
@@ -239,6 +290,7 @@ exports.getProductionBoardData = async (req, res) => {
         passed: Number(inspectionData.passed_inspections),
         failed: Number(inspectionData.failed_inspections),
         pending: Number(inspectionData.pending_inspections),
+        decided: Number(inspectionData.decided_inspections || 0),
         passRate: Number(inspectionPassRate),
       },
       // 入库统计
@@ -273,13 +325,14 @@ exports.getProductionBoardData = async (req, res) => {
  */
 exports.getProductionBoardStats = async (req, res) => {
   try {
+    const queryBoard = await boardSources(req);
     // 获取各状态的计划和任务数量
-    const [stats] = await pool.query(`
+    const [stats] = await queryBoard(`
       SELECT
         'plans' as type,
         status,
         COUNT(*) as count
-      FROM production_plans
+      FROM visible_plans
       WHERE deleted_at IS NULL
       GROUP BY status
 
@@ -289,7 +342,7 @@ exports.getProductionBoardStats = async (req, res) => {
         'tasks' as type,
         status,
         COUNT(*) as count
-      FROM production_tasks
+      FROM visible_tasks
       WHERE deleted_at IS NULL
       GROUP BY status
     `);

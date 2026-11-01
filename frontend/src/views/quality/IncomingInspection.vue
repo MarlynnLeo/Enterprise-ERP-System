@@ -78,15 +78,16 @@
       </template>
     </FinanceQueryCard>
 
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <!-- 检验单列表 -->
-      <el-table
+      <BusinessTable title="来料检验管理" :loading="loading"
+        ref="incomingTableRef"
         :data="inspectionList"
         border
         class="table-row-click w-full"
         v-loading="loading"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <template #empty>
           <EmptyState description="暂无检验单数据" />
         </template>
@@ -144,10 +145,8 @@
           </template>
         </el-table-column>
         <el-table-column prop="batchNo" label="批次号" min-width="150" show-overflow-tooltip />
-        <el-table-column label="操作" fixed="right" min-width="260" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
-            
+        <template #actions="scope">
+
             <el-button
               v-if="['pending', 'in_progress'].includes(scope.row.status) && canInspect"
               size="small"
@@ -175,8 +174,7 @@
               @click="handlePrint(scope.row)"
             >打印</el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -207,20 +205,26 @@
     <InspectDialog
       v-model:visible="inspectDialogVisible"
       :row="currentRow"
-      @success="fetchData"
+      @success="handleInspectionSuccess"
     />
 
     <!-- 复检操作 -->
     <ReviewDialog
       v-model:visible="reviewDialogVisible"
       :row="currentRow"
-      @success="fetchData"
+      @success="handleInspectionSuccess"
     />
 
     <!-- 查看详情 -->
     <DetailDialog
       v-model:visible="detailDialogVisible"
-      :row="currentRow"
+      :row="currentDetailRow"
+      :detail-source="incomingTableRef"
+      :detail-record="currentDetailRow"
+      :detail-loading="incomingDetailBusy"
+      :refresh-key="detailRefreshKey"
+      @loaded="handleDetailLoaded"
+      @closed="clearClosedDetail"
       @inspect="handleInspect"
     />
 
@@ -237,7 +241,7 @@ import { useInspectionDeepLink } from '@/composables/useInspectionDeepLink'
 import { useRouter } from 'vue-router'
 const router = useRouter()
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount, onDeactivated, onActivated, watch } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -280,6 +284,7 @@ const searchFormModel = computed(() => ({
 
 // ===== 表格数据相关 =====
 const loading = ref(false)
+const incomingTableRef = ref(null)
 const inspectionList = ref([])
 const currentPage = ref(1)
 const pageSize = ref(10)
@@ -292,7 +297,39 @@ const reviewDialogVisible = ref(false)
 const detailDialogVisible = ref(false)
 const reportDialogVisible = ref(false)
 const currentRow = ref(null)
+const currentDetailRow = ref(null)
+const currentLoadedDetail = ref(null)
+const detailRefreshKey = ref(0)
 const currentReportInspection = ref(null)
+const reportLoading = ref(false)
+let reportRequestSequence = 0
+let pageActive = true
+const incomingDetailBusy = computed(() => loading.value || createDialogVisible.value ||
+  inspectDialogVisible.value || reviewDialogVisible.value || reportLoading.value || reportDialogVisible.value)
+
+watch(detailDialogVisible, visible => {
+  if (!visible) {
+    reportRequestSequence += 1
+    reportLoading.value = false
+  }
+}, { flush: 'sync' })
+const leaveInspectionPage = () => {
+  pageActive = false
+  reportRequestSequence += 1
+  reportLoading.value = false
+  detailDialogVisible.value = false
+  currentDetailRow.value = null
+  currentLoadedDetail.value = null
+}
+const clearClosedDetail = () => {
+  if (!detailDialogVisible.value) {
+    currentDetailRow.value = null
+    currentLoadedDetail.value = null
+  }
+}
+onBeforeUnmount(leaveInspectionPage)
+onDeactivated(leaveInspectionPage)
+onActivated(() => { pageActive = true })
 
 // ===== 统计数据 =====
 const inspectionStats = ref({ total: 0, pending: 0, passed: 0, failed: 0, partial: 0 })
@@ -514,9 +551,19 @@ const handleSizeChange = (val) => { pageSize.value = val; fetchData() }
 const handleCurrentChange = (val) => { currentPage.value = val; fetchData() }
 
 // ===== 弹窗操作 =====
-const handleView = (row) => { currentRow.value = row; detailDialogVisible.value = true }
-const handleInspect = (row) => { currentRow.value = row; inspectDialogVisible.value = true }
+const handleView = (row) => {
+  if (!row?.id || inspectDialogVisible.value || reviewDialogVisible.value) return
+  currentDetailRow.value = row
+  detailRefreshKey.value += 1
+  detailDialogVisible.value = true
+}
+const handleInspect = (row) => {
+  if (!row?.id || !canInspect.value || inspectDialogVisible.value || reviewDialogVisible.value) return
+  currentRow.value = row
+  inspectDialogVisible.value = true
+}
 const handleReview = (row) => {
+  if (!row?.id || !canInspect.value || inspectDialogVisible.value || reviewDialogVisible.value) return
   const state = reworkStatusMap.value[row.id]
   if (!state?.allowReinspection || !state.reinspectionId) {
     ElMessage.warning('尚无可执行的独立复检单，请先完成返工')
@@ -526,15 +573,43 @@ const handleReview = (row) => {
   reviewDialogVisible.value = true
 }
 
+const handleDetailLoaded = (detail) => {
+  if (!detailDialogVisible.value || String(detail?.id) !== String(currentDetailRow.value?.id)) return
+  currentLoadedDetail.value = detail
+  const source = inspectionList.value.find(row => String(row.id) === String(detail.id))
+  if (source) {
+    Object.assign(source, detail)
+    incomingTableRef.value?.setCurrentRow?.(source)
+  }
+}
+
+const handleInspectionSuccess = async () => {
+  inspectDialogVisible.value = false
+  reviewDialogVisible.value = false
+  await fetchData()
+  if (!pageActive || !detailDialogVisible.value || !currentLoadedDetail.value?.id) return
+  const source = inspectionList.value.find(row => String(row.id) === String(currentLoadedDetail.value.id))
+  currentDetailRow.value = source || currentLoadedDetail.value
+  detailRefreshKey.value += 1
+}
+
 const handlePrint = async (row) => {
+  if (!row?.id || reportLoading.value) return
+  const request = ++reportRequestSequence
+  reportLoading.value = true
   try {
-    currentReportInspection.value = await fetchInspectionDetailWithItems(
+    const detail = await fetchInspectionDetailWithItems(
       row.id, row, extractMaterialName, extractMaterialSpecsSimple, extractSupplierNameSimple
     )
+    if (!pageActive || request !== reportRequestSequence) return
+    currentReportInspection.value = detail
     reportDialogVisible.value = true
   } catch (error) {
+    if (!pageActive || request !== reportRequestSequence) return
     console.error('获取检验报告数据失败:', error)
     ElMessage.error(`获取检验报告数据失败：${getApiErrorMessage(error, '请稍后重试')}`)
+  } finally {
+    if (request === reportRequestSequence) reportLoading.value = false
   }
 }
 useInspectionDeepLink(router, '/quality/incoming', handleInspect)

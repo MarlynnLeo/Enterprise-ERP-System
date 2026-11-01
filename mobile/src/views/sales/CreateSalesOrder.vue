@@ -143,6 +143,8 @@
 </template>
 
 <script setup>
+import { getBusinessDate } from '@/utils/format'
+
   import { ref, reactive, computed, onMounted } from 'vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Button, Form, Field, Popup, Search, Empty, Icon as VanIcon, showToast, showLoadingToast, closeToast } from 'vant'
@@ -284,7 +286,7 @@
   }
 
   onMounted(async () => {
-    form.orderDate = new Date().toISOString().split('T')[0]
+    form.orderDate = getBusinessDate()
     await Promise.all([searchCustomers(), searchMaterials()])
   })
 </script>

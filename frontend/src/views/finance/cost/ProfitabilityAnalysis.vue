@@ -69,6 +69,7 @@
         <!-- 产品盈利 -->
         <el-tab-pane label="产品盈利分析" name="products">
           <el-table :data="productList" border v-loading="productsLoading" stripe>
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column type="index" label="#" width="50" />
             <el-table-column prop="productCode" label="产品编码" width="120" />
             <el-table-column prop="productName" label="产品名称" min-width="180" />
@@ -103,6 +104,7 @@
         <!-- 客户盈利 -->
         <el-tab-pane label="客户盈利贡献" name="customers">
           <el-table :data="customerList" border v-loading="customersLoading" stripe>
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column type="index" label="#" width="50" />
             <el-table-column prop="customerCode" label="客户编码" width="120" />
             <el-table-column prop="customerName" label="客户名称" min-width="200" />

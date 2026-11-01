@@ -8,11 +8,12 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { clickRecordAction } = require('./ui-record-actions.cjs');
 
 const dataOf = body => body?.data?.data || body?.data || body;
 const pageOf = ctx => ctx.page;
 const liveDialog = page => page.locator('.el-dialog:visible').last();
-const dataRow = (page, text) => page.locator('.el-table__body-wrapper tbody > tr').filter({ hasText: text }).first();
+const dataRow = (page, text) => page.locator('.el-table__body-wrapper tbody > tr:visible').filter({ hasText: text }).first();
 const escapeRegex = text => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const asNumber = value => Number(Number(value).toFixed(6));
 
@@ -33,13 +34,12 @@ async function requestByButton(ctx, method, pathname, click) {
   const expected = new RegExp(pathname);
   const pending = pageOf(ctx).waitForResponse(response =>
     response.request().method() === method && expected.test(new URL(response.url()).pathname),
-  { timeout: 45000 });
+  { timeout: 45000 }).then(async response => ({ response, body: await response.json() }));
   // Immediately handle rejection if UI validation prevents a request; do not
   // let the delayed timeout become an unhandled rejection during the next step.
   pending.catch(() => {});
   await click();
-  const response = await pending;
-  const body = await response.json();
+  const { response, body } = await pending;
   assert.ok(response.ok() && body.success !== false,
     `${method} ${pathname}: HTTP ${response.status()} ${JSON.stringify(body)}`);
   return dataOf(body);
@@ -49,7 +49,7 @@ async function createOrder(ctx, spec) {
   const page = pageOf(ctx);
   assert.ok(spec.customer?.code || spec.customer?.name, 'fixture.sales.customer is required');
   assert.ok(spec.lines?.length, 'fixture.sales.lines is required');
-  await page.goto(`${ctx.baseUrl}/sales/orders`);
+  await ctx.navigate(`${ctx.baseUrl}/sales/orders`);
   await page.getByRole('button', { name: /新增订单|添加订单|增加订单/ }).click();
   const dialog = liveDialog(page);
   await dialog.getByText('新增订单', { exact: true }).waitFor();
@@ -157,17 +157,17 @@ async function runSales(ctx) {
 
 async function createDraftDelivery(ctx, order, quantities = null) {
   const page = pageOf(ctx);
-  await page.goto(`${ctx.baseUrl}/sales/orders`);
+  await ctx.navigate(`${ctx.baseUrl}/sales/orders`);
   const row = dataRow(page, order.orderNo || order.order_no);
   await row.waitFor({ state: 'visible' });
   await snapshot(ctx, `sales-ready-${order.id}`);
-  const created = await requestByButton(ctx, 'POST', '^/api/sales/outbound$', () => row.getByRole('button', { name: '发货', exact: true }).click());
+  const created = await requestByButton(ctx, 'POST', '^/api/sales/outbound$', () => clickRecordAction(page, row, '发货'));
   const id = Number(created.id);
   assert.ok(id > 0, '点击发货必须返回出库单 ID');
   const [outbound] = await rows(ctx, 'SELECT id,outbound_no,order_id,status FROM sales_outbound WHERE id=?', [id]);
   assert.equal(Number(outbound.order_id), Number(order.id));
   assert.equal(outbound.status, 'draft');
-  await page.goto(`${ctx.baseUrl}/sales/outbound`);
+  await ctx.navigate(`${ctx.baseUrl}/sales/outbound`);
   const outboundRow = dataRow(page, outbound.outbound_no);
   await outboundRow.waitFor({ state: 'visible' });
   if (quantities) await editDeliveryQuantities(ctx, order, outbound, quantities);
@@ -180,10 +180,10 @@ async function createDraftDelivery(ctx, order, quantities = null) {
 
 async function editDeliveryQuantities(ctx, order, outbound, quantities) {
     const page = pageOf(ctx), id = outbound.id;
-    await page.goto(`${ctx.baseUrl}/sales/outbound`);
+    await ctx.navigate(`${ctx.baseUrl}/sales/outbound`);
     const outboundRow = dataRow(page, outbound.outbound_no);
     await outboundRow.waitFor({ state: 'visible' });
-    await outboundRow.getByRole('button', { name: '编辑', exact: true }).click();
+    await clickRecordAction(page, outboundRow, '编辑');
     const dialog = liveDialog(page);
     await dialog.getByText('编辑出库单', { exact: true }).waitFor();
     for (const line of order.lines) {
@@ -201,7 +201,7 @@ async function editDeliveryQuantities(ctx, order, outbound, quantities) {
 
 async function submitDelivery(ctx, outbound) {
   const page = pageOf(ctx);
-  await page.goto(`${ctx.baseUrl}/sales/outbound`);
+  await ctx.navigate(`${ctx.baseUrl}/sales/outbound`);
   const [current] = await rows(ctx, 'SELECT status FROM sales_outbound WHERE id=?', [outbound.id]);
   assert.ok(['draft', 'processing', 'completed'].includes(current?.status), 'Unexpected outbound state');
   if (current.status === 'completed') {
@@ -209,10 +209,9 @@ async function submitDelivery(ctx, outbound) {
     return;
   }
   let row = dataRow(page, outbound.outboundNo || outbound.outbound_no);
-  if (current.status === 'draft') await requestByButton(ctx, 'PUT', `^/api/sales/outbound/${outbound.id}$`, () => row.getByRole('button', { name: '开始处理', exact: true }).click());
+  if (current.status === 'draft') await requestByButton(ctx, 'PUT', `^/api/sales/outbound/${outbound.id}$`, () => clickRecordAction(page, row, '开始处理'));
   row = dataRow(page, outbound.outboundNo || outbound.outbound_no);
-  await row.getByRole('button', { name: '完成', exact: true }).waitFor({ state: 'visible' });
-  await requestByButton(ctx, 'PUT', `^/api/sales/outbound/${outbound.id}$`, () => row.getByRole('button', { name: '完成', exact: true }).click());
+  await requestByButton(ctx, 'PUT', `^/api/sales/outbound/${outbound.id}$`, () => clickRecordAction(page, row, '完成'));
   const postings = await rows(ctx, `SELECT id,posting_no,source_no,finance_status,total_value
     FROM inventory_posting_documents WHERE source_type='sales_outbound' AND source_id=? AND posting_kind='movement' ORDER BY id`, [outbound.id]);
   assert.equal(postings.length, 1, '业务完成只应产生一笔库存过账请求');
@@ -229,7 +228,7 @@ async function assertPostedDelivery(ctx, outbound) {
   assert.equal(postings[0].finance_status, 'approved');
   const movements = await rows(ctx, `SELECT material_id,SUM(signed_quantity) AS quantity
     FROM inventory_posting_lines WHERE posting_document_id=? GROUP BY material_id`, [postings[0].id]);
-  const ledger = await rows(ctx, `SELECT material_id,SUM(quantity) AS quantity,SUM(total_value) AS value
+  const ledger = await rows(ctx, `SELECT material_id,SUM(quantity) AS quantity,SUM(SIGN(quantity)*ABS(total_value)) AS value
     FROM inventory_ledger WHERE posting_document_id=? GROUP BY material_id`, [postings[0].id]);
   assert.ok(ledger.length > 0, 'Approved sales delivery must have formal inventory ledger rows');
   for (const item of outbound.items) {

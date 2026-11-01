@@ -92,13 +92,19 @@
       </div>
     </div>
 
-    <el-table
+    <BusinessTable
+      :batch-actions="batchActions" :batch-loading="saving || mutationBusy"
+      :batch-refresh="refreshBatchTodos"
+      ref="tableRef"
+      title="待办事项"
+      label-key="title"
+      :loading="loading"
       v-loading="loading"
       :data="filteredTodos"
       class="todo-table table-row-click"
       :row-class-name="getTodoRowClassName"
       empty-text="暂无待办事项"
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, openTodoDetail)"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, openTodoDetail)"
     >
       <el-table-column label="事项" min-width="220">
         <template #default="{ row }">
@@ -151,31 +157,26 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-        <template #default="{ row }">
+        <template #actions="{ row }">
           <div class="table-actions" @click.stop>
-            <el-button type="primary" size="small" @click="openTodoDetail(row)">
-              <el-icon><View /></el-icon>
-              查看
-            </el-button>
             <el-button
               :type="row.completed ? 'info' : 'success'"
               size="small"
+              :disabled="mutationBusy || saving"
               @click="toggleTodo(row)"
             >
               {{ row.completed ? '恢复' : '完成' }}
             </el-button>
-            <el-button size="small" @click="openEditDialog(row)">
+            <el-button size="small" :disabled="mutationBusy || saving" @click="openEditDialog(row)">
               <el-icon><EditPen /></el-icon>
               编辑
             </el-button>
-            <el-button type="danger" size="small" plain @click="removeTodo(row)">
+            <el-button type="danger" size="small" plain :disabled="mutationBusy || saving" @click="removeTodo(row)">
               <el-icon><Delete /></el-icon>
               删除
             </el-button>
           </div>
         </template>
-      </el-table-column>
       <template #empty>
         <div class="todo-empty">
           <el-icon><Tickets /></el-icon>
@@ -184,7 +185,7 @@
           <el-button type="primary" @click="openCreateDialog">新建待办</el-button>
         </div>
       </template>
-    </el-table>
+    </BusinessTable>
 
     <AppDialog
       v-model="detailVisible"
@@ -192,6 +193,9 @@
       mode="view"
       width="680px"
       :loading="detailLoading"
+      :detail-source="tableRef"
+      :detail-record="selectedTodo || detailRow"
+      :detail-loading="mutationBusy || saving || dialogVisible"
     >
       <div class="todo-detail">
         <el-descriptions v-if="selectedTodo" :column="1" border>
@@ -235,6 +239,7 @@
       mode="form"
       width="560px"
       custom-class="todo-dialog"
+      :loading="usersLoading"
     >
       <el-form
         ref="todoFormRef"
@@ -319,7 +324,6 @@ import {
   Tickets,
   Timer,
   UserFilled,
-  View,
   WarningFilled
 } from '@element-plus/icons-vue'
 import { todoApi } from '@/api'
@@ -337,11 +341,15 @@ const emit = defineEmits(['changed'])
 
 const loading = ref(false)
 const saving = ref(false)
+const mutationBusy = ref(false)
+const tableRef = ref(null)
 const dialogVisible = ref(false)
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const selectedTodo = ref(null)
+const detailRow = ref(null)
 let detailRequestId = 0
+let detailReady = false
 const editingTodo = ref(null)
 const todoFormRef = ref(null)
 const todos = ref([])
@@ -413,6 +421,7 @@ watch(
 
 watch(detailVisible, (visible) => {
   if (!visible) {
+    detailReady = false
     detailRequestId += 1
     detailLoading.value = false
   }
@@ -485,8 +494,8 @@ function sortTodos(a, b) {
 }
 
 async function openTodoDetail(todo) {
+  if (saving.value || mutationBusy.value) return
   const requestId = ++detailRequestId
-  selectedTodo.value = null
   detailVisible.value = true
   detailLoading.value = true
   try {
@@ -495,9 +504,12 @@ async function openTodoDetail(todo) {
     const detail = parseDataObject(response, { enableLog: false })
     if (!detail?.id) throw new Error('待办不存在或无权查看')
     selectedTodo.value = normalizeTodo(detail)
+    detailReady = true
+    detailRow.value = selectedTodo.value
+    todos.value = todos.value.map(row => String(row.id) === String(detail.id) ? { ...row, ...selectedTodo.value } : row)
   } catch (error) {
     if (requestId !== detailRequestId) return
-    detailVisible.value = false
+    if (!detailReady) detailVisible.value = false
     ElMessage.error(getApiErrorMessage(error, '待办详情加载失败'))
   } finally {
     if (requestId === detailRequestId) detailLoading.value = false
@@ -505,6 +517,8 @@ async function openTodoDetail(todo) {
 }
 
 function openCreateDialog() {
+  if (saving.value || mutationBusy.value) return
+  detailVisible.value = false
   editingTodo.value = null
   resetForm()
   loadAvailableUsers()
@@ -512,6 +526,8 @@ function openCreateDialog() {
 }
 
 function openEditDialog(todo) {
+  if (saving.value || mutationBusy.value) return
+  detailVisible.value = false
   editingTodo.value = todo
   todoForm.title = todo.title
   todoForm.description = todo.description || ''
@@ -547,6 +563,7 @@ async function loadAvailableUsers() {
 }
 
 async function submitTodo() {
+  if (saving.value) return
   const valid = await todoFormRef.value?.validate?.().catch(() => false)
   if (!valid) return
 
@@ -586,18 +603,25 @@ async function submitTodo() {
 }
 
 async function toggleTodo(todo) {
+  if (mutationBusy.value || saving.value) return
+  mutationBusy.value = true
   try {
     await todoApi.toggleTodoStatus(todo.id)
     ElMessage.success(todo.completed ? '待办事项已恢复' : '待办事项已完成')
+    if (String(selectedTodo.value?.id) === String(todo.id)) detailVisible.value = false
     await loadTodos()
     emit('changed')
   } catch (error) {
     console.error('Toggle profile todo failed:', error)
     ElMessage.error('待办状态更新失败')
+  } finally {
+    mutationBusy.value = false
   }
 }
 
 async function removeTodo(todo) {
+  if (mutationBusy.value || saving.value) return
+  mutationBusy.value = true
   try {
     await ElMessageBox.confirm(`确认删除「${todo.title}」吗？`, '删除待办', {
       confirmButtonText: '删除',
@@ -607,6 +631,7 @@ async function removeTodo(todo) {
     })
     await todoApi.deleteTodo(todo.id)
     ElMessage.success('待办事项已删除')
+    if (String(selectedTodo.value?.id) === String(todo.id)) detailVisible.value = false
     await loadTodos()
     emit('changed')
   } catch (error) {
@@ -614,6 +639,8 @@ async function removeTodo(todo) {
       console.error('Delete profile todo failed:', error)
       ElMessage.error('待办事项删除失败')
     }
+  } finally {
+    mutationBusy.value = false
   }
 }
 
@@ -720,6 +747,15 @@ function toPickerValue(value) {
   const pad = (number) => String(number).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
+const refreshBatchTodos = async () => {
+  await loadTodos()
+  emit('changed')
+}
+const batchActions = [
+  { key: 'complete', label: '完成', type: 'success', canRun: row => !row.completed, execute: row => todoApi.toggleTodoStatus(row.id) },
+  { key: 'restore', label: '恢复', canRun: row => Boolean(row.completed), execute: row => todoApi.toggleTodoStatus(row.id) },
+  { key: 'delete', label: '删除', type: 'danger', execute: row => todoApi.deleteTodo(row.id) }
+]
 </script>
 
 <style scoped>

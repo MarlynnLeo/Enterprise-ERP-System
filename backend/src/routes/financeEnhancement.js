@@ -548,6 +548,17 @@ router.delete(
 
 // ==================== GL Integration 路由 ====================
 
+router.get(
+  '/cost/closing-accounts',
+  requirePermission('finance:cost:view'),
+  costController.getClosingAccounts
+);
+router.put(
+  '/cost/closing-accounts',
+  requirePermission('finance:cost:update'),
+  costController.saveClosingAccounts
+);
+
 /**
  * @route GET /api/finance/cost/gl-accounts
  * @desc 获取总账科目列表

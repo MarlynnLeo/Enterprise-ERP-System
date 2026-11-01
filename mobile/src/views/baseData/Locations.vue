@@ -18,8 +18,11 @@
 
 <script setup>
   import { computed } from 'vue'
+  import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { baseDataApi } from '@/api'
+
+  const router = useRouter()
 
   const pageConfig = computed(() => ({
     title: '库位管理',
@@ -31,7 +34,7 @@
       icon: 'location',
       details: [
         { label: '库位编码', field: 'code' },
-        { label: '所属仓库', field: 'warehouse_name' },
+        { label: '所属仓库', field: 'warehouseName' },
         { label: '库位类型', field: 'type' }
       ],
       tags: [
@@ -39,8 +42,8 @@
           field: 'status',
           type: 'status',
           map: {
-            active: { text: '启用', color: 'success' },
-            inactive: { text: '停用', color: 'default' }
+            1: { text: '启用', color: 'success' },
+            0: { text: '停用', color: 'default' }
           }
         }
       ]
@@ -52,7 +55,5 @@
     return response
   }
 
-  const handleItemClick = () => {
-    // 库位详情
-  }
+  const handleItemClick = item => router.push(`/basedata/locations/${item.id}`)
 </script>

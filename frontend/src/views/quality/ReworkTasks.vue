@@ -78,9 +78,9 @@
     </el-row>
 
     <!-- 数据表格 -->
-    <el-card class="table-card">
-      <el-table class="table-row-click" :data="tableData" border stripe v-loading="loading"
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
+    <el-card class="table-card journal-card">
+      <BusinessTable ref="detailTableRef" title="返工任务" :loading="loading" class="table-row-click" :data="tableData" border stripe v-loading="loading" :batch-actions="batchActions" :batch-loading="actionLoading" :batch-refresh="fetchData"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
         <el-table-column type="index" label="序号" width="60" />
         <el-table-column prop="reworkNo" label="返工单号" width="140" />
         <el-table-column prop="ncpNo" label="不合格品编号" width="140" />
@@ -107,11 +107,9 @@
           </template>
         </el-table-column>
         <el-table-column prop="createdAt" label="创建时间" width="160" />
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
+        <template #actions="{ row }">
             <div class="table-actions">
-              
+
               <el-button v-if="row.status === 'completed'" v-permission="'quality:inspections:update'" size="small" type="primary" @click="openReinspection(row)">进入复检</el-button>
               <el-button
                 type="success"
@@ -142,8 +140,7 @@
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <el-pagination
         v-model:current-page="pagination.current"
@@ -269,6 +266,12 @@
       title="返工任务详情"
       mode="view"
       content-width="wide"
+      :loading="detailLoading"
+      :detail-navigation="detailNavigation"
+      :detail-source="detailTableRef"
+      :detail-record="detailData"
+      :detail-loading="detailLoading"
+      @closed="!detailDialogVisible && (detailData = null)"
     >
       <el-descriptions :column="2" border v-if="detailData">
         <el-descriptions-item label="返工单号">{{ detailData.reworkNo }}</el-descriptions-item>
@@ -308,7 +311,8 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { useDictionaryStore } from '@/stores/dictionary'
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onDeactivated, onBeforeUnmount, watch } from 'vue'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { User, Finished, Edit } from '@element-plus/icons-vue'
 import { qualityApi } from '@/api/quality'
@@ -326,6 +330,7 @@ const searchForm = reactive({
 
 const dateRange = ref([])
 const loading = ref(false)
+const actionLoading = ref(false)
 const tableData = ref([])
 const pagination = reactive({
   current: 1,
@@ -355,6 +360,42 @@ const detailDialogVisible = ref(false)
 
 const currentRow = ref({})
 const detailData = ref(null)
+
+const detailTableRef = ref(null)
+const detailLoading = ref(false)
+let detailRequestSequence = 0
+let detailReady = false
+const {
+  previousItem: previousDetail,
+  nextItem: nextDetail,
+  hasPrevious: hasPreviousDetail,
+  hasNext: hasNextDetail,
+  setCurrentItem: setCurrentDetail
+} = useListDetailNavigation(tableData)
+const detailNavigation = computed(() => ({
+  hasPrevious: hasPreviousDetail.value,
+  hasNext: hasNextDetail.value,
+  loading: loading.value || detailLoading.value,
+  previous: () => {
+    if (!loading.value && !detailLoading.value && previousDetail.value) viewDetail(previousDetail.value)
+  },
+  next: () => {
+    if (!loading.value && !detailLoading.value && nextDetail.value) viewDetail(nextDetail.value)
+  }
+}))
+const invalidateDetail = () => {
+  detailReady = false
+  detailRequestSequence += 1
+  detailLoading.value = false
+}
+watch(detailDialogVisible, visible => {
+  if (!visible) invalidateDetail()
+}, { flush: 'sync' })
+onDeactivated(() => {
+  detailDialogVisible.value = false
+  invalidateDetail()
+})
+onBeforeUnmount(invalidateDetail)
 
 const assignForm = reactive({
   assigned_to: ''
@@ -425,14 +466,33 @@ const resetSearch = () => {
 }
 
 const viewDetail = async (row) => {
+  if (row?.id == null) return
+  const request = ++detailRequestSequence
+  detailLoading.value = true
+  detailDialogVisible.value = true
   try {
     const response = await qualityApi.reworkTasks.getDetail(row.id)
-    // 后端 ResponseHandler 返回格式: { success, data, message }
-    detailData.value = parseResponseData(response)
-    detailDialogVisible.value = true
+    if (request !== detailRequestSequence || !detailDialogVisible.value) return
+    detailData.value = { ...row, ...parseResponseData(response, {}) }
+    detailReady = true
+    setCurrentDetail(detailData.value)
+    // 列表和详情共用当前记录状态，确保详情操作不会使用加载前的状态。
+    tableData.value = tableData.value.map(item => String(item.id) === String(row.id)
+      ? { ...item, ...detailData.value } : item)
   } catch (error) {
+    if (request !== detailRequestSequence || !detailDialogVisible.value) return
     console.error('获取返工任务详情失败:', error)
     ElMessage.error('获取返工任务详情失败')
+    if (!detailReady) detailDialogVisible.value = false
+  } finally {
+    if (request === detailRequestSequence) detailLoading.value = false
+  }
+}
+
+const refreshAfterAction = async (id) => {
+  await fetchData()
+  if (detailDialogVisible.value && String(detailData.value?.id) === String(id)) {
+    await viewDetail({ id })
   }
 }
 
@@ -443,18 +503,22 @@ const assignTask = (row) => {
 }
 
 const submitAssign = async () => {
+  if (actionLoading.value) return
   if (!assignForm.assigned_to) {
     ElMessage.warning('请输入负责人')
     return
   }
+  actionLoading.value = true
   try {
     await qualityApi.reworkTasks.assign(currentRow.value.id, assignForm)
     ElMessage.success('任务分配成功')
     assignDialogVisible.value = false
-    fetchData()
+    await refreshAfterAction(currentRow.value.id)
   } catch (error) {
     console.error('任务分配失败:', error)
     ElMessage.error(getApiErrorMessage(error, '任务分配失败'))
+  } finally {
+    actionLoading.value = false
   }
 }
 
@@ -484,14 +548,18 @@ const openReinspection = async (row) => {
 }
 
 const submitComplete = async () => {
+  if (actionLoading.value) return
+  actionLoading.value = true
   try {
     await qualityApi.reworkTasks.complete(currentRow.value.id, completeForm)
     ElMessage.success('返工任务完成')
     completeDialogVisible.value = false
-    fetchData()
+    await refreshAfterAction(currentRow.value.id)
   } catch (error) {
     console.error('完成返工任务失败:', error)
     ElMessage.error(getApiErrorMessage(error, '完成返工任务失败'))
+  } finally {
+    actionLoading.value = false
   }
 }
 
@@ -504,14 +572,18 @@ const editTask = (row) => {
 }
 
 const submitEdit = async () => {
+  if (actionLoading.value) return
+  actionLoading.value = true
   try {
     await qualityApi.reworkTasks.update(currentRow.value.id, editForm)
     ElMessage.success('更新成功')
     editDialogVisible.value = false
-    fetchData()
+    await refreshAfterAction(currentRow.value.id)
   } catch (error) {
     console.error('更新失败:', error)
     ElMessage.error(getApiErrorMessage(error, '更新失败'))
+  } finally {
+    actionLoading.value = false
   }
 }
 
@@ -530,6 +602,13 @@ const getStatusLabel = (status) => {
 onMounted(() => {
   fetchData()
 })
+const batchActions = [
+  { key: 'assign', label: '分配任务', type: 'success', permission: 'quality:rework:update', canRun: row => row.status === 'pending', fields: [{ key: 'assignedTo', label: '负责人', required: true, placeholder: '请输入负责人姓名' }], execute: (row, values) => qualityApi.reworkTasks.assign(row.id, { assigned_to: values.assignedTo.trim() }) },
+  { key: 'complete', label: '完成返工', type: 'warning', permission: 'quality:rework:update', canRun: row => row.status === 'in_progress',
+    description: '成本留空时沿用各记录原成本；填写后该成本将应用到每条返工任务。',
+    fields: [{ key: 'actualDate', label: '实际完成日期', type: 'date', required: true, value: () => formatLocalDate(new Date()) }, { key: 'reworkCost', label: '每条返工成本', type: 'number', min: 0, step: 0.01, placeholder: '留空沿用各记录原成本' }, { key: 'note', label: '备注', type: 'textarea' }],
+    execute: (row, values) => qualityApi.reworkTasks.complete(row.id, { actualDate: values.actualDate, reworkCost: values.reworkCost === '' ? row.reworkCost ?? null : Number(values.reworkCost), note: values.note || '' }) }
+]
 </script>
 
 <style scoped>

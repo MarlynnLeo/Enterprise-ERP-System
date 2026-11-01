@@ -79,12 +79,12 @@ router.post(
  * 质量检验相关路由
  */
 
-// Inspection-scoped read-only source lookup; does not grant production permissions.
+// 检验专用来源只返回任务身份/数量，继续应用任务数据范围。
 router.get(
   '/inspection-sources/production',
   (req, res, next) => {
-    const type = req.query.inspectionType;
-    const permission = type === 'final' ? 'quality:final:view' : 'quality:process:view';
+    const permission =
+      req.query.inspectionType === 'final' ? 'quality:final:view' : 'quality:process:view';
     return requirePermission([permission, 'quality:inspections:view'])(req, res, next);
   },
   require('../controllers/business/quality/inspectionSourceController').getProductionSources
@@ -373,6 +373,11 @@ router.get(
   inspectionTemplateController.getTemplates
 );
 router.get(
+  '/templates/occupied-materials',
+  requirePermission('quality:templates:view'),
+  inspectionTemplateController.getOccupiedMaterials
+);
+router.get(
   '/templates/reusable-items',
   requirePermission(['quality:templates:view', ...inspectionReadPermissions]),
   inspectionTemplateController.getReusableItems
@@ -473,7 +478,7 @@ router.post(
 router.post(
   '/ncp/:id/concession/approve',
   authenticateToken,
-  requirePermission('quality:nonconforming:approve'),
+  requirePermission('quality:nonconforming:update'),
   ncpController.approveConcession
 );
 

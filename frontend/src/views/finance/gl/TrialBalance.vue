@@ -61,8 +61,9 @@
           class="w-full"
           show-summary
           :summary-method="getSummaries"
-          height="calc(100vh - 400px)"
+          height="max(260px, calc(100vh - 400px))"
         >
+          <el-table-column type="selection" width="45" fixed="left" />
           <template #empty>
             <EmptyState description="暂无数据" />
           </template>

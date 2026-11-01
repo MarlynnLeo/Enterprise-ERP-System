@@ -7,7 +7,7 @@
         <el-tag :type="getStatusType(assetInfo.status)" class="status-tag">
           {{ getStatusText(assetInfo.status) }}
         </el-tag>
-        <el-button v-permission="'finance:assets:update'" type="danger" @click="openImpairmentDialog" v-if="assetInfo.status === 'in_use' || assetInfo.status === 'idle'">计提减值</el-button>
+        <el-button v-permission="'finance:assets:update'" type="danger" @click="openImpairmentDialog" v-if="canImpairAsset">计提减值</el-button>
       </template>
     </PageHeader>
 
@@ -45,7 +45,7 @@
             <el-descriptions-item label="预计使用年限">{{ assetInfo.usefulLife }} 年</el-descriptions-item>
             <el-descriptions-item label="残值率">{{ assetInfo.salvageRate }}%</el-descriptions-item>
             <el-descriptions-item label="减值准备">
-              <span class="amount-text danger-text">{{ formatCurrency(assetInfo.impairment_amount) }}</span>
+              <span class="amount-text danger-text">{{ formatCurrency(assetInfo.impairmentAmount) }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="累计折旧"><span class="amount-text warning-text">{{ formatCurrency(calculatedDepreciation) }}</span></el-descriptions-item>
           </el-descriptions>
@@ -61,19 +61,19 @@
                 <el-timeline-item
                   v-for="(log, index) in changeLogs"
                   :key="index"
-                  :timestamp="formatDateTime(log.change_date)"
-                  :type="getLogType(log.change_type)"
+                  :timestamp="formatDateTime(log.changeDate)"
+                  :type="getLogType(log.changeType)"
                 >
                   <div class="log-content">
                     <div class="log-title">
-                      <strong>{{ log.change_type }}</strong>
-                      <span class="log-user">由 {{ log.changed_by }} 操作</span>
+                      <strong>{{ log.changeType }}</strong>
+                      <span class="log-user">由 {{ log.changedBy }} 操作</span>
                     </div>
-                    <div class="log-details" v-if="log.field_name">
-                      <span class="log-field">{{ log.field_name }}: </span>
-                      <span class="log-old">{{ log.old_value || '-' }}</span>
+                    <div class="log-details" v-if="log.fieldName">
+                      <span class="log-field">{{ log.fieldName }}: </span>
+                      <span class="log-old">{{ log.oldValue ?? '-' }}</span>
                       <el-icon><Right /></el-icon>
-                      <span class="log-new">{{ log.new_value || '-' }}</span>
+                      <span class="log-new">{{ log.newValue ?? '-' }}</span>
                     </div>
                     <div class="log-remarks" v-if="log.remarks">{{ log.remarks }}</div>
                   </div>
@@ -84,6 +84,7 @@
 
             <el-tab-pane label="折旧历史" name="depreciation">
               <el-table :data="depreciationHistory" v-loading="depHistoryLoading" class="w-full" size="small" border max-height="400">
+                <el-table-column type="selection" width="45" fixed="left" />
                 <el-table-column prop="depreciationDate" label="折旧日期" width="100">
                   <template #default="scope">{{ formatDate(scope.row.depreciationDate) }}</template>
                 </el-table-column>
@@ -97,7 +98,8 @@
                 </el-table-column>
                 <el-table-column prop="voucherNo" label="总账凭证号" width="180">
                   <template #default="scope">
-                    <el-tag v-if="scope.row.voucherNo" type="success" size="small">{{ scope.row.voucherNo }}</el-tag>
+                    <el-link v-if="scope.row.entryId && canViewVoucher" type="primary" @click="openVoucherDetail(scope.row.entryId)">{{ scope.row.voucherNo || '查看凭证' }}</el-link>
+                    <el-tag v-else-if="scope.row.voucherNo" type="success" size="small">{{ scope.row.voucherNo }}</el-tag>
                     <span v-else class="text-muted">-</span>
                   </template>
                 </el-table-column>
@@ -105,6 +107,7 @@
             </el-tab-pane>
             <el-tab-pane label="减值记录" name="impairment">
               <el-table :data="impairmentHistory" v-loading="impLoading" class="w-full" size="small" border max-height="400">
+                <el-table-column type="selection" width="45" fixed="left" />
                 <el-table-column prop="impairmentDate" label="减值日期" width="100">
                   <template #default="scope">{{ formatDate(scope.row.impairmentDate) }}</template>
                 </el-table-column>
@@ -127,6 +130,9 @@
       v-model="impairmentDialogVisible"
       title="计提资产减值"
       mode="form"
+      :close-on-click-modal="!submitLoading"
+      :close-on-press-escape="!submitLoading"
+      :show-close="!submitLoading"
       width="500px"
     >
       <el-form :model="impairmentForm" :rules="impairmentRules" ref="impairmentFormRef" label-width="100px">
@@ -137,10 +143,10 @@
           :closable="false"
           class="mb-20"
         />
-        <el-form-item label="减值金额" prop="impairmentAmount">
+        <el-form-item label="减值金额" prop="impairment_amount">
           <el-input-number v-model="impairmentForm.impairment_amount" :min="0.01" :max="assetInfo.netValue" :precision="2" :step="100" class="w-full" />
         </el-form-item>
-        <el-form-item label="减值日期" prop="impairmentDate">
+        <el-form-item label="减值日期" prop="impairment_date">
           <el-date-picker v-model="impairmentForm.impairment_date" type="date" value-format="YYYY-MM-DD" class="w-full" />
         </el-form-item>
         <el-form-item label="减值原因" prop="reason">
@@ -149,11 +155,12 @@
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button @click="impairmentDialogVisible = false">取消</el-button>
+          <el-button :disabled="submitLoading" @click="impairmentDialogVisible = false">取消</el-button>
           <el-button v-permission="'finance:assets:update'" type="danger" @click="submitImpairment" :loading="submitLoading">确认计提</el-button>
         </div>
       </template>
         </AppDialog>
+    <VoucherDetailModal v-model="voucherModalVisible" :voucher-id="selectedVoucherId" />
   </div>
 </template>
 
@@ -167,17 +174,29 @@ import { Back, Right } from '@element-plus/icons-vue';
 import { financeApi } from '@/api/finance';
 import { formatDate, formatDateTime, formatCurrency } from '@/utils/helpers/formatters';
 import { getAssetStatusText, getAssetStatusColor } from '@/constants/systemConstants';
-import { parseListData } from '@/utils/responseParser';
+import { loadAssetCategoryOptions } from './loadAssetCategoryOptions';
+import { useAuthStore } from '@/stores/auth';
+import VoucherDetailModal from '../gl/entries/VoucherDetailModal.vue';
 
 const route = useRoute();
 const router = useRouter();
+const authStore = useAuthStore();
+const canViewVoucher = computed(() => authStore.hasPermission('finance:entries:view'));
 const assetId = route.params.id;
 const assetCode = ref('');
 
 const activeTab = ref('changelogs');
+const voucherModalVisible = ref(false);
+const selectedVoucherId = ref(null);
+const openVoucherDetail = (entryId) => {
+  if (!entryId || !canViewVoucher.value) return;
+  selectedVoucherId.value = entryId;
+  voucherModalVisible.value = true;
+};
 
 // 状态标识
 const loading = ref(false);
+const detailLoaded = ref(false);
 const logsLoading = ref(false);
 const depHistoryLoading = ref(false);
 
@@ -190,6 +209,8 @@ const assetInfo = reactive({
   purchaseDate: '',
   originalValue: 0,
   netValue: 0,
+  impairmentAmount: 0,
+  auditStatus: 'draft',
   usefulLife: 5,
   salvageRate: 5.0,
   depreciationMethod: 'straight_line',
@@ -220,6 +241,7 @@ const impairmentRules = {
   impairment_date: [{ required: true, message: '请选择减值日期', trigger: 'change' }],
   reason: [{ required: true, message: '请输入减值原因', trigger: 'blur' }]
 };
+const canImpairAsset = computed(() => detailLoaded.value && !loading.value && assetInfo.id && assetInfo.auditStatus === 'approved' && ['in_use', 'idle', '在用', '闲置'].includes(assetInfo.status));
 const toMoneyNumber = (value) => {
   if (value === null || value === undefined || value === '') return null;
   const number = Number(value);
@@ -228,7 +250,7 @@ const toMoneyNumber = (value) => {
 const calculatedDepreciation = computed(() => {
   const originalValue = toMoneyNumber(assetInfo.originalValue);
   const netValue = toMoneyNumber(assetInfo.netValue);
-  const impairmentAmount = toMoneyNumber(assetInfo.impairment_amount) || 0;
+  const impairmentAmount = toMoneyNumber(assetInfo.impairmentAmount) || 0;
   if (originalValue === null || netValue === null) return null;
   return originalValue - netValue - impairmentAmount;
 });
@@ -272,11 +294,13 @@ const loadAssetData = async () => {
   if (!assetId) return;
 
   loading.value = true;
+  detailLoaded.value = false;
   try {
     const response = await financeApi.getAsset(assetId);
     const data = response.data;
     Object.assign(assetInfo, data);
     assetCode.value = data.assetCode;
+    detailLoaded.value = true;
   } catch {
     ElMessage.error('获取资产详情失败');
   } finally {
@@ -290,7 +314,15 @@ const loadChangeLogs = async () => {
   logsLoading.value = true;
   try {
     const response = await financeApi.getAssetChangeLogs(assetId);
-    changeLogs.value = response.data?.logs || [];
+    changeLogs.value = (response.data?.logs || []).map(log => ({
+      ...log,
+      changeType: log.changeType ?? log.change_type,
+      changeDate: log.changeDate ?? log.change_date,
+      changedBy: log.changedBy ?? log.changed_by,
+      fieldName: log.fieldName ?? log.field_name,
+      oldValue: log.oldValue ?? log.old_value,
+      newValue: log.newValue ?? log.new_value,
+    }));
   } catch (error) {
     console.error('获取变动记录失败:', error);
   } finally {
@@ -304,7 +336,14 @@ const loadDepreciationHistory = async () => {
   depHistoryLoading.value = true;
   try {
     const response = await financeApi.getAssetDepreciationHistory(assetId);
-    depreciationHistory.value = response.data || [];
+    depreciationHistory.value = (response.data || []).map(record => ({
+      ...record,
+      depreciationDate: record.depreciationDate ?? record.depreciation_date,
+      depreciationAmount: record.depreciationAmount ?? record.depreciation_amount,
+      bookValueAfter: record.bookValueAfter ?? record.book_value_after,
+      voucherNo: record.voucherNo ?? record.voucher_no,
+      entryId: record.entryId ?? record.entry_id,
+    }));
   } catch (error) {
     console.error('获取折旧历史失败:', error);
   } finally {
@@ -317,7 +356,12 @@ const loadImpairmentHistory = async () => {
   impLoading.value = true;
   try {
     const response = await financeApi.getAssetImpairments(assetId);
-    impairmentHistory.value = response.data || [];
+    impairmentHistory.value = (response.data || []).map(record => ({
+      ...record,
+      impairmentDate: record.impairmentDate ?? record.impairment_date,
+      impairmentAmount: record.impairmentAmount ?? record.impairment_amount,
+      handledBy: record.handledBy ?? record.handled_by,
+    }));
   } catch (error) {
     console.error('获取减值记录失败:', error);
   } finally {
@@ -326,6 +370,7 @@ const loadImpairmentHistory = async () => {
 };
 
 const openImpairmentDialog = () => {
+  if (!canImpairAsset.value) return;
   impairmentForm.impairment_amount = 0;
   impairmentForm.impairment_date = formatLocalDate(new Date());
   impairmentForm.reason = '';
@@ -333,37 +378,37 @@ const openImpairmentDialog = () => {
 };
 
 const submitImpairment = async () => {
-  if (!impairmentFormRef.value) return;
-
-  await impairmentFormRef.value.validate(async (valid) => {
-    if (valid) {
-      if (impairmentForm.impairment_amount > assetInfo.netValue) {
+  if (!impairmentFormRef.value || submitLoading.value || !canImpairAsset.value) return;
+  submitLoading.value = true;
+  try {
+    const valid = await impairmentFormRef.value.validate().catch(() => false);
+    if (!valid) return;
+      if (!Number.isFinite(Number(impairmentForm.impairment_amount)) || Number(impairmentForm.impairment_amount) <= 0) {
+        ElMessage.warning('减值金额必须大于0');
+        return;
+      }
+      if (Number(impairmentForm.impairment_amount) > Number(assetInfo.netValue)) {
         ElMessage.error('减值金额不能大于当前净值');
         return;
       }
 
-      submitLoading.value = true;
       try {
-        await financeApi.impairAsset(assetId, impairmentForm);
+        await financeApi.impairAsset(assetId, { ...impairmentForm });
         ElMessage.success('减值计提成功');
         impairmentDialogVisible.value = false;
         // 重新加载所有相关数据
-        loadAssetData();
-        loadChangeLogs();
-        loadImpairmentHistory();
+        await Promise.all([loadAssetData(), loadChangeLogs(), loadImpairmentHistory()]);
       } catch (error) {
         ElMessage.error(getApiErrorMessage(error, '减值计提失败'));
-      } finally {
-        submitLoading.value = false;
       }
-    }
-  });
+  } finally {
+    submitLoading.value = false;
+  }
 };
 
 const loadCategoryOptions = async () => {
   try {
-    const response = await financeApi.getAssetCategories();
-    categoryOptions.value = parseListData(response, { enableLog: false });
+    categoryOptions.value = await loadAssetCategoryOptions(financeApi);
   } catch (error) {
     console.error('获取类别失败:', error);
   }

@@ -165,7 +165,7 @@ function buildGlReport(type, filters, scopes, data, codes) {
         entryId: Number(entry.entry_id),
         voucherNumber:
           entry.voucher_number != null
-            ? `${entry.voucher_word || '记'}-${entry.voucher_number}`
+            ? `${entry.voucher_word || '转'}-${entry.voucher_number}`
             : entry.entry_number,
         ...emptyTax(),
       };

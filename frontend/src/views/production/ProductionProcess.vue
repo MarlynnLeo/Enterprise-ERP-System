@@ -82,89 +82,21 @@
     </div>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable title="生产过程管理" :loading="loading"
+        ref="processTableRef"
         :data="taskList"
+        :batch-actions="batchActions"
+        :batch-refresh="fetchTaskList"
+        :batch-loading="submittingCompletion || submittingReturn"
         border
         class="w-full"
         v-loading="loading"
         :fit="true"
         row-key="id"
-        :expand-row-keys="expandedRowKeys"
-        @expand-change="handleExpandChange"
+        label-key="code"
+        @row-open="openProcessDetails"
       >
-        <!-- 展开详情列 -->
-        <el-table-column type="expand" width="50">
-          <template #default="props">
-            <div class="process-detail">
-              <h4>工序列表</h4>
-              <el-table :data="props.row.processes" border>
-                <el-table-column prop="processName" label="工序名称" width="150" />
-                <el-table-column label="实际开始时间" width="200">
-                  <template #default="scope">
-                    {{ formatDateTime(scope.row.actualStartTime || scope.row.actualStartTime) }}
-                  </template>
-                </el-table-column>
-                <el-table-column label="实际结束时间" width="200">
-                  <template #default="scope">
-                    {{ formatDateTime(scope.row.actualEndTime || scope.row.actualEndTime) }}
-                  </template>
-                </el-table-column>
-                <el-table-column label="进度" width="600">
-                  <template #default="scope">
-                    <el-progress :percentage="scope.row.progress" :status="getProgressStatus(scope.row.progress)"></el-progress>
-                  </template>
-                </el-table-column>
-                <el-table-column label="状态" width="100">
-                  <template #default="scope">
-                    <el-tag :type="getStatusType(scope.row.status)">
-                      {{ getStatusText(scope.row.status) }}
-                    </el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-                  <template #default="scope">
-                    <el-button
-                      v-if="scope.row.status === 'pending' && canStartProcess(props.row)"
-                      size="small"
-                      type="success"
-                      @click="handleQuickStart(scope.row, props.row)"
-                      v-permission="'production:process:update'"
-                    >
-                      开始
-                    </el-button>
-                    <el-button
-                      v-if="scope.row.status === 'in_progress' && canCompleteProcess(props.row)"
-                      size="small"
-                      type="success"
-                      @click="handleQuickComplete(scope.row, props.row)"
-                      v-permission="'production:process:update'"
-                    >
-                      完成
-                    </el-button>
-                    <el-button
-                      size="small"
-                      type="primary"
-                      @click="showUpdateModal(scope.row, props.row)"
-                      v-permission="'production:process:update'"
-                    >
-                      更新
-                    </el-button>
-                    <el-button
-                      size="small"
-                      :type="hasInstructionDocs(props.row) ? 'success' : 'info'"
-                      :plain="!hasInstructionDocs(props.row)"
-                      @click="viewInstructionDocs(scope.row, props.row)"
-                      v-permission="'production:process:view'"
-                    >
-                      查看指导书
-                    </el-button>
-                  </template>
-                </el-table-column>
-              </el-table>
-            </div>
-          </template>
-        </el-table-column>
 
         <!-- 主表格内容 -->
         <el-table-column prop="code" label="任务编号" min-width="140" />
@@ -214,14 +146,13 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="scope">
+        <template #actions="scope">
             <el-button
-              v-if="scope.row.status === 'material_issued' || scope.row.status === 'material_partial_issued'"
+              v-if="canStartTask(scope.row)"
               size="small"
               type="success"
               @click="handleStartTask(scope.row)"
-              v-permission="'production:process:update'"
+              v-permission="'production:tasks:update'"
             >
               开始
             </el-button>
@@ -282,8 +213,7 @@
               上报异常
             </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -303,14 +233,88 @@
       </div>
     </el-card>
 
+    <AppDialog
+      v-model="processDetailsVisible"
+      title="生产工序详情"
+      mode="view"
+      width="1100px"
+      :loading="loading"
+      :detail-source="processTableRef"
+      :detail-record="currentProcessTask"
+      :detail-loading="modalVisible || instructionDocsVisible || allInstructionDocsVisible || previewVisible || completionDialogVisible || applyPartsVisible || applyExchangeVisible || returnMaterialVisible"
+    >
+      <div v-if="currentProcessTask" class="process-detail">
+        <p>{{ currentProcessTask.code }} · {{ currentProcessTask.productName }}</p>
+        <h4>工序列表</h4>
+        <el-table :data="currentProcessTask.processes" border empty-text="暂无工序">
+          <el-table-column prop="processName" label="工序名称" min-width="150" />
+          <el-table-column label="实际开始时间" width="170">
+            <template #default="scope">{{ formatDateTime(scope.row.actualStartTime) }}</template>
+          </el-table-column>
+          <el-table-column label="实际结束时间" width="170">
+            <template #default="scope">{{ formatDateTime(scope.row.actualEndTime) }}</template>
+          </el-table-column>
+          <el-table-column label="进度" min-width="220">
+            <template #default="scope">
+              <el-progress :percentage="scope.row.progress || 0" :status="getProgressStatus(scope.row.progress)" />
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="scope">
+              <el-tag :type="getStatusType(scope.row.status)">{{ getStatusText(scope.row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
+            <template #default="scope">
+              <el-button
+                v-if="scope.row.status === 'pending' && canStartProcess(currentProcessTask)"
+                v-permission="'production:process:update'"
+                size="small"
+                type="success"
+                :disabled="loading"
+                @click="handleQuickStart(scope.row, currentProcessTask)"
+              >开始</el-button>
+              <el-button
+                v-if="scope.row.status === 'in_progress' && canCompleteProcess(currentProcessTask)"
+                v-permission="'production:process:update'"
+                size="small"
+                type="success"
+                :disabled="loading"
+                @click="handleQuickComplete(scope.row, currentProcessTask)"
+              >完成</el-button>
+              <el-button
+                v-permission="'production:process:update'"
+                size="small"
+                type="primary"
+                :disabled="loading"
+                @click="showUpdateModal(scope.row, currentProcessTask)"
+              >更新</el-button>
+              <el-button
+                v-permission="'production:process:view'"
+                size="small"
+                :type="hasInstructionDocs(currentProcessTask) ? 'success' : 'info'"
+                :plain="!hasInstructionDocs(currentProcessTask)"
+                :disabled="loading"
+                @click="viewInstructionDocs(scope.row, currentProcessTask)"
+              >查看指导书</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="processDetailsVisible = false">关闭</el-button>
+      </template>
+    </AppDialog>
+
     <!-- 查看单个工序作业指导书对话框 -->
     <AppDialog
       v-model="instructionDocsVisible"
+      :loading="instructionDocsLoading"
       :title="`${currentProcessName} - 作业指导书`"
       mode="view"
       content-width="wide"
     >
-      <div v-loading="instructionDocsLoading">
+      <div :aria-busy="instructionDocsLoading">
       <pre v-if="currentSopContent" class="process-sop-text">{{ currentSopContent }}</pre>
       <div v-if="currentInstructionDocs.length > 0">
         <el-table :data="currentInstructionDocs" border class="table-row-click w-full"
@@ -333,11 +337,12 @@
     <!-- 查看任务所有工序作业指导书对话框 -->
     <AppDialog
       v-model="allInstructionDocsVisible"
+      :loading="allInstructionDocsLoading"
       title="作业指导书"
       mode="view"
       content-width="wide"
     >
-      <div v-loading="allInstructionDocsLoading">
+      <div :aria-busy="allInstructionDocsLoading">
       <div v-if="allProcessInstructionDocs.length > 0">
         <el-table
           :data="allProcessInstructionDocs"
@@ -543,6 +548,7 @@
     <!-- 补料申请对话框 -->
     <AppDialog
       v-model="applyPartsVisible"
+      :loading="applyPartsLoading || submittingApply"
       title="零部件补料申请"
       mode="form"
       width="600px"
@@ -571,7 +577,7 @@
               size="small"
               highlight-current-row
               @current-change="handleBomSelect"
-              v-loading="bomLoading"
+              :aria-busy="applyPartsLoading"
               class="preview-scroll-box"
             >
               <el-table-column prop="materialCode" label="编码" width="120" />
@@ -664,6 +670,7 @@
     <!-- 换料申请对话框 -->
     <AppDialog
       v-model="applyExchangeVisible"
+      :loading="applyExchangeLoading || submittingExchange"
       title="零部件换料申请"
       mode="form"
       width="600px"
@@ -767,6 +774,7 @@
     <!-- 退料对话框 -->
     <AppDialog
       v-model="returnMaterialVisible"
+      :loading="returnMaterialLoading || submittingReturn"
       title="生产退料"
       mode="form"
       width="850px"
@@ -841,7 +849,8 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { processSnapshotInstructions } from '@/utils/productProcessRoute'
-import { defineAsyncComponent, ref, onMounted, watch, computed } from 'vue'
+import { defineAsyncComponent, ref, onMounted, onBeforeUnmount, onDeactivated, watch, computed } from 'vue'
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -868,6 +877,17 @@ import { buildResourceUrl } from '@/config/app'
 // 权限store
 const authStore = useAuthStore()
 const router = useRouter()
+const canStartTask = row => ['material_issued', 'material_partial_issued'].includes(row.status)
+const batchActions = [{
+  key: 'start', label: '开始', type: 'success', permission: 'production:tasks:update',
+  canRun: canStartTask,
+  skipReason: () => '仅已发料或部分发料且未开始的任务可以开始',
+  execute: row => productionApi.updateProductionTaskStatus(row.id, { status: 'in_progress' }),
+  successMessage: response => {
+    const warnings = (response?.data ?? response)?.warnings
+    return `任务已开始${Array.isArray(warnings) && warnings.length ? `；${warnings.join('；')}` : ''}`
+  }
+}]
 const BATCH_MATERIAL_QUERY_LIMIT = 100
 const chunkArray = (items, size) => {
   const chunks = []
@@ -899,15 +919,27 @@ const VueOfficeExcel = defineAsyncComponent(() => import('@vue-office/excel/lib/
 // 数据定义
 const loading = ref(false)
 const taskList = ref([])
+const processTableRef = ref(null)
+const processDetailsVisible = ref(false)
+const processDetailTaskId = ref(null)
+const currentProcessTask = computed(() => processDetailTaskId.value == null ? null
+  : taskList.value.find(task => String(task.id) === String(processDetailTaskId.value)) || null)
+const closeProcessDetails = () => {
+  processDetailsVisible.value = false
+  processDetailTaskId.value = null
+}
+const openProcessDetails = (row) => {
+  if (loading.value || !row || !taskList.value.some(task => String(task.id) === String(row.id))) return
+  processDetailTaskId.value = row.id
+  processDetailsVisible.value = true
+}
+watch(processDetailsVisible, open => { if (!open) processDetailTaskId.value = null }, { flush: 'sync' })
+watch(currentProcessTask, task => { if (!task) closeProcessDetails() }, { flush: 'sync' })
+watch(() => authStore.user?.id, closeProcessDetails, { flush: 'sync' })
+onDeactivated(closeProcessDetails)
 const currentPage = ref(1)
 const pageSize = ref(getThemeDefaultPageSize(10))
 const total = ref(0)
-const expandedRowKeys = ref([])
-
-// 处理展开行变化
-const handleExpandChange = (row, expandedRows) => {
-  expandedRowKeys.value = expandedRows.map(item => item.id)
-}
 
 // 搜索表单
 const searchForm = ref({
@@ -969,6 +1001,7 @@ const remainingQuantity = computed(() => (
 
 // 补料申请相关逻辑
 const applyPartsVisible = ref(false)
+const { loading: applyPartsLoading, begin: beginApplyParts } = useDialogLoadSession(applyPartsVisible)
 const submittingApply = ref(false)
 const materialLoading = ref(false)
 const materialOptions = ref([])
@@ -997,25 +1030,13 @@ const isDefectiveReason = computed(() => {
 const warehouseList = ref([])
 const returnLocationOptions = computed(() => warehouseList.value || [])
 
-// 加载仓库列表并通过仓库类型变量自动匹配隔离区
-const fetchWarehouseList = async () => {
-  try {
-    const res = await baseDataApi.getLocations({ page: 1, pageSize: 50 })
-    // axios 拦截器已解包，res.data 直接是业务数据
-    const items = parseListData(res, { enableLog: false })
-    warehouseList.value = items
-
-    // 通过仓库类型变量精确匹配
-    const quarantine = items.find(w => w.type === 'quarantine')
-    if (quarantine) {
-      applyPartsForm.value.returnLocationId = quarantine.id
-    } else {
-      applyPartsForm.value.returnLocationId = ''
-    }
-  } catch {
-    applyPartsForm.value.returnLocationId = ''
-    ElMessage.warning('仓库列表加载失败，请手动选择退回库位')
-  }
+// Read both lists before committing a new task's form.
+const loadMaterialFormOptions = async (taskId) => {
+  const [bom, locations] = await Promise.all([
+    productionApi.getTaskBom(taskId),
+    baseDataApi.getLocations({ page: 1, pageSize: 50 })
+  ])
+  return { bom: parseListData(bom, { enableLog: false }), locations: parseListData(locations, { enableLog: false }) }
 }
 
 const applyPartsRules = {
@@ -1026,11 +1047,14 @@ const applyPartsRules = {
 
 // BOM 数据
 const bomList = ref([])
-const bomLoading = ref(false)
 
 // 打开补料对话框
 const handleApplyParts = async (row) => {
-  applyPartsForm.value = {
+  if (submittingApply.value || submittingExchange.value) return
+  applyExchangeVisible.value = false
+  const session = beginApplyParts()
+  if (!session) return
+  const nextForm = {
     taskId: row.id,
     taskCode: row.code,
     productName: row.productName,
@@ -1043,13 +1067,20 @@ const handleApplyParts = async (row) => {
     returnDefective: true,
     returnLocationId: null
   }
-  materialOptions.value = []
-  applyPartsVisible.value = true
-
-  // 加载该任务的BOM清单
-  await fetchTaskBom(row.id)
-  // 加载仓库列表（用于选择隔离区仓库）
-  await fetchWarehouseList()
+  try {
+    const options = await loadMaterialFormOptions(row.id)
+    if (!session.isCurrent()) return
+    nextForm.returnLocationId = options.locations.find(location => location.type === 'quarantine')?.id || null
+    applyPartsForm.value = nextForm
+    materialOptions.value = []
+    bomList.value = options.bom
+    warehouseList.value = options.locations
+  } catch (error) {
+    if (session.isCurrent()) {
+      applyPartsVisible.value = false
+      ElMessage.error(getApiErrorMessage(error, '加载补料资料失败，请重试'))
+    }
+  } finally { session.finish() }
 }
 
 // 补料原因列表
@@ -1068,21 +1099,6 @@ const fetchSupplementReasons = async () => {
 onMounted(() => {
     fetchSupplementReasons()
 })
-
-// 获取任务BOM
-const fetchTaskBom = async (taskId) => {
-  try {
-    bomLoading.value = true
-    bomList.value = []
-    const res = await productionApi.getTaskBom(taskId)
-    bomList.value = parseListData(res, { enableLog: false })
-  } catch (error) {
-    console.error('获取BOM失败', error)
-    // 不报错，只是列表为空
-  } finally {
-    bomLoading.value = false
-  }
-}
 
 // 处理BOM表格选择
 const handleBomSelect = (row) => {
@@ -1108,9 +1124,18 @@ const handleBomSelect = (row) => {
 }
 
 // 搜索物料
+let materialSearchRequest = 0
+onBeforeUnmount(() => { materialSearchRequest += 1 })
 const searchMaterials = async (query) => {
+  const request = ++materialSearchRequest
+  const forParts = applyPartsVisible.value
+  const owner = forParts ? applyPartsForm.value : applyExchangeForm.value
+  const isCurrent = () => request === materialSearchRequest && (forParts
+    ? applyPartsVisible.value && applyPartsForm.value === owner
+    : applyExchangeVisible.value && applyExchangeForm.value === owner)
   if (!query) {
     materialOptions.value = []
+    materialLoading.value = false
     return
   }
 
@@ -1122,6 +1147,7 @@ const searchMaterials = async (query) => {
       search: query,
       status: 1
     })
+    if (!isCurrent()) return
 
     // 解析返回结构，兼容 paginated response
     const items = parseListData(res, { enableLog: false })
@@ -1133,9 +1159,9 @@ const searchMaterials = async (query) => {
       unitName: item.unitName
     }))
   } catch (error) {
-    console.error('搜索物料失败', error)
+    if (isCurrent()) console.error('搜索物料失败', error)
   } finally {
-    materialLoading.value = false
+    if (request === materialSearchRequest) materialLoading.value = false
   }
 }
 
@@ -1150,6 +1176,7 @@ const handleMaterialChange = (val) => {
 
 // 提交补料申请
 const submitApplyParts = async () => {
+  if (applyPartsLoading.value || submittingApply.value || !applyPartsVisible.value) return
   if (!applyPartsFormRef.value) return
 
   await applyPartsFormRef.value.validate(async (valid) => {
@@ -1236,6 +1263,7 @@ const submitApplyParts = async () => {
 }
 
 const applyExchangeVisible = ref(false)
+const { loading: applyExchangeLoading, begin: beginApplyExchange } = useDialogLoadSession(applyExchangeVisible)
 const submittingExchange = ref(false)
 const applyExchangeFormRef = ref()
 const applyExchangeForm = ref({
@@ -1251,6 +1279,10 @@ const applyExchangeForm = ref({
   reason: '',
   remark: ''
 })
+watch([applyPartsVisible, applyExchangeVisible], () => {
+  materialSearchRequest += 1
+  materialLoading.value = false
+}, { flush: 'sync' })
 const applyExchangeRules = {
   fromMaterialId: [{ required: true, message: '请选择退下物料', trigger: 'change' }],
   toMaterialId: [{ required: true, message: '请选择换上物料', trigger: 'change' }],
@@ -1260,7 +1292,11 @@ const applyExchangeRules = {
 }
 
 const handleApplyExchange = async (row) => {
-  applyExchangeForm.value = {
+  if (submittingExchange.value || submittingApply.value) return
+  applyPartsVisible.value = false
+  const session = beginApplyExchange()
+  if (!session) return
+  const nextForm = {
     taskId: row.id,
     taskCode: row.code,
     productName: row.productName,
@@ -1269,17 +1305,24 @@ const handleApplyExchange = async (row) => {
     toMaterialId: null,
     toUnitId: null,
     quantity: 1,
-    returnLocationId: applyPartsForm.value.returnLocationId || null,
+    returnLocationId: null,
     reason: '',
     remark: ''
   }
-  materialOptions.value = []
-  applyExchangeVisible.value = true
-  await fetchTaskBom(row.id)
-  await fetchWarehouseList()
-  if (!applyExchangeForm.value.returnLocationId && warehouseList.value[0]) {
-    applyExchangeForm.value.returnLocationId = warehouseList.value[0].id
-  }
+  try {
+    const options = await loadMaterialFormOptions(row.id)
+    if (!session.isCurrent()) return
+    nextForm.returnLocationId = options.locations.find(location => location.type === 'quarantine')?.id || options.locations[0]?.id || null
+    applyExchangeForm.value = nextForm
+    materialOptions.value = []
+    bomList.value = options.bom
+    warehouseList.value = options.locations
+  } catch (error) {
+    if (session.isCurrent()) {
+      applyExchangeVisible.value = false
+      ElMessage.error(getApiErrorMessage(error, '加载换料资料失败，请重试'))
+    }
+  } finally { session.finish() }
 }
 
 const handleExchangeFromMaterialChange = (materialId) => {
@@ -1298,6 +1341,7 @@ const materialDisplayName = (materialId) => {
 }
 
 const submitApplyExchange = async () => {
+  if (applyExchangeLoading.value || submittingExchange.value || !applyExchangeVisible.value) return
   if (!applyExchangeFormRef.value) return
   await applyExchangeFormRef.value.validate(async (valid) => {
     if (!valid) return
@@ -1562,6 +1606,7 @@ const showUpdateModal = (record, task) => {
 // 查看任务的作业指导书
 const instructionDocsVisible = ref(false)
 const instructionDocsLoading = ref(false)
+const instructionSession = useDialogLoadSession(instructionDocsVisible, instructionDocsLoading)
 const currentInstructionDocs = ref([])
 const currentProcessName = ref('')
 const currentSopContent = ref('')
@@ -1570,6 +1615,7 @@ const currentSopContent = ref('')
 const allProcessInstructionDocs = ref([])
 const allInstructionDocsVisible = ref(false)
 const allInstructionDocsLoading = ref(false)
+const allInstructionSession = useDialogLoadSession(allInstructionDocsVisible, allInstructionDocsLoading)
 
 /**
  * 公共函数：获取产品工序模板的工序列表
@@ -1587,29 +1633,31 @@ const extractInstructionDocs = (process) => {
 }
 
 const viewInstructionDocs = async (process) => {
-  instructionDocsVisible.value = true
-  instructionDocsLoading.value = true
-  currentProcessName.value = process.processName || ''
-  currentInstructionDocs.value = []
-  currentSopContent.value = ''
+  const session = instructionSession.begin()
+  if (!session) return
   try {
     const { data } = await productionApi.getProductionProcess(process.id)
+    if (!session.isCurrent()) return
+    currentProcessName.value = process.processName || ''
     currentInstructionDocs.value = extractInstructionDocs(data)
     currentSopContent.value = processSnapshotInstructions(data).sopContent
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '读取任务作业要求失败'))
+    if (session.isCurrent()) {
+      instructionDocsVisible.value = false
+      ElMessage.error(getApiErrorMessage(error, '读取任务作业要求失败'))
+    }
   } finally {
-    instructionDocsLoading.value = false
+    session.finish()
   }
 }
 
 // 查看任务所有工序的作业指导书
 const viewTaskInstructionDocs = async (task) => {
+  const session = allInstructionSession.begin()
+  if (!session) return
   try {
-    loading.value = true
-
     const processes = await fetchProcessTemplateProcesses(task)
-    if (!processes) return
+    if (!session.isCurrent()) return
 
     // 收集所有工序的作业指导书
     const allDocs = []
@@ -1622,15 +1670,17 @@ const viewTaskInstructionDocs = async (task) => {
 
     if (allDocs.length > 0) {
       allProcessInstructionDocs.value = allDocs
-      allInstructionDocsVisible.value = true
     } else {
+      allInstructionDocsVisible.value = false
       ElMessage.info('该任务的工序暂无作业指导书')
     }
   } catch (error) {
+    if (!session.isCurrent()) return
+    allInstructionDocsVisible.value = false
     console.error('获取作业指导书失败:', error)
     ElMessage.info('该产品暂无作业指导书')
   } finally {
-    loading.value = false
+    session.finish()
   }
 }
 
@@ -1650,7 +1700,7 @@ const handleQuickStart = async (row, task) => {
       progress: 0
     })
     ElMessage.success('工序已开始')
-    fetchTaskList()
+    await fetchTaskList()
   } catch (error) {
     console.error('开始工序失败:', error)
     ElMessage.error(`操作失败：${getApiErrorMessage(error, '请稍后重试')}`)
@@ -1676,7 +1726,7 @@ const handleQuickComplete = async (row, task) => {
     })
     ElMessage.success('工序已完成')
     showBusinessWarnings(res)
-    fetchTaskList()
+    await fetchTaskList()
   } catch (error) {
     console.error('完成工序失败:', error)
     await handleProcessUpdateError(error, '完成工序失败')
@@ -1944,6 +1994,7 @@ const canReturnMaterial = (row) => {
 
 // ====== 退料相关状态 ======
 const returnMaterialVisible = ref(false)
+const { loading: returnMaterialLoading, begin: beginReturnMaterial } = useDialogLoadSession(returnMaterialVisible)
 const submittingReturn = ref(false)
 const returnMaterialFormRef = ref()
 const returnBomTableRef = ref()
@@ -1959,23 +2010,28 @@ const returnMaterialRules = {}
 
 // 处理退料 - 弹出退料对话框
 const handleReturnMaterial = async (row) => {
-  returnMaterialForm.value = {
+  if (submittingReturn.value) return
+  const session = beginReturnMaterial()
+  if (!session) return
+  const nextForm = {
     taskId: row.id,
     taskCode: row.code,
     productName: row.productName,
     remark: ''
   }
-  returnItems.value = []
-  returnBomList.value = []
-  returnMaterialVisible.value = true
-
   try {
     const bomRes = await productionApi.getTaskBom(row.id)
+    if (!session.isCurrent()) return
     const list = parseListData(bomRes, { enableLog: false })
+    returnMaterialForm.value = nextForm
+    returnItems.value = []
     returnBomList.value = list.map(item => ({ ...item, returnQty: 0 }))
   } catch (err) {
-    console.error('加载BOM数据失败:', err)
-  }
+    if (session.isCurrent()) {
+      returnMaterialVisible.value = false
+      ElMessage.error(getApiErrorMessage(err, '加载退料资料失败，请重试'))
+    }
+  } finally { session.finish() }
 }
 
 // BOM表格勾选变化
@@ -1986,6 +2042,7 @@ const handleReturnSelectionChange = (selection) => {
 
 // 提交退料（多物料）
 const submitReturnMaterial = async () => {
+  if (returnMaterialLoading.value || submittingReturn.value || !returnMaterialVisible.value) return
   // 过滤出退料数量 > 0 的勾选项
   const validItems = returnItems.value.filter(item => item.returnQty > 0)
 

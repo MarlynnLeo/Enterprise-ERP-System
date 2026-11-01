@@ -528,11 +528,6 @@ const arModel = {
         await connection.commit();
       }
 
-      if (!isExternalTransaction && connection) {
-        connection.release();
-        connection = null;
-      }
-
       return invoiceId;
     } catch (error) {
       logger.error('创建应收账款发票失败:', {
@@ -587,7 +582,11 @@ const arModel = {
                a.created_by, a.updated_by,
                COALESCE(NULLIF(TRIM(approver.real_name), ''), approver.username) AS approved_by_name,
                COALESCE(so_direct.id, so_from_outbound.id) AS related_order_id,
-               COALESCE(so_direct.order_no, so_from_outbound.order_no) AS related_order_no
+               COALESCE(so_direct.order_no, so_from_outbound.order_no) AS related_order_no,
+               gle.id AS voucher_id,
+               gle.voucher_word AS voucher_word,
+               gle.voucher_number AS voucher_number,
+               gle.entry_number AS voucher_entry_number
         FROM ar_invoices a
         LEFT JOIN customers c ON a.customer_id = c.id
         LEFT JOIN users approver ON approver.id = a.approved_by
@@ -597,6 +596,12 @@ const arModel = {
           ON a.source_type = 'sales_outbound' AND a.source_id = sob.id AND sob.deleted_at IS NULL
         LEFT JOIN sales_orders so_from_outbound
           ON sob.order_id = so_from_outbound.id AND so_from_outbound.deleted_at IS NULL
+        LEFT JOIN (
+          SELECT id, document_number, voucher_word, voucher_number, entry_number,
+                 ROW_NUMBER() OVER (PARTITION BY document_number ORDER BY id DESC) as rn
+          FROM gl_entries
+          WHERE is_reversed = 0
+        ) gle ON gle.document_number = a.invoice_number AND gle.rn = 1
         ${scopeClause.join || ''}
         WHERE 1=1
       `;
@@ -749,10 +754,20 @@ const arModel = {
                 a.approved_by, a.approved_at, a.created_by, a.updated_by,
                 COALESCE(NULLIF(TRIM(approver.real_name), ''), approver.username) as approved_by_name,
                 DATE_FORMAT(a.created_at, '%Y-%m-%d') as created_at,
-                DATE_FORMAT(a.updated_at, '%Y-%m-%d') as updated_at
+                DATE_FORMAT(a.updated_at, '%Y-%m-%d') as updated_at,
+                gle.id AS voucher_id,
+                gle.voucher_word AS voucher_word,
+                gle.voucher_number AS voucher_number,
+                gle.entry_number AS voucher_entry_number
          FROM ar_invoices a
          LEFT JOIN customers c ON a.customer_id = c.id
          LEFT JOIN users approver ON approver.id = a.approved_by
+         LEFT JOIN (
+           SELECT id, document_number, voucher_word, voucher_number, entry_number,
+                  ROW_NUMBER() OVER (PARTITION BY document_number ORDER BY id DESC) as rn
+           FROM gl_entries
+           WHERE is_reversed = 0
+         ) gle ON gle.document_number = a.invoice_number AND gle.rn = 1
          WHERE a.id = ?`,
         [id]
       );
@@ -793,7 +808,7 @@ const arModel = {
       await connection.beginTransaction();
 
       const [invoices] = await connection.execute(
-        `SELECT a.*, c.name as customer_name
+        `SELECT a.id, a.invoice_number, a.customer_invoice_number, a.customer_id, a.invoice_date, a.due_date, a.total_amount, a.amount_excluding_tax, a.tax_amount, a.tax_rate, a.paid_amount, a.balance_amount, a.currency_code, a.exchange_rate, a.status, a.terms, a.notes, a.source_type, a.source_id, a.created_by, a.updated_by, a.created_at, a.updated_at, a.approved_by, a.approved_at, c.name as customer_name
          FROM ar_invoices a
          LEFT JOIN customers c ON a.customer_id = c.id
          WHERE a.id = ?
@@ -803,8 +818,6 @@ const arModel = {
 
       if (invoices.length === 0) {
         await connection.rollback();
-        connection.release();
-        connection = null;
         return false;
       }
 
@@ -888,8 +901,6 @@ const arModel = {
       }
 
       await connection.commit();
-      connection.release();
-      connection = null;
 
       return true;
     } catch (error) {
@@ -977,8 +988,6 @@ const arModel = {
         );
 
         await connection.commit();
-        connection.release();
-        connection = null;
         return true;
       }
 
@@ -1118,8 +1127,6 @@ const arModel = {
       }
 
       await connection.commit();
-      connection.release();
-      connection = null;
 
       return true;
     } catch (error) {
@@ -1513,16 +1520,16 @@ const arModel = {
       // 获取收款记录
       connection = await db.getConnection();
       const [receipts] = await connection.execute(
-        `SELECT r.*, c.name as customer_name, b.account_name as bank_account_name
+        `SELECT r.id, r.receipt_number, r.customer_id, r.receipt_date, r.total_amount, r.payment_method, r.reference_number, r.bank_account_id, r.notes, r.status, r.voided_at, r.voided_by, r.void_reason, r.created_by, r.updated_by, r.created_at, r.updated_at, r.refund_request_id, r.currency_code, r.exchange_rate, r.base_amount, r.idempotency_key, r.idempotency_hash, c.name as customer_name, b.account_name as bank_account_name, COALESCE(u.real_name, u.username) as voided_by_name
          FROM ar_receipts r
          LEFT JOIN customers c ON r.customer_id = c.id
          LEFT JOIN bank_accounts b ON r.bank_account_id = b.id
+         LEFT JOIN users u ON r.voided_by = u.id
          WHERE r.id = ?`,
         [id]
       );
 
       if (receipts.length === 0) {
-        connection.release();
         return null;
       }
 
@@ -1530,7 +1537,7 @@ const arModel = {
 
       // 获取收款明细
       const [items] = await connection.execute(
-        `SELECT ri.*, i.invoice_number
+        `SELECT ri.id, ri.receipt_id, ri.invoice_id, ri.amount, ri.discount_amount, ri.created_at, ri.base_settlement_amount, i.invoice_number
          FROM ar_receipt_items ri
          LEFT JOIN ar_invoices i ON ri.invoice_id = i.id
          WHERE ri.receipt_id = ?`,
@@ -1538,7 +1545,6 @@ const arModel = {
       );
 
       receipt.items = items;
-      connection.release();
 
       return receipt;
     } catch (error) {
@@ -1563,7 +1569,7 @@ const arModel = {
       const scopeClause = filters.scopeClause || { join: '', where: '', params: [] };
 
       let query = `
-        SELECT r.*, c.name as customer_name,
+        SELECT r.id, r.receipt_number, r.customer_id, r.receipt_date, r.total_amount, r.payment_method, r.reference_number, r.bank_account_id, r.notes, r.status, r.voided_at, r.voided_by, r.void_reason, r.created_by, r.updated_by, r.created_at, r.updated_at, r.refund_request_id, r.currency_code, r.exchange_rate, r.base_amount, r.idempotency_key, r.idempotency_hash, c.name as customer_name,
                (SELECT i.invoice_number
                 FROM ar_receipt_items ri
                 LEFT JOIN ar_invoices i ON ri.invoice_id = i.id
@@ -1579,6 +1585,16 @@ const arModel = {
       if (filters.receipt_number) {
         query += ' AND r.receipt_number LIKE ?';
         params.push(`%${filters.receipt_number}%`);
+      }
+
+      if (filters.keyword) {
+        query += ` AND (r.receipt_number LIKE ? OR c.name LIKE ? OR EXISTS (
+          SELECT 1 FROM ar_receipt_items ri
+          JOIN ar_invoices i ON ri.invoice_id = i.id
+          WHERE ri.receipt_id = r.id AND i.invoice_number LIKE ?
+        ))`;
+        const keyword = `%${filters.keyword}%`;
+        params.push(keyword, keyword, keyword);
       }
 
       if (filters.customer_id) {
@@ -1650,6 +1666,15 @@ const arModel = {
         countQuery += ' AND r.receipt_number LIKE ?';
         countParams.push(`%${filters.receipt_number}%`);
       }
+      if (filters.keyword) {
+        countQuery += ` AND (r.receipt_number LIKE ? OR c.name LIKE ? OR EXISTS (
+          SELECT 1 FROM ar_receipt_items ri
+          JOIN ar_invoices i ON ri.invoice_id = i.id
+          WHERE ri.receipt_id = r.id AND i.invoice_number LIKE ?
+        ))`;
+        const keyword = `%${filters.keyword}%`;
+        countParams.push(keyword, keyword, keyword);
+      }
       if (filters.customer_id) {
         countQuery += ' AND r.customer_id = ?';
         countParams.push(filters.customer_id);
@@ -1692,8 +1717,6 @@ const arModel = {
       const [countResult] = await connection.execute(countQuery, countParams);
       const total = countResult[0].total;
 
-      connection.release();
-
       return {
         receipts,
         pagination: {
@@ -1732,7 +1755,7 @@ const arModel = {
 
       // 1. 获取收款记录详情
       const [receipts] = await connection.execute(
-        `SELECT r.*, ri.invoice_id, ri.amount as item_amount, ri.discount_amount as item_discount_amount
+        `SELECT r.id, r.receipt_number, r.customer_id, r.receipt_date, r.total_amount, r.payment_method, r.reference_number, r.bank_account_id, r.notes, r.status, r.voided_at, r.voided_by, r.void_reason, r.created_by, r.updated_by, r.created_at, r.updated_at, r.refund_request_id, r.currency_code, r.exchange_rate, r.base_amount, r.idempotency_key, r.idempotency_hash, ri.invoice_id, ri.amount as item_amount, ri.discount_amount as item_discount_amount
          FROM ar_receipts r
          LEFT JOIN ar_receipt_items ri ON r.id = ri.receipt_id
          WHERE r.id = ?
@@ -1815,6 +1838,14 @@ const arModel = {
         BANK_BACKED_PAYMENT_METHODS.has(receipt.payment_method)
       ) {
         try {
+          const [bankAccounts] = await connection.execute(
+            'SELECT id FROM bank_accounts WHERE id = ? FOR UPDATE',
+            [receipt.bank_account_id]
+          );
+          if (bankAccounts.length === 0) {
+            throw new Error('收款账户不存在，无法冲销银行交易');
+          }
+
           // 获取原银行交易记录
           const [bankTxs] = await connection.execute(
             `SELECT id, transaction_number, bank_account_id, transaction_date, transaction_type, amount, reference_number, description, is_reconciled, reconciliation_date, related_party, created_at, updated_at, created_by, updated_by, related_invoice_id, related_invoice_type, tax_return_id, gl_entry_id, audit_status, auditor_id, audit_time, audit_remark, submitted_by, submitted_at, reconcile_confirmed_by, reconcile_confirmed_at, status, approved_by, approved_at, reject_reason, category, payment_method FROM bank_transactions
@@ -1838,14 +1869,6 @@ const arModel = {
           originalBankTransactionId = originalTx.id;
           originalBankTransactionNumber = originalTx.transaction_number;
           reversalBankTransactionNumber = `${receipt.receipt_number}-VOID`;
-
-          const [bankAccounts] = await connection.execute(
-            'SELECT id FROM bank_accounts WHERE id = ? FOR UPDATE',
-            [receipt.bank_account_id]
-          );
-          if (bankAccounts.length === 0) {
-            throw new Error('收款账户不存在，无法冲销银行交易');
-          }
 
           // 创建冲销交易（转出）
           const [reversalBankTxResult] = await connection.execute(
@@ -1975,11 +1998,6 @@ const arModel = {
       await connection.commit();
       logger.info(`[作废收款] 收款记录 ${receipt.receipt_number} 已成功作废`);
 
-      if (connection) {
-        connection.release();
-        connection = null;
-      }
-
       return true;
     } catch (error) {
       if (connection) {
@@ -2031,7 +2049,6 @@ const arModel = {
 
       connection = await db.getConnection();
       const [results] = await connection.execute(query, params);
-      connection.release();
       return results;
     } catch (error) {
       logger.error('获取客户应收账款汇总失败:', error);
@@ -2078,7 +2095,6 @@ const arModel = {
 
       connection = await db.getConnection();
       const [results] = await connection.execute(query, params);
-      connection.release();
       return results;
     } catch (error) {
       logger.error('获取应收账款账龄分析失败:', error);
@@ -2129,16 +2145,6 @@ const arModel = {
       } catch (queryError) {
         logger.error('查询发票支付记录失败:', queryError);
         throw queryError;
-      } finally {
-        // 确保连接被释放
-        if (connection) {
-          try {
-            connection.release();
-            connection = null;
-          } catch (releaseError) {
-            logger.error('释放连接失败:', releaseError);
-          }
-        }
       }
 
       return payments;
@@ -2192,16 +2198,6 @@ const arModel = {
       } catch (queryError) {
         logger.error('查询发票明细项失败:', queryError);
         throw queryError;
-      } finally {
-        // 确保连接被释放
-        if (connection) {
-          try {
-            connection.release();
-            connection = null;
-          } catch (releaseError) {
-            logger.error('释放连接失败:', releaseError);
-          }
-        }
       }
 
       return items;
@@ -2295,7 +2291,7 @@ const arModel = {
       FROM customers c
       LEFT JOIN ar_invoices i ON c.id = i.customer_id
         AND i.status NOT IN ('已付款', '已取消', '草稿', 'void')
-      WHERE c.status = 'active' ${whereClause}
+      WHERE CAST(c.status AS CHAR) IN ('1','active') ${whereClause}
       GROUP BY c.id, c.name, c.contact_person, c.contact_phone, currencyCode`,
       params
     );
@@ -2475,7 +2471,7 @@ const arModel = {
 
     return {
       side: 'ar',
-      asOf: new Date().toISOString().slice(0, 10),
+      asOf: currentDateString(),
       settlementKey: key,
       summary,
       details: details.map((row) => ({
@@ -2506,7 +2502,7 @@ arModel.ensureConfirmationGlEntry = async (id, options = {}) => {
   try {
     await connection.beginTransaction();
     const [invoices] = await connection.execute(
-      `SELECT a.*, c.name as customer_name
+      `SELECT a.id, a.invoice_number, a.customer_invoice_number, a.customer_id, a.invoice_date, a.due_date, a.total_amount, a.amount_excluding_tax, a.tax_amount, a.tax_rate, a.paid_amount, a.balance_amount, a.currency_code, a.exchange_rate, a.status, a.terms, a.notes, a.source_type, a.source_id, a.created_by, a.updated_by, a.created_at, a.updated_at, a.approved_by, a.approved_at, c.name as customer_name
          FROM ar_invoices a
          LEFT JOIN customers c ON a.customer_id = c.id
         WHERE a.id = ?

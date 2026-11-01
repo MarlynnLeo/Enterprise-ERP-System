@@ -10,7 +10,6 @@ const { logger } = require('../../utils/logger');
 const { mapKeysToSnake } = require('../../utils/fieldMap');
 
 const printModel = require('../../models/printModel');
-const { getCurrentUserName } = require('../../utils/userHelper');
 const { parsePagination } = require('../../utils/safePagination');
 
 // 打印控制器
@@ -64,7 +63,7 @@ const printController = {
       const data = req.body;
 
       // 添加创建人信息
-      data.created_by = await getCurrentUserName(req);
+      data.created_by = req.user.id;
 
       const result = await printModel.createPrintSetting(data);
 
@@ -90,7 +89,7 @@ const printController = {
       const data = req.body;
 
       // 添加更新人信息
-      data.updated_by = await getCurrentUserName(req);
+      data.updated_by = req.user.id;
 
       const success = await printModel.updatePrintSetting(id, data);
 
@@ -198,7 +197,7 @@ const printController = {
       const data = mapKeysToSnake({ ...(req.body || {}) });
 
       // 添加创建人信息
-      data.created_by = await getCurrentUserName(req);
+      data.created_by = req.user.id;
 
       const result = await printModel.createPrintTemplate(data);
 
@@ -227,7 +226,7 @@ const printController = {
       data.updated_at = new Date();
 
       // 添加更新人信息
-      data.updated_by = await getCurrentUserName(req);
+      data.updated_by = req.user.id;
 
       const success = await printModel.updatePrintTemplate(id, data);
 

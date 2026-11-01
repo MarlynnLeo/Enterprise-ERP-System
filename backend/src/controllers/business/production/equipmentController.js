@@ -926,26 +926,13 @@ exports.addInspectionRecord = async (req, res) => {
   let connection;
   try {
     const { equipment_id } = req.params;
-    const {
-      inspection_date,
-      inspector,
-      inspection_type,
-      inspection_items,
-      result,
-      inspection_result,
-      description,
-      abnormal_items,
-      abnormal_detail,
-      action_taken,
-      next_inspection_date,
-      remarks,
-    } = mapKeysToSnake(req.body || {});
+    const body = mapKeysToSnake(req.body || {});
 
-    const inspectionResult = normalizeInspectionResult(result || inspection_result);
+    const inspectionResult = normalizeInspectionResult(body.result || body.inspection_result);
     if (
       !['pass', 'conditional_pass', 'fail'].includes(inspectionResult) ||
-      !inspection_date ||
-      !inspector
+      !body.inspection_date ||
+      !body.inspector
     ) {
       return ResponseHandler.error(
         res,
@@ -954,6 +941,10 @@ exports.addInspectionRecord = async (req, res) => {
         400
       );
     }
+    const inspection = EquipmentRecordLifecycleService.prepareInspection({
+      ...body,
+      inspection_result: inspectionResult,
+    });
 
     connection = await pool.getConnection();
     await connection.beginTransaction();
@@ -975,15 +966,15 @@ exports.addInspectionRecord = async (req, res) => {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         equipment_id,
-        inspection_date,
-        inspector,
-        inspection_type,
-        inspection_items || description || null,
+        inspection.inspection_date,
+        inspection.inspector,
+        inspection.inspection_type,
+        inspection.inspection_items,
         inspectionResult,
-        abnormal_items || abnormal_detail || null,
-        action_taken,
-        next_inspection_date,
-        remarks,
+        inspection.abnormal_items,
+        inspection.action_taken,
+        inspection.next_inspection_date,
+        inspection.remarks,
       ]
     );
 
@@ -995,10 +986,10 @@ exports.addInspectionRecord = async (req, res) => {
          inspection_date = GREATEST(COALESCE(inspection_date, ?), ?), updated_at = NOW()
        WHERE id = ? AND deleted_at IS NULL`,
       [
-        inspection_date,
-        next_inspection_date || null,
-        inspection_date,
-        inspection_date,
+        inspection.inspection_date,
+        inspection.next_inspection_date,
+        inspection.inspection_date,
+        inspection.inspection_date,
         equipment_id,
       ]
     );

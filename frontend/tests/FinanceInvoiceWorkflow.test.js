@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import ARInvoices from '@/views/finance/ar/Invoices.vue'
 import APInvoices from '@/views/finance/ap/Invoices.vue'
+import APInvoiceDetailDialog from '@/views/finance/ap/components/InvoiceDetailDialog.vue'
 import CreditNoteActions from '@/views/finance/components/CreditNoteActions.vue'
 import InvoiceSettlementHistory from '@/views/finance/components/InvoiceSettlementHistory.vue'
 import { clickButton, fillField, financeDirectives, financeStubs } from './helpers/financeFormHarness'
@@ -48,9 +49,19 @@ const doubleClick = async (scope, label) => {
   target.element.click(); target.element.click()
   await flushPromises()
 }
+const selectInvoice = async () => {
+  const table = wrapper.findAllComponents(financeStubs.ElTable)[0]
+  const invoice = table.props('data')[0]
+  table.vm.$emit('row-click', invoice, {}, { target: { closest: () => null } })
+  await flushPromises()
+  expect(wrapper.get('.journal-selection').text()).toContain(invoice.invoiceNumber)
+}
+const invoiceAction = async label => {
+  await selectInvoice()
+  await clickButton(wrapper.get('.journal-actions'), label)
+}
 const viewDetails = async kind => {
-  if (kind === 'AP') await clickButton(wrapper, '查看')
-  else { wrapper.findAllComponents(financeStubs.ElTable)[0].vm.$emit('row-click', fixture('AR'), {}, { target: { closest: () => null } }); await flushPromises() }
+  await invoiceAction('查看发票')
   return wrapper.get(`[data-dialog="${kind === 'AP' ? '发票详情查看' : '发票详情'}"]`)
 }
 beforeEach(() => {
@@ -71,6 +82,74 @@ beforeEach(() => {
 })
 afterEach(() => { wrapper?.unmount(); delete window.__erpUserId; sessionStorage.clear() })
 
+test('应付发票详情按当前列表切换，首尾和加载期间不会发出额外请求', async () => {
+  const invoices = [fixture('AP'), { ...fixture('AP'), id: 8, invoiceNumber: 'AP-8' }]
+  mocks.api.getAPInvoices.mockResolvedValue({ data: { list: invoices, total: 2 } })
+  mocks.api.getAPInvoice.mockImplementation(async id => ({ data: { ...invoices.find(item => item.id === id), id } }))
+  await open(APInvoices)
+  await viewDetails('AP')
+  const detail = wrapper.getComponent(APInvoiceDetailDialog)
+  const navigation = () => detail.props('detailNavigation')
+  expect(detail.props('currentIndex')).toBe(0)
+  expect(navigation()).toMatchObject({ hasPrevious: false, hasNext: true, loading: false })
+  await navigation().previous()
+  expect(mocks.api.getAPInvoice).toHaveBeenCalledExactlyOnceWith(7)
+
+  const pending = deferred()
+  mocks.api.getAPInvoice.mockReturnValueOnce(pending.promise)
+  const nextRequest = navigation().next()
+  await flushPromises()
+  expect(navigation().loading).toBe(true)
+  await navigation().next()
+  await navigation().previous()
+  expect(mocks.api.getAPInvoice.mock.calls).toEqual([[7], [8]])
+  pending.resolve({ data: invoices[1] })
+  await nextRequest
+  await flushPromises()
+  expect(detail.props('invoice').invoiceNumber).toBe('AP-8')
+  expect(detail.props('currentIndex')).toBe(1)
+  expect(navigation()).toMatchObject({ hasPrevious: true, hasNext: false, loading: false })
+  await navigation().next()
+  expect(mocks.api.getAPInvoice.mock.calls).toEqual([[7], [8]])
+  await navigation().previous()
+  await flushPromises()
+  expect(detail.props('invoice').invoiceNumber).toBe('AP-7')
+  expect(detail.props('currentIndex')).toBe(0)
+  expect(mocks.api.getAPInvoice.mock.calls).toEqual([[7], [8], [7]])
+  expect(mocks.api.getAPInvoicePayments.mock.calls).toEqual([[7], [8], [7]])
+})
+
+test('应付导航请求失败保留当前单据并可重试；穿透单据不在本页时禁用切换', async () => {
+  const invoices = [fixture('AP'), { ...fixture('AP'), id: 8, invoiceNumber: 'AP-8' }]
+  mocks.api.getAPInvoices.mockResolvedValue({ data: { list: invoices, total: 2 } })
+  mocks.api.getAPInvoice.mockImplementation(async id => ({ data: invoices.find(item => item.id === id) }))
+  await open(APInvoices)
+  await viewDetails('AP')
+  const detail = wrapper.getComponent(APInvoiceDetailDialog)
+  mocks.api.getAPInvoice.mockRejectedValueOnce(new Error('详情加载失败'))
+  await detail.props('detailNavigation').next()
+  await flushPromises()
+  expect(detail.props('invoice').id).toBe(7)
+  expect(detail.props('currentIndex')).toBe(0)
+  expect(detail.props('detailNavigation')).toMatchObject({ hasNext: true, loading: false })
+  await detail.props('detailNavigation').next()
+  await flushPromises()
+  expect(detail.props('invoice').id).toBe(8)
+  expect(mocks.api.getAPInvoice.mock.calls).toEqual([[7], [8], [8]])
+
+  wrapper.unmount()
+  mocks.route.query = { invoiceId: '99' }
+  mocks.api.getAPInvoice.mockResolvedValue({ data: { ...fixture('AP'), id: 99 } })
+  await open(APInvoices)
+  const linkedDetail = wrapper.getComponent(APInvoiceDetailDialog)
+  expect(linkedDetail.props('currentIndex')).toBe(-1)
+  expect(linkedDetail.props('detailNavigation')).toMatchObject({ hasPrevious: false, hasNext: false })
+  const calls = mocks.api.getAPInvoice.mock.calls.length
+  await linkedDetail.props('detailNavigation').previous()
+  await linkedDetail.props('detailNavigation').next()
+  expect(mocks.api.getAPInvoice).toHaveBeenCalledTimes(calls)
+})
+
 describe.each([
   { kind: 'AR', component: ARInvoices, editTitle: '编辑销售发票', submit: '确认', settle: '收款', create: 'createReceipt' },
   { kind: 'AP', component: APInvoices, editTitle: '编辑采购发票', submit: '保存', settle: '付款', create: 'createPayment' },
@@ -84,7 +163,7 @@ describe.each([
   test('同步双击保存仅写入一次，失败后可保留原输入重试', async () => {
     const pending = deferred()
     mocks.api[`update${kind}Invoice`].mockReturnValueOnce(pending.promise)
-    await open(component); await clickButton(wrapper, '编辑')
+    await open(component); await invoiceAction('编辑')
     const form = wrapper.get(`[data-dialog="${editTitle}"]`)
     await doubleClick(form, submit)
     expect(mocks.api[`update${kind}Invoice`]).toHaveBeenCalledOnce()
@@ -102,7 +181,7 @@ describe.each([
     mocks.api[`get${kind}Invoices`].mockResolvedValue({ data: { list: [fixture(kind, '已确认')], total: 1 } })
     const pending = deferred()
     mocks.api[create].mockReturnValueOnce(pending.promise)
-    await open(component); await clickButton(wrapper, settle)
+    await open(component); await invoiceAction(settle)
     const form = wrapper.get(`[data-dialog="记录${settle}"]`)
     await fillField(form, 'bankAccountId', 3)
     await doubleClick(form, '确认')
@@ -117,13 +196,13 @@ describe.each([
     expect(mocks.api[create]).toHaveBeenCalledOnce()
     expect(mocks.message.error).toHaveBeenCalledWith(expect.stringContaining('不能更改内容后重发'))
     await clickButton(form, '取消')
-    await clickButton(wrapper, settle)
+    await invoiceAction(settle)
     const restored = wrapper.get(`[data-dialog="核对未确认的${settle}"]`)
     expect(restored.text()).toContain('¥113.00')
     await clickButton(restored, '重试原登记')
     expect(mocks.api[create]).toHaveBeenCalledTimes(2)
     expect(mocks.api[create].mock.calls[1]).toEqual(mocks.api[create].mock.calls[0])
-    await clickButton(wrapper, settle)
+    await invoiceAction(settle)
     const fresh = wrapper.get(`[data-dialog="记录${settle}"]`)
     await fillField(fresh, 'bankAccountId', 3); await clickButton(fresh, '确认')
     expect(mocks.api[create].mock.calls[2][1].headers['Idempotency-Key']).not.toBe(mocks.api[create].mock.calls[0][1].headers['Idempotency-Key'])
@@ -134,18 +213,19 @@ describe.each([
     mocks.confirm.mockReturnValueOnce(pending.promise)
     mocks.api[`update${kind}InvoiceStatus`].mockRejectedValueOnce(new Error('状态更新失败'))
     await open(component)
-    await doubleClick(wrapper.get('[data-column="操作"]'), action)
+    await selectInvoice()
+    await doubleClick(wrapper.get('.journal-actions'), action)
     expect(mocks.confirm).toHaveBeenCalledOnce()
     expect(mocks.api[`update${kind}InvoiceStatus`]).not.toHaveBeenCalled()
     pending.resolve('confirm'); await flushPromises()
     expect(mocks.api[`update${kind}InvoiceStatus`]).toHaveBeenCalledExactlyOnceWith(7, { status: action === '确认' ? '已确认' : '已取消' })
-    expect(button(wrapper.get('[data-column="操作"]'), action).element.disabled).toBe(false)
+    expect(button(wrapper.get('.journal-actions'), action).element.disabled).toBe(false)
   })
 
   test('银行账户加载失败有重试入口，恢复后可登记', async () => {
     mocks.api[`get${kind}Invoices`].mockResolvedValue({ data: { list: [fixture(kind, '已确认')], total: 1 } })
     mocks.api.getBankAccounts.mockRejectedValueOnce(new Error('银行连接失败'))
-    await open(component); await clickButton(wrapper, settle)
+    await open(component); await invoiceAction(settle)
     const form = wrapper.get(`[data-dialog="记录${settle}"]`)
     expect(form.get('[role="alert"]').text()).toContain('银行连接失败')
     await clickButton(form, '确认'); expect(mocks.api[create]).not.toHaveBeenCalled()
@@ -158,7 +238,7 @@ describe.each([
   test('刷新后即使发票余额已归零仍能原样核对已提交登记', async () => {
     mocks.api[`get${kind}Invoices`].mockResolvedValue({ data: { list: [fixture(kind, '已确认')], total: 1 } })
     mocks.api[create].mockRejectedValueOnce(new Error('timeout')).mockResolvedValue({ data: { id: 91, replayed: true } })
-    await open(component); await clickButton(wrapper, settle)
+    await open(component); await invoiceAction(settle)
     const form = wrapper.get(`[data-dialog="记录${settle}"]`)
     await fillField(form, 'bankAccountId', 3); await clickButton(form, '确认')
     wrapper.unmount()
@@ -215,11 +295,11 @@ describe.each([
 
 test('应收编辑请求失败不打开空白覆盖表单；晚到响应不覆盖新增表单', async () => {
   mocks.api.getARInvoice.mockRejectedValueOnce(new Error('发票连接失败'))
-  await open(ARInvoices); await clickButton(wrapper, '编辑')
+  await open(ARInvoices); await invoiceAction('编辑')
   expect(wrapper.find('[data-dialog="编辑销售发票"]').exists()).toBe(false)
   const pending = deferred()
   mocks.api.getARInvoice.mockReturnValueOnce(pending.promise)
-  await clickButton(wrapper, '编辑'); await clickButton(wrapper, '新增发票')
+  await invoiceAction('编辑'); await clickButton(wrapper, '新增发票')
   pending.resolve({ data: fixture('AR') }); await flushPromises()
   expect(wrapper.find('[data-dialog="新增销售发票"]').exists()).toBe(true)
   expect(wrapper.find('[data-dialog="编辑销售发票"]').exists()).toBe(false)

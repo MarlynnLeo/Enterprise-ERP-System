@@ -196,7 +196,7 @@ class FundTransferModel {
       await connection.beginTransaction();
       const approvedBy = requirePositiveInteger(actorId, 'approved_by');
       const [[request]] = await connection.execute(
-        'SELECT * FROM fund_transfer_requests WHERE id = ? FOR UPDATE',
+        'SELECT id, transaction_number, from_account_id, to_account_id, amount, transaction_date, reference_number, description, status, created_by, approved_by, approved_at, reject_reason, from_transaction_id, to_transaction_id, gl_entry_id, created_at, updated_at FROM fund_transfer_requests WHERE id = ? FOR UPDATE',
         [requestId]
       );
       if (!request) throw new Error('资金调拨申请不存在');
@@ -240,7 +240,7 @@ class FundTransferModel {
       await connection.beginTransaction();
       const rejectedBy = requirePositiveInteger(actorId, 'approved_by');
       const [[request]] = await connection.execute(
-        'SELECT * FROM fund_transfer_requests WHERE id = ? FOR UPDATE',
+        'SELECT id, transaction_number, from_account_id, to_account_id, amount, transaction_date, reference_number, description, status, created_by, approved_by, approved_at, reject_reason, from_transaction_id, to_transaction_id, gl_entry_id, created_at, updated_at FROM fund_transfer_requests WHERE id = ? FOR UPDATE',
         [requestId]
       );
       if (!request) throw new Error('资金调拨申请不存在');
@@ -292,6 +292,20 @@ class FundTransferModel {
         throw new Error('资金调拨日期格式不正确');
       }
 
+      // 所有资金路径均先按 ID 锁账户，再锁/插入流水，避免与余额当前读反序。
+      const orderedAccountIds = [fromAccountId, toAccountId].sort((a, b) => a - b);
+      const [lockedAccounts] = await connection.execute(
+        `SELECT id, account_number, account_name, bank_name, branch_name, currency_code, current_balance, opening_balance, account_type, is_active, contact_person, contact_phone, notes, created_at, updated_at, created_by, updated_by, last_transaction_date FROM bank_accounts
+         WHERE id IN (?, ?)
+         ORDER BY id
+         FOR UPDATE`,
+        orderedAccountIds
+      );
+
+      if (lockedAccounts.length !== 2) {
+        throw new Error('源银行账户或目标银行账户不存在');
+      }
+
       const [duplicates] = await connection.execute(
         `SELECT transaction_number
          FROM bank_transactions
@@ -316,19 +330,6 @@ class FundTransferModel {
       );
       if (existingEntries.length > 0) {
         throw new Error(`资金调拨单号 ${transactionNumber} 已生成会计凭证，不能重复调拨`);
-      }
-
-      const orderedAccountIds = [fromAccountId, toAccountId].sort((a, b) => a - b);
-      const [lockedAccounts] = await connection.execute(
-        `SELECT id, account_number, account_name, bank_name, branch_name, currency_code, current_balance, opening_balance, account_type, is_active, contact_person, contact_phone, notes, created_at, updated_at, created_by, updated_by, last_transaction_date FROM bank_accounts
-         WHERE id IN (?, ?)
-         ORDER BY id
-         FOR UPDATE`,
-        orderedAccountIds
-      );
-
-      if (lockedAccounts.length !== 2) {
-        throw new Error('源银行账户或目标银行账户不存在');
       }
 
       const accountMap = new Map(lockedAccounts.map((account) => [Number(account.id), account]));

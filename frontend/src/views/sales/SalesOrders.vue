@@ -102,13 +102,14 @@
       </el-card>
     </div>
     <!-- 订单表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable :title="$t('page.sales.orders.title')" :loading="loading" :batch-actions="batchActions" :batch-loading="Boolean(actionLoadingId)" :batch-refresh="refreshBatchOrders"
+        ref="orderTableRef"
         :data="tableData"
         border
         class="table-row-click w-full"
         v-loading="loading"
-        @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))"
+        @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))"
       >
         <template #empty>
           <EmptyState description="暂无销售订单数据" />
@@ -161,9 +162,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="360" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
+        <template #actions="{ row }">
             <div class="table-actions" @click.stop>
             <el-button
               size="small"
@@ -187,7 +186,7 @@
             <el-button
               size="small"
               type="success"
-              v-permission="'sales:orders:update'"
+              v-permission="'sales:outbound:create'"
               @click="handleShip(row)"
               v-if="canShip(row)"
               :loading="actionLoadingId === row.id"
@@ -223,8 +222,7 @@
             </el-popconfirm>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -252,8 +250,11 @@
       :title="dialogType === 'add' ? '新增订单' : '编辑订单'"
       :loading="dialogLoading"
       :close-on-click-modal="false"
+      :close-on-press-escape="!formSaving"
+      :show-close="!formSaving"
+      :before-close="done => { if (!formSaving) done() }"
     >
-      <el-form :model="form" :rules="rules" ref="formRef" label-width="100px" @keydown="salesFormKeydown">
+      <el-form :model="form" :rules="rules" ref="formRef" label-width="100px" :disabled="formSaving" @keydown="salesFormKeydown">
         <el-row :gutter="20">
           <el-col :span="8">
             <el-form-item label="客户名称" prop="customerId">
@@ -373,6 +374,7 @@
                       clearable
                       :fetch-suggestions="(query, callback) => fetchMaterialSuggestions(query, callback, $index)"
                       @select="(item) => handleMaterialSelect(item, $index)"
+                      @input="(value) => handleMaterialInput(value, $index)"
                       @keydown.enter.prevent="handleMaterialEnter($index)"
                       @clear="handleMaterialClear($index)"
                       class="w-full"
@@ -489,7 +491,7 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="dialogVisible = false">取消</el-button>
+          <el-button :disabled="formSaving" @click="dialogVisible = false">取消</el-button>
           <el-button v-permission="dialogType === 'add' ? 'sales:orders:create' : 'sales:orders:update'" type="primary" @click="handleSubmit" :loading="dialogLoading">保存</el-button>
         </span>
       </template>
@@ -501,8 +503,11 @@
       mode="view"
       width="1100px"
       :detail-navigation="orderViewNavigation"
+      :detail-source="orderTableRef"
+      :detail-record="currentOrder"
+      :detail-loading="detailsLoading || Boolean(actionLoadingId)"
     >
-      <div v-loading="detailsLoading" class="order-view">
+      <div :aria-busy="detailsLoading" class="order-view">
         <template v-if="currentOrder">
           <el-descriptions :column="2" border class="purchase-view-desc">
             <el-descriptions-item label="订单编号">{{ currentOrder.orderNo }}</el-descriptions-item>
@@ -658,6 +663,7 @@ const statusFilter = ref('')
 const operatorFilter = ref('')
 const dateRange = ref([])
 const operators = ref([])
+const orderTableRef = ref(null)
 // 常量定义
 const SEARCH_DEBOUNCE_DELAY = 300
 // 状态映射（动态绑定配置中心）
@@ -729,18 +735,18 @@ const pageSize = computed(() => pagination.pageSize)
 const total = computed(() => pagination.total)
 // ========== 解构组合式函数 ==========
 const {
-  dialogVisible, dialogLoading, dialogType,
+  dialogVisible, dialogLoading, formSaving, dialogType,
   formRef, contractCodeInput, form, rules, filteredCustomers, customerSearchLoading,
   fetchCustomers, searchCustomers, handleCustomerChange, handleCustomerEnterKey,
   setMaterialSelectRef, setQuantityInputRef,
   addMaterial, removeMaterial,
-  fetchMaterialSuggestions, handleMaterialSelect, handleMaterialClear,
+  fetchMaterialSuggestions, handleMaterialSelect, handleMaterialClear, handleMaterialInput,
   handleMaterialEnter, handleQuantityEnter,
   calculateItemAmount,
   totalQuantity,
   handleSubmit, handleAdd, handleEdit,
   vatRateOptions, financeStore
-} = useOrderForm(fetchData, updateParams)
+} = useOrderForm(refreshSavedOrder, updateParams)
 
 const ORDER_ITEM_COLUMNS_STORAGE_KEY = 'sales-order-item-columns-v1'
 const defaultOrderItemColumns = [
@@ -807,6 +813,37 @@ const {
   canConfirm, canEdit, canShip, canCancel, canLock, canUnlock,
   orderViewNavigation
 } = useOrderActions(fetchData, ordersData)
+const batchActions = [
+  { key: 'confirm', label: '确认', type: 'success', permission: 'sales:orders:update', canRun: canConfirm,
+    description: '确认销售订单时，系统会按库存缺口生成生产计划和采购申请。',
+    execute: row => salesApi.updateOrderStatus(row.id, { newStatus: 'confirmed' }),
+    successMessage: response => response?.data?.followUp?.status === 'failed' ? `订单已确认；${response.data.followUp.message || '生产/采购单据生成失败，请检查配置后重新备货'}` : '订单已确认' },
+  { key: 'ship', label: '下推出库单', type: 'success', permission: 'sales:outbound:create', canRun: canShip,
+    description: '按每个订单全部待发数量分别生成销售出库草稿，库存记账仍由出库审核办理。',
+    fields: [{ key: 'deliveryDate', label: '发货日期', type: 'date', required: true, value: () => dayjs().format('YYYY-MM-DD') }],
+    execute: async (row, values) => {
+      const response = await salesApi.getOrderUnshippedItems(row.id)
+      const data = response.data || response
+      const items = (data.items || []).filter(item => Number(item.remainingQuantity ?? item.quantity) > 0)
+      if (!items.length) throw new Error('订单已无待发货物料')
+      return salesApi.createOutbound({ orderId: row.id, deliveryDate: values.deliveryDate, status: 'draft',
+        remarks: `从销售订单 ${row.orderNo} 创建`, items: items.map(item => ({ productId: item.materialId,
+          quantity: Number(item.remainingQuantity ?? item.quantity), sourceOrderId: row.id,
+          sourceOrderNo: row.orderNo, unitId: item.unitId, unitPrice: item.unitPrice })) })
+    } },
+  { key: 'lock', label: '锁定', type: 'warning', permission: 'sales:orders:update', canRun: canLock,
+    fields: [{ key: 'lockReason', label: '锁定原因', type: 'textarea' }],
+    execute: (row, values) => salesApi.lockOrder(row.id, { lockReason: values.lockReason || '手动锁定' }),
+    successMessage: response => (response?.data?.data || response?.data)?.partialSuccess ? '订单部分锁定，存在库存缺口，请查看库存预留明细' : '订单已锁定' },
+  { key: 'unlock', label: '解锁', type: 'info', permission: 'sales:orders:update', canRun: canUnlock,
+    description: '解锁后释放各订单预留的库存。', execute: row => salesApi.unlockOrder(row.id) },
+  { key: 'cancel', label: '取消', type: 'danger', permission: 'sales:orders:update', canRun: canCancel,
+    execute: row => salesApi.updateOrderStatus(row.id, { newStatus: 'cancelled' }) }
+]
+async function refreshBatchOrders() {
+  await fetchData({}, true, { force: true })
+  await fetchStats()
+}
 const {
   importDialogVisible, uploadRef,
   importing, importResult,
@@ -814,6 +851,12 @@ const {
   handleFileChange, submitImport, handleExport
 } = useOrderImportExport(fetchData, searchQuery, statusFilter, operatorFilter, dateRange)
 // ========== 本地方法 ==========
+async function refreshSavedOrder(...args) {
+  const detailId = detailsVisible.value ? currentOrder.value?.id : null
+  await fetchData(...args)
+  if (detailId && detailsVisible.value && String(currentOrder.value?.id) === String(detailId)) await handleView({ id: detailId })
+}
+
 // 计算统计数据
 const calculateOrderStats = (data = null) => {
   const ordersToCount = data || tableData.value

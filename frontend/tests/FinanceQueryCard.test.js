@@ -51,6 +51,21 @@ const mountCard = ({ props = {}, slots = {} } = {}) =>
   })
 
 describe('FinanceQueryCard Enter search', () => {
+  test('explicit search loading blocks clicks and Enter until the query finishes', async () => {
+    const wrapper = mountCard({
+      props: { searchLoading: true },
+      slots: { basic: () => h('input', { class: 'pending-query-input', type: 'text' }) }
+    })
+
+    await wrapper.findAll('button')[0].trigger('click')
+    await wrapper.get('.pending-query-input').trigger('keyup', { key: 'Enter' })
+    expect(wrapper.emitted('search')).toBeUndefined()
+
+    await wrapper.setProps({ searchLoading: false })
+    await wrapper.get('.pending-query-input').trigger('keyup', { key: 'Enter' })
+    expect(wrapper.emitted('search')).toHaveLength(1)
+  })
+
   test('clicking the query button still emits search', async () => {
     const wrapper = mountCard()
 

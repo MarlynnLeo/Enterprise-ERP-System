@@ -10,11 +10,11 @@
   <div class="module-page production-calendar-container">
     <PageHeader title="生产日历设置" subtitle="维护班次、休息日和临时加班安排，支撑生产排程计算">
       <template #actions>
-        <el-button :icon="Refresh" circle @click="refreshAll" :loading="loading" aria-label="刷新" />
+        <el-button :icon="Refresh" circle @click="refreshAll" :loading="loading" :disabled="saving" aria-label="刷新" />
       </template>
     </PageHeader>
 
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <template #header>
         <div class="card-header">
           <span><el-icon><Setting /></el-icon> 默认班次配置</span>
@@ -22,7 +22,7 @@
         </div>
       </template>
 
-      <el-table :data="calendars" v-loading="loading" border stripe size="small">
+      <BusinessTable title="生产日历设置" :loading="loading" :data="calendars" v-loading="loading" border stripe size="small">
         <el-table-column prop="name" label="班次名称" width="120" />
         <el-table-column label="上班" width="90">
           <template #default="{ row }">{{ fmtTime(row.workStart) || '-' }}</template>
@@ -57,24 +57,22 @@
             <el-tag v-if="row.isDefault" type="success" size="small" effect="dark">是</el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="canUpdateCalendar" label="操作" min-width="220" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
+        <template v-if="canUpdateCalendar" #actions="{ row }">
             <div class="table-actions">
-              <el-button size="small" @click="openEdit(row)">
+              <el-button size="small" :disabled="saving" @click="openEdit(row)">
                 <el-icon><Edit /></el-icon> 编辑
               </el-button>
               <el-button
                 size="small"
                 type="success"
-                :disabled="!!row.isDefault"
+                :disabled="!!row.isDefault || saving"
                 @click="handleSetDefault(row)"
               >
                 <el-icon><Star /></el-icon> 设为默认
               </el-button>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
     </el-card>
 
     <el-card class="data-card calendar-section">
@@ -101,6 +99,7 @@
             :role="cell.isCurrentMonth && canUpdateCalendar ? 'button' : undefined"
             :tabindex="cell.isCurrentMonth && canUpdateCalendar ? 0 : undefined"
             :aria-label="`${cell.dateStr} ${cell.isWorkday ? '工作日' : '休息日'}${cell.label ? ` ${cell.label}` : ''}`"
+            :aria-disabled="saving || calendarLoading"
             :class="{
               'is-other-month': !cell.isCurrentMonth,
               'is-today': cell.isToday,
@@ -147,20 +146,23 @@
       :title="`编辑班次 - ${editForm.name || ''}`"
       mode="form"
       width="520px"
+      :show-close="!saving"
+      :close-on-press-escape="!saving"
+      :close-on-click-modal="false"
     >
-      <el-form ref="editFormRef" :model="editForm" :rules="formRules" label-width="100px">
+      <el-form ref="editFormRef" :model="editForm" :rules="formRules" :disabled="saving" label-width="100px">
         <el-form-item label="班次名称" prop="name">
           <el-input v-model="editForm.name" placeholder="如：白班、夜班" />
         </el-form-item>
         <el-divider content-position="left">工作时间</el-divider>
         <el-row :gutter="16">
           <el-col :span="12">
-            <el-form-item label="上班时间" prop="workStart">
+            <el-form-item label="上班时间" prop="work_start">
               <el-time-picker v-model="editForm.work_start" format="HH:mm" value-format="HH:mm" class="w-full" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="下班时间" prop="workEnd">
+            <el-form-item label="下班时间" prop="work_end">
               <el-time-picker v-model="editForm.work_end" format="HH:mm" value-format="HH:mm" class="w-full" />
             </el-form-item>
           </el-col>
@@ -197,7 +199,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="editVisible = false">取消</el-button>
+        <el-button :disabled="saving" @click="editVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
       </template>
         </AppDialog>
@@ -207,8 +209,11 @@
       :title="dayEditTitle"
       mode="form"
       width="480px"
+      :show-close="!saving"
+      :close-on-press-escape="!saving"
+      :close-on-click-modal="false"
     >
-      <el-form :model="dayEditForm" label-width="100px">
+      <el-form :model="dayEditForm" :disabled="saving" label-width="100px">
         <el-form-item label="日期">
           <el-tag>{{ dayEditForm.calendar_date }}</el-tag>
           <el-tag type="info" class="ml-sm">{{ dayEditForm.weekdayText }}</el-tag>
@@ -268,7 +273,7 @@
       <template #footer>
         <el-button v-if="dayEditForm.hasOverride" type="danger" @click="handleResetDay" :loading="saving">恢复默认</el-button>
         <div class="flex-1"></div>
-        <el-button @click="dayEditVisible = false">取消</el-button>
+        <el-button :disabled="saving" @click="dayEditVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="handleSaveDay">保存</el-button>
       </template>
         </AppDialog>
@@ -291,8 +296,11 @@ const loading = ref(false)
 const saving = ref(false)
 const calendarLoading = ref(false)
 const calendars = ref([])
+let editSession = 0
+let overrideRequest = 0
 
 const editVisible = ref(false)
+watch(editVisible, () => { editSession++ }, { flush: 'sync' })
 const editFormRef = ref(null)
 const editForm = ref({
   id: null,
@@ -338,12 +346,12 @@ const canUpdateCalendar = computed(() =>
 )
 
 const defaultCalendarText = computed(() => ({
-  work_start: fmtTime(defaultCalendar.value.work_start) || '08:00',
-  work_end: fmtTime(defaultCalendar.value.work_end) || '20:00',
-  break_start: fmtTime(defaultCalendar.value.break_start) || '11:30',
-  break_end: fmtTime(defaultCalendar.value.break_end) || '12:30',
-  dinner_start: fmtTime(defaultCalendar.value.dinner_start) || '17:00',
-  dinner_end: fmtTime(defaultCalendar.value.dinner_end) || '17:30',
+  work_start: fmtTime(defaultCalendar.value.workStart) || '08:00',
+  work_end: fmtTime(defaultCalendar.value.workEnd) || '20:00',
+  break_start: fmtTime(defaultCalendar.value.breakStart),
+  break_end: fmtTime(defaultCalendar.value.breakEnd),
+  dinner_start: fmtTime(defaultCalendar.value.dinnerStart),
+  dinner_end: fmtTime(defaultCalendar.value.dinnerEnd),
 }))
 
 const dayEditTitle = computed(() =>
@@ -382,12 +390,12 @@ const calendarCells = computed(() => {
 
     if (override) {
       hasOverride = true
-      isWorkday = !!override.is_workday
+      isWorkday = override.isWorkday === true || Number(override.isWorkday) === 1
       label = override.label || ''
-      work_start = override.work_start
-      work_end = override.work_end
+      work_start = override.workStart
+      work_end = override.workEnd
     } else {
-      isWorkday = !(cal.exclude_weekends && (dow === 0 || dow === 6))
+      isWorkday = !(cal.excludeWeekends && (dow === 0 || dow === 6))
     }
 
     cells.push({
@@ -398,8 +406,8 @@ const calendarCells = computed(() => {
       isWorkday,
       hasOverride,
       label,
-      work_start: work_start || cal.work_start,
-      work_end: work_end || cal.work_end,
+      work_start: work_start || cal.workStart,
+      work_end: work_end || cal.workEnd,
     })
   }
 
@@ -469,7 +477,6 @@ async function handleCalendarImpact(impact) {
     return
   }
 
-  saving.value = true
   try {
     const res = await productionApi.recalculateCalendarImpact({
       taskIds: reschedulableTasks.map(task => task.taskId),
@@ -481,8 +488,6 @@ async function handleCalendarImpact(impact) {
     await Promise.all([fetchCalendars(), fetchOverrides()])
   } catch (e) {
     ElMessage.error('重排失败: ' + (getApiErrorMessage(e, '未知错误')))
-  } finally {
-    saving.value = false
   }
 }
 
@@ -502,10 +507,12 @@ async function fetchCalendars() {
 }
 
 async function fetchOverrides() {
+  const request = ++overrideRequest
   calendarLoading.value = true
   try {
     const month = `${currentYear.value}-${String(currentMonth.value).padStart(2, '0')}`
     const res = await productionApi.getCalendarOverrides({ month })
+    if (request !== overrideRequest) return false
     const list = parseListData(res, { enableLog: false })
     const map = new Map()
     for (const item of list) {
@@ -520,15 +527,17 @@ async function fetchOverrides() {
     overrides.value = map
     return true
   } catch (e) {
+    if (request !== overrideRequest) return false
     console.error('获取覆盖日期失败:', e)
     ElMessage.error('获取覆盖日期失败')
     return false
   } finally {
-    calendarLoading.value = false
+    if (request === overrideRequest) calendarLoading.value = false
   }
 }
 
 async function refreshAll() {
+  if (saving.value) return
   const [calendarsOk, overridesOk] = await Promise.all([fetchCalendars(), fetchOverrides()])
   if (calendarsOk && overridesOk) {
     ElMessage.success('数据已刷新')
@@ -563,7 +572,8 @@ function goToday() {
 watch([currentYear, currentMonth], () => fetchOverrides())
 
 function openEdit(row) {
-  if (!canUpdateCalendar.value) return
+  if (!canUpdateCalendar.value || saving.value) return
+  editSession++
   editForm.value = {
     id: row.id,
     name: row.name,
@@ -579,23 +589,22 @@ function openEdit(row) {
 }
 
 async function handleSave() {
+  if (saving.value) return
   if (!canUpdateCalendar.value) {
     ElMessage.error('无权维护生产日历')
     return
   }
-  if (!editFormRef.value) return
-  try {
-    await editFormRef.value.validate()
-  } catch {
-    return
-  }
-
+  if (!editVisible.value || !editFormRef.value) return
+  const session = editSession
   saving.value = true
   try {
-    const res = await productionApi.updateCalendar(editForm.value.id, editForm.value)
+    if (!(await editFormRef.value.validate().catch(() => false))) return
+    if (session !== editSession || !editVisible.value) return
+    const payload = { ...editForm.value }
+    const res = await productionApi.updateCalendar(payload.id, payload)
     const data = getResponseData(res)
     ElMessage.success('班次配置更新成功')
-    editVisible.value = false
+    if (session === editSession) editVisible.value = false
     await fetchCalendars()
     await fetchOverrides()
     await handleCalendarImpact(data.impact)
@@ -607,11 +616,12 @@ async function handleSave() {
 }
 
 async function handleSetDefault(row) {
+  if (saving.value || !row?.id || row.isDefault) return
   if (!canUpdateCalendar.value) {
     ElMessage.error('无权维护生产日历')
     return
   }
-
+  saving.value = true
   try {
     const res = await productionApi.setDefaultCalendar(row.id)
     const data = getResponseData(res)
@@ -620,11 +630,13 @@ async function handleSetDefault(row) {
     await handleCalendarImpact(data.impact)
   } catch {
     ElMessage.error('设置默认失败')
+  } finally {
+    saving.value = false
   }
 }
 
 function openDayEdit(cell) {
-  if (!canUpdateCalendar.value) return
+  if (!canUpdateCalendar.value || saving.value || calendarLoading.value) return
   const dow = dayjs(cell.dateStr).day()
   const override = overrides.value.get(cell.dateStr)
 
@@ -632,12 +644,12 @@ function openDayEdit(cell) {
     calendar_date: cell.dateStr,
     weekdayText: weekdayNames[dow],
     is_workday: cell.isWorkday,
-    work_start: override?.work_start ? fmtTime(override.work_start) : '',
-    work_end: override?.work_end ? fmtTime(override.work_end) : '',
-    break_start: override?.break_start ? fmtTime(override.break_start) : '',
-    break_end: override?.break_end ? fmtTime(override.break_end) : '',
-    dinner_start: override?.dinner_start ? fmtTime(override.dinner_start) : '',
-    dinner_end: override?.dinner_end ? fmtTime(override.dinner_end) : '',
+    work_start: override?.workStart ? fmtTime(override.workStart) : '',
+    work_end: override?.workEnd ? fmtTime(override.workEnd) : '',
+    break_start: override?.breakStart ? fmtTime(override.breakStart) : '',
+    break_end: override?.breakEnd ? fmtTime(override.breakEnd) : '',
+    dinner_start: override?.dinnerStart ? fmtTime(override.dinnerStart) : '',
+    dinner_end: override?.dinnerEnd ? fmtTime(override.dinnerEnd) : '',
     label: override?.label || '',
     hasOverride: !!override,
   }
@@ -645,6 +657,7 @@ function openDayEdit(cell) {
 }
 
 async function handleSaveDay() {
+  if (saving.value || !dayEditVisible.value) return
   if (!canUpdateCalendar.value) {
     ElMessage.error('无权维护生产日历')
     return
@@ -678,6 +691,7 @@ async function handleSaveDay() {
 }
 
 async function handleResetDay() {
+  if (saving.value || !dayEditVisible.value || !dayEditForm.value.hasOverride) return
   if (!canUpdateCalendar.value) {
     ElMessage.error('无权维护生产日历')
     return

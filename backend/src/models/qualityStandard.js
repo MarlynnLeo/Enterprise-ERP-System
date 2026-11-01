@@ -137,18 +137,20 @@ class QualityStandard {
     try {
       // 插入标准主表
       const { items, ...mainData } = standard;
-      const [result] = await connection.query('INSERT INTO quality_standards SET ?', mainData);
+      const [result] = await connection.query('INSERT INTO quality_standards SET ?', [mainData]);
 
       const standardId = result.insertId;
 
       // 如果有标准项，批量插入
       if (items && items.length > 0) {
         for (let i = 0; i < items.length; i++) {
-          await connection.query('INSERT INTO quality_standard_items SET ?', {
-            ...items[i],
-            standard_id: standardId,
-            sequence: i + 1,
-          });
+          await connection.query('INSERT INTO quality_standard_items SET ?', [
+            {
+              ...items[i],
+              standard_id: standardId,
+              sequence: i + 1,
+            },
+          ]);
         }
       }
 
@@ -185,15 +187,17 @@ class QualityStandard {
       }
 
       // 如果有标准项，先删除所有旧项，再重新插入
-      if (items && items.length > 0) {
+      if (Array.isArray(items)) {
         await connection.query('DELETE FROM quality_standard_items WHERE standard_id = ?', [id]);
 
         for (let i = 0; i < items.length; i++) {
-          await connection.query('INSERT INTO quality_standard_items SET ?', {
-            ...items[i],
-            standard_id: id,
-            sequence: i + 1,
-          });
+          await connection.query('INSERT INTO quality_standard_items SET ?', [
+            {
+              ...items[i],
+              standard_id: id,
+              sequence: i + 1,
+            },
+          ]);
         }
       }
 

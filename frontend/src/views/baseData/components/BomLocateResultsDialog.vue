@@ -1,5 +1,6 @@
 <template>
   <AppDialog
+    :loading="loading"
     :model-value="modelValue"
     title="零部件定位结果"
     mode="view"

@@ -1,4 +1,4 @@
-﻿<!--
+<!--
 /**
  * BankAccounts.vue
  * @description 前端界面组件文件
@@ -36,14 +36,14 @@
       </template>
     </FinanceQueryCard>
 
-    <!-- 账户统计信息 -->
+    <!-- 4联统计指标卡片（对标 Entries.vue 序时簿风格） -->
     <div class="statistics-row">
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value">{{ accountStats.totalAccounts }}</div>
         <div class="stat-label">账户总数</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ accountStats.activeAccounts }}</div>
+        <div class="stat-value text-success">{{ accountStats.activeAccounts }}</div>
         <div class="stat-label">正常账户</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
@@ -51,81 +51,177 @@
         <div class="stat-label">账户总余额</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(accountStats.totalInLastMonth) }}</div>
-        <div class="stat-label">本月收入</div>
-      </el-card>
-      <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(accountStats.totalOutLastMonth) }}</div>
-        <div class="stat-label">本月支出</div>
+        <div class="stat-value text-primary">
+          {{ formatCurrency((accountStats.totalInLastMonth || 0) - (accountStats.totalOutLastMonth || 0)) }}
+        </div>
+        <div class="stat-label">上月收支净额</div>
       </el-card>
     </div>
 
-    <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table
-        :data="accountList"
-        class="w-full"
-        border
-        v-loading="loading"
-      >
-        <el-table-column prop="accountName" label="账户名称" min-width="110" show-overflow-tooltip></el-table-column>
-        <el-table-column prop="accountNumber" label="账号" min-width="180" show-overflow-tooltip>
-          <template #default="scope">
-            {{ maskBankAccount(scope.row.accountNumber) }}
+    <!-- 序时簿主体卡片 -->
+    <el-card class="data-card journal-card" shadow="never">
+      <!-- 序时簿工具栏 -->
+      <div class="journal-toolbar">
+        <div class="journal-heading">
+          <strong>银行账户序时台账</strong>
+          <span class="journal-hint">序时管理银行账户资金状况与收支变动，单击选中账户办理业务</span>
+        </div>
+        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+          <el-button
+            v-permission="'finance:cash:create'"
+            type="primary"
+            size="small"
+            :icon="Plus"
+            @click="showAddDialog"
+          >
+            新增账户
+          </el-button>
+          <el-button
+            v-if="selectedAccount && selectedAccount.id"
+            v-permission="'finance:cash:update'"
+            type="warning"
+            plain
+            size="small"
+            :icon="Edit"
+            @click="handleEdit(selectedAccount)"
+          >
+            编辑账户
+          </el-button>
+          <el-button
+            v-if="selectedAccount && selectedAccount.id"
+            type="success"
+            plain
+            size="small"
+            :icon="List"
+            @click="showTransactions(selectedAccount)"
+          >
+            交易明细
+          </el-button>
+          <el-button
+            v-if="selectedAccount && selectedAccount.id"
+            v-permission="'finance:cash:update'"
+            :type="selectedAccount.status === 'active' ? 'danger' : 'success'"
+            :loading="statusLoading"
+            plain
+            size="small"
+            :icon="selectedAccount.status === 'active' ? Lock : Unlock"
+            @click="toggleAccountStatus(selectedAccount)"
+          >
+            {{ selectedAccount.status === 'active' ? '冻结账户' : '激活账户' }}
+          </el-button>
+          <el-button
+            size="small"
+            :icon="Refresh"
+            :disabled="loading"
+            @click="loadAccounts"
+          >
+            刷新
+          </el-button>
+        </div>
+        <BatchActionBar
+          v-show="checkedRows.length > 1"
+          :rows="checkedRows"
+          :actions="batchActions"
+          :refresh="loadAccounts"
+          :loading="loading || saveLoading || statusLoading"
+          @complete="handleBatchComplete"
+          @busy-change="onBatchBusyChange"
+        >
+          <template #default="{ busy }">
+            <span>已勾选 {{ checkedRows.length }} 条</span>
+            <el-button size="small" :disabled="(loading || saveLoading || statusLoading) || busy" @click="loadAccounts">刷新</el-button>
           </template>
-        </el-table-column>
-        <el-table-column prop="bankName" label="开户银行" min-width="180" show-overflow-tooltip></el-table-column>
-        <el-table-column prop="branchName" label="开户网点" min-width="190" show-overflow-tooltip></el-table-column>
-        <el-table-column prop="accountType" label="账户类型" width="100"></el-table-column>
-        <el-table-column prop="currency" label="币种" width="80">
-          <template #default="scope">
-            {{ getCurrencyText(scope.row.currency) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="balance" label="当前余额" width="150">
-          <template #default="scope">
-            <span :class="{ 'negative-value': scope.row.balance < 0 }">
-              {{ formatCurrency(scope.row.balance) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="openDate" label="开户日期" width="100"></el-table-column>
-        <el-table-column label="账户状态" width="100">
-          <template #default="scope">
-            <el-tag :type="getStatusType(scope.row.status)">
-              {{ getStatusText(scope.row.status) }}
+        </BatchActionBar>
+      </div>
+
+      <!-- 单据选中指示条 -->
+      <div class="journal-selection" aria-live="polite">
+        <template v-if="selectedAccount && selectedAccount.id">
+          <span>已选账户：<strong>{{ selectedAccount.accountName }}</strong></span>
+          <span>账号：<strong>{{ maskBankAccount(selectedAccount.accountNumber) }}</strong></span>
+          <span>开户银行：<strong>{{ selectedAccount.bankName }}</strong></span>
+          <span>网点：<strong>{{ selectedAccount.branchName || '-' }}</strong></span>
+          <span>币种：<strong>{{ getCurrencyText(selectedAccount.currency) }}</strong></span>
+          <span>
+            当前余额：
+            <strong :class="{ 'negative-value': selectedAccount.balance < 0 }">
+              {{ formatCurrency(selectedAccount.balance) }}
+            </strong>
+          </span>
+          <span>
+            状态：
+            <el-tag :type="getStatusType(selectedAccount.status)" size="small">
+              {{ getStatusText(selectedAccount.status) }}
             </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="lastTransactionDate" label="最后交易日期" width="120"></el-table-column>
-        <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="scope">
-            <div class="table-actions">
-              <el-button size="small" @click="handleEdit(scope.row)" v-permission="'finance:cash:update'">
-                <el-icon><Edit /></el-icon> 编辑
-              </el-button>
-              <el-button type="success" size="small" @click="showTransactions(scope.row)">
-                <el-icon><List /></el-icon> 交易明细
-              </el-button>
-              <el-button
-                :type="scope.row.status === 'active' ? 'warning' : 'success'"
-                size="small"
-                @click="toggleAccountStatus(scope.row)"
-              >
-                <el-icon>
-                  <Lock v-if="scope.row.status === 'active'" />
-                  <Unlock v-else />
-                </el-icon>
-                {{ scope.row.status === 'active' ? '冻结' : '激活' }}
-              </el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
+          </span>
+        </template>
+        <span v-else class="journal-hint">请从下方表格中选择一个银行账户办理业务</span>
+        <span class="journal-count">共 {{ total }} 个银行账户</span>
+      </div>
+
+      <!-- 主表格（无可见操作列） -->
+      <div class="table-container">
+        <el-table
+          ref="accountTableRef"
+          :data="accountList"
+          class="journal-table table-row-click w-full"
+          border
+          stripe
+          highlight-current-row
+          v-loading="loading"
+          @current-change="handleRowSelect"
+          @row-click="handleRowClick"
+          @row-dblclick="handleRowDblClick"
+          @selection-change="onBatchSelectionChange"
+        >
+          <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
+          <el-table-column prop="accountName" label="账户名称" min-width="130" show-overflow-tooltip />
+          <el-table-column prop="accountNumber" label="账号" min-width="180" show-overflow-tooltip>
+            <template #default="scope">
+              {{ maskBankAccount(scope.row.accountNumber) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="bankName" label="开户银行" min-width="160" show-overflow-tooltip />
+          <el-table-column prop="branchName" label="开户网点" min-width="160" show-overflow-tooltip />
+          <el-table-column prop="accountType" label="账户类型" width="100" align="center" />
+          <el-table-column prop="currency" label="币种" width="80" align="center">
+            <template #default="scope">
+              {{ getCurrencyText(scope.row.currency) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="balance" label="当前余额" width="150" align="right">
+            <template #default="scope">
+              <span :class="{ 'negative-value': scope.row.balance < 0 }">
+                {{ formatCurrency(scope.row.balance) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="openDate" label="开户日期" width="110" align="center" />
+          <el-table-column label="账户状态" width="90" align="center">
+            <template #default="scope">
+              <el-tag :type="getStatusType(scope.row.status)" size="small">
+                {{ getStatusText(scope.row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="lastTransactionDate" label="最后交易日期" width="120" align="center" />
+
+        </el-table>
+      </div>
+
+      <!-- 动态合计栏 -->
+      <div class="journal-totals">
+        <span>本页账户汇总：</span>
+        <span>本页账户 <strong>{{ pageTotals.count }} 个</strong></span>
+        <span>当前余额合计 <strong>{{ formatCurrency(pageTotals.balance) }}</strong></span>
+        <span>正常账户 <strong>{{ pageTotals.activeCount }} 个</strong></span>
+        <span class="journal-pagination-note">单击行选中账户，双击查看交易明细</span>
+      </div>
 
       <!-- 分页 -->
-      <div class="pagination-container">
-        <el-pagination :page-sizes="PAGE_SIZE_OPTIONS"
+      <div class="pagination-wrapper">
+        <el-pagination
+          :page-sizes="PAGE_SIZE_OPTIONS"
           background
           layout="total, sizes, prev, pager, next, jumper"
           :total="total"
@@ -133,14 +229,16 @@
           :current-page="currentPage"
           @size-change="handleSizeChange"
           @current-change="handleCurrentChange"
-        >
-        </el-pagination>
+        />
       </div>
     </el-card>
 
     <!-- 添加/编辑账户对话框 -->
     <AppDialog
       v-model="dialogVisible"
+      :close-on-click-modal="!saveLoading"
+      :close-on-press-escape="!saveLoading"
+      :show-close="!saveLoading"
       :title="dialogTitle"
       mode="form"
       width="600px"
@@ -186,15 +284,8 @@
 
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="开户日期" prop="openDate">
-              <el-date-picker
-                v-model="accountForm.openDate"
-                type="date"
-                placeholder="选择开户日期"
-                format="YYYY-MM-DD"
-                value-format="YYYY-MM-DD"
-                class="w-full"
-              ></el-date-picker>
+            <el-form-item label="建档日期">
+              <el-input :model-value="isNewAccount ? '保存时自动记录' : (accountForm.openDate || '-')" disabled />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -236,9 +327,13 @@
     <!-- 交易明细对话框 -->
     <AppDialog
       v-model="transactionsDialogVisible"
-      :title="`${selectedAccount.accountName} - 交易明细`"
+      :title="`${transactionAccount.accountName || ''} - 交易明细`"
       mode="view"
       content-width="wide"
+      :detail-navigation="accountTransactionsNavigation"
+      :detail-loading="transactionsLoading"
+      :detail-record="transactionAccount"
+      @closed="!transactionsDialogVisible && clearTransactions()"
     >
       <div class="transaction-filters">
         <el-form :inline="true" class="search-form" :model="transactionSearchForm">
@@ -276,7 +371,7 @@
         :data="transactionsList"
         class="w-full"
         border
-        v-loading="transactionsLoading"
+        :aria-busy="transactionsLoading"
         :max-height="450"
         show-overflow-tooltip
       >
@@ -325,22 +420,30 @@
 </template>
 
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { parsePaginatedData, parseDataObject } from '@/utils/responseParser'
 import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants'
 import { formatCurrency, formatLocalDate, maskBankAccount } from '@/utils/format'
 
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
-import { Plus, Edit, List, Lock, Unlock } from '@element-plus/icons-vue';
+import { Plus, Edit, List, Lock, Unlock, Refresh } from '@element-plus/icons-vue';
 import { useRouter } from 'vue-router';
 import { financeApi } from '@/api';
 import { buildApiUrl } from '@/config/app';
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { getApiErrorMessage } from '@/utils/errorHandler';
+
 
 const loading = ref(false);
 const accountList = ref([]);
+const accountTableRef = ref(null);
 const total = ref(0);
 const currentPage = ref(1);
 const pageSize = ref(getThemeDefaultPageSize(10));
@@ -351,6 +454,7 @@ const dialogTitle = ref('新增银行账户');
 const dialogVisible = ref(false);
 const isNewAccount = ref(true);
 const saveLoading = ref(false);
+const statusLoading = ref(false);
 const accountFormRef = ref(null);
 
 const accountForm = reactive({
@@ -366,10 +470,11 @@ const accountRules = {
   bankName: [{ required: true, message: '请输入开户银行', trigger: 'blur' }],
   currency: [{ required: true, message: '请选择币种', trigger: 'change' }],
   accountType: [{ required: true, message: '请选择账户类型', trigger: 'change' }],
-  openDate: [{ required: true, message: '请选择开户日期', trigger: 'change' }]
 };
 
 const selectedAccount = ref({});
+const transactionAccount = ref({});
+let transactionsLoadedForSession = false;
 const transactionsDialogVisible = ref(false);
 const transactionsLoading = ref(false);
 const transactionsList = ref([]);
@@ -377,6 +482,32 @@ const transactionsTotal = ref(0);
 const transactionsCurrentPage = ref(1);
 const transactionsPageSize = ref(20);
 const transactionSearchForm = reactive({ dateRange: null, type: '' });
+const transactionRequests = usePageRequestScope({
+  onLeave: () => { transactionsDialogVisible.value = false; },
+});
+watch(transactionsDialogVisible, (visible) => {
+  if (!visible) {
+    transactionRequests.start('transactions');
+    transactionsLoading.value = false;
+    transactionsLoadedForSession = false;
+  }
+}, { flush: 'sync' });
+const clearTransactions = () => { transactionsList.value = []; transactionsTotal.value = 0; transactionAccount.value = {}; };
+
+const {
+  previousItem: previousAccount,
+  nextItem: nextAccount,
+  hasPrevious: hasPreviousAccount,
+  hasNext: hasNextAccount,
+  setCurrentItem: setCurrentAccount,
+} = useListDetailNavigation(accountList);
+const accountTransactionsNavigation = computed(() => ({
+  hasPrevious: hasPreviousAccount.value,
+  hasNext: hasNextAccount.value,
+  loading: transactionsLoading.value,
+  previous: () => previousAccount.value && showTransactions(previousAccount.value),
+  next: () => nextAccount.value && showTransactions(nextAccount.value),
+}));
 
 const accountStats = reactive({
   totalAccounts: 0, activeAccounts: 0, totalBalance: 0,
@@ -420,6 +551,31 @@ const getStatusText = (status) => {
   return getCommonStatusText(status);
 };
 
+const pageTotals = computed(() => {
+  const list = accountList.value || []
+  return list.reduce((acc, row) => {
+    acc.count += 1
+    acc.balance += Number(row.balance || 0)
+    if (row.status === 'active') acc.activeCount += 1
+    return acc
+  }, { count: 0, balance: 0, activeCount: 0 })
+});
+
+const handleRowSelect = (row) => {
+  selectedAccount.value = row || {}
+};
+
+const handleRowClick = (row) => {
+  selectedAccount.value = row || {}
+};
+
+const handleRowDblClick = (row) => {
+  selectedAccount.value = row || {}
+  if (row && row.id) {
+    showTransactions(row)
+  }
+};
+
 // 加载账户列表
 const loadAccounts = async () => {
   loading.value = true;
@@ -452,6 +608,10 @@ const loadAccounts = async () => {
     }));
 
     total.value = totalCount;
+    if (selectedAccount.value?.id) {
+      const found = accountList.value.find(item => item.id === selectedAccount.value.id);
+      selectedAccount.value = found || {};
+    }
 
     // 加载账户统计
     loadAccountsStats();
@@ -518,37 +678,34 @@ const handleEdit = (row) => {
 };
 
 // 切换账户状态
-const toggleAccountStatus = (row) => {
+const toggleAccountStatus = async (row) => {
+  if (!row?.id || statusLoading.value) return;
   const action = row.status === 'active' ? '冻结' : '激活';
   const newStatus = row.status === 'active' ? 'frozen' : 'active';
-
-  ElMessageBox.confirm(`确认要${action}该银行账户吗？`, '提示', {
-    confirmButtonText: '确认',
-    cancelButtonText: '取消',
-    type: 'warning'
-  }).then(async () => {
-    try {
-      await financeApi.updateBankAccountStatus(row.id, {
-        status: newStatus
-      });
-
-      ElMessage.success(`账户${action}成功`);
-      loadAccounts();
-    } catch (error) {
-      console.error(`${action}账户失败:`, error);
-      ElMessage.error(`${action}账户失败`);
+  statusLoading.value = true;
+  try {
+    await ElMessageBox.confirm(`确认要${action}该银行账户吗？`, '提示', {
+      confirmButtonText: '确认', cancelButtonText: '取消', type: 'warning'
+    });
+    await financeApi.updateBankAccountStatus(row.id, { status: newStatus });
+    row.status = newStatus;
+    ElMessage.success(`账户${action}成功`);
+    await loadAccounts();
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(getApiErrorMessage(error, `${action}账户失败`));
     }
-  }).catch(() => {});
+  } finally {
+    statusLoading.value = false;
+  }
 };
 
 // 保存账户
 const saveAccount = async () => {
-  if (!accountFormRef.value) return;
-
-  await accountFormRef.value.validate(async (valid) => {
-    if (valid) {
-      saveLoading.value = true;
-      try {
+  if (!accountFormRef.value || saveLoading.value) return;
+  saveLoading.value = true;
+  try {
+    if (!(await accountFormRef.value.validate().catch(() => false))) return;
         // 准备提交的数据，将前端字段名转换为后端所需字段名
         const data = {
           account_name: accountForm.accountName,
@@ -556,12 +713,11 @@ const saveAccount = async () => {
           bank_name: accountForm.bankName,
           branch_name: accountForm.branchName,
           currency_code: accountForm.currency,
-          initial_balance: accountForm.initialBalance,
-          current_balance: isNewAccount.value ? accountForm.initialBalance : accountForm.balance,
           account_type: accountForm.accountType || '活期',
           is_active: accountForm.status === 'active',
           notes: accountForm.notes
         };
+        if (isNewAccount.value) data.initial_balance = accountForm.initialBalance;
 
         if (accountForm.id) {
           // 更新
@@ -573,60 +729,66 @@ const saveAccount = async () => {
           ElMessage.success('添加成功');
         }
         dialogVisible.value = false;
-        loadAccounts();
-      } catch (error) {
-        console.error('保存银行账户失败:', error);
-        ElMessage.error('保存银行账户失败');
-      } finally {
-        saveLoading.value = false;
-      }
-    }
-  });
+        await loadAccounts();
+  } catch (error) {
+    console.error('保存银行账户失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '保存银行账户失败'));
+  } finally {
+    saveLoading.value = false;
+  }
 };
 
 // 查看交易明细
 const showTransactions = (row) => {
-  selectedAccount.value = row;
-  transactionSearchForm.dateRange = null;
-  transactionSearchForm.type = '';
-  transactionsCurrentPage.value = 1;
+  if (!row?.id) return;
   transactionsDialogVisible.value = true;
-  loadTransactions();
+  return loadTransactions(row, true);
 };
 
 // 加载交易明细
-const loadTransactions = async () => {
-  if (!selectedAccount.value.id) return;
+const loadTransactions = async (account = transactionAccount.value, reset = false) => {
+  if (!account?.id) return;
 
+  const isCurrent = transactionRequests.start('transactions');
   transactionsLoading.value = true;
   try {
     const params = {
-      accountId: selectedAccount.value.id,
-      page: transactionsCurrentPage.value,
+      accountId: account.id,
+      page: reset ? 1 : transactionsCurrentPage.value,
       limit: transactionsPageSize.value
     };
 
-    if (transactionSearchForm.dateRange && transactionSearchForm.dateRange.length === 2) {
+    if (!reset && transactionSearchForm.dateRange && transactionSearchForm.dateRange.length === 2) {
       params.startDate = transactionSearchForm.dateRange[0];
       params.endDate = transactionSearchForm.dateRange[1];
     }
 
-    if (transactionSearchForm.type) {
+    if (!reset && transactionSearchForm.type) {
       params.transactionType = transactionSearchForm.type;
     }
 
     const response = await financeApi.bankTransactions.getList(params);
+    if (!isCurrent()) return;
     // 使用统一的响应解析工具
     const { list, total: totalCount } = parsePaginatedData(response, { enableLog: false });
     transactionsList.value = list;
     transactionsTotal.value = totalCount;
+    transactionAccount.value = account;
+    selectedAccount.value = account;
+    setCurrentAccount(account);
+    transactionsLoadedForSession = true;
+    if (reset) {
+      transactionSearchForm.dateRange = null;
+      transactionSearchForm.type = '';
+      transactionsCurrentPage.value = 1;
+    }
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('加载交易明细失败:', error);
     ElMessage.error('加载交易明细失败');
-    transactionsList.value = [];
-    transactionsTotal.value = 0;
+    if (!transactionsLoadedForSession) transactionsDialogVisible.value = false;
   } finally {
-    transactionsLoading.value = false;
+    if (isCurrent()) transactionsLoading.value = false;
   }
 };
 
@@ -638,10 +800,10 @@ const searchTransactions = () => {
 
 // 导出交易明细
 const exportTransactions = () => {
-  if (!selectedAccount.value.id) return;
+  if (!transactionAccount.value.id || transactionsLoading.value) return;
 
   // 使用环境变量配置的API基础URL，默认为相对路径
-  const params = new URLSearchParams({ accountId: selectedAccount.value.id });
+  const params = new URLSearchParams({ accountId: transactionAccount.value.id });
 
   if (transactionSearchForm.dateRange && transactionSearchForm.dateRange.length === 2) {
     params.set('startDate', transactionSearchForm.dateRange[0]);
@@ -700,7 +862,7 @@ const goToReconciliation = () => {
   transactionsDialogVisible.value = false;
   router.push({
     path: '/finance/cash/reconciliation',
-    query: { accountId: selectedAccount.value.id }
+    query: { accountId: transactionAccount.value.id }
   });
 };
 
@@ -708,7 +870,7 @@ const goToTransactions = () => {
   transactionsDialogVisible.value = false;
   router.push({
     path: '/finance/cash/bank-transactions',
-    query: { accountId: selectedAccount.value.id }
+    query: { accountId: transactionAccount.value.id }
   });
 };
 
@@ -716,9 +878,119 @@ const goToTransactions = () => {
 onMounted(() => {
   loadAccounts();
 });
+
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(accountList, accountTableRef)
+const batchActions = createFinanceBatchActions('bankAccounts', financeApi)
 </script>
 
 <style scoped>
+/* 序时簿风格统一样式 */
+.statistics-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.stat-card {
+  text-align: center;
+  padding: 12px 0;
+}
+
+.stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+  line-height: 1.3;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  margin-top: 4px;
+}
+
+.journal-card {
+  margin-bottom: 16px;
+}
+
+.journal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  margin-bottom: 12px;
+  gap: 12px;
+}
+
+.journal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.journal-heading strong {
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+}
+
+.journal-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.journal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.journal-selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 12px;
+  background: #f0f7ff;
+  border-left: 4px solid var(--el-color-primary);
+  border-radius: 0 4px 4px 0;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.journal-count {
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.journal-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--el-fill-color-lighter);
+  border-radius: 4px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.journal-pagination-note {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.pagination-wrapper {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
 .header-card {
   margin-bottom: 20px;
 }
@@ -746,5 +1018,4 @@ onMounted(() => {
 .transaction-filters {
   margin-bottom: 15px;
 }
-
 </style>

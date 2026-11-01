@@ -44,28 +44,18 @@
       </div>
 
       <!-- 统计卡片 -->
-      <div class="section">
-        <h3 class="section-label">我的数据</h3>
+      <div v-if="canViewProduction" class="section">
+        <h3 class="section-label">生产概览</h3>
         <div class="stats-row">
           <div class="stat-chip" @click="router.push('/production/tasks')">
             <div class="stat-icon bg-indigo"><SvgIcon name="clipboard-check" size="1rem" /></div>
-            <div class="stat-num">{{ statistics.tasks || 0 }}</div>
+            <div class="stat-num">{{ statistics.tasks }}</div>
             <div class="stat-text">任务</div>
           </div>
           <div class="stat-chip" @click="router.push('/production/report/history')">
             <div class="stat-icon bg-rose"><SvgIcon name="document-text" size="1rem" /></div>
-            <div class="stat-num">{{ statistics.reports || 0 }}</div>
+            <div class="stat-num">{{ statistics.reports }}</div>
             <div class="stat-text">报工</div>
-          </div>
-          <div class="stat-chip" @click="router.push('/quality/incoming')">
-            <div class="stat-icon bg-cyan"><SvgIcon name="shield-check" size="1rem" /></div>
-            <div class="stat-num">{{ statistics.inspections || 0 }}</div>
-            <div class="stat-text">质检</div>
-          </div>
-          <div class="stat-chip" @click="router.push('/inventory/stock')">
-            <div class="stat-icon bg-emerald"><SvgIcon name="cube" size="1rem" /></div>
-            <div class="stat-num">{{ statistics.operations || 0 }}</div>
-            <div class="stat-text">库存</div>
           </div>
         </div>
       </div>
@@ -126,7 +116,7 @@
 
       <!-- 退出登录 -->
       <div class="section section-logout">
-        <button class="logout-btn" @click="handleLogout">
+        <button class="logout-btn" :disabled="uploading || loggingOut" @click="handleLogout">
           <SvgIcon name="logout" size="1rem" />
           退出登录
         </button>
@@ -139,7 +129,7 @@
         <div class="popup-bar"></div>
         <h3 class="popup-title">更换头像</h3>
         <input ref="fileInput" type="file" accept="image/*" style="display: none;" @change="handleFileChange" />
-        <van-button type="primary" block round @click="triggerFileInput">选择图片</van-button>
+        <van-button type="primary" block round :loading="uploading" :disabled="loggingOut" @click="triggerFileInput">选择图片</van-button>
         <p class="upload-hint">支持 JPG、PNG 格式，文件大小不超过 2MB</p>
       </div>
     </van-popup>
@@ -147,7 +137,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import SvgIcon from '@/components/icons/index.vue'
 import { showConfirmDialog, showToast, showLoadingToast, closeToast } from 'vant'
@@ -155,6 +145,7 @@ import { useAuthStore } from '@/stores/auth'
 import { authApi, productionApi } from '@/api'
 import dayjs from 'dayjs'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { extractApiData } from '@/utils/apiHelper'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -162,7 +153,12 @@ const authStore = useAuthStore()
 // 状态
 const showAvatarUpload = ref(false)
 const fileInput = ref(null)
-const statistics = ref({ tasks: 0, reports: 0, inspections: 0, operations: 0 })
+const statistics = ref({ tasks: '--', reports: '--' })
+const uploading = ref(false)
+const loggingOut = ref(false)
+const canViewProduction = computed(() => authStore.hasPermission('production:tasks:view') || authStore.hasPermission('production:data-view'))
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
 
 // 计算用户信息
 const userInfo = computed(() => authStore.user || {})
@@ -181,22 +177,21 @@ const formatDate = (dateString) => {
 
 // 从统计字段中安全提取数值（后端返回嵌套对象如 { total, inProgress, ... }）
 const extractCount = (field) => {
-  if (field === null || field === undefined) return 0
-  if (typeof field === 'number') return field
-  if (typeof field === 'object' && field.total !== undefined) return Number(field.total) || 0
-  return Number(field) || 0
+  const raw = typeof field === 'object' && field !== null ? field.total : field
+  const number = Number(raw)
+  return raw !== undefined && raw !== null && raw !== '' && Number.isFinite(number) && number >= 0 ? number : '--'
 }
 
 // 加载统计数据
 const loadStatistics = async () => {
+  if (!canViewProduction.value) return
   try {
     const response = await productionApi.getDashboardStatistics()
-    const data = response.data || {}
+    if (disposed) return
+    const data = extractApiData(response, {})
     statistics.value = {
       tasks: extractCount(data.tasks),
-      reports: extractCount(data.reports),
-      inspections: extractCount(data.inspections) || extractCount(data.processes),
-      operations: extractCount(data.operations) || extractCount(data.production)
+      reports: extractCount(data.reports)
     }
   } catch (error) {
     // 统计加载失败不影响页面使用
@@ -205,10 +200,11 @@ const loadStatistics = async () => {
 }
 
 // 处理头像上传
-const handleUploadAvatar = () => { showAvatarUpload.value = true }
-const triggerFileInput = () => { fileInput.value?.click() }
+const handleUploadAvatar = () => { if (!uploading.value && !loggingOut.value) showAvatarUpload.value = true }
+const triggerFileInput = () => { if (!uploading.value && !loggingOut.value) fileInput.value?.click() }
 
 const handleFileChange = async (event) => {
+  if (uploading.value || loggingOut.value || disposed) return
   const file = event.target.files?.[0]
   if (!file) return
   if (!file.type.startsWith('image/')) {
@@ -217,20 +213,20 @@ const handleFileChange = async (event) => {
   if (file.size > 2 * 1024 * 1024) {
     showToast({ type: 'fail', message: '图片大小不能超过 2MB' }); return
   }
+  uploading.value = true
+  const loadingToast = showLoadingToast({ message: '上传中...', forbidClick: true, duration: 0 })
   try {
-    showLoadingToast({ message: '上传中...', forbidClick: true, duration: 0 })
     const formData = new FormData()
     formData.append('avatar', file)
     await authApi.uploadAvatar(formData)
-    closeToast()
+    if (disposed) return
     showToast({ type: 'success', message: '头像上传成功' })
     showAvatarUpload.value = false
     await authStore.fetchUserProfile()
     if (fileInput.value) fileInput.value.value = ''
   } catch (error) {
-    closeToast()
-    showToast({ type: 'fail', message: getApiErrorMessage(error, '头像上传失败') })
-  }
+    if (!disposed) showToast({ type: 'fail', message: getApiErrorMessage(error, '头像上传失败') })
+  } finally { loadingToast?.close(); uploading.value = false }
 }
 
 // 编辑和密码
@@ -239,19 +235,21 @@ const handleChangePassword = () => { router.push('/profile/password') }
 
 // 退出登录
 const handleLogout = async () => {
+  if (loggingOut.value || uploading.value || disposed) return
+  loggingOut.value = true
   try {
     await showConfirmDialog({
       title: '确认退出', message: '确定要退出登录吗？',
       confirmButtonText: '退出', cancelButtonText: '取消'
     })
+    if (disposed) return
     showLoadingToast({ message: '退出中...', forbidClick: true, duration: 0 })
     await authStore.logout()
     closeToast()
-    router.replace('/login')
-    showToast({ type: 'success', message: '已退出登录' })
+    if (!disposed) { router.replace('/login'); showToast({ type: 'success', message: '已退出登录' }) }
   } catch {
     closeToast()
-  }
+  } finally { loggingOut.value = false }
 }
 
 onMounted(() => { loadStatistics() })
@@ -403,7 +401,7 @@ onMounted(() => { loadStatistics() })
 /* === 统计行 === */
 .stats-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 .stat-chip {

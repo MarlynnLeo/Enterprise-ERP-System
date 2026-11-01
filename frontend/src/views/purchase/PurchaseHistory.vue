@@ -67,11 +67,12 @@
         <el-table
           v-loading="loading"
           :data="historyList"
-          class="history-table"
+          class="history-table journal-table"
           stripe
           border
           height="100%"
         >
+          <el-table-column type="selection" width="45" fixed="left" />
           <el-table-column prop="receiptDate" label="入库日期" width="120" sortable>
             <template #default="{ row }">
               <span class="muted-text">{{ row.receiptDate }}</span>
@@ -261,12 +262,21 @@ onMounted(() => {
 
 .stats-overview {
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 12px 24px;
   margin-bottom: 12px;
   padding: 10px 16px;
   background: color-mix(in srgb, var(--ds-cyan) 5%, transparent);
   border-radius: 4px;
   border-left: 4px solid var(--shell-accent);
+}
+
+.stat-item {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
 }
 
 .stats-overview .label {

@@ -133,8 +133,7 @@ const avatarFrameConfig = computed(() =>
 .combined-info-card {
   container-type: inline-size;
   container-name: personal-info;
-  background: var(--color-bg-base);
-  border-radius: 8px;
+  background: linear-gradient(135deg, var(--color-bg-base) 0%, var(--color-bg-light) 100%);
   padding: 10px 14px;
   box-sizing: border-box;
   margin-bottom: 0;
@@ -143,14 +142,14 @@ const avatarFrameConfig = computed(() =>
   position: relative;
   overflow: hidden;
   border: 1px solid var(--color-border-base);
-  border-radius: 4px;
-  box-shadow: none;
+  border-radius: var(--radius-md, 6px);
+  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
   transition: all var(--transition-base) ease;
 }
 
 .combined-info-card:hover {
   border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border-base));
-  box-shadow: none;
+  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
 }
 
 .loading-section {
@@ -307,10 +306,10 @@ const avatarFrameConfig = computed(() =>
   font-size: 20px;
 }
 
-.weather-icon-sunny { color: #F59E0B; }
-.weather-icon-partly-cloudy { color: #FBBF24; }
-.weather-icon-cloudy { color: #94A3B8; }
-.weather-icon-rainy { color: #3B82F6; }
+.weather-icon-sunny { color: var(--color-warning); }
+.weather-icon-partly-cloudy { color: color-mix(in srgb, var(--color-warning) 80%, var(--color-bg-base)); }
+.weather-icon-cloudy { color: var(--color-text-secondary); }
+.weather-icon-rainy { color: var(--color-primary); }
 
 .temp-large {
   font-size: 20px;

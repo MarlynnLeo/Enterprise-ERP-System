@@ -8,6 +8,8 @@ class InspectionTemplateResolverService {
 
   static parsePositiveInteger(value) {
     if (value === undefined || value === null || value === '') return null;
+    if (!['number', 'string'].includes(typeof value) || !/^\d+$/.test(String(value).trim()))
+      return NaN;
     const numberValue = Number(value);
     return Number.isSafeInteger(numberValue) && numberValue > 0 ? numberValue : NaN;
   }
@@ -41,21 +43,21 @@ class InspectionTemplateResolverService {
 
   static normalizeMaterialIds(value) {
     let rawValue = value;
-    if (typeof rawValue === 'string' && rawValue.trim().startsWith('[')) {
+    if (rawValue === undefined || rawValue === null || rawValue === '') return [];
+    if (typeof rawValue === 'string') {
       try {
         rawValue = JSON.parse(rawValue);
       } catch {
-        rawValue = [];
+        throw this.createValidationError('适用物料列表格式损坏，请重新选择并保存物料');
       }
     }
 
-    if (!Array.isArray(rawValue)) return [];
-
-    return [
-      ...new Set(
-        rawValue.map((id) => this.parseMaterialId(id)).filter((id) => id && !Number.isNaN(id))
-      ),
-    ];
+    if (!Array.isArray(rawValue)) throw this.createValidationError('适用物料必须是编号数组');
+    const ids = rawValue.map((id) => this.parseMaterialId(id));
+    if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+      throw this.createValidationError('适用物料包含无效编号，请重新选择并保存物料');
+    }
+    return [...new Set(ids)];
   }
 
   static getInspectionMaterialId(inspection) {

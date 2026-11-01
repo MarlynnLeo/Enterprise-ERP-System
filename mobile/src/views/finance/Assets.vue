@@ -21,6 +21,7 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
+  import { formatFinanceMoney } from '@/utils/financeCurrency'
 
   const router = useRouter()
 
@@ -36,12 +37,12 @@
     fields: {
       id: 'id',
       title: (item) => item.assetName || '',
-      subtitle: 'asset_code',
+      subtitle: 'assetCode',
       icon: 'briefcase',
       details: [
-        { label: '资产编号', field: 'asset_code' },
-        { label: '原值', field: 'original_value', prefix: '¥', format: 'money' },
-        { label: '净值', field: 'net_value', prefix: '¥', format: 'money' },
+        { label: '资产编号', field: 'assetCode' },
+        { label: '原值', field: item => formatFinanceMoney(item.originalValue) },
+        { label: '净值', field: item => formatFinanceMoney(item.netValue) },
         { label: '使用部门', field: 'departmentName' }
       ],
       status: {

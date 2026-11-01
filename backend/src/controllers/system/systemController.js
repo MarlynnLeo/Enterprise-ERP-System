@@ -18,6 +18,7 @@ const DLQService = require('../../services/business/DLQService');
 const BackupService = require('../../services/system/BackupService');
 const AccountLockService = require('../../services/system/AccountLockService');
 const { parsePagination } = require('../../utils/safePagination');
+const BusinessError = require('../../utils/BusinessError');
 
 // 以下模块原散落于各函数体内，统一移至顶部（P1 治理）
 const PermissionService = require('../../services/PermissionService');
@@ -1378,23 +1379,33 @@ const systemController = {
         return ResponseHandler.error(res, '设置键不能为空', 'VALIDATION_ERROR', 400);
       }
 
-      await pool.execute(
-        'INSERT INTO system_settings (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = ?',
-        [key, value, value]
-      );
+      if (key === 'accounting.account_codes') {
+        const { accountingConfig } = require('../../config/accountingConfig');
+        let codes = value;
+        if (typeof value === 'string') {
+          // Generic settings text has already passed through HTML escaping.
+          try {
+            codes = JSON.parse(require('validator').unescape(value));
+          } catch {
+            throw new BusinessError('无效的会计科目配置格式', null, 'VALIDATION_ERROR');
+          }
+        }
+        await accountingConfig.saveToDatabase({ pool }, codes);
+      } else {
+        await pool.execute(
+          'INSERT INTO system_settings (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = ?',
+          [key, value, value]
+        );
+      }
 
       // 清除缓存
       await cacheService.deleteByPrefix('setting_');
 
-      // 如果是会计科目配置，清除会计配置缓存
-      if (key === 'accounting.account_codes') {
-        const { accountingConfig } = require('../../config/accountingConfig');
-        accountingConfig.clearCache();
-      }
-
       return ResponseHandler.success(res, {}, '系统设置更新成功');
     } catch (error) {
       logger.error('更新系统设置失败:', error);
+      if (BusinessError.is(error))
+        return BusinessError.handleError(res, error, '更新系统设置失败', ResponseHandler);
       return ResponseHandler.error(res, '更新系统设置失败', 'SERVER_ERROR', 500, error);
     }
   },
@@ -1422,7 +1433,7 @@ const systemController = {
       const accountCodes = req.body;
 
       // 验证配置格式
-      if (!accountCodes || typeof accountCodes !== 'object') {
+      if (!accountCodes || typeof accountCodes !== 'object' || Array.isArray(accountCodes)) {
         return ResponseHandler.error(res, '无效的配置格式', 'VALIDATION_ERROR', 400);
       }
 
@@ -1432,6 +1443,8 @@ const systemController = {
       return ResponseHandler.success(res, {}, '会计科目配置更新成功');
     } catch (error) {
       logger.error('更新会计科目配置失败:', error);
+      if (BusinessError.is(error))
+        return BusinessError.handleError(res, error, '更新会计科目配置失败', ResponseHandler);
       return ResponseHandler.error(res, '更新会计科目配置失败', 'SERVER_ERROR', 500, error);
     }
   },

@@ -56,6 +56,15 @@ async function save() {
 }
 
 describe('material storage location', () => {
+  test('requires a material category even when the remaining required fields are filled', async () => {
+    await openForm()
+    Object.assign(wrapper.vm.form, { name: '分类必填验证', code: 'CATEGORY-REQUIRED', materialType: 'raw', unitId: 1 })
+    await save()
+    expect(materialApi.createMaterial).not.toHaveBeenCalled()
+    expect(wrapper.emitted('success')).toBeUndefined()
+    expect(wrapper.vm.submitting).toBe(false)
+  })
+
   test.each(['locationDetail', 'location_detail'])('loads %s and saves an edited location without rewriting the drawing number', async field => {
     const editData = { ...material, [field]: 'A-01-02', drawingNo: 'DRAWING-7' }
     await openForm(editData)

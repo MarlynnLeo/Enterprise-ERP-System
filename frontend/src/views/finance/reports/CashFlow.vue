@@ -10,9 +10,9 @@
   <div class="module-page report-container">
     <PageHeader title="现金流量表" subtitle="查看现金流动情况">
       <template #actions>
-<el-button type="primary" @click="generateReport" v-permission="'finance:reports:view'">生成报表</el-button>
-          <el-button v-permission="'finance:reports:view'" @click="printReport" :disabled="!reportData.length">打印报表</el-button>
-          <el-button v-permission="'finance:reports:view'" @click="exportExcel" :disabled="!reportData.length">导出Excel</el-button>
+<el-button type="primary" :loading="loading" @click="generateReport" v-permission="'finance:reports:view'">生成报表</el-button>
+          <el-button v-permission="'finance:reports:view'" @click="printReport" :loading="printing" :disabled="loading || !reportData.length">打印报表</el-button>
+          <el-button v-permission="'finance:reports:view'" @click="exportExcel" :loading="exporting" :disabled="loading || !reportData.length">导出Excel</el-button>
       </template>
     </PageHeader>
     <!-- 查询条件区域 -->
@@ -20,6 +20,7 @@
       :model="queryParams"
       :expanded="showAdvancedSearch"
       :loading="loading"
+      :search-loading="loading"
       @update:expanded="showAdvancedSearch = $event"
       @search="generateReport"
       @reset="resetQuery"
@@ -48,20 +49,20 @@
     <!-- 报表统计信息 -->
     <div class="statistics-row" v-if="reportData.length">
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(reportStats.totalIncome) }}</div>
-        <div class="stat-label">本月总收入</div>
+        <div class="stat-value">{{ formatAmount(reportStats.totalIncome) }}</div>
+        <div class="stat-label">本月总收入（{{ unitText }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(reportStats.totalExpense) }}</div>
-        <div class="stat-label">本月总支出</div>
+        <div class="stat-value">{{ formatAmount(reportStats.totalExpense) }}</div>
+        <div class="stat-label">本月总支出（{{ unitText }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(reportStats.netAmount) }}</div>
-        <div class="stat-label">本月净额</div>
+        <div class="stat-value">{{ formatAmount(reportStats.netAmount) }}</div>
+        <div class="stat-label">本月净额（{{ unitText }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(reportStats.totalBalance) }}</div>
-        <div class="stat-label">期末余额</div>
+        <div class="stat-value">{{ formatAmount(reportStats.totalBalance) }}</div>
+        <div class="stat-label">期末余额（{{ unitText }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value">{{ reportStats.accountCount }}</div>
@@ -74,13 +75,25 @@
       <div class="report-header" v-if="reportData.length">
         <div class="company-name">{{ companyName }}</div>
         <div class="report-title">出纳月报表</div>
-        <div class="report-period">{{ formatReportPeriod(queryParams.reportMonth) }}</div>
+        <div class="report-period">{{ formatReportPeriod(reportQuery.reportMonth) }}</div>
+        <div class="report-unit">单位：{{ unitText }}</div>
       </div>
       <!-- 报表主体 -->
       <div class="report-body" v-if="reportData.length">
+        <div class="report-table-scroll">
         <table class="cashier-table">
+          <caption v-if="selectionCount">
+            <NativeTableSelectionSummary :count="selectionCount" @clear="clearSelection" />
+          </caption>
           <thead>
             <tr>
+              <NativeTableSelectionCell
+                header
+                :model-value="allSelected"
+                :indeterminate="indeterminate"
+                label="全选当前报表行"
+                @update:model-value="toggleAllSelection"
+              />
               <th class="item-column">项目</th>
               <th class="amount-column">上月结存</th>
               <th class="amount-column">本月共收</th>
@@ -90,6 +103,11 @@
           </thead>
           <tbody>
             <tr v-for="item in reportData" :key="item.id" :class="item.type">
+              <NativeTableSelectionCell
+                :model-value="isRowSelected(item)"
+                :label="'选择报表行 ' + item.name"
+                @update:model-value="toggleRowSelection(item, $event)"
+              />
               <td class="item-name">{{ item.name }}</td>
               <td class="amount-cell">{{ formatAmount(item.lastMonthBalance) }}</td>
               <td class="amount-cell">{{ formatAmount(item.currentMonthIncome) }}</td>
@@ -98,6 +116,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
         <!-- 签名区域 -->
         <div class="signature-area">
           <div class="signature-item">
@@ -126,214 +145,110 @@
   </div>
 </template>
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
-import { ElMessage } from 'element-plus/es/components/message/index';
-import { financeApi } from '@/api';
-import printService from '@/services/printService';
-import { formatCurrency, formatLocalMonth } from '@/utils/format';
-import { loadExcelJS } from '@/utils/lazyVendors';
+import { ref, reactive, computed, onMounted } from 'vue'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { financeApi } from '@/api'
+import printService from '@/services/printService'
+import { formatLocalMonth } from '@/utils/format'
+import { ReportHelper } from '@/utils/commonHelpers'
+import { loadExcelJS } from '@/utils/lazyVendors'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-// 查询参数
-const queryParams = reactive({
-  reportMonth: formatLocalMonth(new Date()), // 默认为当前月份 YYYY-MM
-  unit: 1 // 默认单位为元
-});
-// 报表数据
-const reportData = ref([]);
-const loading = ref(false);
-const showAdvancedSearch = ref(false);
-// 报表统计数据
-const reportStats = reactive({
-  totalIncome: 0,
-  totalExpense: 0,
-  netAmount: 0,
-  totalBalance: 0,
-  accountCount: 0
-});
-const companyName = ref('');
-const getUnitText = () => {
-  const unitMap = { 1: '元', 1000: '千元', 10000: '万元' };
-  return unitMap[queryParams.unit] || '元';
-};
-// 计算金额单位显示文本
-// 生成报表
+import { useGeneratedReport, formatReportAmount as formatAmount, requireReportRows, downloadReportWorkbook } from './useGeneratedReport'
+import NativeTableSelectionCell from '@/components/common/NativeTableSelectionCell.vue'
+import NativeTableSelectionSummary from '@/components/common/NativeTableSelectionSummary.vue'
+import { useNativeTableSelection } from '@/composables/useNativeTableSelection'
+
+const queryParams = reactive({ reportMonth: formatLocalMonth(new Date()), unit: 1 })
+const showAdvancedSearch = ref(false)
+const companyName = ref('')
+const { reportData, reportQuery, loading, printing, exporting, clearReport, loadReport, withSnapshot, isActive } = useGeneratedReport(() => [])
+const {
+  selectionCount, isRowSelected, allSelected, indeterminate,
+  toggleRowSelection, toggleAllSelection, clearSelection
+} = useNativeTableSelection(reportData)
+const unitText = computed(() => ReportHelper.getUnitText(reportQuery.value.unit))
+const calculateReportStats = data => {
+  const accounts = data.filter(item => item.type !== 'total')
+  const sum = key => accounts.reduce((total, item) => total + Number(item[key] ?? 0), 0)
+  const totalIncome = sum('currentMonthIncome')
+  const totalExpense = sum('currentMonthExpense')
+  return { totalIncome, totalExpense, netAmount: totalIncome - totalExpense, totalBalance: sum('currentMonthBalance'), accountCount: accounts.length }
+}
+const reportStats = computed(() => calculateReportStats(reportData.value))
 const generateReport = async () => {
-  if (!queryParams.reportMonth) {
-    ElMessage.warning('请选择报表月份');
-    return;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(queryParams.reportMonth || '')) {
+    ElMessage.warning('请选择有效的报表月份')
+    return
   }
-  loading.value = true;
   try {
-    // 将 reportMonth (YYYY-MM) 转换为 startDate 和 endDate
-    const [year, month] = queryParams.reportMonth.split('-');
-    const startDate = `${year}-${month}-01`;
-    // 计算月末日期
-    const lastDay = new Date(parseInt(year), parseInt(month), 0).getDate();
-    const endDate = `${year}-${month}-${String(lastDay).padStart(2, '0')}`;
-    // 调用后端API获取现金流量表数据
-    const response = await financeApi.reports.getCashFlow({
-      startDate,
-      endDate,
-      unit: queryParams.unit
-    });
-    // axios 拦截器已自动解包，response.data 直接是数据数组
-    if (response.data && Array.isArray(response.data)) {
-      reportData.value = response.data;
-      // 计算统计数据
-      calculateReportStats();
-      ElMessage.success('现金流量表生成成功');
-    } else {
-      throw new Error('获取数据失败');
-    }
+    const accepted = await loadReport(queryParams, params => {
+      const [year, month] = params.reportMonth.split('-')
+      const lastDay = new Date(Number(year), Number(month), 0).getDate()
+      return financeApi.reports.getCashFlow({ startDate: `${year}-${month}-01`, endDate: `${year}-${month}-${String(lastDay).padStart(2, '0')}`, unit: params.unit })
+    }, requireReportRows)
+    if (accepted) ElMessage.success('现金流量表生成成功')
   } catch (error) {
-    ElMessage.error(getApiErrorMessage(error, '获取现金流量表数据失败'));
-  } finally {
-    loading.value = false;
+    ElMessage.error(getApiErrorMessage(error, '获取现金流量表数据失败'))
   }
-};
-
-const resetQuery = () => {
-  queryParams.reportMonth = formatLocalMonth(new Date());
-  queryParams.unit = 1;
-  reportData.value = [];
-};
-// 格式化报表期间
-const formatReportPeriod = (reportMonth) => {
-  if (!reportMonth) return '';
-  const [year, month] = reportMonth.split('-');
-  return `${year}年${month}月`;
-};
-// 打印报表
+}
+const resetQuery = () => { clearReport(); Object.assign(queryParams, { reportMonth: formatLocalMonth(new Date()), unit: 1 }) }
+const formatReportPeriod = month => {
+  if (!month) return ''
+  const [year, value] = month.split('-')
+  return `${year}年${value}月`
+}
 const printReport = async () => {
-  if (!reportData.value.length) {
-    ElMessage.warning('没有可打印的数据');
-    return;
-  }
-
+  if (loading.value || !reportData.value.length) return
   try {
-    const html = await printService.generateByDefaultTemplate('finance', 'cash_flow_statement', {
-      report_period: formatReportPeriod(queryParams.reportMonth),
-      unit_text: getUnitText(),
-      total_income: formatAmount(reportStats.totalIncome),
-      total_expense: formatAmount(reportStats.totalExpense),
-      net_amount: formatAmount(reportStats.netAmount),
-      total_balance: formatAmount(reportStats.totalBalance),
-      account_count: reportStats.accountCount,
-      print_time: new Date().toLocaleString(),
-      items: reportData.value.map((item, index) => ({
-        index: index + 1,
-        name: item.name || '',
-        last_month_balance: formatAmount(item.lastMonthBalance),
-        current_month_income: formatAmount(item.currentMonthIncome),
-        current_month_expense: formatAmount(item.currentMonthExpense),
-        current_month_balance: formatAmount(item.currentMonthBalance)
-      }))
-    });
-    printService.previewDocument(html);
-    ElMessage.success('打印预览已打开');
+    await withSnapshot('print', async ({ data, query }) => {
+      const stats = calculateReportStats(data)
+      const html = await printService.generateByDefaultTemplate('finance', 'cash_flow_statement', {
+        report_period: formatReportPeriod(query.reportMonth), unit_text: ReportHelper.getUnitText(query.unit),
+        total_income: formatAmount(stats.totalIncome), total_expense: formatAmount(stats.totalExpense),
+        net_amount: formatAmount(stats.netAmount), total_balance: formatAmount(stats.totalBalance), account_count: stats.accountCount,
+        print_time: new Date().toLocaleString(),
+        items: data.map((item, index) => ({
+          index: index + 1, name: item.name || '', last_month_balance: formatAmount(item.lastMonthBalance),
+          current_month_income: formatAmount(item.currentMonthIncome), current_month_expense: formatAmount(item.currentMonthExpense), current_month_balance: formatAmount(item.currentMonthBalance)
+        }))
+      })
+      if (isActive()) { printService.previewDocument(html); ElMessage.success('打印预览已打开') }
+    })
   } catch (error) {
-    console.error('打印出纳月报表失败:', error);
-    ElMessage.error('打印出纳月报表失败');
+    console.error('打印出纳月报表失败:', error)
+    if (isActive()) ElMessage.error('打印出纳月报表失败')
   }
-};
-// 导出Excel
+}
 const exportExcel = async () => {
-  const ExcelJS = await loadExcelJS();
-  // 创建工作簿
-  const workbook = new ExcelJS.Workbook();
-  const worksheet = workbook.addWorksheet('出纳月报表');
-  // 准备报表数据
-  const rows = prepareCashierExcelData(reportData.value);
-  // 添加标题行
-  worksheet.addRow([companyName.value || '', '', '', '', '']);
-  worksheet.addRow(['出纳月报表', '', '', '', '']);
-  worksheet.addRow([formatReportPeriod(queryParams.reportMonth), '', '', '', '']);
-  worksheet.addRow(['', '', '', '', '']);
-  // 添加数据行
-  rows.forEach(row => {
-    worksheet.addRow([row.A, row.B, row.C, row.D, row.E]);
-  });
-  // 生成Excel文件并下载
-  const buffer = await workbook.xlsx.writeBuffer();
-  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  const url = window.URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `出纳月报表_${formatReportPeriod(queryParams.reportMonth)}.xlsx`;
-  link.click();
-  window.URL.revokeObjectURL(url);
-};
-// 准备现金流量表Excel数据
-const prepareCashierExcelData = (data) => {
-  const headerRow = {
-    A: '项目',
-    B: '上月结存',
-    C: '本月共收',
-    D: '本月共付',
-    E: '本月结存'
-  };
-  const rows = [headerRow];
-  data.forEach(item => {
-    const row = {
-      A: item.name,
-      B: formatAmount(item.lastMonthBalance),
-      C: formatAmount(item.currentMonthIncome),
-      D: formatAmount(item.currentMonthExpense),
-      E: formatAmount(item.currentMonthBalance)
-    };
-    rows.push(row);
-  });
-  return rows;
-};
-// 计算报表统计数据
-const calculateReportStats = () => {
-  if (!reportData.value || reportData.value.length === 0) {
-    // 重置统计数据
-    Object.assign(reportStats, {
-      totalIncome: 0,
-      totalExpense: 0,
-      netAmount: 0,
-      totalBalance: 0,
-      accountCount: 0
-    });
-    return;
+  if (loading.value || !reportData.value.length) return
+  const company = companyName.value
+  try {
+    await withSnapshot('export', async ({ data, query }) => {
+      const ExcelJS = await loadExcelJS()
+      if (!isActive()) return
+      const workbook = new ExcelJS.Workbook()
+      const worksheet = workbook.addWorksheet('出纳月报表')
+      worksheet.addRow([company])
+      worksheet.addRow(['出纳月报表'])
+      worksheet.addRow([formatReportPeriod(query.reportMonth)])
+      worksheet.addRow([`单位: ${ReportHelper.getUnitText(query.unit)}`])
+      worksheet.addRow([])
+      worksheet.addRow(['项目', '上月结存', '本月共收', '本月共付', '本月结存'])
+      data.forEach(item => worksheet.addRow([item.name, formatAmount(item.lastMonthBalance), formatAmount(item.currentMonthIncome), formatAmount(item.currentMonthExpense), formatAmount(item.currentMonthBalance)]))
+      worksheet.columns = [{ width: 30 }, ...Array.from({ length: 4 }, () => ({ width: 18 }))]
+      await downloadReportWorkbook(workbook, `出纳月报表_${query.reportMonth}.xlsx`, isActive)
+    })
+  } catch (error) {
+    console.error('导出Excel失败:', error)
+    if (isActive()) ElMessage.error('导出Excel失败')
   }
-  let totalIncome = 0;
-  let totalExpense = 0;
-  let totalBalance = 0;
-  reportData.value.forEach(item => {
-    // 排除合计行，避免重复计算
-    if (item.type === 'total') return;
-    totalIncome += item.currentMonthIncome || 0;
-    totalExpense += item.currentMonthExpense || 0;
-    totalBalance += item.currentMonthBalance || 0;
-  });
-  reportStats.totalIncome = totalIncome;
-  reportStats.totalExpense = totalExpense;
-  reportStats.netAmount = totalIncome - totalExpense;
-  reportStats.totalBalance = totalBalance;
-  reportStats.accountCount = reportData.value.length;
-};
-// 格式化金额
-const formatAmount = (amount) => {
-  if (amount === undefined || amount === null || amount === 0) return '-';
-  // 换算单位
-  const convertedAmount = amount / queryParams.unit;
-  // 格式化为千分位
-  return convertedAmount.toLocaleString('zh-CN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
-};
-// 页面加载时执行
+}
 onMounted(async () => {
   try {
-    const info = await printService.getCompanyInfo();
-    companyName.value = info.company_name || '';
-  } catch {
-    companyName.value = '';
-  }
-});
+    const info = await printService.getCompanyInfo()
+    if (isActive()) companyName.value = info.company_name || ''
+  } catch { if (isActive()) companyName.value = '' }
+})
 </script>
 <style scoped>
 .header-card {
@@ -376,8 +291,13 @@ onMounted(async () => {
   color: var(--color-text-regular);
 }
 /* 现金流量表表格样式 */
+.report-table-scroll {
+  min-width: 0;
+  overflow-x: auto;
+}
 .cashier-table {
   width: 100%;
+  min-width: 680px;
   border-collapse: collapse;
   margin-bottom: 30px;
   font-size: 12px;
@@ -400,14 +320,16 @@ onMounted(async () => {
 .amount-column {
   width: 120px;
 }
-.item-name {
+.cashier-table .item-name {
   text-align: left;
   padding-left: 12px;
 }
-.amount-cell {
+.cashier-table .amount-cell {
   text-align: right;
   padding-right: 12px;
+  white-space: nowrap;
   font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }
 .cash {
   background-color: var(--color-primary-light-9);
@@ -418,12 +340,15 @@ onMounted(async () => {
 /* 签名区域样式 */
 .signature-area {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-around;
+  gap: 20px 28px;
   margin-top: 40px;
   padding: 20px 0;
 }
 .signature-item {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 10px;
 }

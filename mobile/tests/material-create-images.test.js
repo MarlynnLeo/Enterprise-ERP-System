@@ -5,12 +5,12 @@ import CreateMaterial from '@/views/baseData/CreateMaterial.vue'
 import { baseDataApi } from '@/api'
 
 const actions = vi.hoisted(() => ({ back: vi.fn(), upload: vi.fn() }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: {} }), useRouter: () => ({ back: actions.back }) }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ params: {} }), useRouter: () => ({ back: actions.back }), onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn() }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
 vi.mock('@/api', () => ({
   baseDataApi: Object.fromEntries([
     'getCategories', 'getUnits', 'getProductCategoryOptions', 'getMaterialSources',
-    'getInspectionMethods', 'getLocations', 'createMaterial', 'updateMaterial'
+    'getInspectionMethods', 'getLocations', 'getUsersList', 'createMaterial', 'updateMaterial'
   ].map(name => [name, vi.fn(async () => ({ data: [] }))])),
   systemApi: { getUsers: vi.fn(async () => ({ data: [] })) }
 }))

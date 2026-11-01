@@ -1,7 +1,9 @@
+import './helpers/registerBusinessTable'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { computed, defineComponent, h, inject, provide } from 'vue'
 import InventoryOutbound from '@/views/inventory/InventoryOutbound.vue'
+import AppDialog from '@/components/ui/AppDialog.vue'
 import { getInboundOutboundStatusColor, getInboundOutboundStatusText } from '@/constants/systemConstants'
 
 const mocks = vi.hoisted(() => ({
@@ -50,7 +52,7 @@ const paginationStub = {
   template: '<div />',
 }
 const tableStub = defineComponent({
-  props: ['data'],
+  props: ['data', 'rowKey'],
   emits: ['selection-change', 'row-click'],
   setup(props, { slots, emit, expose }) {
     expose({ clearSelection: () => emit('selection-change', []) })
@@ -76,7 +78,12 @@ const listCalls = () => mocks.get.mock.calls.filter(([url]) => url === '/invento
 const latestQuery = () => listCalls().at(-1)[1].params
 const mainTable = () => wrapper.find('.rendered-table')
 const detailDialog = () => wrapper.find('[data-dialog="出库单详情"]')
-const detailButtons = () => detailDialog().findAll('footer button').map(button => button.text())
+const detailButtons = () => detailDialog().findAll('footer button').map(button => button.text()).filter(text => !['上一条', '下一条'].includes(text))
+const selectMainRow = async (index = 0) => {
+  const table = wrapper.findComponent(tableStub)
+  table.vm.$emit('row-click', table.props('data')[index], { property: 'outboundNo' }, { target: document.createElement('td') })
+  await flushPromises()
+}
 
 beforeEach(() => {
   Object.values(mocks).forEach(mock => mock.mockReset())
@@ -103,10 +110,11 @@ afterEach(() => wrapper?.unmount())
 const openPage = async () => {
   wrapper = mount(InventoryOutbound, {
     global: {
+      components: { AppDialog },
       stubs: {
         PageHeader: true, FinanceQueryCard: queryCardStub, EmptyState: true, TableRowActions: slotStub,
         InventoryApprovalPanel: true, InventoryBatchApproval: true,
-        AppDialog: {
+        ElDialog: {
           props: ['modelValue', 'title'],
           template: '<section v-if="modelValue" :data-dialog="title"><slot /><footer><slot name="footer" /></footer></section>',
         },
@@ -136,7 +144,8 @@ describe('outbound interaction parity with inbound', () => {
     await openPage()
     const table = wrapper.findComponent(tableStub)
     const selection = table.findAllComponents(columnStub).find(column => column.props('type') === 'selection')
-    expect(table.attributes('row-key')).toBe('id')
+    expect(wrapper.findComponent({ name: 'BusinessTable' }).props('rowKey')).toBe('id')
+    expect(table.props('rowKey')(table.props('data')[0])).toBe(String(rows[0].id))
     for (const row of rows) expect(selection.props('selectable')(row)).toBe(true)
     table.vm.$emit('selection-change', rows)
     await flushPromises()
@@ -324,6 +333,9 @@ describe('outbound interaction parity with inbound', () => {
   ])('confirms %s → %s once, enforces the action permission, and refreshes the list', async (status, nextStatus, title, permission) => {
     rows[0].status = status
     await openPage()
+    expect(wrapper.findAllComponents(popconfirmStub)).toHaveLength(0)
+    await selectMainRow()
+    expect(wrapper.vm.viewDialogVisible).toBe(false)
     const confirmation = wrapper.findAllComponents(popconfirmStub).find(item => item.props('title') === title)
     expect(confirmation.find('button').attributes('data-permission')).toBe(permission)
     confirmation.vm.$emit('confirm')
@@ -376,10 +388,10 @@ describe('outbound interaction parity with inbound', () => {
   })
 
   test.each([
-    ['draft', undefined, ['编辑', '删除', '关闭', '打印']],
-    ['confirmed', undefined, ['编辑', '关闭', '打印']],
-    ['partial_completed', 'pending', ['补发', '关闭', '打印']],
-    ['completed', 'approved', ['申请撤销', '关闭', '打印']],
+    ['draft', undefined, ['编辑', '删除', '确认', '取消', '关闭', '打印']],
+    ['confirmed', undefined, ['编辑', '完成', '取消', '关闭', '打印']],
+    ['partial_completed', 'pending', ['补发', '撤销', '关闭', '打印']],
+    ['completed', 'approved', ['撤销', '关闭', '打印']],
   ])('offers the appropriate detail footer for %s / %s', async (status, financeStatus, expected) => {
     Object.assign(rows[0], { status, financeStatus })
     await openPage()
@@ -388,26 +400,26 @@ describe('outbound interaction parity with inbound', () => {
     expect(detailButtons()).toEqual(expected)
   })
 
-  test('clears the previous details and finance actions while another document loads', async () => {
+  test('preserves previous details while blocking finance actions during another document load', async () => {
     Object.assign(rows[0], { outboundNo: 'OUT-OLD', status: 'completed', financeStatus: 'approved', productionTaskCode: 'TASK-OLD' })
     await openPage()
     await wrapper.vm.handleView(rows[0])
     await flushPromises()
-    expect(detailButtons()).toContain('申请撤销')
+    expect(detailButtons()).toContain('撤销')
     let finishDetail
     mocks.get.mockImplementationOnce(() => new Promise(resolve => { finishDetail = resolve }))
     const view = wrapper.vm.handleView({ id: 12 })
     await flushPromises()
-    expect(wrapper.vm.currentOutbound.id).toBeUndefined()
-    expect(wrapper.vm.currentOutbound.financeStatus).toBeUndefined()
-    expect(detailDialog().text()).not.toContain('OUT-OLD')
-    expect(detailButtons()).not.toContain('申请撤销')
+    expect(wrapper.vm.currentOutbound.id).toBe(11)
+    expect(wrapper.vm.currentOutbound.financeStatus).toBe('approved')
+    expect(detailDialog().text()).toContain('OUT-OLD')
+    expect(detailButtons()).not.toContain('撤销')
     finishDetail({ data: { id: 12, outboundNo: 'OUT-NEW', status: 'draft', items: [] } })
     await view
     await flushPromises()
     expect(detailDialog().text()).toContain('OUT-NEW')
     expect(wrapper.vm.currentOutbound.productionTaskCode).toBeUndefined()
-    expect(detailButtons()).toEqual(['编辑', '删除', '关闭', '打印'])
+    expect(detailButtons()).toEqual(['编辑', '删除', '确认', '取消', '关闭', '打印'])
   })
 
   test('prevents duplicate saves while the first update is pending', async () => {

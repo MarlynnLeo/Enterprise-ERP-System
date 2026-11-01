@@ -40,6 +40,7 @@ const makeForm = () => {
     items: [{ materialId: 1, quantity: 5, unitPrice: 100, taxRate: 0.13 }],
   })
   state.dialogVisible.value = true
+  state.formRef.value = { validate: vi.fn().mockResolvedValue(true) }
   return { state, refresh }
 }
 

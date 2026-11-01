@@ -1,3 +1,4 @@
+import { getBusinessDate } from '@/utils/format'
 /**
  * 财务管理 API 模块
  *
@@ -66,7 +67,7 @@ export const financeApi = {
     if (typeof console !== 'undefined' && console.warn) {
       console.warn('[financeApi.rejectEntry] 已废弃，请改用 reverseEntry，避免误当作草稿驳回')
     }
-    const today = new Date().toISOString().slice(0, 10)
+    const today = getBusinessDate()
     const payload =
       typeof reason === 'object' && reason !== null
         ? reason
@@ -151,6 +152,10 @@ export const financeApi = {
     return api.get(`/finance/ap/payments/${id}`)
   },
 
+  getAPPaymentAccounts(params) {
+    return api.get('/finance/ap/payments/accounts', { params })
+  },
+
   createAPPayment(data) {
     return api.post('/finance/ap/payments', data)
   },
@@ -207,6 +212,10 @@ export const financeApi = {
     return api.get('/finance/cash-transactions', { params })
   },
 
+  getCashTransactionOptions() {
+    return api.get('/finance/cash-transactions/options')
+  },
+
   getBankTransactions(params) {
     return api.get('/finance/bank-transactions', { params })
   },
@@ -227,6 +236,22 @@ export const financeApi = {
     return api.get(`/finance/cash-transactions/${id}`)
   },
 
+  submitCashTransaction(id) {
+    return api.put(`/finance/cash-transactions/${id}/submit`)
+  },
+
+  approveCashTransaction(id) {
+    return api.put(`/finance/cash-transactions/${id}/approve`)
+  },
+
+  rejectCashTransaction(id, reason) {
+    return api.put(`/finance/cash-transactions/${id}/reject`, { reason })
+  },
+
+  voidCashTransaction(id, reason) {
+    return api.post(`/finance/cash-transactions/${id}/void`, { reason })
+  },
+
   getReconciliation(params) {
     return api.get('/finance/cash/reconciliation/unreconciled', { params })
   },
@@ -234,7 +259,7 @@ export const financeApi = {
   // 财务报表
   getBalanceSheet(params) {
     // 资产负债表需要 reportDate 参数
-    const reportDate = params?.reportDate || new Date().toISOString().split('T')[0]
+    const reportDate = params?.reportDate || getBusinessDate()
     return api.get('/finance/reports/balance-sheet', { params: { ...params, reportDate } })
   },
 
@@ -243,7 +268,7 @@ export const financeApi = {
     const now = new Date()
     const startDate =
       params?.startDate || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
-    const endDate = params?.endDate || now.toISOString().split('T')[0]
+    const endDate = params?.endDate || getBusinessDate(now)
     return api.get('/finance/reports/income-statement', {
       params: { ...params, startDate, endDate }
     })
@@ -254,7 +279,7 @@ export const financeApi = {
     const now = new Date()
     const startDate =
       params?.startDate || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
-    const endDate = params?.endDate || now.toISOString().split('T')[0]
+    const endDate = params?.endDate || getBusinessDate(now)
     return api.get('/finance/reports/cash-flow', { params: { ...params, startDate, endDate } })
   },
 

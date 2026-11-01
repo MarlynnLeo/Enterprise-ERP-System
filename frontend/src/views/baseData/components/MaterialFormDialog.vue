@@ -1,18 +1,21 @@
 <template>
   <AppDialog
     :model-value="modelValue"
-    @update:model-value="val => emit('update:modelValue', val)"
+    @update:model-value="handleVisibilityChange"
     :title="title"
     mode="form"
     wide
-    @open="handleOpen"
+    :show-close="!submitting"
+    :close-on-click-modal="!submitting"
+    :close-on-press-escape="!submitting"
     @close="handleClose"
+    @closed="!modelValue && resetForm()"
   >
-    <el-form :model="form" :rules="rules" ref="formRef" label-width="95px">
+    <el-form :model="form" :disabled="submitting" :rules="rules" ref="formRef" label-width="95px">
       <!-- 物料大类和物料编码 -->
       <el-row :gutter="16">
         <el-col :span="12">
-          <el-form-item label="物料大类" prop="productCategoryId">
+          <el-form-item label="物料大类" prop="categoryId">
             <el-cascader
               v-model="productCategoryCascaderValue"
               :options="productCategoryOptions"
@@ -302,6 +305,7 @@
 
       <el-form-item label="上传附件">
         <el-upload
+          :disabled="submitting"
           action="#"
           :auto-upload="false"
           :on-change="handleAttachmentChange"
@@ -319,8 +323,8 @@
     </el-form>
     <template #footer>
       <span class="dialog-footer">
-        <el-button @click="handleClose">取消</el-button>
-        <el-button type="primary" @click="submitForm">确定</el-button>
+        <el-button :disabled="submitting" @click="handleClose">取消</el-button>
+        <el-button type="primary" @click="submitForm" :loading="submitting">确定</el-button>
       </span>
     </template>
     </AppDialog>
@@ -336,6 +340,7 @@ import { materialApi } from '@/api/material'
 import { useFinanceStore } from '@/stores/finance'
 import { MATERIAL_TYPE_OPTIONS, normalizeMaterialType } from '@/utils/materialTypes'
 import { parseDataObject } from '@/utils/responseParser'
+import { useDialogFormSession } from '@/composables/useDialogFormSession'
 
 const financeStore = useFinanceStore()
 financeStore.loadSettings()
@@ -358,7 +363,10 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'success', 'search-suppliers'])
 
 const formRef = ref(null)
-const submitting = ref(false)
+const { submitting, beginSubmission, captureSession, invalidate } = useDialogFormSession(props)
+let codeRequest = 0
+let supplierRequest = 0
+let attachmentRequest = 0
 const supplierLoading = ref(false)
 const filteredSupplierOptions = ref([])
 const productCategoryCascaderValue = ref(null)
@@ -458,11 +466,15 @@ const attachmentFileList = ref([])
 
 // 附件选择
 const handleAttachmentChange = (file, fileList) => {
+  if (submitting.value) return
+  attachmentRequest += 1
   attachmentFileList.value = fileList
 }
 
 // 附件移除
 const handleAttachmentRemove = (file, fileList) => {
+  if (submitting.value) return
+  attachmentRequest += 1
   attachmentFileList.value = fileList
 }
 
@@ -534,8 +546,9 @@ const fillFormData = (data) => {
   productCategoryCascaderValue.value = form.categoryId
 
   if (!data.id && form.categoryId) {
+    const isCurrent = captureSession()
     nextTick(() => {
-      regenerateMaterialCode()
+      if (isCurrent()) regenerateMaterialCode()
     })
   }
   if (data.id) {
@@ -547,8 +560,11 @@ const fillFormData = (data) => {
 
 // 加载已有附件（编辑模式）
 const loadExistingAttachments = async (materialId) => {
+  const request = ++attachmentRequest
+  const isCurrent = captureSession()
   try {
     const res = await materialApi.getMaterialAttachments(materialId)
+    if (!isCurrent() || request !== attachmentRequest || String(form.id) !== String(materialId)) return
     const list = res?.data || res
     const items = Array.isArray(list) ? list : (list?.data || [])
     attachmentFileList.value = items.map(a => ({
@@ -557,49 +573,28 @@ const loadExistingAttachments = async (materialId) => {
       // 没有raw属性表示是已存在的附件，submitForm中会跳过
     }))
   } catch {
-    attachmentFileList.value = []
-  }
-}
-
-// 使用 watch 监听 editData 变化，确保数据正确填充
-// immediate: true 确保组件首次渲染时就执行
-watch(() => props.editData, (newData) => {
-  if (props.modelValue && newData) {
-    nextTick(() => {
-      fillFormData(newData)
-    })
-  }
-}, { immediate: true, deep: true })
-
-// 监听对话框打开状态
-watch(() => props.modelValue, (visible) => {
-  if (visible && props.editData) {
-    nextTick(() => {
-      fillFormData(props.editData)
-    })
-  } else if (!visible) {
-    resetForm()
-  }
-})
-
-const handleOpen = () => {
-  // 保留此方法作为备用，主要数据填充已由 watch 处理
-  if (props.editData) {
-    fillFormData(props.editData)
+    if (isCurrent() && request === attachmentRequest && String(form.id) === String(materialId)) attachmentFileList.value = []
   }
 }
 
 const handleClose = () => {
+  if (submitting.value || !props.modelValue) return
+  invalidate()
   emit('update:modelValue', false)
-  resetForm()
+}
+const handleVisibilityChange = (visible) => {
+  if (!visible) handleClose()
+  else emit('update:modelValue', true)
 }
 
 const resetForm = () => {
+  attachmentRequest += 1
   if (formRef.value) formRef.value.resetFields()
   Object.assign(form, createEmptyForm())
   filteredSupplierOptions.value = []
   productCategoryCascaderValue.value = null
   attachmentFileList.value = []
+  supplierLoading.value = false
 }
 
 const buildSubmitPayload = () => {
@@ -656,8 +651,12 @@ const applyPreviousMaterial = (data) => {
 }
 
 const promptCopyPreviousMaterial = async (categoryId) => {
+  const isCurrent = captureSession()
+  const code = form.code
+  const canApply = () => isCurrent() && !submitting.value && !isEdit.value && form.categoryId === categoryId && form.code === code
   try {
     const res = await materialApi.getLatestMaterialByCategory({ categoryId })
+    if (!canApply()) return
     const previous = parseDataObject(res)
     if (!previous || !previous.id) return
 
@@ -672,15 +671,18 @@ const promptCopyPreviousMaterial = async (categoryId) => {
         distinguishCancelAndClose: true
       }
     )
+    if (!canApply()) return
     applyPreviousMaterial(previous)
     ElMessage.success(`已复制物料 ${label} 的信息，请核对后保存`)
   } catch (error) {
+    if (!canApply()) return
     if (error === 'cancel' || error === 'close') return
     console.error('获取上一物料失败:', error)
   }
 }
 
 const handleCascaderChange = async (value) => {
+  if (submitting.value || !props.modelValue) return
   form.categoryId = value || null
   if (value) {
     syncProductCategoryFromLeaf(value)
@@ -776,13 +778,20 @@ const generateMaterialCode = async (selectedCategoryId) => {
 
 // 手动重新生成物料编码
 const regenerateMaterialCode = async (options = {}) => {
+  if (submitting.value || !props.modelValue || isEdit.value) return false
   if (!form.categoryId) {
     if (!options.silent) ElMessage.warning('请先选择物料大类')
     return false
   }
 
+  const request = ++codeRequest
+  const isCurrent = captureSession()
+  const categoryId = form.categoryId
+  const previousCode = form.code
+  const canApply = () => isCurrent() && request === codeRequest && !submitting.value && form.categoryId === categoryId && form.code === previousCode
   try {
-    const generatedCode = await generateMaterialCode(form.categoryId)
+    const generatedCode = await generateMaterialCode(categoryId)
+    if (!canApply()) return false
     if (generatedCode) {
       form.code = generatedCode
       if (!options.silent) {
@@ -791,6 +800,7 @@ const regenerateMaterialCode = async (options = {}) => {
       return true
     }
   } catch (error) {
+    if (!canApply()) return false
     console.error('生成物料编码失败:', error)
     ElMessage.error(getApiErrorMessage(error, '生成编码失败'))
   }
@@ -798,8 +808,12 @@ const regenerateMaterialCode = async (options = {}) => {
 }
 
 const searchSuppliers = (query) => {
+  if (submitting.value || !props.modelValue) return
+  const request = ++supplierRequest
+  const isCurrent = captureSession()
   supplierLoading.value = true
   emit('search-suppliers', query, (options) => {
+    if (!isCurrent() || request !== supplierRequest || submitting.value) return
     const list = Array.isArray(options) ? options : []
     const currentId = toId(form.supplierId)
     if (currentId && !list.some((item) => Number(item.id) === Number(currentId))) {
@@ -814,57 +828,61 @@ const searchSuppliers = (query) => {
 
 const submitForm = async () => {
   if (!formRef.value) return
-  await formRef.value.validate(async (valid) => {
-    if (valid) {
-      submitting.value = true
-      try {
-        let materialId = form.id
-        const payload = buildSubmitPayload()
-        if (materialId) {
-          await materialApi.updateMaterial(materialId, payload)
-          ElMessage.success('更新成功')
-        } else {
-          const res = await materialApi.createMaterial(payload)
-          // 获取新创建物料的ID，用于上传附件
-          const resData = res?.data || res
-          materialId = resData?.id || resData?.data?.id
-          ElMessage.success('创建成功')
-        }
-
-        // 上传待处理的附件文件
-        if (materialId && attachmentFileList.value.length > 0) {
-          const pendingFiles = attachmentFileList.value.filter(f => f.raw) // 只上传新选择的文件
-          if (pendingFiles.length > 0) {
-            let uploadedCount = 0
-            for (const fileItem of pendingFiles) {
-              try {
-                const formData = new FormData()
-                formData.append('file', fileItem.raw)
-                await materialApi.uploadMaterialAttachment(materialId, formData)
-                uploadedCount++
-              } catch (uploadErr) {
-                console.error('附件上传失败:', fileItem.name, uploadErr)
-              }
-            }
-            if (uploadedCount > 0) {
-              ElMessage.success(`已上传 ${uploadedCount} 个附件`)
-            }
-            if (uploadedCount < pendingFiles.length) {
-              ElMessage.warning(`${pendingFiles.length - uploadedCount} 个附件上传失败`)
-            }
-          }
-        }
-
-        emit('success')
-        handleClose()
-      } catch (error) {
-        ElMessage.error(getApiErrorMessage(error, '操作失败'))
-      } finally {
-        submitting.value = false
-      }
+  const submission = beginSubmission()
+  if (!submission) return
+  supplierLoading.value = false
+  supplierRequest += 1
+  try {
+    const valid = await formRef.value.validate().catch(() => false)
+    if (!valid || !submission.isCurrent()) return
+    let materialId = form.id
+    const editing = !!materialId
+    const payload = buildSubmitPayload()
+    const pendingFiles = attachmentFileList.value.filter(file => file.raw).map(file => ({ name: file.name, raw: file.raw }))
+    if (materialId) {
+      await materialApi.updateMaterial(materialId, payload)
+    } else {
+      const res = await materialApi.createMaterial(payload)
+      const resData = res?.data || res
+      materialId = resData?.id || resData?.data?.id
     }
-  })
+
+    if (materialId && pendingFiles.length > 0) {
+      let uploadedCount = 0
+      for (const fileItem of pendingFiles) {
+        try {
+          const formData = new FormData()
+          formData.append('file', fileItem.raw)
+          await materialApi.uploadMaterialAttachment(materialId, formData)
+          uploadedCount++
+        } catch (uploadErr) {
+          console.error('附件上传失败:', fileItem.name, uploadErr)
+        }
+      }
+      if (submission.isCurrent() && uploadedCount > 0) ElMessage.success(`已上传 ${uploadedCount} 个附件`)
+      if (submission.isCurrent() && uploadedCount < pendingFiles.length) ElMessage.warning(`${pendingFiles.length - uploadedCount} 个附件上传失败`)
+    }
+
+    if (!submission.isCurrent()) return
+    ElMessage.success(editing ? '更新成功' : '创建成功')
+    submitting.value = false
+    handleClose()
+    emit('success')
+  } catch (error) {
+    if (!submission.isCurrent()) return
+    ElMessage.error(getApiErrorMessage(error, '操作失败'))
+  } finally {
+    submission.finish()
+  }
 }
+
+watch([() => props.modelValue, () => props.editData], ([visible, data]) => {
+  if (!visible) return
+  resetForm()
+  if (visible && data) fillFormData(data)
+  const isCurrent = captureSession()
+  nextTick(() => { if (isCurrent()) formRef.value?.clearValidate?.() })
+}, { immediate: true, deep: true })
 </script>
 
 <style scoped>

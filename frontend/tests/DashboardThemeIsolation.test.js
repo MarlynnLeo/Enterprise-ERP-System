@@ -4,10 +4,10 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { reactive, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import postcss from 'postcss'
-import { THEME_PRESET_LIST } from '@/config/themePresets'
+import { ALL_THEME_PRESET_LIST, normalizeThemeAppearance } from '@/config/themePresets'
 import { DASHBOARD_CONTEXT } from '@/views/dashboard/dashboardContext'
 import DashboardLayout from '@/views/dashboard/layouts/DashboardLayout.vue'
-import SharedDashboardLayout from '@/views/dashboard/layouts/SharedDashboardLayout.vue'
+import ClassicDashboardLayout from '@/views/dashboard/layouts/ClassicDashboardLayout.vue'
 import ClassicProductionPlanTable from '@/views/dashboard/components/classic/ProductionPlanTable.vue'
 import SharedProductionPlanTable from '@/views/dashboard/components/ProductionPlanTable.vue'
 
@@ -57,8 +57,8 @@ describe('dashboard theme isolation', () => {
     expect(wrapper.get('.plan-empty-state').text()).toContain('暂无生产计划')
   })
 
-  test('only classic uses its independent layout; every other preset shares one mounted layout', async () => {
-    themeState = reactive({ appearance: { preset: 'workspace' } })
+  test('keeps one classic layout through legacy theme migration and font changes while preserving navigation', async () => {
+    themeState = reactive({ appearance: normalizeThemeAppearance() })
     const context = fixture()
     wrapper = mount(DashboardLayout, {
       global: {
@@ -76,29 +76,29 @@ describe('dashboard theme isolation', () => {
     })
     expect(wrapper.find('.dashboard--classic .dashboard-content').exists()).toBe(true)
     expect(wrapper.find('.dashboard--shared').exists()).toBe(false)
-    let sharedInstance
-    for (const preset of THEME_PRESET_LIST.filter(item => item.id !== 'workspace')) {
-      themeState.appearance.preset = preset.id
+    const classicInstance = wrapper.getComponent(ClassicDashboardLayout).vm.$.uid
+    for (const preset of ALL_THEME_PRESET_LIST) {
+      themeState.appearance = normalizeThemeAppearance({ preset: preset.id, fontSize: 18 })
       await flushPromises()
-      expect(wrapper.find('.dashboard--classic').exists()).toBe(false)
-      expect(wrapper.findAll('.dashboard--shared .main-layout > .shared-row')).toHaveLength(3)
-      sharedInstance ??= wrapper.getComponent(SharedDashboardLayout).vm.$.uid
-      expect(wrapper.getComponent(SharedDashboardLayout).vm.$.uid).toBe(sharedInstance)
+      expect(wrapper.find('.dashboard--classic .dashboard-content').exists()).toBe(true)
+      expect(wrapper.find('.dashboard--shared').exists()).toBe(false)
+      expect(wrapper.getComponent(ClassicDashboardLayout).vm.$.uid).toBe(classicInstance)
     }
-    expect(context.refreshDashboardCharts).toHaveBeenCalledTimes(1)
+    expect(context.refreshDashboardCharts).not.toHaveBeenCalled()
     const previousMonth = wrapper.get('button[aria-label="上个月"]')
     const nextMonth = wrapper.get('button[aria-label="下个月"]')
     expect(previousMonth.attributes('type')).toBe('button')
     await previousMonth.trigger('click')
     await nextMonth.trigger('click')
     expect(context.changeMonth.mock.calls).toEqual([[-1], [1]])
-    await wrapper.get('.more-btn').trigger('click')
+    await wrapper.get('.calendar-today-btn').trigger('click')
     expect(context.goToTodoPage).toHaveBeenCalledTimes(1)
-    themeState.appearance.preset = 'workspace'
+    themeState.appearance = normalizeThemeAppearance({ fontSize: 12 })
     await flushPromises()
     expect(wrapper.find('.dashboard--classic .overview-metrics').exists()).toBe(true)
     expect(wrapper.find('.dashboard--shared').exists()).toBe(false)
-    expect(context.refreshDashboardCharts).toHaveBeenCalledTimes(2)
+    expect(wrapper.getComponent(ClassicDashboardLayout).vm.$.uid).toBe(classicInstance)
+    expect(context.refreshDashboardCharts).not.toHaveBeenCalled()
   })
 
   test.each([['classic', 'classic-price-panel.css'], ['shared', 'price-panel.css']])(

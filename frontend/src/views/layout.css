@@ -273,6 +273,8 @@ html.dark .app-shell {
 .header-left {
   display: flex;
   align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 12px;
 }
 /* ===== 图标按钮公共样式 ===== */
@@ -311,6 +313,7 @@ html.dark .app-shell {
 .header-right {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px;
 }
 .icon-button-wrapper {
@@ -345,6 +348,10 @@ html.dark .app-shell {
   border-width: 2px;
 }
 .username {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
   color: var(--el-text-color-primary);
 }
@@ -533,6 +540,51 @@ html.dark .app-shell {
 
   .header, #workspace-page {
     margin: 0;
+  }
+
+  .app-header {
+    padding-inline: 8px;
+    gap: 8px;
+  }
+
+  .app-header .header-left,
+  .app-header .header-right {
+    gap: 4px;
+  }
+
+  .app-header .toggle-sidebar,
+  .app-header .icon-button-wrapper {
+    flex-shrink: 0;
+  }
+
+  .app-header .username {
+    display: none;
+  }
+
+  .app-header .user-info {
+    padding-right: 2px;
+  }
+
+  .app-header .breadcrumb {
+    display: flex;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .app-header .breadcrumb .el-breadcrumb__item {
+    display: none;
+  }
+
+  .app-header .breadcrumb .el-breadcrumb__item:last-child {
+    display: block;
+    min-width: 0;
+  }
+
+  .app-header .breadcrumb .el-breadcrumb__inner {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

@@ -11,7 +11,12 @@ export function periodFieldDate(period, camel, snake) {
 
 export function isClosedPeriod(period) {
   const closed = period?.isClosed ?? period?.is_closed
-  return closed === true || closed === 1 || closed === '1'
+  return closed === true || closed === 1 || closed === '1' || closed === 'true'
+}
+
+export function isOpenPeriod(period) {
+  const closed = period?.isClosed ?? period?.is_closed
+  return Boolean(period?.id) && [false, 0, '0', 'false'].includes(closed)
 }
 
 export function selectPeriodForDate(list = [], now = new Date()) {

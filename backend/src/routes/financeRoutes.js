@@ -22,6 +22,7 @@ const apBatchController = require('../controllers/business/finance/apBatchContro
 const overdueController = require('../controllers/business/finance/overdueController');
 const bomPriceAdjustmentController = require('../controllers/business/finance/bomPriceAdjustmentController');
 const expenseController = require('../controllers/business/finance/expenseController');
+const settlementAccountsController = require('../controllers/business/finance/settlementAccountsController');
 // budgetController — 已迁移到 business/finance/budgetRoutes.js
 // 财务报表已统一由增强报表控制器提供真实数据
 const { authenticateToken } = require('../middleware/authEnhanced');
@@ -75,6 +76,11 @@ router.delete(
 );
 
 // 2. 费用记录管理
+router.get(
+  '/expenses/payment-accounts',
+  requirePermission('finance:expenses:pay'),
+  settlementAccountsController.getExpensePaymentAccounts
+);
 router.get(
   '/expenses/generate-number',
   requirePermission('finance:expenses:create'),
@@ -242,6 +248,18 @@ router.get(
   financeController.getEntryItems
 );
 router.post('/entries', requirePermission('finance:entries:create'), financeController.createEntry);
+
+router.post(
+  '/entries/batch-post',
+  requirePermission('finance:entries:approve'),
+  financeController.batchPostEntries
+);
+router.post(
+  '/entries/batch-approve',
+  requirePermission('finance:entries:approve'),
+  financeController.batchApproveEntries
+);
+
 router.patch(
   '/entries/:id/post',
   requirePermission('finance:entries:approve'),
@@ -379,6 +397,11 @@ router.post(
 );
 
 // 2. 付款管理
+router.get(
+  '/ap/payments/accounts',
+  requirePermission('finance:ap:pay'),
+  apController.getPaymentAccounts
+);
 router.get('/ap/payments', requirePermission('finance:ap:view'), apController.getPayments);
 router.get('/ap/payments/:id', requirePermission('finance:ap:view'), apController.getPaymentById);
 router.post('/ap/payments', requirePermission('finance:ap:pay'), apController.createPayment);
@@ -607,6 +630,11 @@ router.get(
 );
 
 // 资产操作
+router.get(
+  '/assets/disposal-accounts',
+  requirePermission('finance:assets:execute'),
+  settlementAccountsController.getAssetDisposalAccounts
+);
 router.get(
   '/assets/cost-sources',
   requirePermission('finance:assets:view'),
@@ -846,6 +874,11 @@ const {
 } = require('../middleware/validation/cashTransactionValidation');
 
 // 现金交易路由 - 使用主控制器的现金交易方法
+router.get(
+  '/cash-transactions/options',
+  requirePermission(['finance:cash:create', 'finance:cash:update']),
+  cashController.getCashTransactionOptions
+);
 router.get(
   '/cash-transactions/print-data',
   requirePermission('finance:cash:view'),

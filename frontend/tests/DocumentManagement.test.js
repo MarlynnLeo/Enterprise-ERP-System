@@ -1,13 +1,15 @@
+import './helpers/registerBusinessTable'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import DocumentManagement from '@/views/system/DocumentManagement.vue'
 
-const { getList, create, uploadFile } = vi.hoisted(() => ({
-  getList: vi.fn(), create: vi.fn(), uploadFile: vi.fn()
+const { getList, create, uploadFile, hasPermission } = vi.hoisted(() => ({
+  getList: vi.fn(), create: vi.fn(), uploadFile: vi.fn(), hasPermission: vi.fn()
 }))
 vi.mock('@/api/enhanced', () => ({ documentApi: { getList, create } }))
 vi.mock('@/api/common', () => ({ commonApi: { uploadFile } }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission }) }))
 vi.mock('element-plus/es/components/message/index', () => ({
   ElMessage: { error: vi.fn(), success: vi.fn(), warning: vi.fn() }
 }))
@@ -39,6 +41,7 @@ const open = () => {
 const click = (wrapper, text) => wrapper.findAll('button').find(button => button.text() === text).trigger('click')
 
 beforeEach(() => {
+  hasPermission.mockReset().mockReturnValue(true)
   getList.mockReset().mockResolvedValue({ data: { list: [], total: 41 } })
   create.mockReset().mockResolvedValue({ data: { id: 1 } })
   uploadFile.mockReset().mockResolvedValue({ data: { url: '/uploads/doc.pdf' } })

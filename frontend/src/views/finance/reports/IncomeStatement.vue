@@ -10,9 +10,9 @@
   <div class="module-page report-container">
     <PageHeader title="利润表" subtitle="查看收入与利润状况">
       <template #actions>
-<el-button type="primary" @click="generateReport" v-permission="'finance:reports:view'">生成报表</el-button>
-          <el-button v-permission="'finance:reports:view'" @click="printReport" :disabled="!reportData.length">打印报表</el-button>
-          <el-button v-permission="'finance:reports:view'" @click="exportExcel" :disabled="!reportData.length">导出Excel</el-button>
+<el-button type="primary" :loading="loading" @click="generateReport" v-permission="'finance:reports:view'">生成报表</el-button>
+          <el-button v-permission="'finance:reports:view'" @click="printReport" :loading="printing" :disabled="loading || !reportData.length">打印报表</el-button>
+          <el-button v-permission="'finance:reports:view'" @click="exportExcel" :loading="exporting" :disabled="loading || !reportData.length">导出Excel</el-button>
       </template>
     </PageHeader>
 
@@ -21,6 +21,7 @@
       :model="queryParams"
       :expanded="showAdvancedSearch"
       :loading="loading"
+      :search-loading="loading"
       @update:expanded="showAdvancedSearch = $event"
       @search="generateReport"
       @reset="resetQuery"
@@ -85,44 +86,48 @@
     <el-card class="data-card" v-loading="loading">
       <div class="report-title" v-if="reportData.length">
         <h1>利润表</h1>
-        <h3>{{ formatDateRange(queryParams.startDate, queryParams.endDate) }}</h3>
+        <h3>{{ formatDateRange(reportQuery.startDate, reportQuery.endDate) }}</h3>
         <h4>单位：{{ unitText }}</h4>
       </div>
 
       <!-- 报表主体 -->
       <div class="report-body" v-if="reportData.length">
         <el-table
-          :data="reportData"
+          :data="statementRows"
           class="w-full"
           :show-header="true"
           border
           row-key="id"
-          :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
         >
-          <el-table-column prop="name" label="项目" width="280"></el-table-column>
+          <el-table-column type="selection" width="45" fixed="left" />
+          <el-table-column prop="name" label="项目" width="280">
+            <template #default="scope">
+              <div :style="{ paddingLeft: `${scope.row.level * 16}px` }">{{ scope.row.name }}</div>
+            </template>
+          </el-table-column>
           <el-table-column label="行次" width="60">
             <template #default="scope">
               {{ scope.row.rowNum }}
             </template>
           </el-table-column>
-          <el-table-column prop="amount" :label="formatDateRange(queryParams.startDate, queryParams.endDate)">
+          <el-table-column prop="amount" :label="formatDateRange(reportQuery.startDate, reportQuery.endDate)">
             <template #default="scope">
               {{ formatAmount(scope.row.amount) }}
             </template>
           </el-table-column>
-          <el-table-column prop="compareAmount" :label="formatDateRange(queryParams.compareStartDate, queryParams.compareEndDate)" v-if="queryParams.enableCompare">
+          <el-table-column prop="compareAmount" :label="formatDateRange(reportQuery.compareStartDate, reportQuery.compareEndDate)" v-if="reportQuery.enableCompare">
             <template #default="scope">
               {{ formatAmount(scope.row.compareAmount) }}
             </template>
           </el-table-column>
-          <el-table-column label="变动" v-if="queryParams.enableCompare">
+          <el-table-column label="变动" v-if="reportQuery.enableCompare">
             <template #default="scope">
               <span :class="getChangeClass(scope.row.amount - scope.row.compareAmount)">
                 {{ formatAmount(scope.row.amount - scope.row.compareAmount) }}
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="变动率(%)" v-if="queryParams.enableCompare">
+          <el-table-column label="变动率(%)" v-if="reportQuery.enableCompare">
             <template #default="scope">
               <span :class="getChangeClass(scope.row.amount - scope.row.compareAmount)">
                 {{ calculateChangeRate(scope.row.amount, scope.row.compareAmount) }}
@@ -141,256 +146,113 @@
 </template>
 
 <script setup>
-import { getApiErrorMessage } from '@/utils/errorHandler'
-import { formatLocalDate } from '@/utils/format';
+import { ref, reactive, computed } from 'vue'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { financeApi } from '@/api'
+import printService from '@/services/printService'
+import { loadExcelJS } from '@/utils/lazyVendors'
+import { formatLocalDate } from '@/utils/format'
 import { ReportHelper } from '@/utils/commonHelpers'
+import { getApiErrorMessage } from '@/utils/errorHandler'
+import { useGeneratedReport, formatReportAmount as formatAmount, requireReportRows, validReportRange, downloadReportWorkbook } from './useGeneratedReport'
 
-import { ref, reactive, computed, onMounted } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index';
-import { financeApi } from '@/api';
-import printService from '@/services/printService';
-import { loadExcelJS } from '@/utils/lazyVendors';
-// 查询参数
-const queryParams = reactive({
-  startDate: formatLocalDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1)), // 默认为当月1日
-  endDate: formatLocalDate(new Date()), // 默认为今天
-  enableCompare: false,
-  compareStartDate: '',
-  compareEndDate: '',
-  unit: 1 // 默认单位为元
-});
-
-// 报表数据
-const reportData = ref([]);
-const loading = ref(false);
-const showAdvancedSearch = ref(false);
-
-// 计算金额单位显示文本（使用公共工具函数）
-const unitText = computed(() => ReportHelper.getUnitText(queryParams.unit));
-
-// 生成报表
+const defaultQuery = () => ({
+  startDate: formatLocalDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1)),
+  endDate: formatLocalDate(new Date()), enableCompare: false, compareStartDate: '', compareEndDate: '', unit: 1
+})
+const queryParams = reactive(defaultQuery())
+const showAdvancedSearch = ref(false)
+const { reportData, reportQuery, loading, printing, exporting, clearReport, loadReport, withSnapshot, isActive } = useGeneratedReport(() => [])
+const statementRows = computed(() => flattenIncomeRows(reportData.value))
+const unitText = computed(() => ReportHelper.getUnitText(reportQuery.value.unit))
 const generateReport = async () => {
-  if (!queryParams.startDate || !queryParams.endDate) {
-    ElMessage.warning('请选择报表开始和结束日期');
-    return;
+  if (!validReportRange(queryParams.startDate, queryParams.endDate)) {
+    ElMessage.warning('请选择有效的报表期间，开始日期不能晚于结束日期')
+    return
   }
-
-  if (queryParams.enableCompare && (!queryParams.compareStartDate || !queryParams.compareEndDate)) {
-    ElMessage.warning('已启用比较，请选择比较期间的开始和结束日期');
-    return;
+  if (queryParams.enableCompare && !validReportRange(queryParams.compareStartDate, queryParams.compareEndDate)) {
+    ElMessage.warning('请选择有效的比较期间，开始日期不能晚于结束日期')
+    return
   }
-
-  loading.value = true;
   try {
-    const response = await financeApi.reports.getIncomeStatement({
-      startDate: queryParams.startDate,
-      endDate: queryParams.endDate,
-      compareStartDate: queryParams.enableCompare ? queryParams.compareStartDate : '',
-      compareEndDate: queryParams.enableCompare ? queryParams.compareEndDate : '',
-      unit: queryParams.unit
-    });
-
-    // axios拦截器已经解包了ResponseHandler格式
-    // response.data 直接就是业务数据（数组）
-    reportData.value = Array.isArray(response.data) ? response.data : [];
-
-    if (reportData.value.length > 0) {
-      ElMessage.success('利润表生成成功');
-    } else {
-      ElMessage.warning('未查询到数据，请检查日期范围');
+    const accepted = await loadReport(queryParams, params => financeApi.reports.getIncomeStatement({
+      startDate: params.startDate, endDate: params.endDate, unit: params.unit,
+      compareStartDate: params.enableCompare ? params.compareStartDate : '',
+      compareEndDate: params.enableCompare ? params.compareEndDate : ''
+    }), requireReportRows)
+    if (accepted) {
+      if (reportData.value.length) ElMessage.success('利润表生成成功')
+      else ElMessage.warning('未查询到数据，请检查日期范围')
     }
   } catch (error) {
-    console.error('获取利润表数据失败:', error);
-    ElMessage.error('获取利润表数据失败: ' + (getApiErrorMessage(error, '未知错误')));
-    reportData.value = [];
-  } finally {
-    loading.value = false;
+    console.error('获取利润表数据失败:', error)
+    ElMessage.error('获取利润表数据失败: ' + getApiErrorMessage(error, '未知错误'))
   }
-};
-
-const resetQuery = () => {
-  queryParams.startDate = formatLocalDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-  queryParams.endDate = formatLocalDate(new Date());
-  queryParams.enableCompare = false;
-  queryParams.compareStartDate = '';
-  queryParams.compareEndDate = '';
-  queryParams.unit = 1;
-  reportData.value = [];
-};
-
-const flattenIncomeRows = (rows, level = 0, result = []) => {
-  rows.forEach((item) => {
-    result.push({ ...item, level });
-    if (Array.isArray(item.children) && item.children.length) {
-      flattenIncomeRows(item.children, level + 1, result);
-    }
-  });
-  return result;
-};
-
-// 打印报表
+}
+const resetQuery = () => { clearReport(); Object.assign(queryParams, defaultQuery()) }
+const flattenIncomeRows = (rows, level = 0) => rows.flatMap(({ children, hasChildren: _hasChildren, ...item }) => [
+  { ...item, level }, ...flattenIncomeRows(children || [], level + 1)
+])
 const printReport = async () => {
-  if (!reportData.value.length) {
-    ElMessage.warning('没有可打印的数据');
-    return;
-  }
-
+  if (loading.value || !reportData.value.length) return
   try {
-    const rows = flattenIncomeRows(reportData.value);
-    const html = await printService.generateByDefaultTemplate('finance', 'income_statement', {
-      report_period: formatDateRange(queryParams.startDate, queryParams.endDate),
-      compare_period: queryParams.enableCompare ? formatDateRange(queryParams.compareStartDate, queryParams.compareEndDate) : '',
-      unit_text: unitText.value,
-      print_time: new Date().toLocaleString(),
-      items: rows.map((item, index) => {
-        const changeAmount = (Number(item.amount) || 0) - (Number(item.compareAmount) || 0);
-        return {
-          index: index + 1,
-          name: `${item.level ? '  '.repeat(item.level) : ''}${item.name || ''}`,
-          row_num: item.rowNum || '',
-          amount: formatAmount(item.amount),
-          compare_amount: queryParams.enableCompare ? formatAmount(item.compareAmount) : '',
-          change_amount: queryParams.enableCompare ? formatAmount(changeAmount) : '',
-          change_rate: queryParams.enableCompare ? calculateChangeRate(item.amount, item.compareAmount) : ''
-        };
+    await withSnapshot('print', async ({ data, query }) => {
+      const html = await printService.generateByDefaultTemplate('finance', 'income_statement', {
+        report_period: formatDateRange(query.startDate, query.endDate),
+        compare_period: query.enableCompare ? formatDateRange(query.compareStartDate, query.compareEndDate) : '',
+        unit_text: ReportHelper.getUnitText(query.unit), print_time: new Date().toLocaleString(),
+        items: flattenIncomeRows(data).map((item, index) => ({
+          index: index + 1, name: `${'  '.repeat(item.level)}${item.name || ''}`, row_num: item.rowNum || '',
+          amount: formatAmount(item.amount), compare_amount: query.enableCompare ? formatAmount(item.compareAmount) : '',
+          change_amount: query.enableCompare ? formatAmount(item.amount - item.compareAmount) : '',
+          change_rate: query.enableCompare ? calculateChangeRate(item.amount, item.compareAmount) : ''
+        }))
       })
-    });
-    printService.previewDocument(html);
-    ElMessage.success('打印预览已打开');
+      if (isActive()) { printService.previewDocument(html); ElMessage.success('打印预览已打开') }
+    })
   } catch (error) {
-    console.error('打印利润表失败:', error);
-    ElMessage.error('打印利润表失败');
+    console.error('打印利润表失败:', error)
+    if (isActive()) ElMessage.error('打印利润表失败')
   }
-};
-
-// 导出Excel
+}
 const exportExcel = async () => {
-  const ExcelJS = await loadExcelJS();
-  // 创建工作簿
-  const workbook = new ExcelJS.Workbook();
-  const worksheet = workbook.addWorksheet('利润表');
-
-  // 准备报表数据
-  const rows = prepareExcelData(reportData.value);
-
-  // 添加标题行
-  worksheet.addRow(['利润表', '', '', '', '', '']);
-  worksheet.addRow([`报表期间: ${formatDateRange(queryParams.startDate, queryParams.endDate)}`, '', '', '', '', '']);
-  worksheet.addRow([`单位: ${unitText.value}`, '', '', '', '', '']);
-  worksheet.addRow(['', '', '', '', '', '']);
-
-  // 添加数据行
-  rows.forEach(row => {
-    worksheet.addRow([row.A, row.B, row.C, row.D, row.E, row.F]);
-  });
-
-  // 生成Excel文件并下载
-  const buffer = await workbook.xlsx.writeBuffer();
-  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  const url = window.URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `利润表_${queryParams.startDate}_${queryParams.endDate}.xlsx`;
-  link.click();
-  window.URL.revokeObjectURL(url);
-};
-
-// 准备Excel数据
-const prepareExcelData = (data) => {
-  const headerRow = { A: '项目', B: '行次', C: formatDateRange(queryParams.startDate, queryParams.endDate) };
-
-  if (queryParams.enableCompare) {
-    headerRow.D = formatDateRange(queryParams.compareStartDate, queryParams.compareEndDate);
-    headerRow.E = '变动';
-    headerRow.F = '变动率(%)';
+  if (loading.value || !reportData.value.length) return
+  try {
+    await withSnapshot('export', async ({ data, query }) => {
+      const ExcelJS = await loadExcelJS()
+      if (!isActive()) return
+      const workbook = new ExcelJS.Workbook()
+      const worksheet = workbook.addWorksheet('利润表')
+      worksheet.addRow(['利润表'])
+      worksheet.addRow([`报表期间: ${formatDateRange(query.startDate, query.endDate)}`])
+      worksheet.addRow([`单位: ${ReportHelper.getUnitText(query.unit)}`])
+      worksheet.addRow([])
+      const headers = ['项目', '行次', formatDateRange(query.startDate, query.endDate)]
+      if (query.enableCompare) headers.push(formatDateRange(query.compareStartDate, query.compareEndDate), '变动', '变动率(%)')
+      worksheet.addRow(headers)
+      flattenIncomeRows(data).forEach(item => {
+        const row = [`${'  '.repeat(item.level)}${item.name || ''}`, item.rowNum, formatAmount(item.amount)]
+        if (query.enableCompare) row.push(formatAmount(item.compareAmount), formatAmount(item.amount - item.compareAmount), calculateChangeRate(item.amount, item.compareAmount))
+        worksheet.addRow(row)
+      })
+      worksheet.columns = [{ width: 30 }, { width: 10 }, ...Array.from({ length: query.enableCompare ? 4 : 1 }, () => ({ width: 20 }))]
+      await downloadReportWorkbook(workbook, `利润表_${query.startDate}_${query.endDate}.xlsx`, isActive)
+    })
+  } catch (error) {
+    console.error('导出Excel失败:', error)
+    if (isActive()) ElMessage.error('导出Excel失败')
   }
-
-  const rows = [headerRow];
-
-  data.forEach(item => {
-    const row = {
-      A: item.name,
-      B: item.rowNum,
-      C: formatAmount(item.amount)
-    };
-
-    if (queryParams.enableCompare) {
-      const change = item.amount - item.compareAmount;
-      row.D = formatAmount(item.compareAmount);
-      row.E = formatAmount(change);
-      row.F = calculateChangeRate(item.amount, item.compareAmount);
-    }
-
-    rows.push(row);
-
-    // 处理子项
-    if (item.children && item.children.length) {
-      item.children.forEach(child => {
-        const childRow = {
-          A: '  ' + child.name,  // 增加缩进
-          B: child.rowNum,
-          C: formatAmount(child.amount)
-        };
-
-        if (queryParams.enableCompare) {
-          const childChange = child.amount - child.compareAmount;
-          childRow.D = formatAmount(child.compareAmount);
-          childRow.E = formatAmount(childChange);
-          childRow.F = calculateChangeRate(child.amount, child.compareAmount);
-        }
-
-        rows.push(childRow);
-      });
-    }
-  });
-
-  return rows;
-};
-
-// 格式化日期范围
-const formatDateRange = (startDate, endDate) => {
-  if (!startDate || !endDate) return '';
-
-  const start = new Date(startDate);
-  const end = new Date(endDate);
-
-  return `${start.getFullYear()}年${start.getMonth() + 1}月${start.getDate()}日 - ${end.getFullYear()}年${end.getMonth() + 1}月${end.getDate()}日`;
-};
-
-// 格式化金额
-const formatAmount = (amount) => {
-  if (amount === undefined || amount === null) return '-';
-
-  // 换算单位
-  const convertedAmount = amount / queryParams.unit;
-
-  // 格式化为千分位
-  return convertedAmount.toLocaleString('zh-CN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
-};
-
-// 计算变动率
+}
+const formatDateRange = (start, end) => {
+  if (!start || !end) return ''
+  const label = value => { const [year, month, day] = value.split('-').map(Number); return `${year}年${month}月${day}日` }
+  return `${label(start)} - ${label(end)}`
+}
 const calculateChangeRate = (current, compare) => {
-  if (compare === 0 || compare === null || compare === undefined) return 'N/A';
-
-  const rate = ((current - compare) / Math.abs(compare)) * 100;
-  return rate.toFixed(2) + '%';
-};
-
-// 获取变动金额的样式
-const getChangeClass = (change) => {
-  if (change > 0) return 'positive-change';
-  if (change < 0) return 'negative-change';
-  return '';
-};
-
-// 页面加载时执行
-onMounted(() => {
-  // 可以选择自动加载报表，也可以等用户点击按钮
-  // generateReport();
-});
+  if (compare == null || Number(compare) === 0 || !Number.isFinite(Number(current)) || !Number.isFinite(Number(compare))) return 'N/A'
+  return (((current - compare) / Math.abs(compare)) * 100).toFixed(2) + '%'
+}
+const getChangeClass = change => change > 0 ? 'positive-change' : change < 0 ? 'negative-change' : ''
 </script>
 
 <style scoped>

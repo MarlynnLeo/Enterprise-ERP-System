@@ -67,13 +67,20 @@
 
   /* 背景 */
   --color-bg-base: #FFFFFF;
-  --color-bg-page: #F4F7FB;
-  --color-bg-overlay: rgba(15, 23, 42, 0.45);
-  --color-bg-hover: #F0F4FA;
-  --color-bg-light: var(--color-bg-page);
-  --color-bg-section: var(--color-bg-base);
+  --color-bg-page: #F1F5F9;
+  --color-bg-overlay: rgba(15, 23, 42, 0.48);
+  --color-bg-hover: #EFF6FF;
+  --color-bg-light: #F8FAFC;
+  --color-bg-section: #F8FAFC;
+  --color-border: var(--color-border-base);
 
   /* 侧栏与顶栏差异；通用映射由 theme-compat 提供。 */
+  --shell-sidebar-bg: var(--color-bg-base);
+  --shell-header-bg: var(--color-bg-base);
+  --shell-accent: var(--color-primary);
+  --shell-control-hover-bg: var(--color-bg-hover);
+  --shell-control-border: var(--color-border-base);
+  --shell-radius-md: var(--radius-sm);
   --shell-sidebar-text: var(--color-text-regular);
   --shell-sidebar-text-muted: var(--color-text-muted);
   --shell-sidebar-hover-bg: var(--color-bg-hover);
@@ -81,25 +88,30 @@
   --shell-sidebar-active-text: var(--color-primary);
   --shell-sidebar-indicator-width: 3px;
   --shell-sidebar-active-shadow: none;
-  --shell-menu-icon-opacity: 0.85;
+  --shell-menu-icon-opacity: 0.88;
   --shell-menu-icon-opacity-hover: 1;
 
-  --shell-control-hover-shadow: none;
-  --shell-shadow: none;
-  --shell-shadow-hover: none;
+  --shell-control-hover-shadow: 0 1px 2px rgba(37, 99, 235, 0.08);
+  --shell-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shell-shadow-hover: 0 4px 12px rgba(15, 23, 42, 0.08);
 
-  --erp-table-fixed-header-bg: var(--color-bg-light);
-  --erp-table-fixed-striped-bg: #FAFCFE;
-  --theme-dialog-header-bg: var(--color-bg-base);
-  --theme-dialog-footer-bg: var(--color-bg-page);
-  --theme-dialog-shadow: none;
+  --erp-table-fixed-cell-bg: var(--color-bg-base);
+  --erp-table-fixed-header-bg: #F1F5F9;
+  --erp-table-header-image: linear-gradient(180deg, #F8FAFC 0%, #EEF2F7 100%);
+  --erp-table-fixed-hover-bg: #EFF6FF;
+  --erp-table-fixed-current-bg: #DBEAFE;
+  --erp-table-fixed-striped-bg: #F8FAFC;
+  --theme-dialog-radius: var(--radius-md);
+  --theme-dialog-header-bg: linear-gradient(180deg, #F8FAFC 0%, #FFFFFF 100%);
+  --theme-dialog-footer-bg: #F8FAFC;
+  --theme-dialog-shadow: 0 20px 40px -8px rgba(15, 23, 42, 0.18), 0 8px 16px -4px rgba(15, 23, 42, 0.08);
 
-  --theme-feature-card-bg: var(--color-bg-base);
+  --theme-feature-card-bg: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
   --theme-feature-card-color: var(--color-text-primary);
   --theme-feature-card-border: var(--color-border-base);
-  --theme-feature-card-shadow: none;
-  --theme-feature-card-hover-shadow: none;
-  --theme-feature-card-decor: none;
+  --theme-feature-card-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  --theme-feature-card-hover-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
+  --theme-feature-card-decor: radial-gradient(circle at 100% 0%, rgba(37, 99, 235, 0.06) 0%, transparent 70%);
 
   /* 紧凑间距 */
   --spacing-xs: 3px;
@@ -130,25 +142,25 @@
   --line-height-base: 1.5;
   --line-height-heading: 1.3;
 
-  /* 圆角：扁平化微圆角 */
-  --radius-sm: 2px;
-  --radius-md: 4px;
-  --radius-lg: 6px;
+  /* 圆角：现代工业级精致微圆角 */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
   --radius-round: 999px;
 
-  /* 阴影：纯粹扁平化，去除立体与浮层阴影 */
-  --shadow-sm: none;
-  --shadow-base: none;
-  --shadow-md: none;
-  --shadow-lg: none;
-  --shadow-xl: none;
-  --shadow-card: none;
-  --shadow-card-hover: none;
-  --shadow-inset: none;
-  --shadow-glow-primary: none;
-  --shadow-glow-success: none;
-  --shadow-glow-warning: none;
-  --shadow-glow-danger: none;
+  /* 阴影：克制、清爽的企业级微立体层次 */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-base: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 4px 10px -2px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 10px 24px -4px rgba(15, 23, 42, 0.12);
+  --shadow-xl: 0 16px 32px -6px rgba(15, 23, 42, 0.16);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-card-hover: 0 4px 12px rgba(37, 99, 235, 0.08);
+  --shadow-inset: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-glow-primary: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  --shadow-glow-success: 0 0 0 3px rgba(4, 120, 87, 0.12);
+  --shadow-glow-warning: 0 0 0 3px rgba(180, 83, 9, 0.12);
+  --shadow-glow-danger: 0 0 0 3px rgba(220, 38, 38, 0.12);
 
   --transition-fast: 0.12s;
   --transition-base: 0.2s;
@@ -178,16 +190,16 @@
   --el-disabled-border-color: var(--color-border-light);
   --theme-status-radius: var(--radius-sm);
   --theme-status-padding: 0 6px;
-  --theme-status-font-weight: 500;
+  --theme-status-font-weight: 600;
   --theme-status-primary-color: var(--color-primary-dark-2);
   --theme-status-success-color: var(--color-success-dark);
   --theme-status-warning-color: var(--color-warning-dark);
   --theme-status-danger-color: var(--color-danger-dark);
   --theme-status-info-color: var(--color-info-dark);
-  --workspace-rail-bg: #0284C7;
+  --workspace-rail-bg: linear-gradient(180deg, #1E3A8A 0%, #1E40AF 52%, #1D4ED8 100%);
   --workspace-rail-text: #FFFFFF;
-  --theme-button-primary-image: none;
-  --theme-button-primary-hover-image: none;
+  --theme-button-primary-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0) 100%);
+  --theme-button-primary-hover-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 100%);
   --theme-button-success-image: none;
   --theme-button-success-hover-image: none;
   --theme-button-warning-image: none;
@@ -197,7 +209,7 @@
   --theme-button-info-image: none;
   --theme-button-info-hover-image: none;
   --el-dialog-padding-primary: 14px;
-  --workspace-floating-shadow: none;
+  --workspace-floating-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
 }
 
 :root[data-theme="workspace"] body {
@@ -212,13 +224,13 @@
 :root[data-theme="workspace"] .el-card {
   border-radius: var(--radius-md) !important;
   border: 1px solid var(--color-border-base) !important;
-  box-shadow: none !important;
-  transition: border-color var(--transition-base);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--transition-base), box-shadow var(--transition-base);
 }
 
 :root[data-theme="workspace"] .el-card:hover {
-  box-shadow: none !important;
-  border-color: var(--color-border-dark) !important;
+  box-shadow: var(--shadow-card-hover);
+  border-color: var(--color-border-darker) !important;
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) {
@@ -484,18 +496,31 @@
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card,
-:root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card:hover,
 :root[data-theme="workspace"] .overview-page .stats-row > .el-col > .el-card.stat-card {
   height: auto !important;
-  min-height: 36px !important;
+  min-height: 40px !important;
   max-height: none !important;
   border: 0 !important;
+  border-left: 3px solid var(--stat-card-accent, var(--color-primary)) !important;
   border-right: 1px solid var(--color-border-light) !important;
   border-radius: 0 !important;
-  background: var(--color-bg-base) !important;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--stat-card-accent, var(--color-primary)) 4%, var(--color-bg-base)) 0%, var(--color-bg-base) 65%) !important;
   box-shadow: none !important;
   transform: none !important;
-  transition: background-color var(--transition-base);
+  transition: background var(--transition-base), border-color var(--transition-base);
+}
+
+:root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card:hover {
+  height: auto !important;
+  min-height: 40px !important;
+  max-height: none !important;
+  border: 0 !important;
+  border-left: 3px solid var(--stat-card-accent, var(--color-primary)) !important;
+  border-right: 1px solid var(--color-border-light) !important;
+  border-radius: 0 !important;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--stat-card-accent, var(--color-primary)) 9%, var(--color-bg-base)) 0%, var(--color-bg-base) 85%) !important;
+  box-shadow: none !important;
+  transform: none !important;
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) > .stat-card:last-child,
@@ -651,7 +676,9 @@
 }
 
 :root[data-theme="workspace"] .el-table th.el-table__cell {
-  color: var(--color-text-regular) !important;
+  color: var(--color-text-primary) !important;
+  font-weight: 600 !important;
+  border-bottom: 1px solid var(--color-border-darker) !important;
   box-shadow: none !important;
 }
 
@@ -660,6 +687,22 @@
   padding-left: 10px;
   font-size: inherit;
   font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* 财务序时簿工具栏与合计栏经典主题精修 */
+:root[data-theme="workspace"] .module-page:not(.dashboard-page) .journal-toolbar {
+  padding: 5px 12px !important;
+  margin-bottom: 0 !important;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+:root[data-theme="workspace"] .module-page:not(.dashboard-page) .journal-summary-bar {
+  margin-top: 8px !important;
+  padding: 6px 12px !important;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--color-primary-light-9) 0%, var(--color-bg-light) 100%) !important;
+  border: 1px solid var(--color-primary-light-7) !important;
+  border-left: 3px solid var(--color-primary) !important;
 }
 
 :root[data-theme="workspace"] .attendance-container .el-table .el-table__header th.el-table__cell > .cell {

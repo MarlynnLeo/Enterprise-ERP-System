@@ -4,7 +4,14 @@
  */
 
 const runtime = require('./runtime');
-const { db, logger, toLocalDateString } = runtime;
+const { db, logger, toLocalDateString, accountingConfig } = runtime;
+const { loadProfitLossAccountCategories } = require('../../../utils/finance/profitLossAccounts');
+const {
+  loadCashSettlementSources,
+  classifyCashSettlement,
+  invoiceNumberOf,
+} = require('./cashFlowSettlementSources');
+const { loadSettlementInvoiceLinks } = require('./cashFlowBusinessSources');
 
 module.exports = {
   /**
@@ -48,40 +55,13 @@ module.exports = {
         // 3. 获取资产负债表项目的期初期末余额用于计算变动
         const accountCodes = await this.getCashFlowAccountCodes();
 
-        // 4. 计算各项目变动
-        // 经营活动现金流项目
-        const depreciation = await this.getAccountChangeByCodes(
+        // 4. 按凭证计算经营性往来和非现金调整，不能只取 AR/AP/存货余额。
+        const operatingAdjustments = await this.getCashFlowOperatingAdjustments(
           connection,
-          accountCodes.depreciation,
-          periodStart,
-          endDate
-        ); // 累计折旧
-        const amortization = await this.getAccountChangeByCodes(
-          connection,
-          accountCodes.amortization,
-          periodStart,
-          endDate
-        ); // 累计摊销
-        const receivablesChange = await this.getAccountChangeByCodes(
-          connection,
-          accountCodes.receivables,
-          periodStart,
-          endDate
-        ); // 应收账款
-        const inventoryChange = await this.getAccountChangeByCodes(
-          connection,
-          accountCodes.inventory,
-          periodStart,
-          endDate
-        ); // 库存商品
-        const payablesChange = await this.getAccountChangeByCodes(
-          connection,
-          accountCodes.payables,
-          periodStart,
-          endDate
-        ); // 应付账款
-        // 预付账款
-        // 预收账款
+          startDate,
+          endDate,
+          accountCodes
+        );
 
         // 投资和筹资按已过账现金分录识别，转固、折旧、债转股等非现金变动不构成现金流。
         const cashMovements = await this.getCashFlowCashMovements(
@@ -90,6 +70,12 @@ module.exports = {
           endDate,
           accountCodes
         );
+        for (const group of ['investing', 'loans', 'capital']) {
+          for (const direction of ['inflow', 'outflow']) {
+            cashMovements[group][direction] +=
+              operatingAdjustments.settlementCashMovements[group][direction];
+          }
+        }
 
         // 5. 构建现金流量表数据
         const reportData = [];
@@ -124,7 +110,7 @@ module.exports = {
           name: '加：资产折旧、摊销',
           code: 'DEPRECIATION',
           rowNum: rowNum++,
-          amount: this.roundAmount(Math.abs(depreciation + amortization) / unit),
+          amount: this.roundAmount(operatingAdjustments.depreciation / unit),
           compareAmount: null,
           level: 1,
         });
@@ -135,7 +121,7 @@ module.exports = {
           name: '经营性应收项目的减少（增加以"-"号填列）',
           code: 'RECEIVABLES_CHANGE',
           rowNum: rowNum++,
-          amount: this.roundAmount(-receivablesChange / unit),
+          amount: this.roundAmount(operatingAdjustments.receivables / unit),
           compareAmount: null,
           level: 1,
         });
@@ -146,7 +132,7 @@ module.exports = {
           name: '存货的减少（增加以"-"号填列）',
           code: 'INVENTORY_CHANGE',
           rowNum: rowNum++,
-          amount: this.roundAmount(-inventoryChange / unit),
+          amount: this.roundAmount(operatingAdjustments.inventory / unit),
           compareAmount: null,
           level: 1,
         });
@@ -157,18 +143,63 @@ module.exports = {
           name: '经营性应付项目的增加（减少以"-"号填列）',
           code: 'PAYABLES_CHANGE',
           rowNum: rowNum++,
-          amount: this.roundAmount(payablesChange / unit),
+          amount: this.roundAmount(operatingAdjustments.payables / unit),
           compareAmount: null,
           level: 1,
         });
 
-        // 计算经营活动现金流量净额
+        reportData.push({
+          id: 'taxes-increase',
+          name: '应交税费的增加（减少以"-"号填列）',
+          code: 'TAXES_CHANGE',
+          rowNum: rowNum++,
+          amount: this.roundAmount(operatingAdjustments.taxes / unit),
+          compareAmount: null,
+          level: 1,
+        });
+        reportData.push({
+          id: 'noncash-nonoperating',
+          name: '非现金投资、筹资业务及处置损益调整',
+          code: 'NONCASH_NONOPERATING',
+          rowNum: rowNum++,
+          amount: this.roundAmount(operatingAdjustments.noncashNonOperating / unit),
+          compareAmount: null,
+          level: 1,
+        });
+
+        reportData.push({
+          id: 'nonoperating-settlements',
+          name: '投资、筹资往来结算调整',
+          code: 'NONOPERATING_SETTLEMENTS',
+          rowNum: rowNum++,
+          amount: this.roundAmount(operatingAdjustments.nonOperatingSettlements / unit),
+          compareAmount: null,
+          level: 1,
+        });
+        if (operatingAdjustments.unclassifiedSettlements !== 0) {
+          reportData.push({
+            id: 'unclassified-settlements',
+            name: '用途待核对往来收付（暂不计入经营活动）',
+            code: 'UNCLASSIFIED_SETTLEMENTS',
+            rowNum: rowNum++,
+            amount: this.roundAmount(operatingAdjustments.unclassifiedSettlements / unit),
+            compareAmount: null,
+            level: 1,
+            isWarning: true,
+          });
+        }
+
+        // 各项调整都有对应分录，禁止用总账现金差额倒挤经营现金流。
         const operatingCashFlow =
           netProfit +
-          Math.abs(depreciation + amortization) -
-          receivablesChange -
-          inventoryChange +
-          payablesChange;
+          operatingAdjustments.depreciation +
+          operatingAdjustments.receivables +
+          operatingAdjustments.inventory +
+          operatingAdjustments.payables +
+          operatingAdjustments.taxes +
+          operatingAdjustments.noncashNonOperating +
+          operatingAdjustments.nonOperatingSettlements +
+          operatingAdjustments.unclassifiedSettlements;
         reportData.push({
           id: 'operating-total',
           name: '经营活动产生的现金流量净额',
@@ -294,8 +325,14 @@ module.exports = {
         const endingCash = await this.getCashBalance(connection, endDate, accountCodes);
         const totalCashFlow = endingCash - beginningCash;
         const reconciliationDifference = this.roundAmount(totalCashFlow - classifiedCashFlow);
+        const ambiguousEntryIds = [
+          ...new Set([
+            ...cashMovements.ambiguousEntryIds,
+            ...operatingAdjustments.ambiguousEntryIds,
+          ]),
+        ];
         const isReconciled =
-          Math.abs(reconciliationDifference) < 0.01 && cashMovements.ambiguousEntryIds.length === 0;
+          Math.abs(reconciliationDifference) < 0.01 && ambiguousEntryIds.length === 0;
         if (!isReconciled) {
           reportData.push({
             id: 'cash-reconciliation',
@@ -366,7 +403,9 @@ module.exports = {
             endingCash: this.roundAmount(endingCash / unit),
             reconciliationDifference: this.roundAmount(reconciliationDifference / unit),
             isReconciled,
-            ambiguousEntryIds: cashMovements.ambiguousEntryIds,
+            ambiguousEntryIds,
+            noncashAdjustmentEntryIds: operatingAdjustments.noncashAdjustmentEntryIds,
+            settlementClassificationEntryIds: operatingAdjustments.settlementClassificationEntryIds,
           },
           items: reportData,
         };
@@ -383,7 +422,16 @@ module.exports = {
     return {
       depreciation: await this.getConfiguredAccountCodes(['ACCUMULATED_DEPRECIATION']),
       amortization: await this.getConfiguredAccountCodes(['ACCUMULATED_AMORTIZATION']),
-      receivables: await this.getConfiguredAccountCodes(['ACCOUNTS_RECEIVABLE']),
+      receivables: await this.getConfiguredAccountCodes([
+        'ACCOUNTS_RECEIVABLE',
+        'PREPAYMENTS',
+        'OTHER_RECEIVABLES',
+      ]),
+      invoiceSettlements: await this.getConfiguredAccountCodes([
+        'ACCOUNTS_RECEIVABLE',
+        'ACCOUNTS_PAYABLE',
+      ]),
+      grir: await this.getConfiguredAccountCodes(['GR_IR']),
       inventory: await this.getConfiguredAccountCodes([
         'MATERIAL_PURCHASE',
         'RAW_MATERIALS',
@@ -393,8 +441,21 @@ module.exports = {
         'WIP',
         'OUTSOURCED_MATERIALS',
         'INVENTORY',
+        'PRODUCTION_COST',
+        'MANUFACTURING_EXPENSE',
       ]),
-      payables: await this.getConfiguredAccountCodes(['ACCOUNTS_PAYABLE']),
+      payables: await this.getConfiguredAccountCodes([
+        'ACCOUNTS_PAYABLE',
+        'ADVANCE_RECEIPTS',
+        'EMPLOYEE_PAYABLE',
+        'OTHER_PAYABLES',
+      ]),
+      taxes: await this.getConfiguredAccountCodes([
+        'TAX_PAYABLE',
+        'VAT_INPUT_TAX',
+        'VAT_OUTPUT_TAX',
+        'VAT_PAYABLE',
+      ]),
       fixedAssets: await this.getConfiguredAccountCodes(['FIXED_ASSETS']),
       fixedAssetImpairment: await this.getConfiguredAccountCodes([
         'FIXED_ASSET_IMPAIRMENT_ALLOWANCE',
@@ -411,6 +472,167 @@ module.exports = {
         'OTHER_MONETARY_ASSETS',
       ]),
     };
+  },
+
+  /**
+   * 间接法调整取自已过账分录的借贷净额，避免科目借贷方向、期初导入或
+   * 折旧绝对值掩盖冲回。非现金投资/筹资分录按凭证剔除，保留可追溯 ID。
+   */
+  async getCashFlowOperatingAdjustments(connection, startDate, endDate, accountCodes) {
+    const categories = await loadProfitLossAccountCategories(connection, accountingConfig, db);
+    const [rows] = await connection.execute(
+      `SELECT e.id AS entry_id, e.document_type, e.document_number, ei.account_id, ei.invoice_number, a.account_code,
+              ei.debit_amount, ei.credit_amount
+       FROM gl_entries e
+       JOIN gl_entry_items ei ON ei.entry_id = e.id
+       JOIN gl_accounts a ON a.id = ei.account_id
+       WHERE e.is_posted = 1 AND e.entry_date BETWEEN ? AND ?
+         AND COALESCE(e.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer')
+       ORDER BY e.id, ei.line_number`,
+      [startDate, endDate]
+    );
+    const settlementSources = await loadCashSettlementSources(
+      connection,
+      endDate,
+      accountCodes,
+      categories
+    );
+    const groups = {
+      depreciation: [...(accountCodes.depreciation || []), ...(accountCodes.amortization || [])],
+      receivables: accountCodes.receivables || [],
+      inventory: accountCodes.inventory || [],
+      payables: accountCodes.payables || [],
+      taxes: accountCodes.taxes || [],
+    };
+    const nonOperatingCodes = [
+      'fixedAssets',
+      'fixedAssetImpairment',
+      'intangibleAssets',
+      'constructionInProgress',
+      'fixedAssetClearing',
+      'shortLoans',
+      'longLoans',
+      'paidInCapital',
+    ].flatMap((key) => accountCodes[key] || []);
+    const matches = (code, prefixes) =>
+      prefixes.some((prefix) => String(code).startsWith(String(prefix)));
+    const empty = () => ({ depreciation: 0, receivables: 0, inventory: 0, payables: 0, taxes: 0 });
+    const entries = new Map();
+    for (const row of rows) {
+      const cents =
+        Math.round(Number(row.debit_amount || 0) * 100) -
+        Math.round(Number(row.credit_amount || 0) * 100);
+      if (!cents) continue;
+      const entry = entries.get(row.entry_id) || {
+        ...empty(),
+        cash: 0,
+        hasCashLine: false,
+        profit: 0,
+        nonOperating: false,
+        settlementLines: [],
+        otherNonSettlement: false,
+      };
+      if (matches(row.account_code, accountCodes.cashEquivalents || [])) {
+        entry.cash += cents;
+        entry.hasCashLine = true;
+      } else {
+        const category = categories.get(Number(row.account_id));
+        if (['income', 'cost', 'expense'].includes(category)) {
+          entry.profit -= cents;
+          entry.otherNonSettlement = true;
+        }
+        // 损益科目优先，避免旧科目体系的收入 5001 被 WIP 前缀重复计入。
+        else {
+          const group = Object.keys(groups).find((key) => matches(row.account_code, groups[key]));
+          if (group) entry[group] -= cents;
+          if (matches(row.account_code, nonOperatingCodes)) entry.nonOperating = true;
+          if (group === 'receivables' || group === 'payables') {
+            entry.settlementLines.push({
+              accountId: Number(row.account_id),
+              invoiceNumber: invoiceNumberOf(row),
+              requiresSource: matches(row.account_code, accountCodes.invoiceSettlements || []),
+              group,
+            });
+          } else entry.otherNonSettlement = true;
+        }
+      }
+      entries.set(row.entry_id, entry);
+    }
+    const total = {
+      ...empty(),
+      noncashNonOperating: 0,
+      nonOperatingSettlements: 0,
+      unclassifiedSettlements: 0,
+      ambiguousEntryIds: [],
+      noncashAdjustmentEntryIds: [],
+      settlementClassificationEntryIds: [],
+      settlementCashMovements: {
+        investing: { inflow: 0, outflow: 0 },
+        loans: { inflow: 0, outflow: 0 },
+        capital: { inflow: 0, outflow: 0 },
+      },
+    };
+    for (const [entryId, entry] of entries) {
+      const adjustment = Object.keys(groups).reduce((sum, key) => {
+        total[key] += entry[key];
+        return sum + entry[key];
+      }, 0);
+      if (!entry.hasCashLine && entry.nonOperating) {
+        // 例如转固/折旧资本化/报废/债转股，凭证没有现金分录，其损益与
+        // 营运资本影响必须剔除。这里使用该凭证的实际分录，不使用报表差额。
+        total.noncashNonOperating -= entry.profit + adjustment;
+        if (entry.profit + adjustment) total.noncashAdjustmentEntryIds.push(entryId);
+        // 赊购资产等混合往来还需原业务现金流用途，不能把后续 AP 支付默认为经营。
+        const identifiedSettlement =
+          entry.settlementLines.length > 0 &&
+          !entry.taxes &&
+          !entry.inventory &&
+          entry.settlementLines.every(
+            (line) =>
+              line.invoiceNumber &&
+              settlementSources.get(line.accountId)?.named.get(line.invoiceNumber)
+          );
+        if (
+          (entry.receivables || entry.payables || entry.taxes || entry.inventory) &&
+          !identifiedSettlement
+        ) {
+          total.ambiguousEntryIds.push(entryId);
+        }
+      }
+    }
+    const linkedInvoices = [...entries.values()].some(
+      (entry) =>
+        entry.hasCashLine &&
+        entry.settlementLines.some((line) => line.requiresSource && !line.invoiceNumber)
+    )
+      ? await loadSettlementInvoiceLinks(connection, startDate, endDate)
+      : new Map();
+    for (const [entryId, entry] of entries) {
+      const settlement = classifyCashSettlement(
+        entry,
+        settlementSources,
+        linkedInvoices.get(entryId)
+      );
+      if (!settlement) continue;
+      const adjustment = Object.keys(groups).reduce((sum, key) => sum + entry[key], 0);
+      if (settlement.group) {
+        total.nonOperatingSettlements -= entry.profit + adjustment;
+        total.settlementCashMovements[settlement.group][entry.cash > 0 ? 'inflow' : 'outflow'] +=
+          Math.abs(entry.cash) / 100;
+        total.settlementClassificationEntryIds.push(entryId);
+      } else {
+        total.unclassifiedSettlements -= entry.profit + adjustment;
+        total.ambiguousEntryIds.push(entryId);
+      }
+    }
+    for (const key of [
+      ...Object.keys(groups),
+      'noncashNonOperating',
+      'nonOperatingSettlements',
+      'unclassifiedSettlements',
+    ])
+      total[key] /= 100;
+    return total;
   },
 
   async getCashFlowCashMovements(connection, startDate, endDate, accountCodes) {

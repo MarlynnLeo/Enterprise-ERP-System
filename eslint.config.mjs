@@ -33,6 +33,14 @@ export default [
     },
   },
   {
+    files: ['backend/tests/**/*.js'],
+    languageOptions: {
+      globals: globals.jest,
+    },
+    // Existing test files also declare Jest globals inline; local redeclarations remain errors.
+    rules: { 'no-redeclare': ['error', { builtinGlobals: false }] },
+  },
+  {
     // 忽略的文件/目录
     ignores: [
       'node_modules/**',

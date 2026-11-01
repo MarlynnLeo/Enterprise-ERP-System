@@ -148,9 +148,9 @@ export const purchaseApi = {
     updateOrderItemsReceived: (id, items) => api.put(`/purchase/orders/${id}/items-received`, {
         items: normalizePurchaseReceivingItems(items),
     }),
-    receiveOrderWithInspection: (id, items) => api.post(`/purchase/orders/${id}/receive-with-inspection`, {
+    receiveOrderWithInspection: (id, items, idempotencyKey) => api.post(`/purchase/orders/${id}/receive-with-inspection`, {
         items: normalizePurchaseReceivingItems(items),
-    }),
+    }, { headers: { 'X-Idempotency-Key': idempotencyKey || createIdempotencyKey(`purchase-arrival:${id}`) } }),
     getOrderStats: () => api.get('/purchase/orders/statistics'),
 
     // 采购订单关联申请单

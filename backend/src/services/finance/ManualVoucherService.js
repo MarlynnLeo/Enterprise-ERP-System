@@ -445,7 +445,7 @@ class ManualVoucherService {
 
   static async loadPurchaseReceipt(receiptId) {
     const [rows] = await db.pool.execute(
-      `SELECT pr.*, COALESCE(pr.supplier_name, s.name) AS supplier_name
+      `SELECT pr.id, pr.receipt_no, pr.order_id, pr.order_no, pr.supplier_id, pr.supplier_name, pr.warehouse_id, pr.warehouse_name, pr.receipt_date, pr.operator, pr.inspection_id, pr.idempotency_key, pr.idempotency_hash, pr.active_inspection_key, pr.remarks, pr.total_amount, pr.total_tax_amount, pr.from_inspection, pr.status, pr.invoice_status, pr.created_at, pr.updated_at, pr.deleted_at, pr.created_by, COALESCE(pr.supplier_name, s.name) AS supplier_name
        FROM purchase_receipts pr
        LEFT JOIN suppliers s ON pr.supplier_id = s.id
        WHERE pr.id = ? AND pr.deleted_at IS NULL`,
@@ -456,7 +456,7 @@ class ManualVoucherService {
 
   static async loadSalesOutbound(outboundId) {
     const [rows] = await db.pool.execute(
-      `SELECT sob.*,
+      `SELECT sob.id, sob.outbound_no, sob.order_id, sob.delivery_date, sob.status, sob.remarks, sob.created_by, sob.created_at, sob.updated_at, sob.is_multi_order, sob.related_orders, sob.deleted_at, sob.total_amount,
               sob.delivery_date AS outbound_date,
               ord.customer_id,
               c.name AS customer_name,
@@ -472,7 +472,7 @@ class ManualVoucherService {
 
   static async loadSalesOrdersForOutbound(outboundId, headerOrderId = null) {
     const [fromItems] = await db.pool.execute(
-      `SELECT DISTINCT so.*, c.name AS customer_name
+      `SELECT DISTINCT so.id, so.order_no, so.customer_id, so.quotation_id, so.contract_code, so.total_amount, so.payment_terms, so.delivery_date, so.status, so.invoice_status, so.remarks, so.created_by, so.created_at, so.updated_at, so.is_locked, so.locked_at, so.locked_by, so.lock_reason, so.tax_rate, so.tax_amount, so.subtotal, so.deleted_at, c.name AS customer_name
        FROM sales_outbound_items sobi
        JOIN sales_orders so ON so.id = sobi.source_order_id AND so.deleted_at IS NULL
        LEFT JOIN customers c ON so.customer_id = c.id
@@ -483,7 +483,7 @@ class ManualVoucherService {
 
     if (headerOrderId) {
       const [header] = await db.pool.execute(
-        `SELECT so.*, c.name AS customer_name
+        `SELECT so.id, so.order_no, so.customer_id, so.quotation_id, so.contract_code, so.total_amount, so.payment_terms, so.delivery_date, so.status, so.invoice_status, so.remarks, so.created_by, so.created_at, so.updated_at, so.is_locked, so.locked_at, so.locked_by, so.lock_reason, so.tax_rate, so.tax_amount, so.subtotal, so.deleted_at, c.name AS customer_name
          FROM sales_orders so
          LEFT JOIN customers c ON so.customer_id = c.id
          WHERE so.id = ? AND so.deleted_at IS NULL`,
@@ -496,7 +496,7 @@ class ManualVoucherService {
 
   static async loadSalesOrder(orderId) {
     const [rows] = await db.pool.execute(
-      `SELECT so.*, c.name AS customer_name
+      `SELECT so.id, so.order_no, so.customer_id, so.quotation_id, so.contract_code, so.total_amount, so.payment_terms, so.delivery_date, so.status, so.invoice_status, so.remarks, so.created_by, so.created_at, so.updated_at, so.is_locked, so.locked_at, so.locked_by, so.lock_reason, so.tax_rate, so.tax_amount, so.subtotal, so.deleted_at, c.name AS customer_name
        FROM sales_orders so
        LEFT JOIN customers c ON so.customer_id = c.id
        WHERE so.id = ? AND so.deleted_at IS NULL`,
@@ -507,7 +507,7 @@ class ManualVoucherService {
 
   static async loadPurchaseOrder(orderId) {
     const [rows] = await db.pool.execute(
-      `SELECT po.*, COALESCE(po.supplier_name, s.name) AS supplier_name
+      `SELECT po.id, po.order_no, po.order_date, po.supplier_id, po.supplier_name, po.contract_code, po.expected_delivery_date, po.contact_person, po.contact_phone, po.total_amount, po.remarks, po.status, po.completion_percentage, po.created_at, po.updated_at, po.requisition_id, po.requisition_number, po.tax_rate, po.tax_amount, po.payment_term_days, po.subtotal, po.deleted_at, po.created_by, po.workflow_instance_id, po.workflow_status, po.workflow_error, po.metal_symbol, po.metal_price, po.metal_price_source, po.metal_price_date, po.metal_price_scheme_id, COALESCE(po.supplier_name, s.name) AS supplier_name
        FROM purchase_orders po
        LEFT JOIN suppliers s ON po.supplier_id = s.id
        WHERE po.id = ? AND po.deleted_at IS NULL`,

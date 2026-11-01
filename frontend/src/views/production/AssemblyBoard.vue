@@ -9,7 +9,7 @@
     </PageHeader>
 
     <el-card class="data-card mb-20">
-      <div class="flex-row gap-12">
+      <div class="task-query">
         <el-select v-model="selectedTaskId" filterable remote :remote-method="loadSelectableTasks" placeholder="按任务编号或产品搜索" class="task-selector">
           <el-option v-for="task in selectableTasks" :key="task.id" :value="task.id" :label="task.code + ' · ' + task.productName" />
         </el-select>
@@ -59,10 +59,10 @@
     </el-card>
 
     <!-- 任务进度 -->
-    <el-card class="data-card mt-md">
+    <el-card class="data-card mt-md journal-card">
       <h3 class="mb-md">装配任务进度</h3>
-      <el-table class="table-row-click" :data="boardData.taskProgress" border stripe v-if="boardData.taskProgress?.length"
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewTaskSteps(row.taskId))">
+      <BusinessTable ref="taskTableRef" title="装配看板" row-key="taskId" label-key="taskCode" class="table-row-click" :data="boardData.taskProgress" :loading="loading" border stripe v-if="boardData.taskProgress?.length"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewTaskSteps(row.taskId))">
         <el-table-column prop="taskCode" label="任务编号" width="140" />
         <el-table-column prop="productName" label="产品" min-width="150" />
         <el-table-column label="进度" min-width="250">
@@ -84,7 +84,7 @@
             <el-tag v-else type="info" size="small">等待中</el-tag>
           </template>
         </el-table-column>
-              </el-table>
+              </BusinessTable>
       <EmptyState v-else description="暂无进行中的装配任务" />
     </el-card>
 
@@ -94,13 +94,19 @@
       title="任务工序执行"
       mode="view"
       content-width="wide"
+      :loading="stepsLoading"
+      :detail-source="taskTableRef"
+      :detail-record="activeTaskId ? { taskId: activeTaskId } : null"
+      :detail-loading="!!executingId || generating || stepInfoVisible"
     >
       <el-steps :active="activeStepIndex" align-center finish-status="success" v-if="taskSteps.length" class="mb-24">
         <el-step v-for="s in taskSteps" :key="s.id" :title="s.stepName"
           :status="s.status === 'completed' ? 'finish' : s.status === 'in_progress' ? 'process' : s.status === 'skipped' ? 'error' : 'wait'" />
       </el-steps>
 
-      <el-table :data="taskSteps" border size="small">
+      <BusinessTable ref="stepsTableRef" title="任务工序" :data="taskSteps" :loading="stepsLoading" border size="small" @row-open="showStep"
+        :batch-actions="stepBatchActions" :batch-refresh="refreshAssemblySteps" :batch-loading="!!executingId || generating || verifying"
+        label-key="stepName">
         <el-table-column prop="sequence" label="序号" width="60" align="center" />
         <el-table-column prop="stepName" label="工序" width="140" />
         <el-table-column label="工位" width="100">
@@ -125,20 +131,18 @@
         <el-table-column label="完成时间" width="160">
           <template #default="{ row }">{{ row.completedAt || '-' }}</template>
         </el-table-column>
-        <el-table-column label="操作" min-width="290" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
+          <template #actions="{ row }">
             <TableRowActions>
-              <el-button size="small" @click="showStep(row)">作业要求</el-button>
               <el-button v-if="canExecute && row.status === 'pending'" size="small" type="primary" :loading="executingId === row.id" @click="executeStep(row, 'start')">开始</el-button>
               <el-button v-if="canExecute && row.status === 'in_progress'" size="small" type="success" :loading="executingId === row.id" @click="executeStep(row, 'complete')">完成</el-button>
               <el-button v-if="canExecute && row.status === 'pending'" size="small" type="warning" @click="skipStep(row)">跳过</el-button>
             </TableRowActions>
           </template>
-        </el-table-column>
-      </el-table>
-      <div v-if="!taskSteps.length" class="mt-md"><EmptyState description="此任务尚无工序" /><el-button v-if="canExecute" @click="generateSteps">生成任务工序</el-button></div>
+      </BusinessTable>
+      <div v-if="!stepsLoading && !taskSteps.length" class="mt-md"><EmptyState description="此任务尚无工序" /><el-button v-if="canExecute" :loading="generating" @click="generateSteps">生成任务工序</el-button></div>
     </AppDialog>
-    <AppDialog v-model="stepInfoVisible" title="工序作业要求" mode="view" content-width="wide">
+    <AppDialog v-model="stepInfoVisible" title="工序作业要求" mode="view" content-width="wide"
+      :detail-source="stepsTableRef" :detail-record="currentStep" :detail-loading="!!executingId || verifying || stepsLoading">
       <template v-if="currentStep">
         <h3>{{ currentStep.stepName }}</h3>
         <pre class="sop-content">{{ currentStep.sopContent || currentStep.description || '未配置文字作业要求' }}</pre>
@@ -164,7 +168,7 @@
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
+import { ref, computed, onMounted, onUnmounted, onBeforeUnmount, onDeactivated, watch, defineAsyncComponent } from 'vue'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { productionApi } from '@/api/production'
 import { productionAssistApi } from '@/api/productionAssist'
@@ -181,7 +185,41 @@ const statusText = { pending: '待执行', in_progress: '执行中', completed: 
 const ProcessTemplatePreviewDialog = defineAsyncComponent(() => import('../baseData/components/ProcessTemplatePreviewDialog.vue'))
 const auth = useAuthStore()
 const canExecute = computed(() => ['production:assembly:execute', 'production:process:update', 'production:tasks:update'].some(code => auth.hasPermission(code)))
+const stepBatchPermission = ['production:assembly:execute', 'production:process:update', 'production:tasks:update']
+const finishStepBatch = ({ successes }) => {
+  if (successes.some(result => String(result.row.id) === String(currentStep.value?.id))) stepInfoVisible.value = false
+}
+const stepBatchMessage = label => response => {
+  const warnings = (response?.data ?? response)?.warnings
+  return `${label}${Array.isArray(warnings) && warnings.length ? `；${warnings.join('；')}` : ''}`
+}
+const stepBatchActions = [
+  {
+    key: 'start', label: '开始', permission: stepBatchPermission,
+    canRun: row => row.status === 'pending', skipReason: () => '仅待执行的工序可以开始',
+    getLabel: row => row.stepName || row.id,
+    execute: row => assemblyExecutionApi.startStep(row.id, {}),
+    successMessage: stepBatchMessage('工序已开始'), onComplete: finishStepBatch
+  },
+  {
+    key: 'complete', label: '完成', type: 'success', permission: stepBatchPermission,
+    canRun: row => row.status === 'in_progress', skipReason: () => '仅执行中的工序可以完成',
+    getLabel: row => row.stepName || row.id,
+    execute: row => assemblyExecutionApi.completeStep(row.id, {}),
+    successMessage: stepBatchMessage('工序已完成'), onComplete: finishStepBatch
+  },
+  {
+    key: 'skip', label: '跳过', type: 'warning', permission: stepBatchPermission,
+    canRun: row => row.status === 'pending', skipReason: () => '仅待执行的工序可以跳过',
+    getLabel: row => row.stepName || row.id,
+    fields: [{ key: 'reason', label: '跳过原因', type: 'textarea', required: true }],
+    execute: (row, values) => assemblyExecutionApi.skipStep(row.id, { reason: values.reason.trim() }),
+    successMessage: stepBatchMessage('工序已跳过'), onComplete: finishStepBatch
+  }
+]
 const selectedTaskId = ref(null), selectableTasks = ref([]), executingId = ref(null)
+const taskTableRef = ref(null), stepsTableRef = ref(null), activeTaskId = ref(null)
+const stepsLoading = ref(false), generating = ref(false)
 const stepInfoVisible = ref(false), currentStep = ref(null), scannedBarcode = ref(''), verifying = ref(false)
 const previewVisible = ref(false), previewDoc = ref(null)
 const loadSelectableTasks = async (keyword = '') => {
@@ -189,7 +227,10 @@ const loadSelectableTasks = async (keyword = '') => {
   catch (error) { ElMessage.error(getApiErrorMessage(error, '加载任务失败')) }
 }
 const preview = doc => { previewDoc.value = doc; previewVisible.value = true }
-const showStep = row => { currentStep.value = row; scannedBarcode.value = ''; stepInfoVisible.value = true }
+const showStep = row => {
+  if (executingId.value || verifying.value || stepsLoading.value) return
+  currentStep.value = row; scannedBarcode.value = ''; stepInfoVisible.value = true
+}
 const verifyMaterial = async () => {
   if (!scannedBarcode.value.trim() || verifying.value) return
   verifying.value = true
@@ -201,7 +242,7 @@ const verifyMaterial = async () => {
   finally { verifying.value = false }
 }
 const executeStep = async (row, action) => {
-  if (executingId.value) return
+  if (executingId.value || !canExecute.value) return
   executingId.value = row.id
   try {
     const { data } = action === 'start'
@@ -209,23 +250,32 @@ const executeStep = async (row, action) => {
       : await assemblyExecutionApi.completeStep(row.id, {})
     if (data.warnings?.length) ElMessage.warning(data.warnings.join('；'))
     else ElMessage.success(action === 'start' ? '工序已开始' : '工序已完成')
-    await viewTaskSteps(row.taskId)
+    if (String(currentStep.value?.id) === String(row.id)) stepInfoVisible.value = false
+    await refreshTaskIfVisible(row.taskId)
     await loadBoard()
   } catch (error) { ElMessage.error(getApiErrorMessage(error, '工序操作失败')) }
   finally { executingId.value = null }
 }
 const skipStep = async row => {
+  if (executingId.value || !canExecute.value) return
+  executingId.value = row.id
   try {
     const { value } = await ElMessageBox.prompt('请输入跳过该工序的原因', '跳过工序', { inputValidator: value => Boolean(value?.trim()) || '请填写原因' })
     const { data } = await assemblyExecutionApi.skipStep(row.id, { reason: value.trim() })
     if (data.warnings?.length) ElMessage.warning(data.warnings.join('；'))
-    await viewTaskSteps(row.taskId)
+    if (String(currentStep.value?.id) === String(row.id)) stepInfoVisible.value = false
+    await refreshTaskIfVisible(row.taskId)
     await loadBoard()
   } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '跳过失败')) }
+  finally { executingId.value = null }
 }
 const generateSteps = async () => {
-  try { await assemblyExecutionApi.generateSteps(selectedTaskId.value); await viewTaskSteps(selectedTaskId.value); await loadBoard() }
+  if (generating.value || !canExecute.value || !activeTaskId.value) return
+  const taskId = activeTaskId.value
+  generating.value = true
+  try { await assemblyExecutionApi.generateSteps(taskId); await refreshTaskIfVisible(taskId); await loadBoard() }
   catch (error) { ElMessage.error(getApiErrorMessage(error, '生成工序失败')) }
+  finally { generating.value = false }
 }
 
 const loading = ref(false)
@@ -233,6 +283,18 @@ const boardData = ref({ stations: [], taskProgress: [] })
 
 const stepsVisible = ref(false)
 const taskSteps = ref([])
+let stepsRequest = 0
+let stepsHaveContent = false
+watch(stepsVisible, visible => {
+  if (visible) return
+  stepsRequest++
+  stepsHaveContent = false
+  stepsLoading.value = false
+  stepInfoVisible.value = false
+}, { flush: 'sync' })
+const closeSteps = () => { stepsVisible.value = false; stepsRequest += 1 }
+onBeforeUnmount(closeSteps)
+onDeactivated(closeSteps)
 const activeStepIndex = computed(() => {
   const idx = taskSteps.value.findIndex(s => s.status === 'in_progress')
   return idx >= 0 ? idx : taskSteps.value.filter(s => s.status === 'completed').length
@@ -251,15 +313,32 @@ const loadBoard = async () => {
 }
 
 const viewTaskSteps = async (taskId) => {
+  if (!taskId) return
+  const request = ++stepsRequest
+  stepsVisible.value = true
+  stepsLoading.value = true
   try {
     const { data } = await assemblyExecutionApi.getTaskSteps(taskId)
-    selectedTaskId.value = taskId
+    if (request !== stepsRequest || !stepsVisible.value) return
     taskSteps.value = data?.steps || []
-    stepsVisible.value = true
+    activeTaskId.value = taskId
+    selectedTaskId.value = taskId
+    stepsHaveContent = true
   } catch {
-    ElMessage.error('加载详情失败')
+    if (request === stepsRequest) {
+      if (!stepsHaveContent) stepsVisible.value = false
+      ElMessage.error('加载详情失败')
+    }
+  } finally {
+    if (request === stepsRequest) stepsLoading.value = false
   }
 }
+
+const refreshTaskIfVisible = async taskId => {
+  if (stepsVisible.value && String(activeTaskId.value) === String(taskId)) await viewTaskSteps(taskId)
+}
+
+const refreshAssemblySteps = () => Promise.all([refreshTaskIfVisible(activeTaskId.value), loadBoard()])
 
 const formatElapsed = (startedAt) => {
   if (!startedAt) return '-'
@@ -276,18 +355,20 @@ onMounted(() => {
   timer = setInterval(loadBoard, 30000) // 每30秒刷新
 })
 onUnmounted(() => {
+  stepsRequest++
   if (timer) clearInterval(timer)
 })
 </script>
 
 <style scoped>
-.task-selector { width: min(440px, 65%); }
+.task-query { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.task-selector { width: min(440px, 100%); min-width: 0; }
 .sop-content { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .file-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 
 .board-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
   gap: 16px;
 }
 .board-station {

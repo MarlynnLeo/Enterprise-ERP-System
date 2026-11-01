@@ -18,46 +18,30 @@
 </template>
 
 <script setup>
-  import { ref, computed } from 'vue'
+  import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import ModuleIndexPage from '@/components/common/ModuleIndexPage.vue'
+  import { hrApi } from '@/api'
+  import { extractApiTotal } from '@/utils/apiHelper'
+  import { useAuthStore } from '@/stores/auth'
 
   const router = useRouter()
 
-  // ---- 统计数据 ----
-  const statistics = ref({
-    totalEmployees: 0,
-    presentToday: 0,
-    absentToday: 0,
-    leaveToday: 0
+  const authStore = useAuthStore()
+  const employeeCount = ref('--')
+  let disposed = false
+  onBeforeUnmount(() => { disposed = true })
+  const statsCards = computed(() => authStore.hasPermission('hr:employees:view') ? [{
+    label: '在职员工', value: String(employeeCount.value), icon: 'friends-o', color: 'bg-blue'
+  }] : [])
+  onMounted(async () => {
+    if (!authStore.hasPermission('hr:employees:view')) return
+    try {
+      const responses = await Promise.all(['active', 'probation'].map(status => hrApi.getEmployees({ status, page: 1, pageSize: 1 })))
+      const totals = responses.map(response => extractApiTotal(response, NaN))
+      if (!disposed && totals.every(Number.isFinite)) employeeCount.value = totals.reduce((sum, total) => sum + total, 0)
+    } catch { /* unavailable stays -- */ }
   })
-
-  const statsCards = computed(() => [
-    {
-      label: '在职员工',
-      value: String(statistics.value.totalEmployees || 0),
-      icon: 'friends-o',
-      color: 'bg-blue'
-    },
-    {
-      label: '今日出勤',
-      value: String(statistics.value.presentToday || 0),
-      icon: 'passed',
-      color: 'bg-green'
-    },
-    {
-      label: '请假',
-      value: String(statistics.value.leaveToday || 0),
-      icon: 'notes-o',
-      color: 'bg-yellow'
-    },
-    {
-      label: '缺勤',
-      value: String(statistics.value.absentToday || 0),
-      icon: 'warning-o',
-      color: 'bg-red'
-    }
-  ])
 
   // ---- 快捷操作 ----
   const quickActions = ref([
@@ -72,18 +56,18 @@
       label: '请假申请',
       path: '/hr/leave/create',
       icon: 'notes-o',
-      permission: 'hr:attendance:create',
+      permission: ['hr:attendance:create', 'hr:attendance:update'],
       gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--ds-green-strong) 100%)'
     },
     {
       label: '加班申请',
       path: '/hr/overtime/create',
       icon: 'clock-o',
-      permission: 'hr:attendance:create',
+      permission: ['hr:attendance:create', 'hr:attendance:update'],
       gradient: 'linear-gradient(135deg, var(--ds-purple) 0%, var(--ds-pink) 100%)'
     },
     {
-      label: '排班管理',
+      label: '考勤规则与花名册',
       path: '/hr/schedule',
       icon: 'todo-list-o',
       permission: 'hr:attendance',
@@ -112,7 +96,7 @@
   const attendanceModules = ref([
     {
       title: '考勤记录',
-      desc: '员工日常打卡考勤',
+      desc: '员工月度考勤汇总',
       path: '/hr/attendance',
       icon: 'calendar-o',
       permission: 'hr:attendance'

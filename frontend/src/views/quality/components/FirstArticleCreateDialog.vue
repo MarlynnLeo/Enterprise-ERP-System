@@ -10,7 +10,8 @@
     title="新建首检单"
     mode="form"
     width="600px"
-    @close="handleClose"
+    :loading="tasksLoading"
+    @closed="!dialogVisible && handleClose()"
   >
     <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
       <el-form-item label="生产任务" prop="taskId">
@@ -58,7 +59,7 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { qualityApi } from '@/api/quality'
 import { productionApi } from '@/api/production'
@@ -78,6 +79,8 @@ const dialogVisible = computed({
 
 const formRef = ref(null)
 const submitting = ref(false)
+const tasksLoading = ref(false)
+let tasksRequest = 0
 const taskOptions = ref([])
 const selectedTask = ref(null)
 
@@ -105,16 +108,22 @@ const isFullInspection = computed(() => {
 
 // 获取可用的生产任务（必须有工序已开始生产的任务）
 const fetchTasks = async () => {
+  const request = ++tasksRequest
+  tasksLoading.value = true
   try {
     const res = await productionApi.getProductionTasks({
       status: 'in_progress',
       has_started_process: true,
       pageSize: 50,
     })
+    if (request !== tasksRequest) return
     const data = res.data || res
     taskOptions.value = data.list || data.items || data || []
   } catch (error) {
+    if (request !== tasksRequest) return
     console.error('获取生产任务失败:', error)
+  } finally {
+    if (request === tasksRequest) tasksLoading.value = false
   }
 }
 
@@ -171,5 +180,6 @@ const handleClose = () => {
 }
 
 onMounted(fetchTasks)
+onBeforeUnmount(() => { tasksRequest += 1 })
 </script>
 

@@ -6,46 +6,12 @@
 /* 基础令牌：间距、圆角、动画、工具类 */
 @import './themes/_base.css';
 
-/* 品牌默认主题 */
-@import './themes/kacon.css';
-
-/* 可切换主题（通过 data-theme 属性激活） */
-@import './themes/default.css';
-@import './themes/dark.css';
-@import './themes/premium.css';
-@import './themes/business.css';
-@import './themes/vibrant.css';
-@import './themes/nature.css';
-@import './themes/professional.css';
-@import './themes/tech.css';
+/* 暂时仅启用经典主题；其他主题文件保留，不进入运行时样式。 */
 @import './themes/workspace.css';
-
-/* Shared component mappings must follow the theme palettes. */
 @import './themes/_vant.css';
 
-:root[data-theme="dark"],
-:root[data-theme="tech"] {
-  --color-on-primary: #0f172a;
-}
-
-:root[data-theme="business"],
-:root[data-theme="default"],
-:root[data-theme="kacon"],
-:root[data-theme="nature"],
-:root[data-theme="professional"],
-:root[data-theme="vibrant"],
-:root[data-theme="workspace"] {
+:root {
   --color-on-primary: #ffffff;
-}
-
-:root[data-theme="premium"] {
-  --color-on-primary: #000000;
-}
-
-:root[data-theme="nature"] {
-  --text-primary: #1f6f32;
-  --text-secondary: #4b6f56;
-  --text-tertiary: #5f7f68;
 }
 
 /* Platform sizing only. Page/card/button UI is defined inside each page. */
@@ -101,7 +67,7 @@ html {
 }
 
 html.dark {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 :where(a, input, textarea, select, [tabindex]):focus-visible {

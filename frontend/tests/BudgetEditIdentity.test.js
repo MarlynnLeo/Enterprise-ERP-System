@@ -94,3 +94,27 @@ test('completion of a previous save does not navigate away from the next budget'
   expect(router.currentRoute.value.params.id).toBe('13')
   expect(financeApi.budgets.update.mock.calls[0][1].budget.budgetName).toBe('Budget 12')
 })
+
+test.each([
+  { name: 'reversed date range', change: form => { form.startDate = '2026-12-31'; form.endDate = '2026-01-01'; } },
+  { name: 'duplicate account and department', change: form => { form.details.push({ accountId: 1, budgetAmount: 88 }); } },
+  { name: 'out of range warning threshold', change: form => { form.details[0].warningThreshold = 101; } },
+  { name: 'nonfinite warning threshold', change: form => { form.details[0].warningThreshold = Infinity; } },
+])('budget rejects $name and retains input for correction', async ({ change }) => {
+  const editor = await open()
+  change(editor.vm.formData)
+  await editor.vm.handleSave()
+  expect(financeApi.budgets.update).not.toHaveBeenCalled()
+  expect(editor.vm.formData.budgetName).toBe('Budget 12')
+  expect(editor.vm.saving).toBe(false)
+})
+
+test('same account in distinct departments remains valid', async () => {
+  const editor = await open()
+  editor.vm.formData.details = [
+    { accountId: 1, departmentId: 2, budgetAmount: 10, warningThreshold: 0 },
+    { accountId: 1, departmentId: 3, budgetAmount: 20, warningThreshold: 100 },
+  ]
+  await editor.vm.handleSave()
+  expect(financeApi.budgets.update).toHaveBeenCalledTimes(1)
+})

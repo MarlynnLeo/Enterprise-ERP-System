@@ -415,6 +415,8 @@ class FinanceSubscriber {
     for (const line of posting.lines) {
       if (dedicatedTransactionTypes.has(line.transaction_type)) continue;
 
+      const { readPostingSnapshot } = require('../../utils/inventoryPostingSnapshot');
+      const snapshot = readPostingSnapshot(line);
       const transaction = {
         material_id: line.material_id,
         location_id: line.location_id,
@@ -427,6 +429,9 @@ class FinanceSubscriber {
         transaction_date: line.transaction_date,
         posting_document_id: posting.id,
         posting_line_id: line.id,
+        // Supplier is part of the approved immutable movement, not a material default.
+        supplier_id: snapshot.supplierId || null,
+        quantity_unit_name: line.unit_name || null,
       };
 
       if (Number(line.signed_quantity) > 0) {

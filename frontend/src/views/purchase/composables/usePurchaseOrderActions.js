@@ -3,10 +3,11 @@
  * @description 采购订单操作逻辑的组合式函数（从 PurchaseOrders.vue 抽取）
  * 包含：状态更新、到货、收货、详情查看、打印、删除、批量操作
  */
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, watch, getCurrentScope, onScopeDispose } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { purchaseApi } from '@/api'
+import { createIdempotencyKey } from '@/api/purchase'
 import { normalizePurchaseReceivingItems } from '@/utils/purchaseReceiving'
 import { buildPurchaseOrderPrintData } from '@/utils/purchaseOrderPrint'
 import printService from '@/services/printService'
@@ -44,6 +45,12 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
   const detailLoading = ref(false)
   const viewDialogVisible = ref(false)
   const sourceOrderForPrint = ref(null)
+  const actionLoadingId = ref(null)
+  let detailRequest = 0
+  let requisitionRequest = 0
+  let receiveRequest = 0
+  let disposed = false
+  let receivingSubmitting = false
   const {
     previousItem: previousViewOrder,
     nextItem: nextViewOrder,
@@ -62,6 +69,20 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
   const receiveDialogVisible = ref(false)
   const receiveDialogLoading = ref(false)
   const receiveForm = reactive({ order_id: null, order_no: '', items: [] })
+  const arrivalAttempts = new Map()
+  const submitPurchaseArrival = async (orderId, items) => {
+    const receivingItems = normalizePurchaseReceivingItems(items)
+    const payload = JSON.stringify(receivingItems)
+    const orderKey = String(orderId)
+    let attempt = arrivalAttempts.get(orderKey)
+    if (attempt?.payload !== payload) {
+      attempt = { payload, key: createIdempotencyKey(`purchase-arrival:${orderId}`) }
+      arrivalAttempts.set(orderKey, attempt)
+    }
+    const response = await purchaseApi.receiveOrderWithInspection(orderId, receivingItems, attempt.key)
+    arrivalAttempts.delete(orderKey)
+    return response
+  }
   const receiveTableRef = ref(null)
   const totalReceiveQuantity = computed(() => receiveForm.items.reduce((sum, item) => sum + parseFloat(item.receiveQuantity || 0), 0))
 
@@ -69,6 +90,13 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
 
   const getRequestErrorMessage = (error, fallback = '操作失败') => {
     return getApiErrorMessage(error, fallback)
+  }
+
+  const refreshOrders = async () => {
+    const detailId = viewDialogVisible.value ? viewData.id : null
+    try { if (loadOrdersCallback) await loadOrdersCallback() }
+    catch { ElMessage.warning('操作已成功，列表刷新失败，请手动刷新页面') }
+    if (detailId && viewDialogVisible.value && String(viewData.id) === String(detailId)) await viewOrder(detailId)
   }
 
   // 申请单详情
@@ -89,24 +117,6 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
     items: []
   })
 
-  const resetRequisitionViewData = () => {
-    Object.assign(requisitionViewData, {
-      id: null,
-      requisitionNo: '',
-      requisitionNumber: '',
-      requestDate: '',
-      requester: '',
-      realName: '',
-      department: '',
-      status: '',
-      remarks: '',
-      createdAt: '',
-      updatedAt: '',
-      materials: [],
-      items: []
-    })
-  }
-
   // 批量操作
   const orderTableRef = ref(null)
   const selectedOrders = ref([])
@@ -118,6 +128,19 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
 
   // 统计数据
   const orderStats = ref({ total: 0, totalAmount: 0, pendingCount: 0, approvedCount: 0, completedCount: 0 })
+
+  watch(viewDialogVisible, visible => {
+    if (!visible) { detailRequest += 1; detailLoading.value = false; sourceOrderForPrint.value = null }
+  }, { flush: 'sync' })
+  watch(() => requisitionViewDialog.visible, visible => {
+    if (!visible) { requisitionRequest += 1; requisitionViewDialog.loading = false }
+  }, { flush: 'sync' })
+  watch(receiveDialogVisible, visible => {
+    if (!visible) { receiveRequest += 1; if (!receivingSubmitting) receiveDialogLoading.value = false }
+  }, { flush: 'sync' })
+  if (getCurrentScope()) onScopeDispose(() => {
+    disposed = true; detailRequest += 1; requisitionRequest += 1; receiveRequest += 1
+  })
 
   // 格式化（formatDate/formatCurrency 已统一使用公共实现）
   const getStatusText = (status) => getPurchaseStatusText(status)
@@ -184,11 +207,12 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
   }
 
   const viewOrder = async (id) => {
+    const request = ++detailRequest
+    const isCurrent = () => !disposed && request === detailRequest && viewDialogVisible.value
     detailLoading.value = true; viewDialogVisible.value = true
-    sourceOrderForPrint.value = null
     try {
       const response = await purchaseApi.getOrder(id)
-      Object.keys(viewData).forEach(key => { if (key !== 'items') viewData[key] = ''; else viewData[key] = [] })
+      if (!isCurrent()) return
       if (response) {
         const data = parseResponseData(response)
         sourceOrderForPrint.value = data
@@ -224,8 +248,8 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
         const row = orderList.value.find((item) => String(item.id) === String(id))
         setCurrentViewOrder(row || { id: data.id })
       } else { ElMessage.warning('获取不到订单详情') }
-    } catch (error) { console.error('获取采购订单详情失败:', error); ElMessage.error(`获取采购订单详情失败：${getApiErrorMessage(error, '请稍后重试')}`) }
-    finally { detailLoading.value = false }
+    } catch (error) { if (isCurrent()) { console.error('获取采购订单详情失败:', error); ElMessage.error(`获取采购订单详情失败：${getApiErrorMessage(error, '请稍后重试')}`); if (!viewData.id) viewDialogVisible.value = false } }
+    finally { if (isCurrent()) detailLoading.value = false }
   }
 
   const handleViewPrevious = () => {
@@ -245,10 +269,12 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
   }))
 
   const viewRequisition = async (requisitionId) => {
+    const request = ++requisitionRequest
+    const isCurrent = () => !disposed && request === requisitionRequest && requisitionViewDialog.visible
     try {
       requisitionViewDialog.loading = true; requisitionViewDialog.visible = true
-      resetRequisitionViewData()
       const response = await purchaseApi.getOrderRequisition(requisitionId)
+      if (!isCurrent()) return
       const data = parseResponseData(response, {}) || {}
       const materials = Array.isArray(data.materials) ? data.materials : []
       Object.assign(requisitionViewData, {
@@ -262,12 +288,14 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
         materials,
         items: materials
       })
-    } catch (error) { console.error('获取采购申请详情失败:', error); ElMessage.error('获取采购申请详情失败') }
-    finally { requisitionViewDialog.loading = false }
+    } catch (error) { if (isCurrent()) { console.error('获取采购申请详情失败:', error); ElMessage.error('获取采购申请详情失败'); if (!requisitionViewData.id) requisitionViewDialog.visible = false } }
+    finally { if (isCurrent()) requisitionViewDialog.loading = false }
   }
 
   // ========== 状态操作 ==========
   const updateStatus = async (id, status) => {
+    if (actionLoadingId.value !== null || batchLoading.value) return
+    actionLoadingId.value = id
     try {
       const orderRes = await purchaseApi.getOrder(id)
       if (!orderRes || !orderRes.data) { ElMessage.error('获取订单信息失败，无法更新状态'); return }
@@ -283,28 +311,41 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
       await ElMessageBox.confirm(`确定要${PURCHASE_STATUS_ACTION_TEXT[status] || '更新'}此采购订单吗？`, '提示', { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' })
       await purchaseApi.updateOrderStatus(id, status)
       ElMessage.success(`订单已${PURCHASE_STATUS_ACTION_TEXT[status] || '更新'}`)
-      if (loadOrdersCallback) await loadOrdersCallback()
+      await refreshOrders()
     } catch (error) {
-      if (error === 'cancel') return
+      if (error === 'cancel' || error === 'close') return
       console.error('更新订单状态失败:', error)
       if (error.response && error.response.data) {
         const errorData = error.response.data
         if (errorData.error === '当前已经是该状态') ElMessage.info(`订单当前已经是"${getPurchaseStatusLabel(status)}"状态`)
         else ElMessage.error(`更新失败: ${getApiErrorMessage(error, '操作失败')}`)
       } else { ElMessage.error(`更新失败: ${getApiErrorMessage(error, '操作失败')}`) }
-    } finally { if (loadOrdersCallback) loadOrdersCallback() }
+    } finally { actionLoadingId.value = null }
   }
 
   const deleteOrder = async (id) => {
-    try { await purchaseApi.deleteOrder(id); ElMessage.success('删除成功'); if (loadOrdersCallback) loadOrdersCallback() }
+    if (actionLoadingId.value !== null || batchLoading.value) return
+    actionLoadingId.value = id
+    try {
+      await purchaseApi.deleteOrder(id)
+      if (viewDialogVisible.value && String(viewData.id) === String(id)) viewDialogVisible.value = false
+      ElMessage.success('删除成功')
+      await refreshOrders()
+    }
     catch (error) { console.error('删除订单失败:', error); ElMessage.error(`删除订单失败：${getApiErrorMessage(error, '请稍后重试')}`) }
+    finally { actionLoadingId.value = null }
   }
 
   // ========== 到货操作 ==========
   const openReceiveDialog = async (order) => {
+    if (receivingSubmitting) return
+    const request = ++receiveRequest
+    const isCurrent = () => !disposed && request === receiveRequest && receiveDialogVisible.value
     try {
       receiveDialogLoading.value = true; receiveDialogVisible.value = true
+      Object.assign(receiveForm, { orderId: null, orderNo: '', supplierId: null, supplier_code: '', supplierName: '', items: [] })
       const orderRes = await purchaseApi.getOrder(order.id)
+      if (!isCurrent()) return
       if (!orderRes || !orderRes.data) { ElMessage.error('获取订单信息失败'); receiveDialogVisible.value = false; return }
       const orderData = parseResponseData(orderRes)
       receiveForm.orderId = orderData.id; receiveForm.orderNo = orderData.orderNumber || orderData.orderNo
@@ -326,8 +367,8 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
       })
       const hasPendingItems = receiveForm.items.some(item => parseFloat(item.pendingQuantity || 0) > 0)
       if (!hasPendingItems) { ElMessage.info('该订单所有物料已全部收货完成'); receiveDialogVisible.value = false }
-    } catch (error) { console.error('打开到货对话框失败:', error); ElMessage.error(`打开到货对话框失败：${getApiErrorMessage(error, '请稍后重试')}`); receiveDialogVisible.value = false }
-    finally { receiveDialogLoading.value = false }
+    } catch (error) { if (isCurrent()) { console.error('打开到货对话框失败:', error); ElMessage.error(`打开到货对话框失败：${getApiErrorMessage(error, '请稍后重试')}`); receiveDialogVisible.value = false } }
+    finally { if (isCurrent()) receiveDialogLoading.value = false }
   }
 
   const handleReceiveQuantityChange = (row) => {
@@ -345,21 +386,26 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
   }
 
   const confirmReceive = async () => {
+    if (receiveDialogLoading.value || actionLoadingId.value !== null || batchLoading.value || !receiveForm.orderId) return
+    receivingSubmitting = true
+    receiveDialogLoading.value = true
+    actionLoadingId.value = receiveForm.orderId
     try {
       const receivingItems = normalizePurchaseReceivingItems(receiveForm.items)
       if (receivingItems.length === 0) { ElMessage.warning('请至少填写一个物料的到货数量'); return }
-      receiveDialogLoading.value = true
-      const result = unwrapBusinessData(await purchaseApi.receiveOrderWithInspection(receiveForm.orderId, receivingItems))
       const allReceived = receiveForm.items.every(item => { const totalReceived = parseFloat(item.receivedQuantity || 0) + parseFloat(item.receiveQuantity || 0); return totalReceived >= parseFloat(item.quantity || 0) })
+      const result = unwrapBusinessData(await submitPurchaseArrival(receiveForm.orderId, receivingItems))
       const statusText = allReceived ? '已收货' : '部分收货'
       ElMessage.success(`到货成功！已为 ${result.successCount || 0} 个物料生成检验单，订单状态已更新为${statusText}`)
       receiveDialogVisible.value = false
-      if (loadOrdersCallback) await loadOrdersCallback()
+      await refreshOrders()
     } catch (error) { console.error('确认到货失败:', error); ElMessage.error('到货失败: ' + getRequestErrorMessage(error, '未知错误')) }
-    finally { receiveDialogLoading.value = false }
+    finally { receivingSubmitting = false; receiveDialogLoading.value = false; actionLoadingId.value = null }
   }
 
   const updateReceiving = async (order) => {
+    if (actionLoadingId.value !== null || batchLoading.value) return
+    actionLoadingId.value = order.id
     try {
       const orderRes = await purchaseApi.getOrder(order.id)
       if (!orderRes || !orderRes.data) { ElMessage.error('获取订单信息失败'); return }
@@ -372,10 +418,11 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
         const pendingQty = parseFloat(item.quantity) - parseFloat(item.receivedQuantity || 0)
         return { materialId: item.materialId ?? item.material_id, orderItemId: item.orderItemId ?? item.id, receiveQuantity: pendingQty }
       }))
-      const result = unwrapBusinessData(await purchaseApi.receiveOrderWithInspection(order.id, receivingItems))
+      const result = unwrapBusinessData(await submitPurchaseArrival(order.id, receivingItems))
       ElMessage.success(`收货成功！已为 ${result.successCount || 0} 个物料生成检验单，订单状态已更新为已收货`)
-      if (loadOrdersCallback) await loadOrdersCallback()
-    } catch (error) { if (error === 'cancel') return; console.error('更新收货失败:', error); ElMessage.error('收货失败: ' + getRequestErrorMessage(error, '未知错误')) }
+      await refreshOrders()
+    } catch (error) { if (error === 'cancel' || error === 'close') return; console.error('更新收货失败:', error); ElMessage.error('收货失败: ' + getRequestErrorMessage(error, '未知错误')) }
+    finally { actionLoadingId.value = null }
   }
 
   // ========== 打印 ==========
@@ -403,26 +450,29 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
   const clearSelection = () => { if (orderTableRef.value) orderTableRef.value.clearSelection(); selectedOrders.value = [] }
 
   const handleBatchSubmit = async () => {
+    if (batchLoading.value || actionLoadingId.value !== null) return
+    const orders = selectedOrders.value.map(order => ({ ...order }))
+    if (!orders.length || orders.some(order => order.status !== 'draft')) { ElMessage.warning('请选择草稿订单提交审批'); return }
+    batchLoading.value = true
     try {
-      const missingSupplier = selectedOrders.value.filter(order => !hasPurchaseOrderSupplier(order))
+      const missingSupplier = orders.filter(order => !hasPurchaseOrderSupplier(order))
       if (missingSupplier.length > 0) {
         ElMessage.warning(`有 ${missingSupplier.length} 个订单未设置供应商，请先编辑设置后再提交审批`)
         return
       }
-      await ElMessageBox.confirm(`确定要批量提交选中的 ${selectedOrders.value.length} 个订单吗？`, '批量提交', { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' })
-      batchLoading.value = true
-      const response = await purchaseApi.batchUpdateOrderStatus(selectedOrders.value.map(order => order.id), 'pending')
+      await ElMessageBox.confirm(`确定要批量提交选中的 ${orders.length} 个订单吗？`, '批量提交', { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' })
+      const response = await purchaseApi.batchUpdateOrderStatus(orders.map(order => order.id), 'pending')
       const data = parseResponseData(response, {})
       const successCount = Number(data.successCount) || 0
       const failCount = Number(data.failCount) || 0
-      if (successCount > 0) { ElMessage.success(`成功提交 ${successCount} 个订单${failCount > 0 ? `，${failCount} 个失败` : ''}`); clearSelection(); if (loadOrdersCallback) await loadOrdersCallback() }
+      if (successCount > 0) { ElMessage.success(`成功提交 ${successCount} 个订单${failCount > 0 ? `，${failCount} 个失败` : ''}`); clearSelection(); await refreshOrders() }
       else ElMessage.error('批量提交失败')
-    } catch (error) { if (error !== 'cancel') console.error('批量提交失败:', error) }
+    } catch (error) { if (error !== 'cancel' && error !== 'close') { console.error('批量提交失败:', error); ElMessage.error(getRequestErrorMessage(error, '批量提交失败')) } }
     finally { batchLoading.value = false }
   }
 
   return {
-    detailLoading, viewDialogVisible, viewData, purchaseOrderViewNavigation,
+    detailLoading, viewDialogVisible, viewData, purchaseOrderViewNavigation, actionLoadingId,
     receiveDialogVisible, receiveDialogLoading, receiveForm, receiveTableRef, totalReceiveQuantity,
     requisitionViewDialog, requisitionViewData,
     orderTableRef, selectedOrders, batchLoading, canBatchSubmit,
@@ -430,7 +480,7 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
     getCountdownText, getCountdownType,
     hasPurchaseOrderSupplier,
     viewOrder, viewRequisition, updateStatus, deleteOrder,
-    openReceiveDialog, handleReceiveQuantityChange, confirmReceive, updateReceiving,
+    openReceiveDialog, handleReceiveQuantityChange, confirmReceive, updateReceiving, submitPurchaseArrival,
     printOrder,
     handleSelectionChange, clearSelection, handleBatchSubmit
   }

@@ -12,14 +12,41 @@ const { parsePagination } = require('../../../utils/safePagination');
 const { currentDateString, toLocalDateString } = require('../../../utils/dateUtils');
 const { resolveActorLabel, getRequestActorLabel } = require('../../../utils/userUtils');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
+const BusinessError = require('../../../utils/BusinessError');
 
 // ==================== 辅助函数 ====================
 
 /**
  * 保存标准成本快照到 standard_costs 表
  */
-const saveStandardCostSnapshot = async (productId, standardCost = {}) => {
-  const normalizedProductId = parseInt(productId);
+const parseStandardCostInputs = (productId, quantity) => {
+  const normalizedProductId = Number(productId);
+  const normalizedQuantity = Number(quantity);
+  if (!Number.isInteger(normalizedProductId) || normalizedProductId <= 0) {
+    throw new BusinessError('请选择有效的产品');
+  }
+  if (
+    !Number.isFinite(normalizedQuantity) ||
+    normalizedQuantity <= 0 ||
+    normalizedQuantity > 10000
+  ) {
+    throw new BusinessError('计算数量必须大于0且不超过10000');
+  }
+  return { normalizedProductId, normalizedQuantity };
+};
+
+const saveStandardCostSnapshot = async (productId, standardCost = {}, quantity = 1) => {
+  const { normalizedProductId, normalizedQuantity } = parseStandardCostInputs(productId, quantity);
+  // standard_price is a unit price; the calculation returns totals for the requested quantity.
+  const elements = [
+    ['material', standardCost.materialCost],
+    ['labor', standardCost.laborCost],
+    ['overhead', standardCost.overheadCost],
+  ].map(([element, amount]) => {
+    const total = Number(amount ?? 0);
+    if (!Number.isFinite(total) || total < 0) throw new BusinessError('标准成本金额必须为非负数');
+    return [element, Number((total / normalizedQuantity).toFixed(4))];
+  });
   const connection = await db.pool.getConnection();
 
   try {
@@ -28,14 +55,8 @@ const saveStandardCostSnapshot = async (productId, standardCost = {}) => {
       normalizedProductId,
     ]);
 
-    const elements = [
-      ['material', standardCost.materialCost],
-      ['labor', standardCost.laborCost],
-      ['overhead', standardCost.overheadCost],
-    ];
-
     for (const [element, amount] of elements) {
-      const value = parseFloat(amount) || 0;
+      const value = amount;
       if (value <= 0) continue;
 
       await connection.execute(
@@ -65,15 +86,21 @@ module.exports = {
     try {
       const { productId } = req.params;
       const { quantity = 1 } = req.query;
+      const { normalizedProductId, normalizedQuantity } = parseStandardCostInputs(
+        productId,
+        quantity
+      );
 
       const result = await CostAccountingService.calculateStandardCost(
-        parseInt(productId),
-        parseFloat(quantity)
+        normalizedProductId,
+        normalizedQuantity
       );
 
       ResponseHandler.success(res, result);
     } catch (error) {
       logger.error('Failed to calculate standard cost:', error);
+      if (BusinessError.is(error))
+        return BusinessError.handleError(res, error, '计算标准成本失败', ResponseHandler);
       ResponseHandler.error(
         res,
         error.message || 'Failed to calculate standard cost',
@@ -87,15 +114,19 @@ module.exports = {
     try {
       const { productId } = req.params;
       const { quantity = 1, multiLevel = false } = req.body || {};
+      const { normalizedProductId, normalizedQuantity } = parseStandardCostInputs(
+        productId,
+        quantity
+      );
 
       const result = await CostAccountingService.calculateStandardCost(
-        parseInt(productId),
-        parseFloat(quantity),
+        normalizedProductId,
+        normalizedQuantity,
         { multiLevel }
       );
 
       const standardCost = result.standardCost || {};
-      await saveStandardCostSnapshot(productId, standardCost);
+      await saveStandardCostSnapshot(normalizedProductId, standardCost, normalizedQuantity);
 
       logger.info(
         `Standard cost saved: productId=${productId}, totalCost=${standardCost.totalCost || 0}`
@@ -103,6 +134,8 @@ module.exports = {
       ResponseHandler.success(res, result);
     } catch (error) {
       logger.error('Failed to calculate and save standard cost:', error);
+      if (BusinessError.is(error))
+        return BusinessError.handleError(res, error, '计算标准成本失败', ResponseHandler);
       ResponseHandler.error(
         res,
         error.message || 'Failed to calculate and save standard cost',

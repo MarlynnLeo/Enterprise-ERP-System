@@ -64,9 +64,36 @@ function dateOnly(value, label) {
 function dateTime(value, label) {
   if (!(value instanceof Date) && typeof value !== 'string') reject(`${label}无效`);
   if (typeof value === 'string') dateOnly(value.slice(0, 10), label);
-  const parsed = new Date(value);
+  // A date-only input represents the local business day. Native Date parses
+  // YYYY-MM-DD as UTC and can incorrectly reject today's report before 08:00.
+  const parsed = value instanceof Date ? new Date(value) : dayjs(value).toDate();
   if (!Number.isFinite(parsed.getTime())) reject(`${label}无效`);
   return parsed;
+}
+
+function prepareInspection(body) {
+  const inspectionDate = dateOnly(body.inspection_date, '检查日期');
+  if (inspectionDate > dayjs().format('YYYY-MM-DD')) reject('检查日期不能晚于今天');
+  const nextDate = body.next_inspection_date
+    ? dateOnly(body.next_inspection_date, '下次检查日期')
+    : null;
+  if (nextDate && nextDate < inspectionDate) reject('下次检查日期不能早于检查日期');
+  return {
+    inspection_date: inspectionDate,
+    inspector: textField(body.inspector, '检查人', 50, true),
+    inspection_type: textField(body.inspection_type, '检查类型', 50),
+    inspection_items: textField(body.inspection_items || body.description, '检查内容'),
+    inspection_result: body.inspection_result,
+    abnormal_items: textField(
+      body.abnormal_items || body.abnormal_detail,
+      '异常情况',
+      65535,
+      body.inspection_result !== 'pass'
+    ),
+    action_taken: textField(body.action_taken, '处理措施'),
+    next_inspection_date: nextDate,
+    remarks: textField(body.remarks, '备注'),
+  };
 }
 
 function changesFor(kind, record, body) {
@@ -264,4 +291,4 @@ async function updateRecord(connection, kind, id, body, req) {
   return { ...record, ...changes };
 }
 
-module.exports = { updateRecord, prepareCreation, auditRecord, assertCanStart };
+module.exports = { updateRecord, prepareCreation, prepareInspection, auditRecord, assertCanStart };

@@ -2,6 +2,7 @@ const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
 const { softDelete } = require('../utils/softDelete');
 const { parsePagination, appendPaginationSQL } = require('../utils/safePagination');
+const { simpleInput, invalid } = require('./masterDataInput');
 
 const WRITABLE_LOCATION_COLUMNS = new Set([
   'code',
@@ -80,6 +81,12 @@ const locationService = {
       const conditions = ['deleted_at IS NULL'];
       const params = [];
 
+      const keyword = String(filters.search || filters.keyword || '').trim();
+      if (keyword) {
+        conditions.push('(name LIKE ? OR code LIKE ?)');
+        params.push(`%${keyword}%`, `%${keyword}%`);
+      }
+
       if (filters.name && filters.name.trim() !== '') {
         conditions.push('name LIKE ?');
         params.push(`%${filters.name}%`);
@@ -148,6 +155,7 @@ const locationService = {
 
   async createLocation(data) {
     try {
+      data = simpleInput(data, true, { codeRequired: true });
       const requiredFields = ['code', 'name'];
       const missingFields = requiredFields.filter((field) => !data[field]);
 
@@ -184,13 +192,14 @@ const locationService = {
   },
 
   async updateLocation(id, data) {
+    data = simpleInput(data, false, { codeRequired: true });
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
 
       // 检查库位是否存在
       const [oldLocation] = await connection.query(
-        'SELECT id, code, name, type, is_default, area, address, warehouse_id, warehouse_name, status, remark, created_at, updated_at, deleted_at FROM locations WHERE id = ?',
+        'SELECT id, code, name, type, is_default, area, address, warehouse_id, warehouse_name, status, remark, created_at, updated_at, deleted_at FROM locations WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
         [Number(id)]
       );
 
@@ -238,6 +247,19 @@ const locationService = {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
+
+      const [[location]] = await connection.query(
+        'SELECT id FROM locations WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        [Number(id)]
+      );
+      if (!location) invalid('库位不存在或已删除', 404);
+      const [[references]] = await connection.query(
+        `SELECT (SELECT COUNT(*) FROM inventory_ledger WHERE location_id = ?) AS ledger_count,
+                (SELECT COUNT(*) FROM locations WHERE warehouse_id = ? AND deleted_at IS NULL) AS child_count`,
+        [Number(id), Number(id)]
+      );
+      if (Number(references.ledger_count) || Number(references.child_count))
+        invalid('库位已有库存记录或下级库位，不能删除', 409);
 
       // 检查是否有关联的物料
       const [materials] = await connection.query(

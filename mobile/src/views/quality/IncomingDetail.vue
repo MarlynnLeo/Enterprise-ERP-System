@@ -282,6 +282,8 @@
 </template>
 
 <script setup>
+import { getBusinessDate } from '@/utils/format'
+
   import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
   import {
@@ -808,7 +810,7 @@
         unqualifiedQuantity: unqualifiedQty,
         status,
         inspectorName: inspectForm.inspectorName,
-        actualDate: new Date().toISOString().split('T')[0],
+        actualDate: getBusinessDate(),
         note: inspectForm.note,
         attachments: photoList.value.map((photo) => photo.url).filter(Boolean),
         items: inspectItems.value.map(buildInspectionItemPayload)

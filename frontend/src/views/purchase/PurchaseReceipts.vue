@@ -82,7 +82,7 @@
     </div>
 
     <!-- 收货单列表 -->
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <InventoryBatchApproval
         :selected-rows="selectedApprovalRows"
         source-type="purchase_receipt"
@@ -91,7 +91,7 @@
         @clear="clearApprovalSelection"
         @changed="handleBatchApprovalChanged"
       />
-      <el-table
+      <BusinessTable title="采购收货管理" :loading="loading" :batch-actions="batchActions" :batch-loading="updateStatusLoading || submitLoading" :batch-refresh="loadReceipts"
         ref="approvalTableRef"
         v-loading="loading"
         :data="receipts"
@@ -99,11 +99,11 @@
         border
         class="table-row-click w-full"
         @selection-change="handleApprovalSelectionChange"
-        @row-click="(row, column, event) => column?.type !== 'selection' && handleTableRowView(row, column, event, () => viewReceipt(row))">
+        @row-open="(row, column, event) => column?.type !== 'selection' && handleTableRowView(row, column, event, () => viewReceipt(row))">
         <template #empty>
           <EmptyState description="暂无收货单数据" />
         </template>
-        <el-table-column v-if="canBatchApprove" type="selection" width="48" fixed="left" :selectable="isApprovalSelectable" />
+        <el-table-column type="selection" width="48" fixed="left" :selectable="() => !loading" />
         <el-table-column prop="receiptNo" label="收货单号" min-width="120" show-overflow-tooltip></el-table-column>
         <el-table-column prop="receiptDate" label="收货日期" min-width="110">
           <template #default="scope">
@@ -119,10 +119,8 @@
             <el-tag :type="getPurchaseReceiptStatusColor(scope.row.status)">{{ getPurchaseReceiptStatusText(scope.row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
-            
+        <template #actions="scope">
+
             <el-button
               v-if="scope.row.status === 'draft'"
               size="small"
@@ -151,8 +149,7 @@
               </template>
             </el-popconfirm>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -174,8 +171,11 @@
       mode="view"
       width="850px"
       :detail-navigation="receiptViewNavigation"
+      :detail-source="approvalTableRef"
+      :detail-record="viewDialog.receipt"
+      :detail-loading="detailLoading || updateStatusLoading"
     >
-      <div v-loading="detailLoading" class="receipt-view">
+      <div :aria-busy="detailLoading" class="receipt-view">
         <el-descriptions border :column="2" class="purchase-view-desc">
           <el-descriptions-item label="收货单号">{{ viewDialog.receipt.receiptNo }}</el-descriptions-item>
           <el-descriptions-item label="收货日期">{{ formatDate(viewDialog.receipt.receiptDate) }}</el-descriptions-item>
@@ -284,11 +284,12 @@
     <!-- 新建/编辑收货单对话框 -->
     <AppDialog
       v-model="receiptDialog.show"
+      :loading="receiptEditor.loading.value || receiptOptionsLoading || inspectionDetailLoading || loadingOrderItems"
       :title="receiptDialog.isEdit ? '编辑收货单' : '新建收货单'"
       mode="form"
       width="850px"
     >
-      <el-form ref="receiptForm" :model="receiptDialog.form" :rules="receiptRules" label-width="100px">
+      <el-form ref="receiptForm" :model="receiptDialog.form" :rules="receiptRules" label-width="100px" :disabled="receiptOptionsLoading || submitLoading">
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="关联订单" prop="orderId">
@@ -502,7 +503,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="closeReceiptDialog">取 消</el-button>
-          <el-button type="primary" v-permission="receiptDialog.isEdit ? 'purchase:receipts:update' : 'purchase:receipts:create'" @click="submitReceipt" :loading="submitLoading || inspectionDetailLoading || loadingOrderItems">确 定</el-button>
+          <el-button type="primary" v-permission="receiptDialog.isEdit ? 'purchase:receipts:update' : 'purchase:receipts:create'" @click="submitReceipt" :loading="submitLoading || inspectionDetailLoading || loadingOrderItems || receiptOptionsLoading">确 定</el-button>
         </span>
       </template>
         </AppDialog>
@@ -510,6 +511,8 @@
   </div>
 </template>
 <script setup>
+import { toRef } from 'vue';
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
@@ -588,6 +591,17 @@ const clearApprovalSelection = () => {
 const handleApprovalSelectionChange = rows => {
   selectedApprovalRows.value = rows.filter(isApprovalSelectable);
 };
+const batchActions = [
+  { key: 'complete', label: '入库', type: 'success', permission: 'purchase:receipts:update',
+    canRun: row => row.status === 'inspected' && Number(row.qualifiedQuantity) > 0,
+    execute: row => purchaseApi.updateReceiptStatus(row.id, { status: 'completed', remarks: '用户完成入库' }) },
+  { key: 'cancel', label: '取消', type: 'warning', permission: 'purchase:receipts:update',
+    canRun: row => ['draft', 'inspected'].includes(row.status),
+    execute: row => purchaseApi.updateReceiptStatus(row.id, { status: 'cancelled', remarks: '用户取消收货单' }) },
+  { key: 'resubmit', label: '重新提交财务审核', type: 'warning', permission: 'purchase:receipts:update',
+    canRun: row => row.status === 'completed' && row.financeStatus === 'rejected',
+    execute: row => purchaseApi.updateReceiptStatus(row.id, { status: 'completed' }) }
+];
 const submitLoading = ref(false);
 const updateStatusLoading = ref(false);
 const receiptApprovalRef = ref(null);
@@ -607,6 +621,8 @@ const orders = ref([]);
 const warehouses = ref([]);
 const receiptOrderItems = ref([]);
 const loadingOrderItems = ref(false);
+const receiptOptionsLoading = ref(false);
+let receiptOptionsRequest = null;
 // 可关联采购收货的来料检验单（待检、检验中、条件放行或已结案）
 const availableInspections = ref([]);
 const loadingInspections = ref(false);
@@ -663,6 +679,13 @@ const viewDialog = reactive({
   show: false,
   receipt: {}
 });
+const receiptEditor = useDialogLoadSession(toRef(receiptDialog, 'show'));
+onDeactivated(() => { receiptDialog.show = false; receiptEditor.invalidate(); });
+let receiptDetailRequestSequence = 0;
+const invalidateReceiptDetail = () => { receiptDetailRequestSequence += 1; detailLoading.value = false; };
+watch(() => viewDialog.show, visible => { if (!visible) invalidateReceiptDetail(); }, { flush: 'sync' });
+onBeforeUnmount(invalidateReceiptDetail);
+onDeactivated(() => { viewDialog.show = false; invalidateReceiptDetail(); });
 // 收货单统计数据
 const receiptStats = ref({
   total: 0,
@@ -690,27 +713,36 @@ watch(
 );
 // 生命周期钩子
 onMounted(async () => {
-  await Promise.all([
-    loadReceipts(),
-    loadSuppliers(),
-    loadApprovedOrders(),
-    loadWarehouses(),
-    loadInspections()
-  ]);
+  await loadReceipts();
 
   // 检查URL中是否有检验单ID参数
   const inspectionId = route.query.inspectionId;
 
-  if (inspectionId) {
+  if (inspectionId && authStore.hasPermission('purchase:receipts:create')) {
     // 等待数据加载完成
     await nextTick();
     // 打开新建收货单对话框
-    showAddDialog();
+    await showAddDialog();
+    if (!receiptDialog.show) return;
     // 选择检验单
     receiptDialog.form.inspectionId = Number(inspectionId);
     await handleInspectionChange(Number(inspectionId));
   }
 });
+
+async function loadReceiptFormOptions() {
+  if (!authStore.hasPermission('purchase:receipts:create') && !authStore.hasPermission('purchase:receipts:update')) return;
+  if (!receiptOptionsRequest) {
+    receiptOptionsLoading.value = true;
+    receiptOptionsRequest = Promise.all([
+      loadSuppliers(), loadApprovedOrders(), loadWarehouses(), loadInspections()
+    ]).finally(() => {
+      receiptOptionsLoading.value = false;
+      receiptOptionsRequest = null;
+    });
+  }
+  await receiptOptionsRequest;
+}
 // 方法：加载可关联的来料检验单
 const loadInspections = async () => {
   loadingInspections.value = true;
@@ -957,7 +989,9 @@ function formatDate(date) {
   }
 }
 // 方法：打开创建收货单对话框
-function showAddDialog() {
+async function showAddDialog() {
+  if (!authStore.hasPermission('purchase:receipts:create') || submitLoading.value || receiptOptionsLoading.value) return;
+  receiptEditor.invalidate();
   receiptDialog.isEdit = false;
   receiptDialog.originalInspectionId = null;
   selectedSupplierName.value = null;
@@ -975,6 +1009,7 @@ function showAddDialog() {
     items: []
   };
   receiptDialog.show = true;
+  await loadReceiptFormOptions();
 }
 // 方法：关闭收货单对话框
 function closeReceiptDialog() {
@@ -982,11 +1017,13 @@ function closeReceiptDialog() {
 }
 // 方法：查看收货单详情
 async function viewReceipt(receipt) {
+  const request = ++receiptDetailRequestSequence;
   detailLoading.value = true;
 
   try {
     // 从服务器获取详细的收货单数据
     const { data } = await purchaseApi.getReceipt(receipt.id);
+    if (request !== receiptDetailRequestSequence) return;
     if (!data) {
       throw new Error('未能获取收货单详情');
     }
@@ -1050,14 +1087,16 @@ async function viewReceipt(receipt) {
       }
     }
 
+    if (request !== receiptDetailRequestSequence) return;
     viewDialog.receipt = data;
     setCurrentViewReceipt(receipt);
     viewDialog.show = true;
   } catch (error) {
+    if (request !== receiptDetailRequestSequence) return;
     console.error('获取收货单详情失败:', error);
     ElMessage.error('获取收货单详情失败: ' + (getApiErrorMessage(error, '未知错误')));
   } finally {
-    detailLoading.value = false;
+    if (request === receiptDetailRequestSequence) detailLoading.value = false;
   }
 }
 
@@ -1085,16 +1124,27 @@ const ensureInspectionInList = async (inspectionId) => {
 };
 // 方法：编辑收货单
 async function editReceipt(receipt) {
+  if (!authStore.hasPermission('purchase:receipts:update') || submitLoading.value || receiptOptionsLoading.value) return;
+  const session = receiptEditor.begin();
+  if (!session) return;
   try {
+    await loadReceiptFormOptions();
+    if (!session.isCurrent()) return;
     const response = await purchaseApi.getReceipt(receipt.id);
+    if (!session.isCurrent()) return;
     receipt = parseResponseData(response);
     if (!receipt?.id) throw new Error('收货单详情为空');
     if (receipt.status !== 'draft') throw new Error('只有草稿收货单可以编辑');
     if (receipt.inspectionId) await ensureInspectionInList(receipt.inspectionId);
   } catch (error) {
+    if (!session.isCurrent()) return;
     ElMessage.error('加载收货单详情失败: ' + (getApiErrorMessage(error, '未知错误')));
+    receiptDialog.show = false;
     return;
+  } finally {
+    session.finish();
   }
+  if (!session.isCurrent()) return;
   if (!orders.value.some(order => Number(order.id) === Number(receipt.orderId))) {
     orders.value.unshift({ id: receipt.orderId, orderNo: receipt.orderNo, orderNumber: receipt.orderNo });
   }
@@ -1215,6 +1265,7 @@ function validateWarehouseId(warehouseId) {
 }
 // 方法：提交收货单
 const submitReceipt = async () => {
+  if (submitLoading.value || receiptOptionsLoading.value) return;
   try {
     await receiptForm.value.validate();
 

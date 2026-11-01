@@ -2,19 +2,40 @@ import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
-import { THEME_PRESET_LIST } from '@/config/themePresets'
+import { ALL_THEME_PRESET_LIST, DEFAULT_THEME_SETTINGS, THEME_PRESET_LIST, isThemePreset, normalizeThemeAppearance } from '@/config/themePresets'
 import { themes as mobileThemes } from '../../mobile/src/config/themes.js'
 
 const require = createRequire(import.meta.url)
-const { THEME_PRESETS: backendThemes } = require('../../backend/src/config/themeConfig.js')
+const {
+  ENABLED_THEME_PRESET_IDS,
+  THEME_PRESETS: backendThemes,
+  isThemePreset: isBackendThemePreset,
+  normalizeThemeSettings
+} = require('../../backend/src/config/themeConfig.js')
 const readCss = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8')
 const readColor = (css, token) => css.match(new RegExp(`${token}:\\s*(#[0-9a-f]{6})`, 'i'))?.[1]?.toUpperCase()
 
 describe('theme registry consistency across clients and persistence', () => {
-  test('every desktop theme exists on mobile and the server', () => {
+  test('only classic is enabled on desktop, mobile and the server', () => {
     const ids = THEME_PRESET_LIST.map((theme) => theme.id).sort()
+    expect(ids).toEqual(['workspace'])
     expect(mobileThemes.map((theme) => theme.name).sort()).toEqual(ids)
-    expect(Object.keys(backendThemes).sort()).toEqual(ids)
+    expect(ENABLED_THEME_PRESET_IDS).toEqual(ids)
+  })
+
+  test.each(ALL_THEME_PRESET_LIST)('$id has consistent enabled status and migration across desktop and persistence', ({ id }) => {
+    expect(isThemePreset(id)).toBe(id === 'workspace')
+    expect(isBackendThemePreset(id)).toBe(id === 'workspace')
+    const saved = { preset: id, theme: 'dark', primaryColor: '#abc', fontSize: 16 }
+    expect(normalizeThemeAppearance(saved)).toEqual({ ...DEFAULT_THEME_SETTINGS, fontSize: 16 })
+    expect(normalizeThemeSettings(saved)).toEqual(normalizeThemeAppearance(saved))
+  })
+
+  test.each(ALL_THEME_PRESET_LIST)('retains the archived $id palette definitions and stylesheets', (preset) => {
+    expect(backendThemes[preset.id].name).toBe(preset.name)
+    expect(backendThemes[preset.id].mode).toBe(preset.mode)
+    expect(readColor(readCss(`../src/assets/themes/pc/${preset.id}.css`), '--color-primary')).toBe(preset.primaryColor)
+    expect(readColor(readCss(`../../mobile/src/styles/themes/${preset.id}.css`), '--color-primary')).toBe(preset.primaryColor)
   })
 
   test.each(THEME_PRESET_LIST)('$id has consistent mode, primary color and stylesheet', (preset) => {

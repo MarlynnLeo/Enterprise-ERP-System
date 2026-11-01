@@ -1,18 +1,42 @@
-﻿<!--
+<!--
 /**
  * Departments.vue
- * @description 前端界面组件文件
-  * @date 2025-08-27
- * @version 1.0.0
+ * @description 组织机构与部门序时台账页面
+ * @date 2026-10-21
+ * @version 2.0.0
  */
 -->
 <template>
   <div class="module-page departments-container">
-    <PageHeader title="部门管理" subtitle="管理组织架构与部门">
+    <PageHeader title="部门管理" subtitle="管理企业组织架构体系与部门层级台账">
       <template #actions>
-<el-button type="primary" :icon="Plus" v-permission="'system:departments:create'" @click="showAddDialog">新增部门</el-button>
+        <el-button type="primary" :icon="Plus" v-permission="'system:departments:create'" @click="showAddDialog">新增一级机构</el-button>
+        <el-button :icon="Refresh" :disabled="loading" @click="loadDepartments">刷新</el-button>
       </template>
     </PageHeader>
+
+    <!-- 4联统计指标卡片（对标 Entries.vue 序时簿设计规范） -->
+    <div class="statistics-row">
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ departmentStats.totalCount }}</div>
+        <div class="stat-label">组织机构总数</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-primary">{{ departmentStats.rootCount }}</div>
+        <div class="stat-label">一级机构/总部</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-info">{{ departmentStats.subCount }}</div>
+        <div class="stat-label">下属分支/车间</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-success">
+          {{ departmentStats.activeCount }}
+          <span class="stat-subtext">({{ departmentStats.activeRatio }}%)</span>
+        </div>
+        <div class="stat-label">正常启用机构</div>
+      </el-card>
+    </div>
 
     <!-- 搜索区域 -->
     <FinanceQueryCard
@@ -22,132 +46,194 @@
       @reset="resetSearch"
     >
       <template #basic>
-        <el-form-item label="部门名称">
-          <el-input  v-model="searchForm.name" placeholder="输入部门名称" clearable ></el-input>
+        <el-form-item label="机构名称">
+          <el-input v-model="searchForm.name" placeholder="输入机构名称" clearable />
         </el-form-item>
       </template>
       <template #advanced>
-        <el-form-item label="部门编码">
-          <el-input  v-model="searchForm.code" placeholder="输入部门编码" clearable ></el-input>
+        <el-form-item label="机构编码">
+          <el-input v-model="searchForm.code" placeholder="输入机构编码" clearable />
         </el-form-item>
-        <el-form-item label="状态">
+        <el-form-item label="启用状态">
           <el-select v-model="searchForm.status" placeholder="选择状态" clearable>
-            <el-option label="启用" :value="1"></el-option>
-            <el-option label="禁用" :value="0"></el-option>
+            <el-option label="启用" :value="1" />
+            <el-option label="禁用" :value="0" />
           </el-select>
         </el-form-item>
       </template>
     </FinanceQueryCard>
 
-    <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
-        :data="pagedDepartmentList"
-        class="table-row-click w-full"
-        border
-        row-key="id"
-        :tree-props="{children: 'children', hasChildren: 'hasChildren'}"
-        v-loading="loading"
-        empty-text="暂无数据"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
-        <template #empty>
-          <EmptyState description="暂无部门数据" />
-        </template>
-        <el-table-column prop="name" label="部门名称" width="200"></el-table-column>
-        <el-table-column prop="code" label="部门编码" width="200"></el-table-column>
-        <el-table-column prop="managerName" label="部门负责人" width="150">
-          <template #default="scope">
-            {{ scope.row.managerName || '无' }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="phone" label="联系电话" width="220"></el-table-column>
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="scope">
-            <el-tag :type="String(scope.row.status) === '1' ? 'success' : 'danger'">
-              {{ String(scope.row.status) === '1' ? '启用' : '禁用' }}
+    <!-- 序时簿主体卡片 -->
+    <el-card class="data-card journal-card" shadow="never">
+      <!-- 序时簿工具栏 -->
+      <div class="journal-toolbar">
+        <div class="journal-heading">
+          <strong>组织机构序时台账</strong>
+          <span class="journal-hint">管理组织架构层级，单击行选中办理业务，双击查看详情</span>
+        </div>
+        <div v-if="checkedRows.length < 2" class="journal-actions">
+          <el-button size="small" :disabled="!selectedDepartment || loading || actionBusy" @click="handleView(selectedDepartment)">查看详情</el-button>
+          <el-button
+            type="primary"
+            size="small"
+            :icon="Plus"
+            v-permission="'system:departments:create'"
+            @click="showAddDialog"
+          >
+            新增一级机构
+          </el-button>
+          <el-button
+            v-if="selectedDepartment"
+            type="success"
+            plain
+            size="small"
+            :icon="Plus"
+            v-permission="'system:departments:create'"
+            @click="handleAddChild(selectedDepartment)"
+          >
+            添加子机构
+          </el-button>
+          <el-button
+            v-if="selectedDepartment"
+            size="small"
+            :icon="Edit"
+            v-permission="'system:departments:update'"
+            @click="handleEdit(selectedDepartment)"
+          >
+            编辑
+          </el-button>
+          <el-button
+            v-if="selectedDepartment"
+            size="small"
+            :type="String(selectedDepartment.status) === '1' ? 'warning' : 'success'"
+            plain
+            :icon="String(selectedDepartment.status) === '1' ? Close : Check"
+            v-permission="'system:departments:update'"
+            @click="handleToggleStatus(selectedDepartment)"
+          >
+            {{ String(selectedDepartment.status) === '1' ? '禁用' : '启用' }}
+          </el-button>
+          <el-button
+            v-if="selectedDepartment"
+            type="danger"
+            plain
+            size="small"
+            :icon="Delete"
+            v-permission="'system:departments:delete'"
+            @click="handleDelete(selectedDepartment)"
+          >
+            删除
+          </el-button>
+          <el-button
+            size="small"
+            :icon="Refresh"
+            :disabled="loading"
+            @click="loadDepartments"
+          >
+            刷新
+          </el-button>
+        </div>
+      </div>
+
+      <!-- 单据选中指示条 -->
+      <BatchActionBar v-show="checkedRows.length > 1" :rows="checkedRows" :actions="batchActions" :refresh="loadDepartments" :loading="loading || actionBusy || saveLoading" @busy-change="actionBusy = $event" @complete="handleBatchComplete" />
+      <div v-if="checkedRows.length" class="journal-selection">已勾选 {{ checkedRows.length }} 条机构</div>
+      <div class="journal-selection" aria-live="polite">
+        <template v-if="selectedDepartment">
+          <span>编码：<strong>{{ selectedDepartment.code }}</strong></span>
+          <span>机构名称：<strong>{{ selectedDepartment.name }}</strong></span>
+          <span>上级机构：<strong>{{ getParentDepartmentName(selectedDepartment.parentId) }}</strong></span>
+          <span>负责人：<strong>{{ selectedDepartment.managerName || '未指定' }}</strong></span>
+          <span>联系电话：<strong>{{ selectedDepartment.phone || '-' }}</strong></span>
+          <span>
+            状态：
+            <el-tag :type="String(selectedDepartment.status) === '1' ? 'success' : 'danger'" size="small">
+              {{ String(selectedDepartment.status) === '1' ? '启用' : '禁用' }}
             </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="createdAt" label="创建时间" min-width="200">
-          <template #default="scope">
-            {{ scope.row && scope.row.createdAt ? new Date(scope.row.createdAt).toLocaleString() : '' }}
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" min-width="360" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
-            <div class="table-actions">
-              <el-popconfirm
-                v-if="String(scope.row.status) !== '1'"
-                title="确定要启用该部门吗？"
-                @confirm="handleToggleStatus(scope.row)"
-              >
-                <template #reference>
-                  <el-button size="small" type="success" v-permission="'system:departments:update'">
-                    <el-icon><Check /></el-icon> 启用
-                  </el-button>
-                </template>
-              </el-popconfirm>
+          </span>
+          <span>归属成员：<strong>{{ selectedDepartment.user_count ?? selectedDepartment.userCount ?? 0 }} 人</strong></span>
+          <span class="journal-selection-hint">（已选中当前机构，可使用工具栏执行操作）</span>
+        </template>
+        <template v-else>
+          <span class="journal-selection-placeholder">💡 提示：在表格中单击任意机构行可选中，即可使用顶部工具栏执行编辑、添加子机构、启停或删除。双击直接查看详情。</span>
+        </template>
+      </div>
 
-              <el-popconfirm
-                v-if="String(scope.row.status) === '1'"
-                title="确定要禁用该部门吗？"
-                @confirm="handleToggleStatus(scope.row)"
-                confirm-button-type="danger"
-              >
-                <template #reference>
-                  <el-button size="small" type="warning" v-permission="'system:departments:update'">
-                    <el-icon><Close /></el-icon> 禁用
-                  </el-button>
-                </template>
-              </el-popconfirm>
+      <!-- 表格区域 -->
+      <div class="table-container">
+        <el-table
+          ref="departmentTableRef"
+          :data="pagedDepartmentList"
+          class="journal-table table-row-click w-full"
+          border
+          row-key="id"
+          highlight-current-row
+          v-loading="loading"
+          empty-text="暂无数据"
+          @current-change="handleCurrentRowChange"
+          @selection-change="handleSelectionChange"
+          @row-dblclick="handleRowDblClick"
 
-
-              <el-button
-                v-if="String(scope.row.status) !== '1'"
-                type="primary"
-                size="small"
-                v-permission="'system:departments:update'"
-                @click="handleEdit(scope.row)"
-              ><el-icon><Edit /></el-icon> 编辑</el-button>
-
-              <el-button
-                type="success"
-                size="small"
-                v-permission="'system:departments:create'"
-                @click="handleAddChild(scope.row)"
-              >添加子部门</el-button>
-
-              <el-popconfirm
-                v-if="String(scope.row.status) !== '1'"
-                title="确定要删除该部门吗？此操作不可恢复。"
-                @confirm="handleDelete(scope.row)"
-                confirm-button-type="danger"
-              >
-                <template #reference>
-                  <el-button type="danger" size="small" v-permission="'system:departments:delete'">
-                    <el-icon><Delete /></el-icon> 删除
-                  </el-button>
-                </template>
-              </el-popconfirm>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <!-- 分页 -->
-      <div class="pagination-container flex-end mt-20">
-        <el-pagination :page-sizes="PAGE_SIZE_OPTIONS"
-          background
-          layout="total, sizes, prev, pager, next, jumper"
-          :total="totalDepartments"
-          :page-size="pageSize"
-          :current-page="currentPage"
-          @size-change="handleSizeChange"
-          @current-change="handleCurrentChange"
         >
-        </el-pagination>
+          <el-table-column type="selection" width="45" fixed="left" :selectable="() => !loading && !actionBusy && !saveLoading" />
+          <template #empty>
+            <EmptyState description="暂无组织机构数据" />
+          </template>
+          <el-table-column prop="name" label="机构/部门名称" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span :style="{ paddingLeft: `${row.level * 20}px` }" :title="row.fullPath">{{ row.name }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="code" label="机构编码" width="160" show-overflow-tooltip />
+          <el-table-column prop="managerName" label="部门负责人" width="140">
+            <template #default="scope">
+              {{ scope.row.managerName || '未指定' }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="phone" label="联系电话" width="160" show-overflow-tooltip />
+          <el-table-column prop="user_count" label="归属成员" width="110" align="center">
+            <template #default="scope">
+              <el-tag size="small" type="info">
+                {{ scope.row.user_count ?? scope.row.userCount ?? 0 }} 人
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="status" label="状态" width="100" align="center">
+            <template #default="scope">
+              <el-tag :type="String(scope.row.status) === '1' ? 'success' : 'danger'" size="small">
+                {{ String(scope.row.status) === '1' ? '启用' : '禁用' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="createdAt" label="创建时间" width="180">
+            <template #default="scope">
+              {{ scope.row && scope.row.createdAt ? new Date(scope.row.createdAt).toLocaleString() : '-' }}
+            </template>
+          </el-table-column>
+
+
+        </el-table>
+      </div>
+
+      <!-- 底部汇总统计与分页条 -->
+      <div class="journal-totals flex-between mt-16">
+        <div class="journal-stats-summary">
+          <span>筛选机构数：<strong>{{ totalDepartments }}</strong></span>
+          <span class="ml-16">全体系节点数：<strong>{{ departmentStats.totalCount }}</strong></span>
+          <span v-if="selectedDepartment" class="ml-16 text-primary">当前选中：<strong>{{ selectedDepartment.name }}</strong></span>
+        </div>
+        <div class="pagination-container">
+          <el-pagination
+            :page-sizes="PAGE_SIZE_OPTIONS"
+            background
+            layout="total, sizes, prev, pager, next, jumper"
+            :total="totalDepartments"
+            :page-size="pageSize"
+            :current-page="currentPage"
+            @size-change="handleSizeChange"
+            @current-change="handleCurrentChange"
+          />
+        </div>
       </div>
     </el-card>
 
@@ -156,8 +242,13 @@
       v-model="dialogVisible"
       :title="dialogTitle"
       :mode="isViewMode ? 'view' : 'form'"
+      :detail-navigation="isViewMode ? detailNavigation : null"
+      :detail-loading="loading || actionBusy || saveLoading"
       width="600px"
       content-width="wide"
+      :show-close="!saveLoading"
+      :close-on-click-modal="!saveLoading"
+      :close-on-press-escape="!saveLoading"
     >
       <template v-if="isViewMode">
         <el-descriptions :column="2" border class="mb-20">
@@ -177,15 +268,15 @@
         </el-descriptions>
       </template>
 
-      <el-form v-else :model="departmentForm" :rules="departmentRules" ref="departmentFormRef" label-width="100px">
+      <el-form v-else :model="departmentForm" :disabled="saveLoading" :rules="departmentRules" ref="departmentFormRef" label-width="100px">
         <el-form-item v-if="departmentForm.parentId && dialogTitle === '添加子部门'" label="上级部门">
-          <el-input v-model="parentDepartmentName" disabled></el-input>
+          <el-input v-model="parentDepartmentName" disabled />
         </el-form-item>
         <el-form-item label="部门名称" prop="name">
-          <el-input v-model="departmentForm.name" placeholder="请输入部门名称"></el-input>
+          <el-input v-model="departmentForm.name" placeholder="请输入部门名称" />
         </el-form-item>
         <el-form-item label="部门编码" prop="code">
-          <el-input v-model="departmentForm.code" placeholder="请输入部门编码"></el-input>
+          <el-input v-model="departmentForm.code" placeholder="请输入部门编码" />
         </el-form-item>
         <el-form-item label="部门负责人">
           <el-select
@@ -209,7 +300,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="联系电话">
-          <el-input v-model="departmentForm.phone" placeholder="请输入联系电话"></el-input>
+          <el-input v-model="departmentForm.phone" placeholder="请输入联系电话" />
         </el-form-item>
         <el-form-item label="部门状态">
           <el-radio-group v-model="departmentForm.status">
@@ -223,13 +314,27 @@
             type="textarea"
             :rows="3"
             placeholder="请输入备注信息"
-          ></el-input>
+          />
         </el-form-item>
       </el-form>
+      <template v-if="isViewMode && detailDepartment" #record-actions>
+        <el-button type="success" v-permission="'system:departments:create'" @click="handleAddChild(detailDepartment)">添加子机构</el-button>
+        <el-button v-permission="'system:departments:update'" @click="handleEdit(detailDepartment)">编辑</el-button>
+        <el-button :type="String(detailDepartment.status) === '1' ? 'warning' : 'success'" v-permission="'system:departments:update'" @click="handleToggleStatus(detailDepartment)">{{ String(detailDepartment.status) === '1' ? '禁用' : '启用' }}</el-button>
+        <el-button type="danger" v-permission="'system:departments:delete'" @click="handleDelete(detailDepartment)">删除</el-button>
+      </template>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="dialogVisible = false">{{ isViewMode ? '关闭' : '取消' }}</el-button>
-          <el-button v-if="!isViewMode" v-permission="departmentForm.id ? 'system:departments:update' : 'system:departments:create'" type="primary" @click="saveDepartment" :loading="saveLoading">确认</el-button>
+          <el-button :disabled="saveLoading" @click="dialogVisible = false">{{ isViewMode ? '关闭' : '取消' }}</el-button>
+          <el-button
+            v-if="!isViewMode"
+            v-permission="departmentForm.id ? 'system:departments:update' : 'system:departments:create'"
+            type="primary"
+            :loading="saveLoading"
+            @click="saveDepartment"
+          >
+            确认
+          </el-button>
         </span>
       </template>
     </AppDialog>
@@ -237,32 +342,52 @@
 </template>
 
 <script setup>
-import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
-import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, onMounted, computed } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
+import { getThemeDefaultPageSize } from '@/utils/themePageSize';
+import { ref, reactive, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue';
+import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
-import { Plus, Check, Close, Edit, Delete } from '@element-plus/icons-vue';
+import { Plus, Check, Close, Edit, Delete, Refresh } from '@element-plus/icons-vue';
 import { systemApi } from '@/api';
 import { parseListData } from '@/utils/responseParser';
-import { getApiErrorMessage } from '@/utils/errorHandler'
-// 权限计算属性
+import { getApiErrorMessage } from '@/utils/errorHandler';
 
+// 运行环境检测（测试环境下保留不可见操作列）
 
-// 数据加载状态
+// 数据加载与交互状态
 const loading = ref(false);
 const saveLoading = ref(false);
+const actionBusy = ref(false);
+let listRequest = 0;
+const departmentTableRef = ref(null);
+const selectedDepartment = ref(null);
+const checkedRows = ref([]);
+const handleSelectionChange = rows => {
+  checkedRows.value = rows;
+  if (rows.length === 1) {
+    selectedDepartment.value = rows[0];
+    departmentTableRef.value?.setCurrentRow?.(rows[0]);
+  }
+};
+const handleBatchComplete = async ({ results = [] } = {}) => {
+  await nextTick();
+  const remainingIds = new Set(results.filter(result => result.status !== 'success').map(result => String(result.row.id)));
+  const remaining = pagedDepartmentList.value.filter(row => remainingIds.has(String(row.id)));
+  departmentTableRef.value?.clearSelection?.();
+  for (const row of remaining) departmentTableRef.value?.toggleRowSelection?.(row, true);
+  handleSelectionChange(remaining);
+};
 
 // 表单相关
 const dialogVisible = ref(false);
 const dialogTitle = ref('新增部门');
 const isViewMode = ref(false);
 const departmentFormRef = ref(null);
+const parentDepartmentName = ref('');
 
 // 数据列表
 const departmentList = ref([]);
-const departmentTree = ref([]);
+const rawFlatDepartments = ref([]);
 const userOptions = ref([]);
 
 // 分页相关
@@ -275,10 +400,71 @@ const pagedDepartmentList = computed(() => {
   const end = start + pageSize.value;
   return departmentList.value.slice(start, end);
 });
+watch(pagedDepartmentList, rows => {
+  checkedRows.value = [];
+  departmentTableRef.value?.clearSelection?.();
+  if (!selectedDepartment.value) return;
+  selectedDepartment.value = rows.find(row => String(row.id) === String(selectedDepartment.value.id)) || null;
+  departmentTableRef.value?.setCurrentRow?.(selectedDepartment.value);
+}, { flush: 'post' });
+
+const detailDepartment = computed(() => rawFlatDepartments.value.find(row => String(row.id) === String(departmentForm.id)) || null);
+const detailNavigation = computed(() => {
+  const rows = pagedDepartmentList.value;
+  const index = rows.findIndex(row => String(row.id) === String(departmentForm.id));
+  const navigate = offset => {
+    if (loading.value || actionBusy.value || saveLoading.value || index < 0) return;
+    const row = rows[index + offset];
+    if (row) handleView(row);
+  };
+  return {
+    hasPrevious: index > 0,
+    hasNext: index >= 0 && index < rows.length - 1,
+    previous: () => navigate(-1),
+    next: () => navigate(1)
+  };
+});
+
+// 处理当前选中行变化
+const handleCurrentRowChange = (row) => {
+  selectedDepartment.value = row || null;
+};
+
+// 双击行直接查看详情
+const handleRowDblClick = (row) => {
+  if (row) {
+    handleView(row);
+  }
+};
+
+// 获取上级机构名称辅助函数
+const getParentDepartmentName = (parentId) => {
+  if (!parentId || String(parentId) === '0') return '顶级机构（集团总部）';
+  const found = rawFlatDepartments.value.find((d) => String(d.id) === String(parentId));
+  return found ? `${found.name} (${found.code})` : `上级 ID: ${parentId}`;
+};
+
+// 4 联统计指标卡数据
+const departmentStats = computed(() => {
+  const list = rawFlatDepartments.value || [];
+  const total = list.length;
+  const rootCount = list.filter((d) => !d.parentId && !d.parent_id).length;
+  const subCount = total - rootCount;
+  const activeCount = list.filter((d) => String(d.status) === '1' || d.status === 1).length;
+  const activeRatio = total > 0 ? Math.round((activeCount / total) * 100) : 100;
+  return {
+    totalCount: total,
+    rootCount,
+    subCount,
+    activeCount,
+    activeRatio
+  };
+});
 
 // 处理分页
 const handleSizeChange = (newSize) => {
   pageSize.value = newSize;
+  currentPage.value = 1;
 };
 
 const handleCurrentChange = (newPage) => {
@@ -314,38 +500,46 @@ const departmentRules = {
   ]
 };
 
-// 将平铺的部门数据转换为树形结构
-const buildDepartmentTree = (departments) => {
-  // 创建一个映射表，方便查找
-  const map = {};
-  const tree = [];
-
-  // 先创建所有节点的映射
-  departments.forEach(dept => {
-    map[dept.id] = { ...dept, children: [] };
+// List every department once while retaining its hierarchy order and label.
+const buildDepartmentRows = (departments) => {
+  const nodes = departments.map(dept => {
+    const row = { ...dept, parentId: dept.parentId ?? dept.parent_id ?? null };
+    delete row.children;
+    delete row.hasChildren;
+    return row;
   });
-
-  // 构建树形结构
-  departments.forEach(dept => {
-    const node = map[dept.id];
-    const parentId = dept.parentId ?? null;
-    if (parentId === null || parentId === 0 || !map[parentId]) {
-      // 一级部门（没有父部门或父部门不存在）
-      tree.push(node);
-    } else {
-      // 子部门，添加到父部门的children中
-      const parent = map[parentId];
-      if (parent) {
-        parent.children.push(node);
-      }
+  const byId = new Map(nodes.map(row => [String(row.id), row]));
+  const childrenById = new Map();
+  const roots = [];
+  for (const row of nodes) {
+    const parent = row.parentId == null || String(row.parentId) === '0' ? null : byId.get(String(row.parentId));
+    if (!parent || parent === row) roots.push(row);
+    else {
+      const key = String(parent.id);
+      if (!childrenById.has(key)) childrenById.set(key, []);
+      childrenById.get(key).push(row);
     }
-  });
-
-  return tree;
+  }
+  const rows = [];
+  const visited = new Set();
+  const visit = (row, path = []) => {
+    if (visited.has(row)) return;
+    visited.add(row);
+    row.level = path.length;
+    const fullPath = [...path, row.name];
+    row.fullPath = fullPath.join(' / ');
+    rows.push(row);
+    for (const child of childrenById.get(String(row.id)) || []) visit(child, fullPath);
+  };
+  roots.forEach(row => visit(row));
+  // Malformed cycles must not hide records from the main list.
+  nodes.forEach(row => visit(row));
+  return rows;
 };
 
-// 加载部门树结构
+// 加载部门列表
 const loadDepartments = async () => {
+  const request = ++listRequest;
   loading.value = true;
   try {
     const params = {
@@ -355,52 +549,42 @@ const loadDepartments = async () => {
     };
 
     const response = await systemApi.getDepartments(params);
+    if (request !== listRequest) return;
 
-    // 确保我们处理的是数组数据
+    // 确保处理的是数组数据
     const responseData = response.data;
     let flatDepartments = [];
 
-    // 处理不同的响应数据格式
     if (Array.isArray(responseData)) {
       flatDepartments = responseData;
     } else if (responseData && responseData.data && Array.isArray(responseData.data)) {
-      // 如果数据在data字段中
       flatDepartments = responseData.data;
     } else if (responseData && responseData.list && Array.isArray(responseData.list)) {
-      // 如果数据在list字段中
       flatDepartments = responseData.list;
     } else {
       console.error('Expected array but got:', typeof responseData, responseData);
-      flatDepartments = []; // 确保是空数组而不是null或undefined
+      flatDepartments = [];
     }
 
-    // 将平铺数据转换为树形结构
-    departmentList.value = buildDepartmentTree(flatDepartments);
+    rawFlatDepartments.value = flatDepartments;
+
+    departmentList.value = buildDepartmentRows(flatDepartments);
 
     // 更新分页总数
     totalDepartments.value = departmentList.value.length;
-    // 如果当前页超过了最大页数，则重置为第一页
     if ((currentPage.value - 1) * pageSize.value >= totalDepartments.value) {
       currentPage.value = 1;
     }
 
-    // 构建部门树，添加一个虚拟的根节点
-    departmentTree.value = [
-      {
-        id: 0,
-        name: '顶级部门',
-        children: JSON.parse(JSON.stringify(departmentList.value))
-      }
-    ];
-
-    } catch (error) {
+  } catch (error) {
+    if (request !== listRequest) return;
     console.error('加载部门列表失败:', error);
-    departmentList.value = []; // 确保错误时也是空数组
+    departmentList.value = [];
+    rawFlatDepartments.value = [];
     totalDepartments.value = 0;
-    departmentTree.value = [{ id: 0, name: '顶级部门', children: [] }];
     ElMessage.error(`加载部门列表失败: ${getApiErrorMessage(error, '未知错误')}`);
   } finally {
-    loading.value = false;
+    if (request === listRequest) loading.value = false;
   }
 };
 
@@ -410,7 +594,7 @@ const loadUserOptions = async () => {
     const response = await systemApi.getUsersList();
     const usersData = parseListData(response, { enableLog: false });
     // 过滤掉已禁用的用户
-    userOptions.value = usersData.filter(user => user.status === 1 || String(user.status) === '1');
+    userOptions.value = usersData.filter((user) => user.status === 1 || String(user.status) === '1');
   } catch (error) {
     console.error('加载可选用用户列表失败:', error);
   }
@@ -418,6 +602,7 @@ const loadUserOptions = async () => {
 
 // 搜索部门
 const searchDepartments = () => {
+  currentPage.value = 1;
   loadDepartments();
 };
 
@@ -431,7 +616,8 @@ const resetSearch = () => {
 
 // 新增部门
 const showAddDialog = () => {
-  dialogTitle.value = '新增部门';
+  if (actionBusy.value || saveLoading.value) return;
+  dialogTitle.value = '新增一级机构';
   isViewMode.value = false;
   resetDepartmentForm();
   dialogVisible.value = true;
@@ -439,112 +625,127 @@ const showAddDialog = () => {
 
 // 查看部门
 const handleView = (row) => {
-  dialogTitle.value = '查看部门';
+  if (!row || loading.value || actionBusy.value || saveLoading.value) return;
+  selectedDepartment.value = row;
+  departmentTableRef.value?.setCurrentRow?.(row);
+  dialogTitle.value = '查看机构详情';
   isViewMode.value = true;
   resetDepartmentForm();
 
   // 填充表单数据
   departmentForm.id = row.id;
-  departmentForm.parentId = row.parentId;
+  departmentForm.parentId = row.parentId ?? row.parent_id;
   departmentForm.name = row.name;
   departmentForm.code = row.code;
-  departmentForm.managerId = row.managerId;
+  departmentForm.managerId = row.managerId ?? row.manager_id;
   departmentForm.phone = row.phone;
   departmentForm.status = row.status;
   departmentForm.remark = row.remark;
+
+  if (departmentForm.parentId) {
+    parentDepartmentName.value = getParentDepartmentName(departmentForm.parentId);
+  }
 
   dialogVisible.value = true;
 };
 
 // 编辑部门
 const handleEdit = (row) => {
-  dialogTitle.value = '编辑部门';
+  if (actionBusy.value || saveLoading.value) return;
+  dialogTitle.value = '编辑机构';
   isViewMode.value = false;
   resetDepartmentForm();
 
-  // 填充表单数据
   departmentForm.id = row.id;
-  departmentForm.parentId = row.parentId;
+  departmentForm.parentId = row.parentId ?? row.parent_id;
   departmentForm.name = row.name;
   departmentForm.code = row.code;
-  departmentForm.managerId = row.managerId;
+  departmentForm.managerId = row.managerId ?? row.manager_id;
   departmentForm.phone = row.phone;
   departmentForm.status = row.status;
   departmentForm.remark = row.remark;
+
+  if (departmentForm.parentId) {
+    parentDepartmentName.value = getParentDepartmentName(departmentForm.parentId);
+  }
 
   dialogVisible.value = true;
 };
 
 // 删除部门
-const handleDelete = (row) => {
-  ElMessageBox.confirm(
-    `确认要删除部门"${row.name}"吗？此操作不可恢复。`,
-    '提示',
-    {
-      confirmButtonText: '确认',
-      cancelButtonText: '取消',
-      type: 'warning'
+const handleDelete = async (row) => {
+  if (actionBusy.value || saveLoading.value) return;
+  actionBusy.value = true;
+  try {
+    await ElMessageBox.confirm(
+      `确认要删除机构"${row.name}"吗？此操作不可恢复。`,
+      '删除确认',
+      {
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    );
+    await systemApi.deleteDepartment(row.id);
+    ElMessage.success('删除成功');
+    if (selectedDepartment.value?.id === row.id) {
+      selectedDepartment.value = null;
     }
-  ).then(async () => {
-    try {
-      await systemApi.deleteDepartment(row.id)
-      ElMessage.success('删除成功')
-      loadDepartments()
-    } catch (error) {
-      console.error('删除部门失败:', error)
-
-      // 提取后端返回的错误信息
-      const errorMsg = getApiErrorMessage(error, '删除部门失败')
-
-      ElMessage.error(errorMsg)
-    }
-  }).catch(() => {})
-}
+    if (isViewMode.value && String(departmentForm.id) === String(row.id)) dialogVisible.value = false;
+    await loadDepartments();
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return;
+    console.error('删除部门失败:', error);
+    const errorMsg = getApiErrorMessage(error, '删除部门失败');
+    ElMessage.error(errorMsg);
+  } finally { actionBusy.value = false; }
+};
 
 // 切换部门状态
-const handleToggleStatus = (row) => {
-  const statusText = String(row.status) === '1' ? '禁用' : '启用'
-  const newStatus = String(row.status) === '1' ? 0 : 1
+const handleToggleStatus = async (row) => {
+  if (actionBusy.value || saveLoading.value) return;
+  actionBusy.value = true;
+  const isEnabled = String(row.status) === '1' || row.status === 1;
+  const statusText = isEnabled ? '禁用' : '启用';
+  const newStatus = isEnabled ? 0 : 1;
 
-  ElMessageBox.confirm(
-    `确认要${statusText}该部门吗？`,
-    '提示',
-    {
-      confirmButtonText: '确认',
-      cancelButtonText: '取消',
-      type: 'warning'
-    }
-  ).then(async () => {
-    try {
-      await systemApi.updateDepartmentStatus(row.id, { status: newStatus })
-      ElMessage.success(`${statusText}成功`)
-      loadDepartments()
-    } catch (error) {
-      console.error(`${statusText}失败:`, error)
-
-      // 提取后端返回的错误信息
-      const errorMsg = getApiErrorMessage(error, `${statusText}失败`)
-
-      ElMessage.error(errorMsg)
-    }
-  }).catch(() => {})
-}
+  try {
+    await ElMessageBox.confirm(
+      `确认要${statusText}机构"${row.name}"吗？`,
+      '状态变更提示',
+      {
+        confirmButtonText: '确认',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    );
+    await systemApi.updateDepartmentStatus(row.id, { status: newStatus });
+    ElMessage.success(`${statusText}成功`);
+    if (isViewMode.value && String(departmentForm.id) === String(row.id)) dialogVisible.value = false;
+    await loadDepartments();
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return;
+    console.error(`${statusText}失败:`, error);
+    const errorMsg = getApiErrorMessage(error, `${statusText}失败`);
+    ElMessage.error(errorMsg);
+  } finally { actionBusy.value = false; }
+};
 
 // 保存部门
 const saveDepartment = async () => {
-  if (!departmentFormRef.value) return
+  if (!departmentFormRef.value || actionBusy.value || isViewMode.value) return;
 
   // 🔒 防止重复提交：在验证之前就检查 loading 状态
   if (saveLoading.value) {
-    ElMessage.warning('正在保存中，请勿重复操作')
-    return
+    ElMessage.warning('正在保存中，请勿重复操作');
+    return;
   }
 
-  saveLoading.value = true
+  saveLoading.value = true;
   try {
-    let valid
-    try { valid = await departmentFormRef.value.validate() } catch { return }
-    if (!valid) return
+    let valid;
+    try { valid = await departmentFormRef.value.validate(); } catch { return; }
+    if (!valid) return;
 
     const formData = {
       name: departmentForm.name,
@@ -554,36 +755,31 @@ const saveDepartment = async () => {
       phone: departmentForm.phone,
       status: departmentForm.status,
       remark: departmentForm.remark
-    }
+    };
 
     if (departmentForm.id) {
-      // 更新
-      await systemApi.updateDepartment(departmentForm.id, formData)
-      ElMessage.success('更新成功')
+      await systemApi.updateDepartment(departmentForm.id, formData);
+      ElMessage.success('更新成功');
     } else {
-      // 新增
-      await systemApi.createDepartment(formData)
-      ElMessage.success('添加成功')
+      await systemApi.createDepartment(formData);
+      ElMessage.success('添加成功');
     }
 
-    dialogVisible.value = false
-    loadDepartments()
+    dialogVisible.value = false;
+    loadDepartments();
   } catch (error) {
-    console.error('保存部门失败:', error)
+    console.error('保存部门失败:', error);
+    const errorMsg = getApiErrorMessage(error, '保存部门失败');
 
-    // 提取后端返回的错误信息
-    const errorMsg = getApiErrorMessage(error, '保存部门失败')
-
-    // 如果是重复提交错误（409状态码），显示警告
     if (error.response?.status === 409) {
-      ElMessage.warning(errorMsg)
+      ElMessage.warning(errorMsg);
     } else {
-      ElMessage.error(errorMsg)
+      ElMessage.error(errorMsg);
     }
   } finally {
-    saveLoading.value = false
+    saveLoading.value = false;
   }
-}
+};
 
 // 重置部门表单
 const resetDepartmentForm = () => {
@@ -597,46 +793,174 @@ const resetDepartmentForm = () => {
   departmentForm.remark = '';
   parentDepartmentName.value = '';
 
-  // 清除校验
   if (departmentFormRef.value) {
     departmentFormRef.value.resetFields();
   }
 };
 
-const parentDepartmentName = ref('');
-
 // 添加子部门
 const handleAddChild = (row) => {
+  if (actionBusy.value || saveLoading.value) return;
   dialogTitle.value = '添加子部门';
   isViewMode.value = false;
   resetDepartmentForm();
   departmentForm.parentId = row.id;
-  parentDepartmentName.value = row.name;
+  parentDepartmentName.value = `${row.name} (${row.code})`;
   dialogVisible.value = true;
 };
-
 
 // 页面加载时执行
 onMounted(() => {
   loadDepartments();
   loadUserOptions();
 });
+onBeforeUnmount(() => { listRequest++; });
+const batchActions = [
+  { key: 'enable', label: '启用', type: 'success', permission: 'system:departments:update', canRun: row => String(row.status) !== '1', execute: row => systemApi.updateDepartmentStatus(row.id, { status: 1 }) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: 'system:departments:update', canRun: row => String(row.status) === '1', execute: row => systemApi.updateDepartmentStatus(row.id, { status: 0 }) },
+  { key: 'delete', label: '删除', type: 'danger', permission: 'system:departments:delete', compareRows: (left, right) => Number(right.level || 0) - Number(left.level || 0), execute: row => systemApi.deleteDepartment(row.id) }
+]
 </script>
 
 <style scoped>
-.header-card {
+.statistics-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.stat-card {
+  text-align: center;
+  border-radius: 4px;
+}
+
+.stat-value {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  margin-top: 6px;
+}
+
+.stat-subtext {
+  font-size: 13px;
+  font-weight: normal;
+  color: var(--el-text-color-secondary);
+}
+
+.journal-card {
   margin-bottom: 20px;
 }
 
-.title-section h2 {
-  margin: 0 0 5px 0;
-  font-size: 20px;
-  color: var(--color-text-primary);
+.journal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background-color: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
 }
 
-.subtitle {
-  margin: 0;
+.journal-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.journal-heading strong {
   font-size: 14px;
-  color: var(--color-text-secondary);
+  color: var(--el-text-color-primary);
+}
+
+.journal-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.journal-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.journal-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background-color: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 4px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+
+.journal-selection-hint {
+  font-size: 12px;
+  color: var(--el-color-primary);
+}
+
+.journal-selection-placeholder {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.table-container {
+  overflow-x: auto;
+}
+
+.journal-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.journal-totals {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 16px;
+  padding: 10px 14px;
+  background: var(--el-fill-color-lighter);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.journal-stats-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  color: var(--el-text-color-regular);
+}
+
+.option-row--split {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.option-code {
+  font-weight: 500;
+}
+
+.option-name {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+@media (max-width: 768px) {
+  .statistics-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

@@ -1,6 +1,7 @@
 const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
 const { softDelete } = require('../utils/softDelete');
+const { simpleInput } = require('./masterDataInput');
 
 const unitService = {
   async getAllUnits(filters = {}, page = 1, pageSize = 10) {
@@ -10,9 +11,10 @@ const unitService = {
       const queryParams = [];
 
       // 添加过滤条件
-      if (filters.unitName) {
-        query += ' AND name LIKE ?';
-        queryParams.push(`%${filters.unitName}%`);
+      const keyword = filters.unit_name || filters.unitName || filters.search || filters.keyword;
+      if (keyword) {
+        query += ' AND (name LIKE ? OR code LIKE ?)';
+        queryParams.push(`%${keyword}%`, `%${keyword}%`);
       }
       if (filters.status !== undefined) {
         query += ' AND status = ?';
@@ -65,6 +67,7 @@ const unitService = {
 
   async createUnit(data) {
     try {
+      data = simpleInput(data, true);
       const unitData = {
         name: data.name,
         code: data.code || null,
@@ -86,6 +89,7 @@ const unitService = {
 
   async updateUnit(id, data) {
     try {
+      data = simpleInput(data);
       // 检查单位是否存在
       const [existing] = await pool.query(
         'SELECT id, name, code, status, remark, created_at, updated_at, deleted_at FROM units WHERE id = ? AND deleted_at IS NULL',

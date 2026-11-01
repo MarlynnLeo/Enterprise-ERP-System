@@ -9,7 +9,7 @@
   <div class="module-page notifications-container">
     <PageHeader title="通知中心" subtitle="查看系统通知与消息">
       <template #actions>
-<el-button type="primary" :icon="Check" @click="handleMarkAllRead" v-if="unreadCount > 0">全部标记为已读</el-button>
+<el-button type="primary" :icon="Check" :loading="mutationBusy" @click="handleMarkAllRead" v-if="unreadCount > 0">全部标记为已读</el-button>
       </template>
     </PageHeader>
 
@@ -19,7 +19,7 @@
           <el-icon :size="24"><Bell /></el-icon>
         </div>
         <div class="stat-info">
-          <div class="stat-value">{{ total }}</div>
+          <div class="stat-value">{{ allCount }}</div>
           <div class="stat-label">全部通知</div>
         </div>
       </el-card>
@@ -74,6 +74,12 @@
 
     <!-- 通知列表 -->
     <el-card class="list-card">
+      <div class="journal-selection">
+        <el-checkbox :model-value="allSelected" :indeterminate="indeterminate" :disabled="loading || mutationBusy" @change="toggleAllSelection">全选本页</el-checkbox>
+        <span v-if="checkedRows.length">已勾选 {{ checkedRows.length }} 条通知</span>
+        <el-button v-if="checkedRows.length" text :disabled="loading || mutationBusy" @click="clearSelection">取消选择</el-button>
+      </div>
+      <BatchActionBar v-show="checkedRows.length > 1" :rows="checkedRows" :actions="batchActions" :refresh="refreshBatchNotifications" :loading="loading || mutationBusy" @busy-change="mutationBusy = $event" @complete="handleBatchComplete" />
       <div class="notification-list" v-loading="loading">
         <div
           v-for="notification in notifications"
@@ -81,6 +87,7 @@
           class="notification-item"
           :class="{ 'unread': !notification.isRead }"
         >
+          <el-checkbox :model-value="isRowSelected(notification)" :disabled="loading || mutationBusy" :aria-label="`选择通知 ${notification.title}`" @change="value => toggleRowSelection(notification, value)" />
           <div class="notification-icon">
             <el-icon :size="32" :color="getNotificationColor(notification.type)">
               <component :is="getNotificationIcon(notification.type)" />
@@ -113,18 +120,18 @@
               <el-tag :type="getTypeTag(notification.type)" size="small">
                 {{ getTypeText(notification.type) }}
               </el-tag>
-              <div class="notification-actions">
+              <div v-if="checkedRows.length < 2" class="notification-actions">
                 <el-button
                   v-if="!notification.isRead"
                   link
                   type="primary"
                   size="small"
                   @click="handleMarkRead(notification.id)"
+                  :disabled="mutationBusy"
                 >
                   标记已读
                 </el-button>
                 <el-button
-                  v-if="notification.link"
                   link
                   type="success"
                   size="small"
@@ -137,6 +144,7 @@
                   type="danger"
                   size="small"
                   @click="handleDelete(notification.id)"
+                  :disabled="mutationBusy"
                 >
                   删除
                 </el-button>
@@ -170,6 +178,8 @@
       :title="currentNotification?.title || '通知详情'"
       mode="view"
       content-width="wide"
+      :detail-navigation="detailNavigation"
+      :detail-loading="mutationBusy || loading"
     >
       <div class="notification-detail" v-if="currentNotification">
         <div class="detail-header">
@@ -199,20 +209,19 @@
         <div class="detail-content">
           <p>{{ currentNotification.content }}</p>
         </div>
-        <div class="detail-meta" v-if="currentNotification.link">
-          <el-divider />
-          <p class="meta-label">关联链接：</p>
-          <el-button class="btn-op-view" type="primary" size="small" @click="gotoNotificationLink">
-            <el-icon><Link /></el-icon>
-            前往查看
-          </el-button>
-        </div>
       </div>
+      <template #record-actions>
+        <el-button v-if="currentNotification?.link" type="primary" @click="gotoNotificationLink">
+          <el-icon><Link /></el-icon> 前往查看
+        </el-button>
+        <el-button v-if="currentNotification" type="danger" :disabled="mutationBusy" @click="handleDelete(currentNotification.id)">删除</el-button>
+      </template>
       <template #footer>
         <el-button @click="detailDialogVisible = false">关闭</el-button>
         <el-button
           v-if="currentNotification && !currentNotification.isRead"
           type="primary"
+          :loading="mutationBusy"
           @click="handleMarkReadAndClose"
         >
           标记已读并关闭
@@ -225,12 +234,13 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { ref, reactive, onMounted } from 'vue'
+import { computed, ref, reactive, onBeforeUnmount, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Bell, Message, InfoFilled, Document, Check, Warning, Link } from '@element-plus/icons-vue'
 import notificationApi from '@/api/notification'
+import { useNativeTableSelection } from '@/composables/useNativeTableSelection'
 import { parseResponseData } from '@/utils/responseParser'
 import { resolveNotificationLocation } from '@/utils/notificationNavigation'
 import {
@@ -246,8 +256,16 @@ const router = useRouter()
 
 // 数据
 const loading = ref(false)
+const mutationBusy = ref(false)
+let listVersion = 0
+let statsVersion = 0
 const notifications = ref([])
+const {
+  selectedRows: checkedRows, allSelected, indeterminate, isRowSelected,
+  toggleAllSelection, toggleRowSelection, clearSelection
+} = useNativeTableSelection(notifications)
 const total = ref(0)
+const allCount = ref(0)
 const unreadCount = ref(0)
 const systemCount = ref(0)
 const businessCount = ref(0)
@@ -261,10 +279,24 @@ const pagination = reactive({
 // 详情对话框
 const detailDialogVisible = ref(false)
 const currentNotification = ref(null)
-
+const detailNavigation = computed(() => {
+  const index = notifications.value.findIndex(row => String(row.id) === String(currentNotification.value?.id))
+  const navigate = offset => {
+    if (mutationBusy.value || loading.value || index < 0) return
+    const row = notifications.value[index + offset]
+    if (row) handleGotoLink(row)
+  }
+  return {
+    hasPrevious: index > 0,
+    hasNext: index >= 0 && index < notifications.value.length - 1,
+    previous: () => navigate(-1),
+    next: () => navigate(1)
+  }
+})
 
 // 方法
 const loadNotifications = async () => {
+  const version = ++listVersion
   try {
     loading.value = true
     const params = {
@@ -281,35 +313,40 @@ const loadNotifications = async () => {
     }
 
     const res = await notificationApi.getNotifications(params)
+    if (version !== listVersion) return
     const responseData = parseResponseData(res)
     notifications.value = responseData.list || []
     total.value = Number(responseData.total) || 0
   } catch {
+    if (version !== listVersion) return
+    notifications.value = []
+    total.value = 0
     ElMessage.error('加载通知失败')
   } finally {
-    loading.value = false
+    if (version === listVersion) loading.value = false
   }
 }
 
 const loadStats = async () => {
+  const version = ++statsVersion
   try {
-    // 获取未读数量
-    const unreadRes = await notificationApi.getUnreadCount()
+    const [unreadRes, allRes, systemRes, businessRes, warningRes] = await Promise.all([
+      notificationApi.getUnreadCount(),
+      notificationApi.getNotifications({ pageSize: 1 }),
+      notificationApi.getNotifications({ type: 'system', pageSize: 1 }),
+      notificationApi.getNotifications({ type: 'business', pageSize: 1 }),
+      notificationApi.getNotifications({ type: WARNING_TYPES, pageSize: 1 })
+    ])
+    if (version !== statsVersion) return
     const unreadData = parseResponseData(unreadRes)
     unreadCount.value = Number(unreadData.count) || 0
-
-    // 获取系统通知数量
-    const systemRes = await notificationApi.getNotifications({ type: 'system', pageSize: 1 })
+    allCount.value = Number(parseResponseData(allRes).total) || 0
     const systemData = parseResponseData(systemRes)
     systemCount.value = Number(systemData.total) || 0
 
-    // 获取业务通知数量
-    const businessRes = await notificationApi.getNotifications({ type: 'business', pageSize: 1 })
     const businessData = parseResponseData(businessRes)
     businessCount.value = Number(businessData.total) || 0
 
-    // 获取预警通知数量
-    const warningRes = await notificationApi.getNotifications({ type: WARNING_TYPES, pageSize: 1 })
     const warningData = parseResponseData(warningRes)
     warningCount.value = Number(warningData.total) || 0
   } catch {
@@ -323,6 +360,7 @@ const handleTabChange = () => {
 }
 
 const handleSizeChange = () => {
+  pagination.page = 1
   loadNotifications()
 }
 
@@ -331,28 +369,44 @@ const handlePageChange = () => {
 }
 
 const handleMarkRead = async (id) => {
+  if (mutationBusy.value) return false
+  mutationBusy.value = true
   try {
     await notificationApi.markAsRead(id)
+    if (String(currentNotification.value?.id) === String(id)) currentNotification.value.isRead = true
+    notifications.value = notifications.value.map(row => String(row.id) === String(id) ? { ...row, isRead: true } : row)
     await loadNotifications()
     await loadStats()
     ElMessage.success('标记成功')
+    return true
   } catch {
     ElMessage.error('标记失败')
+    return false
+  } finally {
+    mutationBusy.value = false
   }
 }
 
 const handleMarkAllRead = async () => {
+  if (mutationBusy.value) return
+  mutationBusy.value = true
   try {
     await notificationApi.markAllAsRead()
+    notifications.value = notifications.value.map(row => ({ ...row, isRead: true }))
+    if (currentNotification.value) currentNotification.value.isRead = true
     await loadNotifications()
     await loadStats()
     ElMessage.success('全部已标记为已读')
   } catch {
     ElMessage.error('操作失败')
+  } finally {
+    mutationBusy.value = false
   }
 }
 
 const handleDelete = async (id) => {
+  if (mutationBusy.value) return
+  mutationBusy.value = true
   try {
     await ElMessageBox.confirm('确定要删除这条通知吗？', '提示', {
       confirmButtonText: '确定',
@@ -360,13 +414,18 @@ const handleDelete = async (id) => {
       type: 'warning'
     })
     await notificationApi.deleteNotification(id)
+    notifications.value = notifications.value.filter(row => String(row.id) !== String(id))
+    if (String(currentNotification.value?.id) === String(id)) detailDialogVisible.value = false
+    if (!notifications.value.length && pagination.page > 1) pagination.page -= 1
     await loadNotifications()
     await loadStats()
     ElMessage.success('删除成功')
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       ElMessage.error('删除失败')
     }
+  } finally {
+    mutationBusy.value = false
   }
 }
 
@@ -388,8 +447,9 @@ const gotoNotificationLink = () => {
 // 标记已读并关闭对话框
 const handleMarkReadAndClose = async () => {
   if (currentNotification.value) {
-    await handleMarkRead(currentNotification.value.id)
-    detailDialogVisible.value = false
+    const id = currentNotification.value.id
+    const success = await handleMarkRead(id)
+    if (success && String(currentNotification.value?.id) === String(id)) detailDialogVisible.value = false
   }
 }
 
@@ -401,6 +461,20 @@ onMounted(() => {
   loadNotifications()
   loadStats()
 })
+onBeforeUnmount(() => { listVersion += 1; statsVersion += 1 })
+const refreshBatchNotifications = () => Promise.all([loadNotifications(), loadStats()])
+const handleBatchComplete = async ({ results = [] } = {}) => {
+  await nextTick()
+  const remainingIds = new Set(results.filter(result => result.status !== 'success').map(result => String(result.row.id)))
+  clearSelection()
+  for (const row of notifications.value) {
+    if (remainingIds.has(String(row.id))) toggleRowSelection(row, true)
+  }
+}
+const batchActions = [
+  { key: 'read', label: '标记已读', type: 'success', canRun: row => !row.isRead, execute: row => notificationApi.markAsRead(row.id) },
+  { key: 'delete', label: '删除', type: 'danger', execute: row => notificationApi.deleteNotification(row.id) }
+]
 </script>
 
 <style scoped>
@@ -470,6 +544,8 @@ onMounted(() => {
 
 .notification-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   justify-content: space-between;
   align-items: flex-start;
   margin-bottom: 8px;
@@ -483,13 +559,15 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
 }
 
 .notification-time {
   font-size: 13px;
   color: var(--el-text-color-placeholder);
   white-space: nowrap;
-  margin-left: 16px;
 }
 
 .notification-text {
@@ -501,12 +579,15 @@ onMounted(() => {
 
 .notification-footer {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   justify-content: space-between;
   align-items: center;
 }
 
 .notification-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -537,6 +618,13 @@ onMounted(() => {
 .detail-content p {
   margin: 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .notification-item { padding: 12px 0; }
+  .notification-icon { margin-right: 10px; }
+  .notification-title { flex-basis: 100%; }
 }
 
 .detail-meta {

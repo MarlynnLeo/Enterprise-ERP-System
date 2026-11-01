@@ -129,6 +129,8 @@
 </template>
 
 <script setup>
+import { getBusinessDate } from '@/utils/format'
+
 import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {  showToast , Button } from 'vant'
@@ -202,7 +204,7 @@ const buildStatusPayload = (status) => ({
     status,
     deliveryDate:
         outboundOrder.value?.deliveryDate ||
-        new Date().toISOString().slice(0, 10),
+        getBusinessDate(),
     remarks: outboundOrder.value?.remarks
 })
 

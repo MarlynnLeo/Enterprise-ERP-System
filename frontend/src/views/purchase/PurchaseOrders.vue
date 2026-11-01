@@ -112,16 +112,16 @@
     </div>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable :title="$t('page.purchase.orders.title')" :loading="loading" :batch-actions="batchActions" :batch-loading="actionLoadingId !== null || batchLoading || receiveDialogLoading" :batch-refresh="loadOrders"
         ref="orderTableRef"
         v-loading="loading"
         :data="orderList"
         border
         class="table-row-click w-full"
         @selection-change="handleSelectionChange"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewOrder(row.id))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewOrder(row.id))">
         <template #empty>
           <EmptyState description="暂无采购订单" />
         </template>
@@ -172,15 +172,52 @@
             {{ row.contractCode || '-' }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="360" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
-            
+        <template #actions="scope">
+            <el-tooltip
+              v-if="scope.row.status === 'draft'"
+              :disabled="hasPurchaseOrderSupplier(scope.row)"
+              content="请先编辑订单并设置供应商后再提交审核"
+              placement="top"
+            >
+              <span class="inline-action-wrap">
+                <el-button
+                  size="small"
+                  type="success"
+                  v-permission="'purchase:orders:submit'"
+                  :disabled="loading || actionLoadingId !== null || batchLoading || !hasPurchaseOrderSupplier(scope.row)"
+                  @click="updateStatus(scope.row.id, 'pending')"
+                >
+                  提交审核
+                </el-button>
+              </span>
+            </el-tooltip>
+            <el-button
+              v-if="scope.row.status === 'pending'"
+              size="small"
+              type="warning"
+              v-permission="'purchase:orders:approve'"
+              :disabled="actionLoadingId !== null || batchLoading"
+              @click="openApprovalDialog(scope.row)"
+            >
+              审核
+            </el-button>
+            <!-- 到货（confirmed/approved/partial_received 状态） -->
+            <el-button
+              v-if="['confirmed', 'approved', 'partial_received'].includes(scope.row.status)"
+              size="small"
+              type="success"
+              v-permission="'purchase:orders:pushdown'"
+              :disabled="actionLoadingId !== null || batchLoading"
+              @click="openReceiveDialog(scope.row)"
+            >
+              到货
+            </el-button>
             <el-button
               v-if="scope.row.status === 'draft'"
               size="small"
               type="primary"
               v-permission="'purchase:orders:update'"
+              :disabled="actionLoadingId !== null || batchLoading"
               @click="editOrder(scope.row.id)"
             >
               编辑
@@ -196,52 +233,14 @@
                   size="small"
                   type="danger"
                   v-permission="'purchase:orders:delete'"
-                  :disabled="loading"
+                  :disabled="loading || actionLoadingId !== null || batchLoading"
                 >
                   删除
                 </el-button>
               </template>
             </el-popconfirm>
-            <el-tooltip
-              v-if="scope.row.status === 'draft'"
-              :disabled="hasPurchaseOrderSupplier(scope.row)"
-              content="请先编辑订单并设置供应商后再提交审核"
-              placement="top"
-            >
-              <span class="inline-action-wrap">
-                <el-button
-                  size="small"
-                  type="success"
-                  v-permission="'purchase:orders:submit'"
-                  :disabled="loading || !hasPurchaseOrderSupplier(scope.row)"
-                  @click="updateStatus(scope.row.id, 'pending')"
-                >
-                  提交审核
-                </el-button>
-              </span>
-            </el-tooltip>
-            <el-button
-              v-if="scope.row.status === 'pending'"
-              size="small"
-              type="warning"
-              v-permission="'purchase:orders:approve'"
-              @click="openApprovalDialog(scope.row)"
-            >
-              审核
-            </el-button>
-            <!-- 到货（confirmed/approved/partial_received 状态） -->
-            <el-button
-              v-if="['confirmed', 'approved', 'partial_received'].includes(scope.row.status)"
-              size="small"
-              type="primary"
-              v-permission="'purchase:orders:pushdown'"
-              @click="openReceiveDialog(scope.row)"
-            >
-              到货
-            </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
       <!-- 分页 -->
       <div class="flex-end mt-md">
         <el-pagination
@@ -256,14 +255,17 @@
       </div>
     </el-card>
     <!-- 订单编辑对话框 -->
-    <AppDialog
+    <AppDialog :loading="orderDialog.loading || orderDialog.saving"
       v-model="orderDialog.visible"
       :title="orderDialog.isEdit ? '编辑采购订单' : '新建采购订单'"
       mode="form"
       width="850px"
       :close-on-click-modal="false"
+      :close-on-press-escape="!orderDialog.saving"
+      :show-close="!orderDialog.saving"
+      :before-close="done => { if (!orderDialog.saving) done() }"
     >
-      <el-form ref="orderFormRef" :model="orderForm" :rules="orderRules" label-width="110px" v-loading="orderDialog.loading">
+      <el-form ref="orderFormRef" :model="orderForm" :rules="orderRules" label-width="110px" :aria-busy="orderDialog.loading || orderDialog.saving" :disabled="orderDialog.saving">
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="订单编号">
@@ -412,7 +414,7 @@
           </el-table-column>
           <el-table-column label="税率" width="100">
             <template #default="scope">
-              <el-select v-model="scope.row.taxRate" size="small" class="w-full">
+              <el-select v-model="scope.row.taxRate" size="small" class="w-full" @change="recalculatePrice(scope.row)">
                 <el-option v-for="rate in vatRateOptions" :key="rate" :label="formatTaxRate(rate)" :value="rate"></el-option>
               </el-select>
             </template>
@@ -447,13 +449,14 @@
 
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="orderDialog.visible = false">取消</el-button>
-          <el-button v-permission="orderDialog.isEdit ? 'purchase:orders:update' : 'purchase:orders:create'" type="primary" @click="submitOrderForm">保存</el-button>
+          <el-button :disabled="orderDialog.saving" @click="orderDialog.visible = false">取消</el-button>
+          <el-button v-permission="orderDialog.isEdit ? 'purchase:orders:update' : 'purchase:orders:create'" type="primary" :loading="orderDialog.saving" :disabled="orderDialog.loading" @click="submitOrderForm">保存</el-button>
         </span>
       </template>
         </AppDialog>
     <AppDialog
       v-model="requisitionDialogVisible"
+      :loading="requisitionDialogLoading"
       title="选择未采购物料"
       mode="form"
       width="850px"
@@ -545,8 +548,11 @@
       mode="view"
       width="1000px"
       :detail-navigation="purchaseOrderViewNavigation"
+      :detail-source="orderTableRef"
+      :detail-record="viewData"
+      :detail-loading="detailLoading"
     >
-      <div v-loading="detailLoading" class="order-view">
+      <div :aria-busy="detailLoading" class="order-view">
         <el-descriptions :column="2" border class="purchase-view-desc">
           <el-descriptions-item label="订单编号">{{ viewData.orderNo }}</el-descriptions-item>
           <el-descriptions-item label="订单日期">{{ viewData.orderDate }}</el-descriptions-item>
@@ -607,13 +613,13 @@
       </template>
     </AppDialog>
     <!-- 申请单详情对话框 -->
-    <AppDialog
+    <AppDialog :loading="requisitionViewDialog.loading"
       v-model="requisitionViewDialog.visible"
       title="采购申请详情"
       mode="view"
       width="850px"
     >
-      <div v-loading="requisitionViewDialog.loading" class="order-view">
+      <div :aria-busy="requisitionViewDialog.loading" class="order-view">
         <el-descriptions border :column="2" class="purchase-view-desc">
           <el-descriptions-item label="申请单号">{{ requisitionViewData.requisitionNumber || '未知' }}</el-descriptions-item>
           <el-descriptions-item label="申请日期">{{ formatDate(requisitionViewData.requestDate) }}</el-descriptions-item>
@@ -664,14 +670,14 @@
       </template>
     </AppDialog>
     <!-- 到货对话框 -->
-    <AppDialog
+    <AppDialog :loading="receiveDialogLoading"
       v-model="receiveDialogVisible"
       title="确认到货"
       mode="form"
       width="1200px"
       :close-on-click-modal="false"
     >
-      <div v-loading="receiveDialogLoading">
+      <div :aria-busy="receiveDialogLoading">
         <el-alert
           title="提示"
           type="info"
@@ -790,7 +796,7 @@
         <div class="batch-buttons">
           <el-button
             v-if="canBatchSubmit"
-            v-permission="'purchase:orders:update'"
+            v-permission="'purchase:orders:submit'"
             type="success"
             @click="handleBatchSubmit"
             :loading="batchLoading"
@@ -825,6 +831,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import BusinessApprovalDialog from '@/components/workflow/BusinessApprovalDialog.vue'
 import { useBusinessApproval } from '@/composables/useBusinessApproval'
 import { purchaseApi } from '@/api'
+import { batchBusinessApprovalActions } from '@/utils/batchBusinessActions'
 import { Plus, Select, Promotion, Close } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { PURCHASE_STATUS_OPTIONS } from '@/constants/systemConstants'
@@ -855,16 +862,16 @@ const {
   financeStore, vatRateOptions, formatTaxRate,
   suppliers, filteredSuppliers, supplierLoading,
   orderFormRef, orderDialog, orderForm, orderRules, setMaterialSelectRef, setQuantityInputRef,
-  requisitionDialogVisible, requisitionSearchKeyword, unorderedMaterialsList, selectedMaterials, materialTableRef,
+  requisitionDialogVisible, requisitionDialogLoading, requisitionSearchKeyword, unorderedMaterialsList, selectedMaterials, materialTableRef,
   loadSuppliers, searchSuppliers, handleSupplierFocus, handleSupplierChange,
   addMaterialRow, removeItem, recalculatePrice, calculateTotalAmount,
   fetchMaterialSuggestions, handleMaterialSelect, handleMaterialEnter, handleQuantityEnter, openOrderDialog, editOrder, submitOrderForm,
   searchRequisitions, openRequisitionDialog,
   handleMaterialSelectionChange, confirmMaterialSelection
-} = usePurchaseOrderForm(loadOrders)
+} = usePurchaseOrderForm(refreshSavedOrder)
 // ========== 解构操作组合式函数 ==========
 const {
-  detailLoading, viewDialogVisible, viewData,
+  detailLoading, viewDialogVisible, viewData, actionLoadingId,
   purchaseOrderViewNavigation,
   receiveDialogVisible, receiveDialogLoading, receiveForm, receiveTableRef, totalReceiveQuantity,
   requisitionViewDialog, requisitionViewData,
@@ -873,7 +880,7 @@ const {
   getCountdownText, getCountdownType,
   hasPurchaseOrderSupplier,
   viewOrder, viewRequisition, updateStatus, deleteOrder: _deleteOrder,
-  openReceiveDialog, handleReceiveQuantityChange, confirmReceive,
+  openReceiveDialog, handleReceiveQuantityChange, confirmReceive, submitPurchaseArrival,
   printOrder,
   handleSelectionChange, clearSelection, handleBatchSubmit
 } = usePurchaseOrderActions(loadOrders, orderList)
@@ -881,6 +888,39 @@ const {
 const DELETABLE_ORDER_STATUSES = ['draft', 'rejected', 'cancelled']
 const canDeleteOrder = (row) => DELETABLE_ORDER_STATUSES.includes(row?.status)
 const deleteOrder = _deleteOrder
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'purchase:orders:delete',
+    canRun: canDeleteOrder, getLabel: row => row.orderNumber,
+    execute: row => purchaseApi.deleteOrder(row.id) },
+  { key: 'submit', label: '提交审核', type: 'success', permission: 'purchase:orders:submit',
+    canRun: row => row.status === 'draft' && hasPurchaseOrderSupplier(row),
+    skipReason: row => row.status === 'draft' ? '请先设置供应商' : '仅草稿订单可提交审核',
+    getLabel: row => row.orderNumber,
+    executeBatch: rows => purchaseApi.batchUpdateOrderStatus(rows.map(row => row.id), 'pending') },
+  ...batchBusinessApprovalActions({ businessType: 'purchase_order', permission: 'purchase:orders:approve', canRun: row => row.status === 'pending' }),
+  { key: 'receive', label: '到货下推检验单', type: 'primary', permission: 'purchase:orders:pushdown',
+    retrySafe: true,
+    canRun: row => ['confirmed', 'approved', 'partial_received'].includes(row.status) && !row._batchArrivalEmpty,
+    skipReason: row => row._batchArrivalEmpty ? '订单明细已全部到货，无需再次下推' : '仅已审核且尚待到货的订单可以下推',
+    description: '按各订单待收货明细填写本次到货数量，并分别生成来料检验单。',
+    prepare: async row => {
+      const response = await purchaseApi.getOrder(row.id)
+      const data = response.data || response
+      const items = (data.items || []).map(item => {
+        const pendingQuantity = Math.max(0, Number((Number(item.quantity || 0) - Number(item.receivedQuantity || 0)).toFixed(4)))
+        return { ...item, pendingQuantity, receiveQuantity: pendingQuantity }
+      }).filter(item => item.pendingQuantity > 0)
+      return { ...data, items, _batchArrivalEmpty: items.length === 0 }
+    },
+    quantityItems: row => row.items || [], quantityKey: 'receiveQuantity', maxQuantity: item => item.pendingQuantity,
+    execute: row => submitPurchaseArrival(row.id, row.items) }
+]
+
+async function refreshSavedOrder() {
+  const detailId = viewDialogVisible.value ? viewData.id : null
+  await loadOrders()
+  if (detailId && viewDialogVisible.value && String(viewData.id) === String(detailId)) await viewOrder(detailId)
+}
 const isBlankAmount = (value) => value === null || value === undefined || value === ''
 const formatOrderLineAmount = (row) => {
   const lineAmount = row?.totalPrice ?? row?.total ?? row?.amount ?? row?.total_price
@@ -968,8 +1008,10 @@ const handleCurrentChange = (val) => { pagination.current = val; loadOrders() }
 // 到货数量相关
 const _checkItemSelectable = (row) => parseFloat(row.pendingQuantity || 0) > 0
 // ========== 生命周期 ==========
-watch([() => route.path, () => route.query.id], ([path, id]) => {
-  const orderId = Number(id)
+watch([() => route.path, () => route.query.id, () => route.query.orderId], ([path, id, linkedId]) => {
+  const directId = Array.isArray(id) ? id[0] : id
+  const relatedId = Array.isArray(linkedId) ? linkedId[0] : linkedId
+  const orderId = Number(directId || relatedId)
   if (path === '/purchase/orders' && Number.isInteger(orderId) && orderId > 0) {
     viewOrder(orderId)
   }
@@ -978,9 +1020,10 @@ onMounted(async () => {
   loading.value = true
   try {
     await Promise.allSettled([
-      loadOrders(), loadSuppliers(), loadOperators(),
+      loadOrders(), loadSuppliers(),
       financeStore.loadSettings(),
-      authStore.fetchUserProfile(false)
+      // 资料确认会更新选项缓存所属会话，操作人选项需在确认完成后读取。
+      authStore.fetchUserProfile(false).then(loaded => loaded && loadOperators())
     ])
   } catch (error) { console.error('页面初始化失败:', error) }
   finally { loading.value = false }

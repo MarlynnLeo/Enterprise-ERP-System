@@ -593,6 +593,10 @@
 }
 
 /* 彻底消除子卡片自身的 margin-bottom / margin-top 干扰 */
+.overview-page > .el-row:not(.stats-row) {
+  row-gap: 16px;
+}
+
 .overview-page .stats-row .el-card,
 .overview-page .stats-row .el-col,
 .overview-page .charts-row .el-card,
@@ -622,10 +626,10 @@
 
 .overview-page .dashboard-card > .el-card__header,
 .overview-page .chart-card > .el-card__header {
-  height: 52px !important;
+  height: auto !important;
   min-height: 52px !important;
-  max-height: 52px !important;
-  padding: 0 16px !important;
+  max-height: none !important;
+  padding: 10px 16px !important;
   display: flex !important;
   align-items: center !important;
   box-sizing: border-box !important;
@@ -634,9 +638,10 @@
 
 .overview-page .dashboard-card > .el-card__body,
 .overview-page .chart-card > .el-card__body {
-  height: 328px !important;
-  min-height: 328px !important;
-  max-height: 328px !important;
+  flex: 1 1 auto;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
   padding: 14px 16px !important;
   box-sizing: border-box !important;
   position: relative !important;
@@ -647,13 +652,13 @@
 
 .overview-page .chart-container {
   width: 100% !important;
-  height: 300px !important;
-  min-height: 300px !important;
+  flex: 1 1 auto;
+  height: 100% !important;
+  min-height: 0 !important;
   max-height: 300px !important;
   position: relative !important;
   overflow: hidden !important;
   box-sizing: border-box !important;
-  flex-shrink: 0 !important;
 }
 
 .overview-page .chart-container > canvas {
@@ -669,6 +674,7 @@
 
 /* 表格卡片直接拉伸，不限制固定高度，不产生多余外层滚动条 */
 .overview-page .table-card,
+.overview-page .content-card,
 .overview-page .dashboard-card:has(.el-table),
 .overview-page .dashboard-card:has(.pagination-container),
 .overview-page .mt-lg .el-card,
@@ -682,6 +688,7 @@
 }
 
 .overview-page .table-card > .el-card__body,
+.overview-page .content-card > .el-card__body,
 .overview-page .dashboard-card:has(.el-table) > .el-card__body,
 .overview-page .dashboard-card:has(.pagination-container) > .el-card__body,
 .overview-page .mt-lg .el-card > .el-card__body,
@@ -709,6 +716,16 @@
   font-size: 15px;
   font-weight: 600;
   color: var(--color-text-primary);
+}
+
+.overview-page .card-header > :is(.header-actions, .chart-controls),
+.overview-page .card-header-with-search > .header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  gap: 12px;
 }
 
 .overview-page .search-input {

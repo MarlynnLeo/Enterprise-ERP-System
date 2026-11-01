@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="cost-settings module-page">
     <!-- 页面标题 -->
     <PageHeader title="成本设置" subtitle="成本政策、核算口径、总账映射与月结前置配置">
@@ -85,7 +85,7 @@
           <el-col :span="16">
             <el-card shadow="never" class="inner-card">
               <template #header>核心参数配置</template>
-              <el-form :model="settingsForm" label-position="top">
+              <el-form :model="settingsForm" :disabled="saving" label-position="top">
                 <el-row :gutter="24">
                   <el-col :span="12">
                     <el-form-item label="成本核算方法">
@@ -191,6 +191,42 @@
 
       <!-- 总账映射 -->
       <el-tab-pane label="总账映射" name="gl_mapping">
+        <el-card shadow="never" class="inner-card mb-md" v-loading="loadingClosingAccounts">
+          <template #header>
+            <div class="card-header">
+              <span>期末在制品结转科目</span>
+              <el-button v-permission="'finance:cost:update'" type="primary" size="small"
+                :disabled="loadingClosingAccounts || Boolean(closingAccountsError)" :loading="savingClosingAccounts"
+                @click="saveClosingAccounts">保存结转科目</el-button>
+            </div>
+          </template>
+          <el-alert v-if="closingAccountsError" type="error" :closable="false" show-icon class="section-alert"
+            :title="closingAccountsError" />
+          <el-alert v-else type="info" :closable="false" show-icon class="section-alert"
+            title="期末在制品与生产成本应分别使用启用的明细科目，月末按实际在制成本生成结转凭证。" />
+          <el-form label-position="top" :disabled="savingClosingAccounts || !canUpdateCost">
+            <el-row :gutter="24">
+              <el-col :xs="24" :md="12">
+                <el-form-item label="生产成本科目">
+                  <el-select v-model="closingAccounts.productionCostCode" filterable class="w-full" placeholder="请选择生产成本科目"
+                    @visible-change="visible => setActiveAccountSelector('closing:productionCostCode', visible)">
+                    <el-option v-for="account in getClosingAccountOptions('productionCostCode')" :key="account.id" :value="account.accountCode"
+                      :label="`${account.accountCode} ${account.accountName}`" :disabled="!isPostingAccount(account)" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :md="12">
+                <el-form-item label="期末在制品科目">
+                  <el-select v-model="closingAccounts.workInProcessCode" filterable class="w-full" placeholder="请选择期末在制品科目"
+                    @change="closingAccounts.wipCode = $event" @visible-change="visible => setActiveAccountSelector('closing:workInProcessCode', visible)">
+                    <el-option v-for="account in getClosingAccountOptions('workInProcessCode')" :key="account.id" :value="account.accountCode"
+                      :label="`${account.accountCode} ${account.accountName}`" :disabled="!isPostingAccount(account)" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-form>
+        </el-card>
          <el-card shadow="never" class="inner-card">
           <template #header>
             <div class="card-header">
@@ -207,19 +243,22 @@
           />
 
           <el-table :data="glMappings" border class="w-full">
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="mappingKey" label="业务类型代码" width="180" />
             <el-table-column prop="mappingName" label="业务名称" width="180" />
             <el-table-column prop="accountId" label="对应会计科目">
                <template #default="scope">
-                 <el-select v-model="scope.row.accountId" placeholder="选择科目" class="w-full" filterable>
+                 <el-select v-model="scope.row.accountId" :disabled="savingMappings || !canUpdateCost" placeholder="选择科目" class="w-full" filterable
+                   @visible-change="visible => setActiveAccountSelector(`mapping:${scope.row.mappingKey}`, visible)">
                     <el-option
-                      v-for="acc in glAccounts"
+                      v-for="acc in getMappingAccountOptions(scope.row)"
                       :key="acc.id"
-                      :label="acc.account_code + ' ' + acc.account_name"
+                      :label="acc.accountCode + ' ' + acc.accountName"
                       :value="acc.id"
+                      :disabled="!isPostingAccount(acc)"
                     >
-                      <span class="option-code">{{ acc.account_code }}</span>
-                      <span class="option-name">{{ acc.account_name }}</span>
+                      <span class="option-code">{{ acc.accountCode }}</span>
+                      <span class="option-name">{{ acc.accountName }}</span>
                     </el-option>
                  </el-select>
                </template>
@@ -241,7 +280,7 @@
           <template #header>
             <div class="card-header">
               <span>补料原因配置</span>
-              <el-button v-permission="'finance:cost:create'" type="primary" size="small" @click="openReasonDialog()">新增原因</el-button>
+              <el-button v-permission="'finance:cost:create'" type="primary" size="small" :disabled="reasonsBatchBusy" @click="openReasonDialog()">新增原因</el-button>
             </div>
           </template>
           <el-alert
@@ -252,14 +291,25 @@
             title="补料原因在生产/库存侧发生，这里只维护是否进入成本核算，避免形成两套原因主数据。"
           />
 
-          <el-table :data="supplementReasons" border class="w-full" v-loading="reasonsLoading">
+          <BatchActionBar
+            v-show="reasonsCheckedRows.length > 1"
+            :rows="reasonsCheckedRows"
+            :actions="reasonBatchActions"
+            :refresh="fetchSupplementReasons"
+            :loading="reasonsLoading || Boolean(pendingReasonId) || savingReason"
+            @complete="handleReasonBatchComplete"
+            @busy-change="onReasonBatchBusyChange"
+          />
+          <el-table ref="reasonTableRef" :data="supplementReasons" row-key="id" border class="w-full" v-loading="reasonsLoading"
+            @selection-change="onReasonBatchSelectionChange">
+            <el-table-column type="selection" width="45" fixed="left" :selectable="() => !reasonsLoading && !pendingReasonId && !savingReason && !reasonsBatchBusy" />
             <el-table-column prop="reasonName" label="原因名称" min-width="150" />
             <el-table-column prop="reasonCode" label="原因代码" width="150" />
             <el-table-column label="计入成本" width="120">
               <template #default="scope">
                 <el-switch
                   v-model="scope.row.isIncludedInCost"
-                  :disabled="!canUpdateCost"
+                  :disabled="!canUpdateCost || Boolean(pendingReasonId) || reasonsBatchBusy || reasonsCheckedRows.length > 1"
                   @change="handleReasonSwitchChange(scope.row)"
                 />
               </template>
@@ -269,10 +319,10 @@
                  <el-tag :type="scope.row.isActive ? 'success' : 'info'">{{ scope.row.isActive ? '启用' : '禁用' }}</el-tag>
                </template>
             </el-table-column>
-            <el-table-column label="操作" min-width="180" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
+            <el-table-column v-if="reasonsCheckedRows.length < 2 && !reasonsBatchBusy" label="操作" min-width="180" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
               <template #default="scope">
                 <el-button size="small" @click="openReasonDialog(scope.row)" v-permission="'finance:cost:update'">编辑</el-button>
-                <el-button v-permission="'finance:cost:delete'" size="small" type="danger" plain @click="handleDeleteReason(scope.row)">删除</el-button>
+                <el-button v-permission="'finance:cost:delete'" size="small" type="danger" plain :disabled="Boolean(pendingReasonId)" @click="handleDeleteReason(scope.row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -281,11 +331,14 @@
         <!-- 新增/编辑原因弹窗 -->
         <AppDialog
           v-model="reasonDialogVisible"
+      :close-on-click-modal="!savingReason"
+      :close-on-press-escape="!savingReason"
+      :show-close="!savingReason"
           :title="editingReasonId ? '编辑原因' : '新增原因'"
           mode="form"
           width="500px"
         >
-          <el-form :model="reasonForm" label-width="100px">
+          <el-form :model="reasonForm" :disabled="savingReason" label-width="100px">
             <el-form-item label="原因名称" required>
               <el-input v-model="reasonForm.reason_name" placeholder="如：生产损耗" />
             </el-form-item>
@@ -300,7 +353,7 @@
             </el-form-item>
           </el-form>
           <template #footer>
-            <el-button @click="reasonDialogVisible = false">取消</el-button>
+            <el-button @click="reasonDialogVisible = false" :disabled="savingReason">取消</el-button>
             <el-button
               v-permission="editingReasonId ? 'finance:cost:update' : 'finance:cost:create'"
               type="primary"
@@ -380,6 +433,7 @@
 
           <!-- 表格 -->
           <el-table :data="materialStandardCosts" border class="w-full" v-loading="stdCostLoading">
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="materialCode" label="物料编码" width="120" />
             <el-table-column prop="materialName" label="物料名称" min-width="180" />
             <el-table-column prop="specs" label="规格" width="220" />
@@ -431,6 +485,9 @@
         <!-- 批量冻结对话框 -->
         <AppDialog
           v-model="freezeDialogVisible"
+      :close-on-click-modal="!freezing"
+      :close-on-press-escape="!freezing"
+      :show-close="!freezing"
           title="批量冻结物料标准成本"
           mode="form"
           width="500px"
@@ -438,7 +495,7 @@
           <el-alert type="info" :closable="false" class="mb-md">
             批量冻结将读取所有物料的当前采购成本（cost_price），作为标准成本写入系统。原有效的标准成本将自动失效。
           </el-alert>
-          <el-form :model="freezeForm" label-width="100px">
+          <el-form :model="freezeForm" :disabled="freezing" label-width="100px">
             <el-form-item label="生效日期" required>
               <el-date-picker v-model="freezeForm.effective_date" type="date" placeholder="选择生效日期" value-format="YYYY-MM-DD" class="w-full" />
             </el-form-item>
@@ -447,7 +504,7 @@
             </el-form-item>
           </el-form>
           <template #footer>
-            <el-button @click="freezeDialogVisible = false">取消</el-button>
+            <el-button @click="freezeDialogVisible = false" :disabled="freezing">取消</el-button>
             <el-button v-permission="'finance:cost:execute'" type="primary" @click="handleFreeze" :loading="freezing">确认冻结</el-button>
           </template>
                 </AppDialog>
@@ -455,11 +512,14 @@
         <!-- 调整标准成本对话框 -->
         <AppDialog
           v-model="editStdCostDialogVisible"
+      :close-on-click-modal="!updatingStdCost"
+      :close-on-press-escape="!updatingStdCost"
+      :show-close="!updatingStdCost"
           title="调整标准成本"
           mode="form"
           width="450px"
         >
-          <el-form :model="editStdCostForm" label-width="100px">
+          <el-form :model="editStdCostForm" :disabled="updatingStdCost" label-width="100px">
             <el-form-item label="物料">
               <span>{{ editStdCostForm.materialCode }} - {{ editStdCostForm.materialName }}</span>
             </el-form-item>
@@ -477,7 +537,7 @@
             </el-form-item>
           </el-form>
           <template #footer>
-            <el-button @click="editStdCostDialogVisible = false">取消</el-button>
+            <el-button @click="editStdCostDialogVisible = false" :disabled="updatingStdCost">取消</el-button>
             <el-button v-permission="'finance:cost:update'" type="primary" @click="handleUpdateStdCost" :loading="updatingStdCost">保存</el-button>
           </template>
                 </AppDialog>
@@ -489,8 +549,8 @@
             <div class="card-header">
               <span>制造费用分摊规则配置</span>
               <div>
-                <el-button v-permission="'finance:cost:create'" type="primary" size="small" @click="openAllocationRuleDialog()">新增规则</el-button>
-                <el-button size="small" @click="fetchAllocationRules">刷新</el-button>
+                <el-button v-permission="'finance:cost:create'" type="primary" size="small" :disabled="rulesBatchBusy" @click="openAllocationRuleDialog()">新增规则</el-button>
+                <el-button size="small" :disabled="rulesBatchBusy" @click="fetchAllocationRules">刷新</el-button>
               </div>
             </div>
           </template>
@@ -502,7 +562,18 @@
             title="制造费用规则优先于基础配置中的旧版兜底费率；无规则命中时才会回退到兜底逻辑。"
           />
 
-          <el-table :data="allocationRules" border class="w-full" v-loading="allocationRulesLoading">
+          <BatchActionBar
+            v-show="rulesCheckedRows.length > 1"
+            :rows="rulesCheckedRows"
+            :actions="ruleBatchActions"
+            :refresh="fetchAllocationRules"
+            :loading="allocationRulesLoading || Boolean(pendingAllocationRuleId) || savingAllocationRule"
+            @complete="handleRuleBatchComplete"
+            @busy-change="onRuleBatchBusyChange"
+          />
+          <el-table ref="ruleTableRef" :data="allocationRules" row-key="id" border class="w-full" v-loading="allocationRulesLoading"
+            @selection-change="onRuleBatchSelectionChange">
+            <el-table-column type="selection" width="45" fixed="left" :selectable="() => !allocationRulesLoading && !pendingAllocationRuleId && !savingAllocationRule && !rulesBatchBusy" />
             <el-table-column prop="priority" label="优先级" width="80" />
             <el-table-column prop="name" label="规则名称" min-width="150" />
             <el-table-column label="指定产品" min-width="150">
@@ -538,13 +609,13 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" min-width="200" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
+            <el-table-column v-if="rulesCheckedRows.length < 2 && !rulesBatchBusy" label="操作" min-width="200" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
               <template #default="scope">
                 <div class="table-actions">
                   <el-button size="small" @click="openAllocationRuleDialog(scope.row)" v-permission="'finance:cost:update'">
                     <el-icon><Edit /></el-icon> 编辑
                   </el-button>
-                  <el-button v-permission="'finance:cost:delete'" size="small" type="danger" @click="handleDeleteAllocationRule(scope.row)">
+                  <el-button v-permission="'finance:cost:delete'" size="small" type="danger" :disabled="Boolean(pendingAllocationRuleId)" @click="handleDeleteAllocationRule(scope.row)">
                     <el-icon><Delete /></el-icon> 删除
                   </el-button>
                 </div>
@@ -556,11 +627,14 @@
         <!-- 新增/编辑分摊规则弹窗 -->
         <AppDialog
           v-model="allocationRuleDialogVisible"
+      :close-on-click-modal="!savingAllocationRule"
+      :close-on-press-escape="!savingAllocationRule"
+      :show-close="!savingAllocationRule"
           :title="editingAllocationRuleId ? '编辑规则' : '新增规则'"
           mode="form"
           width="600px"
         >
-          <el-form :model="allocationRuleForm" label-width="120px">
+          <el-form :model="allocationRuleForm" :disabled="savingAllocationRule" label-width="120px">
             <el-form-item label="规则名称" required>
               <el-input v-model="allocationRuleForm.name" placeholder="如：线束类产品模具费" />
             </el-form-item>
@@ -612,7 +686,7 @@
             </el-form-item>
           </el-form>
           <template #footer>
-            <el-button @click="allocationRuleDialogVisible = false">取消</el-button>
+            <el-button @click="allocationRuleDialogVisible = false" :disabled="savingAllocationRule">取消</el-button>
             <el-button
               v-permission="editingAllocationRuleId ? 'finance:cost:update' : 'finance:cost:create'"
               type="primary"
@@ -627,20 +701,30 @@
 </template>
 
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
 import { computed, ref, reactive, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
+import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Edit, Delete } from '@element-plus/icons-vue';
 import { baseDataApi, financeApi } from '@/api';
 import { useAuthStore } from '@/stores/auth';
 import { parseListData, parseResponseData } from '@/utils/responseParser';
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection';
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions';
+
 
 const authStore = useAuthStore();
 const router = useRouter();
 const canCreateCost = computed(() => authStore.hasPermission('finance:cost:create'));
 const canUpdateCost = computed(() => authStore.hasPermission('finance:cost:update'));
+const canDeleteCost = computed(() => authStore.hasPermission('finance:cost:delete'));
+const canExecuteCost = computed(() => authStore.hasPermission('finance:cost:execute'));
+const isEnabled = value => [true, 1, '1', 'true'].includes(value);
+const validDateRange = (start, end) => /^\d{4}-\d{2}-\d{2}$/.test(start || '')
+  && (!end || (/^\d{4}-\d{2}-\d{2}$/.test(end) && end >= start));
 
 const saving = ref(false);
 const activeTab = ref('config');
@@ -692,6 +776,12 @@ const configChecks = computed(() => [
     key: 'gl',
     label: '成本凭证科目已映射',
     ok: glMappings.value.length > 0 && mappedGLCount.value === glMappings.value.length,
+    tab: 'gl_mapping'
+  },
+  {
+    key: 'closing_accounts',
+    label: '生产成本与期末在制品科目可结转',
+    ok: closingAccountsLoaded.value && !closingAccountsError.value,
     tab: 'gl_mapping'
   },
   {
@@ -775,7 +865,7 @@ const loadSettings = async () => {
     currentSettings.costingMethod = data.costingMethod || 'weighted_average';
     currentSettings.wagePaymentMethod = data.wagePaymentMethod || 'hourly';
     currentSettings.updatedAt = data.updatedAt || '';
-    currentSettings.isActive = data.isActive !== false;
+    currentSettings.isActive = data.isActive == null || isEnabled(data.isActive);
   } catch (error) {
     console.error('加载设置失败:', error);
     ElMessage.error('加载设置失败');
@@ -784,8 +874,14 @@ const loadSettings = async () => {
 
 // 保存设置
 const saveSettings = async () => {
+  if (saving.value || !canUpdateCost.value) return;
   if (!isRatioValid.value) {
     ElMessage.warning('兜底成本拆分比例合计必须等于 1.0000');
+    return;
+  }
+  if (['laborRate', 'pieceRate', 'overheadRate', 'fallbackMaterialRatio', 'fallbackLaborRatio', 'fallbackOverheadRatio'].some(key =>
+    settingsForm[key] === null || settingsForm[key] === '' || !Number.isFinite(Number(settingsForm[key])) || Number(settingsForm[key]) < 0)) {
+    ElMessage.warning('费率和成本比例必须为有效的非负数字');
     return;
   }
 
@@ -822,6 +918,7 @@ const supplementReasons = ref([]);
 const reasonsLoading = ref(false);
 const reasonDialogVisible = ref(false);
 const savingReason = ref(false);
+const pendingReasonId = ref(null);
 const editingReasonId = ref(null);
 const reasonForm = ref({
   reason_name: '',
@@ -847,7 +944,12 @@ const fetchSupplementReasons = async () => {
 const openReasonDialog = (row = null) => {
   if (row) {
     editingReasonId.value = row.id;
-    reasonForm.value = { ...row };
+    reasonForm.value = {
+      reason_name: row.reasonName ?? row.reason_name ?? '',
+      reason_code: row.reasonCode ?? row.reason_code ?? '',
+      is_included_in_cost: isEnabled(row.isIncludedInCost ?? row.is_included_in_cost),
+      isActive: isEnabled(row.isActive ?? row.is_active),
+    };
   } else {
     editingReasonId.value = null;
     reasonForm.value = {
@@ -862,7 +964,8 @@ const openReasonDialog = (row = null) => {
 
 // 保存原因
 const saveReason = async () => {
-  if (!reasonForm.value.reason_name || !reasonForm.value.reason_code) {
+  if (savingReason.value) return;
+  if (!reasonForm.value.reason_name.trim() || !reasonForm.value.reason_code.trim()) {
     ElMessage.warning('请填写名称和代码');
     return;
   }
@@ -879,7 +982,7 @@ const saveReason = async () => {
 
   savingReason.value = true;
   try {
-    const payload = { ...reasonForm.value, id: editingReasonId.value };
+    const payload = { ...reasonForm.value, reason_name: reasonForm.value.reason_name.trim(), reason_code: reasonForm.value.reason_code.trim(), id: editingReasonId.value };
     if (editingReasonId.value) {
       await financeApi.cost.saveSupplementReason(payload);
     } else {
@@ -887,9 +990,9 @@ const saveReason = async () => {
     }
     ElMessage.success('保存成功');
     reasonDialogVisible.value = false;
-    fetchSupplementReasons();
-  } catch {
-    ElMessage.error('保存失败');
+    await fetchSupplementReasons();
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '保存失败'));
   } finally {
     savingReason.value = false;
   }
@@ -897,28 +1000,40 @@ const saveReason = async () => {
 
 // 删除原因
 const handleDeleteReason = async (row) => {
+  if (!row?.id || pendingReasonId.value || reasonsBatchBusy.value || !canDeleteCost.value) return;
+  pendingReasonId.value = row.id;
   try {
+    await ElMessageBox.confirm(`确定删除补料原因「${row.reasonName || row.id}」吗？`, '删除确认', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' });
     await financeApi.cost.deleteSupplementReason(row.id);
     ElMessage.success('删除成功');
-    fetchSupplementReasons();
-  } catch {
-    ElMessage.error('删除失败');
+    await fetchSupplementReasons();
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '删除失败'));
+  } finally {
+    pendingReasonId.value = null;
   }
 };
 
 // 列表开关直接更新
 const handleReasonSwitchChange = async (row) => {
+  if (pendingReasonId.value || reasonsBatchBusy.value) return;
+  const previous = !isEnabled(row.isIncludedInCost);
   if (!canUpdateCost.value) {
+    row.isIncludedInCost = previous;
     ElMessage.warning('缺少成本更新权限');
     fetchSupplementReasons();
     return;
   }
 
+  pendingReasonId.value = row.id;
   try {
-     await financeApi.cost.saveSupplementReason(row);
-  } catch {
-    ElMessage.error('更新失败');
-    fetchSupplementReasons(); // 还原
+     await financeApi.cost.saveSupplementReason({ id: row.id, reason_name: row.reasonName, reason_code: row.reasonCode,
+       is_included_in_cost: isEnabled(row.isIncludedInCost), isActive: isEnabled(row.isActive) });
+  } catch (error) {
+    row.isIncludedInCost = previous;
+    ElMessage.error(getApiErrorMessage(error, '更新失败'));
+  } finally {
+    pendingReasonId.value = null;
   }
 };
 
@@ -926,11 +1041,67 @@ const handleReasonSwitchChange = async (row) => {
 const glAccounts = ref([]);
 const glMappings = ref([]);
 const savingMappings = ref(false);
+const closingAccounts = reactive({ productionCostCode: '', workInProcessCode: '', wipCode: '' });
+const closingAccountsLoaded = ref(false);
+const loadingClosingAccounts = ref(false);
+const savingClosingAccounts = ref(false);
+const activeAccountSelector = ref('');
+const parentAccountIds = computed(() => new Set(glAccounts.value.map(account => Number(account.parentId)).filter(Boolean)));
+const accountsById = computed(() => new Map(glAccounts.value.map(account => [Number(account.id), account])));
+const accountsByCode = computed(() => new Map(glAccounts.value.map(account => [account.accountCode, account])));
+const isPostingAccount = account => isEnabled(account.isActive)
+  && !parentAccountIds.value.has(Number(account.id));
+const closingAccountOptions = computed(() => glAccounts.value.filter(account =>
+  isPostingAccount(account) || [closingAccounts.productionCostCode, closingAccounts.workInProcessCode].includes(account.accountCode)
+));
+// Closed selects need only their current option to retain the label. Rendering
+// every account for every mapping otherwise creates tens of thousands of nodes.
+const setActiveAccountSelector = (key, visible) => {
+  if (visible) activeAccountSelector.value = key;
+  else if (activeAccountSelector.value === key) activeAccountSelector.value = '';
+};
+const getClosingAccountOptions = key => activeAccountSelector.value === `closing:${key}`
+  ? closingAccountOptions.value : [accountsByCode.value.get(closingAccounts[key])].filter(Boolean);
+const getMappingAccountOptions = mapping => activeAccountSelector.value === `mapping:${mapping.mappingKey}`
+  ? glAccounts.value : [accountsById.value.get(Number(mapping.accountId))].filter(Boolean);
+const closingAccountsError = computed(() => {
+  if (!closingAccountsLoaded.value) return '未取得结转科目配置，请刷新后重试';
+  const { productionCostCode, workInProcessCode, wipCode } = closingAccounts;
+  if (!productionCostCode || !workInProcessCode) return '请分别选择生产成本和期末在制品科目';
+  if (workInProcessCode !== wipCode) return '期末在制品的历史科目配置不一致，请重新选择期末在制品科目';
+  if (productionCostCode.toLowerCase() === workInProcessCode.toLowerCase()) {
+    return `生产成本和期末在制品当前均为 ${productionCostCode}，请选择不同的明细科目后保存，否则无法生成在制品结转凭证`;
+  }
+  const selected = [productionCostCode, workInProcessCode].map(code => glAccounts.value.find(account => account.accountCode === code));
+  if (selected.some(account => !account || !isPostingAccount(account))) return '生产成本和期末在制品必须选择启用的明细科目';
+  return '';
+});
+const fetchClosingAccounts = async () => {
+  loadingClosingAccounts.value = true;
+  try {
+    Object.assign(closingAccounts, parseResponseData(await financeApi.cost.getClosingAccounts(), {}));
+    closingAccountsLoaded.value = true;
+  } catch (error) {
+    closingAccountsLoaded.value = false;
+    ElMessage.error(getApiErrorMessage(error, '获取结转科目失败'));
+  } finally { loadingClosingAccounts.value = false; }
+};
+const saveClosingAccounts = async () => {
+  if (savingClosingAccounts.value || loadingClosingAccounts.value || !canUpdateCost.value) return;
+  if (closingAccountsError.value) { ElMessage.warning(closingAccountsError.value); return; }
+  savingClosingAccounts.value = true;
+  try {
+    await financeApi.cost.saveClosingAccounts({ productionCostCode: closingAccounts.productionCostCode,
+      workInProcessCode: closingAccounts.workInProcessCode });
+    ElMessage.success('结转科目保存成功');
+  } catch (error) { ElMessage.error(getApiErrorMessage(error, '结转科目保存失败')); }
+  finally { savingClosingAccounts.value = false; }
+};
 
 const fetchGLAccounts = async () => {
   try {
      const res = await financeApi.cost.getGLAccounts();
-     glAccounts.value = parseResponseData(res, []);
+     glAccounts.value = parseListData(res, { enableLog: false });
   } catch(e) { console.error('获取科目失败', e); }
 };
 
@@ -942,12 +1113,17 @@ const fetchGLMappings = async () => {
 };
 
 const saveMappings = async () => {
+  if (savingMappings.value || !canUpdateCost.value) return;
+  if (!glMappings.value.length || glMappings.value.some(mapping => !mapping.mappingKey || !mapping.accountId)) {
+    ElMessage.warning('请为每项业务选择会计科目');
+    return;
+  }
   savingMappings.value = true;
   try {
-     await financeApi.cost.saveGLMappings(glMappings.value);
+     await financeApi.cost.saveGLMappings(glMappings.value.map(mapping => ({ mapping_key: mapping.mappingKey, account_id: mapping.accountId })));
      ElMessage.success('映射保存成功');
-  } catch {
-     ElMessage.error('映射保存失败');
+  } catch (error) {
+     ElMessage.error(getApiErrorMessage(error, '映射保存失败'));
   } finally {
      savingMappings.value = false;
   }
@@ -955,7 +1131,7 @@ const saveMappings = async () => {
 
 const getAccountType = (id) => {
    const acc = glAccounts.value.find(a => a.id === id);
-   return acc ? acc.type : '';
+   return acc ? (acc.accountType || acc.type || '') : '';
 };
 
 // ==================== 物料标准成本逻辑 ====================
@@ -1023,8 +1199,9 @@ const openFreezeDialog = () => {
 
 // 执行批量冻结
 const handleFreeze = async () => {
-  if (!freezeForm.effective_date) {
-    ElMessage.warning('请选择生效日期');
+  if (freezing.value || !canExecuteCost.value) return;
+  if (!validDateRange(freezeForm.effective_date, freezeForm.expiry_date)) {
+    ElMessage.warning('请选择有效的生效日期，失效日期不得早于生效日期');
     return;
   }
   freezing.value = true;
@@ -1060,8 +1237,13 @@ const openEditStdCostDialog = (row) => {
 
 // 更新标准成本
 const handleUpdateStdCost = async () => {
-  if (!editStdCostForm.standardPrice <= 0) {
+  if (updatingStdCost.value || !canUpdateCost.value) return;
+  if (editStdCostForm.standard_price == null || editStdCostForm.standard_price === '' || !Number.isFinite(Number(editStdCostForm.standard_price)) || Number(editStdCostForm.standard_price) <= 0) {
     ElMessage.warning('标准成本必须大于0');
+    return;
+  }
+  if (!validDateRange(editStdCostForm.effective_date, editStdCostForm.expiry_date)) {
+    ElMessage.warning('请选择有效的生效日期，失效日期不得早于生效日期');
     return;
   }
   updatingStdCost.value = true;
@@ -1088,6 +1270,7 @@ const allocationRules = ref([]);
 const allocationRulesLoading = ref(false);
 const allocationRuleDialogVisible = ref(false);
 const savingAllocationRule = ref(false);
+const pendingAllocationRuleId = ref(null);
 const editingAllocationRuleId = ref(null);
 const allocationBases = ref([]);
 const materialOptions = ref([]);
@@ -1098,8 +1281,8 @@ const allocationRuleForm = ref({
   name: '',
   allocation_base: 'labor_cost',
   rate: 0,
-  cost_center_id: null,
-  product_id: null,
+  costCenterId: null,
+  productId: null,
   product_category: '',
   priority: 0,
   effective_date: formatLocalDate(new Date()),
@@ -1166,7 +1349,14 @@ const openAllocationRuleDialog = (row = null) => {
        });
     }
     allocationRuleForm.value = {
-      ...row,
+      name: row.name,
+      allocation_base: row.allocationBase ?? row.allocation_base ?? 'quantity',
+      productId: row.productId ?? row.product_id ?? null,
+      costCenterId: row.costCenterId ?? row.cost_center_id ?? null,
+      product_category: row.productCategory ?? row.product_category ?? '',
+      effective_date: (row.effectiveDate ?? row.effective_date ?? '').split('T')[0],
+      expiry_date: (row.expiryDate ?? row.expiry_date ?? '').split('T')[0] || null,
+      priority: Number(row.priority || 0),
       rate: Number(row.rate),
       isActive: row.isActive === 1 || row.isActive === true
     };
@@ -1176,8 +1366,8 @@ const openAllocationRuleDialog = (row = null) => {
       name: '',
       allocation_base: 'quantity',
       rate: 0,
-      cost_center_id: null,
-      product_id: null,
+      costCenterId: null,
+      productId: null,
       product_category: '',
       priority: 0,
       effective_date: formatLocalDate(new Date()),
@@ -1189,17 +1379,21 @@ const openAllocationRuleDialog = (row = null) => {
 };
 
 const saveAllocationRule = async () => {
-  if (!allocationRuleForm.value.name || !allocationRuleForm.value.allocation_base || allocationRuleForm.value.rate === undefined) {
+  if (savingAllocationRule.value || (editingAllocationRuleId.value ? !canUpdateCost.value : !canCreateCost.value)) return;
+  if (!allocationRuleForm.value.name.trim() || !allocationRuleForm.value.allocation_base || allocationRuleForm.value.rate == null || allocationRuleForm.value.rate === '' || !Number.isFinite(Number(allocationRuleForm.value.rate)) || Number(allocationRuleForm.value.rate) < 0) {
     ElMessage.warning('请填写完整的必填项');
+    return;
+  }
+  if (!validDateRange(allocationRuleForm.value.effective_date, allocationRuleForm.value.expiry_date)) {
+    ElMessage.warning('请选择有效的生效日期，失效日期不得早于生效日期');
     return;
   }
   savingAllocationRule.value = true;
   try {
-    const payload = { ...allocationRuleForm.value };
-    // 抹平空字符串为空值
-    if (!payload.productId) payload.productId = null;
-    if (!payload.costCenterId) payload.costCenterId = null;
-    if (!payload.product_category) payload.product_category = null;
+    const form = allocationRuleForm.value;
+    const payload = { name: form.name.trim(), allocation_base: form.allocation_base, rate: Number(form.rate),
+      product_id: form.productId || null, cost_center_id: form.costCenterId || null, product_category: form.product_category || null,
+      priority: Number(form.priority || 0), effective_date: form.effective_date, expiry_date: form.expiry_date || null, is_active: form.isActive };
 
     if (editingAllocationRuleId.value) {
       await financeApi.cost.saveAllocationRule({ ...payload, id: editingAllocationRuleId.value });
@@ -1217,12 +1411,17 @@ const saveAllocationRule = async () => {
 };
 
 const handleDeleteAllocationRule = async (row) => {
+  if (!row?.id || pendingAllocationRuleId.value || rulesBatchBusy.value || !canDeleteCost.value) return;
+  pendingAllocationRuleId.value = row.id;
   try {
+    await ElMessageBox.confirm(`确定删除分摊规则「${row.name}」吗？`, '删除确认', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' });
     await financeApi.cost.deleteAllocationRule(row.id);
     ElMessage.success('删除成功');
     fetchAllocationRules();
-  } catch {
-    ElMessage.error('删除失败');
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '删除失败'));
+  } finally {
+    pendingAllocationRuleId.value = null;
   }
 };
 
@@ -1235,8 +1434,24 @@ onMounted(() => {
   fetchSupplementReasons();
   fetchGLAccounts();
   fetchGLMappings();
+  fetchClosingAccounts();
   fetchMaterialStandardCosts();
 });
+
+const reasonTableRef = ref(null);
+const ruleTableRef = ref(null);
+const {
+  checkedRows: reasonsCheckedRows, batchBusy: reasonsBatchBusy,
+  onBatchSelectionChange: onReasonBatchSelectionChange, onBatchBusyChange: onReasonBatchBusyChange,
+  handleBatchComplete: handleReasonBatchComplete,
+} = useFinanceBatchSelection(supplementReasons, reasonTableRef);
+const {
+  checkedRows: rulesCheckedRows, batchBusy: rulesBatchBusy,
+  onBatchSelectionChange: onRuleBatchSelectionChange, onBatchBusyChange: onRuleBatchBusyChange,
+  handleBatchComplete: handleRuleBatchComplete,
+} = useFinanceBatchSelection(allocationRules, ruleTableRef);
+const reasonBatchActions = createFinanceBatchActions('supplementReasons', financeApi);
+const ruleBatchActions = createFinanceBatchActions('allocationRules', financeApi);
 </script>
 
 <style scoped>
@@ -1342,4 +1557,5 @@ onMounted(() => {
     grid-template-columns: 1fr;
   }
 }
+
 </style>

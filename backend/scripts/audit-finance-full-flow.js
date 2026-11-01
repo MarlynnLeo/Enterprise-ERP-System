@@ -30,6 +30,11 @@ const request = require('supertest');
 const bcrypt = require('bcryptjs');
 const db = require('../src/config/db');
 const app = require('../src/app');
+// Keep one explicitly bound loopback server for the entire run. Recreating a
+// listener for each Supertest request causes transient Windows connect errors
+// and can leave the result of a financial write unknown to the next case.
+const auditServer = require('node:http').createServer(app);
+const auditHttpAgent = new (require('node:http').Agent)({ keepAlive: true, maxSockets: 8 });
 require('../src/events/subscribers/FinanceSubscriber');
 const { createApiClient, createFinanceActor } = require('./lib/live-flow-client');
 const calendar = getAuditCalendar();
@@ -71,7 +76,7 @@ async function test(id, module, name, run) {
   console.log(formatCaseResult(item));
 }
 async function call(method, url, body, actor = api, headers = {}) {
-  const req = actor[method](url, body);
+  const req = actor[method](url, body).agent(auditHttpAgent);
   if (url.includes('/export')) req.buffer(true).parse((res,done)=>{const chunks=[];res.on('data',chunk=>chunks.push(chunk));res.on('end',()=>done(null,Buffer.concat(chunks)));res.on('error',done);});
   for (const [name, value] of Object.entries(headers)) req.set(name, value);
   const response = await req.timeout({ response: 25000, deadline: 40000 });
@@ -83,7 +88,7 @@ async function call(method, url, body, actor = api, headers = {}) {
   return response;
 }
 async function upload(url, fields, buffer, filename, actor = api) {
-  const req = actor.post(url).unset('Content-Type');
+  const req = actor.post(url).agent(auditHttpAgent).unset('Content-Type');
   for (const [key,value] of Object.entries(fields)) req.field(key,String(value));
   const response = await req.attach('file',buffer,{filename,contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}).timeout({response:25000,deadline:40000});
   if(current){const entry={method:'POST',url,fields,file:{filename,bytes:buffer.length},status:response.status,response:response.body};current.requests.push(entry);requestEvidence.set(response,entry);}
@@ -124,18 +129,18 @@ async function assertEntry(entryId, expectedTotal) {
 async function setup() {
   assert.equal((await one('SELECT DATABASE() db')).db, database);
   if (previous) {
-    api = await createApiClient(app, prefix, process.env.TEST_ADMIN_PASSWORD);
-    finance = { id: ctx.financeId, api: await createApiClient(app, `${prefix}_finance`, process.env.TEST_ADMIN_PASSWORD) };
-    reviewer = { id: ctx.reviewerId, api: await createApiClient(app, `${prefix}_reviewer`, process.env.TEST_ADMIN_PASSWORD) };
+    api = await createApiClient(auditServer, prefix, process.env.TEST_ADMIN_PASSWORD);
+    finance = { id: ctx.financeId, api: await createApiClient(auditServer, `${prefix}_finance`, process.env.TEST_ADMIN_PASSWORD) };
+    reviewer = { id: ctx.reviewerId, api: await createApiClient(auditServer, `${prefix}_reviewer`, process.env.TEST_ADMIN_PASSWORD) };
     return;
   }
   const hash = await bcrypt.hash(process.env.TEST_ADMIN_PASSWORD, 10);
   const [actor] = await db.pool.query("INSERT INTO users(username,password,real_name,role,status) VALUES(?,?,?,'admin',1)", [prefix,hash,`${prefix} 财务测试制单`]);
   ctx.actorId = actor.insertId;
   await db.pool.query("INSERT INTO user_roles(user_id,role_id) SELECT ?,id FROM roles WHERE code='admin'", [ctx.actorId]);
-  api = await createApiClient(app, prefix, process.env.TEST_ADMIN_PASSWORD);
-  finance = await createFinanceActor(app, db, prefix);
-  reviewer = await createFinanceActor(app, db, prefix, 'reviewer', 'admin');
+  api = await createApiClient(auditServer, prefix, process.env.TEST_ADMIN_PASSWORD);
+  finance = await createFinanceActor(auditServer, db, prefix);
+  reviewer = await createFinanceActor(auditServer, db, prefix, 'reviewer', 'admin');
   ctx.financeId = finance.id;
   ctx.reviewerId = reviewer.id;
   fs.writeFileSync(sessionFile, JSON.stringify({ database, username:prefix, password:process.env.TEST_ADMIN_PASSWORD, financeUsername:finance.username, reviewerUsername:reviewer.username }));
@@ -144,8 +149,10 @@ async function setup() {
   ctx.periodId = (await one('SELECT id FROM gl_periods WHERE start_date<=? AND end_date>=?', [today,today])).id;
   ctx.locationId = (await one('SELECT id FROM locations WHERE deleted_at IS NULL ORDER BY id LIMIT 1')).id;
   ctx.unitId = (await one('SELECT id FROM units WHERE status=1 AND deleted_at IS NULL ORDER BY id LIMIT 1')).id;
-  ctx.departmentId = (await one('SELECT id FROM departments WHERE status=1 ORDER BY id LIMIT 1')).id;
-  ctx.costCenterId = (await one('SELECT id FROM cost_centers WHERE is_active=1 ORDER BY id LIMIT 1')).id;
+  const costCenter = need(await one('SELECT cc.id,cc.department_id,d.name department_name FROM cost_centers cc JOIN departments d ON d.id=cc.department_id WHERE cc.is_active=1 AND cc.deleted_at IS NULL AND d.status=1 ORDER BY cc.id LIMIT 1'),'有效部门成本中心');
+  ctx.departmentId = costCenter.department_id;
+  ctx.departmentName = costCenter.department_name;
+  ctx.costCenterId = costCenter.id;
   ctx.expenseCategoryId = (await one('SELECT id FROM expense_categories WHERE status=1 ORDER BY id LIMIT 1')).id;
   const categoryId = (await one('SELECT id FROM categories WHERE status=1 AND deleted_at IS NULL ORDER BY id LIMIT 1')).id;
   const [customer] = await db.pool.query("INSERT INTO customers(code,name,status) VALUES(?,?,1)", [`${prefix}-C`,`${prefix} 测试客户`]);
@@ -166,6 +173,19 @@ async function setup() {
 }
 
 async function readChecks() {
+  await test('CONFIG-AP-MATCH', '财务配置', '在隔离库通过正式配置接口建立三单匹配编号规则', async () => {
+    let rule = await one('SELECT id,is_active FROM coding_rules WHERE business_type=?', ['ap_match']);
+    if (!rule) {
+      http(await call('post', '/api/enhanced/coding-rules', {
+        businessType: 'ap_match', name: '三单匹配', prefix: 'MATCH', dateFormat: 'YYYYMMDD',
+        separator: '-', sequenceLength: 4, resetCycle: 'daily', initialValue: 1, step: 1,
+        isActive: 1, description: `${prefix} 隔离财务全流程审计配置`,
+      }));
+      rule = await one('SELECT id,is_active FROM coding_rules WHERE business_type=?', ['ap_match']);
+    }
+    assert.equal(Number(need(rule, '三单匹配编号规则').is_active), 1);
+    evidence(rule);
+  });
   const endpoints = [
     'accounts','accounts/options','periods','entries','opening-balances','opening-balances/preview',
     `gl/trial-balance?periodId=${ctx.periodId}`,`gl/closing/preview/${ctx.periodId}`,`gl/closing/history/${ctx.periodId}`,
@@ -186,8 +206,8 @@ async function readChecks() {
   for(const [i,url] of endpoints.entries()) await test(`READ-${i+1}`,'查询',url,async()=>{
     http(await call('get',`/api/finance/${url}${url.includes('?')?'&':'?'}page=1&pageSize=5&startDate=${calendar.periodStart}&endDate=${calendar.periodEnd}&reportDate=${today}&depreciationDate=${today.slice(0,7)}&year=${calendar.fiscalYear}&month=${Number(today.slice(5,7))}`));
   });
-  await test('AUTH-READ','权限','未登录不可读取财务凭证',async()=>{assert.equal((await request(app).get('/api/finance/entries')).status,401);});
-  await test('AUTH-WRITE','权限','未登录不可创建财务单据',async()=>{assert.ok([401,403].includes((await request(app).post('/api/finance/ar/invoices').send({})).status));});
+  await test('AUTH-READ','权限','未登录不可读取财务凭证',async()=>{assert.equal((await request(auditServer).get('/api/finance/entries').agent(auditHttpAgent)).status,401);});
+  await test('AUTH-WRITE','权限','未登录不可创建财务单据',async()=>{assert.ok([401,403].includes((await request(auditServer).post('/api/finance/ar/invoices').agent(auditHttpAgent).send({})).status));});
   await test('OPTIONS-BUSINESS', '前端配置', '财务业务选项包含银行及总账白名单', async () => {
     const config = http(await call('get', '/api/finance/settings/options', undefined, finance.api));
     assert.deepEqual(Object.keys(config).sort(), ['bank', 'currency', 'gl', 'invoice', 'tax']);
@@ -293,6 +313,10 @@ async function invoiceFlows() {
 }
 
 async function main() {
+  await new Promise((resolve, reject) => {
+    auditServer.once('error', reject);
+    auditServer.listen(0, '127.0.0.1', resolve);
+  });
   await setup();
   if(args.includes('--serve')) {
     assert.ok(previous, '--serve requires --resume');
@@ -315,6 +339,8 @@ async function main() {
 }
 main().catch(error=>{report.fatal=error.stack;save();console.error(error.stack);process.exitCode=1;}).finally(async()=>{
   if(args.includes('--serve')&&!report.fatal) return;
+  auditHttpAgent.destroy();
+  if (auditServer.listening) await new Promise(resolve => auditServer.close(resolve));
   await require('../src/database/ConnectionPoolFactory').closeAll();
   const sequelizePath=require.resolve('../src/config/sequelize');
   if(require.cache[sequelizePath]){const sequelize=require('../src/config/sequelize');sequelize.stopInitialization?.();await sequelize.close();}

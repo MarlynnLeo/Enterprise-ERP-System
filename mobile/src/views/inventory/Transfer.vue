@@ -102,9 +102,9 @@
 
                 <!-- 调拨路线 -->
                 <div class="transfer-route">
-                  <span class="route-from">{{ item.fromLocation || '—' }}</span>
+                  <span class="route-from">{{ item.fromLocationName || '—' }}</span>
                   <Icon name="arrow" size="14" color="var(--text-tertiary)" />
-                  <span class="route-to">{{ item.toLocation || '—' }}</span>
+                  <span class="route-to">{{ item.toLocationName || '—' }}</span>
                 </div>
 
                 <div class="card-meta">
@@ -114,7 +114,7 @@
 
                 <div
                   class="card-bottom"
-                  v-if="item.remarks || item.remark || item.status === 'draft' || item.status === 'approved'"
+                  v-if="item.remarks || item.remark || ['draft', 'pending', 'approved'].includes(item.status)"
                 >
                   <div class="remark-text" v-if="item.remarks || item.remark">{{ item.remarks || item.remark }}</div>
                   <div class="card-actions" @click.stop>
@@ -127,7 +127,7 @@
                       提交审批
                     </div>
                     <div
-                      v-if="item.status === 'approved'"
+                      v-if="['pending', 'approved'].includes(item.status)"
                       v-permission="'inventory:transfer:update'"
                       class="action-btn complete"
                       @click="changeStatus(item, 'completed')"
@@ -146,7 +146,7 @@
 </template>
 
 <script setup>
-  import { ref, reactive, computed, onMounted } from 'vue'
+  import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,
@@ -168,6 +168,10 @@
   const finished = ref(false)
   const transferList = ref([])
   const activeStatus = ref('')
+  const actionLoadingId = ref(null)
+  let listGeneration = 0
+  let listRequestRunning = false
+  onBeforeUnmount(() => { listGeneration += 1 })
 
   const statusTabs = [
     { label: '全部', value: '', icon: 'apps' },
@@ -216,6 +220,8 @@
   })
 
   const onSearch = () => {
+    listGeneration += 1
+    listRequestRunning = false
     transferList.value = []
     pagination.page = 1
     finished.value = false
@@ -227,14 +233,14 @@
   }
   const onRefresh = () => {
     refreshing.value = true
-    transferList.value = []
-    pagination.page = 1
-    finished.value = false
-    loadList()
+    onSearch()
   }
   const onLoad = () => loadList()
 
   const loadList = async () => {
+    if (listRequestRunning) return
+    const request = listGeneration
+    listRequestRunning = true
     loading.value = true
     try {
       const params = {
@@ -244,6 +250,7 @@
         status: activeStatus.value || undefined
       }
       const res = await inventoryApi.getTransferList(params)
+      if (request !== listGeneration) return
       let items = res.data?.list || res.data?.items || res.data?.rows || []
       const ids = new Set(transferList.value.map((i) => i.id))
       transferList.value.push(...items.filter((i) => !ids.has(i.id)))
@@ -251,15 +258,21 @@
       finished.value = transferList.value.length >= pagination.total || items.length === 0
       pagination.page++
     } catch (e) {
+      if (request !== listGeneration) return
       console.error('获取调拨单列表失败:', e)
       finished.value = true
     } finally {
-      loading.value = false
-      refreshing.value = false
+      if (request === listGeneration) {
+        listRequestRunning = false
+        loading.value = false
+        refreshing.value = false
+      }
     }
   }
 
   const changeStatus = async (item, newStatus) => {
+    if (actionLoadingId.value !== null) return
+    actionLoadingId.value = item.id
     const labels = { pending: '提交审批', completed: '执行调拨' }
     try {
       await showConfirmDialog({
@@ -267,10 +280,12 @@
         message: `确定要${labels[newStatus]}调拨单 ${item.transferNo} 吗？`
       })
       await inventoryApi.updateTransferStatus(item.id, newStatus)
-      showToast('操作成功')
+      showToast(newStatus === 'completed' ? '调拨已提交，待财务审核后更新正式库存' : '操作成功')
       item.status = newStatus
     } catch (e) {
-      if (e !== 'cancel') showToast('操作失败')
+      if (e !== 'cancel' && e !== 'close') showToast('操作失败')
+    } finally {
+      actionLoadingId.value = null
     }
   }
 

@@ -79,7 +79,7 @@
       </el-card>
     </div>
     <!-- 出库单表格 -->
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <InventoryBatchApproval
         :selected-rows="selectedApprovalRows"
         source-type="sales_outbound"
@@ -88,7 +88,7 @@
         @clear="clearApprovalSelection"
         @changed="handleApprovalChanged"
       />
-      <el-table
+      <BusinessTable title="销售出库管理" :loading="loading" :batch-actions="batchActions" :batch-refresh="() => Promise.all([fetchOutbounds(), fetchStats()])"
         ref="approvalTableRef"
         :data="outbounds"
         row-key="id"
@@ -96,7 +96,7 @@
         class="table-row-click w-full"
         v-loading="loading"
         @selection-change="handleApprovalSelectionChange"
-        @row-click="(row, column, event) => column?.type !== 'selection' && handleTableRowView(row, column, event, () => showDetails(row))">
+        @row-open="(row, column, event) => column?.type !== 'selection' && handleTableRowView(row, column, event, () => showDetails(row))">
         <el-table-column v-if="canBatchApprove" type="selection" width="48" fixed="left" :selectable="isApprovalSelectable" />
         <el-table-column prop="outboundNo" label="出库单号" width="150" fixed />
         <el-table-column label="关联订单" width="200">
@@ -167,10 +167,8 @@
             <el-tag :type="getStatusType(scope.row.status)">{{ getStatusText(scope.row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="360" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
-            
+        <template #actions="scope">
+
             <el-button
               v-if="scope.row.status === 'draft'"
               size="small"
@@ -233,8 +231,7 @@
               打印
             </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -260,8 +257,11 @@
       mode="view"
       width="1200px"
       :detail-navigation="salesOutboundViewNavigation"
+      :detail-source="approvalTableRef"
+      :detail-record="currentOutbound"
+      :detail-loading="detailsLoading || statusUpdating"
     >
-      <div v-loading="detailsLoading" class="min-h-form">
+      <div :aria-busy="detailsLoading" class="min-h-form">
       <div v-if="currentOutbound" class="outbound-detail-content">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="出库单号">{{ currentOutbound.outboundNo }}</el-descriptions-item>
@@ -318,17 +318,16 @@
       </div>
       <template #footer>
         <el-button @click="detailsVisible = false">关闭</el-button>
-        <el-button v-if="detailsVisible && !detailsLoading && canResubmitOutbound(currentOutbound)" type="warning" :loading="statusUpdating" @click="handleStatusChange(currentOutbound, 'completed')">重新提交出库审核</el-button>
       </template>
     </AppDialog>
     <!-- 创建/编辑出库单对话框 -->
-    <AppDialog
+    <AppDialog :loading="dialogLoading"
       v-model="dialogVisible"
       :title="dialogType === 'create' ? '创建出库单' : '编辑出库单'"
       mode="form"
       wide
     >
-      <div v-loading="dialogLoading" class="min-h-form">
+      <div :aria-busy="dialogLoading" class="min-h-form">
       <el-form :model="outboundForm" ref="outboundFormRef" :rules="rules" label-width="100px">
         <el-form-item label="关联订单">
           <div class="multi-order-container">
@@ -540,6 +539,7 @@
     <!-- 客户产品查询对话框 -->
     <AppDialog
       v-model="customerProductsDialogVisible"
+      :loading="customerProductsLoading"
       title="客户产品查询"
       mode="form"
       wide
@@ -583,7 +583,7 @@
           :data="customerProducts"
           border
           class="w-full"
-          v-loading="customerProductsLoading"
+          :aria-busy="customerProductsLoading"
           :header-cell-style="{ background: 'var(--color-bg-hover)', color: 'var(--color-text-regular)' }"
           @selection-change="handleProductSelectionChange"
         >
@@ -665,6 +665,7 @@
   </div>
 </template>
 <script setup>
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
@@ -684,9 +685,22 @@ import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPane
 import InventoryBatchApproval from '@/components/inventory/InventoryBatchApproval.vue'
 const authStore = useAuthStore()
 let detailRequestSequence = 0
+let detailLoadedForSession = false
 let statsRequestSequence = 0
 const canResubmitOutbound = row => Boolean(row?.id) && authStore.hasPermission('sales:outbound:update') &&
   row.status === 'completed' && row.financeStatus === 'rejected' && [true, 1].includes(row.canResubmitInventory)
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'sales:outbound:delete',
+    canRun: row => row.status === 'draft', execute: row => salesApi.deleteOutbound(row.id) },
+  ...[
+    { key: 'process', label: '开始处理', status: 'processing', states: ['draft'] },
+    { key: 'complete', label: '完成出库', status: 'completed', states: ['processing'] },
+    { key: 'cancel', label: '取消', status: 'cancelled', states: ['draft', 'processing'], type: 'warning' }
+  ].map(action => ({ ...action, type: action.type || 'primary', permission: 'sales:outbound:update',
+    canRun: row => action.states.includes(row.status), execute: row => salesApi.updateOutbound(row.id, { status: action.status }) })),
+  { key: 'resubmit', label: '重新提交出库审核', type: 'warning', permission: 'sales:outbound:update',
+    canRun: canResubmitOutbound, execute: row => salesApi.updateOutbound(row.id, { status: 'completed' }) }
+]
 import { getCommonStatusText } from '@/constants/systemConstants'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 // 状态变量
@@ -715,6 +729,8 @@ const statusFilter = ref('')
 const dateRange = ref([])
 const dialogVisible = ref(false)
 const dialogLoading = ref(false)
+const outboundEditor = useDialogLoadSession(dialogVisible, dialogLoading)
+onDeactivated(() => { dialogVisible.value = false; outboundEditor.invalidate() })
 const detailsVisible = ref(false)
 const detailsLoading = ref(false)
 const dialogType = ref('create')
@@ -939,10 +955,9 @@ onActivated(async () => {
 const showDetails = async (row) => {
   if (!row?.id || !authStore.hasPermission('sales:outbound:view')) return
   const request = ++detailRequestSequence
+  const keepDetail = detailLoadedForSession
   detailsVisible.value = true
   detailsLoading.value = true
-  currentOutbound.value = null
-  setCurrentViewOutbound(row)
 
   try {
     const response = await salesApi.getOutbound(row.id)
@@ -950,18 +965,20 @@ const showDetails = async (row) => {
     const data = parseResponseData(response, null)
     if (!data?.id) throw new Error('出库单详情为空')
     currentOutbound.value = { ...data, items: data.items || [] }
+    detailLoadedForSession = true
+    setCurrentViewOutbound(row)
   } catch {
     if (request !== detailRequestSequence || !detailsVisible.value) return
     ElMessage.error('获取出库单详情失败')
-    detailsVisible.value = false
+    if (!keepDetail) detailsVisible.value = false
   } finally {
     if (request === detailRequestSequence) detailsLoading.value = false
   }
 }
 
 const clearOutboundDetail = () => {
+  detailLoadedForSession = false
   detailRequestSequence += 1
-  currentOutbound.value = null
   detailsLoading.value = false
 }
 watch(detailsVisible, visible => { if (!visible) clearOutboundDetail() }, { flush: 'sync' })
@@ -991,6 +1008,7 @@ const salesOutboundViewNavigation = computed(() => ({
 }))
 // 显示创建对话框
 const showCreateDialog = () => {
+  outboundEditor.invalidate()
   // 检查是否有可发货状态的订单
   if (orders.value.length === 0) {
     ElMessage.warning('当前没有可发货的订单，请先确认订单状态')
@@ -1033,12 +1051,14 @@ const fetchOutboundStock = async (items) => {
 // 显示编辑对话框
 const showEditDialog = async (row) => {
   dialogType.value = 'edit'
-  dialogVisible.value = true
-  dialogLoading.value = true
+  const session = outboundEditor.begin()
+  if (!session) return
   try {
     const response = await salesApi.getOutbound(row.id)
+    if (!session.isCurrent()) return
     const data = response.data || response
     const stockInfo = await fetchOutboundStock(data.items || [])
+    if (!session.isCurrent()) return
     const details = data.relatedOrderDetails || []
     const relatedOrders = details.length
       ? details.map(order => ({ ...order, id: Number(order.id), customer: order.customerName || data.customerName, customerId: data.customerId }))
@@ -1063,9 +1083,10 @@ const showEditDialog = async (row) => {
       remarks: data.remarks || '', relatedOrders, items,
     }
   } catch (error) {
+    if (!session.isCurrent()) return
     ElMessage.error(getApiErrorMessage(error, '获取出库单详情失败'))
     dialogVisible.value = false
-  } finally { dialogLoading.value = false }
+  } finally { session.finish() }
 }
 // 移除明细项
 const removeItem = (index) => {

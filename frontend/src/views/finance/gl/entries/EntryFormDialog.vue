@@ -135,20 +135,86 @@
             <el-col :span="8"><el-form-item label="凭证字" prop="voucherWord"><el-select v-model="entryForm.voucherWord" class="w-full"><el-option v-for="word in ['记', '收', '付', '转']" :key="word" :label="word" :value="word" /></el-select></el-form-item></el-col>
             <el-col :span="8"><el-form-item label="附单据数" prop="attachmentCount"><VoucherNumberInput v-model="entryForm.attachmentCount" :min="0" :precision="0" placeholder="未填写" class="w-full" /></el-form-item></el-col>
           </el-row>
-          <el-form-item label="业务票据号" prop="documentNumber"><el-input v-model="entryForm.documentNumber" maxlength="100" placeholder="业务单据编号（选填）" /></el-form-item>
-          <el-form-item label="摘要" prop="description"><el-input v-model="entryForm.description" maxlength="200" placeholder="凭证摘要" /></el-form-item>
+          <el-row :gutter="16">
+            <el-col :span="12"><el-form-item label="业务票据号" prop="documentNumber"><el-input v-model="entryForm.documentNumber" maxlength="100" placeholder="业务单据编号（选填）" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="摘要" prop="description"><el-input v-model="entryForm.description" maxlength="200" placeholder="凭证摘要" /></el-form-item></el-col>
+          </el-row>
         </el-form>
         <div class="items-header"><span>凭证明细 · 借贷金额均为人民币（CNY）</span><el-button type="success" size="small" plain @click="addItem">添加明细行</el-button></div>
         <el-table :data="entryForm.items" border class="w-full manual-entry-table" v-loading="manualOptionsLoading" :row-class-name="({ row }) => entryForm.items.indexOf(row) === selectedManualIndex ? 'manual-selected-line' : ''" @row-click="selectManualRow">
           <el-table-column label="摘要" min-width="170"><template #default="{ row }"><el-input v-model="row.description" maxlength="200" placeholder="明细摘要" size="small" /></template></el-table-column>
-          <el-table-column label="会计科目" min-width="240"><template #default="{ row, $index }"><el-cascader v-model="row.accountId" :options="accountOptions" :props="{ checkStrictly: true, value: 'id', label: 'fullName', emitPath: false }" :disabled="!optionsLoaded" placeholder="请选择科目" filterable size="small" class="w-full" @change="value => handleAccountChange(value, $index)" /></template></el-table-column>
+          <el-table-column label="会计科目" min-width="240"><template #default="{ row, $index }"><el-cascader v-model="row.accountId" :options="accountOptions" :props="ACCOUNT_CASCADER_PROPS" :disabled="!optionsLoaded" placeholder="请选择科目" filterable :fit-input-width="380" :virtual-scroll="true" popper-class="account-cascader-popper" size="small" class="w-full" @change="value => handleAccountChange(value, $index)" /></template></el-table-column>
           <el-table-column label="借方" width="140"><template #default="{ row }"><VoucherNumberInput v-model="row.debitAmount" :precision="2" :min="0" :controls="false" size="small" class="w-full" @change="() => (row.creditAmount = row.debitAmount > 0 ? 0 : row.creditAmount)" /></template></el-table-column>
           <el-table-column label="贷方" width="140"><template #default="{ row }"><VoucherNumberInput v-model="row.creditAmount" :precision="2" :min="0" :controls="false" size="small" class="w-full" @change="() => (row.debitAmount = row.creditAmount > 0 ? 0 : row.debitAmount)" /></template></el-table-column>
-          <el-table-column label="操作" width="125" align="center" class-name="operation-column" header-class-name="operation-column-header"><template #default="{ $index }"><div class="manual-row-actions"><el-button size="small" link type="primary" @click="selectedManualIndex = $index">辅助</el-button><el-button type="danger" size="small" link :disabled="entryForm.items.length <= 2" @click.stop="removeItem($index)">删除</el-button></div></template></el-table-column>
+          <el-table-column label="操作" width="125" align="center" class-name="operation-column" header-class-name="operation-column-header"><template #default="{ $index }"><div class="manual-row-actions"><el-button size="small" link type="primary" @click="handleOpenAux($index)">辅助</el-button><el-button type="danger" size="small" link :disabled="entryForm.items.length <= 2" @click.stop="removeItem($index)">删除</el-button></div></template></el-table-column>
         </el-table>
         <div class="totals-row"><span>借方合计：{{ formatCurrency(totalDebit) }}</span><span>贷方合计：{{ formatCurrency(totalCredit) }}</span><span :class="isBalanced ? 'ok' : 'bad'">{{ isBalanced ? '借贷平衡' : `差额 ${formatCurrency(Math.abs(totalDebit - totalCredit))}` }}</span></div>
         <section v-if="selectedManualItem" class="manual-line-details" aria-label="分录辅助信息">
-          <div class="manual-detail-heading"><strong>第 {{ selectedManualIndex + 1 }} 行辅助信息</strong><span>{{ selectedManualAccount?.fullName || '请先选择会计科目' }}</span></div>
+          <div class="manual-detail-heading">
+            <div class="heading-left">
+              <strong>第 {{ selectedManualIndex + 1 }} 行辅助核算与科目信息</strong>
+              <span v-if="selectedManualAccount" class="heading-account-name">{{ selectedManualAccount.fullName }}</span>
+              <span v-else class="heading-account-placeholder">（请在上方表格选择会计科目）</span>
+            </div>
+            <div class="heading-actions" v-if="selectedManualAccount">
+              <el-tag v-if="hasRequiredAux" size="small" type="danger" effect="dark">需填辅助项</el-tag>
+              <el-tag v-else size="small" type="success" effect="plain">常规科目·无需辅助核算</el-tag>
+              <el-button
+                v-if="!hasRequiredAux"
+                size="small"
+                link
+                type="primary"
+                @click="auxManualExpanded = !auxManualExpanded"
+              >
+                {{ auxManualExpanded ? '收起选择项' : '展开选填项（发票/结算等）' }}
+              </el-button>
+            </div>
+          </div>
+
+          <div v-if="!isAuxFormVisible && selectedManualAccount" class="aux-collapsed-note">
+            <span>该科目为常规基础科目，无需设置辅助核算维度，借贷金额已在上方分录表格生效。如需补充单据发票号或结算方式，可点击右上角“展开选填项”。</span>
+          </div>
+
+          <div v-show="isAuxFormVisible" class="aux-form-wrapper">
+          <!-- 自动获取的科目档案基础信息 -->
+          <div v-if="selectedManualAccount" class="account-auto-profile">
+            <div class="profile-row">
+              <span class="profile-label">科目全称：</span>
+              <span class="profile-val">{{ selectedManualAccount.fullName }}</span>
+            </div>
+            <div class="profile-meta-grid">
+              <div class="meta-item">
+                <span class="meta-k">科目类别：</span>
+                <span class="meta-v">{{ selectedManualAccount.accountType || '常规' }}</span>
+              </div>
+              <div class="meta-item">
+                <span class="meta-k">余额方向：</span>
+                <span class="meta-v">{{ selectedManualAccount.isDebit ? '借方' : '贷方' }}</span>
+              </div>
+              <div class="meta-item">
+                <span class="meta-k">核算币种：</span>
+                <span class="meta-v">{{ selectedManualAccount.currencyCode === 'USD' ? '美元（USD）' : '人民币（CNY）' }}</span>
+              </div>
+              <div class="meta-item">
+                <span class="meta-k">辅助要求：</span>
+                <span class="meta-v">
+                  <template v-if="activeAuxDimensionLabels.length">
+                    <el-tag v-for="tag in activeAuxDimensionLabels" :key="tag" size="small" type="danger" effect="plain" class="aux-badge">{{ tag }}</el-tag>
+                  </template>
+                  <span v-else class="aux-none-text">无需辅助核算</span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <el-alert
+            v-if="selectedManualAccount && !activeAuxDimensionLabels.length && selectedManualAccount.currencyCode !== 'USD'"
+            type="info"
+            :closable="false"
+            show-icon
+            class="aux-hint-alert"
+            title="该科目为常规科目，无需设置辅助核算维度。借贷金额在上方分录表格填写即可生效，下方表单仅供选填发票、结算等单据追踪信息。"
+          />
           <p v-if="selectedManualAccount?.currencyCode === 'USD'" class="manual-currency-note">所选科目原币为 USD，币种固定为美元。请填写美元金额及实际汇率，借贷金额仍以人民币填列。</p>
           <el-form ref="manualAuxFormRef" :model="selectedManualItem" :rules="manualAuxRules" :validate-on-rule-change="false" label-position="top" class="manual-aux-grid" :disabled="!optionsLoaded">
             <el-form-item label="部门" prop="departmentId"><el-select v-model="selectedManualItem.departmentId" filterable clearable class="w-full" placeholder="选择部门"><el-option v-for="option in departmentOptions" :key="option.id" :label="option.departmentName || option.name" :value="option.id" /></el-select></el-form-item>
@@ -166,6 +232,7 @@
             <el-form-item label="结算方式" prop="settlementMethod"><el-input v-model="selectedManualItem.settlementMethod" maxlength="50" placeholder="填写结算方式" /></el-form-item>
             <el-form-item label="发票号" prop="invoiceNumber"><el-input v-model="selectedManualItem.invoiceNumber" maxlength="100" placeholder="填写发票号" /></el-form-item>
           </el-form>
+          </div>
           <p v-if="selectedManualItem.currencyCode === 'USD'" class="manual-currency-note">人民币借方或贷方金额 = 美元金额 × 汇率，保留两位小数。请在上方填写对应人民币金额。</p>
         </section>
       </el-tab-pane>
@@ -202,6 +269,7 @@
   <!-- 合并凭证预览（可编辑） -->
   <AppDialog
     :model-value="previewVisible"
+    :loading="previewLoading"
     mode="form"
     :title="previewDialogTitle"
     width="1100px"
@@ -220,7 +288,7 @@
       :title="previewHint"
     />
 
-    <div v-loading="previewLoading" class="preview-body" :inert="submitting">
+    <div :aria-busy="previewLoading" class="preview-body" :inert="submitting">
       <template v-if="previewVouchers.length">
         <el-tabs v-model="activePreviewKey" type="card" class="preview-tabs">
           <el-tab-pane
@@ -414,13 +482,11 @@
                     <el-cascader
                       v-model="row.accountId"
                       :options="accountOptions"
-                      :props="{
-                        checkStrictly: true,
-                        value: 'id',
-                        label: 'fullName',
-                        emitPath: false,
-                      }"
+                      :props="ACCOUNT_CASCADER_PROPS"
                       filterable
+                      :fit-input-width="380"
+                      :virtual-scroll="true"
+                      popper-class="account-cascader-popper"
                       size="small"
                       class="w-full"
                       @change="(val) => handlePreviewAccountChange(row, val)"
@@ -496,6 +562,13 @@ import { formatCurrency, formatLocalDate } from '@/utils/format'
 import { parsePaginatedData, parseResponseData } from '@/utils/responseParser'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { accountAuxiliary, createManualItem, prepareAccountOptions, manualEntryError, manualEntryPayload } from './manualEntry'
+
+const ACCOUNT_CASCADER_PROPS = Object.freeze({
+  checkStrictly: true,
+  value: 'id',
+  label: 'fullName',
+  emitPath: false,
+})
 
 const ORDER_STATUS_MAP = Object.freeze({
   completed: '已完成',
@@ -654,6 +727,30 @@ const entryForm = reactive({
 })
 const selectedManualItem = computed(() => entryForm.items[selectedManualIndex.value] || null)
 const selectedManualAccount = computed(() => flatAccounts.value.find(account => String(account.id) === String(selectedManualItem.value?.accountId)))
+const auxManualExpanded = ref(false)
+
+const activeAuxDimensionLabels = computed(() => {
+  const account = selectedManualAccount.value
+  if (!account) return []
+  const aux = accountAuxiliary(account)
+  const labels = []
+  if (aux.hasDepartment) labels.push('部门')
+  if (aux.hasCustomer) labels.push('客户')
+  if (aux.hasSupplier) labels.push('供应商')
+  if (aux.hasEmployee) labels.push('个人/员工')
+  if (aux.hasProject) labels.push('项目')
+  return labels
+})
+
+const hasRequiredAux = computed(() => {
+  return activeAuxDimensionLabels.value.length > 0 || selectedManualAccount.value?.currencyCode === 'USD'
+})
+
+const isAuxFormVisible = computed(() => {
+  return hasRequiredAux.value || auxManualExpanded.value
+})
+
+
 const manualAuxRules = computed(() => {
   const aux = selectedManualItem.value?._accountAux || {}
   const usd = selectedManualItem.value?.currencyCode === 'USD'
@@ -1281,6 +1378,9 @@ function handleAccountChange(accountId, index) {
   selectedManualIndex.value = index
   const account = flatAccounts.value.find(candidate => String(candidate.id) === String(accountId))
   item._accountAux = accountAuxiliary(account)
+  if (!item.description && entryForm.description) {
+    item.description = entryForm.description
+  }
   if (account?.currencyCode === 'USD' && item.currencyCode !== 'USD') {
     item.currencyCode = 'USD'
     item.exchangeRate = null
@@ -1292,6 +1392,11 @@ function handleManualCurrencyChange(currency) {
   if (!selectedManualItem.value) return
   selectedManualItem.value.exchangeRate = currency === 'CNY' ? 1 : null
   selectedManualItem.value.foreignAmount = null
+}
+
+function handleOpenAux(index) {
+  selectedManualIndex.value = index
+  auxManualExpanded.value = true
 }
 
 function selectManualRow(row) {
@@ -1496,5 +1601,99 @@ onBeforeUnmount(() => { disposed = true; orderSequence++; previewSequence++; inv
 }
 .merge-doc-tag {
   margin: 0;
+}
+
+.account-auto-profile {
+  background: var(--color-bg-page, #f8fafc);
+  border: 1px solid var(--color-border-light, #e2e8f0);
+  border-radius: 4px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.account-auto-profile .profile-row {
+  margin-bottom: 8px;
+  font-size: 13px;
+  display: flex;
+  align-items: baseline;
+}
+.account-auto-profile .profile-label {
+  color: var(--color-text-secondary, #64748b);
+  flex-shrink: 0;
+  width: 72px;
+}
+.account-auto-profile .profile-val {
+  color: var(--color-primary, #2563eb);
+  font-weight: 600;
+  word-break: break-all;
+}
+.account-auto-profile .profile-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 16px;
+  font-size: 12px;
+}
+.account-auto-profile .meta-item {
+  display: flex;
+  align-items: center;
+}
+.account-auto-profile .meta-k {
+  color: var(--color-text-secondary, #64748b);
+  flex-shrink: 0;
+}
+.account-auto-profile .meta-v {
+  color: var(--color-text-primary, #1e293b);
+  font-weight: 500;
+}
+.aux-badge {
+  margin-right: 4px;
+}
+.aux-none-text {
+  color: var(--color-success, #16a34a);
+  font-weight: 500;
+}
+.aux-hint-alert {
+  margin-bottom: 12px;
+}
+.heading-account-name {
+  color: var(--color-primary, #2563eb);
+  font-size: 13px;
+  margin-left: 8px;
+}
+.heading-account-placeholder {
+  color: var(--color-text-secondary, #94a3b8);
+  font-size: 12px;
+  margin-left: 8px;
+}
+
+.heading-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.aux-collapsed-note {
+  padding: 10px 12px;
+  background: var(--color-bg-section, #f8fafc);
+  border-radius: 4px;
+  color: var(--color-text-secondary, #64748b);
+  font-size: 12px;
+  line-height: 1.5;
+}
+</style>
+
+<style>
+.account-cascader-popper {
+  max-width: 480px;
+}
+.account-cascader-popper .el-cascader__suggestion-item {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>

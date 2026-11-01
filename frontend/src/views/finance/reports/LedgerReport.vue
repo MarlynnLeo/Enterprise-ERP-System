@@ -51,6 +51,7 @@
         <el-alert v-for="(warning, index) in report.warnings || []" :key="index" :title="warning" type="warning" :closable="false" show-icon class="ledger-warning" />
         <div class="ledger-table-wrap">
           <el-table :data="report.rows" border :row-class-name="rowClassName" empty-text="所选期间暂无符合条件的账簿记录" max-height="620" class="ledger-table">
+            <el-table-column type="selection" width="45" fixed="left" />
             <template v-for="column in report.columns" :key="column.key || column.label">
               <el-table-column v-if="column.children?.length" :label="column.label" align="center">
                 <el-table-column v-for="child in column.children" :key="child.key" :prop="child.key" :label="child.label" :min-width="child.width || 120" :align="child.decimals !== undefined ? 'right' : 'left'" header-align="center">
@@ -78,7 +79,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Download, Printer } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { financeApi } from '@/api/finance'
@@ -91,12 +92,25 @@ import printService from '@/services/printService'
 import { LEDGER_TITLES, formatLedgerCell, ledgerFilterCaption, buildLedgerPrintHtml, populateLedgerWorksheet } from './ledgerPresentation'
 
 const props = defineProps({ type: { type: String, required: true } })
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const title = computed(() => LEDGER_TITLES[props.type] || '会计账簿')
 const defaultFilters = () => {
   const month = formatLocalDate(new Date()).slice(0, 7)
-  return { startMonth: `${month.slice(0, 4)}-01`, endMonth: month, accountId: '', supplierId: '', materialId: '' }
+  const qStart = typeof route.query.startMonth === 'string' ? route.query.startMonth : ''
+  const qEnd = typeof route.query.endMonth === 'string' ? route.query.endMonth : ''
+  const qAccount = route.query.accountId ? (Number(route.query.accountId) || route.query.accountId) : ''
+  const qSupplier = route.query.supplierId ? (Number(route.query.supplierId) || route.query.supplierId) : ''
+  const qMaterial = route.query.materialId ? (Number(route.query.materialId) || route.query.materialId) : ''
+
+  return {
+    startMonth: qStart || `${month.slice(0, 4)}-01`,
+    endMonth: qEnd || month,
+    accountId: qAccount,
+    supplierId: qSupplier,
+    materialId: qMaterial
+  }
 }
 const filters = reactive(defaultFilters())
 const options = ref({ accountOptions: [], supplierOptions: [], materialOptions: [] })
@@ -190,7 +204,7 @@ function reset() {
   Object.assign(filters, defaultFilters())
   loadOptions('')
   // Inventory has many materials; allow narrowing the scope before loading.
-  if (props.type !== 'quantity') search()
+  if (props.type !== 'quantity' || filters.materialId) search()
 }
 
 async function outputReport(mode) {
@@ -230,7 +244,7 @@ async function outputReport(mode) {
   }
 }
 
-watch(() => props.type, () => {
+watch(() => [props.type, route.query], () => {
   lifecycle++
   requestSequence++
   optionsSequence++

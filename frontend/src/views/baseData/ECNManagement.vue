@@ -32,9 +32,9 @@
     </FinanceQueryCard>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table class="table-row-click" :data="tableData" v-loading="loading" border stripe
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="tableRef" title="工程变更管理 (ECN/ECO)" :loading="loading" class="table-row-click" :data="tableData" v-loading="loading" border stripe :batch-actions="batchActions" :batch-loading="saving || actionLoading" :batch-refresh="fetchList"
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
       <el-table-column prop="code" label="ECN编号" width="140" />
       <el-table-column prop="title" label="变更标题" min-width="200" show-overflow-tooltip />
       <el-table-column prop="type" label="类型" width="80">
@@ -54,9 +54,7 @@
       </el-table-column>
       <el-table-column prop="requestedByName" label="申请人" width="100" />
       <el-table-column prop="effectiveDate" label="生效日期" width="110" />
-      <el-table-column label="操作" min-width="380" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-        <template #default="{ row }">
+      <template #actions="{ row }">
           
           <!-- 草稿 → 提交审批 -->
           <el-button v-if="row.status === 'draft'" size="small" type="warning" v-permission="'basedata:ecn:update'" @click="submitForApproval(row)">
@@ -86,8 +84,7 @@
             </template>
           </el-popconfirm>
         </template>
-      </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <div class="pagination-container">
         <el-pagination
@@ -107,10 +104,14 @@
       v-model="formVis"
       :title="dialogTitle"
       :mode="isEditable ? 'form' : 'view'"
+      :detail-source="tableRef"
+      :detail-record="formData"
+      :loading="detailLoading"
+      :detail-loading="saving || actionLoading || approvalDialog.visible"
       width="800px"
       content-width="wide"
     >
-      <el-form :model="formData" label-width="100px">
+      <el-form :model="formData" label-width="100px" :disabled="detailLoading || saving || actionLoading">
         <el-row :gutter="16">
           <el-col :span="8"><el-form-item label="标题" required><el-input v-model="formData.title" :disabled="!isEditable" /></el-form-item></el-col>
           <el-col :span="8"><el-form-item label="类型">
@@ -273,7 +274,7 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, computed, onMounted, onBeforeUnmount, toRefs } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, onDeactivated, toRefs, watch } from 'vue'
 import { usePaginatedFetching } from '@/composables/useDataFetching'
 import BusinessApprovalDialog from '@/components/workflow/BusinessApprovalDialog.vue'
 import { useBusinessApproval } from '@/composables/useBusinessApproval'
@@ -290,7 +291,10 @@ const changeTypeMap = { bom_add:'BOM新增物料', bom_remove:'BOM移除物料',
 
 const { approvalDialog, openApprovalDialog, handleApproval } = useBusinessApproval({
   businessType: 'ecn',
-  onSuccess: () => fetchList()
+  onSuccess: () => {
+    closeCurrentDetail(approvalDialog.row?.id)
+    return fetchList()
+  }
 })
 const ecnApprovalSummary = computed(() => {
   const row = approvalDialog.row || {}
@@ -301,6 +305,11 @@ const ecnApprovalSummary = computed(() => {
   ]
 })
 const saving = ref(false)
+const actionLoading = ref(false)
+const detailLoading = ref(false)
+const tableRef = ref(null)
+let detailRequest = 0
+let detailReady = false
 const keyword = ref('')
 const filterStatus = ref('')
 const { loading, data: tableData, pagination, fetchData: fetchPage, handleSizeChange } = usePaginatedFetching(
@@ -310,6 +319,15 @@ const { loading, data: tableData, pagination, fetchData: fetchPage, handleSizeCh
 const { current: page, pageSize, total } = toRefs(pagination)
 const formVis = ref(false)
 const formData = ref({})
+watch(formVis, visible => {
+  if (visible) return
+  detailReady = false
+  detailRequest++
+  detailLoading.value = false
+}, { flush: 'sync' })
+const closeCurrentDetail = id => {
+  if (formVis.value && String(formData.value.id) === String(id)) formVis.value = false
+}
 
 // 物料搜索相关
 const materialSearching = ref(false)
@@ -409,23 +427,37 @@ const resetSearch = () => {
 
 // 新建表单
 const openForm = () => {
+  detailRequest++
+  detailLoading.value = false
   formData.value = { type: 'ecn', priority: 'medium', title: '', reason: '', items: [] }
   searchBom()
   formVis.value = true
+  detailReady = true
 }
 
 // 查看详情
 const viewDetail = async (row) => {
+  if (saving.value || actionLoading.value || approvalDialog.visible) return
+  const request = ++detailRequest
+  formVis.value = true
+  detailLoading.value = true
   try {
     const res = await ecnApi.getById(row.id)
+    if (request !== detailRequest || !formVis.value) return
     const d = res.data || res
     formData.value = { ...d, items: d.items || [] }
-    formVis.value = true
-  } catch { ElMessage.error('获取详情失败') }
+    detailReady = true
+  } catch {
+    if (request === detailRequest) {
+      if (!detailReady) formVis.value = false
+      ElMessage.error('获取详情失败')
+    }
+  } finally { if (request === detailRequest) detailLoading.value = false }
 }
 
 // 保存新建
 const handleSave = async () => {
+  if (saving.value || detailLoading.value || actionLoading.value) return
   if (!formData.value.title) { ElMessage.warning('请输入标题'); return }
   if (!formData.value.reason) { ElMessage.warning('请输入变更原因'); return }
   saving.value = true
@@ -440,6 +472,7 @@ const handleSave = async () => {
 
 // 保存修改（草稿编辑）
 const handleUpdate = async () => {
+  if (saving.value || detailLoading.value || actionLoading.value) return
   if (!formData.value.title) { ElMessage.warning('请输入标题'); return }
   if (!formData.value.reason) { ElMessage.warning('请输入变更原因'); return }
   saving.value = true
@@ -454,41 +487,51 @@ const handleUpdate = async () => {
 
 // 提交审批
 const submitForApproval = async (row) => {
+  if (actionLoading.value || saving.value) return
+  actionLoading.value = true
   try {
     await ElMessageBox.confirm('确定提交该ECN进行审批？', '提示', { type: 'warning' })
     // pending_approval starts the backend workflow; approval results are applied by its callback.
     await ecnApi.updateStatus(row.id, 'pending_approval')
     ElMessage.success('已提交审批')
-    fetchList()
+    closeCurrentDetail(row.id)
+    await fetchList()
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(getApiErrorMessage(error, '提交审批失败'))
     }
-  }
+  } finally { actionLoading.value = false }
 }
 
 // 状态变更
 const handleStatusChange = async (row, status) => {
+  if (actionLoading.value || saving.value) return
+  actionLoading.value = true
   const statusTexts = { implementing: '开始实施', completed: '标记完成', draft: '退回草稿' }
   try {
     await ElMessageBox.confirm(`确定将该ECN${statusTexts[status] || '变更状态'}？`, '提示', { type: 'warning' })
     await ecnApi.updateStatus(row.id, status)
     ElMessage.success('操作成功')
-    fetchList()
+    closeCurrentDetail(row.id)
+    await fetchList()
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(getApiErrorMessage(error, '状态更新失败'))
     }
-  }
+  } finally { actionLoading.value = false }
 }
 
 // 删除
 const handleDelete = async (id) => {
+  if (actionLoading.value || saving.value) return
+  actionLoading.value = true
   try {
     await ecnApi.delete(id)
     ElMessage.success('删除成功')
-    fetchList()
+    closeCurrentDetail(id)
+    await fetchList()
   } catch { ElMessage.error('删除失败') }
+  finally { actionLoading.value = false }
 }
 
 // 变更明细 — 添加行
@@ -514,11 +557,20 @@ const removeItem = (index) => {
 }
 
 onBeforeUnmount(() => {
+  detailRequest++
   if (searchTimer) clearTimeout(searchTimer)
   if (bomSearchTimer) clearTimeout(bomSearchTimer)
 })
+onDeactivated(() => { formVis.value = false; detailRequest++ })
 
 onMounted(fetchList)
+const batchActions = [
+  { key: 'submit', label: '提交审批', type: 'warning', permission: 'basedata:ecn:update', canRun: row => row.status === 'draft', execute: row => ecnApi.updateStatus(row.id, 'pending_approval') },
+  { key: 'start', label: '开始实施', type: 'success', permission: 'basedata:ecn:update', canRun: row => row.status === 'approved', execute: row => ecnApi.updateStatus(row.id, 'implementing') },
+  { key: 'complete', label: '标记完成', type: 'success', permission: 'basedata:ecn:update', canRun: row => row.status === 'implementing', execute: row => ecnApi.updateStatus(row.id, 'completed') },
+  { key: 'draft', label: '退回草稿', permission: 'basedata:ecn:update', canRun: row => row.status === 'rejected', execute: row => ecnApi.updateStatus(row.id, 'draft') },
+  { key: 'delete', label: '删除', type: 'danger', permission: 'basedata:ecn:delete', canRun: row => ['draft', 'rejected', 'cancelled'].includes(row.status), execute: row => ecnApi.delete(row.id) }
+]
 </script>
 
 <style scoped>

@@ -599,7 +599,7 @@ function goToLogin() {
   align-items: center;
   gap: 10px;
   flex: 1;
-  min-width: 280px;
+  min-width: min(280px, 100%);
 }
 
 .server-input-group label {
@@ -689,7 +689,7 @@ function goToLogin() {
 
 .test-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 16px;
   margin-bottom: 24px;
 }

@@ -5,6 +5,7 @@
         <el-button
           v-permission="NOTIFICATION_PERMISSIONS.UPDATE"
           aria-label="责任组"
+          :disabled="busy"
           @click="openResponsibilityDialog"
         >
           <el-icon><Setting /></el-icon>
@@ -13,6 +14,7 @@
         <el-button
           v-permission="NOTIFICATION_PERMISSIONS.CREATE"
           type="primary"
+          :disabled="busy"
           @click="openForm()"
         >
           新建规则
@@ -20,38 +22,36 @@
       </template>
     </PageHeader>
 
-    <el-card class="data-card">
-      <div class="filter-bar mb-md">
-        <el-row :gutter="12">
-          <el-col :span="6">
-            <el-input
-              v-model="filters.keyword"
-              placeholder="搜索规则名称或事件"
-              clearable
-              @clear="fetchData"
-              @keyup.enter="fetchData"
-            >
-              <template #prefix><el-icon><Search /></el-icon></template>
-            </el-input>
-          </el-col>
-          <el-col :span="5">
-            <el-select v-model="filters.eventType" placeholder="事件类型" clearable class="w-full" @change="fetchData">
-              <el-option v-for="event in supportedEvents" :key="event.eventType" :label="event.label" :value="event.eventType" />
-            </el-select>
-          </el-col>
-          <el-col :span="4">
-            <el-select v-model="filters.isActive" placeholder="状态" clearable class="w-full" @change="fetchData">
-              <el-option label="启用" :value="1" />
-              <el-option label="禁用" :value="0" />
-            </el-select>
-          </el-col>
-          <el-col :span="2">
-            <el-button @click="fetchData">查询</el-button>
-          </el-col>
-        </el-row>
-      </div>
+    <FinanceQueryCard :model="filters" :loading="loading" @search="handleSearch" @reset="resetSearch">
+      <template #basic>
+        <el-form-item label="关键字">
+          <el-input
+            v-model="filters.keyword"
+            placeholder="搜索规则名称或事件"
+            clearable
+            @clear="handleSearch"
+          >
+            <template #prefix><el-icon><Search /></el-icon></template>
+          </el-input>
+        </el-form-item>
+      </template>
+      <template #advanced>
+        <el-form-item label="事件类型">
+          <el-select v-model="filters.eventType" placeholder="全部事件" clearable @change="handleSearch">
+            <el-option v-for="event in supportedEvents" :key="event.eventType" :label="event.label" :value="event.eventType" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select v-model="filters.isActive" placeholder="全部状态" clearable @change="handleSearch">
+            <el-option label="启用" :value="1" />
+            <el-option label="禁用" :value="0" />
+          </el-select>
+        </el-form-item>
+      </template>
+    </FinanceQueryCard>
 
-      <el-table :data="tableData" v-loading="loading" border stripe>
+    <el-card class="data-card journal-card">
+      <BusinessTable title="通知规则" :loading="loading" :data="tableData" v-loading="loading" border stripe :batch-actions="batchActions" :batch-loading="busy" :batch-refresh="fetchData">
         <el-table-column prop="name" label="规则名称" min-width="170" />
         <el-table-column prop="eventType" label="事件类型" min-width="180">
           <template #default="{ row }">{{ eventLabel(row.eventType) }}</template>
@@ -77,39 +77,39 @@
             <el-switch
               v-permission="NOTIFICATION_PERMISSIONS.TOGGLE"
               :model-value="!!row.isActive"
+              :disabled="busy"
               size="small"
               @change="(value) => toggleActive(row.id, value)"
             />
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="280" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
+        <template #actions="{ row }">
             <div class="table-actions">
-              <el-button size="small" v-permission="NOTIFICATION_PERMISSIONS.UPDATE" @click="openForm(row)">
+              <el-button size="small" :disabled="busy" v-permission="NOTIFICATION_PERMISSIONS.UPDATE" @click="openForm(row)">
                 <el-icon><Edit /></el-icon> 编辑
               </el-button>
-              <el-button size="small" type="success" v-permission="NOTIFICATION_PERMISSIONS.TEST" @click="sendTest(row.id)">
+              <el-button size="small" type="success" :disabled="busy" v-permission="NOTIFICATION_PERMISSIONS.TEST" @click="sendTest(row.id)">
                 <el-icon><Promotion /></el-icon> 测试
               </el-button>
               <el-popconfirm title="删除后规则不再执行，确定删除吗？" @confirm="deleteRule(row.id)">
                 <template #reference>
-                  <el-button size="small" type="danger" v-permission="NOTIFICATION_PERMISSIONS.DELETE">
+                  <el-button size="small" type="danger" :disabled="busy" v-permission="NOTIFICATION_PERMISSIONS.DELETE">
                     <el-icon><Delete /></el-icon> 删除
                   </el-button>
                 </template>
               </el-popconfirm>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <div class="pagination-container">
         <el-pagination :page-sizes="PAGE_SIZE_OPTIONS"
           v-model:current-page="page"
           v-model:page-size="pageSize"
           :total="total"
-          layout="total, prev, pager, next"
-          @change="fetchData"
+          layout="total, sizes, prev, pager, next"
+          @size-change="handleSearch"
+          @current-change="fetchData"
         />
       </div>
     </el-card>
@@ -119,8 +119,11 @@
       :title="form.id ? '编辑通知规则' : '新建通知规则'"
       mode="form"
       width="760px"
+      :show-close="!saving"
+      :close-on-click-modal="!saving"
+      :close-on-press-escape="!saving"
     >
-      <el-form :model="form" label-width="100px">
+      <el-form :model="form" :disabled="saving" label-width="100px">
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="规则名称" required>
@@ -213,7 +216,7 @@
       </el-form>
 
       <template #footer>
-        <el-button @click="formVisible = false">取消</el-button>
+        <el-button :disabled="saving" @click="formVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="saveRule">保存</el-button>
       </template>
         </AppDialog>
@@ -223,8 +226,11 @@
       title="通知责任组"
       mode="form"
       width="min(680px, calc(100vw - 24px))"
+      :show-close="!responsibilitySaving"
+      :close-on-click-modal="!responsibilitySaving"
+      :close-on-press-escape="!responsibilitySaving"
     >
-      <el-form class="responsibility-form" :model="responsibilityForm" label-width="100px">
+      <el-form class="responsibility-form" :model="responsibilityForm" :disabled="responsibilitySaving" label-width="100px">
         <el-form-item label="责任组">
           <el-select v-model="responsibilityForm.code" class="w-full" @change="selectResponsibility">
             <el-option
@@ -276,7 +282,7 @@
         </el-alert>
       </el-form>
       <template #footer>
-        <el-button @click="responsibilityVisible = false">取消</el-button>
+        <el-button :disabled="responsibilitySaving" @click="responsibilityVisible = false">取消</el-button>
         <el-button type="primary" :loading="responsibilitySaving" @click="saveResponsibility">保存</el-button>
       </template>
         </AppDialog>
@@ -286,12 +292,13 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { Search, Setting, Edit, Delete, Promotion } from '@element-plus/icons-vue'
 import { notificationRuleApi } from '@/api/notificationRule'
+import { useAuthStore } from '@/stores/auth'
 import {
   NOTIFICATION_PERMISSIONS,
   RECIPIENT_TYPES,
@@ -300,6 +307,13 @@ import {
 
 const loading = ref(false)
 const saving = ref(false)
+const acting = ref(false)
+const authStore = useAuthStore()
+const busy = computed(() => saving.value || responsibilitySaving.value || acting.value)
+let listVersion = 0
+let previewVersion = 0
+let responsibilityPreviewVersion = 0
+let alive = true
 const page = ref(1)
 const pageSize = ref(getThemeDefaultPageSize(20))
 const total = ref(0)
@@ -380,17 +394,41 @@ function normalizeResponse(response) {
   return response?.data ?? response ?? {}
 }
 
+function normalizePreview(response) {
+  const data = normalizeResponse(response)
+  return {
+    ...data,
+    warnings: Array.isArray(data.warnings) ? data.warnings : [],
+    recipients: Array.isArray(data.recipients) ? data.recipients : [],
+  }
+}
+
 async function fetchData() {
+  const version = ++listVersion
   loading.value = true
   try {
     const data = normalizeResponse(await notificationRuleApi.getRules({ page: page.value, pageSize: pageSize.value, ...filters.value }))
+    if (version !== listVersion) return
     tableData.value = data.list || []
     total.value = Number(data.total || 0)
   } catch {
+    if (version !== listVersion) return
+    tableData.value = []
+    total.value = 0
     ElMessage.error('加载通知规则失败')
   } finally {
-    loading.value = false
+    if (version === listVersion) loading.value = false
   }
+}
+
+function handleSearch() {
+  page.value = 1
+  return fetchData()
+}
+
+function resetSearch() {
+  filters.value = { keyword: '', eventType: '', isActive: '' }
+  return handleSearch()
 }
 
 async function loadMetadata() {
@@ -400,21 +438,26 @@ async function loadMetadata() {
       notificationRuleApi.getRecipientOptions(),
       notificationRuleApi.getResponsibilities(),
     ])
+    if (!alive) return
     supportedEvents.value = normalizeResponse(eventsResponse)
     options.value = normalizeResponse(optionsResponse)
     responsibilities.value = normalizeResponse(responsibilitiesResponse)
   } catch {
+    if (!alive) return
     ElMessage.error('加载通知配置选项失败')
   }
 }
 
 function openResponsibilityDialog() {
+  if (busy.value || !authStore.hasPermission(NOTIFICATION_PERMISSIONS.UPDATE)) return
   responsibilityVisible.value = true
   const first = responsibilities.value[0]
   if (first) selectResponsibility(first.code)
 }
 
 function selectResponsibility(code) {
+  if (busy.value) return
+  responsibilityPreviewVersion += 1
   const selected = responsibilities.value.find((item) => item.code === code)
   if (!selected) return
   responsibilityForm.value = {
@@ -423,36 +466,43 @@ function selectResponsibility(code) {
     recipientType: selected.recipientType,
     recipientConfig: [...(selected.recipientConfig || [])],
   }
-  responsibilityPreview.value = selected.preview || null
+  responsibilityPreview.value = selected.preview ? normalizePreview(selected.preview) : null
 }
 
 function clearResponsibilityRecipients() {
+  responsibilityPreviewVersion += 1
   responsibilityForm.value.recipientConfig = []
   responsibilityPreview.value = null
 }
 
 async function previewResponsibility() {
+  const version = ++responsibilityPreviewVersion
+  const payload = { recipientType: responsibilityForm.value.recipientType, recipientConfig: [...responsibilityForm.value.recipientConfig] }
+  const code = responsibilityForm.value.code
+  responsibilityPreview.value = null
   if (!responsibilityForm.value.recipientConfig.length) {
     responsibilityPreview.value = null
     return
   }
   try {
-    responsibilityPreview.value = normalizeResponse(await notificationRuleApi.previewRecipients({
-      recipientType: responsibilityForm.value.recipientType,
-      recipientConfig: responsibilityForm.value.recipientConfig,
-    }))
+    const response = await notificationRuleApi.previewRecipients(payload)
+    if (version !== responsibilityPreviewVersion || !responsibilityVisible.value || code !== responsibilityForm.value.code || JSON.stringify(payload) !== JSON.stringify({ recipientType: responsibilityForm.value.recipientType, recipientConfig: responsibilityForm.value.recipientConfig })) return
+    responsibilityPreview.value = normalizePreview(response)
   } catch (error) {
+    if (version !== responsibilityPreviewVersion || !responsibilityVisible.value) return
     responsibilityPreview.value = null
     ElMessage.warning(getApiErrorMessage(error, '无法预览责任范围'))
   }
 }
 
 async function saveResponsibility() {
+  if (busy.value || !authStore.hasPermission(NOTIFICATION_PERMISSIONS.UPDATE)) return
   if (!responsibilityForm.value.code) return ElMessage.warning('请选择责任组')
   if (!responsibilityForm.value.recipientConfig.length) return ElMessage.warning('请选择责任范围')
   responsibilitySaving.value = true
+  const payload = { ...responsibilityForm.value, recipientConfig: [...responsibilityForm.value.recipientConfig] }
   try {
-    await notificationRuleApi.updateResponsibility(responsibilityForm.value.code, responsibilityForm.value)
+    await notificationRuleApi.updateResponsibility(payload.code, payload)
     ElMessage.success('责任组已更新')
     responsibilityVisible.value = false
     await loadMetadata()
@@ -464,6 +514,8 @@ async function saveResponsibility() {
 }
 
 function openForm(row) {
+  if (busy.value || !authStore.hasPermission(row?.id ? NOTIFICATION_PERMISSIONS.UPDATE : NOTIFICATION_PERMISSIONS.CREATE)) return
+  previewVersion += 1
   preview.value = null
   form.value = row
     ? {
@@ -477,6 +529,7 @@ function openForm(row) {
 }
 
 function onRecipientTypeChange() {
+  previewVersion += 1
   form.value.recipientConfig = []
   preview.value = null
 }
@@ -490,22 +543,26 @@ function onEventChange() {
 }
 
 async function previewRecipients() {
+  const version = ++previewVersion
+  const payload = { recipientType: form.value.recipientType, recipientConfig: [...form.value.recipientConfig] }
+  preview.value = null
   if (!form.value.recipientConfig.length) {
     preview.value = null
     return
   }
   try {
-    preview.value = normalizeResponse(await notificationRuleApi.previewRecipients({
-      recipientType: form.value.recipientType,
-      recipientConfig: form.value.recipientConfig,
-    }))
+    const response = await notificationRuleApi.previewRecipients(payload)
+    if (version !== previewVersion || !formVisible.value || JSON.stringify(payload) !== JSON.stringify({ recipientType: form.value.recipientType, recipientConfig: form.value.recipientConfig })) return
+    preview.value = normalizePreview(response)
   } catch (error) {
+    if (version !== previewVersion || !formVisible.value) return
     preview.value = null
     ElMessage.warning(getApiErrorMessage(error, '无法预览当前收件范围'))
   }
 }
 
 async function saveRule() {
+  if (busy.value || !authStore.hasPermission(form.value.id ? NOTIFICATION_PERMISSIONS.UPDATE : NOTIFICATION_PERMISSIONS.CREATE)) return
   if (!form.value.name.trim()) return ElMessage.warning('请填写规则名称')
   if (!form.value.eventType) return ElMessage.warning('请选择业务事件')
   if (!form.value.recipientConfig.length) return ElMessage.warning('请选择收件范围')
@@ -514,7 +571,7 @@ async function saveRule() {
 
   saving.value = true
   try {
-    const payload = { ...form.value }
+    const payload = { ...form.value, recipientConfig: [...form.value.recipientConfig] }
     if (payload.id) await notificationRuleApi.updateRule(payload.id, payload)
     else await notificationRuleApi.createRule(payload)
     ElMessage.success('保存成功')
@@ -528,16 +585,24 @@ async function saveRule() {
 }
 
 async function deleteRule(id) {
+  if (busy.value || !authStore.hasPermission(NOTIFICATION_PERMISSIONS.DELETE)) return
+  acting.value = true
   try {
     await notificationRuleApi.deleteRule(id)
     ElMessage.success('规则已删除')
+    tableData.value = tableData.value.filter(row => row.id !== id)
+    if (!tableData.value.length && page.value > 1) page.value -= 1
     await fetchData()
   } catch {
     ElMessage.error('删除失败')
+  } finally {
+    acting.value = false
   }
 }
 
 async function toggleActive(id, value) {
+  if (busy.value || !authStore.hasPermission(NOTIFICATION_PERMISSIONS.TOGGLE)) return
+  acting.value = true
   try {
     await notificationRuleApi.toggleActive(id, value)
     ElMessage.success(value ? '规则已启用' : '规则已禁用')
@@ -545,23 +610,37 @@ async function toggleActive(id, value) {
   } catch (error) {
     ElMessage.error(getApiErrorMessage(error, '启停失败，规则可能未通过收件范围校验'))
     await fetchData()
+  } finally {
+    acting.value = false
   }
 }
 
 async function sendTest(id) {
+  if (busy.value || !authStore.hasPermission(NOTIFICATION_PERMISSIONS.TEST)) return
+  acting.value = true
   try {
     await ElMessageBox.confirm('测试通知只会发送给当前登录用户，不会发送给实际收件人。', '发送测试通知', { type: 'info' })
     await notificationRuleApi.sendTest(id)
     ElMessage.success('测试通知已发送给当前用户')
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '测试发送失败'))
+  } finally {
+    acting.value = false
   }
 }
 
 onMounted(async () => {
   await loadMetadata()
-  await fetchData()
+  if (alive) await fetchData()
 })
+watch(formVisible, visible => { if (!visible) previewVersion += 1 }, { flush: 'sync' })
+watch(responsibilityVisible, visible => { if (!visible) responsibilityPreviewVersion += 1 }, { flush: 'sync' })
+onBeforeUnmount(() => { alive = false; listVersion += 1; previewVersion += 1; responsibilityPreviewVersion += 1 })
+const batchActions = [
+  { key: 'enable', label: '启用', type: 'success', permission: NOTIFICATION_PERMISSIONS.TOGGLE, canRun: row => !row.isActive, execute: row => notificationRuleApi.toggleActive(row.id, true) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: NOTIFICATION_PERMISSIONS.TOGGLE, canRun: row => Boolean(row.isActive), execute: row => notificationRuleApi.toggleActive(row.id, false) },
+  { key: 'delete', label: '删除', type: 'danger', permission: NOTIFICATION_PERMISSIONS.DELETE, execute: row => notificationRuleApi.deleteRule(row.id) }
+]
 </script>
 
 <style scoped>

@@ -83,15 +83,16 @@
       </template>
     </FinanceQueryCard>
 
-    <el-card class="data-card">
+    <el-card class="data-card journal-card">
       <!-- 检验单列表 -->
-      <el-table
+      <BusinessTable title="成品检验管理" :loading="loading"
+        ref="inspectionTableRef"
         :data="inspectionList"
         border
         class="table-row-click w-full mt-md"
         v-loading="loading"
 
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <el-table-column prop="inspectionNo" label="检验单号" min-width="130" />
         <el-table-column prop="itemName" label="产品名称" min-width="180" />
         <el-table-column prop="itemCode" label="产品型号" min-width="150" />
@@ -133,9 +134,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" min-width="320" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
 
             <el-button
               v-if="['pending', 'in_progress'].includes(scope.row.status)"
@@ -187,8 +186,7 @@
               打印
             </el-button>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -502,6 +500,11 @@
       mode="view"
       content-width="wide"
       :detail-navigation="finalInspectionViewNavigation"
+      :detail-source="inspectionTableRef"
+      :detail-record="currentInspection.id ? currentInspection : null"
+      :detail-loading="finalDetailBusy"
+      :loading="viewLoading"
+      @closed="clearClosedInspection"
     >
       <template v-if="currentInspection && currentInspection.inspectionNo">
         <el-descriptions :column="3" border>
@@ -776,7 +779,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { parseListData, parseResponseData } from '@/utils/responseParser';
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { resolveFinalInspectionResult } from '@/utils/finalInspectionResult'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -790,6 +793,7 @@ import { useAuthStore } from '@/stores/auth'
 import { tokenManager } from '@/utils/unifiedStorage'
 import { formatDate } from '@/utils/helpers/dateUtils'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import {
   getTemplateItems,
   getTemplateSourceText,
@@ -798,6 +802,21 @@ import {
 } from '@/utils/inspectionTemplateResolver'
 // 权限store
 const authStore = useAuthStore()
+const pageRequests = usePageRequestScope({
+  onResume: () => fetchData(),
+  onLeave: () => {
+    loading.value = false
+    viewDialogVisible.value = false
+    inspectDialogVisible.value = false
+    createDialogVisible.value = false
+    reportDialogVisible.value = false
+    certificateDialogVisible.value = false
+    currentInspection.value = {}
+    outputLoading.value = false
+    inspectionActionLoading.value = false
+    reviewLoading.value = false
+  }
+})
 const getCurrentUserDisplayName = () => {
   const currentUser = authStore.user || tokenManager.getUser()
   return currentUser?.realName || currentUser?.realName || currentUser?.name || currentUser?.username || ''
@@ -837,6 +856,7 @@ const searchFormModel = computed(() => ({
 }))
 // 表格数据相关
 const loading = ref(false)
+const inspectionTableRef = ref(null)
 const submitLoading = ref(false)
 const inspectionList = ref([])
 const {
@@ -919,6 +939,14 @@ const currentInspection = ref({})
 // 添加报告和证书对话框的ref
 const reportDialogVisible = ref(false)
 const certificateDialogVisible = ref(false)
+const outputLoading = ref(false)
+const printLoading = ref(false)
+const inspectionActionLoading = ref(false)
+const reviewLoading = ref(false)
+let viewRequestSequence = 0
+const finalDetailBusy = computed(() => loading.value || viewLoading.value || submitLoading.value ||
+  createDialogVisible.value || inspectDialogVisible.value || inspectionActionLoading.value ||
+  outputLoading.value || reviewLoading.value || printLoading.value || reportDialogVisible.value || certificateDialogVisible.value)
 const _router = useRouter()
 const handleDefectDisposition = (row) => {
   _router.push({ path: '/quality/nonconforming', query: { inspection_id: row.id } })
@@ -1000,8 +1028,11 @@ const fetchInspectionTemplate = async (materialId) => {
 }
 // 从后端获取各状态的统计总数（使用轻量请求 limit=1 只取 total 字段）
 const calculateInspectionStats = async () => {
+  const isCurrent = pageRequests.start('stats')
+  if (!isCurrent()) return
   try {
     const response = await qualityApi.getFinalInspectionStats()
+    if (!isCurrent()) return
     const data = parseResponseData(response, {})
     const pending = Number(data.pending) || 0
     const passed = Number(data.passed) || 0
@@ -1017,6 +1048,7 @@ const calculateInspectionStats = async () => {
       review
     }
   } catch (err) {
+    if (!isCurrent()) return
     console.error('获取统计数据失败:', err)
     // 降级使用当前页数据
     const stats = { total: total.value, pending: 0, passed: 0, partial: 0, failed: 0, review: 0 }
@@ -1131,6 +1163,8 @@ onMounted(() => {
 })
 // 获取检验单列表
 const fetchData = async () => {
+  const isCurrent = pageRequests.start('list')
+  if (!isCurrent()) return
   loading.value = true;
   try {
     // 构建查询参数对象 - 使用filters对象
@@ -1150,6 +1184,7 @@ const fetchData = async () => {
     }
     // 使用统一的API调用方式
     const response = await qualityApi.getFinalInspections(queryParams);
+    if (!isCurrent()) return
     // axios 拦截器已自动解包，response.data 是分页数据对象 {list, total, page, pageSize}
     const responseData = response.data;
     if (responseData && (responseData.list || Array.isArray(responseData))) {
@@ -1163,10 +1198,11 @@ const fetchData = async () => {
       ElMessage.error('获取检验单列表失败');
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取检验单列表失败:', error);
     ElMessage.error(`获取检验单列表失败：${getApiErrorMessage(error, '请稍后重试')}`);
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 }
 /**
@@ -1174,15 +1210,19 @@ const fetchData = async () => {
  * 闭环逻辑: 只有当返工任务完成后，复检按钮才可点击
  */
 const fetchReworkStatusForFailedInspections = async () => {
+  const isCurrent = pageRequests.start('rework')
+  if (!isCurrent()) return
   const failedInspections = inspectionList.value.filter(row => ['failed', 'partial'].includes(row.status));
   if (failedInspections.length === 0) return;
   try {
     const res = await qualityApi.getReworkStatusByInspectionIds(failedInspections.map(row => row.id));
+    if (!isCurrent()) return
     const data = parseResponseData(res, {});
     failedInspections.forEach(row => {
       reworkStatusMap.value[row.id] = data[row.id] || { allowReinspection: false };
     });
   } catch (error) {
+    if (!isCurrent()) return
     failedInspections.forEach(row => {
       reworkStatusMap.value[row.id] = { allowReinspection: false, error: getApiErrorMessage(error, '无法查询返工状态') };
     });
@@ -1313,12 +1353,17 @@ const submitForm = async () => {
 }
 // 查看详情
 const handleView = async (row) => {
-  if (viewLoading.value) return
-
+  if (!row?.id) return
+  const request = ++viewRequestSequence
+  const onPage = pageRequests.start('detail')
+  if (!onPage()) return
+  const isCurrent = () => onPage() && request === viewRequestSequence && viewDialogVisible.value
+  viewDialogVisible.value = true
   viewLoading.value = true
   try {
     // 使用统一的API调用方式
     const response = await qualityApi.getFinalInspection(row.id);
+    if (!isCurrent()) return
     // axios 拦截器已自动解包，response.data 是详情数据对象
     const data = response.data;
     if (data) {
@@ -1336,34 +1381,55 @@ const handleView = async (row) => {
       currentInspection.value.items = [];
       ElMessage.warning('当前检验单未配置检验项目');
     }
+    setCurrentViewInspection(currentInspection.value)
+    viewReady = true
 
-    viewDialogVisible.value = true;
-    setCurrentViewInspection(row);
+    const listRow = inspectionList.value.find(item => String(item.id) === String(row.id))
+    if (listRow) {
+      Object.assign(listRow, currentInspection.value)
+      inspectionTableRef.value?.setCurrentRow?.(listRow)
+    }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取检验单详情失败:', error);
     ElMessage.error(`获取检验单详情失败：${getApiErrorMessage(error, '请稍后重试')}`);
+    if (!viewReady) viewDialogVisible.value = false
   } finally {
+    if (isCurrent()) viewLoading.value = false
+  }
+}
+let viewReady = false
+watch(viewDialogVisible, visible => {
+  if (!visible) {
+    viewReady = false
+    viewRequestSequence += 1
     viewLoading.value = false
   }
+}, { flush: 'sync' })
+const clearClosedInspection = () => {
+  if (!viewDialogVisible.value && !reportDialogVisible.value && !certificateDialogVisible.value) currentInspection.value = {}
 }
 
 const handleViewPrevious = () => {
-  if (previousViewInspection.value) handleView(previousViewInspection.value)
+  if (!finalDetailBusy.value && previousViewInspection.value) handleView(previousViewInspection.value)
 }
 
 const handleViewNext = () => {
-  if (nextViewInspection.value) handleView(nextViewInspection.value)
+  if (!finalDetailBusy.value && nextViewInspection.value) handleView(nextViewInspection.value)
 }
 
 const finalInspectionViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewInspection.value,
   hasNext: hasNextViewInspection.value,
-  loading: viewLoading.value,
+  loading: finalDetailBusy.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }))
 // 修改检验弹窗相关功能
 const inspectDialogVisible = ref(false)
+watch(inspectDialogVisible, visible => {
+  if (!visible) { pageRequests.start('inspect'); inspectionActionLoading.value = false }
+}, { flush: 'sync' })
 const inspectFormRef = ref(null)
 const inspectForm = reactive({
   id: '',
@@ -1435,9 +1501,16 @@ const inspectRules = {
 }
 // 进行检验
 const handleInspect = async (row) => {
+  const onPage = pageRequests.start('inspect')
+  if (!onPage()) return
+  const fromDetail = viewDialogVisible.value && String(currentInspection.value.id) === String(row.id)
+  const context = viewRequestSequence
+  const isCurrent = () => onPage() && (!fromDetail || (viewDialogVisible.value && context === viewRequestSequence))
+  inspectionActionLoading.value = true
   try {
     // 使用统一的API调用方式
     const response = await qualityApi.getFinalInspection(row.id);
+    if (!isCurrent()) return
     // axios 拦截器已自动解包，response.data 是详情数据对象
     const inspection = response.data;
     if (!inspection) {
@@ -1487,6 +1560,7 @@ const handleInspect = async (row) => {
         }
 
         await fetchInspectionTemplate(materialId);
+        if (!isCurrent()) return
         if (currentTemplateItems.value && currentTemplateItems.value.length > 0) {
           inspectForm.items = currentTemplateItems.value.map(item => ({
             id: item.id,
@@ -1505,6 +1579,7 @@ const handleInspect = async (row) => {
           throw new Error('检验模板中没有检验项目');
         }
       } catch (templateError) {
+        if (!isCurrent()) return
         console.error('获取或处理检验模板失败:', templateError);
         inspectForm.items = [];
         ElMessage.warning('未找到可用的检验模板，请先维护成品检验模板');
@@ -1520,8 +1595,11 @@ const handleInspect = async (row) => {
 
     inspectDialogVisible.value = true;
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取检验单详情失败:', error);
     ElMessage.error(`获取检验单详情失败：${getApiErrorMessage(error, '请稍后重试')}`);
+  } finally {
+    if (onPage()) inspectionActionLoading.value = false
   }
 }
 // 提交检验结果
@@ -1607,7 +1685,8 @@ const submitInspection = async () => {
       ElMessage.success('检验结果提交成功')
     }
     // 重新加载列表
-    fetchData()
+    await fetchData()
+    if (viewDialogVisible.value && String(currentInspection.value.id) === String(inspectionId)) await handleView({ id: inspectionId })
   } catch (error) {
     console.error('提交检验结果出错:', error)
     ElMessage.error('提交检验结果失败: ' + (getApiErrorMessage(error, '未知错误')))
@@ -1628,33 +1707,50 @@ const handleDropdownCommand = (command, row) => {
   }
 }
 // 查看报告
-const handleReport = (row) => {
-  // 先获取检验单详情，确保数据完整
-  handleGetInspectionDetail(row.id).then(() => {
-    reportDialogVisible.value = true;
-  }).catch(error => {
-    ElMessage.error(`获取检验报告数据失败：${getApiErrorMessage(error, '请稍后重试')}`);
-  });
+const handleReport = async (row) => {
+  try {
+    const detail = await handleGetInspectionDetail(row.id)
+    if (detail) reportDialogVisible.value = true
+  } catch (error) {
+    ElMessage.error(`获取检验报告数据失败：${getApiErrorMessage(error, '请稍后重试')}`)
+  }
 }
 // 复检
 const handleReview = async (row) => {
-  await fetchReworkStatusForFailedInspections()
-  const rework = reworkStatusMap.value[row.id]
-  if (!rework?.reinspectionId) {
-    ElMessage.warning('未找到返修复检单，请在不良处置中确认返工任务已完成')
-    return
-  }
-  if (['pending', 'in_progress'].includes(rework.reinspectionStatus)) {
-    await handleInspect({ id: rework.reinspectionId })
-  } else {
-    await handleView({ id: rework.reinspectionId })
+  const onPage = pageRequests.start('review')
+  if (!onPage()) return
+  const context = viewRequestSequence
+  const fromDetail = viewDialogVisible.value && String(currentInspection.value.id) === String(row.id)
+  reviewLoading.value = true
+  try {
+    await fetchReworkStatusForFailedInspections()
+    if (!onPage() || (fromDetail && (!viewDialogVisible.value || context !== viewRequestSequence))) return
+    const rework = reworkStatusMap.value[row.id]
+    if (!rework?.reinspectionId) {
+      ElMessage.warning('未找到返修复检单，请在不良处置中确认返工任务已完成')
+      return
+    }
+    if (['pending', 'in_progress'].includes(rework.reinspectionStatus)) {
+      await handleInspect({ id: rework.reinspectionId })
+    } else {
+      await handleView({ id: rework.reinspectionId })
+    }
+  } finally {
+    if (onPage()) reviewLoading.value = false
   }
 }
 // 获取检验单详情的通用方法
 const handleGetInspectionDetail = async (id) => {
+  const onPage = pageRequests.start('output')
+  if (!onPage()) return null
+  const context = viewRequestSequence
+  const fromDetail = viewDialogVisible.value && String(currentInspection.value.id) === String(id)
+  const isCurrent = () => onPage() && (!fromDetail || (viewDialogVisible.value && context === viewRequestSequence))
+  outputLoading.value = true
   try {
     // 使用统一的API调用方式
     const response = await qualityApi.getFinalInspection(id);
+    if (!isCurrent()) return null
     // axios 拦截器已自动解包，response.data 是详情数据对象
     const data = response.data;
     if (!data) {
@@ -1666,6 +1762,8 @@ const handleGetInspectionDetail = async (id) => {
       items: data.items || [],
       standardNo: data.standardNo || data.templateCode || null
     };
+    const listRow = inspectionList.value.find(item => String(item.id) === String(id))
+    if (listRow) Object.assign(listRow, currentInspection.value)
     if (!currentInspection.value.items || currentInspection.value.items.length === 0) {
       currentInspection.value.items = [];
       ElMessage.warning('当前检验单未配置检验项目');
@@ -1673,12 +1771,15 @@ const handleGetInspectionDetail = async (id) => {
 
     return currentInspection.value;
   } catch (error) {
+    if (!isCurrent()) return null
     console.error('获取检验单详情失败:', error);
     throw error;
+  } finally {
+    if (onPage()) outputLoading.value = false
   }
 }
 // 生成合格证
-const handleGenerateCertificate = (row) => {
+const handleGenerateCertificate = async (row) => {
   // 检查检验单是否合格
   if (row.status !== 'passed') {
     ElMessage.warning('只能为合格的检验单生成合格证书');
@@ -1686,24 +1787,24 @@ const handleGenerateCertificate = (row) => {
   }
 
   // 获取检验单详情并显示合格证书
-  handleGetInspectionDetail(row.id).then(() => {
-    certificateDialogVisible.value = true;
-  }).catch(error => {
-    ElMessage.error(`获取合格证书数据失败：${getApiErrorMessage(error, '请稍后重试')}`);
-  });
+  try {
+    const detail = await handleGetInspectionDetail(row.id)
+    if (detail) certificateDialogVisible.value = true
+  } catch (error) {
+    ElMessage.error(`获取合格证书数据失败：${getApiErrorMessage(error, '请稍后重试')}`)
+  }
 }
 // 打印报告
-const handlePrint = (row) => {
-  // 获取检验单详情并显示打印预览
-  handleGetInspectionDetail(row.id).then(() => {
-    reportDialogVisible.value = true;
-    // 延迟一下再执行打印，确保内容已经渲染
-    setTimeout(() => {
-      handlePrintReport();
-    }, 500);
-  }).catch(error => {
-    ElMessage.error(`获取打印数据失败：${getApiErrorMessage(error, '请稍后重试')}`);
-  });
+const handlePrint = async (row) => {
+  try {
+    const detail = await handleGetInspectionDetail(row.id)
+    if (!detail) return
+    reportDialogVisible.value = true
+    await nextTick()
+    if (reportDialogVisible.value && currentInspection.value === detail) await handlePrintReport()
+  } catch (error) {
+    ElMessage.error(`获取打印数据失败：${getApiErrorMessage(error, '请稍后重试')}`)
+  }
 }
 // 业务 camel；printService 自动展开 snake 模板占位
 const getFinalInspectionPrintData = () => {
@@ -1763,17 +1864,35 @@ const getFinalInspectionPrintData = () => {
 
 // 打印报告实现
 const handlePrintReport = async () => {
+  if (printLoading.value) return
+  const onPage = pageRequests.start('print')
+  if (!onPage()) return
+  const record = currentInspection.value
+  const fromReport = reportDialogVisible.value
+  const isCurrent = () => onPage() && currentInspection.value === record && (!fromReport || reportDialogVisible.value)
+  printLoading.value = true
   try {
     const html = await printService.generateByDefaultTemplate('quality', 'final_inspection', getFinalInspectionPrintData())
+    if (!isCurrent()) return
     printService.previewDocument(html)
     ElMessage.success('打印预览已打开')
   } catch (error) {
+    if (!isCurrent()) return
     console.error('打印报告失败:', error)
     ElMessage.error('打印报告失败')
+  } finally {
+    printLoading.value = false
   }
 }
 // 打印合格证书
 const handlePrintCertificate = async () => {
+  if (printLoading.value) return
+  const onPage = pageRequests.start('print')
+  if (!onPage()) return
+  const record = currentInspection.value
+  const fromCertificate = certificateDialogVisible.value
+  const isCurrent = () => onPage() && currentInspection.value === record && (!fromCertificate || certificateDialogVisible.value)
+  printLoading.value = true
   try {
     const printData = getFinalInspectionPrintData()
     const html = await printService.generateByDefaultTemplate('quality', 'final_inspection_certificate', {
@@ -1784,11 +1903,15 @@ const handlePrintCertificate = async () => {
       remarks: printData.remarks || '产品经成品检验合格，准予出货。',
       remark: printData.remarks || '产品经成品检验合格，准予出货。'
     })
+    if (!isCurrent()) return
     printService.previewDocument(html)
     ElMessage.success('打印预览已打开')
   } catch (error) {
+    if (!isCurrent()) return
     console.error('打印合格证失败:', error)
     ElMessage.error('打印合格证失败')
+  } finally {
+    printLoading.value = false
   }
 }
 useInspectionDeepLink(_router, '/quality/final', handleInspect)

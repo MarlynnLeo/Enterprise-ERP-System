@@ -1,6 +1,7 @@
 <template>
   <AppDialog
     :model-value="modelValue"
+    :loading="initialLoading || comparing"
     @update:model-value="val => emit('update:modelValue', val)"
     title="BOM版本对比"
     mode="view"
@@ -9,7 +10,7 @@
     <!-- 选择两个BOM -->
     <div class="compare-selector" v-if="!compareResult">
       <el-row :gutter="20">
-        <el-col :span="11">
+        <el-col :xs="24" :sm="11">
           <el-card shadow="hover">
             <template #header><strong>📋 BOM A</strong></template>
             <el-select
@@ -32,10 +33,10 @@
             </el-select>
           </el-card>
         </el-col>
-        <el-col :span="2" class="flex-row flex-center">
+        <el-col :xs="24" :sm="2" class="flex-row flex-center compare-switch">
           <el-icon :size="28" color="var(--color-primary)"><Switch /></el-icon>
         </el-col>
-        <el-col :span="11">
+        <el-col :xs="24" :sm="11">
           <el-card shadow="hover">
             <template #header><strong>📋 BOM B</strong></template>
             <el-select
@@ -92,7 +93,7 @@
 
       <!-- BOM头信息对比 -->
       <el-row :gutter="16" class="mb-md">
-        <el-col :span="12">
+        <el-col :xs="24" :sm="12">
           <el-card shadow="never" class="bom-header-card">
             <template #header>
               <strong>BOM A: {{ compareResult.bomA.productName }} - {{ compareResult.bomA.version }}</strong>
@@ -102,7 +103,7 @@
             <p>状态: <el-tag :type="compareResult.bomA.approved ? 'success' : 'info'" size="small">{{ compareResult.bomA.approved ? '已审核' : '未审核' }}</el-tag></p>
           </el-card>
         </el-col>
-        <el-col :span="12">
+        <el-col :xs="24" :sm="12">
           <el-card shadow="never" class="bom-header-card">
             <template #header>
               <strong>BOM B: {{ compareResult.bomB.productName }} - {{ compareResult.bomB.version }}</strong>
@@ -155,7 +156,7 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Switch, ArrowLeft } from '@element-plus/icons-vue'
 import { bomApi } from '@/api'
@@ -174,11 +175,15 @@ const emit = defineEmits(['update:modelValue'])
 const selectedBomA = ref(null)
 const selectedBomB = ref(null)
 const comparing = ref(false)
+const initialLoading = ref(false)
 const compareResult = ref(null)
 // 包含历史版本的完整BOM列表（用于版本对比选择）
 const allBomList = ref([])
 const loadingList = ref(false)
 let bomSearchId = 0
+let compareRequest = 0
+let dialogSession = 0
+let disposed = false
 
 const mergeBomOptions = (items = []) => {
   const selectedIds = new Set([selectedBomA.value, selectedBomB.value].filter(Boolean))
@@ -193,20 +198,22 @@ const mergeBomOptions = (items = []) => {
 }
 
 const searchBomOptions = async (query = '') => {
+  if (!props.modelValue || disposed) return
   const searchId = ++bomSearchId
+  const isCurrent = () => !disposed && props.modelValue && searchId === bomSearchId
   loadingList.value = true
   try {
     const list = await fetchBomOptions(query, { includeHistory: true })
-    if (searchId === bomSearchId) {
+    if (isCurrent()) {
       mergeBomOptions(list)
     }
   } catch (err) {
-    console.error('获取BOM列表失败:', err)
-    if (searchId === bomSearchId) {
+    if (isCurrent()) {
+      console.error('获取BOM列表失败:', err)
       allBomList.value = props.bomList.map(normalizeBomOption)
     }
   } finally {
-    if (searchId === bomSearchId) {
+    if (isCurrent()) {
       loadingList.value = false
     }
   }
@@ -214,30 +221,46 @@ const searchBomOptions = async (query = '') => {
 
 // 每次弹窗打开时重新获取包含历史版本的BOM列表
 watch(() => props.modelValue, async (visible) => {
+  const session = ++dialogSession
+  bomSearchId += 1
+  compareRequest += 1
+  comparing.value = false
+  initialLoading.value = false
+  loadingList.value = false
   if (visible) {
     // 重置选择状态
     selectedBomA.value = null
     selectedBomB.value = null
     compareResult.value = null
 
+    initialLoading.value = true
     await searchBomOptions('')
+    if (session === dialogSession && !disposed) initialLoading.value = false
   }
-})
+}, { immediate: true, flush: 'sync' })
+onBeforeUnmount(() => { disposed = true; dialogSession += 1; bomSearchId += 1; compareRequest += 1 })
 
 // 执行对比
 const doCompare = async () => {
+  if (comparing.value || !props.modelValue || disposed) return
   if (!selectedBomA.value || !selectedBomB.value) {
     ElMessage.warning('请选择两个BOM进行对比')
     return
   }
 
+  const request = ++compareRequest
+  const session = dialogSession
+  const bomAId = selectedBomA.value
+  const bomBId = selectedBomB.value
+  const isCurrent = () => !disposed && props.modelValue && session === dialogSession && request === compareRequest && selectedBomA.value === bomAId && selectedBomB.value === bomBId
   comparing.value = true
   try {
     // 并行获取两个BOM的详细数据
     const [resA, resB] = await Promise.all([
-      bomApi.getBom(selectedBomA.value),
-      bomApi.getBom(selectedBomB.value)
+      bomApi.getBom(bomAId),
+      bomApi.getBom(bomBId)
     ])
+    if (!isCurrent()) return
 
     const bomA = parseResponseData(resA)
     const bomB = parseResponseData(resB)
@@ -245,10 +268,11 @@ const doCompare = async () => {
     // 执行差异对比
     compareResult.value = computeDiff(bomA, bomB)
   } catch (error) {
+    if (!isCurrent()) return
     console.error('BOM对比失败:', error)
     ElMessage.error('获取BOM数据失败')
   } finally {
-    comparing.value = false
+    if (request === compareRequest) comparing.value = false
   }
 }
 
@@ -367,6 +391,16 @@ const diffRowClass = ({ row }) => {
 <style scoped>
 .compare-selector {
   padding: 20px 0;
+}
+
+@media (max-width: 767px) {
+  .compare-switch {
+    min-height: 44px;
+  }
+
+  .compare-result > .el-row {
+    row-gap: 16px;
+  }
 }
 
 .bom-header-card p {

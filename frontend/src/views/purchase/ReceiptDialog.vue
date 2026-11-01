@@ -13,6 +13,11 @@
     :mode="viewOnly ? 'view' : 'form'"
     width="850px"
     :before-close="handleClose"
+    :detail-navigation="detailNavigation"
+    :detail-source="viewOnly ? detailSource : null"
+    :detail-record="viewOnly ? receiptRecord : null"
+    :detail-loading="receiptLoading || detailLoading || processing"
+    :loading="receiptLoading || processing"
   >
     <div v-if="viewOnly" class="receipt-view">
       <el-descriptions border :column="2" class="purchase-view-desc">
@@ -226,7 +231,7 @@
 <script setup>
 import { formatLocalDate } from '@/utils/format';
 
-import { ref, computed, reactive, watch, onBeforeUnmount } from 'vue';
+import { ref, computed, reactive, watch, onDeactivated, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { purchaseApi } from '@/api/purchase';
 import { ensureValidId } from '@/utils/helpers/dataUtils'
@@ -260,10 +265,12 @@ const props = defineProps({
   processingId: {
     type: [Number, String],
     default: null
-  }
+  },
+  detailSource: { type: Object, default: null },
+  detailLoading: { type: Boolean, default: false }
 });
 
-const emit = defineEmits(['update:visible', 'success']);
+const emit = defineEmits(['update:visible', 'success', 'loaded']);
 
 // 计算属性：对话框标题
 const dialogTitle = computed(() => {
@@ -281,13 +288,18 @@ const dialogTitle = computed(() => {
 
 // 计算属性：是否为只读模式
 const viewOnly = computed(() => props.mode === 'view');
+const detailNavigation = computed(() => viewOnly.value && receiptRecord.value
+  ? props.detailSource?.getDetailNavigation?.(receiptRecord.value) || null : null);
 const getStatusLabel = (status) => getOutsourcedStatusText(status);
 const getStatusType = (status) => getOutsourcedStatusColor(status);
 
 // 对话框显示状态
 const dialogVisible = computed({
   get: () => props.visible,
-  set: (val) => emit('update:visible', val)
+  set: (val) => {
+    if (!val) invalidateDetailRequest();
+    emit('update:visible', val);
+  }
 });
 
 // 入库单表单
@@ -323,8 +335,11 @@ const rules = {
 const receiptFormRef = ref(null);
 // 处理中状态
 const processing = ref(false);
+const receiptLoading = ref(false);
+const receiptRecord = ref(null);
 let detailRequestSequence = 0;
 const isCurrentDetailRequest = (request) => request === detailRequestSequence && props.visible;
+const invalidateDetailRequest = () => { detailRequestSequence += 1; receiptLoading.value = false; };
 
 // 加工单选择相关状态
 const processingOrderOptions = ref([]);
@@ -361,6 +376,7 @@ const handleSelectProcessingOrder = (processingId) => {
 const loadProcessingDetailById = async (processingId) => {
   const request = ++detailRequestSequence;
   if (!processingId) return;
+  receiptLoading.value = true;
   try {
     const response = await purchaseApi.outsourcedReceipts.getProcessingDetail(processingId);
     if (!isCurrentDetailRequest(request)) return;
@@ -379,6 +395,8 @@ const loadProcessingDetailById = async (processingId) => {
     if (!isCurrentDetailRequest(request)) return;
     console.error('获取加工单详情失败:', error);
     ElMessage.error('获取加工单详情失败');
+  } finally {
+    if (isCurrentDetailRequest(request)) receiptLoading.value = false;
   }
 };
 
@@ -441,11 +459,11 @@ const formatPrice = (price) => {
 };
 
 // 加载入库单详情
-const loadReceiptDetail = async () => {
+const loadReceiptDetail = async (receiptId = props.receiptId) => {
   const request = ++detailRequestSequence;
-  const receiptId = props.receiptId;
   if (!receiptId) return;
 
+  receiptLoading.value = true;
   try {
     const response = await purchaseApi.outsourcedReceipts.getDetail(receiptId);
     if (!isCurrentDetailRequest(request)) return;
@@ -465,86 +483,125 @@ const loadReceiptDetail = async () => {
     receiptForm.remarks = data.remarks || '';
     receiptForm.status = data.status || '';
     receiptForm.items = (data.items || []).map(normalizeReceiptItem);
+    const listRecord = props.detailSource?.getDetailRecord?.({ id: receiptId }) || {};
+    receiptRecord.value = {
+      ...listRecord,
+      ...data,
+      id: data.id || receiptId,
+      approvalStatus: data.approvalStatus ?? data.approval_status ?? listRecord.approvalStatus ?? null,
+      approvalDocumentId: data.approvalDocumentId ?? data.approval_document_id ?? listRecord.approvalDocumentId ?? null,
+      arrivalRequired: ['1', 1, true].includes(data.arrivalRequired ?? data.arrival_required ?? listRecord.arrivalRequired)
+    };
+    emit('loaded', receiptRecord.value);
   } catch {
-    if (isCurrentDetailRequest(request)) ElMessage.error('获取入库单详情失败');
+    if (!isCurrentDetailRequest(request)) return;
+    ElMessage.error('获取入库单详情失败');
+    if (!receiptRecord.value || !viewOnly.value) dialogVisible.value = false;
+  } finally {
+    if (isCurrentDetailRequest(request)) receiptLoading.value = false;
   }
 };
+defineExpose({ reload: loadReceiptDetail });
 
 // 提交表单
 const handleSubmit = async () => {
-  if (processing.value) return;
-
-  receiptFormRef.value.validate(async (valid) => {
-    if (!valid) {
-      ElMessage.error('请填写完整的入库单信息');
-      return;
-    }
+  if (
+    !dialogVisible.value ||
+    viewOnly.value ||
+    !receiptFormRef.value ||
+    receiptLoading.value ||
+    processing.value
+  )
+    return;
+  processing.value = true;
+  try {
+    const valid = await receiptFormRef.value.validate().catch(() => false);
+    if (!valid) return;
 
     if (!receiptForm.items || receiptForm.items.length === 0) {
       ElMessage.error('入库单必须包含至少一项物料');
       return;
     }
 
-    processing.value = true;
-
-    try {
-      const payload = {
-        processingId: receiptForm.processingId,
-        processingNo: receiptForm.processingNo,
-        supplierId: receiptForm.supplierId,
-        supplierName: receiptForm.supplierName,
-        receiptDate: receiptForm.receiptDate,
-        operator: receiptForm.operator,
-        remarks: receiptForm.remarks,
-        items: receiptForm.items.map((item) => ({
-          productId: item.productId,
-          productCode: item.productCode,
-          productName: item.productName,
-          specification: item.specification || '',
-          unit: item.unit || '',
-          unitId: item.unitId,
-          expectedQuantity: Number(item.expectedQuantity || 0),
-          actualQuantity: Number(item.actualQuantity || 0),
-          unitPrice: Number(item.unitPrice || 0)
-        }))
-      };
-
-      if (props.mode === 'create') {
-        await purchaseApi.outsourcedReceipts.create(payload);
-        ElMessage.success('创建委外入库单成功');
-      } else if (props.mode === 'edit') {
-        await purchaseApi.outsourcedReceipts.update(props.receiptId, payload);
-        ElMessage.success('更新委外入库单成功');
-      }
-
-      dialogVisible.value = false;
-      emit('success');
-
-    } catch (error) {
-      console.error('保存委外入库单失败:', error);
-      ElMessage.error(getApiErrorMessage(error, '保存委外入库单失败'));
-    } finally {
-      processing.value = false;
+    const invalidIndex = receiptForm.items.findIndex(
+      (item) =>
+        !Number.isFinite(Number(item.actualQuantity)) ||
+        Number(item.actualQuantity) < 0 ||
+        (Number(item.actualQuantity) > 0 &&
+          (!item.productId ||
+            item.unitPrice === null ||
+            item.unitPrice === undefined ||
+            item.unitPrice === '' ||
+            !Number.isFinite(Number(item.unitPrice)) ||
+            Number(item.unitPrice) < 0))
+    );
+    if (invalidIndex >= 0) {
+      ElMessage.error(`第 ${invalidIndex + 1} 行入库明细无效，请检查产品、实收数量和单价`);
+      return;
     }
-  });
+    const receiptItems = receiptForm.items.filter((item) => Number(item.actualQuantity) > 0);
+    if (!receiptItems.length) {
+      ElMessage.error('请至少填写一项大于0的实收数量');
+      return;
+    }
+    const payload = {
+      processingId: receiptForm.processingId,
+      processingNo: receiptForm.processingNo,
+      supplierId: receiptForm.supplierId,
+      supplierName: receiptForm.supplierName,
+      receiptDate: receiptForm.receiptDate,
+      operator: receiptForm.operator,
+      remarks: receiptForm.remarks,
+      items: receiptItems.map((item) => ({
+        productId: item.productId,
+        productCode: item.productCode,
+        productName: item.productName,
+        specification: item.specification || '',
+        unit: item.unit || '',
+        unitId: item.unitId,
+        expectedQuantity: Number(item.expectedQuantity || 0),
+        actualQuantity: Number(item.actualQuantity || 0),
+        unitPrice: Number(item.unitPrice || 0)
+      }))
+    };
+
+    if (props.mode === 'create') {
+      await purchaseApi.outsourcedReceipts.create(payload);
+      ElMessage.success('创建委外入库单成功');
+    } else if (props.mode === 'edit') {
+      await purchaseApi.outsourcedReceipts.update(props.receiptId, payload);
+      ElMessage.success('更新委外入库单成功');
+    }
+
+    dialogVisible.value = false;
+    emit('success');
+  } catch (error) {
+    console.error('保存委外入库单失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '保存委外入库单失败'));
+  } finally {
+    processing.value = false;
+  }
 };
 
 // 关闭对话框
 const handleApprovalChanged = async () => {
-  await loadReceiptDetail();
+  await loadReceiptDetail(receiptForm.id);
   emit('success');
 };
 
 const handleClose = () => {
+  if (processing.value) return;
   dialogVisible.value = false;
 };
 
 // 来源深链会在初次挂载前打开弹窗，也可能在弹窗打开时切换单据。
-watch(() => [props.visible, props.mode, props.receiptId, props.processingId], ([newVal]) => {
-  detailRequestSequence += 1;
+watch(() => [props.visible, props.mode, props.receiptId, props.processingId], ([newVal, mode], previous = []) => {
+  invalidateDetailRequest();
   if (newVal) {
-    // 初始化数据
-    Object.assign(receiptForm, {
+    // Preserve the previous record while switching, and throughout the close animation.
+    if (!previous[0] || mode === 'create' || previous[1] === 'create') {
+      receiptRecord.value = null;
+      Object.assign(receiptForm, {
       processingId: null,
       id: null,
       receiptNo: '',
@@ -557,7 +614,8 @@ watch(() => [props.visible, props.mode, props.receiptId, props.processingId], ([
       remarks: '',
       status: '',
       items: []
-    });
+      });
+    }
 
     // 如果是创建模式且有加工单ID，加载加工单详情；否则加载加工单列表供选择
     if (props.mode === 'create') {
@@ -574,7 +632,8 @@ watch(() => [props.visible, props.mode, props.receiptId, props.processingId], ([
     }
   }
 }, { immediate: true });
-onBeforeUnmount(() => { detailRequestSequence += 1; });
+onDeactivated(() => { invalidateDetailRequest(); dialogVisible.value = false; });
+onBeforeUnmount(invalidateDetailRequest);
 </script>
 
 <style scoped>

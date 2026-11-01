@@ -10,9 +10,9 @@ const liveUatEnabled =
   process.env.RUN_LIVE_UAT === '1' &&
   /(test|uat)/i.test(String(process.env.DB_NAME || ''));
 const describeLiveUat = liveUatEnabled ? describe : describe.skip;
-const { authRequest, clearCache, getApp } = require('../testHelper');
+const { clearCache, getApp } = require('../testHelper');
 const db = liveUatEnabled ? require('../../src/config/db') : null;
-const { createFinanceActor, approveInventoryPosting } = require('../../scripts/lib/live-flow-client');
+const { createApiClient, createFinanceActor, approveInventoryPosting } = require('../../scripts/lib/live-flow-client');
 
 jest.setTimeout(120000);
 
@@ -20,6 +20,7 @@ let app;
 let api;
 
 const context = {};
+let originalAccountingSetting;
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -54,6 +55,10 @@ async function waitFor(checkFn, label, { timeoutMs = 5000, intervalMs = 200 } = 
 
 async function prepareUatMasterData(prefix) {
   const shortCode = prefix.replace(/[^A-Za-z0-9]/g, '').slice(-12);
+  const [accountingSettings] = await db.pool.query(
+    "SELECT `value` FROM system_settings WHERE `key` = 'accounting.account_codes' LIMIT 1"
+  );
+  originalAccountingSetting = accountingSettings[0] || null;
   const [[{ unit_count: unitCount }]] = await db.pool.query(
     'SELECT COUNT(*) AS unit_count FROM units WHERE deleted_at IS NULL'
   );
@@ -142,6 +147,19 @@ async function prepareUatMasterData(prefix) {
   const connection = await db.pool.getConnection();
   try {
     await connection.beginTransaction();
+
+    const wipAccountCode = `UATWIP${shortCode}`;
+    const productionAccountCode = `UATPC${shortCode}`;
+    for (const [accountCode, accountName, accountType, type] of [
+      [wipAccountCode, `${prefix} 期末在制品`, '资产', 'asset'],
+      [productionAccountCode, `${prefix} 生产成本`, '成本', 'expense'],
+    ]) await connection.query(
+      `INSERT INTO gl_accounts
+       (account_code, account_name, account_type, type, is_debit, is_active, currency_code,
+        has_customer, has_supplier, has_employee, has_department, has_project)
+       VALUES (?, ?, ?, ?, 1, 1, 'CNY', 0, 0, 0, 0, 0)`,
+      [accountCode, accountName, accountType, type]
+    );
 
     const [supplierResult] = await connection.query(
       `INSERT INTO suppliers (code, name, contact_person, contact_phone, status, remark)
@@ -267,6 +285,11 @@ async function prepareUatMasterData(prefix) {
 
     await connection.commit();
 
+    // 真实结转要求独立在制品明细科目，不能继承源库的同科目旧配置。
+    await require('../../src/config/accountingConfig').accountingConfig.saveToDatabase(db, {
+      PRODUCTION_COST: productionAccountCode, WORK_IN_PROCESS: wipAccountCode, WIP: wipAccountCode,
+    });
+
     return {
       prefix,
       manager: `${prefix}-manager`,
@@ -320,21 +343,56 @@ async function passInspection(inspection) {
       items: judgedItems,
     });
   expectHttp(res, 200, `pass inspection ${inspection.id}`);
+  if (inspection.inspection_type === 'first_article' || inspection.inspectionType === 'first_article') {
+    const firstArticle = await scalar(
+      'SELECT status, first_article_result, production_can_continue FROM quality_inspections WHERE id = ?',
+      [inspection.id]
+    );
+    expect(firstArticle).toMatchObject({ status: 'passed', first_article_result: 'passed' });
+    expect(Number(firstArticle.production_can_continue)).toBe(1);
+  }
 }
 
 beforeAll(async () => {
   if (!liveUatEnabled) return;
-  app = getApp();
-  api = await authRequest();
+  // Keep a bound listener through the complete chain. Creating a temporary
+  // listener for every Supertest request is unreliable under Windows load.
+  app = require('node:http').createServer(getApp());
+  require('../../src/events/subscribers/FinanceSubscriber');
+  require('../../src/events/subscribers/NotificationSubscriber');
+  const listenPort = Number(process.env.LIVE_UAT_PORT || 0);
+  if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535) throw new Error('Invalid LIVE_UAT_PORT');
+  await new Promise((resolve, reject) => {
+    app.once('error', reject);
+    app.listen(listenPort, '127.0.0.1', () => { app.off('error', reject); resolve(); });
+  });
+  api = await createApiClient(app, process.env.TEST_ADMIN_USERNAME, process.env.TEST_ADMIN_PASSWORD);
 });
 
-afterAll(() => {
+afterEach(async () => {
+  if (liveUatEnabled && originalAccountingSetting !== undefined) {
+    if (originalAccountingSetting) {
+      await db.pool.query("UPDATE system_settings SET `value` = ? WHERE `key` = 'accounting.account_codes'", [originalAccountingSetting.value]);
+    } else {
+      await db.pool.query("DELETE FROM system_settings WHERE `key` = 'accounting.account_codes'");
+    }
+    const { accountingConfig } = require('../../src/config/accountingConfig');
+    accountingConfig.clearCache();
+    await accountingConfig.loadFromDatabase(db);
+    require('../../src/config/globalConfig').updateAccountCodes(accountingConfig.getAllAccountCodes());
+    originalAccountingSetting = undefined;
+  }
+});
+
+afterAll(async () => {
+  if (app?.listening) await new Promise(resolve => app.close(resolve));
   clearCache();
 });
 
 describeLiveUat('UAT full business flow', () => {
   test('purchase -> inventory -> production -> quality -> sales -> finance -> costing closes the loop', async () => {
     const prefix = `UAT${Date.now()}`;
+    const failedJobBaseline = await scalar('SELECT COALESCE(MAX(id), 0) AS id FROM sys_failed_jobs');
     Object.assign(context, await prepareUatMasterData(prefix));
     const businessActor = await createFinanceActor(app, db, prefix, 'operator', 'admin');
     api = businessActor.api;
@@ -885,6 +943,22 @@ describeLiveUat('UAT full business flow', () => {
     }, 'raw-material to finished-batch traceability');
     expect(Number(trace.consumed)).toBeCloseTo(context.rawUsageQty, 4);
     expect(Number(trace.produced)).toBeCloseTo(context.productionQty, 4);
+    await waitFor(async () => {
+      const [events] = await db.pool.query(`SELECT e.id, e.event_name, e.status, e.error_message
+        FROM domain_events e
+        WHERE (e.aggregate_type = 'purchase_receipt' AND e.aggregate_id = ?)
+          OR (e.aggregate_type = 'production_task' AND e.aggregate_id = ?)
+          OR (e.aggregate_type = 'sales_outbound' AND e.aggregate_id = ?)
+          OR (e.aggregate_type = 'inventory_posting_document' AND CAST(e.aggregate_id AS UNSIGNED) IN (
+            SELECT id FROM inventory_posting_documents WHERE source_no IN (?, ?, ?, ?)
+          ))`, [String(context.purchaseReceiptId), String(context.productionTaskId), String(context.salesOutboundId),
+        context.purchaseReceiptNo, context.productionOutboundNo, context.finishedInboundNo, context.salesOutboundNo]);
+      const failed = events.filter(event => event.status === 'failed');
+      if (failed.length) throw new Error(`Business-chain domain events failed: ${JSON.stringify(failed)}`);
+      return events.length >= 7 && events.every(event => event.status === 'processed') ? events : null;
+    }, 'all business-chain domain events to be processed');
+    const newFailedJobs = await scalar('SELECT COUNT(*) AS count FROM sys_failed_jobs WHERE id > ?', [failedJobBaseline.id]);
+    expect(Number(newFailedJobs.count)).toBe(0);
   });
 
   it('rolls back the budget header and earlier lines after a real database detail failure', async () => {

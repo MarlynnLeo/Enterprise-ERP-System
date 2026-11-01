@@ -9,6 +9,8 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { snapshotBatchRows, runBatchOperation } from '@/utils/batchOperations'
+import { useAuthStore } from '@/stores/auth'
 import { ref, onMounted, computed } from 'vue'
 import { usePaginatedFetching } from '@/composables/useDataFetching'
 import { useRouter } from 'vue-router'
@@ -22,6 +24,7 @@ import { formatDate } from '@/utils/helpers/dateUtils'
 import { Download, ShoppingCart, Select, Close, InfoFilled } from '@element-plus/icons-vue'
 import { loadExcelJS } from '@/utils/lazyVendors'
 const router = useRouter()
+const authStore = useAuthStore()
 const props = defineProps({
   pageTitle: {
     type: String,
@@ -54,6 +57,9 @@ const batchLoading = ref(false)
 // 确认对话框相关
 const confirmDialogVisible = ref(false)
 const confirmMaterialList = ref([])
+const shortageRowKey = row => `${row.planId}:${row.materialId}`
+const requisitionTargets = computed(() => confirmMaterialList.value.filter(row => ['pending', 'failed'].includes(row.result)))
+const requisitionResultLabels = { pending: '待处理', success: '成功', failed: '失败', unknown: '待核对' }
 // 获取生产状态文本 — 委托给 systemConstants
 const getStatusText = (status) => getProductionStatusText(status)
 // 获取状态颜色 — 委托给 systemConstants
@@ -159,49 +165,21 @@ const clearSelection = () => {
 }
 // 批量创建采购申请 - 显示确认对话框
 const handleBatchCreateRequisition = () => {
+  if (batchLoading.value || loading.value || !authStore.hasPermission('purchase:requisitions:create')) return
   try {
-    // 按物料分组整合数据
-    const materialMap = new Map()
-
-    selectedShortages.value.forEach(item => {
-      const key = item.materialId
-      if (materialMap.has(key)) {
-        // 如果已存在该物料，累加数量
-        const existing = materialMap.get(key)
-        existing.shortageQuantity = parseFloat(existing.shortageQuantity) + parseFloat(item.shortageQuantity)
-        existing.plans.push({
-          planCode: item.planCode,
-          planName: item.planName
-        })
-      } else {
-        // 新物料（全程 camelCase，与 HTTP 契约一致）
-        materialMap.set(key, {
-          materialId: item.materialId,
-          materialCode: item.materialCode,
-          materialName: item.materialName,
-          materialSpecs: item.materialSpecs,
-          unit: item.unit,
-          shortageQuantity: parseFloat(item.shortageQuantity),
-          plans: [{
-            planCode: item.planCode,
-            planName: item.planName
-          }]
-        })
-      }
-    })
-    // 检查是否有已申请的记录
-    const requestedItems = selectedShortages.value.filter(item => item.purchaseStatus === 'requested')
-
-    // 如果全部都已申请，给出警告并阻止
-    if (requestedItems.length === selectedShortages.value.length) {
+    // Each source plan keeps its own shortage quantity, even for the same material.
+    const rows = snapshotBatchRows(selectedShortages.value, shortageRowKey).filter(item => item.purchaseStatus !== 'requested')
+    if (!rows.length) {
       ElMessage.warning('选中的所有缺料记录都已创建过采购申请，请勿重复提交！')
       return
     }
     // 准备确认对话框的数据
-    confirmMaterialList.value = Array.from(materialMap.values()).map(item => ({
+    confirmMaterialList.value = rows.map(item => ({
       ...item,
-      // 添加一个编辑用的数量字段
-      editQuantity: item.shortageQuantity
+      plans: [{ planCode: item.planCode, planName: item.planName }],
+      editQuantity: Number(item.shortageQuantity),
+      result: 'pending',
+      message: ''
     }))
 
     // 显示确认对话框
@@ -213,103 +191,78 @@ const handleBatchCreateRequisition = () => {
 }
 // 确认提交采购申请
 const confirmSubmitRequisition = async () => {
+  if (!confirmDialogVisible.value || batchLoading.value || !authStore.hasPermission('purchase:requisitions:create')) return
+  const targets = snapshotBatchRows(requisitionTargets.value, shortageRowKey)
+  if (!targets.length) return
+  if (targets.some(item => !Number.isFinite(Number(item.editQuantity)) || Number(item.editQuantity) <= 0)) {
+    ElMessage.warning('请输入有效的采购数量（必须大于0）')
+    return
+  }
+  if (targets.some(item => !item.planId || !item.materialId)) {
+    ElMessage.warning('所选物料缺少生产计划或物料来源，无法创建采购申请')
+    return
+  }
+  batchLoading.value = true
   try {
-    // 验证数量
-    const invalidItems = confirmMaterialList.value.filter(item => !item.editQuantity || item.editQuantity <= 0)
-    if (invalidItems.length > 0) {
-      ElMessage.warning('请输入有效的采购数量（必须大于0）')
-      return
-    }
-
-    batchLoading.value = true
-    // 仅允许带生产计划来源的申请（source_type/source_id/source_material_id）
-    const planMaterialMap = new Map()
-    for (const row of selectedShortages.value) {
-      if (row.purchaseStatus === 'requested') continue
-      const planId = row.planId
-      if (!planId) {
-        throw new Error(`物料 ${row.materialCode || '所选物料'} 缺少生产计划来源，无法创建采购申请`)
-      }
-      if (!planMaterialMap.has(planId)) {
-        planMaterialMap.set(planId, {
-          planId,
-          planCode: row.planCode,
-          materials: new Map()
-        })
-      }
-      const bucket = planMaterialMap.get(planId)
-      const confirmItem = confirmMaterialList.value.find(m => m.materialId === row.materialId)
-      const qty = parseFloat(confirmItem?.editQuantity ?? row.shortageQuantity) || 0
-      if (qty <= 0) continue
-      if (bucket.materials.has(row.materialId)) {
-        bucket.materials.get(row.materialId).quantity += qty
-      } else {
-        bucket.materials.set(row.materialId, {
-          materialId: row.materialId,
-          materialCode: row.materialCode,
-          materialName: row.materialName,
-          specs: row.materialSpecs,
-          unit: row.unit,
-          quantity: qty,
-          remarks: `生产计划缺料 - ${row.planCode}`
-        })
-      }
-    }
-
-    if (planMaterialMap.size === 0) {
-      throw new Error('没有可提交的缺料明细（可能均已请购或数量无效）')
-    }
-
-    const createdNos = []
-    let materialCount = 0
-    for (const bucket of planMaterialMap.values()) {
-      for (const mat of bucket.materials.values()) {
-        // HTTP 契约 camelCase（与 ProductionPlan 请购、后端 normalizeSourceInfo 一致）
-        const response = await purchaseApi.createRequisition({
-          requestDate: dayjs().format('YYYY-MM-DD'),
-          materials: [{
-            materialId: mat.materialId,
-            materialCode: mat.materialCode,
-            materialName: mat.materialName,
-            specs: mat.specs,
-            unit: mat.unit,
-            quantity: mat.quantity,
-            remarks: mat.remarks
-          }],
-          remarks: `根据生产计划缺料统计自动生成 - 计划: ${bucket.planCode}`,
-          sourceType: 'production_plan',
-          sourceId: bucket.planId,
-          sourceMaterialId: mat.materialId
-        })
-        const result = parseApiResponse(response)
-        if (!(result.success && result.data)) {
-          throw new Error(result.error || `计划 ${bucket.planCode} 物料 ${mat.materialCode} 创建失败`)
+    const results = await runBatchOperation({
+      rows: targets,
+      action: {
+        getKey: shortageRowKey,
+        getLabel: row => `${row.planCode} / ${row.materialCode}`,
+        execute: async row => {
+          const response = await purchaseApi.createRequisition({
+            requestDate: dayjs().format('YYYY-MM-DD'),
+            materials: [{
+              materialId: row.materialId,
+              materialCode: row.materialCode,
+              materialName: row.materialName,
+              specs: row.materialSpecs,
+              unit: row.unit,
+              quantity: Number(row.editQuantity),
+              remarks: `生产计划缺料 - ${row.planCode}`
+            }],
+            remarks: `根据生产计划缺料统计自动生成 - 计划: ${row.planCode}`,
+            sourceType: 'production_plan',
+            sourceId: row.planId,
+            sourceMaterialId: row.materialId
+          })
+          const result = parseApiResponse(response)
+          if (!(result.success && result.data)) {
+            throw new Error(result.error || `计划 ${row.planCode} 物料 ${row.materialCode} 创建失败`)
+          }
+          return response
+        },
+        successMessage: response => {
+          const result = parseApiResponse(response).data
+          const no = result.requisitionNumber || result.requisitionNo || ''
+          return `${result.alreadyExists ? '申请已存在' : '申请已生成'}${no ? `：${no}` : ''}`
         }
-        const no = result.data.requisitionNumber || result.data.requisitionNo || ''
-        if (no) {
-          createdNos.push(result.data.alreadyExists ? `${no}(已存在)` : no)
+      },
+      onProgress: progress => {
+        const byKey = new Map(progress.map(result => [result.key, result]))
+        for (const row of confirmMaterialList.value) {
+          const result = byKey.get(shortageRowKey(row))
+          if (result) { row.result = result.status; row.message = result.message }
         }
-        materialCount += 1
       }
-    }
-    ElMessage({
-      message: `采购申请处理完成：${materialCount} 种物料，单号：${createdNos.join('、') || '—'}`,
-      type: 'success',
-      duration: 5000,
-      showClose: true
     })
-    confirmDialogVisible.value = false
-    clearSelection()
-    batchLoading.value = false
-    await fetchShortageData(true)
+    const successes = results.filter(result => result.status === 'success')
+    const failures = results.filter(result => result.status === 'failed')
+    const unknown = results.filter(result => result.status === 'unknown')
+    const message = `采购申请处理完成：成功 ${successes.length} 项，失败 ${failures.length} 项${unknown.length ? `，待核对 ${unknown.length} 项` : ''}`
+    if (failures.length || unknown.length) ElMessage.warning(message)
+    else ElMessage.success(message)
+    if (successes.length || unknown.length) await fetchShortageData(true)
   } catch (error) {
     console.error('批量创建采购申请失败:', error)
     ElMessage.error(getApiErrorMessage(error, '批量创建采购申请失败'))
+  } finally {
     batchLoading.value = false
   }
 }
 // 取消提交
 const cancelSubmitRequisition = () => {
+  if (batchLoading.value) return
   confirmDialogVisible.value = false
   confirmMaterialList.value = []
 }
@@ -370,7 +323,7 @@ onMounted(() => {
         ref="shortageTableRef"
         :data="shortageList"
         border
-        class="w-full"
+        class="w-full journal-table"
         v-loading="loading"
         :default-sort="{ prop: 'start_date', order: 'ascending' }"
         @selection-change="handleSelectionChange"
@@ -508,6 +461,9 @@ onMounted(() => {
       title="确认采购申请"
       mode="form"
       wide
+      :show-close="!batchLoading"
+      :close-on-click-modal="!batchLoading"
+      :close-on-press-escape="!batchLoading"
     >
       <div class="confirm-dialog-content">
         <el-table
@@ -546,23 +502,29 @@ onMounted(() => {
                 v-model.number="scope.row.editQuantity"
                 type="number"
                 size="small"
+                :disabled="batchLoading || !['pending', 'failed'].includes(scope.row.result)"
                 placeholder="请输入数量"
               />
             </template>
           </el-table-column>
 
           <el-table-column prop="unit" label="单位" width="70" />
+          <el-table-column label="处理结果" min-width="200">
+            <template #default="scope">
+              {{ requisitionResultLabels[scope.row.result] }}{{ scope.row.message ? `：${scope.row.message}` : '' }}
+            </template>
+          </el-table-column>
         </el-table>
         <div class="dialog-summary">
           <el-icon><InfoFilled /></el-icon>
-          <span>共 <strong>{{ confirmMaterialList.length }}</strong> 种物料，总采购数量：<strong>{{ formatQuantity(confirmMaterialList.reduce((sum, item) => sum + parseFloat(item.editQuantity || 0), 0)) }}</strong></span>
+          <span>共 <strong>{{ confirmMaterialList.length }}</strong> 项计划物料明细，总采购数量：<strong>{{ formatQuantity(confirmMaterialList.reduce((sum, item) => sum + parseFloat(item.editQuantity || 0), 0)) }}</strong></span>
         </div>
       </div>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="cancelSubmitRequisition" :disabled="batchLoading">取消</el-button>
-          <el-button type="primary" @click="confirmSubmitRequisition" :loading="batchLoading">
-            <el-icon><ShoppingCart /></el-icon> 确认提交
+          <el-button @click="cancelSubmitRequisition" :disabled="batchLoading">关闭</el-button>
+          <el-button v-if="requisitionTargets.length" v-permission="'purchase:requisitions:create'" type="primary" @click="confirmSubmitRequisition" :loading="batchLoading">
+            <el-icon><ShoppingCart /></el-icon> {{ confirmMaterialList.some(row => row.result === 'failed') ? '重试失败项' : '确认提交' }}（{{ requisitionTargets.length }} 项）
           </el-button>
         </span>
       </template>
@@ -577,6 +539,7 @@ onMounted(() => {
         <div class="batch-buttons">
           <el-button
             type="primary"
+            v-permission="'purchase:requisitions:create'"
             @click="handleBatchCreateRequisition"
             :loading="batchLoading"
           >

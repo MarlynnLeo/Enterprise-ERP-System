@@ -1,13 +1,17 @@
 const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
 const { softDelete } = require('../utils/softDelete');
+const { paymentTerm, simpleInput, status: enabledStatus } = require('./masterDataInput');
+const masterDataCodeTransaction = require('./masterDataCodeTransaction');
+const { getCustomerStatusValues } = require('./customerStatusStorage');
 
-function normalizeCustomerStatus(value) {
-  if (value === 'active') return 1;
-  if (value === 'inactive') return 0;
-  if (value == null || value === '') return value;
-  const numeric = Number(value);
-  return Number.isInteger(numeric) ? numeric : value;
+function customerRecord(row) {
+  return row?.status === undefined ? row : { ...row, status: enabledStatus(row.status) };
+}
+
+async function customerStorageStatus(value) {
+  const values = await getCustomerStatusValues();
+  return enabledStatus(value) === 1 ? values.active : values.inactive;
 }
 
 const customerService = {
@@ -43,7 +47,7 @@ const customerService = {
       }
       if (filters.status !== undefined && filters.status !== '') {
         whereClause += ' AND status = ?';
-        params.push(normalizeCustomerStatus(filters.status));
+        params.push(await customerStorageStatus(filters.status));
       }
 
       // 获取总记录数
@@ -61,7 +65,7 @@ const customerService = {
       const [rows] = await pool.query(listQuery, params);
 
       return {
-        items: rows,
+        items: rows.map(customerRecord),
         total,
         page,
         pageSize: noPagination ? rows.length : safePageSize,
@@ -78,7 +82,7 @@ const customerService = {
         'SELECT id, code, name, contact_person, phone, email, address, credit_limit, status, payment_term_days, created_at, updated_at, contact_phone, remark, customer_type, deleted_at FROM customers WHERE id = ? AND deleted_at IS NULL',
         [id]
       );
-      return rows[0];
+      return customerRecord(rows[0]);
     } catch (error) {
       logger.error(`获取客户详情失败 (ID: ${id}):`, error);
       throw error;
@@ -87,6 +91,7 @@ const customerService = {
 
   async createCustomer(data) {
     try {
+      data = simpleInput(data, true);
       const {
         code,
         name,
@@ -101,56 +106,44 @@ const customerService = {
         payment_term_days,
       } = data;
       const termDays =
-        payment_term_days != null && payment_term_days !== ''
-          ? Math.max(0, Math.min(3650, parseInt(payment_term_days, 10) || 30))
-          : 30;
+        payment_term_days != null && payment_term_days !== '' ? paymentTerm(payment_term_days) : 30;
       // 契约：入参只认 contact_phone；库内 phone 为历史冗余列，写入点唯一镜像
       const phoneCanonical = contact_phone || null;
+      const storageStatus = await customerStorageStatus(status);
 
-      // 如果没有提供客户编码，自动生成一个
-      let customerCode = code;
-      if (!customerCode) {
-        // 生成客户编码：KH + 年月 + 4位序号
-        const now = new Date();
-        const year = now.getFullYear().toString().slice(-2);
-        const month = (now.getMonth() + 1).toString().padStart(2, '0');
-
-        // 查询当月最大序号
-        const [maxResult] = await pool.query(
-          'SELECT MAX(CAST(SUBSTRING(code, 7) AS UNSIGNED)) as max_seq FROM customers WHERE code LIKE ?',
-          [`KH${year}${month}%`]
-        );
-
-        const sequence = ((maxResult[0]?.max_seq || 0) + 1).toString().padStart(4, '0');
-        customerCode = `KH${year}${month}${sequence}`;
-      }
-
-      const sql = `
+      const now = new Date();
+      const prefix = `KH${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, '0')}`;
+      return await masterDataCodeTransaction(
+        { table: 'customers', prefix, width: 4, providedCode: code },
+        async (connection, customerCode) => {
+          const sql = `
         INSERT INTO customers
         (code, name, contact_person, contact_phone, phone, email, address, status, remark, customer_type, credit_limit, payment_term_days)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
-      const [result] = await pool.query(sql, [
-        customerCode,
-        name,
-        contact_person || null,
-        phoneCanonical,
-        phoneCanonical,
-        email || null,
-        address || null,
-        status === undefined || status === '' ? 1 : normalizeCustomerStatus(status), // 默认为1（启用）
-        remark || null,
-        customer_type || 'direct',
-        credit_limit || 0,
-        termDays,
-      ]);
+          const [result] = await connection.query(sql, [
+            customerCode,
+            name,
+            contact_person || null,
+            phoneCanonical,
+            phoneCanonical,
+            email || null,
+            address || null,
+            storageStatus,
+            remark || null,
+            customer_type || 'direct',
+            credit_limit || 0,
+            termDays,
+          ]);
 
-      // 获取插入的完整记录
-      const [newCustomer] = await pool.query(
-        'SELECT id, code, name, contact_person, phone, email, address, credit_limit, status, payment_term_days, created_at, updated_at, contact_phone, remark, customer_type, deleted_at FROM customers WHERE id = ? AND deleted_at IS NULL',
-        [result.insertId]
+          // 获取插入的完整记录
+          const [newCustomer] = await connection.query(
+            'SELECT id, code, name, contact_person, phone, email, address, credit_limit, status, payment_term_days, created_at, updated_at, contact_phone, remark, customer_type, deleted_at FROM customers WHERE id = ? AND deleted_at IS NULL',
+            [result.insertId]
+          );
+          return customerRecord(newCustomer[0]);
+        }
       );
-      return newCustomer[0];
     } catch (error) {
       logger.error('创建客户失败:', error);
       throw error;
@@ -159,6 +152,7 @@ const customerService = {
 
   async updateCustomer(id, data) {
     try {
+      data = simpleInput(data);
       // 验证客户是否存在
       const [existing] = await pool.query(
         'SELECT id, code, name, contact_person, phone, email, address, credit_limit, status, payment_term_days, created_at, updated_at, contact_phone, remark, customer_type, deleted_at FROM customers WHERE id = ? AND deleted_at IS NULL',
@@ -183,7 +177,7 @@ const customerService = {
         status:
           data.status === undefined || data.status === ''
             ? undefined
-            : normalizeCustomerStatus(data.status),
+            : await customerStorageStatus(data.status),
         remark: data.remark,
         customer_type: data.customer_type,
         credit_limit: data.credit_limit === undefined ? undefined : data.credit_limit || 0,
@@ -191,7 +185,7 @@ const customerService = {
           data.payment_term_days !== undefined &&
           data.payment_term_days !== null &&
           data.payment_term_days !== ''
-            ? Math.max(0, Math.min(3650, parseInt(data.payment_term_days, 10) || 0))
+            ? paymentTerm(data.payment_term_days)
             : data.payment_term_days === null
               ? null
               : undefined,
@@ -206,7 +200,7 @@ const customerService = {
         }, {});
 
       if (Object.keys(updateFields).length === 0) {
-        return existing[0];
+        return customerRecord(existing[0]);
       }
 
       // 构建 SQL 更新语句
@@ -226,7 +220,7 @@ const customerService = {
         'SELECT id, code, name, contact_person, phone, email, address, credit_limit, status, payment_term_days, created_at, updated_at, contact_phone, remark, customer_type, deleted_at FROM customers WHERE id = ? AND deleted_at IS NULL',
         [id]
       );
-      return updated[0];
+      return customerRecord(updated[0]);
     } catch (error) {
       logger.error('更新客户失败:', error);
       throw error;
@@ -244,6 +238,12 @@ const customerService = {
         throw new Error('该客户有关联的销售订单，不能删除');
       }
 
+      const [[invoices]] = await pool.query(
+        'SELECT COUNT(*) AS count FROM ar_invoices WHERE customer_id = ?',
+        [id]
+      );
+      if (Number(invoices.count) > 0) throw new Error('该客户有关联的应收发票，不能删除');
+
       // ✅ 软删除替代硬删除
       await softDelete(pool, 'customers', 'id', id);
       return true;
@@ -256,14 +256,19 @@ const customerService = {
   // 获取客户统计数据（避免全量加载）
   async getCustomerStats() {
     try {
-      const [rows] = await pool.query(`
+      const values = await getCustomerStatusValues();
+      const [rows] = await pool.query(
+        `
         SELECT
           COUNT(*) as total,
-          SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) as active,
-          SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END) as inactive,
+          SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as active,
+          SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as inactive,
           COALESCE(SUM(credit_limit), 0) as totalCredit
         FROM customers
-      `);
+        WHERE deleted_at IS NULL
+      `,
+        [values.active, values.inactive]
+      );
       return rows[0];
     } catch (error) {
       logger.error('获取客户统计失败:', error);

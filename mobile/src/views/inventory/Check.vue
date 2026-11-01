@@ -157,7 +157,7 @@
 </template>
 
 <script setup>
-  import { ref, reactive, onMounted } from 'vue'
+  import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,
@@ -182,6 +182,10 @@
   const finished = ref(false)
   const checkList = ref([])
   const currentStatus = ref('')
+  const actionLoadingId = ref(null)
+  let listGeneration = 0
+  let listRequestRunning = false
+  onBeforeUnmount(() => { listGeneration += 1 })
 
   const checkStats = ref({
     total: 0,
@@ -244,6 +248,8 @@
   }
 
   const resetAndLoad = () => {
+    listGeneration += 1
+    listRequestRunning = false
     checkList.value = []
     pagination.page = 1
     finished.value = false
@@ -251,7 +257,10 @@
   }
 
   const loadCheckList = async () => {
-    // 移除 if (loading.value) return，因为 van-list 组件触发 load 事件前会自动将其设置为 true
+    if (listRequestRunning) return
+    const request = listGeneration
+    listRequestRunning = true
+    loading.value = true
     try {
       const params = {
         page: pagination.page,
@@ -260,6 +269,7 @@
         status: currentStatus.value || undefined
       }
       const res = await inventoryApi.getCheckList(params)
+      if (request !== listGeneration) return
       let items = []
       if (res.data && Array.isArray(res.data)) {
         items = res.data
@@ -272,12 +282,16 @@
       finished.value = checkList.value.length >= pagination.total || items.length === 0
       pagination.page++
     } catch (e) {
+      if (request !== listGeneration) return
       console.error('获取盘点单列表失败:', e)
       showToast('获取盘点单列表失败')
       finished.value = true
     } finally {
-      loading.value = false
-      refreshing.value = false
+      if (request === listGeneration) {
+        listRequestRunning = false
+        loading.value = false
+        refreshing.value = false
+      }
     }
   }
 
@@ -291,6 +305,8 @@
   }
 
   const updateStatus = async (item, newStatus) => {
+    if (actionLoadingId.value !== null) return
+    actionLoadingId.value = item.id
     const label = getStatusText(newStatus)
     try {
       await showConfirmDialog({
@@ -302,7 +318,9 @@
       item.status = newStatus
       await loadCheckStats()
     } catch (e) {
-      if (e !== 'cancel') showToast('操作失败')
+      if (e !== 'cancel' && e !== 'close') showToast('操作失败')
+    } finally {
+      actionLoadingId.value = null
     }
   }
 

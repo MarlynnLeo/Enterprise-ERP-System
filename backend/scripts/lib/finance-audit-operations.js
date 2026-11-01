@@ -60,7 +60,7 @@ module.exports=async function operations(h){
   await test('EXPENSE-VOID','费用','费用作废付款恢复账户余额',async()=>{const before=await bankBalance(ctx.bankIds[0]);http(await call('post',`/api/finance/expenses/${ctx.expenseId}/void-payment`,{voidReason:`${prefix} 撤销测试付款`},reviewer.api));equalMoney(await bankBalance(ctx.bankIds[0]),before+180);});
   await test('EXPENSE-REPAY','费用','付款作废后允许重新付款且原冲销记录保留',async()=>{const before=await bankBalance(ctx.bankIds[0]);http(await call('post',`/api/finance/expenses/${ctx.expenseId}/pay`,{bankAccountId:ctx.bankIds[0],paymentDate:today,costCenterId:ctx.costCenterId}));equalMoney(await bankBalance(ctx.bankIds[0]),before-180);http(await call('post',`/api/finance/expenses/${ctx.expenseId}/void-payment`,{voidReason:prefix},reviewer.api));equalMoney(await bankBalance(ctx.bankIds[0]),before);});
 
-  const cashBody={type:'income',transactionDate:today,amount:50,category:'other_income',counterparty:'隔离测试往来',description:prefix,referenceNumber:prefix};
+  const cashBody={type:'income',transactionDate:today,amount:50,category:'other_income',counterparty:'隔离测试往来',description:prefix,referenceNumber:prefix,projectName:`${prefix} 现金测试项目`,departmentId:ctx.departmentId};
   await test('CASH-CREATE','现金','现金收支先形成草稿',async()=>{ctx.cash=http(await call('post','/api/finance/cash-transactions',cashBody),201);assert.equal((await one('SELECT status FROM cash_transactions WHERE id=?',[ctx.cash.id])).status,'draft');});
   await test('CASH-SUBMIT','现金','提交现金交易审批',async()=>{http(await call('put',`/api/finance/cash-transactions/${need(ctx.cash,'现金交易').id}/submit`,{}));});
   await test('CASH-SELF-APPROVE','现金','现金制单人与审核人分离',async()=>{reject(await call('put',`/api/finance/cash-transactions/${ctx.cash.id}/approve`,{}));});
@@ -76,7 +76,20 @@ module.exports=async function operations(h){
   await test('TRANSFER-RETRY','资金调拨','重复审核不重复划转',async()=>{const before=await bankBalance(ctx.bankIds[0]);reject(await call('post',`/api/finance/bank-transactions/transfers/${ctx.transfer.id}/approve`,{},finance.api));equalMoney(await bankBalance(ctx.bankIds[0]),before);});
   await test('TRANSFER-SAME-ACCOUNT','资金调拨','禁止同账户调拨',async()=>{reject(await call('post','/api/finance/bank-transactions/transfer',{...transferBody,toAccountId:ctx.bankIds[0],transactionNumber:`${prefix}-BAD-TRANSFER`}));});
 
-  const assetBody={assetCode:`${prefix}-ASSET`,assetName:`${prefix} 测试设备`,assetType:'electronic',purchaseDate:calendar.previousPeriodEnd,originalValue:12000,depreciationMethod:'straight_line',usefulLife:3,salvageRate:0,location:'隔离测试室',status:'in_use',responsible:prefix,notes:prefix};
+  const assetBody={assetCode:`${prefix}-ASSET`,assetName:`${prefix} 测试设备`,assetType:'electronic',purchaseDate:calendar.previousPeriodEnd,originalValue:12000,depreciationMethod:'straight_line',usefulLife:3,salvageRate:0,location:'隔离测试室',department:ctx.departmentName,status:'in_use',responsible:prefix,notes:prefix};
+  await test('ASSET-COST-SOURCE','固定资产','真实取得凭证独立过账后选择固定资产借方明细',async()=>{
+    const fixed=await account(accountingConfig.getAccountCode('FIXED_ASSETS'));
+    const body=entryBody(12000,{documentNumber:`${prefix}-ASSET-COST`,items:[
+      {accountId:fixed.id,debitAmount:12000,creditAmount:0,departmentId:ctx.departmentId,description:`${prefix} 设备取得`},
+      {accountId:capital.id,debitAmount:0,creditAmount:12000,description:`${prefix} 设备出资`},
+    ]});
+    const created=http(await call('post','/api/finance/entries',body),201);
+    ctx.assetCostEntryId=need(created.entryId||created.id,'取得凭证');
+    http(await call('patch',`/api/finance/entries/${ctx.assetCostEntryId}/post`,{},finance.api));
+    await assertEntry(ctx.assetCostEntryId,12000);
+    const source=need(await one('SELECT id FROM gl_entry_items WHERE entry_id=? AND account_id=? AND debit_amount=12000',[ctx.assetCostEntryId,fixed.id]),'取得成本借方明细');
+    assetBody.acquisitionEntryItemId=source.id;evidence({entryId:ctx.assetCostEntryId,itemId:source.id,amount:12000});
+  });
   await test('ASSET-CREATE','固定资产','资产卡片保存原值及折旧年限',async()=>{ctx.asset=http(await call('post','/api/finance/assets',assetBody),201);const a=need(await one('SELECT * FROM fixed_assets WHERE asset_code=?',[assetBody.assetCode]),'资产卡片');ctx.assetId=a.id;equalMoney(a.acquisition_cost,12000);assert.equal(Number(a.useful_life),36);assert.equal(a.audit_status,'draft');evidence(a);});
   await test('ASSET-EDIT-DATE', '固定资产', '编辑购入日期持久保存且编号保持不变', async () => {
     const editedDate = `${calendar.previousPeriodEnd.slice(0, 7)}-01`;
@@ -86,7 +99,7 @@ module.exports=async function operations(h){
     assert.equal(asset.asset_code, assetBody.assetCode);
   });
   await test('ASSET-SELF-APPROVE','固定资产','资产制单人与审核人分离',async()=>{reject(await call('post',`/api/finance/assets/${need(ctx.assetId,'资产')}/audit`,{action:'approve'}));});
-  await test('ASSET-APPROVE','固定资产','资产独立审核生效',async()=>{http(await call('post',`/api/finance/assets/${ctx.assetId}/audit`,{action:'approve'},finance.api));});
+  await test('ASSET-APPROVE','固定资产','资产独立审核分配真实取得成本来源',async()=>{http(await call('post',`/api/finance/assets/${ctx.assetId}/audit`,{action:'approve'},finance.api));const allocation=need(await one("SELECT * FROM asset_cost_allocations WHERE target_type='asset' AND target_id=?",[ctx.assetId]),'资产取得分配');assert.equal(Number(allocation.gl_entry_id),Number(ctx.assetCostEntryId));assert.equal(Number(allocation.gl_entry_item_id),Number(assetBody.acquisitionEntryItemId));equalMoney(allocation.amount,12000);evidence(allocation);});
   await test('ASSET-DEPRECIATION-PREVIEW','固定资产','按直线法核对当月折旧',async()=>{const d=http(await call('get',`/api/finance/assets/depreciation/calculate?depreciationDate=${today.slice(0,7)}`));evidence(d);const list=Array.isArray(d)?d:d.assets||d.list||[];const a=need(list.find(x=>Number(x.id)===Number(ctx.assetId)),'当月待折旧资产');ctx.depreciationPreview=a;equalMoney(a.depreciationAmount,333.33);});
   await test('ASSET-DEPRECIATION','固定资产','计提折旧更新净值并记账',async()=>{const a=need(ctx.depreciationPreview,'折旧预览');http(await call('post','/api/finance/assets/depreciation/submit',{depreciationDate:today.slice(0,7),assets:[a]},finance.api));const current=await one('SELECT * FROM fixed_assets WHERE id=?',[ctx.assetId]);equalMoney(current.accumulated_depreciation,333.33);equalMoney(current.current_value,11666.67);evidence(current);const details=await rows('SELECT * FROM fixed_asset_depreciation_details WHERE asset_id=?',[ctx.assetId]);assert.ok(details.length);});
   await test('ASSET-DEPRECIATION-RETRY','固定资产','重复计提不会重复折旧',async()=>{const before=await one('SELECT accumulated_depreciation FROM fixed_assets WHERE id=?',[ctx.assetId]);http(await call('post','/api/finance/assets/depreciation/submit',{depreciationDate:today.slice(0,7),assets:[ctx.depreciationPreview]},finance.api),[200,400,409]);equalMoney((await one('SELECT accumulated_depreciation FROM fixed_assets WHERE id=?',[ctx.assetId])).accumulated_depreciation,before.accumulated_depreciation);});

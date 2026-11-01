@@ -10,7 +10,7 @@ vi.mock('@/api/finance', () => ({ financeApi: { inventoryPostings: mocks } }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: mocks }))
 
 const slot = { template: '<div><slot /></div>' }
-const button = { props: ['loading', 'disabled'], emits: ['click'], template: '<button :disabled="loading || disabled" @click="$emit(\'click\')"><slot /></button>' }
+const button = { props: ['loading', 'disabled'], emits: ['click'], template: '<button :disabled="loading || disabled" @click="$emit(\'click\', $event)"><slot /></button>' }
 const dialog = { props: ['modelValue', 'title'], emits: ['update:modelValue'], template: '<section v-if="modelValue" role="dialog"><h2>{{ title }}</h2><slot /><footer><slot name="footer" /></footer></section>' }
 const table = defineComponent({
   props: ['data'],
@@ -132,9 +132,11 @@ describe('inventory batch approval interaction', () => {
     detail.resolve({ data: posting() })
     await flushPromises()
     expect(wrapper.text()).toContain('PST-101')
+    await click('查看明细')
     expect(wrapper.text()).toContain('FROZEN-001')
     expect(wrapper.find('[data-column="单位成本（元）"]').text()).toBe('10.123456')
     expect(wrapper.find('[data-column="批次"]').text()).toBe('LOT-9')
+    await click('返回审批')
     await click('确认通过 1 笔')
     expect(mocks.batchApprove).toHaveBeenCalledExactlyOnceWith({ ids: [101] })
     expect(wrapper.text()).toContain('成功 1 笔')

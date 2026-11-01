@@ -8,6 +8,7 @@
 -->
 <template>
   <UniversalListPage
+    :key="route.query?.supplierId || 'all'"
     :config="pageConfig"
     :api-function="loadInvoices"
     :show-add="false"
@@ -21,6 +22,7 @@
   import { useRouter, useRoute } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
+  import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
 
   const router = useRouter()
   const route = useRoute()
@@ -41,8 +43,8 @@
       subtitle: (item) => `${item.invoiceNumber || ''} · ${item.invoiceDate || ''}`,
       icon: 'receipt',
       details: [
-        { label: '发票金额', field: 'totalAmount', prefix: '¥', format: 'money' },
-        { label: '已付金额', field: 'paidAmount', prefix: '¥', format: 'money' },
+        { label: '发票金额', field: item => formatFinanceMoney(item.totalAmount, financeCurrency(item)) },
+        { label: '已付金额', field: item => formatFinanceMoney(item.paidAmount, financeCurrency(item)) },
         { label: '到期日', field: 'dueDate', format: 'date' }
       ],
       status: {

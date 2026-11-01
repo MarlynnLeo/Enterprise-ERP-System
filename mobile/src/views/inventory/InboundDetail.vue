@@ -90,11 +90,11 @@
                         </div>
                         <div class="detail-row">
                             <span class="detail-label">计划数量:</span>
-                            <span class="detail-value">{{ item.plannedQuantity || item.quantity }} {{ item.unitName }}</span>
+                            <span class="detail-value">{{ item.plannedQuantity ?? item.quantity }} {{ item.unitName }}</span>
                         </div>
                         <div class="detail-row">
                             <span class="detail-label">实际数量:</span>
-                            <span class="detail-value highlight">{{ item.actualQuantity || item.quantity || '-' }} {{ item.unitName }}</span>
+                            <span class="detail-value highlight">{{ item.actualQuantity ?? item.quantity ?? '-' }} {{ item.unitName }}</span>
                         </div>
                         <div class="detail-row" v-if="item.batchNo">
                             <span class="detail-label">批次号:</span>
@@ -144,7 +144,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showConfirmDialog } from 'vant'
 import { inventoryApi } from '@/api'
@@ -154,11 +154,13 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 
 const route = useRoute()
 const router = useRouter()
-const id = route.params.id
 
 const loading = ref(true)
 const submitting = ref(false)
 const inboundOrder = ref(null)
+let detailRequest = 0
+let disposed = false
+const isCurrentOrder = id => !disposed && String(route.params.id) === String(id)
 
 // 是否显示操作栏
 const showActions = computed(() => {
@@ -168,15 +170,21 @@ const showActions = computed(() => {
 
 // 获取详情
 const fetchDetail = async () => {
+    const id = route.params.id
+    const request = ++detailRequest
+    const isCurrent = () => isCurrentOrder(id) && request === detailRequest
     loading.value = true
+    inboundOrder.value = null
     try {
         const res = await inventoryApi.getInboundDetail(id)
+        if (!isCurrent()) return
         inboundOrder.value = res.data || res
     } catch (error) {
+        if (!isCurrent()) return
         console.error('获取入库单详情失败:', error)
         showToast('加载失败')
     } finally {
-        loading.value = false
+        if (isCurrent()) loading.value = false
     }
 }
 
@@ -238,18 +246,22 @@ const formatDate = (date, fmt = 'YYYY-MM-DD HH:mm') => {
  * 对应网页端 handleUpdateStatus(row.id, 'confirmed')
  */
 const handleConfirm = async () => {
+    if (submitting.value || loading.value || !inboundOrder.value?.id) return
+    const id = inboundOrder.value.id
+    submitting.value = true
     try {
         await showConfirmDialog({
             title: '确认入库',
             message: `确定要确认入库单 ${inboundOrder.value.inboundNo} 吗？`
         })
 
-        submitting.value = true
+        if (!isCurrentOrder(id)) return
         await inventoryApi.updateInboundStatus(id, 'confirmed')
+        if (!isCurrentOrder(id)) return
         showToast({ type: 'success', message: '确认成功' })
-        fetchDetail()
+        await fetchDetail()
     } catch (error) {
-        if (error !== 'cancel' && error?.message !== 'cancel') {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
             console.error('确认入库失败:', error)
             const errorMsg = getApiErrorMessage(error, '确认入库失败')
             showToast(errorMsg)
@@ -264,18 +276,22 @@ const handleConfirm = async () => {
  * 对应网页端 handleUpdateStatus(row.id, 'completed')
  */
 const handleComplete = async () => {
+    if (submitting.value || loading.value || !inboundOrder.value?.id) return
+    const id = inboundOrder.value.id
+    submitting.value = true
     try {
         await showConfirmDialog({
             title: '完成入库',
-            message: `确定要完成入库单 ${inboundOrder.value.inboundNo} 吗？\n库存数量将相应增加。`
+            message: `确定要完成入库单 ${inboundOrder.value.inboundNo} 并提交财务审核吗？审核通过后将更新正式库存。`
         })
 
-        submitting.value = true
+        if (!isCurrentOrder(id)) return
         await inventoryApi.updateInboundStatus(id, 'completed')
-        showToast({ type: 'success', message: '入库完成，库存已增加' })
-        fetchDetail()
+        if (!isCurrentOrder(id)) return
+        showToast({ type: 'success', message: '入库已提交，待财务审核后更新正式库存' })
+        await fetchDetail()
     } catch (error) {
-        if (error !== 'cancel' && error?.message !== 'cancel') {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
             console.error('完成入库失败:', error)
             const errorMsg = getApiErrorMessage(error, '完成入库失败')
             showToast(errorMsg)
@@ -290,18 +306,22 @@ const handleComplete = async () => {
  * 对应网页端 handleUpdateStatus(row.id, 'cancelled')
  */
 const handleCancel = async () => {
+    if (submitting.value || loading.value || !inboundOrder.value?.id) return
+    const id = inboundOrder.value.id
+    submitting.value = true
     try {
         await showConfirmDialog({
             title: '取消确认',
             message: `确定要取消入库单 ${inboundOrder.value.inboundNo} 吗？`
         })
 
-        submitting.value = true
+        if (!isCurrentOrder(id)) return
         await inventoryApi.updateInboundStatus(id, 'cancelled')
+        if (!isCurrentOrder(id)) return
         showToast({ type: 'success', message: '已取消' })
-        fetchDetail()
+        await fetchDetail()
     } catch (error) {
-        if (error !== 'cancel' && error?.message !== 'cancel') {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
             console.error('取消入库失败:', error)
             const errorMsg = getApiErrorMessage(error, '取消失败')
             showToast(errorMsg)
@@ -311,9 +331,8 @@ const handleCancel = async () => {
     }
 }
 
-onMounted(() => {
-    fetchDetail()
-})
+watch(() => route.params.id, fetchDetail, { immediate: true })
+onBeforeUnmount(() => { disposed = true; detailRequest += 1 })
 </script>
 
 <style lang="scss" scoped>

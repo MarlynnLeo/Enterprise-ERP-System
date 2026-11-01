@@ -27,7 +27,7 @@ async function main() {
       counts,
       order: await query('SELECT id,status FROM sales_orders WHERE id=?', [chain.order.id]),
       task: await query('SELECT id,status,completed_quantity,actual_cost FROM production_tasks WHERE id=?', [chain.task.id]),
-      stock: await query('SELECT material_id,SUM(quantity) AS quantity,SUM(total_value) AS value FROM inventory_ledger WHERE material_id IN (?,?,?) GROUP BY material_id ORDER BY material_id',
+      stock: await query('SELECT material_id,SUM(quantity) AS quantity,SUM(SIGN(quantity)*ABS(total_value)) AS value FROM inventory_ledger WHERE material_id IN (?,?,?) GROUP BY material_id ORDER BY material_id',
         [fixture.materials.internal.id, fixture.materials.external.id, fixture.materials.raw.id]),
       bank: await query('SELECT id,current_balance FROM bank_accounts WHERE id=?', [finance.bank.id]),
     };

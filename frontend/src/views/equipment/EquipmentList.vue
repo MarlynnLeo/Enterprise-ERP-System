@@ -71,14 +71,14 @@
     </div>
 
     <!-- 表格区域 -->
-    <el-card class="data-card">
-      <el-table
+    <el-card class="data-card journal-card">
+      <BusinessTable ref="detailTableRef" title="设备台账" :loading="loading" :batch-actions="batchActions" :batch-loading="importing || mutationBusy" :batch-refresh="refreshBatchData"
         v-loading="loading"
         :data="tableData"
         border
         class="table-row-click w-full mt-md"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewEquipment(row))">
+
+      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewEquipment(row))">
         <template #empty>
           <EmptyState description="暂无设备数据" />
         </template>
@@ -110,11 +110,9 @@
             {{ formatDate(scope.row.nextInspectionDate) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" min-width="300" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="scope">
+        <template #actions="scope">
             <div class="table-actions">
-              
+
               <el-button
                 size="small"
                 @click="openDialog(true, scope.row)"
@@ -138,8 +136,7 @@
               </el-popconfirm>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+      </BusinessTable>
 
       <!-- 分页 -->
       <div class="pagination-container">
@@ -290,6 +287,12 @@
       title="设备详情"
       mode="view"
       content-width="wide"
+      :loading="detailLoading"
+      :detail-navigation="detailNavigation"
+      :detail-source="detailTableRef"
+      :detail-record="currentEquipment.id != null ? currentEquipment : null"
+      :detail-loading="detailLoading"
+      @closed="!viewDialogVisible && (currentEquipment = {})"
     >
       <el-descriptions :column="2" border>
         <el-descriptions-item label="设备编号">{{ currentEquipment.code }}</el-descriptions-item>
@@ -459,7 +462,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
 import { formatDate } from '@/utils/helpers/dateUtils'
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, onDeactivated, onBeforeUnmount, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { equipmentApi } from '@/api'
@@ -467,6 +470,7 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { Plus, Download, Upload, Edit, Delete } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { loadExcelJS } from '@/utils/lazyVendors'
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 // 权限store
 const authStore = useAuthStore()
 
@@ -475,6 +479,7 @@ const canDelete = computed(() => authStore.hasPermission('production:equipment:d
 
 // 数据加载状态
 const loading = ref(false)
+const mutationBusy = ref(false)
 
 // 表格数据
 const tableData = ref([])
@@ -532,6 +537,21 @@ const isEdit = ref(false)
 const viewDialogVisible = ref(false)
 const currentEquipment = ref({})
 const activeTab = ref('maintenance')
+const detailTableRef = ref(null)
+const detailLoading = ref(false)
+let detailRequest = 0
+let detailReady = false
+const { previousItem: previousEquipment, nextItem: nextEquipment, hasPrevious, hasNext, setCurrentItem } = useListDetailNavigation(tableData)
+const detailBusy = computed(() => loading.value || detailLoading.value || dialogVisible.value)
+const detailNavigation = computed(() => ({
+  hasPrevious: hasPrevious.value, hasNext: hasNext.value, loading: detailBusy.value,
+  previous: () => { if (!detailBusy.value && previousEquipment.value) viewEquipment(previousEquipment.value) },
+  next: () => { if (!detailBusy.value && nextEquipment.value) viewEquipment(nextEquipment.value) }
+}))
+const invalidateDetail = () => { detailRequest += 1; detailLoading.value = false; detailReady = false }
+watch(viewDialogVisible, visible => { if (!visible) invalidateDetail() }, { flush: 'sync' })
+onDeactivated(() => { viewDialogVisible.value = false; invalidateDetail() })
+onBeforeUnmount(invalidateDetail)
 
 // 批量导入相关
 const importDialogVisible = ref(false)
@@ -596,6 +616,7 @@ const resetSearch = () => {
 
 // 打开添加/编辑对话框
 const openDialog = (edit, row) => {
+  viewDialogVisible.value = false
   isEdit.value = edit
   dialogTitle.value = edit ? '编辑设备' : '新增设备'
 
@@ -614,10 +635,11 @@ const openDialog = (edit, row) => {
 
 // 提交表单
 const submitForm = async () => {
-  if (!formRef.value) return
+  if (mutationBusy.value || !formRef.value) return
 
   await formRef.value.validate(async (valid) => {
-    if (valid) {
+    if (valid && !mutationBusy.value) {
+      mutationBusy.value = true
       try {
         if (isEdit.value) {
           // 编辑设备
@@ -638,6 +660,8 @@ const submitForm = async () => {
         console.error('保存设备信息失败', error)
         const errMsg = getApiErrorMessage(error, '请检查设备资料后重试')
         ElMessage.error(`保存设备信息失败: ${errMsg}`)
+      } finally {
+        mutationBusy.value = false
       }
     }
   })
@@ -645,20 +669,32 @@ const submitForm = async () => {
 
 // 查看设备详情
 const viewEquipment = async (row) => {
+  if (row?.id == null) return
+  const request = ++detailRequest
+  detailLoading.value = true
+  viewDialogVisible.value = true
   try {
     const res = await equipmentApi.getEquipmentById(row.id)
+    if (request !== detailRequest || !viewDialogVisible.value) return
     // axios 拦截器已解包
-    currentEquipment.value = res.data || res
-    viewDialogVisible.value = true
+    currentEquipment.value = { ...row, ...(res.data || res) }
+    detailReady = true
+    setCurrentItem(currentEquipment.value)
     activeTab.value = 'maintenance'
+    tableData.value = tableData.value.map(item => String(item.id) === String(row.id) ? { ...item, ...currentEquipment.value } : item)
   } catch (error) {
+    if (request !== detailRequest || !viewDialogVisible.value) return
     console.error('获取设备详情失败', error)
     ElMessage.error('获取设备详情失败')
+    if (!detailReady) viewDialogVisible.value = false
+  } finally {
+    if (request === detailRequest) detailLoading.value = false
   }
 }
 
 // 删除设备
 const deleteEquipment = (row) => {
+  if (mutationBusy.value) return
   ElMessageBox.confirm(
     `确定要删除设备 "${row.name}" 吗？`,
     '删除确认',
@@ -668,14 +704,19 @@ const deleteEquipment = (row) => {
       type: 'warning'
     }
   ).then(async () => {
+    if (mutationBusy.value) return
+    mutationBusy.value = true
     try {
       await equipmentApi.deleteEquipment(row.id)
       ElMessage.success('设备删除成功')
+      if (viewDialogVisible.value && String(currentEquipment.value.id) === String(row.id)) viewDialogVisible.value = false
       fetchEquipmentList()
       fetchEquipmentStats()
     } catch (error) {
       console.error('删除设备失败', error)
       ElMessage.error('删除设备失败')
+    } finally {
+      mutationBusy.value = false
     }
   }).catch(() => {})
 }
@@ -976,6 +1017,10 @@ const downloadTemplate = async () => {
 
 // 格式化日期
 // formatDate 已统一引用公共实现
+const refreshBatchData = () => Promise.all([fetchEquipmentList(), fetchEquipmentStats()])
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'production:equipment:delete', execute: row => equipmentApi.deleteEquipment(row.id) }
+]
 </script>
 
 <style scoped>

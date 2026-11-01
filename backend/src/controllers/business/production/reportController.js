@@ -118,16 +118,18 @@ exports.getReportSummary = async (req, res) => {
         pr.task_id,
         pt.code as task_code,
         m.name as product_name,
-        SUM(pr.completed_quantity) as total_quantity,
-        SUM(pr.qualified_quantity) as total_qualified,
-        SUM(pr.defective_quantity) as total_defective,
+        pt.quantity as planned_quantity,
+        SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.completed_quantity ELSE 0 END) as total_quantity,
+        SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.qualified_quantity ELSE 0 END) as total_qualified,
+        SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.defective_quantity ELSE 0 END) as total_defective,
+        MAX(CASE WHEN ${ProductionReportQuantityService.reportingConflictCondition()} THEN 1 ELSE 0 END) as reporting_conflict,
         COUNT(DISTINCT pr.operator_name) as operator_count
       FROM production_reports pr
       JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
       LEFT JOIN materials m ON pt.product_id = m.id
       ${scope.join || ''}
       ${whereClause}
-      GROUP BY pr.task_id, pt.code, m.name
+      GROUP BY pr.task_id, pt.id, pt.code, pt.quantity, m.name
     `;
 
     const [summary] = await pool.query(query, params);
@@ -418,6 +420,11 @@ exports.createReport = async (req, res) => {
       task,
       process_id,
       completedQty
+    );
+    ProductionReportQuantityService.assertExpectedQuantity(
+      quantityContext,
+      process_id,
+      reportData.expected_reported_quantity
     );
 
     // 生成报工单号
@@ -800,7 +807,7 @@ exports.getTaskProcesses = async (req, res) => {
  */
 exports.getReportStatistics = async (req, res) => {
   try {
-    const { startDate, endDate } = req.query;
+    const { startDate, endDate, taskId } = req.query;
 
     const conditions = [];
     const params = [];
@@ -813,6 +820,18 @@ exports.getReportStatistics = async (req, res) => {
     if (endDate) {
       conditions.push('DATE(pr.report_time) <= ?');
       params.push(endDate);
+    }
+
+    if (taskId) {
+      if (
+        !(await ScopeGuard.assertAccess(pool, req, 'production_task', taskId, {
+          accessMode: 'read',
+        }))
+      ) {
+        return ResponseHandler.forbidden(res, '无权访问该生产任务');
+      }
+      conditions.push('pr.task_id = ?');
+      params.push(taskId);
     }
 
     const scope = await ScopeGuard.applyListScope(req, 'production_task', {
@@ -837,9 +856,10 @@ exports.getReportStatistics = async (req, res) => {
     const [quantityResult] = await pool.query(
       `
       SELECT
-        COALESCE(SUM(pr.completed_quantity), 0) as total_completed,
-        COALESCE(SUM(pr.qualified_quantity), 0) as total_qualified,
-        COALESCE(SUM(pr.defective_quantity), 0) as total_defective,
+        COALESCE(SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.completed_quantity ELSE 0 END), 0) as total_completed,
+        COALESCE(SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.qualified_quantity ELSE 0 END), 0) as total_qualified,
+        COALESCE(SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.defective_quantity ELSE 0 END), 0) as total_defective,
+        COUNT(DISTINCT CASE WHEN ${ProductionReportQuantityService.reportingConflictCondition()} THEN pt.id END) as conflict_tasks,
         COALESCE(SUM(pr.work_hours), 0) as total_work_hours
       FROM production_reports pr
       JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
@@ -873,6 +893,7 @@ exports.getReportStatistics = async (req, res) => {
         totalQualified: totalQualified,
         totalDefective: parseFloat(quantityResult[0].total_defective) || 0,
         totalWorkHours: parseFloat(quantityResult[0].total_work_hours) || 0,
+        conflictTasks: Number(quantityResult[0].conflict_tasks) || 0,
         qualifiedRate:
           totalCompleted > 0 ? ((totalQualified / totalCompleted) * 100).toFixed(2) + '%' : '0%',
       },

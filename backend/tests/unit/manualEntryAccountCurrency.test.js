@@ -70,7 +70,7 @@ test('controlled reversal preserves historical CNY values on USD accounts', asyn
   const original = { id: 7, entry_number: 'LEGACY-7', document_type: '记账凭证', transaction_type: '记账凭证', is_posted: 1, is_reversed: 0, created_by: 2 };
   const baseExecute = connection.execute.getMockImplementation();
   connection.execute.mockImplementation(async (sql, params) => {
-    if (sql.includes('SELECT * FROM gl_entries WHERE id = ?')) return [[original]];
+    if (sql.includes('FROM gl_entries WHERE id = ?')) return [[original]];
     if (sql.includes('FROM gl_entry_items')) return [pair(cny)];
     return baseExecute(sql, params);
   });

@@ -4,12 +4,13 @@
 
 jest.mock('../../src/utils/httpClient', () => ({
   httpGet: jest.fn(),
+  httpPost: jest.fn(),
 }));
 jest.mock('../../src/utils/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }));
 
-const { httpGet } = require('../../src/utils/httpClient');
+const { httpGet, httpPost } = require('../../src/utils/httpClient');
 const PublicMarketDataService = require('../../src/services/external/PublicMarketDataService');
 
 describe('PublicMarketDataService', () => {
@@ -55,58 +56,44 @@ describe('PublicMarketDataService', () => {
     expect(r.data.current.temperature_2m).toBe(20);
   });
 
-  test('fetchMetalPricesCny 金/银走现货、铝/铜走 Yahoo', async () => {
+  test('fetchDomesticMetalPrices 聚合长江现货(铜/银)、上金所(金)与保太(铝)', async () => {
+    httpPost.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        success: true,
+        body: {
+          priceList: [
+            { productSortName: '1#铜', avgPrice: 110500, highsLowsAmount: -670 },
+            { productSortName: '1#白银', avgPrice: 12215, highsLowsAmount: -785 },
+          ],
+        },
+      },
+    });
+
     httpGet
       .mockResolvedValueOnce({
         status: 200,
-        data: { price: 4345, currency: 'USD', symbol: 'XAU' },
+        data: '<table><tr><td>Au99.99</td><td><span class="colorGreen">833.0</span></td></tr></table>',
       })
       .mockResolvedValueOnce({
         status: 200,
-        data: { price: 64.7, currency: 'USD', symbol: 'XAG' },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        data: { chart: { result: [{ meta: { regularMarketPrice: 2500, currency: 'USD' } }] } },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        data: { chart: { result: [{ meta: { regularMarketPrice: 4.5, currency: 'USD' } }] } },
+        data: '<p class="table_mid_item1 font_text">ADC12</p><p class="table_mid_item2"><b>23800</b></p><p class="table_mid_item3"><b>23800</b></p>',
       });
 
-    const metals = await PublicMarketDataService.fetchMetalPricesCny(6.76);
-    expect(metals.GOLD.price).toBeCloseTo(4345 * 6.76, 0);
-    expect(metals.SILVER.price).toBeCloseTo(64.7 * 6.76, 0);
-    expect(metals.COPPER.price).toBeGreaterThan(1000);
-    expect(metals.GOLD.source).toContain('gold-api');
-    expect(metals.SILVER.source).toContain('gold-api');
-  });
+    const metals = await PublicMarketDataService.fetchDomesticMetalPrices();
+    expect(metals.COPPER.price).toBe(110500);
+    expect(metals.COPPER.unit).toBe('¥/吨');
+    expect(metals.COPPER.source).toContain('长江现货');
 
-  test('fetchMetalPricesCny 拒绝过期金价后回退 Yahoo', async () => {
-    httpGet
-      .mockResolvedValueOnce({
-        status: 200,
-        data: { price: 2050, currency: 'USD', symbol: 'XAU' },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        data: { chart: { result: [{ meta: { regularMarketPrice: 4400, currency: 'USD' } }] } },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        data: { price: 64.7, currency: 'USD', symbol: 'XAG' },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        data: { chart: { result: [{ meta: { regularMarketPrice: 2500, currency: 'USD' } }] } },
-      })
-      .mockResolvedValueOnce({
-        status: 200,
-        data: { chart: { result: [{ meta: { regularMarketPrice: 4.5, currency: 'USD' } }] } },
-      });
+    expect(metals.SILVER.price).toBe(12.215);
+    expect(metals.SILVER.unit).toBe('¥/克');
 
-    const metals = await PublicMarketDataService.fetchMetalPricesCny(6.76);
-    expect(metals.GOLD.usdPrice).toBe(4400);
-    expect(metals.GOLD.source).toContain('yahoo');
+    expect(metals.GOLD.price).toBe(833.0);
+    expect(metals.GOLD.unit).toBe('¥/克');
+    expect(metals.GOLD.source).toContain('Au99.99');
+
+    expect(metals.ALUMINUM.price).toBe(23800);
+    expect(metals.ALUMINUM.unit).toBe('¥/吨');
+    expect(metals.ALUMINUM.source).toContain('楷鑫专用');
   });
 });

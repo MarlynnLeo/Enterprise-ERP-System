@@ -8,8 +8,14 @@ export const baseDataApi = {
   getCategories(params) {
     return api.get('/base-data/categories', { params })
   },
+  getCategory(id) {
+    return api.get(`/base-data/categories/${id}`)
+  },
   getUnits(params) {
     return api.get('/base-data/units', { params })
+  },
+  getUnit(id) {
+    return api.get(`/base-data/units/${id}`)
   },
 
   // 产品大类选项（树形结构）

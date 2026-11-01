@@ -14,6 +14,9 @@ const DocumentLinkService = require('../../services/business/DocumentLinkService
 const { DOCUMENT_LINK_TYPES: DocType } = require('../../constants/documentLinkTypes');
 const { toLocalDateString } = require('../../utils/dateUtils');
 const { isTruthyFlag } = require('../../utils/finance/settlementMath');
+const {
+  assertManualBankTransaction,
+} = require('../../services/finance/BankTransactionSourceGuard');
 
 function requirePositiveInteger(value, fieldName) {
   const parsed = Number.parseInt(value, 10);
@@ -65,20 +68,63 @@ function getBankBalanceDelta(transactionType, amount) {
   throw new Error(`不支持的交易类型: ${transactionType}`);
 }
 
-async function applyApprovedTransactionToBalance(connection, transaction) {
+async function lockBankAccounts(connection, accountIds) {
+  const accounts = new Map();
+  const ids = [...new Set(accountIds.map(Number))].sort((a, b) => a - b);
+  for (const accountId of ids) {
+    const [rows] = await connection.execute(
+      'SELECT id, bank_name, account_name, currency_code, current_balance, is_active FROM bank_accounts WHERE id = ? FOR UPDATE',
+      [accountId]
+    );
+    if (!rows.length) throw new Error('银行账户不存在或已停用');
+    accounts.set(accountId, rows[0]);
+  }
+  return accounts;
+}
+
+// Balance synchronization takes the account lock before current-reading its
+// journals. Keep every journal mutation in that order too. Account changes lock
+// both accounts in ID order, then recheck the journal after acquiring its lock.
+async function lockBankTransaction(connection, id, targetAccountId = null) {
+  const [locations] = await connection.execute(
+    'SELECT bank_account_id FROM bank_transactions WHERE id = ?',
+    [id]
+  );
+  if (!locations.length) throw new Error('银行交易不存在');
+  const originalAccountId = Number(locations[0].bank_account_id);
+  const accounts = await lockBankAccounts(connection, [
+    originalAccountId,
+    ...(targetAccountId ? [targetAccountId] : []),
+  ]);
+  const [rows] = await connection.execute(
+    `SELECT bt.id, bt.transaction_number, bt.bank_account_id, bt.transaction_date,
+            bt.transaction_type, bt.amount, bt.status, bt.is_reconciled, bt.gl_entry_id,
+            bt.created_by, bt.description, bt.reference_number, bt.related_party,
+            bt.category, bt.payment_method, bt.related_invoice_id,
+            bt.related_invoice_type, bt.tax_return_id
+       FROM bank_transactions bt WHERE bt.id = ? FOR UPDATE`,
+    [id]
+  );
+  if (!rows.length) throw new Error('银行交易不存在');
+  if (Number(rows[0].bank_account_id) !== originalAccountId) {
+    throw Object.assign(new Error('银行交易的账户已变更，请刷新后重试'), {
+      code: 'BANK_TRANSACTION_CHANGED',
+      statusCode: 400,
+    });
+  }
+  return { transaction: rows[0], accounts };
+}
+
+async function applyApprovedTransactionToBalance(connection, transaction, lockedAccount) {
   const amount = normalizePositiveAmount(transaction.amount, 'amount');
   const delta = getBankBalanceDelta(transaction.transaction_type, amount);
   const transactionDate = formatDateOnly(transaction.transaction_date);
 
-  const [accounts] = await connection.execute(
-    'SELECT id, current_balance FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE',
-    [transaction.bank_account_id]
-  );
-  if (accounts.length === 0) {
+  if (!lockedAccount || !isTruthyFlag(lockedAccount.is_active)) {
     throw new Error('银行账户不存在或已停用');
   }
 
-  const currentBalance = Number.parseFloat(accounts[0].current_balance || 0);
+  const currentBalance = Number.parseFloat(lockedAccount.current_balance || 0);
   if (delta < 0 && currentBalance < Math.abs(delta)) {
     throw new Error(
       `账户余额不足，当前余额: ${currentBalance.toFixed(2)}, 交易金额: ${amount.toFixed(2)}`
@@ -397,6 +443,16 @@ class BankTransactionModel {
       // 创建只能进入草稿，禁止通过请求载荷绕过提交/复核流程。
       const initialStatus = 'draft';
 
+      const bankAccount = (await lockBankAccounts(connection, [bankAccountId])).get(bankAccountId);
+      if (!isTruthyFlag(bankAccount.is_active)) {
+        throw new Error(`银行账户 "${bankAccount.account_name}" 已停用`);
+      }
+      if (String(bankAccount.currency_code || 'CNY').toUpperCase() !== 'CNY') {
+        throw new Error(
+          `银行账户 "${bankAccount.account_name}" 不是人民币账户，当前未启用本位币换算`
+        );
+      }
+
       let transactionNumber = String(transactionData.transaction_number || '').trim();
       if (!transactionNumber) {
         const CodeGeneratorService = require('../../services/business/CodeGeneratorService');
@@ -429,31 +485,17 @@ class BankTransactionModel {
 
       const transactionId = result.insertId;
 
-      // 检查银行账户是否存在
-      const [bankAccounts] = await connection.execute(
-        'SELECT id, bank_name, account_name, currency_code, current_balance, is_active FROM bank_accounts WHERE id = ? FOR UPDATE',
-        [bankAccountId]
-      );
-      if (bankAccounts.length === 0) {
-        throw new Error('银行账户不存在或已停用');
-      }
-      const bankAccount = bankAccounts[0];
-      if (!isTruthyFlag(bankAccount.is_active)) {
-        throw new Error(`银行账户 "${bankAccount.account_name}" 已停用`);
-      }
-      if (String(bankAccount.currency_code || 'CNY').toUpperCase() !== 'CNY') {
-        throw new Error(
-          `银行账户 "${bankAccount.account_name}" 不是人民币账户，当前未启用本位币换算`
-        );
-      }
-
       let newBalance = Number.parseFloat(bankAccount.current_balance || 0);
       if (initialStatus === 'approved') {
-        newBalance = await applyApprovedTransactionToBalance(connection, {
-          bank_account_id: bankAccountId,
-          transaction_type: transactionData.transaction_type,
-          amount,
-        });
+        newBalance = await applyApprovedTransactionToBalance(
+          connection,
+          {
+            bank_account_id: bankAccountId,
+            transaction_type: transactionData.transaction_type,
+            amount,
+          },
+          bankAccount
+        );
       }
 
       if (initialStatus === 'approved') {
@@ -499,9 +541,19 @@ class BankTransactionModel {
   static async getBankTransactionById(id) {
     try {
       const [transactions] = await db.pool.execute(
-        `SELECT t.*, b.account_name, b.bank_name
+        `SELECT t.id, t.transaction_number, t.bank_account_id, t.transaction_date, t.transaction_type, t.amount, t.reference_number, t.description, t.is_reconciled, t.reconciliation_date, t.related_party, t.created_at, t.updated_at, t.created_by, t.updated_by, t.related_invoice_id, t.related_invoice_type, t.tax_return_id, t.gl_entry_id, t.audit_status, t.auditor_id, t.audit_time, t.audit_remark, t.submitted_by, t.submitted_at, t.reconcile_confirmed_by, t.reconcile_confirmed_at, t.status, t.approved_by, t.approved_at, t.reject_reason, t.category, t.payment_method,
+                b.account_name,
+                b.bank_name,
+                CASE
+                  WHEN t.related_invoice_type = 'AR' THEN ar_inv.invoice_number
+                  WHEN t.related_invoice_type = 'AP' THEN ap_inv.invoice_number
+                  ELSE NULL
+                END as related_invoice_number,
+                t.category as transaction_category
          FROM bank_transactions t
          LEFT JOIN bank_accounts b ON t.bank_account_id = b.id
+         LEFT JOIN ar_invoices ar_inv ON t.related_invoice_id = ar_inv.id AND t.related_invoice_type = 'AR'
+         LEFT JOIN ap_invoices ap_inv ON t.related_invoice_id = ap_inv.id AND t.related_invoice_type = 'AP'
          WHERE t.id = ?`,
         [id]
       );
@@ -623,7 +675,7 @@ class BankTransactionModel {
           JOIN bank_transactions t ON t.id = page_transaction.id
           ${displayJoins}`;
       const dataQuery = `
-        SELECT t.*,
+        SELECT t.id, t.transaction_number, t.bank_account_id, t.transaction_date, t.transaction_type, t.amount, t.reference_number, t.description, t.is_reconciled, t.reconciliation_date, t.related_party, t.created_at, t.updated_at, t.created_by, t.updated_by, t.related_invoice_id, t.related_invoice_type, t.tax_return_id, t.gl_entry_id, t.audit_status, t.auditor_id, t.audit_time, t.audit_remark, t.submitted_by, t.submitted_at, t.reconcile_confirmed_by, t.reconcile_confirmed_at, t.status, t.approved_by, t.approved_at, t.reject_reason, t.category, t.payment_method,
                b.account_name,
                b.bank_name,
                CASE
@@ -669,25 +721,13 @@ class BankTransactionModel {
         ? requirePositiveInteger(transactionData.updated_by, 'updated_by')
         : null;
 
-      const [oldTransactions] = await connection.execute(
-        'SELECT bank_account_id, transaction_type, amount, status, is_reconciled FROM bank_transactions WHERE id = ? FOR UPDATE',
-        [transactionId]
+      const { transaction: oldTx } = await lockBankTransaction(
+        connection,
+        transactionId,
+        targetBankAccountId
       );
-
-      if (oldTransactions.length === 0) {
-        throw new Error('交易记录不存在');
-      }
-
-      const oldTx = oldTransactions[0];
       ensureEditableTransaction(oldTx);
       const bankAccountId = targetBankAccountId || oldTx.bank_account_id;
-
-      const [bankAccounts] = await connection.execute('SELECT id FROM bank_accounts WHERE id = ?', [
-        bankAccountId,
-      ]);
-      if (bankAccounts.length === 0) {
-        throw new Error('银行账户不存在或已停用');
-      }
 
       // 2. 更新交易记录。草稿/驳回流水尚未入账，不调整银行余额。
       await connection.execute(
@@ -749,17 +789,7 @@ class BankTransactionModel {
     try {
       await connection.beginTransaction();
 
-      // 1. 获取交易信息用于回滚余额
-      const [transactions] = await connection.execute(
-        'SELECT bank_account_id, transaction_type, amount, status, is_reconciled FROM bank_transactions WHERE id = ? FOR UPDATE',
-        [id]
-      );
-
-      if (transactions.length === 0) {
-        throw new Error('交易记录不存在');
-      }
-
-      const tx = transactions[0];
+      const { transaction: tx } = await lockBankTransaction(connection, id);
       ensureEditableTransaction(tx);
 
       // 2. 删除草稿/驳回交易。此类流水尚未入账，不需要回滚余额。
@@ -786,22 +816,15 @@ class BankTransactionModel {
     try {
       await connection.beginTransaction();
 
-      const [current] = await connection.execute(
-        'SELECT status, is_reconciled FROM bank_transactions WHERE id = ? FOR UPDATE',
-        [id]
-      );
-      if (current.length === 0) {
-        throw new Error('Bank transaction does not exist');
-      }
-
-      const currentStatus = normalizeStatus(current[0].status);
+      const { transaction: current } = await lockBankTransaction(connection, id);
+      const currentStatus = normalizeStatus(current.status);
       if (!EDITABLE_BANK_STATUSES.has(currentStatus)) {
         throw new Error(`Bank transaction status ${currentStatus} cannot be submitted`);
       }
       if (
-        current[0].is_reconciled === true ||
-        current[0].is_reconciled === 1 ||
-        current[0].is_reconciled === '1'
+        current.is_reconciled === true ||
+        current.is_reconciled === 1 ||
+        current.is_reconciled === '1'
       ) {
         throw new Error('Reconciled bank transactions cannot be submitted for audit');
       }
@@ -839,24 +862,10 @@ class BankTransactionModel {
     try {
       await connection.beginTransaction();
 
-      const [transactions] = await connection.execute(
-        `SELECT bt.id, bt.transaction_number, bt.bank_account_id, bt.transaction_date, bt.transaction_type,
-                bt.amount, bt.description, bt.related_party, bt.category, bt.payment_method,
-                bt.created_by, bt.status, bt.is_reconciled, bt.gl_entry_id,
-                ba.currency_code AS bank_currency_code
-         FROM bank_transactions bt
-         JOIN bank_accounts ba ON ba.id = bt.bank_account_id
-         WHERE bt.id = ?
-         FOR UPDATE`,
-        [id]
-      );
-      if (transactions.length === 0) {
-        throw new Error('银行交易不存在');
-      }
-
-      const transaction = transactions[0];
+      const { transaction, accounts } = await lockBankTransaction(connection, id);
+      const account = accounts.get(Number(transaction.bank_account_id));
       ensureAuditableTransaction(transaction);
-      if (String(transaction.bank_currency_code || 'CNY').toUpperCase() !== 'CNY') {
+      if (String(account.currency_code || 'CNY').toUpperCase() !== 'CNY') {
         throw new Error('非人民币银行交易当前不能审核入账');
       }
       if (Number(transaction.created_by) === Number(userId)) {
@@ -870,7 +879,7 @@ class BankTransactionModel {
         throw new Error('Reconciled bank transactions cannot be approved');
       }
 
-      const newBalance = await applyApprovedTransactionToBalance(connection, transaction);
+      const newBalance = await applyApprovedTransactionToBalance(connection, transaction, account);
       const entryInfo = await createApprovedBankTransactionGlEntry(connection, transaction, userId);
 
       const [result] = await connection.execute(
@@ -907,15 +916,9 @@ class BankTransactionModel {
     try {
       await connection.beginTransaction();
 
-      const [current] = await connection.execute(
-        'SELECT status, created_by FROM bank_transactions WHERE id = ? FOR UPDATE',
-        [id]
-      );
-      if (current.length === 0) {
-        throw new Error('Bank transaction does not exist');
-      }
-      ensureAuditableTransaction(current[0]);
-      if (Number(current[0].created_by) === Number(userId)) {
+      const { transaction: current } = await lockBankTransaction(connection, id);
+      ensureAuditableTransaction(current);
+      if (Number(current.created_by) === Number(userId)) {
         throw new Error('制单人不能复核自己的银行交易');
       }
 
@@ -955,19 +958,7 @@ class BankTransactionModel {
     try {
       await connection.beginTransaction();
 
-      const [rows] = await connection.execute(
-        `SELECT bt.id, bt.transaction_number, bt.bank_account_id, bt.transaction_date,
-                bt.transaction_type, bt.amount, bt.status, bt.is_reconciled, bt.gl_entry_id,
-                bt.created_by
-         FROM bank_transactions bt
-         WHERE bt.id = ?
-         FOR UPDATE`,
-        [id]
-      );
-      if (!rows.length) {
-        throw new Error('银行交易不存在');
-      }
-      const tx = rows[0];
+      const { transaction: tx, accounts } = await lockBankTransaction(connection, id);
       if (String(tx.status) !== 'approved') {
         throw new Error('仅已审核的银行交易可以作废冲销');
       }
@@ -975,20 +966,23 @@ class BankTransactionModel {
         throw new Error('已对账的银行交易请先取消对账后再作废');
       }
 
+      await assertManualBankTransaction(
+        connection,
+        tx,
+        getManualBankDocumentType(tx.transaction_type)
+      );
+
       // 反向回滚余额：对原 delta 取反
       const amount = normalizePositiveAmount(tx.amount, 'amount');
       const originalDelta = getBankBalanceDelta(tx.transaction_type, amount);
       const reverseDelta = -originalDelta;
       const transactionDate = formatDateOnly(tx.transaction_date);
 
-      const [accounts] = await connection.execute(
-        'SELECT id, current_balance FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE',
-        [tx.bank_account_id]
-      );
-      if (!accounts.length) {
+      const account = accounts.get(Number(tx.bank_account_id));
+      if (!isTruthyFlag(account.is_active)) {
         throw new Error('银行账户不存在或已停用');
       }
-      const currentBalance = Number.parseFloat(accounts[0].current_balance || 0);
+      const currentBalance = Number.parseFloat(account.current_balance || 0);
       if (reverseDelta < 0 && currentBalance < Math.abs(reverseDelta)) {
         throw new Error(
           `作废后账户余额不足，当前余额: ${currentBalance.toFixed(2)}，回滚金额: ${Math.abs(reverseDelta).toFixed(2)}`

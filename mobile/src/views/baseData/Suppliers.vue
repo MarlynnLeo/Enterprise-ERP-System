@@ -33,24 +33,24 @@
   const pageConfig = computed(() => ({
     title: '供应商管理',
     searchPlaceholder: '搜索供应商名称或联系人',
+    filterField: 'status',
     tags: [
       { label: '全部', value: 'all' },
-      { label: '战略供应商', value: 'strategic' },
-      { label: '普通供应商', value: 'normal' }
+      { label: '启用', value: 1 },
+      { label: '停用', value: 0 }
     ],
     stats: [
-      { label: '总供应商', field: 'total', icon: 'office-building', iconClass: 'bg-blue' },
-      { label: '合作中', field: 'active', icon: 'office-building', iconClass: 'bg-green' }
+      { label: '总供应商', field: 'total', icon: 'office-building', iconClass: 'bg-blue' }
     ],
     fields: {
       id: 'id',
       title: 'name',
-      subtitle: 'contact',
+      subtitle: 'contactPerson',
       icon: 'bank',
       details: [
-        { label: '联系电话', field: 'phone' },
+        { label: '联系电话', field: 'contactPhone' },
         { label: '地址', field: 'address' },
-        { label: '评级', field: 'rating' }
+        { label: '账期（天）', field: 'paymentTermDays' }
       ]
     },
     detailRoute: '/basedata/suppliers/:id'

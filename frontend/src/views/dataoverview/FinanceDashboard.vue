@@ -121,6 +121,7 @@
                 )
             "
           >
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column label="账户名称" prop="name" min-width="150" />
             <el-table-column label="账号" prop="accountNumber" min-width="180" />
             <el-table-column label="银行" prop="bank" min-width="120" />
@@ -141,7 +142,7 @@
       </el-col>
 
       <el-col :xs="24" :md="12">
-        <el-card class="dashboard-card" shadow="hover">
+        <el-card class="dashboard-card content-card" shadow="hover">
           <template #header>
             <div class="card-header">
               <span>重要财务指标</span>

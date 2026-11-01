@@ -9,7 +9,7 @@
     >
       <slot name="basic" />
       <el-form-item class="finance-query-card__actions">
-        <el-button type="primary" @click="handleSearch">{{ searchLabel }}</el-button>
+        <el-button type="primary" :loading="searchLoading" :disabled="searchLoading" @click="handleSearch">{{ searchLabel }}</el-button>
         <el-button @click="$emit('reset')">{{ resetLabel }}</el-button>
         <el-button
           v-if="hasAdvanced"
@@ -70,6 +70,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  searchLoading: {
+    type: Boolean,
+    default: false
+  },
   searchLabel: {
     type: String,
     default: '查询'
@@ -111,6 +115,7 @@ const isSearchInput = (target) => {
 };
 
 const handleSearch = () => {
+  if (props.searchLoading) return;
   emit('search');
 };
 
@@ -242,7 +247,14 @@ const advancedLeave = (element, done) => {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--module-action-gap, 12px);
+}
+
+/* Legacy width utilities must not leave short controls inside a full-width field. */
+.finance-query-card__basic :deep(.el-form-item:not(.finance-query-card__actions) .el-form-item__content > :is(.el-input, .el-select, .el-cascader, .el-date-editor, .el-input-number)),
+.finance-query-card__advanced :deep(.el-form-item .el-form-item__content > :is(.el-input, .el-select, .el-cascader, .el-date-editor, .el-input-number)) {
+  width: 100% !important;
+  max-width: 100%;
 }
 
 .finance-query-card__actions :deep(.el-button),
@@ -307,9 +319,30 @@ const advancedLeave = (element, done) => {
 
   .finance-query-card__basic :deep(.el-form-item:not(.finance-query-card__actions) .el-form-item__content),
   .finance-query-card__advanced :deep(.el-form-item .el-form-item__content) {
-    --finance-query-control-width: min(100%, 280px);
-    flex-basis: var(--finance-query-control-width);
-    width: var(--finance-query-control-width);
+    --finance-query-control-width: 100%;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .finance-query-card__basic :deep(.el-form-item:not(.finance-query-card__actions)),
+  .finance-query-card__advanced :deep(.el-form-item) {
+    flex: 1 1 100%;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .finance-query-card__basic :deep(.el-form-item__label),
+  .finance-query-card__advanced :deep(.el-form-item__label) {
+    justify-content: flex-start;
+    width: auto !important;
+    height: auto;
+    padding: 0;
+    margin-bottom: 6px;
+    line-height: 1.5;
   }
 
   .finance-query-card__actions {

@@ -6,8 +6,32 @@
 const db = require('../../config/db');
 const { logger } = require('../../utils/logger');
 const { softDelete } = require('../../utils/softDelete');
+const { mapKeysToSnake } = require('../../utils/fieldMap');
+const BusinessError = require('../../utils/BusinessError');
 
 class ActivityCostService {
+  normalizeActivityData(rawData = {}) {
+    const data = mapKeysToSnake(rawData);
+    const code = typeof data.code === 'string' ? data.code.trim() : '';
+    const name = typeof data.name === 'string' ? data.name.trim() : '';
+    if (!code || !name) throw new BusinessError('请填写作业编码和名称');
+    if (!this.getDriverTypes().some((item) => item.value === data.cost_driver_type)) {
+      throw new BusinessError('请选择有效的成本动因');
+    }
+    for (const field of ['cost_pool', 'driver_rate']) {
+      const value = data[field] === undefined ? 0 : Number(data[field]);
+      if (data[field] === null || data[field] === '' || !Number.isFinite(value) || value < 0) {
+        throw new BusinessError(
+          field === 'cost_pool' ? '成本池必须为非负金额' : '分配率必须为非负数'
+        );
+      }
+      data[field] = value;
+    }
+    const status = Number(data.status ?? 1);
+    if (![0, 1].includes(status)) throw new BusinessError('作业状态无效');
+    return { ...data, code, name, status };
+  }
+
   /**
    * 获取作业列表
    */
@@ -59,6 +83,7 @@ class ActivityCostService {
    * 创建作业
    */
   async createActivity(data) {
+    data = this.normalizeActivityData(data);
     const { code, name, description, cost_pool, cost_driver_type, driver_rate, status = 1 } = data;
 
     // 检查编码唯一性
@@ -91,6 +116,7 @@ class ActivityCostService {
    * 更新作业
    */
   async updateActivity(id, data) {
+    data = this.normalizeActivityData(data);
     const { code, name, description, cost_pool, cost_driver_type, driver_rate, status } = data;
 
     // 检查编码唯一性

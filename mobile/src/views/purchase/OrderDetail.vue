@@ -137,7 +137,7 @@
         <!-- draft(草稿): 提交审批、删除 -->
         <template v-if="order.status === 'draft'">
           <Button
-            v-permission="'purchase:orders:update'"
+            v-permission="'purchase:orders:submit'"
             type="success"
             size="large"
             round
@@ -164,31 +164,19 @@
           </Button>
         </template>
 
-        <!-- pending(待审批): 批准、驳回 -->
+        <!-- pending 的状态由审批实例更新 -->
         <template v-if="order.status === 'pending'">
           <Button
-            v-permission="'purchase:orders:update'"
+            v-permission="'system:workflow:use'"
             type="success"
             size="large"
             round
             block
-            @click="approveOrder"
+            @click="openApproval"
             :loading="actionLoading"
             style="margin-bottom: 10px"
           >
-            批准
-          </Button>
-          <Button
-            v-permission="'purchase:orders:update'"
-            type="warning"
-            size="large"
-            round
-            block
-            plain
-            @click="rejectOrder"
-            :loading="actionLoading"
-          >
-            驳回
+            查看审批流程
           </Button>
         </template>
 
@@ -228,10 +216,11 @@
 </template>
 
 <script setup>
-  import { ref, computed, onMounted } from 'vue'
+  import { ref, computed, watch, onBeforeUnmount } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
   import { NavBar, Icon, Button, Loading, Empty, showToast, showConfirmDialog } from 'vant'
   import { purchaseApi } from '@/api'
+  import { workflowApi } from '@/api/modules/workflow'
   import { extractApiData } from '@/utils/apiHelper'
   import { useAuthStore } from '@/stores/auth'
   import { canViewMaterialPrices, formatMaskedPrice } from '@/utils/priceVisibility'
@@ -244,20 +233,29 @@
   const orderItems = ref([])
   const loading = ref(true)
   const actionLoading = ref(false)
+  let detailRequest = 0
+  let disposed = false
+  const isCurrentOrder = (id) => !disposed && String(route.params.id) === String(id)
 
   // 获取订单详情
   const fetchOrderDetail = async () => {
+    const request = ++detailRequest
+    const orderId = route.params.id
+    const isCurrent = () => isCurrentOrder(orderId) && request === detailRequest
     try {
       loading.value = true
-      const orderId = route.params.id
+      order.value = null
+      orderItems.value = []
       const response = await purchaseApi.getOrder(orderId)
+      if (!isCurrent()) return
       order.value = extractApiData(response, null)
       orderItems.value = order.value?.items || []
     } catch (error) {
+      if (!isCurrent()) return
       console.error('获取采购订单详情失败:', error)
       showToast('获取采购订单详情失败')
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
   }
 
@@ -280,48 +278,44 @@
 
   // 草稿 → 提交审批 (draft → pending)
   const submitForApproval = async () => {
+    if (actionLoading.value || loading.value || !order.value) return
+    const orderId = order.value.id
+    actionLoading.value = true
     try {
       if (!hasSupplier.value) {
         showToast('请先编辑订单并设置供应商后再提交审批')
         return
       }
       await showConfirmDialog({ title: '提交审批', message: '确定提交该订单进行审批？' })
-      actionLoading.value = true
-      await purchaseApi.updateOrderStatus(order.value.id, 'pending')
+      if (!isCurrentOrder(orderId)) return
+      await purchaseApi.updateOrderStatus(orderId, 'pending')
+      if (!isCurrentOrder(orderId)) return
       showToast('已提交审批')
       await fetchOrderDetail()
     } catch (e) {
-      if (e !== 'cancel') showToast(getApiErrorMessage(e, '操作失败'))
+      if (isCurrentOrder(orderId) && e !== 'cancel' && e !== 'close') showToast(getApiErrorMessage(e, '操作失败'))
     } finally {
       actionLoading.value = false
     }
   }
 
-  // 待审批 → 批准 (pending → confirmed)
-  const approveOrder = async () => {
+  const openApproval = async () => {
+    if (actionLoading.value || loading.value || !order.value) return
+    const orderId = order.value.id
+    actionLoading.value = true
     try {
-      await showConfirmDialog({ title: '批准订单', message: '确定批准该采购订单？' })
-      actionLoading.value = true
-      await purchaseApi.updateOrderStatus(order.value.id, 'confirmed')
-      showToast('订单已批准')
-      await fetchOrderDetail()
+      const response = await workflowApi.getByBusiness('purchase_order', orderId)
+      if (!isCurrentOrder(orderId)) return
+      const instance = extractApiData(response, null)
+      if (!instance?.id) { showToast('未找到该订单的审批流程，请联系管理员'); return }
+      if ((instance.businessId != null && String(instance.businessId) !== String(orderId)) ||
+          (instance.businessType && instance.businessType !== 'purchase_order')) {
+        showToast('审批流程与当前采购订单不一致，请刷新后重试')
+        return
+      }
+      router.push({ path: '/workflow/approvals', query: { instanceId: String(instance.id) } })
     } catch (e) {
-      if (e !== 'cancel') showToast(getApiErrorMessage(e, '操作失败'))
-    } finally {
-      actionLoading.value = false
-    }
-  }
-
-  // 待审批 → 驳回 (pending → draft)
-  const rejectOrder = async () => {
-    try {
-      await showConfirmDialog({ title: '驳回订单', message: '确定驳回该采购订单？订单将退回草稿状态。' })
-      actionLoading.value = true
-      await purchaseApi.updateOrderStatus(order.value.id, 'draft')
-      showToast('订单已驳回')
-      await fetchOrderDetail()
-    } catch (e) {
-      if (e !== 'cancel') showToast(getApiErrorMessage(e, '操作失败'))
+      if (isCurrentOrder(orderId)) showToast(getApiErrorMessage(e, '获取审批流程失败'))
     } finally {
       actionLoading.value = false
     }
@@ -329,14 +323,18 @@
 
   // 草稿 → 删除
   const deleteOrder = async () => {
+    if (actionLoading.value || loading.value || !order.value) return
+    const orderId = order.value.id
+    actionLoading.value = true
     try {
       await showConfirmDialog({ title: '删除订单', message: '确定删除该采购订单？此操作无法恢复。' })
-      actionLoading.value = true
-      await purchaseApi.deleteOrder(order.value.id)
+      if (!isCurrentOrder(orderId)) return
+      await purchaseApi.deleteOrder(orderId)
+      if (!isCurrentOrder(orderId)) return
       showToast('订单已删除')
       router.back()
     } catch (e) {
-      if (e !== 'cancel') showToast(getApiErrorMessage(e, '删除失败'))
+      if (isCurrentOrder(orderId) && e !== 'cancel' && e !== 'close') showToast(getApiErrorMessage(e, '删除失败'))
     } finally {
       actionLoading.value = false
     }
@@ -394,9 +392,8 @@
     return new Date(dateTime).toLocaleString('zh-CN')
   }
 
-  onMounted(() => {
-    fetchOrderDetail()
-  })
+  watch(() => route.params.id, fetchOrderDetail, { immediate: true })
+  onBeforeUnmount(() => { disposed = true; detailRequest += 1 })
 </script>
 
 <style lang="scss" scoped>

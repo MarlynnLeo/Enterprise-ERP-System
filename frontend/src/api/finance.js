@@ -89,6 +89,8 @@ export const financeApi = {
   getEntryItems: (id) => api.get(`/finance/entries/${id}/items`),
   createEntry: (data) => api.post('/finance/entries', data),
   postEntry: (id) => api.patch(`/finance/entries/${id}/post`),
+  batchPostEntries: (ids) => api.post('/finance/entries/batch-post', { ids }),
+  batchApproveEntries: (ids) => api.post('/finance/entries/batch-approve', { ids }),
   reverseEntry: (id, data) => api.post(`/finance/entries/${id}/reverse`, data),
   deleteEntry: (id) => api.delete(`/finance/entries/${id}`),
 
@@ -254,6 +256,8 @@ export const financeApi = {
   voidPayment: (id, data) => api.post(`/finance/ap/payments/${id}/void`, data),
 
   tax: {
+    getPartyOptions: (params) => api.get('/finance/tax/party-options', { params }),
+    getPaymentAccounts: (params) => api.get('/finance/tax/payment-accounts', { params }),
     getRedLetterOriginals: (params) => api.get('/finance/tax/red-letter-originals', { params }),
     createRedLetter: (data) => api.post('/finance/tax/red-letter-invoices', data),
     getInvoices: (params) => api.get('/finance/tax/invoices', { params }),
@@ -311,6 +315,7 @@ export const financeApi = {
 
   cashTransactions: {
     getList: (params) => api.get('/finance/cash-transactions', { params }),
+    getOptions: () => api.get('/finance/cash-transactions/options'),
     getStats: (params) => api.get('/finance/cash-transactions/stats', { params }),
     create: (data) => api.post('/finance/cash-transactions', data),
     update: (id, data) => api.put(`/finance/cash-transactions/${id}`, data),
@@ -384,6 +389,8 @@ export const financeApi = {
     deleteSupplementReason: (id) => api.delete(`/finance/cost/supplement-reasons/${id}`),
     getGLAccounts: () => api.get('/finance/cost/gl-accounts'),
     getGLMappings: () => api.get('/finance/cost/gl-mappings'),
+    getClosingAccounts: () => api.get('/finance/cost/closing-accounts'),
+    saveClosingAccounts: (data) => api.put('/finance/cost/closing-accounts', data),
     saveGLMappings: (mappings) => api.post('/finance/cost/gl-mapping', { mappings }),
     getMaterialStandardCosts: (params) =>
       api.get('/finance/cost/material-standard-costs', { params }),
@@ -452,6 +459,7 @@ export const financeApi = {
   },
 
   // Expenses
+  getExpensePaymentAccounts: (params) => api.get('/finance/expenses/payment-accounts', { params }),
   getExpenses: (params) => api.get('/finance/expenses', { params }),
   getExpense: (id) => api.get(`/finance/expenses/${id}`),
   createExpense: (data) => api.post('/finance/expenses', data),
@@ -473,6 +481,7 @@ export const financeApi = {
 
   // Fixed assets
   getAssets: (params) => api.get('/finance/assets', { params }),
+  getAssetDisposalAccounts: (params) => api.get('/finance/assets/disposal-accounts', { params }),
   getAsset: (id) => api.get(`/finance/assets/${id}`),
   getAssetCostSources: (params) => api.get('/finance/assets/cost-sources', { params }),
   createAsset: (data) => api.post('/finance/assets', data),

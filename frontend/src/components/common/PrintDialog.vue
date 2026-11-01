@@ -6,7 +6,7 @@
     width="920px"
     :close-on-click-modal="false"
     :loading="loading"
-    @opened="onOpened"
+    @opened="fitPreviewText"
   >
     <div class="print-preview-container">
       <div v-if="error" class="error-message">
@@ -35,7 +35,8 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 
 import printService from '@/services/printService';
 import { autoFitPrintDocument } from '@/utils/printAutoFit'
@@ -68,6 +69,8 @@ const loading = ref(false);
 const error = ref('');
 const previewHtml = ref('');
 const previewIframe = ref(null);
+const previewSession = useDialogLoadSession(visible, loading)
+let fitTimer
 
 const fitPreviewText = () => {
   const previewDocument = previewIframe.value?.contentDocument
@@ -76,21 +79,25 @@ const fitPreviewText = () => {
 
 const onPreviewLoaded = () => {
   fitPreviewText()
-  setTimeout(fitPreviewText, 120)
+  clearTimeout(fitTimer)
+  fitTimer = setTimeout(fitPreviewText, 120)
 }
 
 const generatePreview = async () => {
-  loading.value = true;
-  error.value = '';
-  previewHtml.value = '';
+  const session = previewSession.begin()
+  if (!session) return
 
   try {
-    previewHtml.value = await printService.generateByDefaultTemplate(props.module, props.templateType, props.data);
+    const html = await printService.generateByDefaultTemplate(props.module, props.templateType, props.data);
+    if (!session.isCurrent()) return
+    previewHtml.value = html
+    error.value = ''
   } catch (err) {
+    if (!session.isCurrent()) return
     console.error('生成打印预览失败:', err);
     error.value = '生成打印预览失败，请检查模板配置或联系管理员';
   } finally {
-    loading.value = false;
+    session.finish()
   }
 };
 
@@ -101,15 +108,10 @@ const handlePrint = () => {
   }
 };
 
-const onOpened = () => {
-  generatePreview();
-};
-
-watch(() => props.data, () => {
-  if (visible.value) {
-    generatePreview();
-  }
-}, { deep: true });
+watch([() => props.modelValue, () => props.data, () => props.module, () => props.templateType], ([open]) => {
+  if (open) generatePreview()
+}, { deep: true, immediate: true });
+onBeforeUnmount(() => clearTimeout(fitTimer))
 </script>
 
 <style scoped>

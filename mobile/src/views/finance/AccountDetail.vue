@@ -13,10 +13,10 @@
     <div class="detail-body" v-if="account">
       <!-- 头部信息卡 -->
       <div class="detail-hero">
-        <div class="hero-accent" :class="getTypeClass(account.account_type)"></div>
+        <div class="hero-accent" :class="getTypeClass(account.accountType)"></div>
         <div class="hero-content">
           <div class="hero-top">
-            <span class="hero-code">{{ account.account_code }}</span>
+            <span class="hero-code">{{ account.accountCode }}</span>
             <span class="hero-type" :class="getTypeClass(account.accountType)">
               {{ account.accountType }}
             </span>
@@ -33,17 +33,17 @@
         <div class="balance-row">
           <div class="balance-item">
             <span class="bal-label">当前余额</span>
-            <span class="bal-value main">¥{{ formatMoney(account.balance || 0) }}</span>
+            <span class="bal-value main">{{ formatMoney(account.balance) }}</span>
           </div>
         </div>
         <div class="balance-row">
           <div class="balance-item">
-            <span class="bal-label">借方累计</span>
-            <span class="bal-value debit">¥{{ formatMoney(account.debitTotal || account.openingDebit || 0) }}</span>
+            <span class="bal-label">借方期初</span>
+            <span class="bal-value debit">{{ formatMoney(account.openingDebit) }}</span>
           </div>
           <div class="balance-item">
-            <span class="bal-label">贷方累计</span>
-            <span class="bal-value credit">¥{{ formatMoney(account.creditTotal || account.openingCredit || 0) }}</span>
+            <span class="bal-label">贷方期初</span>
+            <span class="bal-value credit">{{ formatMoney(account.openingCredit) }}</span>
           </div>
         </div>
       </div>
@@ -85,7 +85,7 @@
 
       <!-- 操作按钮 -->
       <div class="action-bar">
-        <Button type="primary" block round @click="editAccount">编辑科目</Button>
+        <Button v-permission="'finance:accounts:update'" type="primary" block round @click="editAccount">编辑科目</Button>
       </div>
     </div>
 
@@ -96,28 +96,30 @@
     </div>
 
     <!-- 错误状态 -->
-    <Empty v-else description="科目不存在或加载失败" />
+    <Empty v-else :description="errorMessage || '科目不存在'"><Button plain type="primary" @click="loadAccount">重新加载</Button></Empty>
+    <AccountFormPopup v-model:show="showEdit" :account="account" @saved="loadAccount" />
   </div>
 </template>
 
 <script setup>
   import { ref, watch } from 'vue'
-  import { useRoute, useRouter } from 'vue-router'
-  import { NavBar, Button, Loading, Empty, showToast } from 'vant'
+  import { useRoute } from 'vue-router'
+  import { NavBar, Button, Loading, Empty } from 'vant'
   import { financeApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
+  import AccountFormPopup from './AccountFormPopup.vue'
+  import { useFinanceDetail } from './useFinanceDetail'
+  import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
 
   const route = useRoute()
-  const router = useRouter()
-  const account = ref(null)
-  const loading = ref(true)
+  const auth = useAuthStore()
+  const showEdit = ref(false)
+  const { record: account, loading, errorMessage, reload: loadAccount, isCurrent } = useFinanceDetail(route, id => financeApi.getAccount(id), {
+    scope: path => /^\/finance\/gl\/accounts\/\d+$/.test(path), select: value => value?.account || value
+  })
+  watch(() => [route.path, route.params.id], () => { showEdit.value = false })
 
-  const formatMoney = (amount) => {
-    if (!amount) return '0.00'
-    return Number(amount).toLocaleString('zh-CN', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    })
-  }
+  const formatMoney = amount => formatFinanceMoney(amount, financeCurrency(account.value))
 
   const getTypeClass = (type) => {
     const map = {
@@ -131,33 +133,9 @@
     return map[type] || 'type-default'
   }
 
-  const loadAccount = async () => {
-    loading.value = true
-    account.value = null
-    try {
-      const id = route.params.id
-      if (!id) return
-      const response = await financeApi.getAccount(id)
-      const respData = response.data || response
-      account.value = respData.data?.account || respData.account || respData.data || respData
-    } catch (error) {
-      console.error('加载科目详情失败:', error)
-      showToast('加载失败')
-    } finally {
-      loading.value = false
-    }
-  }
-
   const editAccount = () => {
-    router.go(-1)
+    if (auth.hasPermission('finance:accounts:update') && isCurrent(account.value?.id)) showEdit.value = true
   }
-
-  // 监听路由参数变化，解决 KeepAlive 缓存导致首次导航不加载的问题
-  watch(() => route.params.id, (newId) => {
-    if (newId && route.path.includes('/finance/gl/accounts/')) {
-      loadAccount()
-    }
-  }, { immediate: true })
 </script>
 
 <style lang="scss" scoped>

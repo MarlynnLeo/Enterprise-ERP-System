@@ -3,14 +3,14 @@
     <NavBar title="请假申请" left-arrow @click-left="router.back()" />
     <div class="page-body">
       <CellGroup inset title="请假信息">
-        <Cell title="请假类型" is-link :value="form.type || '请选择'" @click="showTypePicker = true" />
-        <Cell title="开始日期" is-link :value="form.startDate || '请选择'" @click="showStartPicker = true" />
-        <Cell title="结束日期" is-link :value="form.endDate || '请选择'" @click="showEndPicker = true" />
-        <Field v-model="form.duration" label="请假天数" type="number" placeholder="请输入天数" />
-        <Field v-model="form.reason" type="textarea" rows="3" label="请假事由" placeholder="请输入请假原因" autosize />
+        <Cell title="请假类型" is-link :value="form.type || '请选择'" @click="!submitting && !completed && (showTypePicker = true)" />
+        <Cell title="开始日期" is-link :value="form.startDate || '请选择'" @click="!submitting && !completed && (showStartPicker = true)" />
+        <Cell title="结束日期" is-link :value="form.endDate || '请选择'" @click="!submitting && !completed && (showEndPicker = true)" />
+        <Field :disabled="submitting || completed" v-model="form.duration" label="请假天数" type="number" placeholder="请输入天数" />
+        <Field :disabled="submitting || completed" v-model="form.reason" type="textarea" rows="3" label="请假事由" placeholder="请输入请假原因" autosize />
       </CellGroup>
       <div class="submit-area">
-        <Button type="primary" block round :loading="submitting" @click="handleSubmit">提交申请</Button>
+        <Button type="primary" block round :loading="submitting" :disabled="completed" @click="handleSubmit">提交申请</Button>
       </div>
     </div>
 
@@ -31,15 +31,16 @@
   import { useRouter } from 'vue-router'
   import { NavBar, CellGroup, Cell, Field, Button, Popup, Picker, DatePicker, showToast } from 'vant'
   import { hrApi } from '@/api'
+  import { useHrSubmission } from './useHrSubmission'
 
   const router = useRouter()
-  const submitting = ref(false)
   const showTypePicker = ref(false)
   const showStartPicker = ref(false)
   const showEndPicker = ref(false)
   const startDate = ref([])
   const endDate = ref([])
-  const form = ref({ type: '', start_date: '', end_date: '', duration: '', reason: '' })
+  const form = ref({ type: '', startDate: '', endDate: '', duration: '', reason: '' })
+  const { submitting, completed, submit } = useHrSubmission(form)
 
   const leaveTypes = ['事假', '病假', '年假', '婚假', '产假', '丧假', '调休']
     .map((type) => ({ text: type, value: type }))
@@ -58,28 +59,16 @@
   }
 
   const handleSubmit = async () => {
+    if (submitting.value || completed.value) return
     if (!form.value.type) return showToast('请选择请假类型')
     if (!form.value.startDate) return showToast('请选择开始日期')
     if (!form.value.endDate) return showToast('请选择结束日期')
-    if (!Number(form.value.duration)) return showToast('请填写请假天数')
+    if (form.value.endDate < form.value.startDate) return showToast('结束日期不能早于开始日期')
+    const duration = Number(form.value.duration)
+    if (!Number.isFinite(duration) || duration <= 0) return showToast('请填写有效的请假天数')
     if (!form.value.reason.trim()) return showToast('请填写请假事由')
 
-    submitting.value = true
-    try {
-      const response = await hrApi.createLeaveRequest({
-        type: form.value.type,
-        start_date: form.value.startDate,
-        end_date: form.value.endDate,
-        duration: Number(form.value.duration),
-        reason: form.value.reason.trim()
-      })
-      showToast({ type: 'success', message: response?._message || '请假申请已提交' })
-      router.back()
-    } catch (error) {
-      console.error('提交请假申请失败:', error)
-    } finally {
-      submitting.value = false
-    }
+    await submit(snapshot => hrApi.createLeaveRequest({ ...snapshot, duration, reason: snapshot.reason.trim() }), '请假申请已提交')
   }
 </script>
 

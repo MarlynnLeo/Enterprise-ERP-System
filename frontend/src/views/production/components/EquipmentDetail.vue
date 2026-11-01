@@ -7,7 +7,7 @@
  */
 -->
 <template>
-  <div class="equipment-detail" v-loading="loading">
+  <div class="equipment-detail" :aria-busy="loading" :inert="loading || !active ? true : undefined">
     <el-row :gutter="20">
       <!-- 基本信息 -->
       <el-col :span="12">
@@ -188,7 +188,8 @@ import {
   getCommonStatusText,
   getCommonStatusColor,
 } from '@/constants/systemConstants'
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { parseResponseData } from '@/utils/responseParser'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -197,45 +198,47 @@ import { equipmentMonitoringAPI } from '@/api/modules/business/equipmentMonitori
 import { formatDateTime } from '@/utils/helpers/dateUtils'
 // Props
 const props = defineProps({
+  initialData: { type: Object, default: null },
+  initialHealth: { type: Object, default: null },
+  active: { type: Boolean, default: true },
   equipmentId: {
     type: [String, Number],
     required: true
   }
 })
 // Emits
-const _emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'loading'])
 // 响应式数据
 const loading = ref(false)
 const refreshing = ref(false)
-const equipment = ref({})
-const healthData = ref({})
+const equipment = ref(props.initialData || {})
+const healthData = ref(props.initialHealth || {})
+let requestVersion = 0
+const invalidate = () => { requestVersion += 1; loading.value = false; refreshing.value = false }
+watch(() => props.initialData, data => { if (data) { invalidate(); equipment.value = data } })
+watch(() => props.initialHealth, data => { if (data) healthData.value = data })
+watch(() => props.active, active => { if (!active) invalidate() }, { flush: 'sync' })
+watch(loading, value => emit('loading', value), { flush: 'sync' })
+onBeforeUnmount(invalidate)
 // 方法
-const fetchEquipmentDetail = async () => {
+const refreshCurrentData = async () => {
+  if (!props.active) return
+  const request = ++requestVersion
+  const isCurrent = () => request === requestVersion && props.active
   try {
     loading.value = true
-    const response = await equipmentMonitoringAPI.getEquipmentDetail(props.equipmentId)
-    equipment.value = response.data
-  } catch (error) {
-    ElMessage.error(`获取设备详情失败：${getApiErrorMessage(error, '请稍后重试')}`)
-  } finally {
-    loading.value = false
-  }
-}
-const fetchHealthData = async () => {
-  try {
-    const response = await equipmentMonitoringAPI.getEquipmentHealth(props.equipmentId)
-    healthData.value = response.data
-  } catch (error) {
-    console.error('获取健康数据失败:', error)
-  }
-}
-const refreshCurrentData = async () => {
-  try {
     refreshing.value = true
-    await fetchEquipmentDetail()
-    await fetchHealthData()
+    const [detail, health] = await Promise.all([
+      equipmentMonitoringAPI.getEquipmentDetail(props.equipmentId),
+      equipmentMonitoringAPI.getEquipmentHealth(props.equipmentId)
+    ])
+    if (!isCurrent()) return
+    equipment.value = parseResponseData(detail, {})
+    healthData.value = parseResponseData(health, {})
+  } catch (error) {
+    if (isCurrent()) ElMessage.error(`获取设备详情失败：${getApiErrorMessage(error, '请稍后重试')}`)
   } finally {
-    refreshing.value = false
+    if (isCurrent()) { loading.value = false; refreshing.value = false }
   }
 }
 const acknowledgeAlarm = async (alarmId) => {
@@ -324,12 +327,7 @@ const getAlarmLevelTagType = (level) => {
   return typeMap[level] || ''
 }
 // 生命周期
-onMounted(async () => {
-  await Promise.all([
-    fetchEquipmentDetail(),
-    fetchHealthData()
-  ])
-})
+onMounted(() => { if (!props.initialData) refreshCurrentData() })
 </script>
 <style scoped>
 .equipment-detail {
@@ -392,7 +390,7 @@ onMounted(async () => {
 .no-data {
   color: var(--color-text-placeholder);
   font-style: italic;
-}
+}
 :deep(.el-table__cell) {
   overflow: hidden;
   text-overflow: ellipsis;

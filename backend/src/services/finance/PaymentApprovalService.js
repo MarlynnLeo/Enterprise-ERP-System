@@ -51,7 +51,7 @@ class PaymentApprovalService {
       await connection.beginTransaction();
       const approverId = await resolveActorUserId(connection, actorId);
       const [[approval]] = await connection.execute(
-        'SELECT * FROM finance_payment_approvals WHERE id = ? FOR UPDATE',
+        'SELECT id, payment_ref, amount, threshold, approval_no, workflow_status, approved_by, skip_approval, remark, created_at, status, payment_id, supplier_id, invoice_id, invoice_ids, approved_at, created_by, used_at FROM finance_payment_approvals WHERE id = ? FOR UPDATE',
         [id]
       );
       if (!approval) throw approvalError('付款审批记录不存在', 'NOT_FOUND', 404);
@@ -83,7 +83,7 @@ class PaymentApprovalService {
       await connection.beginTransaction();
       const approverId = await resolveActorUserId(connection, actorId);
       const [[approval]] = await connection.execute(
-        'SELECT * FROM finance_payment_approvals WHERE id = ? FOR UPDATE',
+        'SELECT id, payment_ref, amount, threshold, approval_no, workflow_status, approved_by, skip_approval, remark, created_at, status, payment_id, supplier_id, invoice_id, invoice_ids, approved_at, created_by, used_at FROM finance_payment_approvals WHERE id = ? FOR UPDATE',
         [id]
       );
       if (!approval) throw approvalError('付款审批记录不存在', 'NOT_FOUND', 404);

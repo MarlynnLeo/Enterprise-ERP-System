@@ -4,7 +4,7 @@ import { formatLocalDate } from '@/utils/format';
  * @description 销售订单表单逻辑的组合式函数（从 SalesOrders.vue 抽取）
  * 包含：表单数据、验证规则、金额计算、物料操作、客户选择、提交逻辑
  */
-import { ref, reactive, computed, watch, nextTick } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onScopeDispose } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { salesApi, baseDataApi } from '@/api'
@@ -23,7 +23,7 @@ const toNumberOrNull = (value) => {
   if (isBlankAmount(value)) return null
   const normalized = typeof value === 'string' ? value.replace(/,/g, '') : value
   const number = Number(normalized)
-  return Number.isNaN(number) ? null : number
+  return Number.isFinite(number) ? number : null
 }
 const normalizeTaxRate = (rate, fallback = 0) => {
   const number = toNumberOrNull(rate)
@@ -75,7 +75,17 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
   // 对话框控制
   const dialogVisible = ref(false)
   const dialogLoading = ref(false)
+  const formSaving = ref(false)
   const dialogType = ref('add')
+  let formRequest = 0
+  const materialLookupRequests = new WeakMap()
+  watch(dialogVisible, visible => {
+    if (!visible) {
+      formRequest++
+      if (!formSaving.value) dialogLoading.value = false
+    }
+  }, { flush: 'sync' })
+  onScopeDispose(() => { formRequest++ }, true)
 
   // 表单引用
   const formRef = ref(null)
@@ -315,6 +325,9 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
   }
 
   const handleMaterialSelect = (item, index) => {
+    const row = form.items[index]
+    if (!row || !dialogVisible.value || dialogLoading.value || formSaving.value) return
+    materialLookupRequests.delete(row)
     const materialId = Number(item.id)
     if (!materialId || isNaN(materialId)) {
       console.error('物料ID无效:', item.id)
@@ -354,6 +367,9 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
   }
 
   const handleMaterialClear = (index) => {
+    const row = form.items[index]
+    if (!row || !dialogVisible.value || dialogLoading.value || formSaving.value) return
+    materialLookupRequests.delete(row)
     Object.assign(form.items[index], {
       materialId: '',
       code: '',
@@ -367,27 +383,41 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
       amount: 0,
       taxAmount: 0
     })
+    calculateTotalAmount()
+  }
+
+  const handleMaterialInput = (value, index) => {
+    const row = form.items[index]
+    if (row?.materialId && String(value || '') !== String(row.materialCode || '')) {
+      handleMaterialClear(index)
+      row.code = value
+    }
   }
 
   const handleMaterialEnter = async (index) => {
-    const inputCode = form.items[index].code?.trim()
+    const row = form.items[index]
+    if (!row || !dialogVisible.value || dialogLoading.value || formSaving.value) return
+    const inputCode = String(row.code || '').trim()
     if (!inputCode) { ElMessage.warning('请输入物料编码'); return }
-
-    let exactMatch = filteredProducts.value.find(m => {
-      const codeMatch = m.code === inputCode || m.code.toLowerCase() === inputCode.toLowerCase()
-      const specsMatch = m.specs === inputCode || m.specs?.toLowerCase() === inputCode.toLowerCase()
-      return codeMatch || specsMatch
-    })
+    const query = inputCode.toLowerCase()
+    const findExact = materials => {
+      const byCode = materials.filter(m => String(m.code || '').toLowerCase() === query)
+      if (byCode.length === 1) return byCode[0]
+      const bySpecs = materials.filter(m => String(m.specs || m.specification || '').toLowerCase() === query)
+      return bySpecs.length === 1 ? bySpecs[0] : null
+    }
+    let exactMatch = findExact(filteredProducts.value)
     if (exactMatch) { handleMaterialSelect(exactMatch, index); return }
-
+    const request = { form: formRequest, inputCode }
+    materialLookupRequests.set(row, request)
+    const isCurrent = () => dialogVisible.value && !dialogLoading.value && !formSaving.value &&
+      request.form === formRequest && materialLookupRequests.get(row) === request &&
+      form.items.includes(row) && String(row.code || '').trim() === inputCode
     try {
       const res = await baseDataApi.getMaterials({ keyword: inputCode, page: 1, pageSize: 20 })
+      if (!isCurrent()) return
       const materials = parseListData(res, { enableLog: false })
-      exactMatch = materials.find(m => {
-        const codeMatch = (m.code || '').toLowerCase() === inputCode.toLowerCase()
-        const specsMatch = (m.specs || m.specification || '').toLowerCase() === inputCode.toLowerCase()
-        return codeMatch || specsMatch
-      })
+      exactMatch = findExact(materials)
       if (exactMatch) {
         const materialItem = {
           id: exactMatch.id,
@@ -400,24 +430,11 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
           price: exactMatch.price ?? exactMatch.salePrice ?? exactMatch.salesPrice ?? null,
           taxRate: exactMatch.taxRate ?? null
         }
-        handleMaterialSelect(materialItem, index); return
+        handleMaterialSelect(materialItem, form.items.indexOf(row)); return
       }
-      if (filteredProducts.value.length > 0) {
-        const firstMaterial = filteredProducts.value[0]
-        const displayInfo = firstMaterial.specs ? `${firstMaterial.code} (${firstMaterial.specs})` : firstMaterial.code
-        ElMessage.info(`未找到精确匹配 "${inputCode}"，已自动选择: ${displayInfo}`)
-        handleMaterialSelect(firstMaterial, index); return
-      }
-      ElMessage.warning(`未找到包含 "${inputCode}" 的物料`)
+      ElMessage.warning(`未找到唯一匹配的物料 "${inputCode}"，请从搜索结果中选择`)
     } catch {
-      if (filteredProducts.value.length > 0) {
-        const firstMaterial = filteredProducts.value[0]
-        const displayInfo = firstMaterial.specs ? `${firstMaterial.code} (${firstMaterial.specs})` : firstMaterial.code
-        ElMessage.info(`已自动选择: ${displayInfo}`)
-        handleMaterialSelect(firstMaterial, index)
-      } else {
-        ElMessage.error('查找物料失败，请重试')
-      }
+      if (isCurrent()) ElMessage.error('查找物料失败，请重试')
     }
   }
 
@@ -435,34 +452,41 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
   // ========== 表单提交 ==========
 
   const handleSubmit = async () => {
-    if (!form.customerId) { ElMessage.error('请选择客户'); return }
-    if (form.items.length === 0) { ElMessage.error('请添加至少一项产品'); return }
-
-    const invalidItems = []
-    form.items.forEach((item, index) => { if (!item.materialId) invalidItems.push(index + 1) })
-    if (invalidItems.length > 0) {
-      ElMessage.error(`第 ${invalidItems.join(', ')} 行物料未选择，请选择物料后再提交`); return
-    }
-
-    const incompleteItems = []
-    form.items.forEach((item, index) => {
-      const quantity = Number(item.quantity)
-      if (!quantity || quantity <= 0) incompleteItems.push(index + 1)
-    })
-    if (incompleteItems.length > 0) {
-      ElMessage.error(`第 ${incompleteItems.join(', ')} 行数量不正确，请检查后再提交`); return
-    }
-
-    const missingPriceItems = []
-    form.items.forEach((item, index) => {
-      if (item.materialId && toNumberOrNull(item.unitPrice) === null) missingPriceItems.push(index + 1)
-    })
-    if (missingPriceItems.length > 0) {
-      ElMessage.error(`第 ${missingPriceItems.join(', ')} 行销售单价缺失，请确认价格权限或维护售价后再提交`)
-      return
-    }
-
+    if (!dialogVisible.value || !formRef.value || dialogLoading.value || formSaving.value) return
+    formSaving.value = true
+    dialogLoading.value = true
     try {
+      let valid
+      try { valid = await formRef.value.validate() } catch { return }
+      if (!valid) return
+      if (!form.customerId) { ElMessage.error('请选择客户'); return }
+      if (form.items.length === 0) { ElMessage.error('请添加至少一项产品'); return }
+
+      const invalidItems = []
+      form.items.forEach((item, index) => { if (!item.materialId) invalidItems.push(index + 1) })
+      if (invalidItems.length > 0) {
+        ElMessage.error(`第 ${invalidItems.join(', ')} 行物料未选择，请选择物料后再提交`); return
+      }
+
+      const incompleteItems = []
+      form.items.forEach((item, index) => {
+        const quantity = Number(item.quantity)
+        if (!Number.isSafeInteger(quantity) || quantity <= 0) incompleteItems.push(index + 1)
+      })
+      if (incompleteItems.length > 0) {
+        ElMessage.error(`第 ${incompleteItems.join(', ')} 行数量不正确，请检查后再提交`); return
+      }
+
+      const missingPriceItems = []
+      form.items.forEach((item, index) => {
+        const unitPrice = toNumberOrNull(item.unitPrice)
+        if (item.materialId && (unitPrice === null || unitPrice < 0)) missingPriceItems.push(index + 1)
+      })
+      if (missingPriceItems.length > 0) {
+        ElMessage.error(`第 ${missingPriceItems.join(', ')} 行销售单价缺失或无效，请确认价格权限或维护售价后再提交`)
+        return
+      }
+
       const insufficientItems = await checkInventory(form.items)
       let orderStatus
       let shouldGeneratePlans = false
@@ -497,7 +521,6 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
         }
       }
 
-      dialogLoading.value = true
       const contractCodeVal = form.contractCode || ''
       const customerIdVal = form.customerId
       const postData = {
@@ -552,18 +575,26 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
         console.error(`${action}订单失败:`, error)
         ElMessage.error(`${action}订单失败: ${getApiErrorMessage(error, '操作失败')}`)
       } finally {
-        dialogLoading.value = false
-        if (orderSaved && fetchDataCallback) await fetchDataCallback()
+        if (orderSaved && fetchDataCallback) {
+          try { await fetchDataCallback() }
+          catch { ElMessage.warning('订单已保存，列表刷新失败，请手动刷新页面') }
+        }
       }
     } catch (error) {
       console.error('提交过程中发生错误:', error)
       ElMessage.error('提交过程中发生错误: ' + (getApiErrorMessage(error, '未知错误')))
+    } finally {
+      formSaving.value = false
+      dialogLoading.value = false
     }
   }
 
   // ========== 新增/编辑入口 ==========
 
   const handleAdd = () => {
+    if (formSaving.value) return
+    formRequest++
+    dialogLoading.value = false
     dialogType.value = 'add'
     selectedCustomerOption.value = null
     refreshFilteredCustomers()
@@ -587,6 +618,8 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
   }
 
   const handleEdit = async (row) => {
+    if (formSaving.value) return
+    const request = ++formRequest
     dialogType.value = 'edit'
     selectedCustomerOption.value = null
     Object.keys(form).forEach(key => {
@@ -597,7 +630,9 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
     dialogLoading.value = true
     try {
       const response = await salesApi.getOrder(row.id)
+      if (request !== formRequest) return
       const orderDetail = response.data
+      if (!orderDetail?.id || String(orderDetail.id) !== String(row.id)) throw new Error('订单详情不完整，请重新打开')
       const contractCodeVal = orderDetail.contractCode || row.contractCode || ''
       const customerIdVal = orderDetail.customerId || row.customerId || ''
       const customerNameVal = orderDetail.customerName || row.customerName || row.customer || ''
@@ -630,6 +665,7 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
         if (!loadedCustomer) {
           try {
             const customerResponse = await baseDataApi.getCustomer(customerIdVal)
+            if (request !== formRequest) return
             if (customerResponse.data?.id) {
               selectedCustomerOption.value = mapCustomerOption(customerResponse.data)
               form.customerId = selectedCustomerOption.value.id
@@ -676,6 +712,7 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
         if (missingMaterialCodes.length > 0) {
           try {
             const materials = await getMaterialsByCodesInChunks(missingMaterialCodes)
+            if (request !== formRequest) return
             const materialsByCode = new Map(
               materials
                 .filter(material => material.code)
@@ -696,13 +733,18 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
         }
       }
     } catch (error) {
+      if (request !== formRequest) return
       console.error('获取订单详情失败:', error)
       ElMessage.error('获取订单详情失败，请重试')
+      form.id = ''
+      form.items = []
+      dialogVisible.value = false
       dialogLoading.value = false
       return
     } finally {
-      dialogLoading.value = false
+      if (request === formRequest) dialogLoading.value = false
     }
+    if (request !== formRequest) return
     calculateTotalAmount()
     filteredProducts.value = [...products.value]
     if (!form.customerId && form.customerName && Array.isArray(customers.value)) {
@@ -713,7 +755,7 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
 
   return {
     // 对话框控制
-    dialogVisible, dialogLoading, dialogType,
+    dialogVisible, dialogLoading, formSaving, dialogType,
     // 表单
     formRef, contractCodeInput, form, rules,
     // 客户
@@ -724,7 +766,7 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
     materialSelectRefs, quantityInputRefs,
     setMaterialSelectRef, setQuantityInputRef,
     addMaterial, removeMaterial,
-    fetchMaterialSuggestions, handleMaterialSelect, handleMaterialClear,
+    fetchMaterialSuggestions, handleMaterialSelect, handleMaterialClear, handleMaterialInput,
     handleMaterialEnter, handleQuantityEnter,
     // 金额
     calculateItemAmount, calculateTotalAmount, totalQuantity,

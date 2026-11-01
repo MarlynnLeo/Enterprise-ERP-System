@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="record-page">
     <NavBar :title="config.title" left-arrow @click-left="router.back()" />
 
@@ -37,24 +37,33 @@
       </CellGroup>
     </div>
 
-    <Empty v-else description="记录不存在或已被删除" />
+    <Empty v-else :description="loadError ? '加载失败，请重试' : '记录不存在或已被删除'">
+      <Button v-if="loadError" type="primary" @click="fetchRecord">重试加载</Button>
+    </Empty>
   </div>
 </template>
 
 <script setup>
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onBeforeUnmount, ref, watch } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
-  import { Cell, CellGroup, Empty, Loading, NavBar, Tag, showToast } from 'vant'
+  import { Button, Cell, CellGroup, Empty, Loading, NavBar, Tag, showToast } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { baseDataApi, qualityApi, systemApi } from '@/api'
-  import { extractApiData, extractApiList } from '@/utils/apiHelper'
+  import { extractApiData, extractApiPaginated } from '@/utils/apiHelper'
+  import { flattenTree } from '@/utils/treeData'
 
   const route = useRoute()
   const router = useRouter()
   const loading = ref(true)
   const record = ref(null)
+  const loadError = ref(false)
+  let requestId = 0
+  let disposed = false
+  onBeforeUnmount(() => { disposed = true; requestId++ })
 
   const statusMap = {
+    1: '启用',
+    0: '停用',
     active: '启用',
     inactive: '停用',
     normal: '正常',
@@ -62,7 +71,14 @@
     enabled: '启用',
     disabled: '停用'
   }
-  const bomStatusMap = { draft: '草稿', approved: '已审核', disabled: '已停用' }
+  const bomStatusMap = {
+    1: '已审核',
+    0: '草稿',
+    2: '历史版本',
+    draft: '草稿',
+    approved: '已审核',
+    disabled: '已停用'
+  }
   const inspectionTypeMap = { IQC: '来料检验', IPQC: '过程检验', FQC: '成品检验' }
   const permissionTypeMap = { menu: '菜单', button: '按钮', api: 'API', permission: '权限' }
 
@@ -72,26 +88,26 @@
       icon: 'label-o',
       titleField: 'name',
       subtitleField: 'code',
-      list: (params) => baseDataApi.getCategories(params),
+      get: (id) => baseDataApi.getCategory(id),
       fields: [
         { label: '分类编码', field: 'code' },
         { label: '分类名称', field: 'name' },
-        { label: '上级分类', field: 'parent_name' },
+        { label: '上级分类', field: 'parentName' },
         { label: '状态', field: 'status', map: statusMap },
-        { label: '说明', field: 'description' }
+        { label: '说明', field: 'remark' }
       ]
     },
     baseUnit: {
       title: '单位详情',
       icon: 'orders-o',
       titleField: 'name',
-      subtitleField: 'symbol',
-      list: (params) => baseDataApi.getUnits(params),
+      subtitleField: 'code',
+      get: (id) => baseDataApi.getUnit(id),
       fields: [
         { label: '单位名称', field: 'name' },
-        { label: '符号', field: 'symbol' },
+        { label: '单位编码', field: 'code' },
         { label: '状态', field: 'status', map: statusMap },
-        { label: '说明', field: 'description' }
+        { label: '说明', field: 'remark' }
       ]
     },
     baseLocation: {
@@ -103,27 +119,33 @@
       fields: [
         { label: '库位编码', field: 'code' },
         { label: '库位名称', field: 'name' },
-        { label: '所属仓库', field: 'warehouse_name' },
+        { label: '所属仓库', field: 'warehouseName' },
         { label: '库位类型', field: 'type' },
         { label: '状态', field: 'status', map: statusMap },
-        { label: '说明', field: 'description' }
+        { label: '说明', field: 'remark' }
       ]
     },
     baseBom: {
       title: 'BOM详情',
       icon: 'cog',
-      titleField: 'product_name',
-      subtitleField: 'bom_code',
+      titleField: (r) => r.productName || r.product_name || 'BOM详情',
+      subtitleField: (r) => r.productCode || r.product_code || '',
       get: (id) => baseDataApi.getBom(id),
       fields: [
-        { label: 'BOM编码', field: 'bom_code' },
-        { label: '产品', field: 'productName' },
+        { label: '产品编码', field: (r) => r.productCode || r.product_code || '—' },
+        { label: '产品名称', field: (r) => r.productName || r.product_name || '—' },
+        { label: '规格型号', field: (r) => r.productSpecs || r.product_specs || '—' },
         { label: '版本', field: 'version' },
-        { label: '组件数', field: 'component_count' },
+        {
+          label: '组件数',
+          field: (r) => `${r.details?.length ?? r.componentCount ?? r.component_count ?? 0} 项`
+        },
         { label: '状态', field: 'status', map: bomStatusMap },
-        { label: '备注', field: 'remark' }
+        { label: '创建人', field: (r) => r.createdBy || r.created_by || '—' },
+        { label: '创建时间', field: 'createdAt', type: 'datetime' },
+        { label: '备注', field: (r) => r.remark || '—' }
       ],
-      extraFields: [{ label: '组件明细', field: 'items', type: 'list' }]
+      extraFields: [{ label: '组件明细', field: 'details', type: 'list' }]
     },
     baseProcessTemplate: {
       title: '工序模板详情',
@@ -135,11 +157,11 @@
         { label: '模板编码', field: 'code' },
         { label: '模板名称', field: 'name' },
         { label: '适用产品', field: 'productName' },
-        { label: '工序数', field: 'step_count' },
+        { label: '工序数', field: record => record.details?.length ?? 0 },
         { label: '状态', field: 'status', map: statusMap },
         { label: '说明', field: 'description' }
       ],
-      extraFields: [{ label: '工序明细', field: 'steps', type: 'list' }]
+      extraFields: [{ label: '工序明细', field: 'details', type: 'list' }]
     },
     qualityTemplate: {
       title: '检验模板详情',
@@ -168,7 +190,7 @@
         { label: '部门名称', field: 'name' },
         { label: '上级部门', field: 'parentName' },
         { label: '负责人', field: 'managerName' },
-        { label: '人数', field: 'memberCount' },
+        { label: '人数', field: 'userCount' },
         { label: '状态', field: 'status', map: statusMap }
       ]
     },
@@ -233,8 +255,8 @@
 
   const statusType = computed(() => {
     const status = record.value?.status
-    if (['active', 'normal', 'approved', 'enabled'].includes(status)) return 'success'
-    if (['inactive', 'disabled', 'void'].includes(status)) return 'default'
+    if (['active', 'normal', 'approved', 'enabled', 1, '1'].includes(status)) return 'success'
+    if (['inactive', 'disabled', 'void', 0, '0'].includes(status)) return 'default'
     return 'primary'
   })
 
@@ -250,33 +272,48 @@
   const formatList = (value) => {
     if (!Array.isArray(value) || value.length === 0) return '-'
     return value
-      .map((item, index) => item.itemName || item.processName || item.materialName || `明细${index + 1}`)
+      .map((item, index) => item.itemName || item.processName || item.materialName || item.name || `明细${index + 1}`)
       .join('、')
   }
 
-  const findRecordFromList = async (id) => {
-    const response = await config.value.list({ page: 1, pageSize: 100, limit: 100 })
-    return extractApiList(response).find((item) => String(item.id || item.code) === String(id))
-  }
-
-  const fetchRecord = async () => {
-    loading.value = true
-    try {
-      const id = route.params.id
-      if (config.value.get) {
-        record.value = extractApiData(await config.value.get(id), null)
-      } else if (config.value.list) {
-        record.value = await findRecordFromList(id)
-      }
-    } catch (error) {
-      console.error('加载详情失败:', error)
-      showToast('加载详情失败')
-    } finally {
-      loading.value = false
+  const findRecordFromList = async (id, currentConfig, request) => {
+    const seen = new Set()
+    for (let page = 1; ; page++) {
+      const response = await currentConfig.list({ page, pageSize: 100, limit: 100 })
+      if (disposed || request !== requestId) return null
+      const parsed = extractApiPaginated(response, { totalFallback: -1 })
+      const rows = flattenTree(parsed.list)
+      const result = rows.find(item => String(item.id ?? item.code) === String(id))
+      if (result) return result
+      const additions = rows.filter(item => !seen.has(item.id ?? item.code))
+      rows.forEach(item => seen.add(item.id ?? item.code))
+      if (!parsed.list.length || !additions.length || (parsed.total >= 0 && seen.size >= parsed.total)) return null
     }
   }
 
-  onMounted(fetchRecord)
+  const fetchRecord = async () => {
+    const request = ++requestId
+    const currentConfig = config.value
+    const id = route.params.id
+    loading.value = true
+    loadError.value = false
+    record.value = null
+    try {
+      let result = null
+      if (currentConfig.get) result = extractApiData(await currentConfig.get(id), null)
+      else if (currentConfig.list) result = await findRecordFromList(id, currentConfig, request)
+      if (disposed || request !== requestId) return
+      record.value = result
+    } catch {
+      if (disposed || request !== requestId) return
+      loadError.value = true
+      showToast('加载详情失败')
+    } finally {
+      if (request === requestId) loading.value = false
+    }
+  }
+
+  watch(() => [route.meta.resource, route.params.id], fetchRecord, { immediate: true })
 </script>
 
 <style lang="scss" scoped>

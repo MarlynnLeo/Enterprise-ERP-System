@@ -177,19 +177,49 @@ module.exports = async function integrations(h) {
       { materialId: ctx.materialId, quantity: 2, price: 100, taxRate: 0.13 },
       { materialId: ctx.materialId, quantity: 3, price: 120, taxRate: 0.13 },
     ])), 201));
-    const items = ctx.splitPo.items.map((item, index) => ({ materialId: ctx.materialId, orderItemId: item.id, unitId: ctx.unitId,
-      orderedQuantity: Number(item.quantity), receivedQuantity: Number(item.quantity), qualifiedQuantity: Number(item.quantity), price: Number(item.price), taxRate: 0.13, batchNumber: `${prefix}-SPLIT-${index}` }));
-    ctx.splitReceipt = http(await call('post', '/api/purchase/receipts', { orderId: ctx.splitPo.id, supplierId: ctx.supplierId, warehouseId: ctx.locationId, receiptDate: today, receiver: prefix, remarks: prefix, items }, undefined, { 'Idempotency-Key': crypto.randomUUID() }), 201);
+    // The receipt API requires one order line and one arrival batch per
+    // document. Create real arrival inspections for both explicit PO lines;
+    // qualified quantities are only produced by successful inspection.
+    ctx.splitReceipts = [];
+    for (const [index, item] of ctx.splitPo.items.entries()) {
+      const quantity = Number(item.quantity);
+      const arrival = http(await call('post', `/api/purchase/orders/${ctx.splitPo.id}/receive-with-inspection`, { items: [{ materialId: ctx.materialId, orderItemId: item.id, receiveQuantity: quantity, batchNo: `${prefix}-SPLIT-${index}` }] }));
+      assert.equal(arrival.successCount, 1);
+      const inspection = arrival.inspections[0];
+      http(await call('put', `/api/quality/inspections/${inspection.id}`, { status: 'passed', qualifiedQuantity: quantity, unqualifiedQuantity: 0,
+        actualDate: today, inspectorId: ctx.actorId, inspectorName: prefix,
+        items: [{ itemName: '外观', standard: '完整', type: 'visual', method: '目视', result: 'OK', actualValue: '符合' }] }));
+      const source = need(await one("SELECT id FROM purchase_receipts WHERE inspection_id=? AND deleted_at IS NULL AND status<>'cancelled'", [inspection.id]), '拆行检验生成收货单');
+      const receipt = http(await call('get', `/api/purchase/receipts/${source.id}`));
+      assert.equal(Number(receipt.items[0].orderItemId), Number(item.id));
+      equalMoney(receipt.items[0].qualifiedQuantity, quantity);
+      ctx.splitReceipts.push(receipt);
+    }
   });
   await test('MATCH-SPLIT-LINES', '三单匹配', '同物料不同价格按订单明细匹配且金额不倍增', async () => {
-    ctx.splitMatch = http(await call('post', `/api/finance/integration/three-way-match/from-receipt/${need(ctx.splitReceipt, '拆行收货单').id}`, { remark: prefix }));
-    evidence(ctx.splitMatch); assert.equal(ctx.splitMatch.items.length, 2, '两条收货明细应匹配两条订单明细');
-    equalMoney(ctx.splitMatch.poAmount, 560); equalMoney(ctx.splitMatch.receiptAmount, 560); equalMoney(ctx.splitMatch.invoiceAmount, 560);
-    assert.deepEqual(ctx.splitMatch.items.map(i => Number(i.poPrice)), [100, 120]);
+    const receipts = need(ctx.splitReceipts, '拆行收货单'); assert.equal(receipts.length, 2);
+    ctx.splitMatches = [];
+    for (const [index, receipt] of receipts.entries()) {
+      const match = http(await call('post', `/api/finance/integration/three-way-match/from-receipt/${receipt.id}`, { remark: prefix }));
+      ctx.splitMatches.push(match); evidence(match);
+      assert.equal(match.items.length, 1, '每张收货单只能匹配自己的采购订单行');
+      const expected = index === 0 ? 200 : 360;
+      equalMoney(match.poAmount, expected); equalMoney(match.receiptAmount, expected); equalMoney(match.invoiceAmount, expected);
+    }
+    for (const key of ['poAmount', 'receiptAmount', 'invoiceAmount']) equalMoney(ctx.splitMatches.reduce((sum, match) => sum + Number(match[key]), 0), 560);
+    assert.deepEqual(ctx.splitMatches.flatMap(match => match.items.map(i => Number(i.poPrice))), [100, 120]);
   });
-  await test('MATCH-SPLIT-CLEANUP', '三单匹配', '取消拆行匹配测试草稿及未入库单据', async () => {
-    if (ctx.splitMatch) http(await call('post', `/api/finance/integration/three-way-match/${ctx.splitMatch.id}/cancel`, { reason: prefix }));
-    http(await call('put', `/api/purchase/receipts/${need(ctx.splitReceipt, '拆行收货').id}/status`, { status: 'cancelled' }));
-    http(await call('put', `/api/purchase/orders/${ctx.splitPo.id}/status`, { newStatus: 'cancelled' }));
+  await test('MATCH-SPLIT-CLEANUP', '三单匹配', '取消匹配及未入库收货，保留真实已到货采购来源', async () => {
+    for (const match of ctx.splitMatches || []) http(await call('post', `/api/finance/integration/three-way-match/${match.id}/cancel`, { reason: prefix }));
+    const receipts = need(ctx.splitReceipts, '拆行收货'); assert.equal(receipts.length, 2);
+    for (const receipt of receipts) {
+      http(await call('put', `/api/purchase/receipts/${receipt.id}/status`, { status: 'cancelled' }));
+      assert.equal((await one('SELECT status FROM purchase_receipts WHERE id=?', [receipt.id])).status, 'cancelled');
+    }
+    // A completed arrival inspection is retained even when its unposted
+    // receipt is cancelled. The PO cancellation guard must preserve it.
+    const response = await call('put', `/api/purchase/orders/${ctx.splitPo.id}/status`, { newStatus: 'cancelled' });
+    reject(response); assert.match(response.body.message, /已有收货或入库数量/);
+    assert.notEqual((await one('SELECT status FROM purchase_orders WHERE id=?', [ctx.splitPo.id])).status, 'cancelled');
   });
 };

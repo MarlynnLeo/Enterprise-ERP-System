@@ -85,7 +85,7 @@ async function originalInvoiceControl(connection, kind, invoice) {
   if (entries.length !== 1)
     throw new BusinessError(`美元发票 ${invoice.invoice_number} 缺少唯一原始已过账凭证，不能核销`);
   const [items] = await connection.execute(
-    'SELECT * FROM gl_entry_items WHERE entry_id = ? ORDER BY line_number, id LOCK IN SHARE MODE',
+    'SELECT id, entry_id, line_number, account_id, debit_amount, credit_amount, description, cost_center_id, project_id, created_at, updated_at, currency_code, exchange_rate, customer_id, supplier_id, employee_id, department_id, quantity, unit_name, unit_price, foreign_amount, base_rounding_adjustment, settlement_method, invoice_number, project_name, employee_source FROM gl_entry_items WHERE entry_id = ? ORDER BY line_number, id LOCK IN SHARE MODE',
     [entries[0].id]
   );
   const party = kind === 'ar' ? 'customer_id' : 'supplier_id';
@@ -129,7 +129,7 @@ async function prepareSettlementCurrency(connection, kind, data, rawItems) {
     rate = null;
   for (const invoiceId of [...ids].sort((a, b) => a - b)) {
     const [rows] = await connection.execute(
-      `SELECT * FROM ${kind}_invoices WHERE id = ? FOR UPDATE`,
+      `SELECT ${kind === 'ar' ? 'id, invoice_number, customer_invoice_number, customer_id, invoice_date, due_date, total_amount, amount_excluding_tax, tax_amount, tax_rate, paid_amount, balance_amount, currency_code, exchange_rate, status, terms, notes, source_type, source_id, created_by, updated_by, created_at, updated_at, approved_by, approved_at' : 'id, invoice_number, supplier_invoice_number, supplier_id, invoice_date, due_date, total_amount, amount_excluding_tax, tax_amount, tax_rate, paid_amount, balance_amount, currency_code, exchange_rate, status, terms, notes, created_at, updated_at, source_type, source_id, created_by, updated_by, approved_by, approved_at'} FROM ${kind}_invoices WHERE id = ? FOR UPDATE`,
       [invoiceId]
     );
     if (rows.length !== 1) throw new BusinessError('发票不存在或已被删除');

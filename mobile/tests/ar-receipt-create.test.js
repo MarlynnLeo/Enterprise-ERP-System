@@ -4,6 +4,7 @@ import { Form, Field, Cell, Button } from 'vant'
 import Receipt from '@/views/finance/CreateARReceipt.vue'
 
 const mocks = vi.hoisted(() => ({ invoices: vi.fn(), accounts: vi.fn(), create: vi.fn(), toast: vi.fn(), replace: vi.fn(), leave: vi.fn(), update: vi.fn() }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
 vi.mock('@/api', () => ({ financeApi: { getARUnpaidInvoices: mocks.invoices, getARReceiptAccounts: mocks.accounts, createARReceipt: mocks.create } }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ back: vi.fn(), replace: mocks.replace }), onBeforeRouteLeave: mocks.leave, onBeforeRouteUpdate: mocks.update }))
 vi.mock('vant', async original => ({ ...await original(), showToast: mocks.toast }))

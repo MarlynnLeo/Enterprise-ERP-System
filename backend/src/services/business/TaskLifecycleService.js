@@ -132,6 +132,7 @@ async function syncPlanStatus(planId, connection) {
        SUM(CASE WHEN status = 'pending'           THEN 1 ELSE 0 END) as pending_count,
        SUM(CASE WHEN status = 'allocated'          THEN 1 ELSE 0 END) as allocated_count,
        SUM(CASE WHEN status = 'material_issuing'   THEN 1 ELSE 0 END) as material_issuing_count,
+       SUM(CASE WHEN status = 'material_partial_issued' THEN 1 ELSE 0 END) as material_partial_issued_count,
        SUM(CASE WHEN status = 'preparing'          THEN 1 ELSE 0 END) as preparing_count,
        SUM(CASE WHEN status = 'material_issued'    THEN 1 ELSE 0 END) as material_issued_count,
        SUM(CASE WHEN status = 'in_progress'        THEN 1 ELSE 0 END) as in_progress_count,
@@ -171,6 +172,7 @@ async function syncPlanStatus(planId, connection) {
   } else if (
     stats.preparing_count > 0 ||
     stats.material_issuing_count > 0 ||
+    stats.material_partial_issued_count > 0 ||
     stats.allocated_count > 0
   ) {
     newPlanStatus = 'preparing';

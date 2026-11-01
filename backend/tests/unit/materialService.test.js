@@ -145,31 +145,38 @@ describe('materialService', () => {
   });
 
   describe('deleteMaterial', () => {
+    let connection;
+    beforeEach(() => {
+      connection = { query: jest.fn().mockImplementation(sql => Promise.resolve(sql.startsWith('SELECT id FROM materials') ? [[{ id: 1 }]] : [[{ count: 0 }]])), execute: jest.fn().mockResolvedValue([{ affectedRows: 1 }]), beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn() };
+      pool.getConnection.mockResolvedValue(connection);
+    });
     test('无引用时应成功软删除', async () => {
-      pool.query
-        .mockResolvedValueOnce([[{ count: 0 }]])  // BOM details check
-        .mockResolvedValueOnce([[{ count: 0 }]])  // BOM masters check
-        .mockResolvedValueOnce([[{ count: 0 }]]); // Inventory check
       softDelete.mockResolvedValueOnce();
 
       const result = await materialService.deleteMaterial(1);
       expect(result).toBe(true);
-      expect(softDelete).toHaveBeenCalledWith(pool, 'materials', 'id', 1);
-      expect(pool.execute).toHaveBeenCalledWith(
+      expect(softDelete).toHaveBeenCalledWith(connection, 'materials', 'id', 1);
+      expect(connection.execute).toHaveBeenCalledWith(
         expect.stringContaining('UPDATE materials SET code = CONCAT'),
         [1]
       );
+      expect(connection.commit).toHaveBeenCalledTimes(1);
+      expect(connection.rollback).not.toHaveBeenCalled();
+      expect(connection.release).toHaveBeenCalledTimes(1);
     });
 
     test('被 BOM 引用时应拒绝删除', async () => {
-      pool.query.mockResolvedValueOnce([[{ count: 3 }]]);
+      connection.query.mockResolvedValueOnce([[{ id: 1 }]]).mockResolvedValueOnce([[{ count: 3 }]]);
 
       await expect(materialService.deleteMaterial(1))
         .rejects.toThrow('该物料被BOM引用，不能删除');
+      expect(connection.rollback).toHaveBeenCalledTimes(1);
+      expect(softDelete).not.toHaveBeenCalled();
     });
 
     test('有库存时应拒绝删除', async () => {
-      pool.query
+      connection.query
+        .mockResolvedValueOnce([[{ id: 1 }]])
         .mockResolvedValueOnce([[{ count: 0 }]])
         .mockResolvedValueOnce([[{ count: 0 }]])
         .mockResolvedValueOnce([[{ count: 5 }]]);

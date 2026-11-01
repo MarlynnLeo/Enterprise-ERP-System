@@ -9,32 +9,33 @@
       </template>
     </PageHeader>
 
-    <el-card class="data-card">
+    <FinanceQueryCard v-if="viewMode === 'list'" :model="filters" :loading="loading" @search="handleSearch" @reset="resetSearch">
+      <template #basic>
+        <el-form-item label="关键字">
+          <el-input v-model="filters.keyword" placeholder="搜索员工/技能" clearable @clear="handleSearch" />
+        </el-form-item>
+      </template>
+      <template #advanced>
+        <el-form-item label="技能类别">
+          <el-select v-model="filters.skillCategory" placeholder="全部类别" clearable @change="handleSearch">
+            <el-option v-for="c in categories" :key="c" :label="c" :value="c" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="技能等级">
+          <el-select v-model="filters.level" placeholder="全部等级" clearable @change="handleSearch">
+            <el-option label="初学" value="beginner" />
+            <el-option label="中级" value="intermediate" />
+            <el-option label="高级" value="advanced" />
+            <el-option label="专家" value="expert" />
+          </el-select>
+        </el-form-item>
+      </template>
+    </FinanceQueryCard>
+
+    <el-card class="data-card journal-card">
       <!-- 列表视图 -->
       <template v-if="viewMode === 'list'">
-        <div class="filter-bar mb-md">
-          <el-row :gutter="12">
-            <el-col :span="5">
-              <el-input v-model="filters.keyword" placeholder="搜索员工/技能" clearable @clear="fetchData" @keyup.enter="fetchData" />
-            </el-col>
-            <el-col :span="4">
-              <el-select v-model="filters.skillCategory" placeholder="技能类别" clearable @change="fetchData" class="w-full">
-                <el-option v-for="c in categories" :key="c" :label="c" :value="c" />
-              </el-select>
-            </el-col>
-            <el-col :span="4">
-              <el-select v-model="filters.level" placeholder="技能等级" clearable @change="fetchData" class="w-full">
-                <el-option label="初学" value="beginner" />
-                <el-option label="中级" value="intermediate" />
-                <el-option label="高级" value="advanced" />
-                <el-option label="专家" value="expert" />
-              </el-select>
-            </el-col>
-            <el-col :span="2"><el-button @click="fetchData">查询</el-button></el-col>
-          </el-row>
-        </div>
-
-        <el-table :data="tableData" v-loading="loading" border stripe>
+        <BusinessTable title="员工技能矩阵" :loading="loading" :data="tableData" v-loading="loading" border stripe :batch-actions="batchActions" :batch-loading="saving" :batch-refresh="fetchData">
           <el-table-column prop="employeeName" label="员工姓名" width="120" />
           <el-table-column prop="departmentName" label="部门" width="120" />
           <el-table-column prop="skillName" label="技能名称" min-width="150" />
@@ -52,8 +53,7 @@
               <span :class="isExpired(row.expiryDate) ? 'text-danger' : ''">{{ row.expiryDate || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" min-width="200" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-            <template #default="{ row }">
+          <template #actions="{ row }">
               <el-button type="primary" size="small" v-permission="'hr:skills:update'" @click="openForm(row)">
                 <el-icon><Edit /></el-icon> 编辑
               </el-button>
@@ -61,18 +61,18 @@
                 <el-icon><Delete /></el-icon> 删除
               </el-button>
             </template>
-          </el-table-column>
-        </el-table>
+        </BusinessTable>
 
         <div class="pagination-container">
-          <el-pagination :page-sizes="PAGE_SIZE_OPTIONS" v-model:current-page="page" v-model:page-size="pageSize" :total="total" layout="total, prev, pager, next" @change="fetchData" />
+          <el-pagination :page-sizes="PAGE_SIZE_OPTIONS" v-model:current-page="page" v-model:page-size="pageSize" :total="total" layout="total, sizes, prev, pager, next" @size-change="handleSearch" @current-change="fetchData" />
         </div>
       </template>
 
       <!-- 矩阵视图 -->
       <template v-if="viewMode === 'matrix'">
         <div v-loading="matrixLoading" class="matrix-container">
-          <el-table :data="matrixData.employees" border stripe v-if="matrixData.employees?.length">
+          <el-table class="journal-table" :data="matrixData.employees" border stripe v-if="matrixData.employees?.length">
+            <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="employeeName" label="员工" width="120" fixed />
             <el-table-column prop="departmentName" label="部门" width="100" fixed />
             <el-table-column v-for="skill in matrixData.skills" :key="skill" :label="skill" min-width="100" align="center">
@@ -102,8 +102,11 @@
       :title="editId ? '编辑技能' : '新增技能'"
       mode="form"
       width="550px"
+      :close-on-press-escape="!saving"
+      :show-close="!saving"
+      :before-close="done => { if (!saving) done() }"
     >
-      <el-form :model="form" label-width="100px">
+      <el-form :model="form" label-width="100px" :disabled="saving">
         <el-form-item label="员工ID" required v-if="!editId">
           <el-input v-model="form.userId" type="number" placeholder="输入员工用户ID" />
         </el-form-item>
@@ -143,7 +146,7 @@
         <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="2" /></el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="formVis = false">取消</el-button>
+        <el-button :disabled="saving" @click="formVis = false">取消</el-button>
         <el-button
           type="primary"
           v-permission="editId ? 'hr:skills:update' : 'hr:skills:create'"
@@ -159,7 +162,7 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, onMounted, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Edit, Delete } from '@element-plus/icons-vue'
@@ -181,24 +184,40 @@ const matrixData = ref({ employees: [], skills: [] })
 const filters = ref({ keyword: '', skillCategory: '', level: '' })
 
 const form = ref({
-  user_id: '', skill_name: '', skill_category: '', level: 'beginner',
-  certified_date: null, expiry_date: null, certificate_no: '', remark: '',
+  userId: '', skillName: '', skillCategory: '', level: 'beginner',
+  certifiedDate: null, expiryDate: null, certificateNo: '', remark: '',
 })
 
 const levelLabel = { beginner: '初学', intermediate: '中级', advanced: '高级', expert: '专家' }
 const levelTag = { beginner: 'info', intermediate: 'primary', advanced: 'warning', expert: 'success' }
 
 const isExpired = (date) => date && new Date(date) < new Date()
+let listRequest = 0, matrixRequest = 0
+let disposed = false
+onBeforeUnmount(() => { disposed = true; listRequest++; matrixRequest++ })
 
 const fetchData = async () => {
+  const request = ++listRequest
   loading.value = true
+  tableData.value = []
   try {
     const res = await employeeSkillApi.getList({ page: page.value, pageSize: pageSize.value, ...filters.value })
+    if (disposed || request !== listRequest) return
     const data = res.data || res
     tableData.value = data.list || []
     total.value = data.total || 0
-  } catch { ElMessage.error('加载失败') }
-  finally { loading.value = false }
+  } catch { if (!disposed && request === listRequest) ElMessage.error('加载失败') }
+  finally { if (request === listRequest) loading.value = false }
+}
+
+const handleSearch = () => {
+  page.value = 1
+  return fetchData()
+}
+
+const resetSearch = () => {
+  filters.value = { keyword: '', skillCategory: '', level: '' }
+  return handleSearch()
 }
 
 const fetchCategories = async () => {
@@ -209,37 +228,44 @@ const fetchCategories = async () => {
 }
 
 const fetchMatrix = async () => {
+  const request = ++matrixRequest
   matrixLoading.value = true
+  matrixData.value = { employees: [], skills: [] }
   try {
     const res = await employeeSkillApi.getMatrix()
+    if (disposed || request !== matrixRequest) return
     matrixData.value = res.data || res || { employees: [], skills: [] }
-  } catch { ElMessage.error('加载矩阵失败') }
-  finally { matrixLoading.value = false }
+  } catch { if (!disposed && request === matrixRequest) ElMessage.error('加载矩阵失败') }
+  finally { if (request === matrixRequest) matrixLoading.value = false }
 }
 
 watch(viewMode, (v) => { if (v === 'matrix') fetchMatrix() })
 
 const openForm = (row) => {
+  if (saving.value) return
   if (row) {
     editId.value = row.id
     form.value = { ...row }
   } else {
     editId.value = null
-    form.value = { user_id: '', skill_name: '', skill_category: '', level: 'beginner', certified_date: null, expiry_date: null, certificate_no: '', remark: '' }
+    form.value = { userId: '', skillName: '', skillCategory: '', level: 'beginner', certifiedDate: null, expiryDate: null, certificateNo: '', remark: '' }
   }
   formVis.value = true
 }
 
 const submitForm = async () => {
-  if (!form.value.skill_name?.trim()) return ElMessage.warning('请填写技能名称')
-  if (!form.value.skill_category?.trim()) return ElMessage.warning('请填写技能类别')
+  if (saving.value) return
+  if (!form.value.skillName?.trim()) return ElMessage.warning('请填写技能名称')
+  if (!form.value.skillCategory?.trim()) return ElMessage.warning('请填写技能类别')
+  if (!editId.value && (!Number.isSafeInteger(Number(form.value.userId)) || Number(form.value.userId) <= 0)) return ElMessage.warning('请输入有效的员工用户ID')
+  if (form.value.certifiedDate && form.value.expiryDate && form.value.expiryDate < form.value.certifiedDate) return ElMessage.warning('到期日期不能早于认证日期')
   saving.value = true
   try {
+    const payload = { ...form.value, skillName: form.value.skillName.trim(), skillCategory: form.value.skillCategory.trim() }
     if (editId.value) {
-      await employeeSkillApi.update(editId.value, form.value)
+      await employeeSkillApi.update(editId.value, payload)
     } else {
-      if (!form.value.userId) return ElMessage.warning('请输入员工ID')
-      await employeeSkillApi.create(form.value)
+      await employeeSkillApi.create(payload)
     }
     ElMessage.success(editId.value ? '更新成功' : '创建成功')
     formVis.value = false
@@ -250,15 +276,21 @@ const submitForm = async () => {
 }
 
 const handleDelete = async (id) => {
-  await ElMessageBox.confirm('确定删除此技能记录？', '确认')
+  if (saving.value) return
+  saving.value = true
   try {
+    await ElMessageBox.confirm('确定删除此技能记录？', '确认')
     await employeeSkillApi.delete(id)
     ElMessage.success('删除成功')
     fetchData()
-  } catch { ElMessage.error('删除失败') }
+  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error('删除失败') }
+  finally { saving.value = false }
 }
 
 onMounted(() => { fetchData(); fetchCategories() })
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'hr:skills:delete', execute: row => employeeSkillApi.delete(row.id) }
+]
 </script>
 
 <style scoped>

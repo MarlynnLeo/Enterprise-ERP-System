@@ -2,6 +2,8 @@ const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
 const ExcelJS = require('exceljs');
 const { softDelete } = require('../utils/softDelete');
+const { paymentTerm, simpleInput, status: enabledStatus } = require('./masterDataInput');
+const masterDataCodeTransaction = require('./masterDataCodeTransaction');
 
 const supplierService = {
   async getAllSuppliers(page = 1, pageSize = 10, filters = {}) {
@@ -16,9 +18,10 @@ const supplierService = {
       const params = [];
 
       // 关键字搜索（同时搜索编码和名称）
-      if (filters.keyword) {
-        whereClause += ' AND (code LIKE ? OR name LIKE ?)';
-        params.push(`%${filters.keyword}%`, `%${filters.keyword}%`);
+      const keyword = filters.keyword || filters.search;
+      if (keyword) {
+        whereClause += ' AND (code LIKE ? OR name LIKE ? OR contact_person LIKE ?)';
+        params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
       }
       if (filters.code) {
         whereClause += ' AND code LIKE ?';
@@ -77,48 +80,43 @@ const supplierService = {
 
   async createSupplier(data) {
     try {
+      data = simpleInput(data, true);
       // 生成供应商编码
       const date = new Date();
       const year = date.getFullYear().toString().slice(-2);
       const month = (date.getMonth() + 1).toString().padStart(2, '0');
-      const [maxCodeResult] = await pool.query(
-        'SELECT MAX(code) as maxCode FROM suppliers WHERE code LIKE ?',
-        [`GYS${year}${month}%`]
-      );
-
-      let sequence = '001';
-      if (maxCodeResult[0].maxCode) {
-        const currentSequence = parseInt(maxCodeResult[0].maxCode.slice(-3));
-        sequence = (currentSequence + 1).toString().padStart(3, '0');
-      }
-
-      const code = `GYS${year}${month}${sequence}`;
 
       const paymentTermDays =
         data.payment_term_days != null && data.payment_term_days !== ''
-          ? Math.max(0, Math.min(3650, parseInt(data.payment_term_days, 10) || 30))
+          ? paymentTerm(data.payment_term_days)
           : 30;
 
-      const [result] = await pool.query(
-        'INSERT INTO suppliers (code, name, contact_person, contact_phone, email, address, status, payment_term_days, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [
-          code,
-          data.name,
-          data.contact_person,
-          data.contact_phone,
-          data.email,
-          data.address,
-          data.status,
-          paymentTermDays,
-          data.remark,
-        ]
-      );
+      return await masterDataCodeTransaction(
+        { table: 'suppliers', prefix: `GYS${year}${month}`, width: 3 },
+        async (connection, code) => {
+          const [result] = await connection.query(
+            'INSERT INTO suppliers (code, name, contact_person, contact_phone, email, address, status, payment_term_days, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [
+              code,
+              data.name,
+              data.contact_person,
+              data.contact_phone,
+              data.email,
+              data.address,
+              data.status,
+              paymentTermDays,
+              data.remark,
+            ]
+          );
 
-      return {
-        id: result.insertId,
-        code,
-        ...data,
-      };
+          return {
+            ...data,
+            id: result.insertId,
+            code,
+            payment_term_days: paymentTermDays,
+          };
+        }
+      );
     } catch (error) {
       logger.error('创建供应商失败:', error);
       throw error;
@@ -127,6 +125,7 @@ const supplierService = {
 
   async updateSupplier(id, data) {
     try {
+      data = simpleInput(data);
       // 验证供应商是否存在
       const [existingSuppliers] = await pool.query(
         'SELECT id, code, name, contact_person, contact_phone, email, address, status, payment_term_days, remark, created_at, updated_at, deleted_at FROM suppliers WHERE id = ? AND deleted_at IS NULL',
@@ -148,7 +147,7 @@ const supplierService = {
           data.payment_term_days !== undefined &&
           data.payment_term_days !== null &&
           data.payment_term_days !== ''
-            ? Math.max(0, Math.min(3650, parseInt(data.payment_term_days, 10) || 0))
+            ? paymentTerm(data.payment_term_days)
             : data.payment_term_days === null
               ? null
               : undefined,
@@ -270,7 +269,7 @@ const supplierService = {
               contact_phone: supplier.contact_phone || null,
               email: supplier.email || '',
               address: supplier.address || '',
-              status: supplier.status !== undefined ? Number(supplier.status) : 1,
+              status: supplier.status !== undefined ? enabledStatus(supplier.status) : 1,
               remark: supplier.remark || '',
             };
 
@@ -299,7 +298,7 @@ const supplierService = {
               contact_phone: supplier.contact_phone,
               email: supplier.email || '',
               address: supplier.address || '',
-              status: supplier.status !== undefined ? Number(supplier.status) : 1,
+              status: supplier.status !== undefined ? enabledStatus(supplier.status) : 1,
               remark: supplier.remark || '',
             };
 

@@ -42,7 +42,7 @@
       },
 
       details: [
-        { label: '请假类型', field: 'leave_type' },
+        { label: '请假类型', field: 'leaveType' },
         { label: '请假天数', field: 'duration', suffix: '天' },
         { label: '部门', field: 'departmentName' }
       ],
@@ -57,7 +57,7 @@
     },
 
     headerActions: [
-      { icon: 'plus', label: '发起请假', action: 'create', path: '/hr/leave/create' }
+      { icon: 'plus', label: '发起请假', action: 'create', permission: ['hr:attendance:create', 'hr:attendance:update'], path: '/hr/leave/create' }
     ]
   }))
 

@@ -41,145 +41,279 @@
       </template>
     </FinanceQueryCard>
 
-    <el-card class="data-card table-card" shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>纳税申报列表</span>
-          <el-button v-permission="'finance:tax:create'" type="primary" @click="handleCreate" :icon="Plus">新增申报</el-button>
+    <!-- 4联统计指标卡片（对标 Entries.vue 序时簿风格） -->
+    <div class="statistics-row">
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ returnStats.totalCount }}</div>
+        <div class="stat-label">申报记录总数</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-primary">{{ returnStats.draftCount }}</div>
+        <div class="stat-label">草稿待申报</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-danger">{{ formatAmount(returnStats.totalPayable) }}</div>
+        <div class="stat-label">累计应纳税额</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
+        <div class="stat-value text-success">{{ formatAmount(returnStats.totalPaid) }}</div>
+        <div class="stat-label">已缴纳税额总计</div>
+      </el-card>
+    </div>
+
+    <!-- 序时簿主体卡片 -->
+    <el-card class="data-card journal-card" shadow="never">
+      <!-- 序时簿工具栏 -->
+      <div class="journal-toolbar">
+        <div class="journal-heading">
+          <strong>纳税申报序时台账</strong>
+          <span class="journal-hint">序时管理企业增值税、所得税申报记录与税款缴纳流转，单击行选中申报单办理业务</span>
         </div>
-      </template>
-      <el-table
-        :data="tableData"
-        v-loading="loading"
-        border
-        stripe
-        class="table-row-click w-full"
-        :height="tableHeight"
-      
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
-        <el-table-column type="index" label="序号" width="60" />
-        <el-table-column prop="returnPeriod" label="申报期间" width="120" />
-        <el-table-column prop="returnType" label="申报类型" width="120">
-          <template #default="{ row }">
-            <el-tag :type="getReturnTypeColor(row.returnType)">
-              {{ row.returnType }}
+        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+          <el-button
+            v-permission="'finance:tax:create'"
+            type="primary"
+            size="small"
+            :icon="Plus"
+            @click="handleCreate"
+          >
+            新增申报
+          </el-button>
+          <el-button
+            v-if="selectedReturn"
+            size="small"
+            :icon="View"
+            @click="handleView(selectedReturn)"
+          >
+            查看详情
+          </el-button>
+          <el-button
+            v-if="selectedReturn && selectedReturn.status === '草稿'"
+            v-permission="'finance:tax:update'"
+            type="success"
+            plain
+            size="small"
+            :icon="Check"
+            :disabled="operationBusy"
+            @click="handleSubmit(selectedReturn)"
+          >
+            提交申报
+          </el-button>
+          <el-button
+            v-if="selectedReturn && selectedReturn.status === '已申报' && Number(selectedReturn.taxPaid || 0) === 0"
+            v-permission="'finance:tax:update'"
+            type="info"
+            plain
+            size="small"
+            :icon="RefreshLeft"
+            :disabled="operationBusy"
+            @click="handleReopen(selectedReturn)"
+          >
+            撤回申报
+          </el-button>
+          <el-button
+            v-if="selectedReturn && selectedReturn.status === '已申报'"
+            v-permission="'finance:tax:pay'"
+            type="warning"
+            plain
+            size="small"
+            :icon="Money"
+            :disabled="operationBusy || !!getPaymentUnavailableReason(selectedReturn)"
+            :title="getPaymentUnavailableReason(selectedReturn)"
+            @click="handlePay(selectedReturn)"
+          >
+            缴纳税款
+          </el-button>
+          <el-button
+            v-if="selectedReturn && selectedReturn.status === '已缴纳'"
+            v-permission="'finance:tax:pay'"
+            type="danger"
+            plain
+            size="small"
+            :icon="CircleClose"
+            :disabled="operationBusy"
+            @click="handleVoidPayment(selectedReturn)"
+          >
+            作废缴纳
+          </el-button>
+          <el-button
+            v-if="selectedReturn && selectedReturn.status === '草稿'"
+            v-permission="'finance:tax:delete'"
+            type="danger"
+            plain
+            size="small"
+            :icon="Delete"
+            :disabled="operationBusy"
+            @click="handleDelete(selectedReturn)"
+          >
+            删除
+          </el-button>
+          <el-button
+            size="small"
+            :icon="Refresh"
+            :disabled="loading"
+            @click="loadData"
+          >
+            刷新
+          </el-button>
+        </div>
+        <BatchActionBar
+          v-show="checkedRows.length > 1"
+          :rows="checkedRows"
+          :actions="batchActions"
+          :refresh="loadData"
+          :loading="loading || operationBusy"
+          @complete="handleBatchComplete"
+          @busy-change="onBatchBusyChange"
+        >
+          <template #default="{ busy }">
+            <span>已勾选 {{ checkedRows.length }} 条</span>
+            <el-button size="small" :disabled="(loading || operationBusy) || busy" @click="loadData">刷新</el-button>
+          </template>
+        </BatchActionBar>
+      </div>
+
+      <!-- 单据选中指示条 -->
+      <div class="journal-selection" aria-live="polite">
+        <template v-if="selectedReturn">
+          <span>期间：<strong>{{ selectedReturn.returnPeriod }}</strong></span>
+          <span>
+            类型：
+            <el-tag :type="getReturnTypeColor(selectedReturn.returnType)" size="small">
+              {{ selectedReturn.returnType }}
             </el-tag>
-          </template>
-        </el-table-column>
-
-        <!-- 增值税相关列 -->
-        <el-table-column v-if="searchForm.returnType === '增值税' || !searchForm.returnType" prop="salesAmount" label="销售额" width="120">
-          <template #default="{ row }">
-            {{ row.returnType === '增值税' ? formatAmount(row.salesAmount) : '-' }}
-          </template>
-        </el-table-column>
-        <el-table-column v-if="searchForm.returnType === '增值税' || !searchForm.returnType" prop="salesOutputTax" label="销项税额" width="120">
-          <template #default="{ row }">
-            {{ row.returnType === '增值税' ? formatAmount(row.salesOutputTax) : '-' }}
-          </template>
-        </el-table-column>
-        <el-table-column v-if="searchForm.returnType === '增值税' || !searchForm.returnType" prop="purchaseInputTax" label="进项税额" width="120">
-          <template #default="{ row }">
-            {{ row.returnType === '增值税' ? formatAmount(row.purchaseInputTax) : '-' }}
-          </template>
-        </el-table-column>
-
-        <!-- 企业所得税相关列 -->
-        <el-table-column v-if="searchForm.returnType === '企业所得税' || !searchForm.returnType" prop="totalRevenue" label="营业收入" width="120">
-          <template #default="{ row }">
-            {{ row.returnType === '企业所得税' ? formatAmount(row.totalRevenue) : '-' }}
-          </template>
-        </el-table-column>
-        <el-table-column v-if="searchForm.returnType === '企业所得税' || !searchForm.returnType" prop="taxableIncome" label="应纳税所得额" width="140">
-          <template #default="{ row }">
-            {{ row.returnType === '企业所得税' ? formatAmount(row.taxableIncome) : '-' }}
-          </template>
-        </el-table-column>
-
-        <!-- 通用列 -->
-        <el-table-column prop="taxPayable" label="应纳税额" width="120">
-          <template #default="{ row }">
-            <span class="text-danger font-weight-700">
-              {{ formatAmount(row.returnType === '增值税' ? row.taxPayable : row.incomeTaxPayable) }}
-            </span>
-          </template>
-        </el-table-column>
-
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag :type="getStatusType(row.status)">
-              {{ row.status }}
+          </span>
+          <span>
+            应纳税额：
+            <strong class="text-danger">
+              {{ formatAmount(selectedReturn.returnType === '增值税' ? selectedReturn.taxPayable : selectedReturn.incomeTaxPayable) }}
+            </strong>
+          </span>
+          <span>已缴税额：<strong class="text-success">{{ formatAmount(selectedReturn.taxPaid || 0) }}</strong></span>
+          <span>缴纳日期：<strong>{{ selectedReturn.paymentDate || '未缴纳' }}</strong></span>
+          <span>
+            状态：
+            <el-tag :type="getStatusType(selectedReturn.status)" size="small">
+              {{ selectedReturn.status }}
             </el-tag>
-          </template>
-        </el-table-column>
+          </span>
+          <span v-if="selectedReturn.status === '已申报' && getPaymentUnavailableReason(selectedReturn)" class="journal-hint text-warning">
+            {{ getPaymentUnavailableReason(selectedReturn) }}
+          </span>
+        </template>
+        <span v-else class="journal-hint">请从下方表格中选择一项纳税申报记录办理业务</span>
+        <span class="journal-count">共 {{ pagination.total }} 条申报记录</span>
+      </div>
 
-        <el-table-column prop="declarationDate" label="申报日期" width="120" />
-        <el-table-column prop="paymentDate" label="缴纳日期" width="120" />
-        <el-table-column prop="creatorName" label="创建人" width="100" />
+      <!-- 主表格（无可见操作列） -->
+      <div class="table-container">
+        <el-table
+          ref="taxReturnTableRef"
+          :data="tableData"
+          v-loading="loading"
+          border
+          stripe
+          highlight-current-row
+          class="journal-table table-row-click w-full"
+          :height="tableHeight"
+          @current-change="handleRowSelect"
+          @row-click="handleRowClick"
+          @row-dblclick="handleRowDblClick"
+          @selection-change="onBatchSelectionChange"
+        >
+          <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
+          <el-table-column type="index" label="序号" width="60" />
+          <el-table-column prop="returnPeriod" label="申报期间" width="120" align="center" />
+          <el-table-column prop="returnType" label="申报类型" width="120" align="center">
+            <template #default="{ row }">
+              <el-tag :type="getReturnTypeColor(row.returnType)" size="small">
+                {{ row.returnType }}
+              </el-tag>
+            </template>
+          </el-table-column>
 
-        <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"
-      >
-          <template #default="{ row }">
-            
+          <!-- 增值税相关列 -->
+          <el-table-column v-if="searchForm.returnType === '增值税' || !searchForm.returnType" prop="salesAmount" label="销售额" width="120" align="right">
+            <template #default="{ row }">
+              {{ row.returnType === '增值税' ? formatAmount(row.salesAmount) : '-' }}
+            </template>
+          </el-table-column>
+          <el-table-column v-if="searchForm.returnType === '增值税' || !searchForm.returnType" prop="salesOutputTax" label="销项税额" width="120" align="right">
+            <template #default="{ row }">
+              {{ row.returnType === '增值税' ? formatAmount(row.salesOutputTax) : '-' }}
+            </template>
+          </el-table-column>
+          <el-table-column v-if="searchForm.returnType === '增值税' || !searchForm.returnType" prop="purchaseInputTax" label="进项税额" width="120" align="right">
+            <template #default="{ row }">
+              {{ row.returnType === '增值税' ? formatAmount(row.purchaseInputTax) : '-' }}
+            </template>
+          </el-table-column>
 
-            <!-- 提交申报按钮：只在草稿状态显示 -->
-            <el-button
-              v-if="row.status === '草稿'"
-              type="success"
-              size="small"
-              @click="handleSubmit(row)"
-              v-permission="'finance:tax:update'"
-              :icon="Check"
+          <!-- 企业所得税相关列 -->
+          <el-table-column v-if="searchForm.returnType === '企业所得税' || !searchForm.returnType" prop="totalRevenue" label="营业收入" width="120" align="right">
+            <template #default="{ row }">
+              {{ row.returnType === '企业所得税' ? formatAmount(row.totalRevenue) : '-' }}
+            </template>
+          </el-table-column>
+          <el-table-column v-if="searchForm.returnType === '企业所得税' || !searchForm.returnType" prop="taxableIncome" label="应纳税所得额" width="140" align="right">
+            <template #default="{ row }">
+              {{ row.returnType === '企业所得税' ? formatAmount(row.taxableIncome) : '-' }}
+            </template>
+          </el-table-column>
 
-              >提交申报</el-button>
+          <!-- 通用列 -->
+          <el-table-column prop="taxPayable" label="应纳税额" width="120" align="right">
+            <template #default="{ row }">
+              <span class="text-danger font-weight-700">
+                {{ formatAmount(row.returnType === '增值税' ? row.taxPayable : row.incomeTaxPayable) }}
+              </span>
+            </template>
+          </el-table-column>
 
-            <el-button v-if="row.status === '已申报' && Number(row.taxPaid || 0) === 0" v-permission="'finance:tax:update'" size="small" @click="handleReopen(row)">撤回申报</el-button>
-            <!-- 缴纳税款按钮：只在已申报状态显示 -->
-            <el-button
-              v-if="row.status === '已申报'"
-              type="warning"
-              size="small"
-              @click="handlePay(row)"
-              v-permission="'finance:tax:pay'"
-              :icon="Money"
-            >缴纳税款</el-button>
+          <el-table-column prop="status" label="状态" width="100" align="center">
+            <template #default="{ row }">
+              <el-tag :type="getStatusType(row.status)" size="small">
+                {{ row.status }}
+              </el-tag>
+            </template>
+          </el-table-column>
 
-            <el-button
-              v-if="row.status === '已缴纳'"
-              type="danger"
-              size="small"
-              @click="handleVoidPayment(row)"
-              v-permission="'finance:tax:pay'"
-            >作废缴纳</el-button>
+          <el-table-column prop="declarationDate" label="申报日期" width="120" align="center" />
+          <el-table-column prop="paymentDate" label="缴纳日期" width="120" align="center" />
+          <el-table-column prop="creatorName" label="创建人" width="100" align="center" />
 
-            <!-- 删除按钮：只在草稿状态显示 -->
-            <el-button
-              v-if="row.status === '草稿'"
-              type="danger"
-              size="small"
-              @click="handleDelete(row)"
-              :icon="Delete"
+        </el-table>
+      </div>
 
-              v-permission="'finance:tax:delete'">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <!-- 动态合计栏 -->
+      <div class="journal-totals">
+        <span>本页申报汇总：</span>
+        <span>本页记录 <strong>{{ pageTotals.count }} 条</strong></span>
+        <span>应纳税额合计 <strong>{{ formatAmount(pageTotals.totalPayable) }}</strong></span>
+        <span>已缴税额合计 <strong>{{ formatAmount(pageTotals.totalPaid) }}</strong></span>
+        <span class="journal-pagination-note">单击行选中申报单，双击查看申报详情并办理业务</span>
+      </div>
 
-      <el-pagination
-        v-model:current-page="pagination.page"
-        v-model:page-size="pagination.pageSize"
-        :page-sizes="PAGE_SIZE_OPTIONS"
-        :total="pagination.total"
-        layout="total, sizes, prev, pager, next, jumper"
-        @size-change="handleSizeChange"
-        @current-change="handlePageChange"
-        class="pagination-bar"
-      />
+      <!-- 分页 -->
+      <div class="pagination-wrapper">
+        <el-pagination
+          v-model:current-page="pagination.page"
+          v-model:page-size="pagination.pageSize"
+          :page-sizes="PAGE_SIZE_OPTIONS"
+          :total="pagination.total"
+          layout="total, sizes, prev, pager, next, jumper"
+          @size-change="handleSizeChange"
+          @current-change="handlePageChange"
+        />
+      </div>
     </el-card>
 
     <!-- 新增申报对话框 -->
     <AppDialog
       v-model="createDialogVisible"
+      :close-on-click-modal="!createLoading"
+      :close-on-press-escape="!createLoading"
+      :show-close="!createLoading"
       title="新增纳税申报"
       mode="form"
       width="650px"
@@ -258,7 +392,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="createDialogVisible = false">取消</el-button>
+        <el-button @click="createDialogVisible = false" :disabled="createLoading">取消</el-button>
         <el-button v-permission="'finance:tax:create'" type="primary" @click="submitCreate" :loading="createLoading">确认创建</el-button>
       </template>
         </AppDialog>
@@ -266,11 +400,14 @@
     <!-- 缴纳税款对话框 -->
     <AppDialog
       v-model="payDialogVisible"
+      :close-on-click-modal="!payLoading"
+      :close-on-press-escape="!payLoading"
+      :show-close="!payLoading"
       title="缴纳税款"
       mode="form"
       width="520px"
     >
-      <el-form :model="payForm" label-width="110px">
+      <el-form :model="payForm" label-width="110px" :disabled="payLoading">
         <el-form-item label="申报期间">
           <span>{{ currentPayRow?.returnPeriod || '-' }}</span>
         </el-form-item>
@@ -281,13 +418,13 @@
           <strong>{{ formatAmount(payAmount) }}</strong>
         </el-form-item>
         <el-form-item v-if="payAmount !== null && payAmount > 0" label="付款账户" required>
-          <el-select v-model="payForm.bankAccountId" placeholder="请选择银行账户" filterable class="w-full">
+          <el-select v-model="payForm.bankAccountId" placeholder="请选择人民币银行账户" filterable class="w-full">
             <el-option
               v-for="account in bankAccounts"
               :key="account.id"
-              :label="`${account.accountName}（余额 ${formatAmount(account.balance)}）`"
+              :label="`${account.accountName}（${numericAmount(account.balance) === null ? '余额未展示' : `余额 ${formatAmount(account.balance)}`}） · CNY`"
               :value="account.id"
-              :disabled="numericAmount(account.balance) === null || numericAmount(payAmount) === null || numericAmount(account.balance) < numericAmount(payAmount)"
+              :disabled="numericAmount(account.balance) !== null && numericAmount(payAmount) !== null && numericAmount(account.balance) < numericAmount(payAmount)"
             />
           </el-select>
         </el-form-item>
@@ -296,7 +433,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="payDialogVisible = false">取消</el-button>
+        <el-button @click="payDialogVisible = false" :disabled="payLoading">取消</el-button>
         <el-button v-permission="'finance:tax:pay'" type="primary" @click="confirmPay" :loading="payLoading">确认缴纳</el-button>
       </template>
         </AppDialog>
@@ -307,6 +444,10 @@
       title="纳税申报详情"
       mode="view"
       content-width="wide"
+      :detail-navigation="taxReturnDetailNavigation"
+      :loading="viewLoading"
+      :detail-loading="loading || viewLoading || operationBusy"
+      :detail-record="viewData"
     >
       <el-descriptions :column="2" border>
         <el-descriptions-item label="申报期间">{{ viewData.returnPeriod }}</el-descriptions-item>
@@ -318,6 +459,14 @@
         </el-descriptions-item>
         <el-descriptions-item label="创建人">{{ viewData.creatorName || '-' }}</el-descriptions-item>
       </el-descriptions>
+
+      <el-alert
+        v-if="viewData.status === '已申报' && getPaymentUnavailableReason(viewData)"
+        :title="getPaymentUnavailableReason(viewData)"
+        type="warning"
+        :closable="false"
+        show-icon
+      />
 
       <!-- 增值税详情 -->
       <template v-if="viewData.returnType === '增值税'">
@@ -361,6 +510,52 @@
       </el-descriptions>
 
       <template #footer>
+        <el-button
+          v-if="viewData?.status === '草稿'"
+          v-permission="'finance:tax:update'"
+          type="success"
+          :disabled="operationBusy || viewLoading"
+            @click="handleSubmit(viewData)"
+        >
+          提交申报
+        </el-button>
+        <el-button
+          v-if="viewData?.status === '已申报' && Number(viewData.taxPaid || 0) === 0"
+          v-permission="'finance:tax:update'"
+          type="info"
+          :disabled="operationBusy || viewLoading"
+            @click="handleReopen(viewData)"
+        >
+          撤回申报
+        </el-button>
+        <el-button
+          v-if="viewData?.status === '已申报'"
+          v-permission="'finance:tax:pay'"
+          type="warning"
+          :disabled="operationBusy || viewLoading || !!getPaymentUnavailableReason(viewData)"
+          :title="getPaymentUnavailableReason(viewData)"
+            @click="handlePay(viewData)"
+        >
+          缴纳税款
+        </el-button>
+        <el-button
+          v-if="viewData?.status === '已缴纳'"
+          v-permission="'finance:tax:pay'"
+          type="danger"
+          :disabled="operationBusy || viewLoading"
+            @click="handleVoidPayment(viewData)"
+        >
+          作废缴纳
+        </el-button>
+        <el-button
+          v-if="viewData?.status === '草稿'"
+          v-permission="'finance:tax:delete'"
+          type="danger"
+          :disabled="operationBusy || viewLoading"
+            @click="handleDelete(viewData)"
+        >
+          删除
+        </el-button>
         <el-button @click="viewDialogVisible = false">关闭</el-button>
       </template>
     </AppDialog>
@@ -368,16 +563,23 @@
 </template>
 
 <script setup>
+import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
-import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, onMounted, computed, nextTick } from 'vue';
+import { ref, reactive, onMounted, computed, nextTick, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatAmount, formatLocalDate } from '@/utils/format'
-import { Plus, Check, Money, Delete } from '@element-plus/icons-vue';
+import { Plus, Check, Money, Delete, View, Refresh, RefreshLeft, CircleClose } from '@element-plus/icons-vue';
 import { financeApi } from '@/api';
 import { useFinanceStore } from '@/stores/finance';
+import { loadSettlementBankAccounts } from '../components/loadSettlementBankAccounts';
+import { isActiveBaseCurrencyBank, baseCurrencyBankError } from '../components/baseCurrencyBankAccounts';
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
+
 
 const financeStore = useFinanceStore();
 // 企业所得税率（百分比整数，如 25.0 = 25%），从 financeConfig.tax.incomeTaxRate 转换
@@ -396,6 +598,10 @@ const loading = ref(false);
 const showAdvancedSearch = ref(false);
 const createLoading = ref(false);
 const tableData = ref([]);
+const taxReturnTableRef = ref(null);
+const selectedReturn = ref(null);
+const actionPending = ref(false);
+const operationBusy = computed(() => actionPending.value || payLoading.value || createLoading.value);
 
 // 分页
 const pagination = reactive({
@@ -403,6 +609,56 @@ const pagination = reactive({
   pageSize: 50,
   total: 0
 });
+
+// 统计卡片指标
+const returnStats = computed(() => {
+  const list = tableData.value || [];
+  let draftCount = 0;
+  let totalPayable = 0;
+  let totalPaid = 0;
+  list.forEach(item => {
+    const payable = item.returnType === '增值税' ? Number(item.taxPayable || 0) : Number(item.incomeTaxPayable || 0);
+    totalPayable += payable;
+    totalPaid += Number(item.taxPaid || 0);
+    if (item.status === '草稿') {
+      draftCount += 1;
+    }
+  });
+  return {
+    totalCount: pagination.total || list.length,
+    draftCount,
+    totalPayable,
+    totalPaid
+  };
+});
+
+// 本页动态合计
+const pageTotals = computed(() => {
+  const list = tableData.value || [];
+  return list.reduce((acc, row) => {
+    acc.count += 1;
+    const payable = row.returnType === '增值税' ? Number(row.taxPayable || 0) : Number(row.incomeTaxPayable || 0);
+    acc.totalPayable += payable;
+    acc.totalPaid += Number(row.taxPaid || 0);
+    return acc;
+  }, { count: 0, totalPayable: 0, totalPaid: 0 });
+});
+
+// 行交互
+const handleRowSelect = (row) => {
+  selectedReturn.value = row || null;
+};
+
+const handleRowClick = (row) => {
+  selectedReturn.value = row || null;
+};
+
+const handleRowDblClick = (row) => {
+  selectedReturn.value = row || null;
+  if (row) {
+    handleView(row);
+  }
+};
 
 // 新增申报相关
 const createDialogVisible = ref(false);
@@ -436,7 +692,33 @@ const createRules = {
 
 // 查看详情相关
 const viewDialogVisible = ref(false);
-const viewData = reactive({});
+const viewData = ref({});
+let detailLoadedForSession = false;
+const viewLoading = ref(false);
+const detailRequests = usePageRequestScope({
+  onLeave: () => { viewDialogVisible.value = false }
+});
+watch(viewDialogVisible, visible => {
+  if (!visible) {
+    detailRequests.start('detail');
+    viewLoading.value = false;
+    detailLoadedForSession = false;
+  }
+}, { flush: 'sync' });
+const {
+  previousItem: previousTaxReturn,
+  nextItem: nextTaxReturn,
+  hasPrevious: hasPreviousTaxReturn,
+  hasNext: hasNextTaxReturn,
+  setCurrentItem: setCurrentTaxReturn,
+} = useListDetailNavigation(tableData)
+const taxReturnDetailNavigation = computed(() => ({
+  hasPrevious: hasPreviousTaxReturn.value,
+  hasNext: hasNextTaxReturn.value,
+  loading: loading.value || viewLoading.value || operationBusy.value,
+  previous: () => previousTaxReturn.value && handleView(previousTaxReturn.value),
+  next: () => nextTaxReturn.value && handleView(nextTaxReturn.value),
+}))
 
 // 缴税相关
 const payDialogVisible = ref(false);
@@ -444,17 +726,10 @@ const payLoading = ref(false);
 const currentPayRow = ref(null);
 const bankAccounts = ref([]);
 const payForm = reactive({
-  bank_account_id: null,
+  bankAccountId: null,
   paymentDate: ''
 });
-const payAmount = computed(() => {
-  if (!currentPayRow.value) return null;
-  return numericAmount(
-    currentPayRow.value.returnType === '增值税'
-      ? currentPayRow.value.taxPayable
-      : currentPayRow.value.incomeTaxPayable
-  );
-});
+const payAmount = computed(() => getTaxPaymentAmount(currentPayRow.value));
 
 // 表格高度
 const tableHeight = computed(() => window.innerHeight - 320);
@@ -465,6 +740,16 @@ const numericAmount = (value) => {
   if (isBlankAmount(value)) return null;
   const number = Number(value);
   return Number.isNaN(number) ? null : number;
+};
+const getTaxPaymentAmount = (row) => {
+  if (!row) return null;
+  return numericAmount(row.returnType === '增值税' ? row.taxPayable : row.incomeTaxPayable || row.taxPayable);
+};
+const getPaymentUnavailableReason = (row) => {
+  if (row?.returnType && row.returnType !== '增值税' && getTaxPaymentAmount(row) > 0) {
+    return '当前自动缴纳仅支持增值税，正数所得税暂不支持自动缴纳；零额申报可继续办理。';
+  }
+  return '';
 };
 const formatTaxRate = (value) => {
   const number = numericAmount(value);
@@ -554,6 +839,11 @@ const loadData = async () => {
       tableData.value = [];
       pagination.total = 0;
     }
+
+    if (selectedReturn.value) {
+      const found = tableData.value.find(item => item.id === selectedReturn.value.id);
+      selectedReturn.value = found || null;
+    }
   } catch (error) {
     console.error('加载纳税申报列表失败:', error);
     ElMessage.error(getApiErrorMessage(error, '加载数据失败'));
@@ -580,8 +870,8 @@ const handleReset = () => {
 // 新增申报
 const handleCreate = async () => {
   // 重置表单
-  handleTypeChange();
   createForm.returnType = '增值税';
+  handleTypeChange();
   createForm.returnPeriod = '';
   createForm.remark = '';
   createDialogVisible.value = true;
@@ -592,51 +882,82 @@ const handleCreate = async () => {
 // 提交创建
 const submitCreate = async () => {
   if (createLoading.value || !createFormRef.value) return;
-
-  await createFormRef.value.validate(async (valid) => {
-    if (!valid) return;
-
-    createLoading.value = true;
-    try {
+  createLoading.value = true;
+  try {
+    if (!(await createFormRef.value.validate().catch(() => false))) return;
       await financeApi.tax.createReturn({ ...createForm });
       ElMessage.success('纳税申报创建成功');
       createDialogVisible.value = false;
-      loadData();
-    } catch (error) {
+      await loadData();
+  } catch (error) {
       console.error('创建申报失败:', error);
       ElMessage.error(getApiErrorMessage(error, '创建失败'));
-    } finally {
-      createLoading.value = false;
-    }
-  });
+  } finally {
+    createLoading.value = false;
+  }
 };
 
 // 查看详情
 const handleView = async (row) => {
+  if (operationBusy.value || !row?.id) return;
+  const isCurrent = detailRequests.start('detail');
+  if (!isCurrent()) return;
+  viewLoading.value = true;
+  viewDialogVisible.value = true;
   try {
     const response = await financeApi.tax.getReturn(row.id);
+    if (!isCurrent()) return;
     const data = response.data;
-    // 将数据复制到viewData
-    Object.keys(data).forEach(key => {
-      viewData[key] = data[key];
-    });
-    viewDialogVisible.value = true;
+    if (!data?.id || String(data.id) !== String(row.id)) throw new Error('申报详情与当前记录不一致');
+    viewData.value = { ...data };
+    setCurrentTaxReturn(row);
+    detailLoadedForSession = true;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取申报详情失败:', error);
     ElMessage.error(getApiErrorMessage(error, '获取详情失败'));
+    if (!detailLoadedForSession) viewDialogVisible.value = false;
+  } finally {
+    if (isCurrent()) viewLoading.value = false;
+  }
+};
+
+const refreshOpenReturn = async (row) => {
+  if (!viewDialogVisible.value || String(viewData.value.id) !== String(row.id)) return;
+  const isCurrent = detailRequests.start('detail');
+  viewLoading.value = true;
+  try {
+    const response = await financeApi.tax.getReturn(row.id);
+    if (!isCurrent()) return;
+    const data = response.data;
+    if (!data?.id || String(data.id) !== String(row.id)) throw new Error('申报详情与当前记录不一致');
+    Object.assign(row, data);
+    viewData.value = { ...data };
+  } catch (error) {
+    if (!isCurrent()) return;
+    viewDialogVisible.value = false;
+    ElMessage.error(`操作已完成，详情刷新失败：${getApiErrorMessage(error, '请稍后重试')}；请重新打开申报详情核对`);
+  } finally {
+    if (isCurrent()) viewLoading.value = false;
   }
 };
 
 // 提交申报
 const handleReopen = async (row) => {
+  if (operationBusy.value || !row?.id || row.status !== '已申报' || Number(row.taxPaid || 0) !== 0) return;
+  actionPending.value = true;
   try {
     const { value } = await ElMessageBox.prompt('撤回后可重新提交，系统会按已认证及已抵扣税票重算税额。请填写原因。', '撤回申报', { inputValidator: value => Boolean(value?.trim()) || '请填写撤回原因' });
     await financeApi.tax.reopenReturn(row.id, { reason: value });
+    row.status = '草稿';
     ElMessage.success('申报已撤回');
-    await loadData();
+    await Promise.all([loadData(), refreshOpenReturn(row)]);
   } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '撤回失败')); }
+  finally { actionPending.value = false; }
 };
 const handleSubmit = async (row) => {
+  if (operationBusy.value || !row?.id || row.status !== '草稿') return;
+  actionPending.value = true;
   try {
     await ElMessageBox.confirm(
       `确认提交 ${row.returnPeriod} 的${row.returnType}申报吗？`,
@@ -662,33 +983,39 @@ const handleSubmit = async (row) => {
       ...opening,
       declarationDate: formatLocalDate(new Date())
     });
+    row.status = '已申报';
 
     ElMessage.success('申报提交成功');
-    loadData();
+    await Promise.all([loadData(), refreshOpenReturn(row)]);
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('提交申报失败:', error);
       ElMessage.error(getApiErrorMessage(error, '提交失败'));
     }
+  } finally {
+    actionPending.value = false;
   }
 };
 
 const loadBankAccounts = async () => {
-  const response = await financeApi.getBankAccounts();
-  const data = response.data;
-  bankAccounts.value = Array.isArray(data) ? data : (data?.list || data?.data || []);
+  bankAccounts.value = [];
+  bankAccounts.value = (await loadSettlementBankAccounts({ getBankAccounts: financeApi.tax.getPaymentAccounts })).filter(isActiveBaseCurrencyBank);
 };
 
 // 缴纳税款
 const handlePay = async (row) => {
+  if (operationBusy.value || !row?.id || (row.status && row.status !== '已申报')) return;
+  const unavailableReason = getPaymentUnavailableReason(row);
+  if (unavailableReason) {
+    ElMessage.warning(unavailableReason);
+    return;
+  }
   try {
     currentPayRow.value = row;
     payForm.paymentDate = formatLocalDate(new Date());
     payForm.bankAccountId = null;
 
-    if (bankAccounts.value.length === 0) {
-      await loadBankAccounts();
-    }
+    await loadBankAccounts();
 
     if (payAmount.value === null) {
       ElMessage.warning('当前用户无权查看税额，无法执行缴税');
@@ -697,7 +1024,7 @@ const handlePay = async (row) => {
 
     const availableAccount = bankAccounts.value.find(account => {
       const balance = numericAmount(account.balance);
-      return balance !== null && balance >= payAmount.value;
+      return balance === null || balance >= payAmount.value;
     });
     payForm.bankAccountId = availableAccount?.id || null;
     payDialogVisible.value = true;
@@ -708,13 +1035,18 @@ const handlePay = async (row) => {
 };
 
 const confirmPay = async () => {
-  if (!currentPayRow.value) return;
+  if (operationBusy.value || !currentPayRow.value) return;
+  const unavailableReason = getPaymentUnavailableReason(currentPayRow.value);
+  if (unavailableReason) {
+    ElMessage.warning(unavailableReason);
+    return;
+  }
   if (payAmount.value === null) {
     ElMessage.warning('当前用户无权查看税额，无法执行缴税');
     return;
   }
-  if (payAmount.value > 0 && !payForm.bankAccountId) {
-    ElMessage.warning('请选择付款账户');
+  if (payAmount.value > 0 && baseCurrencyBankError(bankAccounts.value, payForm.bankAccountId)) {
+    ElMessage.warning('请选择可用的人民币银行账户');
     return;
   }
   if (!payForm.paymentDate) {
@@ -722,6 +1054,9 @@ const confirmPay = async () => {
     return;
   }
 
+  payLoading.value = true;
+  const row = currentPayRow.value;
+  const paymentData = { paymentDate: payForm.paymentDate, bank_account_id: payForm.bankAccountId };
   try {
     await ElMessageBox.confirm(
       `确认缴纳 ${currentPayRow.value.returnPeriod} 的${currentPayRow.value.returnType} ${formatAmount(payAmount.value)} 元吗？`,
@@ -733,17 +1068,14 @@ const confirmPay = async () => {
       }
     );
 
-    payLoading.value = true;
-    const response = await financeApi.tax.payReturn(currentPayRow.value.id, {
-      paymentDate: payForm.paymentDate,
-      bank_account_id: payForm.bankAccountId
-    });
+    const response = await financeApi.tax.payReturn(row.id, paymentData);
+    row.status = '已缴纳';
 
     ElMessage.success(response?._message || '税款缴纳成功');
     payDialogVisible.value = false;
-    await Promise.all([loadData(), loadBankAccounts()]);
+    await Promise.all([loadData(), loadBankAccounts(), refreshOpenReturn(row)]);
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('缴纳税款失败:', error);
       ElMessage.error(getApiErrorMessage(error, '缴纳失败'));
     }
@@ -753,6 +1085,8 @@ const confirmPay = async () => {
 };
 
 const handleVoidPayment = async (row) => {
+  if (operationBusy.value || !row?.id || row.status !== '已缴纳') return;
+  actionPending.value = true;
   try {
     const { value } = await ElMessageBox.prompt(
       `确定作废 ${row.returnPeriod} ${row.returnType} 的缴税记录吗？将冲销银行流水与会计凭证。`,
@@ -766,17 +1100,23 @@ const handleVoidPayment = async (row) => {
       }
     );
     await financeApi.tax.voidReturnPayment(row.id, { void_reason: value });
+    row.status = '已申报';
+    row.taxPaid = 0;
     ElMessage.success('税款缴纳已作废');
-    await loadData();
+    await Promise.all([loadData(), refreshOpenReturn(row)]);
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(getApiErrorMessage(error, '作废失败'));
     }
+  } finally {
+    actionPending.value = false;
   }
 };
 
 // 删除申报
 const handleDelete = async (row) => {
+  if (operationBusy.value || !row?.id || row.status !== '草稿') return;
+  actionPending.value = true;
   try {
     await ElMessageBox.confirm(
       `确认删除 ${row.returnPeriod} 的${row.returnType}申报吗？此操作不可恢复。`,
@@ -792,10 +1132,12 @@ const handleDelete = async (row) => {
     ElMessage.success('删除成功');
     loadData();
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('删除申报失败:', error);
       ElMessage.error(getApiErrorMessage(error, '删除失败'));
     }
+  } finally {
+    actionPending.value = false;
   }
 };
 
@@ -815,11 +1157,123 @@ const handlePageChange = (page) => {
 onMounted(() => {
   loadData();
 });
+
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(tableData, taxReturnTableRef)
+const batchActions = createFinanceBatchActions('taxReturns', financeApi)
 </script>
 
 <style scoped>
 .tax-returns-container {
-  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 序时簿风格统一样式 */
+.statistics-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 0;
+}
+
+.stat-card {
+  text-align: center;
+  padding: 12px 0;
+}
+
+.stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+  line-height: 1.3;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  margin-top: 4px;
+}
+
+.journal-card {
+  margin-bottom: 16px;
+}
+
+.journal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  margin-bottom: 12px;
+  gap: 12px;
+}
+
+.journal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.journal-heading strong {
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+}
+
+.journal-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.journal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.journal-selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 12px;
+  background: #f0f7ff;
+  border-left: 4px solid var(--el-color-primary);
+  border-radius: 0 4px 4px 0;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.journal-count {
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.journal-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--el-fill-color-lighter);
+  border-radius: 4px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.journal-pagination-note {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.pagination-wrapper {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
 .search-card {

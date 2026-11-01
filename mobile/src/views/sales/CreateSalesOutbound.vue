@@ -50,6 +50,8 @@
 </template>
 
 <script setup>
+import { getBusinessDate } from '@/utils/format'
+
   import { computed, onMounted, reactive, ref } from 'vue'
   import { useRouter } from 'vue-router'
   import { Button, Cell, CellGroup, Empty, Field, NavBar, Popup, Search, showToast } from 'vant'
@@ -66,7 +68,7 @@
 
   // 纯 camel，后端 salesOutboundMap.fromApi
   const form = reactive({
-    deliveryDate: new Date().toISOString().slice(0, 10),
+    deliveryDate: getBusinessDate(),
     remarks: ''
   })
 

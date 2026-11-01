@@ -7,6 +7,7 @@ import { financeApi } from '@/api'
 
 const route = vi.hoisted(() => ({ path: '/finance/cash/bank-transactions/1', params: { id: 1 } }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn(), back: vi.fn() }), useRoute: () => route }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => false }) }))
 vi.mock('@/api', () => ({ financeApi: {
   getBankTransactions: vi.fn(), getBankTransaction: vi.fn(), getCashTransaction: vi.fn()
 } }))

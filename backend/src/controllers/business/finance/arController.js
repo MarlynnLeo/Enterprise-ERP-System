@@ -10,6 +10,7 @@ const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const { logger } = require('../../../utils/logger');
 const { parsePagination } = require('../../../utils/safePagination');
 const { summarizeCurrencyGroups } = require('../../../services/finance/partyCurrencySummary');
+const { createSettlementAccountsHandler } = require('./settlementAccountsController');
 
 const arModel = require('../../../models/ar');
 const BankAccountModel = require('../../../models/cash/Account');
@@ -905,7 +906,7 @@ const arController = {
             ar_invoices i ON c.id = i.customer_id
             AND i.status NOT IN ('已付款', '已取消', '草稿', 'void', '作废', 'cancelled')
           WHERE
-            c.status = 'active' ${whereClause}
+            CAST(c.status AS CHAR) IN ('1','active') ${whereClause}
           GROUP BY
             c.id, c.name, c.customer_type, c.contact_person, c.contact_phone, c.phone
           HAVING
@@ -994,7 +995,7 @@ const arController = {
           FROM customers c
           LEFT JOIN ar_invoices i ON c.id = i.customer_id
             AND i.status NOT IN ('已付款', '已取消', '草稿', 'void')
-          WHERE c.id = ? AND c.status = 'active'
+          WHERE c.id = ? AND CAST(c.status AS CHAR) IN ('1','active')
           GROUP BY c.id, c.name, c.contact_person, c.contact_phone
         `,
           [customerId]
@@ -1106,42 +1107,7 @@ const arController = {
   /**
    * 获取可用收款账户（仅返回账户识别信息）
    */
-  getReceiptAccounts: async (req, res) => {
-    try {
-      const keyword = req.query.keyword;
-      if (keyword !== undefined && typeof keyword !== 'string') {
-        return ResponseHandler.validationError(res, '账户搜索条件无效');
-      }
-      const pagination = parsePagination(req.query.page, req.query.pageSize, { maxPageSize: 100 });
-      if (!Number.isSafeInteger(pagination.offset)) {
-        return ResponseHandler.validationError(res, '页码无效');
-      }
-      const result = await BankAccountModel.getBankAccounts({
-        is_active: true,
-        page: pagination.page,
-        pageSize: pagination.pageSize,
-        account_name: keyword?.trim().slice(0, 100) || undefined,
-      });
-      // 收款人只需要识别可用账户，不需取得银行余额或联系人资料。
-      const accounts = result.accounts.map((account) => ({
-        id: account.id,
-        accountName: account.account_name,
-        accountNumber: account.account_number,
-        bankName: account.bank_name,
-        currencyCode: account.currency_code,
-      }));
-      return ResponseHandler.paginated(
-        res,
-        accounts,
-        result.total,
-        pagination.page,
-        pagination.pageSize
-      );
-    } catch (error) {
-      logger.error('获取收款账户失败:', error);
-      return ResponseHandler.error(res, '获取收款账户失败', 'SERVER_ERROR', 500, error);
-    }
-  },
+  getReceiptAccounts: createSettlementAccountsHandler('收款'),
 
   // 无分页参数时兼容原有 PC 调用，移动端支持搜索和分页。
   getUnpaidInvoices: async (req, res) => {

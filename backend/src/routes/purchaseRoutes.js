@@ -20,6 +20,17 @@ const purchaseReceiptController = require('../controllers/business/purchase/purc
 const purchaseReturnController = require('../controllers/business/purchase/purchaseReturnController');
 const outsourcedProcessingController = require('../controllers/outsourced/processingController');
 
+// 提交审批与编辑分属独立权限，单个和批量状态入口保持同一契约。
+// 与两个控制器各自的入参优先级一致，避免冲突别名绕过提交权限。
+const requestedOrderStatus = (req) =>
+  req.route.path === '/orders/batch-status'
+    ? req.body?.status || req.body?.newStatus
+    : req.body?.newStatus || req.body?.status || (typeof req.body === 'string' ? req.body : null);
+const requireOrderStatusPermission = (req, res, next) =>
+  requirePermission(
+    requestedOrderStatus(req) === 'pending' ? 'purchase:orders:submit' : 'purchase:orders:update'
+  )(req, res, next);
+
 router.use(authenticateToken);
 router.use(desensitizeSensitiveResponse('view'));
 router.use(requirePriceMutationPermission('update'));
@@ -92,7 +103,7 @@ router.post(
 router.put(
   '/orders/batch-status',
   authenticateToken,
-  requirePermission('purchase:orders:update'),
+  requireOrderStatusPermission,
   purchaseOrderController.batchUpdateOrderStatus
 );
 router.get(
@@ -130,7 +141,7 @@ router.delete(
 router.put(
   '/orders/:id/status',
   authenticateToken,
-  requirePermission('purchase:orders:update'),
+  requireOrderStatusPermission,
   purchaseOrderController.updateOrderStatus
 );
 router.put(

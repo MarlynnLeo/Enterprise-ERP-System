@@ -29,8 +29,8 @@
     </FinanceQueryCard>
 
     <!-- 数据表格 -->
-    <el-card class="data-card">
-      <el-table :data="tableData" v-loading="loading" border stripe>
+    <el-card class="data-card journal-card">
+      <BusinessTable title="文档管理" :loading="loading" :data="tableData" v-loading="loading" border stripe :batch-actions="batchActions" :batch-loading="saving || deleting" :batch-refresh="fetchList">
       <el-table-column prop="name" label="文档名称" min-width="200" show-overflow-tooltip />
       <el-table-column prop="category" label="分类" width="80">
         <template #default="{ row }">{{ catLabel[row.category] || row.category }}</template>
@@ -43,8 +43,7 @@
       <el-table-column prop="downloadCount" label="下载" width="60" />
       <el-table-column prop="createdByName" label="上传人" width="100" />
       <el-table-column prop="createdAt" label="上传时间" width="160" />
-      <el-table-column label="操作" min-width="140" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-        <template #default="{ row }">
+      <template #actions="{ row }">
           <div class="table-actions">
             <el-button size="small" type="primary" v-permission="'system:documents:view'" @click="handleDownload(row)">
               <el-icon><Download /></el-icon> 下载
@@ -58,8 +57,7 @@
             </el-popconfirm>
           </div>
         </template>
-      </el-table-column>
-    </el-table>
+    </BusinessTable>
 
       <div class="pagination-container">
         <el-pagination
@@ -77,8 +75,11 @@
       title="上传文档"
       mode="form"
       width="500px"
+      :show-close="!saving"
+      :close-on-click-modal="!saving"
+      :close-on-press-escape="!saving"
     >
-      <el-form :model="form" label-width="90px">
+      <el-form :model="form" :disabled="saving" label-width="90px">
         <el-form-item label="文档名称" required><el-input v-model="form.name" /></el-form-item>
         <el-form-item label="分类">
           <el-select v-model="form.category" class="w-full">
@@ -86,7 +87,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="文件">
-          <el-upload v-model:file-list="fileList" :auto-upload="false" :on-change="onFileChange" :on-remove="onFileRemove" :limit="1">
+          <el-upload v-model:file-list="fileList" :disabled="saving" :auto-upload="false" :on-change="onFileChange" :on-remove="onFileRemove" :limit="1">
             <el-button type="primary">选择文件</el-button>
           </el-upload>
         </el-form-item>
@@ -94,7 +95,7 @@
         <el-form-item label="描述"><el-input v-model="form.description" type="textarea" :rows="2" /></el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="formVis = false">取消</el-button>
+        <el-button :disabled="saving" @click="formVis = false">取消</el-button>
         <el-button type="primary" v-permission="'system:documents:create'" @click="handleSave" :loading="saving">保存</el-button>
       </template>
         </AppDialog>
@@ -109,9 +110,14 @@ import { Download, Delete } from '@element-plus/icons-vue'
 import { documentApi } from '@/api/enhanced'
 import { commonApi } from '@/api/common'
 import { buildResourceUrl } from '@/config/app'
+import { useAuthStore } from '@/stores/auth'
 
 const loading = ref(false)
 const saving = ref(false)
+const deleting = ref(false)
+const authStore = useAuthStore()
+let uploadedFile = null
+let uploadedUrl = ''
 const keyword = ref('')
 const filterCategory = ref('')
 const page = ref(1)
@@ -143,7 +149,12 @@ const fetchList = async () => {
     totalExact.value = d.totalExact !== false
     hasMore.value = d.hasMore === true
   } catch (error) {
-    if (request === listRequest) ElMessage.error(getApiErrorMessage(error, '加载失败'))
+    if (request === listRequest) {
+      tableData.value = []
+      total.value = 0
+      hasMore.value = false
+      ElMessage.error(getApiErrorMessage(error, '加载失败'))
+    }
   } finally {
     if (request === listRequest) loading.value = false
   }
@@ -158,38 +169,48 @@ const resetSearch = () => {
   fetchList()
 }
 
-const openForm = () => { form.value = { name: '', category: 'other', version: '1.0', description: '' }; fileList.value = []; formVis.value = true }
+const openForm = () => {
+  if (saving.value || !authStore.hasPermission('system:documents:create')) return
+  uploadedFile = null; uploadedUrl = ''
+  form.value = { name: '', category: 'other', version: '1.0', description: '' }; fileList.value = []; formVis.value = true
+}
 
 const onFileChange = (file) => {
-  form.value.fileName = file.name
+  if (saving.value) return
+  uploadedFile = null; uploadedUrl = ''
+  form.value.file_name = file.name
   form.value.file_size = file.size
   form.value.file_type = file.raw?.type
   form.value._file = file.raw
 }
 
 const onFileRemove = () => {
+  if (saving.value) return
+  uploadedFile = null; uploadedUrl = ''
   delete form.value._file
-  delete form.value.fileName
+  delete form.value.file_name
   delete form.value.file_size
   delete form.value.file_type
 }
 
 const handleSave = async () => {
-  if (saving.value) return
-  if (!form.value.name) return ElMessage.warning('请输入文档名称')
+  if (saving.value || !authStore.hasPermission('system:documents:create')) return
+  if (!form.value.name?.trim()) return ElMessage.warning('请输入文档名称')
   saving.value = true
+  const { _file: file, ...metadata } = form.value
+  metadata.name = metadata.name.trim()
   try {
     // 如果有文件，先上传
-    let fileUrl = ''
-    if (form.value._file) {
+    let fileUrl = file && file === uploadedFile ? uploadedUrl : ''
+    if (file && !fileUrl) {
       const fd = new FormData()
-      fd.append('file', form.value._file)
+      fd.append('file', file)
       const uploadRes = await commonApi.uploadFile(fd)
       fileUrl = uploadRes.data?.url || uploadRes.data?.filePath || ''
       if (!fileUrl) throw new Error('上传未返回文件地址，请重试')
+      uploadedFile = file
+      uploadedUrl = fileUrl
     }
-    const { _file, ...metadata } = form.value
-    void _file
     await documentApi.create({ ...metadata, file_url: fileUrl || 'manual' })
     ElMessage.success('上传成功'); formVis.value = false; fetchList()
   } catch (e) { ElMessage.error(getApiErrorMessage(e, '上传失败')) }
@@ -197,6 +218,7 @@ const handleSave = async () => {
 }
 
 const handleDownload = async (row) => {
+  if (!authStore.hasPermission('system:documents:view')) return
   try {
     const res = await documentApi.download(row.id)
     const d = res.data || res
@@ -207,12 +229,24 @@ const handleDownload = async (row) => {
 }
 
 const handleDelete = async (id) => {
-  try { await documentApi.delete(id); ElMessage.success('已删除'); fetchList() }
+  if (deleting.value || !authStore.hasPermission('system:documents:delete')) return
+  deleting.value = true
+  try {
+    await documentApi.delete(id)
+    ElMessage.success('已删除')
+    tableData.value = tableData.value.filter(row => row.id !== id)
+    if (!tableData.value.length && page.value > 1) page.value -= 1
+    await fetchList()
+  }
   catch { ElMessage.error('删除失败') }
+  finally { deleting.value = false }
 }
 
 onMounted(fetchList)
 onBeforeUnmount(() => { listRequest += 1 })
+const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'system:documents:delete', execute: row => documentApi.delete(row.id) }
+]
 </script>
 
 <style scoped>

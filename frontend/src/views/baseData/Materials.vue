@@ -66,6 +66,9 @@
     <!-- 表格区域 -->
     <el-card class="data-card">
       <MaterialTable
+        :batch-actions="batchActions" :batch-loading="detailActionLoading || importLoading"
+        :batch-refresh="fetchData"
+        ref="detailTableRef"
         :tableData="tableData"
         :loading="loading"
         :total="total"
@@ -111,6 +114,8 @@
       :canViewPrice="canViewPrice"
       :can-locate-bom="canLocateBom"
       :detail-navigation="materialViewNavigation"
+      :detail-source="detailTableRef"
+      :detail-loading="viewLoading || detailActionLoading || loading"
       @locate="handleLocateMaterial"
     />
 
@@ -164,7 +169,7 @@
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, onMounted, computed } from 'vue';
+import { ref, reactive, onMounted, computed, watch, onDeactivated, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Download, Upload, DocumentCopy, ArrowDown } from '@element-plus/icons-vue';
@@ -214,7 +219,14 @@ let locateRequestId = 0;
 const dialogTitle = ref('新增物料');
 const currentEditMaterial = ref(null);
 const currentViewMaterial = ref(null);
+const detailTableRef = ref(null);
+const detailActionLoading = ref(false);
+let viewRequest = 0;
 const viewLoading = ref(false);
+const invalidateView = () => { viewRequest += 1; viewLoading.value = false; };
+watch(viewDialogVisible, visible => { if (!visible) invalidateView(); }, { flush: 'sync' });
+onDeactivated(() => { viewDialogVisible.value = false; invalidateView(); });
+onBeforeUnmount(invalidateView);
 const {
   previousItem: previousViewMaterial,
   nextItem: nextViewMaterial,
@@ -401,6 +413,7 @@ const handleAdd = () => {
 };
 
 const handleEdit = async (row) => {
+  viewDialogVisible.value = false;
   dialogTitle.value = '编辑物料';
   // 获取详情
   try {
@@ -415,6 +428,7 @@ const handleEdit = async (row) => {
 const loadViewMaterial = async (row, { openDialog = false } = {}) => {
   if (row?.id === null || row?.id === undefined || viewLoading.value) return false;
 
+  const request = ++viewRequest;
   viewLoading.value = true;
   try {
     // 详情和附件并行请求
@@ -423,18 +437,20 @@ const loadViewMaterial = async (row, { openDialog = false } = {}) => {
       materialApi.getMaterialAttachments(row.id).catch(() => null)
     ]);
     const data = parseDataObject(detail);
+    if (request !== viewRequest) return false;
     if (!data) throw new Error('物料详情为空');
 
     data.attachments = attachRes ? parseListData(attachRes) : [];
     currentViewMaterial.value = data;
+    tableData.value = tableData.value.map(item => String(item.id) === String(row.id) ? { ...item, ...data } : item);
     setCurrentViewMaterial(row);
     if (openDialog) viewDialogVisible.value = true;
     return true;
   } catch {
-    ElMessage.error('获取详情失败');
+    if (request === viewRequest) ElMessage.error('获取详情失败');
     return false;
   } finally {
-    viewLoading.value = false;
+    if (request === viewRequest) viewLoading.value = false;
   }
 };
 
@@ -464,48 +480,63 @@ const handleLocateMaterial = async (row) => {
 };
 
 const handleViewPrevious = () => {
-  if (previousViewMaterial.value) loadViewMaterial(previousViewMaterial.value);
+  if (!loading.value && !detailActionLoading.value && previousViewMaterial.value) loadViewMaterial(previousViewMaterial.value);
 };
 
 const handleViewNext = () => {
-  if (nextViewMaterial.value) loadViewMaterial(nextViewMaterial.value);
+  if (!loading.value && !detailActionLoading.value && nextViewMaterial.value) loadViewMaterial(nextViewMaterial.value);
 };
 
 const materialViewNavigation = computed(() => ({
   hasPrevious: hasPreviousViewMaterial.value,
   hasNext: hasNextViewMaterial.value,
-  loading: viewLoading.value,
+  loading: viewLoading.value || loading.value || detailActionLoading.value,
   previous: handleViewPrevious,
   next: handleViewNext
 }));
 
 const handleDelete = async (row) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await materialApi.deleteMaterial(row.id);
     ElMessage.success('删除成功');
-    fetchData();
+    if (String(currentViewMaterial.value?.id) === String(row.id)) viewDialogVisible.value = false;
+    await fetchData();
   } catch {
     ElMessage.error('删除失败');
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
 const handleEnable = async (row) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await materialApi.updateMaterialStatus(row.id, 1);
     ElMessage.success('启用成功');
-    fetchData();
+    await fetchData();
+    if (viewDialogVisible.value && String(currentViewMaterial.value?.id) === String(row.id)) await loadViewMaterial(row);
   } catch {
     ElMessage.error('操作失败');
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
 const handleDisable = async (row) => {
+  if (detailActionLoading.value) return;
+  detailActionLoading.value = true;
   try {
     await materialApi.updateMaterialStatus(row.id, 0);
     ElMessage.success('禁用成功');
-    fetchData();
+    await fetchData();
+    if (viewDialogVisible.value && String(currentViewMaterial.value?.id) === String(row.id)) await loadViewMaterial(row);
   } catch {
     ElMessage.error('操作失败');
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
@@ -663,4 +694,9 @@ const searchSuppliers = async (query, callback) => {
   }
 };
 
+const batchActions = [
+  { key: 'enable', label: '启用', type: 'success', permission: 'basedata:materials:update', canRun: row => Number(row.status) !== 1, execute: row => materialApi.updateMaterialStatus(row.id, 1) },
+  { key: 'disable', label: '禁用', type: 'warning', permission: 'basedata:materials:update', canRun: row => Number(row.status) === 1, execute: row => materialApi.updateMaterialStatus(row.id, 0) },
+  { key: 'delete', label: '删除', type: 'danger', permission: 'basedata:materials:delete', canRun: row => Number(row.status) !== 1, execute: row => materialApi.deleteMaterial(row.id) }
+]
 </script>
