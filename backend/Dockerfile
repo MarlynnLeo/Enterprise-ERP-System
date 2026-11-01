@@ -4,7 +4,8 @@ FROM node:22-alpine
 WORKDIR /app
 
 # Native dependencies are required by some npm packages during install.
-RUN apk add --no-cache python3 make g++ tzdata
+RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apk/repositories && \
+    apk add --no-cache python3 make g++ tzdata
 
 COPY package*.json ./
 
