@@ -10,7 +10,7 @@
   <div class="module-page permissions-container">
     <PageHeader title="权限管理" subtitle="管理角色与菜单权限" />
     <!-- 表格区域 -->
-    <el-card class="data-card journal-card">
+    <el-card class="data-card">
       <template #header>
         <div class="card-header">
           <span>权限管理</span>
@@ -171,7 +171,7 @@
           <el-table-column prop="name" label="菜单名称" width="190">
             <template #default="scope">
               <span v-if="scope.row.icon" class="menu-icon">
-                <i :class="scope.row.icon"></i>
+                <el-icon><component :is="getIconComponent(scope.row.icon)" /></el-icon>
               </span>
               {{ scope.row.name }}
               <menu-type-tag :type="scope.row.type" />
@@ -190,7 +190,7 @@
           <el-table-column prop="icon" label="图标" width="100">
             <template #default="scope">
               <el-icon v-if="scope.row.icon">
-                <component :is="scope.row.icon" />
+                <component :is="getIconComponent(scope.row.icon)" />
               </el-icon>
               <span v-else>-</span>
             </template>
@@ -412,6 +412,7 @@
           </el-popover>
         </div>
       </div>
+      <p class="perm-selection-hint">勾选仅授予该项权限；模块全选会选择模块内所有可授予的权限。</p>
       <!-- 权限树 -->
       <div class="perm-tree-container" v-if="hasValidMenuTree">
         <div v-if="treeRenderFlag">
@@ -420,10 +421,10 @@
             :data="validMenuTree"
             show-checkbox
             node-key="id"
-            :props="{ label: 'name', children: 'children' }"
+            :props="{ label: 'name', children: 'children', disabled: isMenuSelectionDisabled }"
             :default-checked-keys="selectedMenuIds || []"
             :default-expand-all="true"
-            :check-strictly="false"
+            :check-strictly="true"
             :highlight-current="false"
             :expand-on-click-node="true"
             :render-after-expand="true"
@@ -615,11 +616,16 @@ import {
   Setting,
 } from '@element-plus/icons-vue';
 import { systemApi } from '@/api';
+import { getIconComponent } from '@/utils/menuIcons';
 import menuPermissions from '../../utils/menuPermissions';
 import { useAuthStore } from '../../stores/auth';
 import { getApiErrorMessage } from '@/utils/errorHandler'
 // 权限store
 const _authStore = useAuthStore();
+const canManagePermissions = () => _authStore.hasPermission('system:permissions:manage');
+const canGrantMenu = menu => Boolean(menu) && (!menu.permission || _authStore.hasPermission(menu.permission));
+// Existing grants outside the operator's scope can be removed, but not added.
+const isMenuSelectionDisabled = menu => !canManagePermissions() || (!canGrantMenu(menu) && !selectedMenuIds.value.includes(menu.id));
 // 菜单类型标签组件
 const MenuTypeTag = (props) => {
   return h(
@@ -705,6 +711,9 @@ const currentRole = ref({});
 let rolePermissionRequestId = 0;
 let permissionReady = false;
 let permissionDisposed = false;
+let permissionSessionGeneration = null;
+const isPermissionSessionCurrent = () => !permissionDisposed && permissionReady && permissionDialogVisible.value &&
+  permissionSessionGeneration === _authStore.getSessionGeneration?.() && canManagePermissions();
 watch(permissionDialogVisible, open => {
   if (!open) { rolePermissionRequestId += 1; permissionLoading.value = false; permissionReady = false; }
 }, { flush: 'sync' });
@@ -820,24 +829,26 @@ const filterNode = (value, data) => {
     (data.permission && data.permission.toLowerCase().includes(kw))
   );
 };
-// 递归收集节点下所有叶子ID
-const collectLeafIds = (node) => {
-  if (!node.children || node.children.length === 0) return [node.id];
-  return node.children.flatMap((c) => collectLeafIds(c));
+// A module shortcut is an explicit bulk grant; individual checks never cascade.
+const collectModuleNodes = node => [node, ...(node.children || []).flatMap(collectModuleNodes)];
+const moduleGrantIds = node => {
+  return collectModuleNodes(node)
+    .filter(menu => canGrantMenu(menu) || selectedMenuIds.value.includes(menu.id))
+    .map(menu => menu.id);
 };
 // 切换模块全选/取消全选
 const toggleModuleCheck = (moduleData) => {
-  if (!permissionTreeRef.value) return;
-  const leafIds = collectLeafIds(moduleData);
+  if (!permissionTreeRef.value || !isPermissionSessionCurrent()) return;
+  const leafIds = moduleGrantIds(moduleData);
   const checked = permissionTreeRef.value.getCheckedKeys();
   const allChecked = leafIds.length > 0 && leafIds.every((id) => checked.includes(id));
-  leafIds.forEach((id) => permissionTreeRef.value.setChecked(id, !allChecked, true));
+  leafIds.forEach((id) => permissionTreeRef.value.setChecked(id, !allChecked, false));
   handleTreeCheck();
 };
 // 模块是否全选
 const isModuleFullyChecked = (moduleData) => {
   if (!permissionTreeRef.value) return false;
-  const leafIds = collectLeafIds(moduleData);
+  const leafIds = moduleGrantIds(moduleData);
   if (leafIds.length === 0) return false;
   const checked = permissionTreeRef.value.getCheckedKeys();
   return leafIds.every((id) => checked.includes(id));
@@ -845,7 +856,7 @@ const isModuleFullyChecked = (moduleData) => {
 // 模块是否半选
 const isModuleIndeterminate = (moduleData) => {
   if (!permissionTreeRef.value) return false;
-  const leafIds = collectLeafIds(moduleData);
+  const leafIds = moduleGrantIds(moduleData);
   if (leafIds.length === 0) return false;
   const checked = permissionTreeRef.value.getCheckedKeys();
   const count = leafIds.filter((id) => checked.includes(id)).length;
@@ -854,7 +865,7 @@ const isModuleIndeterminate = (moduleData) => {
 // 获取模块已选计数
 const getModuleCheckedCount = (moduleData) => {
   if (!permissionTreeRef.value) return '0';
-  const leafIds = collectLeafIds(moduleData);
+  const leafIds = moduleGrantIds(moduleData);
   const checked = permissionTreeRef.value.getCheckedKeys();
   const count = leafIds.filter((id) => checked.includes(id)).length;
   return `${count}/${leafIds.length}`;
@@ -1128,10 +1139,17 @@ const handleToggleMenuStatus = async (row) => {
 };
 // 分配权限
 const handleRolePermission = async (row) => {
-  if (permissionSaveLoading.value || permissionDisposed || !row?.id) return;
+  if (permissionSaveLoading.value || permissionDisposed || !row?.id || !canManagePermissions()) return;
   if (roleIsViewMode.value) roleDialogVisible.value = false;
   const requestId = ++rolePermissionRequestId;
-  const isCurrent = () => !permissionDisposed && requestId === rolePermissionRequestId && permissionDialogVisible.value;
+  const generation = _authStore.getSessionGeneration?.();
+  const isCurrent = () => !permissionDisposed && requestId === rolePermissionRequestId && permissionDialogVisible.value &&
+    generation === _authStore.getSessionGeneration?.() && canManagePermissions();
+  permissionReady = false;
+  treeRenderFlag.value = false;
+  currentRole.value = null;
+  selectedMenuIds.value = [];
+  halfCheckedMenuIds.value = [];
   permissionLoading.value = true;
   permissionDialogVisible.value = true;
   try {
@@ -1144,13 +1162,14 @@ const handleRolePermission = async (row) => {
     if (!response?.data) throw new Error('获取角色权限失败：响应数据无效');
     const permissionData = response.data;
     const checked = Array.isArray(permissionData)
-      ? filterLeafNodes(permissionData.map(Number))
-      : (permissionData.checkedKeys || []).map(Number);
+      ? ensureNumericIds(permissionData)
+      : ensureNumericIds(permissionData.checkedKeys);
     const halfChecked = Array.isArray(permissionData) ? [] : (permissionData.halfCheckedKeys || []).map(Number);
     currentRole.value = row;
     selectedMenuIds.value = checked;
     halfCheckedMenuIds.value = halfChecked;
     setRolePermissionBaseline(row.id, checked);
+    permissionSessionGeneration = generation;
     permissionReady = true;
     treeRenderFlag.value = true;
     if (permissionTreeRef.value) permissionTreeRef.value.setCheckedKeys(checked);
@@ -1160,56 +1179,10 @@ const handleRolePermission = async (row) => {
     ElMessage.error(getApiErrorMessage(error, '获取角色权限失败，请稍后重试'));
     if (!permissionReady) permissionDialogVisible.value = false;
   } finally {
-    if (isCurrent()) permissionLoading.value = false;
-  }
-};
-// 提取设置树选中状态的逻辑为独立函数
-const _setTreeCheckedStatus = () => {
-  try {
-    // 先清空所有选中状态
-    if (typeof permissionTreeRef.value.setCheckedKeys === 'function') {
-      permissionTreeRef.value.setCheckedKeys([]);
-    } else {
-      return; // 如果没有这个方法，则退出
-    }
-
-    // 设置完全选中的菜单
-    if (selectedMenuIds.value && selectedMenuIds.value.length > 0) {
-      // 确保所有ID都是数字类型
-      const numericIds = selectedMenuIds.value.map((id) => Number(id));
-      permissionTreeRef.value.setCheckedKeys(numericIds);
-    }
-
-    // 检查菜单树数据状态
-    const menuTreeData = menuTree.value || [];
-
-    // 检查树节点是否正确渲染
-    if (permissionTreeRef.value.store && permissionTreeRef.value.store.nodesMap) {
-      const nodeKeys = Object.keys(permissionTreeRef.value.store.nodesMap);
-      if (nodeKeys.length > 0) {
-      } else {
-      }
-    } else {
-    }
-
-    // 强制展开所有节点 (使用正规 nextTick 而不是定时器)
-    if (Array.isArray(menuTreeData) && menuTreeData.length > 0) {
-      nextTick(() => {
-        try {
-          expandAll();
-        } catch (expandError) {
-          console.error('展开节点失败:', expandError);
-        }
-      });
-    }
-  } catch (error) {
-    console.error('设置选中状态失败:', error);
-    console.error('错误详情:', {
-      message: getApiErrorMessage(error, '保存失败'),
-      stack: error.stack,
-      permissionTreeRef: permissionTreeRef.value ? '存在' : '不存在',
-      selectedMenuIds: selectedMenuIds.value ? selectedMenuIds.value.length : 0,
-    });
+    // Closing this request's failed dialog changes its request id; it must
+    // still release loading without touching a newer role request.
+    if ((!permissionDialogVisible.value || requestId === rolePermissionRequestId) &&
+      generation === _authStore.getSessionGeneration?.()) permissionLoading.value = false;
   }
 };
 // 保存角色
@@ -1252,7 +1225,7 @@ const saveRole = async () => {
 };
 // 保存角色权限，确保严格按照用户勾选进行保存
 const saveRolePermission = async () => {
-  if (permissionSaveLoading.value || permissionLoading.value) return;
+  if (permissionSaveLoading.value || permissionLoading.value || !isPermissionSessionCurrent()) return;
   permissionSaveLoading.value = true;
   const roleId = currentRole.value?.id;
   try {
@@ -1309,9 +1282,12 @@ const saveRolePermission = async () => {
     // 构建菜单ID列表 - 转换为数字格式并确保唯一性
     const menuIds = [...new Set(ensureNumericIds(checkedKeys))];
     const halfMenuIds = [...new Set(ensureNumericIds(halfCheckedKeys))];
-    // 修复关键问题：将半选中的关键权限合并到完整选中列表中
-    // 因为半选中通常表示父级权限，这些权限对功能访问至关重要
-    const _allSelectedMenuIds = [...new Set([...menuIds, ...halfMenuIds])];
+    const newlySelected = menuIds.filter(id => !prevNumericChecked.includes(id));
+    if (newlySelected.some(id => !canGrantMenu(menuList.value.find(menu => menu.id === id)))) {
+      ElMessage.error('包含超出您可授予范围的权限，请重新选择');
+      permissionSaveLoading.value = false;
+      return;
+    }
 
     // 收集菜单名称用于确认提示
     const checkedMenuNames = menuIds.map((id) => {
@@ -1406,45 +1382,30 @@ const saveRolePermission = async () => {
 };
 // 实际提交权限数据到后端的函数
 const submitRolePermissions = async (roleId, menuIds, halfCheckedIds, uncheckedIds = []) => {
+  const generation = _authStore.getSessionGeneration?.();
+  const requestId = rolePermissionRequestId;
+  const isCurrent = () => !permissionDisposed && generation === _authStore.getSessionGeneration?.() && requestId === rolePermissionRequestId;
   try {
-    // 新的权限处理逻辑：保持半选中状态，同时确保权限不丢失
-    // 1. 完整选中的权限直接保存
-    let numericMenuIds = menuIds.map((id) => Number(id)).filter((id) => !isNaN(id) && id > 0);
-    // 2. 重新设计权限处理逻辑：自动添加必要的父权限
-    // 收集所有需要的父权限
-    const allRequiredIds = new Set([...numericMenuIds]);
-    // 为每个选中的权限添加其父权限链
-    numericMenuIds.forEach((id) => {
-      let currentMenu = menuList.value.find((menu) => menu.id === id);
-      const visited = new Set([id]);
-      while (currentMenu && currentMenu.parentId && !visited.has(currentMenu.parentId)) {
-        visited.add(currentMenu.parentId);
-        allRequiredIds.add(currentMenu.parentId);
-        currentMenu = menuList.value.find((menu) => menu.id === currentMenu.parentId);
-      }
-    });
-    // 3. 重新计算完整选中和半选中状态
-    const allRequiredArray = Array.from(allRequiredIds);
-    const { checkedIds, halfCheckedIds: calculatedHalfCheckedIds } =
-      calculateTreeState(allRequiredArray);
-    // 4. 最终的权限列表
-    // ?? 关键修复：半选中的父节点也应该保存到数据库
-    // 因为用户有该父节点下的部分权限，就应该能看到父节点菜单
-    // 例如：用户有 production:plans:view 权限，就应该能看到 production:plans 菜单
-    numericMenuIds = [...new Set([...checkedIds, ...calculatedHalfCheckedIds])];
-    const finalHalfCheckedIds = calculatedHalfCheckedIds;
+    // The confirmation can outlive a logout, account switch or revocation.
+    if (!isPermissionSessionCurrent()) return;
+    const baseline = getRolePermissionBaseline(roleId);
+    const numericMenuIds = [...new Set(ensureNumericIds(menuIds))];
+    if (numericMenuIds.some(id => !baseline.includes(id) && !canGrantMenu(menuList.value.find(menu => menu.id === id)))) {
+      ElMessage.error('包含超出您可授予范围的权限，请重新选择');
+      return;
+    }
+    // Ancestors and half checks describe navigation; they must not become grants.
+    const finalHalfCheckedIds = [...new Set(ensureNumericIds(halfCheckedIds))];
     const numericUncheckedIds = uncheckedIds
       .map((id) => Number(id))
       .filter((id) => !isNaN(id) && id > 0);
-    // 确保取消的ID真的不在选中列表中
-    numericMenuIds = numericMenuIds.filter((id) => !numericUncheckedIds.includes(id));
-
     // 提交数据到API
     const _response = await systemApi.updateRolePermissions(roleId, {
       menuIds: numericMenuIds,
       halfCheckedIds: finalHalfCheckedIds,
       uncheckedIds: numericUncheckedIds,
     });
+    if (!isCurrent()) return;
 
     setRolePermissionBaseline(roleId, numericMenuIds);
     selectedMenuIds.value = numericMenuIds;
@@ -1461,6 +1422,7 @@ const submitRolePermissions = async (roleId, menuIds, halfCheckedIds, uncheckedI
       } catch {
         // 权限刷新失败不影响主流程
       }
+      if (!isCurrent()) return;
 
       // 关闭权限分配对话框
       permissionDialogVisible.value = false;
@@ -1484,10 +1446,11 @@ const submitRolePermissions = async (roleId, menuIds, halfCheckedIds, uncheckedI
       await loadRoles();
     }
 
-    permissionSaveLoading.value = false;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('提交权限数据失败:', error);
     ElMessage.error(`提交权限数据失败：${getApiErrorMessage(error, '请稍后重试')}`);
+  } finally {
     permissionSaveLoading.value = false;
   }
 };
@@ -1695,33 +1658,6 @@ const expandAll = () => {
     console.error('展开所有节点失败:', error);
   }
 };
-// 添加节点展开处理函数
-const _handleNodeExpand = (_data, _node) => {
-  // 当节点展开时，重新检查选中状态
-  setTimeout(() => {
-    try {
-      if (permissionTreeRef.value && selectedMenuIds.value && selectedMenuIds.value.length > 0) {
-        const currentCheckedKeys = permissionTreeRef.value.getCheckedKeys();
-
-        // 转换为数字格式，确保类型一致
-        const numericCurrentKeys = ensureNumericIds(currentCheckedKeys);
-        const numericSelectedKeys = ensureNumericIds(selectedMenuIds.value);
-
-        // 检查是否有选中状态丢失
-        const lostKeys = numericSelectedKeys.filter((id) => !numericCurrentKeys.includes(id));
-
-        // 如果有选中状态丢失，重新设置选中状态
-        if (lostKeys.length > 0) {
-          // 合并当前选中和应该选中的节点
-          const mergedKeys = [...new Set([...numericCurrentKeys, ...numericSelectedKeys])];
-
-          // 重新设置选中状态
-          permissionTreeRef.value.setCheckedKeys(mergedKeys);
-        }
-      }
-    } catch {}
-  }, 100);
-};
 // 修改权限对话框打开事件处理函数，处理精确选中问题
 const onPermissionDialogOpened = async () => {
   // handleRolePermission already loaded this role's permissions. A second
@@ -1750,76 +1686,6 @@ const ensureNumericIds = (ids) => {
 const getRolePermissionBaseline = (roleId) => rolePermissionBaselines.get(Number(roleId)) || [];
 const setRolePermissionBaseline = (roleId, checkedIds) => {
   rolePermissionBaselines.set(Number(roleId), [...new Set(ensureNumericIds(checkedIds))]);
-};
-// ?? 提取公共函数：构建菜单映射关系
-const buildMenuMaps = () => {
-  const menuMap = {};
-  const childrenMap = {};
-
-  menuList.value.forEach((menu) => {
-    menuMap[menu.id] = menu;
-    if (menu.parentId) {
-      if (!childrenMap[menu.parentId]) {
-        childrenMap[menu.parentId] = [];
-      }
-      childrenMap[menu.parentId].push(menu.id);
-    }
-  });
-
-  return { menuMap, childrenMap };
-};
-// ?? 提取公共函数：过滤出叶子节点（没有子节点的节点）
-const filterLeafNodes = (selectedIds) => {
-  if (!Array.isArray(selectedIds) || selectedIds.length === 0) {
-    return [];
-  }
-
-  const { childrenMap } = buildMenuMaps();
-
-  // 只保留叶子节点
-  return selectedIds.filter((id) => {
-    const children = childrenMap[id] || [];
-    return children.length === 0;
-  });
-};
-// ?? 计算树形结构的正确状态（完整选中 vs 半选中）
-const calculateTreeState = (allSelectedIds) => {
-  try {
-    if (!Array.isArray(allSelectedIds) || !Array.isArray(menuList.value)) {
-      return { checkedIds: allSelectedIds || [], halfCheckedIds: [] };
-    }
-    const checkedIds = [];
-    const halfCheckedIds = [];
-    // 使用公共函数构建菜单映射
-    const { menuMap, childrenMap } = buildMenuMaps();
-    // 遍历所有选中的权限
-    allSelectedIds.forEach((id) => {
-      const menu = menuMap[id];
-      if (!menu) return;
-      // 检查是否有子菜单
-      const children = childrenMap[id] || [];
-      if (children.length === 0) {
-        // 没有子菜单，直接添加到完整选中
-        checkedIds.push(id);
-      } else {
-        // 有子菜单，检查子菜单的选中情况
-        const selectedChildren = children.filter((childId) => allSelectedIds.includes(childId));
-        if (selectedChildren.length === 0) {
-          // 没有子菜单被选中，说明用户直接选中了这个父菜单
-          checkedIds.push(id);
-        } else if (selectedChildren.length === children.length) {
-          // 所有子菜单都被选中，父菜单应该是完整选中
-          checkedIds.push(id);
-        } else {
-          // 部分子菜单被选中，父菜单应该是半选中
-          halfCheckedIds.push(id);
-        }
-      }
-    });
-    return { checkedIds, halfCheckedIds };
-  } catch {
-    return { checkedIds: allSelectedIds || [], halfCheckedIds: [] };
-  }
 };
 // 优化的权限状态应用函数，减少重试警告
 const forceApplyCheckedState = () => {
@@ -1854,55 +1720,32 @@ const collapseAll = () => {
     console.error('折叠所有节点失败:', error);
   }
 };
-// 刷新菜单树
+// Refresh against the current permission dialog and always release the overlay.
 const refreshMenuTree = async () => {
+  if (permissionDisposed || permissionSaveLoading.value || menuLoading.value) return;
+  const requestId = rolePermissionRequestId;
+  const loading = ElLoading.service({
+    lock: true,
+    text: '正在刷新菜单数据...',
+    background: 'color-mix(in srgb, var(--ds-black) 70%, transparent)',
+  });
   try {
-    // 显示加载提示
-    const loading = ElLoading.service({
-      lock: true,
-      text: '正在刷新菜单数据...',
-      background: 'color-mix(in srgb, var(--ds-black) 70%, transparent)',
-    });
-
-    // 重新加载菜单数据
-    await loadMenus();
-
-    // 如果菜单树仍然为空，但菜单列表有数据，则手动构建菜单树
-    if (
-      (!menuTree.value || menuTree.value.length === 0) &&
-      menuList.value &&
-      menuList.value.length > 0
-    ) {
-      menuTree.value = convertToTree(menuList.value);
+    const menus = await loadMenus();
+    if (permissionDisposed || requestId !== rolePermissionRequestId || !permissionDialogVisible.value) return;
+    if (!menus.length) {
+      ElMessage.error('菜单数据为空，请检查配置或重新刷新');
+      return;
     }
-
-    // 关闭加载提示
-    loading.close();
-
-    // 如果菜单树已加载，等待DOM更新后再展开所有节点
-    if (menuTree.value && menuTree.value.length > 0) {
-      // 使用nextTick确保DOM已更新
-      nextTick(() => {
-        // 添加延时，确保树组件已完全渲染
-        setTimeout(() => {
-          if (permissionTreeRef.value) {
-            try {
-              expandAll();
-              ElMessage.success('菜单数据刷新成功');
-            } catch {
-              // 展开失败不影响主流程
-            }
-          } else {
-            ElMessage.success('菜单数据刷新成功，但无法自动展开节点');
-          }
-        }, 500); // 增加延迟时间，确保树组件已渲染完成
-      });
-    } else {
-      ElMessage.error('菜单数据刷新失败，请检查网络或联系管理员');
-    }
+    await nextTick();
+    if (permissionDisposed || requestId !== rolePermissionRequestId || !permissionDialogVisible.value) return;
+    expandAll();
+    ElMessage.success('菜单数据刷新成功');
   } catch (error) {
-    console.error('刷新菜单树失败:', error);
-    ElMessage.error(`刷新菜单树失败：${getApiErrorMessage(error, '请稍后重试')}`);
+    if (!permissionDisposed && requestId === rolePermissionRequestId) {
+      ElMessage.error(`刷新菜单树失败：${getApiErrorMessage(error, '请稍后重试')}`);
+    }
+  } finally {
+    loading.close();
   }
 };
 // 同步树状态到当前对话框的响应式变量
@@ -1938,12 +1781,6 @@ onMounted(async () => {
     // 加载菜单数据
     await loadMenus();
 
-    // 确保菜单树已正确初始化
-    if (!Array.isArray(menuTree.value) || menuTree.value.length === 0) {
-      setTimeout(async () => {
-        await loadMenus();
-      }, 1000);
-    }
   } catch (error) {
     console.error('组件挂载时加载数据失败:', error);
   }
@@ -1973,6 +1810,37 @@ const menuBatchActions = [
 ]
 </script>
 <style scoped>
+.card-header,
+.role-header,
+.menu-header,
+.role-header-actions,
+.menu-header div,
+.perm-toolbar,
+.perm-toolbar-left,
+.perm-actions,
+.perm-actions-left,
+.perm-actions-right,
+.perm-dialog-footer {
+  flex-wrap: wrap;
+}
+
+.card-header,
+.role-header,
+.menu-header,
+.perm-toolbar,
+.perm-actions {
+  gap: 12px;
+}
+
+.perm-toolbar-left {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.perm-dialog-footer {
+  gap: 12px 24px;
+}
+
 .header-card {
   margin-bottom: 20px;
 }
@@ -1988,8 +1856,6 @@ const menuBatchActions = [
 }
 .card-header {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
   justify-content: space-between;
   align-items: center;
 }
@@ -2000,15 +1866,12 @@ const menuBatchActions = [
 .role-header,
 .menu-header {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
   justify-content: space-between;
   align-items: center;
   margin-bottom: var(--spacing-lg);
 }
 .role-header-actions {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
 }
 .role-scope-cell {
@@ -2091,7 +1954,6 @@ const menuBatchActions = [
 }
 .menu-header div {
   display: flex;
-  flex-wrap: wrap;
   gap: 10px;
 }
 .menu-icon {
@@ -2190,8 +2052,6 @@ const menuBatchActions = [
 /* ========== 分配权限对话框样式 ========== */
 .perm-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 12px;
@@ -2200,9 +2060,6 @@ const menuBatchActions = [
 }
 .perm-toolbar-left {
   display: flex;
-  flex-wrap: wrap;
-  min-width: 0;
-  overflow-wrap: anywhere;
   align-items: center;
   gap: 12px;
 }
@@ -2211,20 +2068,16 @@ const menuBatchActions = [
 }
 .perm-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 12px;
 }
 .perm-actions-left {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
 }
 .perm-actions-right {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
 }
 .module-quick-list {
@@ -2289,8 +2142,6 @@ const menuBatchActions = [
 }
 .perm-dialog-footer {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px 24px;
   justify-content: space-between;
   align-items: center;
   width: 100%;

@@ -303,8 +303,9 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { useDictionaryStore } from '@/stores/dictionary'
-import { ref, reactive, computed, onMounted, onDeactivated, onBeforeUnmount, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
+import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Check, Finished, Edit } from '@element-plus/icons-vue'
 import { qualityApi } from '@/api/quality'
@@ -353,8 +354,7 @@ const currentRow = ref({})
 const detailData = ref(null)
 
 const detailTableRef = ref(null)
-const detailLoading = ref(false)
-let detailRequestSequence = 0
+const { loading: detailLoading, begin: beginDetail } = useDialogLoadSession(detailDialogVisible)
 let detailReady = false
 const {
   previousItem: previousDetail,
@@ -374,19 +374,9 @@ const detailNavigation = computed(() => ({
     if (!loading.value && !detailLoading.value && nextDetail.value) viewDetail(nextDetail.value)
   }
 }))
-const invalidateDetail = () => {
-  detailReady = false
-  detailRequestSequence += 1
-  detailLoading.value = false
-}
 watch(detailDialogVisible, visible => {
-  if (!visible) invalidateDetail()
+  if (!visible) detailReady = false
 }, { flush: 'sync' })
-onDeactivated(() => {
-  detailDialogVisible.value = false
-  invalidateDetail()
-})
-onBeforeUnmount(invalidateDetail)
 
 const approveForm = reactive({
   approved: true,
@@ -457,12 +447,11 @@ const resetSearch = () => {
 
 const viewDetail = async (row) => {
   if (row?.id == null) return
-  const request = ++detailRequestSequence
-  detailLoading.value = true
-  detailDialogVisible.value = true
+  const session = beginDetail()
+  if (!session) return
   try {
     const response = await qualityApi.scrapRecords.getDetail(row.id)
-    if (request !== detailRequestSequence || !detailDialogVisible.value) return
+    if (!session.isCurrent()) return
     detailData.value = { ...row, ...parseResponseData(response, {}) }
     detailReady = true
     setCurrentDetail(detailData.value)
@@ -470,12 +459,12 @@ const viewDetail = async (row) => {
     tableData.value = tableData.value.map(item => String(item.id) === String(row.id)
       ? { ...item, ...detailData.value } : item)
   } catch (error) {
-    if (request !== detailRequestSequence || !detailDialogVisible.value) return
+    if (!session.isCurrent()) return
     console.error('获取报废记录详情失败:', error)
     ElMessage.error('获取报废记录详情失败')
     if (!detailReady) detailDialogVisible.value = false
   } finally {
-    if (request === detailRequestSequence) detailLoading.value = false
+    session.finish()
   }
 }
 

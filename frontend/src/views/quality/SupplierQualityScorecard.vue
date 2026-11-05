@@ -294,6 +294,7 @@ onMounted(fetchScores);
 </script>
 
 <style scoped>
+.supplier-quality-container { padding: 20px; }
 .pagination-container { margin-top: 20px; display: flex; justify-content: flex-end; }
 .rank-top { font-size: 20px; }
 

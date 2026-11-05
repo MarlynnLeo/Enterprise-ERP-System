@@ -169,9 +169,9 @@
 }
 
 .stat-card:not(.el-card):hover {
-  border-color: var(--color-border-light) !important;
+  border-color: color-mix(in srgb, var(--stat-card-accent) 30%, var(--stat-card-border)) !important;
   background: var(--stat-card-hover-bg) !important;
-  box-shadow: var(--shadow-sm);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--ds-black, #000) 6%, transparent);
   transform: none !important;
 }
 
@@ -188,7 +188,7 @@
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  box-shadow: none !important;
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--stat-card-accent) 24%, transparent);
 }
 
 .stat-card:not(.el-card).stat-card--auto-icon .stat-card-auto-icon {
@@ -211,9 +211,9 @@
 }
 
 .el-card.stat-card:hover {
-  border-color: var(--color-border-light) !important;
+  border-color: color-mix(in srgb, var(--stat-card-accent) 30%, var(--stat-card-border)) !important;
   background: var(--stat-card-hover-bg) !important;
-  box-shadow: var(--shadow-sm);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--ds-black, #000) 6%, transparent);
   transform: none !important;
 }
 
@@ -250,7 +250,7 @@
   align-items: center !important;
   justify-content: center !important;
   transform: translateY(-50%);
-  box-shadow: none !important;
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--stat-card-accent) 24%, transparent);
 }
 
 .el-card.stat-card .stat-card-auto-icon > .el-icon,
@@ -299,6 +299,8 @@
   line-height: 1.2 !important;
   color: var(--color-text-primary);
   margin: 0 0 2px !important;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
 }
 
 .stat-card:not(.el-card).stat-card--auto-icon > strong {
@@ -718,6 +720,10 @@
   color: var(--color-text-primary);
 }
 
+.overview-page .search-input {
+  max-width: 200px;
+}
+
 .overview-page .card-header > :is(.header-actions, .chart-controls),
 .overview-page .card-header-with-search > .header-actions {
   display: flex;
@@ -726,10 +732,6 @@
   min-width: 0;
   max-width: 100%;
   gap: 12px;
-}
-
-.overview-page .search-input {
-  max-width: 200px;
 }
 
 @media (max-width: 768px) {

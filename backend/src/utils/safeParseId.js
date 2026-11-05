@@ -10,14 +10,22 @@
  * @returns {number} 解析后的正整数
  * @throws {Error} 当值无效时抛出带 statusCode=400 的错误
  */
+function normalizeId(value) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 function safeParseId(value, fieldName = 'ID') {
-  const id = parseInt(value, 10);
-  if (isNaN(id) || id <= 0) {
+  const id = normalizeId(value);
+  if (id === null) {
     const err = new Error(`${fieldName}参数无效`);
     err.statusCode = 400;
+    err.code = 'VALIDATION_ERROR';
     throw err;
   }
   return id;
 }
 
-module.exports = { safeParseId };
+module.exports = { normalizeId, safeParseId };

@@ -4,6 +4,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { io } from 'socket.io-client'
 import { ElNotification } from 'element-plus/es/components/notification/index'
 import { useSocket } from '@/composables/useSocket'
+import { createPinia, setActivePinia } from 'pinia'
+import { useAuthStore } from '@/stores/auth'
+import { tokenManager } from '@/utils/unifiedStorage'
+import { userApi } from '@/api/user'
+
+const navigation = vi.hoisted(() => ({ replace: vi.fn(async () => {}) }))
+vi.mock('@/router', () => ({ default: navigation }))
+vi.mock('@/api/user', () => ({ userApi: { getPermissions: vi.fn() } }))
+vi.mock('@/services/axiosInstance', () => ({ resetCsrfToken: vi.fn() }))
 
 vi.mock('socket.io-client', () => ({ io: vi.fn() }))
 vi.mock('element-plus/es/components/notification/index', () => ({ ElNotification: vi.fn() }))
@@ -20,6 +29,11 @@ const consumer = (options) => {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
+  localStorage.clear()
+  sessionStorage.clear()
+  tokenManager.setUser({ id: 1, username: 'operator' })
+  setActivePinia(createPinia())
   clients.length = 0
   io.mockImplementation(() => {
     const listeners = new Map()
@@ -45,6 +59,33 @@ afterEach(() => {
 })
 
 describe('shared notification socket lifecycle', () => {
+  test('old session callbacks cannot show notifications or change a new connection state', () => {
+    const first = consumer()
+    first.connection.connect()
+    const oldNotify = clients[0].on.mock.calls.find(([event]) => event === 'notification:new')[1]
+    const oldDisconnect = clients[0].on.mock.calls.find(([event]) => event === 'disconnect')[1]
+    const auth = useAuthStore()
+    auth.clearClientSession()
+    auth.user = { id: 2, username: 'new-operator' }
+    const second = consumer()
+    second.connection.connect()
+    clients[1].emit('connect')
+    oldNotify({ title: '旧账户通知', content: '旧账户数据' })
+    oldDisconnect('transport close')
+    expect(ElNotification).not.toHaveBeenCalled()
+    expect(second.connection.connected.value).toBe(true)
+    clients[1].emit('notification:new', { title: '当前账户通知' })
+    expect(ElNotification).toHaveBeenCalledTimes(1)
+  })
+
+  test('a machine-readable authentication failure stops reconnecting', () => {
+    const session = consumer()
+    session.connection.connect()
+    clients[0].emit('connect_error', { message: '认证失败', data: { code: 'AUTHENTICATION_ERROR' } })
+    expect(clients[0].disconnect).toHaveBeenCalledTimes(1)
+    expect(session.connection.connected.value).toBe(false)
+  })
+
   test('shares an in-flight connection and propagates connection state to every consumer', () => {
     const first = consumer()
     const second = consumer()
@@ -93,5 +134,47 @@ describe('shared notification socket lifecycle', () => {
     expect(ElNotification).toHaveBeenCalledTimes(1)
     expect(oldCallback).not.toHaveBeenCalled()
     expect(callback).toHaveBeenCalledTimes(1)
+  })
+
+  test('server revocation immediately removes mounted-session authority and navigates to login', async () => {
+    const auth = useAuthStore()
+    userApi.getPermissions.mockResolvedValueOnce({ data: ['*'] })
+    await auth.fetchUserPermissions()
+    const first = consumer()
+    first.connection.connect()
+    clients[0].emit('connect')
+    clients[0].emit('auth:revoked', { reason: 'role_menus_changed' })
+    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.hasPermission('system:permissions:manage')).toBe(false)
+    expect(first.connection.connected.value).toBe(false)
+    expect(clients[0].disconnect).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(navigation.replace).toHaveBeenCalledWith('/login'))
+  })
+
+  test('a previous-login socket revocation cannot clear a newer account', async () => {
+    const auth = useAuthStore()
+    const first = consumer()
+    first.connection.connect()
+    auth.clearClientSession()
+    auth.user = { id: 2, username: 'new-operator' }
+    userApi.getPermissions.mockResolvedValueOnce({ data: ['sales:orders:view'] })
+    await auth.fetchUserPermissions()
+    clients[0].emit('auth:revoked', { reason: 'old_login' })
+    expect(auth.user.id).toBe(2)
+    expect(auth.hasPermission('sales:orders:view')).toBe(true)
+    expect(navigation.replace).not.toHaveBeenCalled()
+  })
+
+  test('a new login replaces the previous socket and binds revocation to the new session', async () => {
+    const auth = useAuthStore()
+    const first = consumer()
+    first.connection.connect()
+    auth.clearClientSession()
+    auth.user = { id: 2, username: 'new-operator' }
+    first.connection.connect()
+    expect(io).toHaveBeenCalledTimes(2)
+    expect(clients[0].disconnect).toHaveBeenCalledOnce()
+    clients[1].emit('auth:revoked', { reason: 'current_login' })
+    expect(auth.isAuthenticated).toBe(false)
   })
 })

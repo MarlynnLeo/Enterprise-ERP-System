@@ -719,8 +719,23 @@ export const getUserStatusColor = (status) => {
   return USER_STATUS_COLORS[status] || 'info'
 }
 
+// ==================== 移动端通用扫码业务权限清单 ====================
+export const SCAN_PERMISSIONS = Object.freeze([
+  'inventory:stock:view',
+  'inventory:outbound:view',
+  'inventory:inbound:view',
+  'inventory:check:view',
+  'production:tasks:view',
+  'quality:inspections:view',
+  'quality:incoming:view',
+  'quality:process:view',
+  'quality:final:view',
+  'basedata:materials:view'
+])
+
 // ==================== 导出默认对象 ====================
 export default {
+  SCAN_PERMISSIONS,
   INVENTORY_TRANSACTION_TYPES,
   INVENTORY_TRANSACTION_COLORS,
   INVENTORY_STATUS,

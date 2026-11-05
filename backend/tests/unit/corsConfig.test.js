@@ -1,6 +1,9 @@
-/* global afterEach, describe, expect, test */
+/* global afterEach, beforeEach, describe, expect, test */
 
-const { isOriginAllowed } = require('../../src/config/cors');
+const { createCorsOptions, isOriginAllowed } = require('../../src/config/cors');
+const express = require('express');
+const cors = require('cors');
+const request = require('supertest');
 
 const originalNodeEnv = process.env.NODE_ENV;
 const originalAllowedOrigins = process.env.ALLOWED_ORIGINS;
@@ -35,6 +38,20 @@ describe('cors config', () => {
     expect(isOriginAllowed('https://erp.example.com')).toBe(true);
     expect(isOriginAllowed('http://localhost:3000')).toBe(true);
     expect(isOriginAllowed('https://evil.example.com')).toBe(false);
+  });
+
+  test('permits the analysis deadline header in a browser preflight', async () => {
+    process.env.NODE_ENV = 'development';
+    const app = express();
+    app.use(cors(createCorsOptions()));
+    const response = await request(app).options('/api/finance/budget/ai/recommendation')
+      .set('Origin', 'http://localhost:5173')
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'authorization,x-ai-timeout-ms');
+    expect(response.status).toBe(204);
+    const allowed = response.headers['access-control-allow-headers'].toLowerCase().split(',');
+    expect(allowed).toContain('x-ai-timeout-ms');
+    expect(allowed).toContain('authorization');
   });
 
   test('rejects all origins in production when ALLOWED_ORIGINS not set', () => {

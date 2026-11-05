@@ -60,7 +60,7 @@ function settlementFixture({ complete = false, lostResponse = false, missingVouc
   const control = (role, options) => ({
     locator: () => control(), filter: () => control(), first: () => control(), last: () => control(),
     getByRole: (nextRole, nextOptions) => control(nextRole, nextOptions), getByPlaceholder: () => control(),
-    fill: async value => { if (role === 'spinbutton') enteredAmount = Number(value); }, press: async () => {}, waitFor: async () => {},
+    fill: async value => { if (role === 'spinbutton') enteredAmount = Number(value); }, press: async () => {}, waitFor: async () => {}, count: async () => 1,
     click: async () => {
       if (role !== 'button' || options?.name !== '确认') return;
       mutationCount++;
@@ -75,7 +75,7 @@ function settlementFixture({ complete = false, lostResponse = false, missingVouc
     },
   });
   const ctx = { db: { query }, fixture: { today: '2026-10-17', finance: { bank: { id: 9, accountName: 'Test bank' } } },
-    baseUrl: 'http://local.test', asActor: async () => {}, record: async (name, detail) => records.push({ name, detail }),
+    baseUrl: 'http://local.test', asActor: async () => {}, navigate: async () => {}, record: async (name, detail) => records.push({ name, detail }),
     page: { ...control(), goto: async () => {}, waitForResponse: predicate => new Promise(resolve => {
       resolveResponse = response => { assert.ok(predicate(response)); resolve(response); };
     }) } };

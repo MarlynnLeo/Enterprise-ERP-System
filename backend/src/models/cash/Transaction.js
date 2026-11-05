@@ -6,25 +6,24 @@
  */
 
 const { logger } = require('../../utils/logger');
+const { requirePositiveMoney: normalizePositiveAmount } = require('../../utils/money');
+const { requirePositiveInteger, normalizeDateInput } = require('../finance/helpers');
+const {
+  getOpenPeriodIdByDate: getOpenAccountingPeriodId,
+  getAccountIdByCode: getActiveGlAccountId,
+  linkDocumentToVoucher,
+} = require('../../services/finance/postingContext');
+const { appendTransactionTypeFilter } = require('./filters');
 const db = require('../../config/db');
 const financeModel = require('../finance');
 const { accountingConfig } = require('../../config/accountingConfig');
 const { DOCUMENT_TYPE_MAPPING } = require('../../constants/financeConstants');
-const DocumentLinkService = require('../../services/business/DocumentLinkService');
 const { DOCUMENT_LINK_TYPES: DocType } = require('../../constants/documentLinkTypes');
 const { toLocalDateString } = require('../../utils/dateUtils');
 const { isTruthyFlag } = require('../../utils/finance/settlementMath');
 const {
   assertManualBankTransaction,
 } = require('../../services/finance/BankTransactionSourceGuard');
-
-function requirePositiveInteger(value, fieldName) {
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0 || String(value).trim() !== String(parsed)) {
-    throw new Error(`${fieldName} must be a positive integer`);
-  }
-  return parsed;
-}
 
 const EDITABLE_BANK_STATUSES = new Set(['draft', 'rejected']);
 const AUDITABLE_BANK_STATUSES = new Set(['pending', 'reviewed']);
@@ -51,14 +50,6 @@ const BANK_OUTFLOW_TYPES = new Set([
 
 function normalizeStatus(status) {
   return status || 'draft';
-}
-
-function normalizePositiveAmount(value, fieldName) {
-  const amount = Number.parseFloat(value);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new Error(`${fieldName} must be greater than 0`);
-  }
-  return Math.round(amount * 100) / 100;
 }
 
 function getBankBalanceDelta(transactionType, amount) {
@@ -151,43 +142,6 @@ function formatDateOnly(value) {
   return text;
 }
 
-async function getOpenAccountingPeriodId(connection, accountingDate) {
-  const [periods] = await connection.execute(
-    `SELECT id, period_name
-     FROM gl_periods
-     WHERE start_date <= ?
-       AND end_date >= ?
-       AND is_closed = 0
-     ORDER BY start_date DESC
-     LIMIT 1
-     FOR UPDATE`,
-    [accountingDate, accountingDate]
-  );
-
-  if (periods.length === 0) {
-    throw new Error(`日期 ${accountingDate} 没有可用的开放会计期间，请先维护会计期间`);
-  }
-
-  return periods[0].id;
-}
-
-async function getActiveGlAccountId(connection, accountCode, accountLabel) {
-  if (!accountCode) {
-    throw new Error(`${accountLabel}科目编码未配置`);
-  }
-
-  const [accounts] = await connection.execute(
-    'SELECT id FROM gl_accounts WHERE account_code = ? AND (is_active = 1 OR is_active IS NULL) LIMIT 1',
-    [accountCode]
-  );
-
-  if (accounts.length === 0) {
-    throw new Error(`${accountLabel}科目 ${accountCode} 不存在或未启用`);
-  }
-
-  return accounts[0].id;
-}
-
 function getManualBankContraAccountKey(transaction) {
   const type = transaction.transaction_type;
   const category = transaction.category || '';
@@ -232,15 +186,6 @@ function getManualBankDocumentType(transactionType) {
   return DOCUMENT_TYPE_MAPPING.BANK_TRANSFER;
 }
 
-function resolveProvidedAccountId(glEntry, ...keys) {
-  if (!glEntry || typeof glEntry !== 'object') return null;
-  for (const key of keys) {
-    const value = Number.parseInt(glEntry[key], 10);
-    if (Number.isInteger(value) && value > 0) return value;
-  }
-  return null;
-}
-
 async function createApprovedBankTransactionGlEntry(connection, transaction, operatorId) {
   if (transaction.gl_entry_id) {
     const [existing] = await connection.execute(
@@ -276,47 +221,31 @@ async function createApprovedBankTransactionGlEntry(connection, transaction, ope
       existingEntries[0].id,
       transaction.id,
     ]);
-    await DocumentLinkService.tryAutoLink(
+    await linkDocumentToVoucher(
+      connection,
       DocType.BANK_TRANSACTION,
       transaction.id,
       transactionNumber,
-      DocType.FINANCE_VOUCHER,
       existingEntries[0].id,
-      existingEntries[0].entry_number,
-      operatorId || transaction.created_by || null,
-      connection
+      operatorId || transaction.created_by || null
     );
     return { entryId: existingEntries[0].id, entryNumber: existingEntries[0].entry_number };
   }
 
   await accountingConfig.loadFromDatabase(db);
-  const providedGlEntry =
-    transaction.gl_entry && typeof transaction.gl_entry === 'object' ? transaction.gl_entry : {};
-  const periodId =
-    resolveProvidedAccountId(providedGlEntry, 'period_id') ||
-    (await getOpenAccountingPeriodId(connection, transactionDate));
-  const bankGlAccountId =
-    resolveProvidedAccountId(providedGlEntry, 'bank_gl_account_id', 'bank_account_id') ||
-    (await getActiveGlAccountId(
-      connection,
-      accountingConfig.getAccountCode('BANK_DEPOSIT'),
-      '银行存款'
-    ));
+  const periodId = await getOpenAccountingPeriodId(connection, transactionDate);
+  const bankGlAccountId = await getActiveGlAccountId(
+    connection,
+    accountingConfig.getAccountCode('BANK_DEPOSIT'),
+    '银行存款'
+  );
 
   const contraAccountKey = getManualBankContraAccountKey(transaction);
-  const contraAccountId =
-    resolveProvidedAccountId(
-      providedGlEntry,
-      'contra_account_id',
-      'counterparty_account_id',
-      'interest_account_id',
-      'expense_account_id'
-    ) ||
-    (await getActiveGlAccountId(
-      connection,
-      accountingConfig.getAccountCode(contraAccountKey),
-      contraAccountKey
-    ));
+  const contraAccountId = await getActiveGlAccountId(
+    connection,
+    accountingConfig.getAccountCode(contraAccountKey),
+    contraAccountKey
+  );
 
   const isInflow = BANK_INFLOW_TYPES.has(transaction.transaction_type);
   const entryItems = isInflow
@@ -351,14 +280,13 @@ async function createApprovedBankTransactionGlEntry(connection, transaction, ope
 
   const entryId = await financeModel.createEntry(
     {
-      entry_number: providedGlEntry.entry_number,
       entry_date: transactionDate,
       posting_date: transactionDate,
       document_type: documentType,
       document_number: transactionNumber,
       period_id: periodId,
       description: transaction.description || `银行交易: ${transaction.transaction_type}`,
-      created_by: providedGlEntry.created_by || operatorId || transaction.created_by,
+      created_by: operatorId || transaction.created_by,
       status: 'posted',
       is_posted: 1,
     },
@@ -366,41 +294,20 @@ async function createApprovedBankTransactionGlEntry(connection, transaction, ope
     connection
   );
 
-  const [entries] = await connection.execute('SELECT entry_number FROM gl_entries WHERE id = ?', [
-    entryId,
-  ]);
-  const entryNumber = entries[0]?.entry_number || providedGlEntry.entry_number || null;
-
   await connection.execute('UPDATE bank_transactions SET gl_entry_id = ? WHERE id = ?', [
     entryId,
     transaction.id,
   ]);
-  await DocumentLinkService.tryAutoLink(
+  const entryNumber = await linkDocumentToVoucher(
+    connection,
     DocType.BANK_TRANSACTION,
     transaction.id,
     transactionNumber,
-    DocType.FINANCE_VOUCHER,
     entryId,
-    entryNumber,
-    operatorId || transaction.created_by || null,
-    connection
+    operatorId || transaction.created_by || null
   );
 
   return { entryId, entryNumber };
-}
-
-function appendTransactionTypeFilter(whereParts, params, alias, transactionType) {
-  if (!transactionType) return;
-  const qualifiedColumn = alias ? `${alias}.transaction_type` : 'transaction_type';
-  if (Array.isArray(transactionType)) {
-    const normalizedTypes = transactionType.filter(Boolean);
-    if (normalizedTypes.length === 0) return;
-    whereParts.value += ` AND ${qualifiedColumn} IN (${normalizedTypes.map(() => '?').join(',')})`;
-    params.push(...normalizedTypes);
-    return;
-  }
-  whereParts.value += ` AND ${qualifiedColumn} = ?`;
-  params.push(transactionType);
 }
 
 function ensureEditableTransaction(transaction) {
@@ -440,6 +347,7 @@ class BankTransactionModel {
       );
       const createdBy = requirePositiveInteger(transactionData.created_by, 'created_by');
       const amount = normalizePositiveAmount(transactionData.amount, 'amount');
+      const transactionDate = normalizeDateInput(transactionData.transaction_date, '银行交易日期');
       // 创建只能进入草稿，禁止通过请求载荷绕过提交/复核流程。
       const initialStatus = 'draft';
 
@@ -468,7 +376,7 @@ class BankTransactionModel {
         [
           transactionNumber,
           bankAccountId,
-          transactionData.transaction_date,
+          transactionDate,
           transactionData.transaction_type,
           amount,
           transactionData.reference_number || null,
@@ -485,39 +393,7 @@ class BankTransactionModel {
 
       const transactionId = result.insertId;
 
-      let newBalance = Number.parseFloat(bankAccount.current_balance || 0);
-      if (initialStatus === 'approved') {
-        newBalance = await applyApprovedTransactionToBalance(
-          connection,
-          {
-            bank_account_id: bankAccountId,
-            transaction_type: transactionData.transaction_type,
-            amount,
-          },
-          bankAccount
-        );
-      }
-
-      if (initialStatus === 'approved') {
-        await createApprovedBankTransactionGlEntry(
-          connection,
-          {
-            id: transactionId,
-            transaction_number: transactionData.transaction_number,
-            bank_account_id: bankAccountId,
-            transaction_date: transactionData.transaction_date,
-            transaction_type: transactionData.transaction_type,
-            amount,
-            description: transactionData.description,
-            related_party: transactionData.related_party,
-            category: transactionData.category,
-            payment_method: transactionData.payment_method,
-            created_by: createdBy,
-            gl_entry: transactionData.gl_entry,
-          },
-          createdBy
-        );
-      }
+      const newBalance = Number.parseFloat(bankAccount.current_balance || 0);
 
       await connection.commit();
 
@@ -714,6 +590,8 @@ class BankTransactionModel {
 
       // 1. 获取旧交易信息
       const transactionId = requirePositiveInteger(id, 'id');
+      const amount = normalizePositiveAmount(transactionData.amount, 'amount');
+      const transactionDate = normalizeDateInput(transactionData.transaction_date, '银行交易日期');
       const targetBankAccountId = transactionData.bank_account_id
         ? requirePositiveInteger(transactionData.bank_account_id, 'bank_account_id')
         : null;
@@ -749,9 +627,9 @@ class BankTransactionModel {
                 WHERE id = ?`,
         [
           bankAccountId,
-          transactionData.transaction_date,
+          transactionDate,
           transactionData.transaction_type,
-          transactionData.amount,
+          amount,
           transactionData.description,
           transactionData.reference_number || null,
           transactionData.related_party || null,

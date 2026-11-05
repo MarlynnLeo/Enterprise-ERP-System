@@ -20,7 +20,7 @@
           <span></span>
           <span></span>
           <span></span>
-          <strong>运营总览</strong>
+          <strong>运营示意（示例数据）</strong>
         </div>
         <div class="preview-metrics">
           <div class="metric-block">
@@ -28,7 +28,7 @@
             <strong>¥ 8.42M</strong>
           </div>
           <div class="metric-block">
-            <span>库存周转</span>
+            <span>库存准确率</span>
             <strong>92.6%</strong>
           </div>
           <div class="metric-block">
@@ -78,9 +78,10 @@
             <el-input
               id="login-username"
               v-model="loginForm.username"
+              :prefix-icon="User"
               name="username"
               autocomplete="username"
-              placeholder="请输入手机号或邮箱"
+              placeholder="请输入企业账号"
               aria-label="账号"
               class="brand-input"
               clearable
@@ -93,6 +94,7 @@
             <el-input
               id="login-password"
               v-model="loginForm.password"
+              :prefix-icon="Lock"
               name="password"
               type="password"
               autocomplete="current-password"
@@ -126,6 +128,7 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
+import { User, Lock } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { useAuthStore } from '../../stores/auth'

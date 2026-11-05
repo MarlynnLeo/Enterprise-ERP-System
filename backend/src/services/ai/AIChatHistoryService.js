@@ -1,0 +1,822 @@
+const crypto = require('crypto');
+const { pool } = require('../../config/db');
+const { normalizeId } = require('../../utils/safeParseId');
+const { PermissionUtils } = require('../../utils/authUtils');
+const { mapKeysToCamel } = require('../../utils/fieldMap');
+const { payloadHash, parseStoredJson, operationError } = require('../../utils/operationIdentity');
+const { releaseTransactionConnection } = require('../../utils/transactionConnection');
+const { logger } = require('../../utils/logger');
+const PermissionService = require('../PermissionService');
+const DataScopeService = require('../DataScopeService');
+const ScopeGuard = require('../../authorization/ScopeGuard');
+
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const RESTRICTED_TEXT = '该记录涉及的业务权限或数据范围已变化，内容已隐藏。可按当前权限重新提问。';
+const INTERRUPTED_TEXT = '这条提问的处理已中断，尚未取得最终结果。已保留原提问，请使用新提问继续。';
+const PENDING_TIMEOUT_MS = 180000;
+const SECRET_FIELDS = new Set([
+  'confirmationtoken',
+  'apikey',
+  'password',
+  'secret',
+  'authorization',
+  'credentials',
+  'accesstoken',
+  'refreshtoken',
+  'token',
+  'tokenversion',
+]);
+
+function owner(request) {
+  const id = normalizeId(request?.user?.id ?? request?.user?.userId);
+  if (id === null) throw operationError('请先登录', 401, 'UNAUTHORIZED');
+  return id;
+}
+
+function normalizedScope(scope) {
+  const result = { ...scope };
+  for (const key of ['departmentIds', 'locationIds']) {
+    if (Array.isArray(result[key])) result[key] = result[key].map(Number).sort((a, b) => a - b);
+  }
+  return result;
+}
+
+async function authorization(request) {
+  const userId = owner(request);
+  // Read real grants, not the five-minute permission cache used by navigation.
+  const permissions = (await PermissionService.isAdmin(userId, pool))
+    ? ['*']
+    : await PermissionService.getUserRolePermissions(userId, pool);
+  const scope = normalizedScope(await DataScopeService.loadUserDataScope(userId, pool));
+  return {
+    userId,
+    permissions,
+    scope,
+    hash: payloadHash({ permissions: [...permissions].sort(), scope }),
+    request: { ...request, userPermissions: permissions, authzScope: scope },
+  };
+}
+
+function stripSecrets(value) {
+  if (Array.isArray(value)) return value.map(stripSecrets);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(
+        ([key]) =>
+          !SECRET_FIELDS.has(key.replace(/[_-]/g, '').toLowerCase()) && key !== 'historyMessages'
+      )
+      .map(([key, item]) => [key, stripSecrets(item)])
+  );
+}
+
+function persistedEnvelope(envelope) {
+  return mapKeysToCamel(stripSecrets(envelope || {}));
+}
+
+function results(envelope) {
+  if (Array.isArray(envelope?.toolResult)) return envelope.toolResult;
+  if (Array.isArray(envelope?.toolResults)) return envelope.toolResults;
+  return envelope?.toolResult
+    ? [{ tool: envelope.toolUsed, args: envelope.toolArgs, result: envelope.toolResult }]
+    : [];
+}
+
+function operationIds(envelope) {
+  return [
+    ...new Set(
+      results(envelope)
+        .map((item) => item?.result?.operationId)
+        .filter((id) => typeof id === 'string' && UUID.test(id))
+    ),
+  ];
+}
+
+function publicHistoryEnvelope(envelope) {
+  const safe = persistedEnvelope(envelope);
+  const thin = (result) => {
+    if (
+      !result?.operationId ||
+      (!result.awaitingConfirmation && result.type !== 'mutation_preview')
+    )
+      return result;
+    return {
+      operationId: result.operationId,
+      success: result.success === true,
+      executed: false,
+      awaitingConfirmation: true,
+      type: 'mutation_preview',
+      message: '待确认操作，请核对当前结果后再确认',
+    };
+  };
+  if (Array.isArray(safe.toolResult)) {
+    safe.toolResult = safe.toolResult.map((item) => {
+      const result = thin(item.result);
+      return result !== item.result ? { tool: item.tool, result } : item;
+    });
+  } else if (safe.toolResult) {
+    const result = thin(safe.toolResult);
+    if (result !== safe.toolResult) delete safe.toolArgs;
+    safe.toolResult = result;
+  }
+  if (Array.isArray(safe.toolResults))
+    safe.toolResults = safe.toolResults.map((item) => ({ ...item, result: thin(item.result) }));
+  return safe;
+}
+
+function timestamp(value) {
+  return value instanceof Date ? value.toISOString() : String(value || '');
+}
+
+function isExpiredPending(row) {
+  if (row.request_state !== 'pending' || !row.client_message_id) return false;
+  const raw = timestamp(row.created_at);
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw.replace(' ', 'T')}+08:00`;
+  const startedAt = Date.parse(normalized);
+  return Number.isFinite(startedAt) && Date.now() - startedAt >= PENDING_TIMEOUT_MS;
+}
+
+async function expirePending(connection, context, generation, rows) {
+  const ids = [...new Set(rows.filter(isExpiredPending).map((row) => row.client_message_id))];
+  if (!ids.length) return 0;
+  const failure = {
+    reply: INTERRUPTED_TEXT,
+    failed: true,
+    failure: { statusCode: 409, code: 'AI_CHAT_INTERRUPTED' },
+  };
+  for (const id of ids) {
+    // Timeline locking and the pending predicate ensure a completed response
+    // can never be overwritten by a stale pending check.
+    await connection.query(
+      `UPDATE ai_chat_messages SET request_state = 'failed', updated_at = CURRENT_TIMESTAMP
+       WHERE user_id = ? AND generation = ? AND client_message_id = ?
+       AND role = 'user' AND request_state = 'pending'`,
+      [context.userId, generation, id]
+    );
+    await connection.query(
+      `UPDATE ai_chat_messages SET request_state = 'failed', content = ?, payload_json = ?,
+       failed = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND generation = ?
+       AND client_message_id = ? AND role = 'assistant' AND request_state = 'pending'`,
+      [INTERRUPTED_TEXT, JSON.stringify(failure), context.userId, generation, id]
+    );
+  }
+  const [stored] = await connection.query(
+    'SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ? AND client_message_id IN (?)',
+    [context.userId, generation, ids]
+  );
+  const byId = new Map(stored.map((row) => [String(row.id), row]));
+  for (const row of rows) {
+    if (byId.has(String(row.id))) Object.assign(row, byId.get(String(row.id)));
+  }
+  return ids.length;
+}
+
+function message(row, context) {
+  const envelope = publicHistoryEnvelope(parseStoredJson(row.payload_json) || {});
+  const restricted =
+    row.restricted === true ||
+    envelope.restricted === true ||
+    (Boolean(row.business_result) && row.authorization_hash !== context.hash);
+  const result = {
+    id: String(row.id),
+    role: row.role,
+    content: restricted ? RESTRICTED_TEXT : row.content,
+    createdAt: timestamp(row.created_at),
+    updatedAt: timestamp(row.updated_at),
+    failed: Boolean(row.failed),
+    pending: row.role === 'assistant' && row.request_state === 'pending',
+    restricted,
+  };
+  if (row.client_message_id) result.clientMessageId = row.client_message_id;
+  if (row.client_time) result.time = row.client_time;
+  if (row.source_hash) result.imported = true;
+  if (!restricted) {
+    for (const key of ['toolUsed', 'toolArgs', 'toolResult', 'toolResults']) {
+      if (envelope[key] !== undefined) result[key] = envelope[key];
+    }
+  }
+  return result;
+}
+
+async function lockedTimeline(userId, work) {
+  const connection = await pool.getConnection();
+  let discard = false;
+  try {
+    await connection.beginTransaction();
+    await connection.query(
+      'INSERT IGNORE INTO ai_chat_timelines (user_id, generation) VALUES (?, 1)',
+      [userId]
+    );
+    const [[timeline]] = await connection.query(
+      'SELECT generation FROM ai_chat_timelines WHERE user_id = ? FOR UPDATE',
+      [userId]
+    );
+    const result = await work(connection, Number(timeline.generation));
+    await connection.commit();
+    return result;
+  } catch (error) {
+    try {
+      await connection.rollback();
+    } catch (rollbackError) {
+      discard = true;
+      logger.warn('AI历史事务回滚失败', { code: rollbackError.code || 'ROLLBACK_FAILED' });
+    }
+    throw error;
+  } finally {
+    await releaseTransactionConnection(connection, { discard, logContext: 'AI历史' });
+  }
+}
+
+function validateChat(input) {
+  if (typeof input?.message !== 'string' || !input.message.trim() || input.message.length > 8000) {
+    throw operationError('提问需为 1 至 8000 字符');
+  }
+  if (typeof input.clientMessageId !== 'string' || !UUID.test(input.clientMessageId)) {
+    throw operationError('请提供本次提问的有效请求标识');
+  }
+  const history = input.history ?? [];
+  // Accept the old field only for validation; it never replaces server history.
+  if (
+    !Array.isArray(history) ||
+    history.length > 40 ||
+    history.some(
+      (item) =>
+        !item ||
+        !['user', 'assistant'].includes(item.role) ||
+        typeof item.content !== 'string' ||
+        item.content.length > 8000
+    ) ||
+    history.reduce((sum, item) => sum + item.content.length, 0) > 64000
+  ) {
+    throw operationError('对话历史格式或长度无效');
+  }
+}
+
+function historicalDate(item, fallback) {
+  const value = item.createdAt || item.created_at;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}[T ]/.test(value)) return fallback;
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
+    ? value
+    : `${value.replace(' ', 'T')}+08:00`;
+  const parsed = new Date(normalized);
+  return Number.isFinite(parsed.getTime()) ? parsed : fallback;
+}
+
+function replayEnvelope(userRow, assistantRow, context, generation) {
+  const historyMessages = [message(userRow, context), message(assistantRow, context)];
+  const envelope = historyMessages[1].restricted
+    ? { reply: RESTRICTED_TEXT, restricted: true }
+    : publicHistoryEnvelope(
+        parseStoredJson(assistantRow.payload_json) || { reply: assistantRow.content }
+      );
+  return { ...envelope, historyMessages, historyGeneration: generation };
+}
+
+async function beginChat(input, context) {
+  return lockedTimeline(context.userId, async (connection, generation) => {
+    const [[existing]] = await connection.query(
+      `SELECT * FROM ai_chat_messages WHERE user_id = ? AND client_message_id = ?
+       AND role = 'user' FOR UPDATE`,
+      [context.userId, input.clientMessageId]
+    );
+    if (existing) {
+      if (Number(existing.generation) !== generation || existing.request_state === 'cleared') {
+        throw operationError('该提问所属的历史已清空，请使用新提问', 409, 'AI_HISTORY_CLEARED');
+      }
+      if (existing.request_hash !== payloadHash(input.message.trim())) {
+        throw operationError('同一请求标识不能用于不同提问', 409, 'AI_CHAT_REQUEST_CONFLICT');
+      }
+      const expired = await expirePending(connection, context, generation, [existing]);
+      if (existing.request_state === 'pending') {
+        throw operationError(
+          '这条提问仍在处理中，请从历史记录核对结果',
+          409,
+          'AI_CHAT_IN_PROGRESS'
+        );
+      }
+      const [[assistant]] = await connection.query(
+        `SELECT * FROM ai_chat_messages WHERE user_id = ? AND client_message_id = ?
+         AND role = 'assistant'`,
+        [context.userId, input.clientMessageId]
+      );
+      if (!assistant)
+        throw operationError('暂时无法取得提问结果', 503, 'AI_CHAT_RESULT_UNAVAILABLE');
+      if (existing.request_state === 'failed') {
+        const failure = parseStoredJson(assistant.payload_json)?.failure || {};
+        if (expired) {
+          // Return from the transaction so the interrupted state is committed
+          // before the caller receives its error response.
+          return {
+            failure: {
+              message: assistant.content,
+              statusCode: failure.statusCode || 409,
+              code: failure.code || 'AI_CHAT_INTERRUPTED',
+            },
+          };
+        }
+        throw operationError(
+          assistant.content,
+          failure.statusCode || 503,
+          failure.code || 'AI_CHAT_FAILED'
+        );
+      }
+      // A confirmation may have committed while its history projection was
+      // unavailable. Replays must use that durable receipt just like GET history.
+      await repairOperationRows([assistant], context, connection);
+      return { replay: replayEnvelope(existing, assistant, context, generation) };
+    }
+    const [previous] = await connection.query(
+      `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+       AND request_state IN ('completed', 'imported') AND failed = 0
+       ORDER BY created_at DESC, id DESC LIMIT 40`,
+      [context.userId, generation]
+    );
+    await repairOperationRows(previous, context, connection);
+    const history = previous
+      .map((row) => message(row, context))
+      .filter((item) => !item.restricted && item.content)
+      .slice(0, 6)
+      .reverse()
+      .map((item) => ({ role: item.role, content: item.content.slice(0, 8000) }));
+    const createdAt = new Date();
+    for (const role of ['user', 'assistant']) {
+      await connection.query(
+        `INSERT INTO ai_chat_messages (user_id, generation, role, client_message_id,
+         request_hash, request_state, content, authorization_hash, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+        [
+          context.userId,
+          generation,
+          role,
+          input.clientMessageId,
+          payloadHash(input.message.trim()),
+          role === 'user' ? input.message.trim() : 'AI正在处理这条提问，请稍后核对结果。',
+          context.hash,
+          createdAt,
+          createdAt,
+        ]
+      );
+    }
+    return { generation, history };
+  });
+}
+
+async function finishChat(input, started, context, envelope, failure = null) {
+  const safeEnvelope = persistedEnvelope(envelope);
+  return lockedTimeline(context.userId, async (connection, generation) => {
+    if (generation !== started.generation) return { cleared: true, generation };
+    await connection.query(
+      `UPDATE ai_chat_messages SET request_state = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE user_id = ? AND generation = ? AND client_message_id = ? AND role = 'user'`,
+      [failure ? 'failed' : 'completed', context.userId, generation, input.clientMessageId]
+    );
+    const business = results(safeEnvelope).length > 0;
+    await connection.query(
+      `UPDATE ai_chat_messages SET request_state = ?, content = ?, payload_json = ?,
+       operation_ids_json = ?, business_result = ?, failed = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE user_id = ? AND generation = ? AND client_message_id = ? AND role = 'assistant'`,
+      [
+        failure ? 'failed' : 'completed',
+        String(safeEnvelope.reply || ''),
+        JSON.stringify(safeEnvelope),
+        JSON.stringify(operationIds(safeEnvelope)),
+        business ? 1 : 0,
+        failure ? 1 : 0,
+        context.userId,
+        generation,
+        input.clientMessageId,
+      ]
+    );
+    const [rows] = await connection.query(
+      `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+       AND client_message_id = ? ORDER BY id ASC`,
+      [context.userId, generation, input.clientMessageId]
+    );
+    return { rows, generation };
+  });
+}
+
+function changedOperation(envelope, id, replacement) {
+  const safeReplacement = persistedEnvelope(replacement);
+  if (!Array.isArray(envelope.toolResult) && !Array.isArray(envelope.toolResults)) {
+    return envelope.toolResult?.operationId === id ? safeReplacement : null;
+  }
+  const key = Array.isArray(envelope.toolResult) ? 'toolResult' : 'toolResults';
+  let changed = false;
+  const items = envelope[key].map((item) => {
+    if (item?.result?.operationId !== id) return item;
+    changed = true;
+    return {
+      ...item,
+      tool: safeReplacement.toolUsed,
+      args: safeReplacement.toolArgs,
+      result: safeReplacement.toolResult,
+    };
+  });
+  if (!changed) return null;
+  return {
+    ...envelope,
+    [key]: items,
+    // Read results often carry facts in data instead of message. Render every
+    // retained result so confirming one item cannot erase its companion query.
+    reply: items
+      .map((item) => {
+        if (item.result?.type === 'navigation') {
+          const result = item.result;
+          return `${result.message}。[前往${result.targetName}](${result.targetRoute})`;
+        }
+        return require('./AIAgentService').renderBusinessResultFallback([item]);
+      })
+      .join('\n\n'),
+  };
+}
+
+async function readableOperation(record, request, context, connection = pool) {
+  const tool = require('./AIAgentService').TOOLS[record.tool_name];
+  if (
+    !tool ||
+    !PermissionUtils.hasAllPermissions(context.permissions, tool.permissions) ||
+    record.scope_hash !== payloadHash(context.scope)
+  ) {
+    return { reply: RESTRICTED_TEXT, restricted: true };
+  }
+  if (record.status === 'completed') {
+    const envelope = persistedEnvelope(parseStoredJson(record.response_json));
+    const requisitionId = envelope.toolResult?.data?.requisitionId;
+    if (requisitionId) {
+      const policy = ScopeGuard.getPolicy('purchase_requisition');
+      const allowed = await DataScopeService.assertRecordAccess(
+        connection,
+        {
+          ...request,
+          userPermissions: context.permissions,
+          authzScope: context.scope,
+        },
+        policy.table,
+        requisitionId,
+        { ...policy, deletedAtColumn: false }
+      );
+      if (!allowed) return { reply: RESTRICTED_TEXT, restricted: true };
+    }
+    return envelope;
+  }
+  // An old pending operation is an identifier, never an imported authority to write.
+  return {
+    reply: '已保留旧操作记录，请核对当前结果；旧预览不能直接确认。',
+    toolUsed: record.tool_name,
+    toolResult: {
+      operationId: record.id,
+      success: true,
+      executed: false,
+      awaitingConfirmation: true,
+      type: 'mutation_preview',
+      message: '请核对当前结果，必要时重新生成预览',
+    },
+  };
+}
+
+async function importedOperation(id, request, context) {
+  const [[record]] = await pool.query('SELECT * FROM ai_operations WHERE id = ? AND user_id = ?', [
+    id,
+    context.userId,
+  ]);
+  if (!record) throw operationError('待迁移的操作记录不存在或不属于当前账号', 404, 'NOT_FOUND');
+  return readableOperation(record, request, context);
+}
+
+async function repairOperationRows(rows, context, connection) {
+  const ids = [...new Set(rows.flatMap((row) => parseStoredJson(row.operation_ids_json) || []))];
+  if (!ids.length) return;
+  const [records] = await connection.query(
+    "SELECT * FROM ai_operations WHERE user_id = ? AND id IN (?) AND status = 'completed'",
+    [context.userId, ids]
+  );
+  const byId = new Map(records.map((record) => [record.id, record]));
+  for (const row of rows) {
+    let envelope = parseStoredJson(row.payload_json) || {};
+    let changed = false;
+    for (const id of operationIds(envelope)) {
+      if (!byId.has(id)) continue;
+      const latest = await readableOperation(byId.get(id), context.request, context, connection);
+      if (latest.restricted) {
+        row.restricted = true;
+        continue;
+      }
+      const replacement = changedOperation(envelope, id, latest);
+      if (replacement && JSON.stringify(replacement) !== JSON.stringify(envelope)) {
+        envelope = replacement;
+        changed = true;
+      }
+    }
+    if (!changed) continue;
+    row.content = envelope.reply || row.content;
+    row.payload_json = JSON.stringify(envelope);
+    row.operation_ids_json = JSON.stringify(operationIds(envelope));
+    await connection.query(
+      `UPDATE ai_chat_messages SET content = ?, payload_json = ?, operation_ids_json = ?,
+       updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND generation = ?`,
+      [
+        row.content,
+        row.payload_json,
+        row.operation_ids_json,
+        row.id,
+        context.userId,
+        row.generation,
+      ]
+    );
+  }
+}
+
+class AIChatHistoryService {
+  static async chat(input, request) {
+    const acceptedInput = {
+      ...input,
+      clientMessageId: input?.clientMessageId ?? crypto.randomUUID(),
+    };
+    validateChat(acceptedInput);
+    const context = await authorization(request);
+    const started = await beginChat(acceptedInput, context);
+    if (started.failure)
+      throw operationError(
+        started.failure.message,
+        started.failure.statusCode,
+        started.failure.code
+      );
+    if (started.replay)
+      return { ...started.replay, clientMessageId: acceptedInput.clientMessageId };
+    let envelope;
+    try {
+      envelope = await require('./AIAgentService').run({
+        userPrompt: acceptedInput.message,
+        history: started.history,
+        req: request,
+        request,
+      });
+    } catch (error) {
+      const publicMessage =
+        error.statusCode < 500 ? error.message : 'AI服务暂时不可用，请稍后使用新提问重试。';
+      const failure = { statusCode: error.statusCode || 503, code: error.code || 'AI_CHAT_FAILED' };
+      try {
+        await finishChat(
+          acceptedInput,
+          started,
+          context,
+          { reply: publicMessage, failed: true, failure },
+          failure
+        );
+      } catch (storageError) {
+        logger.warn('AI失败记录暂时无法保存', { code: storageError.code || 'HISTORY_SAVE_FAILED' });
+      }
+      throw error;
+    }
+    const finished = await finishChat(acceptedInput, started, context, envelope);
+    if (finished.cleared) {
+      throw operationError('该提问所属的历史已清空，旧结果未重新保存', 409, 'AI_HISTORY_CLEARED');
+    }
+    const currentContext = await authorization(request);
+    const stored = replayEnvelope(
+      finished.rows[0],
+      finished.rows[1],
+      currentContext,
+      finished.generation
+    );
+    // Only the immediate authenticated response may carry fresh confirmation credentials.
+    if (stored.restricted) return { ...stored, clientMessageId: acceptedInput.clientMessageId };
+    const historyMessages = stored.historyMessages.map((item) =>
+      item.role === 'assistant'
+        ? {
+            ...item,
+            content: envelope.reply || item.content,
+            toolUsed: envelope.toolUsed,
+            toolArgs: envelope.toolArgs,
+            toolResult: envelope.toolResult,
+          }
+        : item
+    );
+    return {
+      ...envelope,
+      historyMessages,
+      historyGeneration: finished.generation,
+      clientMessageId: acceptedInput.clientMessageId,
+    };
+  }
+
+  static async get(request, query = {}) {
+    const context = await authorization(request);
+    const limit = query.limit === undefined ? 60 : Number(query.limit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      throw operationError('历史条数需为1至100');
+    if (
+      query.beforeId !== undefined &&
+      (typeof query.beforeId !== 'string' || !/^[1-9]\d{0,19}$/.test(query.beforeId))
+    )
+      throw operationError('历史游标无效');
+    return lockedTimeline(context.userId, async (connection, generation) => {
+      const [[count]] = await connection.query(
+        `SELECT COUNT(*) AS total FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+         AND request_state <> 'cleared'`,
+        [context.userId, generation]
+      );
+      const total = Number(count.total);
+      let clause = '';
+      const values = [context.userId, generation];
+      if (query.beforeId) {
+        const [[cursor]] = await connection.query(
+          'SELECT id, created_at FROM ai_chat_messages WHERE user_id = ? AND generation = ? AND id = ?',
+          [context.userId, generation, query.beforeId]
+        );
+        if (!cursor) return { messages: [], hasMore: false, nextCursor: null, generation, total };
+        clause = ' AND (created_at < ? OR (created_at = ? AND id < ?))';
+        values.push(cursor.created_at, cursor.created_at, cursor.id);
+      }
+      values.push(limit + 1);
+      const [rows] = await connection.query(
+        `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+         AND request_state <> 'cleared'${clause} ORDER BY created_at DESC, id DESC LIMIT ?`,
+        values
+      );
+      const hasMore = rows.length > limit;
+      const selected = rows.slice(0, limit).reverse();
+      await expirePending(connection, context, generation, selected);
+      await repairOperationRows(selected, context, connection);
+      return {
+        messages: selected.map((row) => message(row, context)),
+        hasMore,
+        nextCursor: hasMore && selected.length ? String(selected[0].id) : null,
+        generation,
+        total,
+      };
+    });
+  }
+
+  static async clear(request) {
+    return lockedTimeline(owner(request), async (connection, generation) => {
+      const next = generation + 1;
+      await connection.query(
+        'UPDATE ai_chat_timelines SET generation = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?',
+        [next, owner(request)]
+      );
+      // Keep only empty identity tombstones, so neither an in-flight completion nor
+      // replaying an old request/import can recreate explicitly cleared content.
+      await connection.query(
+        `UPDATE ai_chat_messages SET content = '', payload_json = NULL, operation_ids_json = NULL,
+         authorization_hash = NULL, business_result = 0, failed = 0, request_state = 'cleared',
+         updated_at = CURRENT_TIMESTAMP WHERE user_id = ?`,
+        [owner(request)]
+      );
+      return { generation: next };
+    });
+  }
+
+  static async import(request, input = {}) {
+    if (
+      typeof input.sourceKey !== 'string' ||
+      !input.sourceKey.trim() ||
+      input.sourceKey.length > 256 ||
+      !Array.isArray(input.messages) ||
+      input.messages.length > 200 ||
+      input.messages.some(
+        (item) =>
+          !item ||
+          !['user', 'assistant'].includes(item.role) ||
+          typeof item.content !== 'string' ||
+          item.content.length > 32000
+      )
+    ) {
+      throw operationError('旧历史记录格式或长度无效');
+    }
+    const ids = input.operationIds ?? [];
+    if (
+      !Array.isArray(ids) ||
+      ids.length > 100 ||
+      ids.some((id) => typeof id !== 'string' || !UUID.test(id))
+    ) {
+      throw operationError('旧操作记录标识无效');
+    }
+    const context = await authorization(request);
+    const verified = [];
+    for (const id of [...new Set(ids)]) {
+      try {
+        verified.push({ id, envelope: await importedOperation(id, request, context) });
+      } catch (error) {
+        if (error.statusCode !== 404) throw error;
+        // A missing or foreign old reference carries no execution authority.
+        // Preserve its identifier as prose, while allowing valid history through.
+        verified.push({ id, envelope: null, unverified: true });
+      }
+    }
+    const sourceHash = payloadHash(input.sourceKey.trim());
+    return lockedTimeline(context.userId, async (connection, generation) => {
+      let imported = 0;
+      let skipped = 0;
+      const fallback = new Date();
+      const entries = input.messages.map((item, index) => {
+        const identity =
+          item.id !== undefined
+            ? { id: String(item.id), role: item.role }
+            : {
+                role: item.role,
+                content: item.content,
+                time: item.time || item.createdAt || null,
+                index,
+              };
+        return {
+          role: item.role,
+          content: item.content,
+          envelope: null,
+          identity: payloadHash(identity),
+          createdAt: historicalDate(item, fallback),
+          time: typeof item.time === 'string' ? item.time.slice(0, 64) : null,
+          clientMessageId:
+            typeof item.clientMessageId === 'string' && UUID.test(item.clientMessageId)
+              ? item.clientMessageId
+              : null,
+        };
+      });
+      for (const { id, envelope, unverified } of verified)
+        entries.push({
+          role: 'assistant',
+          content: unverified
+            ? `旧操作引用 ${id} 无法核验，未取得可信的执行结果。`
+            : envelope.reply || '已迁移旧操作回执，请核对业务结果。',
+          envelope,
+          identity: payloadHash({ operationId: id }),
+          createdAt: fallback,
+          time: null,
+          clientMessageId: null,
+        });
+      for (const entry of entries) {
+        if (!entry.content.trim()) {
+          skipped += 1;
+          continue;
+        }
+        // Legacy toolResult is deliberately ignored. Only verified server receipts
+        // may become structured results; arbitrary old JSON cannot assert execution.
+        const safe = entry.envelope ? persistedEnvelope(entry.envelope) : null;
+        const [result] = await connection.query(
+          `INSERT IGNORE INTO ai_chat_messages (user_id, generation, role, client_message_id,
+           request_state, content, payload_json, operation_ids_json, authorization_hash,
+           business_result, source_hash, source_message_hash, client_time, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            context.userId,
+            generation,
+            entry.role,
+            entry.clientMessageId,
+            entry.content,
+            safe ? JSON.stringify(safe) : null,
+            safe ? JSON.stringify(operationIds(safe)) : null,
+            context.hash,
+            safe ? 1 : 0,
+            sourceHash,
+            entry.identity,
+            entry.time,
+            entry.createdAt,
+            entry.createdAt,
+          ]
+        );
+        if (result.affectedRows) imported += 1;
+        else skipped += 1;
+      }
+      return { imported, skipped };
+    });
+  }
+
+  static async updateOperation(id, envelope, request) {
+    const context = await authorization(request);
+    return lockedTimeline(context.userId, async (connection, generation) => {
+      const [rows] = await connection.query(
+        `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+         AND role = 'assistant' AND JSON_CONTAINS(operation_ids_json, ?)`,
+        [context.userId, generation, JSON.stringify(id)]
+      );
+      const updatedIds = [];
+      for (const row of rows) {
+        const changed = changedOperation(parseStoredJson(row.payload_json) || {}, id, envelope);
+        if (!changed) continue;
+        await connection.query(
+          `UPDATE ai_chat_messages SET content = ?, payload_json = ?, operation_ids_json = ?,
+           updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND generation = ?`,
+          [
+            changed.reply || row.content,
+            JSON.stringify(changed),
+            JSON.stringify(operationIds(changed)),
+            row.id,
+            context.userId,
+            generation,
+          ]
+        );
+        updatedIds.push(row.id);
+      }
+      if (!updatedIds.length) return { generation, messages: [] };
+      const [updated] = await connection.query(
+        `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ? AND id IN (?)
+         ORDER BY created_at ASC, id ASC`,
+        [context.userId, generation, updatedIds]
+      );
+      return { generation, messages: updated.map((row) => message(row, context)) };
+    });
+  }
+}
+
+module.exports = AIChatHistoryService;

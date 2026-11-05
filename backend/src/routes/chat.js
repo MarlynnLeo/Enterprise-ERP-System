@@ -8,11 +8,13 @@ const router = express.Router();
 const { authenticateToken } = require('../middleware/authEnhanced');
 const { requirePermission } = require('../middleware/requirePermission');
 const { pool } = require('../config/db');
-const { getOnlineUsers } = require('../socket/index');
+const { getOnlineUsers, getIO } = require('../socket/index');
 const { logger } = require('../utils/logger');
 const { ResponseHandler } = require('../utils/responseHandler');
 const { parsePagination, appendPaginationSQL } = require('../utils/safePagination');
 const { normalizeAvatarUrl } = require('../utils/avatarUrl');
+const { normalizeId, safeParseId } = require('../utils/safeParseId');
+const ChatMessageService = require('../services/ChatMessageService');
 
 router.use(authenticateToken);
 
@@ -24,17 +26,25 @@ const MAX_GROUP_MEMBERS = 100;
 
 router.use(requirePermission(CHAT_ACCESS_PERMISSIONS));
 
-const getRequestUserId = (req) => req.user.userId || req.user.id;
-
-const parsePositiveUserId = (value) => {
-  const parsed = Number.parseInt(value, 10);
-  return Number.isInteger(parsed) && parsed > 0 && String(value).trim() === String(parsed)
-    ? parsed
-    : null;
+const getRequestUserId = (req) => {
+  const userId = normalizeId(req.user?.id ?? req.user?.userId);
+  if (userId === null) {
+    throw Object.assign(new Error('登录身份无效'), { statusCode: 401, code: 'UNAUTHORIZED' });
+  }
+  return userId;
 };
 
+const respondChatError = (res, error, fallback) =>
+  ResponseHandler.error(
+    res,
+    error.statusCode ? error.message : fallback,
+    error.statusCode ? error.code || 'VALIDATION_ERROR' : 'SERVER_ERROR',
+    error.statusCode || 500,
+    error
+  );
+
 const getActiveUserIdSet = async (userIds, connection = pool) => {
-  const ids = [...new Set(userIds)].filter((id) => Number.isInteger(id) && id > 0);
+  const ids = [...new Set(userIds.map(normalizeId))].filter((id) => id !== null);
   if (ids.length === 0) return new Set();
 
   const placeholders = ids.map(() => '?').join(',');
@@ -42,7 +52,7 @@ const getActiveUserIdSet = async (userIds, connection = pool) => {
     `SELECT id FROM users WHERE id IN (${placeholders}) AND status = 1`,
     ids
   );
-  return new Set(rows.map((row) => row.id));
+  return new Set(rows.map((row) => normalizeId(row.id)).filter((id) => id !== null));
 };
 
 // ==================== 会话管理 ====================
@@ -104,7 +114,7 @@ router.get('/conversations', async (req, res) => {
     ResponseHandler.success(res, { list: rows });
   } catch (error) {
     logger.error('获取会话列表失败:', error);
-    ResponseHandler.error(res, '获取会话列表失败', 'SERVER_ERROR', 500, error);
+    respondChatError(res, error, '获取会话列表失败');
   }
 });
 
@@ -115,7 +125,7 @@ router.post(
   async (req, res) => {
     try {
       const userId = getRequestUserId(req);
-      const targetUserId = parsePositiveUserId(req.body.targetUserId);
+      const targetUserId = normalizeId(req.body.targetUserId);
       if (!targetUserId || targetUserId === userId) {
         return ResponseHandler.error(res, '无效的目标用户', 'VALIDATION_ERROR', 400);
       }
@@ -164,7 +174,7 @@ router.post(
       }
     } catch (error) {
       logger.error('创建私聊会话失败:', error);
-      ResponseHandler.error(res, '创建会话失败', 'SERVER_ERROR', 500, error);
+      respondChatError(res, error, '创建会话失败');
     }
   }
 );
@@ -190,7 +200,7 @@ router.post(
         return ResponseHandler.error(res, '群聊成员数量超出限制', 'VALIDATION_ERROR', 400);
       }
 
-      const parsedMemberIds = memberIds.map(parsePositiveUserId);
+      const parsedMemberIds = memberIds.map(normalizeId);
       if (parsedMemberIds.some((id) => !id)) {
         return ResponseHandler.error(res, '成员列表包含无效用户', 'VALIDATION_ERROR', 400);
       }
@@ -238,7 +248,7 @@ router.post(
       }
     } catch (error) {
       logger.error('创建群聊失败:', error);
-      ResponseHandler.error(res, '创建群聊失败', 'SERVER_ERROR', 500, error);
+      respondChatError(res, error, '创建群聊失败');
     }
   }
 );
@@ -249,61 +259,100 @@ router.post(
 router.get('/conversations/:id/messages', async (req, res) => {
   try {
     const userId = getRequestUserId(req);
-    const conversationId = req.params.id;
-    const pagination = parsePagination(req.query.page, req.query.pageSize || req.query.limit, {
-      defaultPageSize: 30,
-      maxPageSize: 100,
-    });
+    const conversationId = safeParseId(req.params.id, '会话ID');
+    const afterId =
+      req.query.afterId === undefined ? null : safeParseId(req.query.afterId, 'afterId');
+    const untilId =
+      req.query.untilId === undefined ? null : safeParseId(req.query.untilId, 'untilId');
+    const pagination = parsePagination(
+      afterId ? 1 : req.query.page,
+      req.query.pageSize ?? req.query.limit,
+      {
+        defaultPageSize: 30,
+        maxPageSize: 100,
+      }
+    );
+    if (!Number.isSafeInteger(pagination.offset)) {
+      throw Object.assign(new Error('页码参数无效'), { statusCode: 400, code: 'VALIDATION_ERROR' });
+    }
 
     // 验证成员
     const [memberCheck] = await pool.query(
-      'SELECT id FROM chat_conversation_members WHERE conversation_id = ? AND user_id = ?',
+      `SELECT cm.id FROM chat_conversation_members cm
+       JOIN chat_conversations c ON c.id = cm.conversation_id
+       WHERE cm.conversation_id = ? AND cm.user_id = ? AND c.deleted_at IS NULL`,
       [conversationId, userId]
     );
     if (memberCheck.length === 0) {
       return ResponseHandler.error(res, '无权访问该会话', 'FORBIDDEN', 403);
     }
 
+    // Freeze the catch-up boundary before reading its pages. New commits above
+    // this watermark belong to the next synchronization cycle.
+    const [watermarkRows] = await pool.query(
+      `SELECT COALESCE(MAX(id), 0) AS latest_message_id FROM chat_messages
+       WHERE conversation_id = ? AND deleted_at IS NULL${untilId ? ' AND id <= ?' : ''}`,
+      untilId ? [conversationId, untilId] : [conversationId]
+    );
+    const latestMessageId = Number(watermarkRows[0].latest_message_id);
+    const where = `m.conversation_id = ? AND m.deleted_at IS NULL AND m.id <= ?${afterId ? ' AND m.id > ?' : ''}`;
+    const parameters = afterId
+      ? [conversationId, latestMessageId, afterId]
+      : [conversationId, latestMessageId];
+
     const messageSql = appendPaginationSQL(
       `
       SELECT
         m.id, m.conversation_id, m.sender_id, m.content, m.type,
-        m.file_url, m.file_name, m.created_at,
+        m.file_url, m.file_name, m.created_at, m.client_message_id,
         COALESCE(NULLIF(TRIM(u.real_name), ''), u.username) AS sender_name, u.real_name AS sender_real_name, u.avatar AS sender_avatar
       FROM chat_messages m
       LEFT JOIN users u ON u.id = m.sender_id
-      WHERE m.conversation_id = ? AND m.deleted_at IS NULL
-      ORDER BY m.created_at DESC
+      WHERE ${where}
+      ORDER BY m.id ${afterId ? 'ASC' : 'DESC'}
     `,
       pagination.limit,
       pagination.offset
     );
-    const [messages] = await pool.query(messageSql, [conversationId]);
+    const [messages] = await pool.query(messageSql, parameters);
     messages.forEach((message) => {
       message.sender_avatar = normalizeAvatarUrl(message.sender_avatar);
     });
 
     const [countRows] = await pool.query(
-      'SELECT COUNT(*) AS total FROM chat_messages WHERE conversation_id = ? AND deleted_at IS NULL',
-      [conversationId]
+      `SELECT COUNT(*) AS total FROM chat_messages m WHERE ${where}`,
+      parameters
     );
-
-    // 清零当前用户未读数
-    await pool.query(
-      'UPDATE chat_conversation_members SET unread_count = 0, last_read_at = NOW() WHERE conversation_id = ? AND user_id = ?',
-      [conversationId, userId]
-    );
-
-    ResponseHandler.paginated(
-      res,
-      messages.reverse(),
-      countRows[0].total,
-      pagination.page,
-      pagination.pageSize
-    );
+    const total = Number(countRows[0].total);
+    ResponseHandler.success(res, {
+      list: afterId ? messages : messages.reverse(),
+      hasMore: total > pagination.offset + messages.length,
+      latestMessageId,
+      total,
+      page: pagination.page,
+      pageSize: pagination.pageSize,
+    });
   } catch (error) {
     logger.error('获取消息历史失败:', error);
-    ResponseHandler.error(res, '获取消息失败', 'SERVER_ERROR', 500, error);
+    respondChatError(res, error, '获取消息失败');
+  }
+});
+
+router.post('/conversations/:id/read', async (req, res) => {
+  try {
+    const conversationId = safeParseId(req.params.id, '会话ID');
+    const messageId = safeParseId(req.body?.messageId, '消息ID');
+    const userId = getRequestUserId(req);
+    const result = await ChatMessageService.markRead(
+      { id: userId, tokenVersion: req.user.tokenVersion },
+      conversationId,
+      messageId
+    );
+    getIO()?.to(`user:${userId}`).emit('chat:read', result);
+    ResponseHandler.success(res, result);
+  } catch (error) {
+    logger.error('标记消息已读失败:', error);
+    respondChatError(res, error, '标记消息已读失败');
   }
 });
 
@@ -339,7 +388,7 @@ router.get('/contacts', requirePermission(CHAT_SEND_PERMISSIONS), async (req, re
     ResponseHandler.success(res, { list: users });
   } catch (error) {
     logger.error('获取联系人列表失败:', error);
-    ResponseHandler.error(res, '获取联系人失败', 'SERVER_ERROR', 500, error);
+    respondChatError(res, error, '获取联系人失败');
   }
 });
 

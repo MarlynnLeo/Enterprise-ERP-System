@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page production-task-container">
-    <PageHeader title="生产任务管理" subtitle="管理生产任务分配与执行">
+    <PageHeader title="生产任务" subtitle="管理生产任务分配与执行">
       <template #actions>
 <el-button type="primary" :icon="Plus" v-permission="'production:tasks:create'" @click="showCreateModal">创建任务</el-button>
           <el-button

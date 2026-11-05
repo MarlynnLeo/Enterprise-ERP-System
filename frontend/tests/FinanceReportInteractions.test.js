@@ -1,3 +1,4 @@
+import { getExposedInstance } from './helpers/componentPublicInstance'
 import { writeFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -312,7 +313,7 @@ test.each(cases.filter(item => ['balance', 'income'].includes(item.key)))('$titl
   if (item.key === 'balance') expect(rows.map(row => row.amount)).toEqual([91.25, 91.25, 31.25, 20, 20, 71.25])
 
   await tables[0].get('.el-table__header-wrapper input[type="checkbox"]').setValue(true)
-  await vi.waitFor(() => expect(tables[0].vm.getSelectionRows()).toHaveLength(tables[0].props('data').length))
+  await vi.waitFor(() => expect(getExposedInstance(tables[0]).getSelectionRows()).toHaveLength(tables[0].props('data').length))
   await clickButton(wrapper, '打印报表')
   expect(mocks.print.mock.lastCall[2].items.map(row => row.name.trim())).toEqual(expectedNames)
   await clickButton(wrapper, '导出Excel')

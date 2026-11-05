@@ -79,15 +79,16 @@
                 @update:model-value="toggleRowSelection(task, $event)"
               />
               <td>
-                <span class="event-type" :class="getEventTypeClass(task.type)">
+                <span class="event-badge" :class="getEventTypeClass(task.type)">
                   {{ task.type }}
                 </span>
               </td>
               <td class="cell-ellipsis" :title="task.title">{{ task.title }}</td>
               <td class="todo-column-date">{{ task.date }}</td>
               <td class="todo-column-status">
-                <span :class="isPending ? getStatusClass(task.status) : 'status-completed'">
-                  {{ task.status }}
+                <span class="status-pill" :class="isPending ? getStatusClass(task.status) : 'status-completed'">
+                  <span class="status-dot"></span>
+                  <span class="status-text">{{ task.status }}</span>
                 </span>
               </td>
               <td class="todo-column-action">
@@ -112,6 +113,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { DocumentRemove } from '@element-plus/icons-vue'
+import { getTodoPriorityClass as getEventTypeClass, getTodoStatusClass as getStatusClass } from '../composables/todoPresentation'
 import NativeTableSelectionCell from '@/components/common/NativeTableSelectionCell.vue'
 import NativeTableSelectionSummary from '@/components/common/NativeTableSelectionSummary.vue'
 import { useNativeTableSelection } from '@/composables/useNativeTableSelection'
@@ -168,29 +170,6 @@ const emptyTitle = computed(() =>
 const emptyDescription = computed(() =>
   isPending.value ? '太棒了！所有任务已完成' : '还没有完成任何任务'
 )
-
-const EVENT_TYPE_MAP = {
-  '英语变更': 'event-english',
-  '新生指导': 'event-guide',
-  '报到注册': 'event-register',
-  '护照变更': 'event-passport',
-  '活动报名': 'event-activity',
-  '活动': 'event-activity'
-}
-
-const TODO_STATUS_MAP = {
-  '待确认': 'status-pending',
-  '未读': 'status-unread',
-  '已读': 'status-read',
-  '进行中': 'status-processing',
-  '关闭': 'status-closed',
-  '待处理': 'status-pending',
-  '即将到期': 'status-processing',
-  '已逾期': 'status-unread'
-}
-
-const getEventTypeClass = (type) => EVENT_TYPE_MAP[type] || ''
-const getStatusClass = (status) => TODO_STATUS_MAP[status] || ''
 
 const handleAction = (task) => {
   if (isPending.value) {
@@ -432,22 +411,44 @@ const handleAction = (task) => {
   white-space: nowrap;
 }
 
-.event-type {
-  display: inline-block;
+.event-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-bg-base));
+  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
 }
 
-.event-english { color: var(--color-danger); }
-.event-guide { color: var(--color-primary); }
-.event-register { color: var(--color-success); }
-.event-passport { color: var(--color-warning); }
-.event-activity { color: var(--color-danger); }
+.badge-danger { color: var(--color-danger); border-color: color-mix(in srgb, var(--color-danger) 24%, transparent); background: color-mix(in srgb, var(--color-danger) 8%, var(--color-bg-base)); }
+.badge-warning { color: var(--color-warning); border-color: color-mix(in srgb, var(--color-warning) 24%, transparent); background: color-mix(in srgb, var(--color-warning) 8%, var(--color-bg-base)); }
+.badge-info { color: var(--color-text-secondary); }
 
-.status-pending { color: var(--color-warning); }
-.status-unread { color: var(--color-danger); }
-.status-read { color: var(--color-text-secondary); }
-.status-processing { color: var(--color-success); }
-.status-closed { color: var(--color-text-secondary); }
-.status-completed { color: var(--color-success); }
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+.is-warning { color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 12%, transparent); }
+.is-danger { color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 12%, transparent); }
+.is-info { color: var(--color-text-secondary); background: color-mix(in srgb, var(--color-text-secondary) 10%, transparent); }
+.status-completed { color: var(--color-success); background: color-mix(in srgb, var(--color-success) 12%, transparent); }
 
 @container (max-width: 469px) {
   .todo-column-date {

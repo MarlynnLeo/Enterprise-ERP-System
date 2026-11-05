@@ -1,4 +1,5 @@
 const { ResponseHandler } = require('../../../../utils/responseHandler');
+const BusinessError = require('../../../../utils/BusinessError');
 const { toLocalDateString } = require('../../../../utils/dateUtils');
 const { financeConfig } = require('../../../../config/financeConfig');
 
@@ -39,12 +40,6 @@ function normalizeExcelDate(value) {
   return toLocalDateString(parsed);
 }
 
-function addMonthsToCurrentDateString(months) {
-  const date = new Date();
-  date.setMonth(date.getMonth() + Number(months || 0));
-  return toLocalDateString(date);
-}
-
 function normalizeStatementType(value, amount) {
   const text = String(value || '')
     .trim()
@@ -65,14 +60,8 @@ function normalizeStatementType(value, amount) {
 }
 
 function sendCashBusinessError(res, error, fallback) {
-  if (error.statusCode && error.statusCode < 500) {
-    return ResponseHandler.error(
-      res,
-      error.message || fallback,
-      error.code || 'VALIDATION_ERROR',
-      error.statusCode
-    );
-  }
+  if (BusinessError.is(error))
+    return BusinessError.handleError(res, error, fallback, ResponseHandler);
 
   const message = error.message || fallback;
   if (/cannot|不能|无法|不允许|已完成|已审核|未审核|状态|不存在|重复/.test(message)) {
@@ -288,7 +277,6 @@ async function readStatementRows(file) {
 }
 
 module.exports = {
-  addMonthsToCurrentDateString,
   formatBankAccountForClient,
   getFirstValue,
   normalizeBankAccountStatus,

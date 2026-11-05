@@ -21,7 +21,12 @@
           :title="item.label"
           @click="selectModule(item.menu)"
         >
-          <el-icon><component :is="item.icon" /></el-icon>
+          <div
+            class="workspace-module-badge"
+            :style="getRailBadgeStyle(item, selectedModule?.menuIndex === item.menu.menuIndex)"
+          >
+            <el-icon><component :is="item.icon" /></el-icon>
+          </div>
           <span>{{ item.label }}</span>
         </button>
       </nav>
@@ -41,7 +46,19 @@
       </div>
       <div class="workspace-panel__section">
         <h2 class="workspace-panel__title">{{ isDashboardModule ? '常用功能' : selectedLabel }}</h2>
-        <span>{{ isDashboardModule ? `${filteredFavorites.length} 项` : t('workspaceNavigation.itemCount', { count: leafCount }) }}</span>
+        <div class="workspace-panel__section-extra">
+          <span class="workspace-panel__count-badge">{{ isDashboardModule ? `${filteredFavorites.length} 项` : t('workspaceNavigation.itemCount', { count: leafCount }) }}</span>
+          <button
+            v-if="isDashboardModule"
+            type="button"
+            class="workspace-panel__config-btn"
+            title="自定义常用导航"
+            aria-label="自定义常用导航"
+            @click="openConfigDialog"
+          >
+            <el-icon><Setting /></el-icon>
+          </button>
+        </div>
       </div>
       <label class="workspace-filter">
         <el-icon><Search /></el-icon>
@@ -65,22 +82,25 @@
             >
               <button
                 type="button"
-                class="app-menu-item app-menu-link"
+                class="app-menu-item app-menu-link favorite-item-link"
                 :class="{ 'is-active': isFavoriteActive(item.path) }"
                 :aria-current="isFavoriteActive(item.path) ? 'page' : undefined"
                 role="menuitem"
                 :title="item.label"
                 @click="navigateFavorite(item.path)"
               >
-                <el-icon class="app-menu-icon" :style="{ color: item.theme.color }">
-                  <component :is="item.iconComponent" />
-                </el-icon>
-                <span class="app-menu-label">{{ item.label }}</span>
+                <div class="favorite-icon-badge" :style="{ backgroundColor: 'transparent', color: item.theme.color }">
+                  <el-icon class="favorite-icon">
+                    <component :is="item.iconComponent" />
+                  </el-icon>
+                </div>
+                <span class="favorite-label">{{ item.label }}</span>
               </button>
               <button
                 type="button"
                 class="favorite-remove-btn"
                 title="从常用中移除"
+                aria-label="从常用中移除"
                 @click.stop="directRemoveFavorite(item.path)"
               >
                 <el-icon><Close /></el-icon>
@@ -97,7 +117,7 @@
                 @click="openConfigDialog"
               >
                 <el-icon class="app-menu-icon add-icon"><Plus /></el-icon>
-                <span class="app-menu-label">添加常用功能...</span>
+                <span class="favorite-add-label">自定义常用功能...</span>
               </button>
             </li>
           </ul>
@@ -133,10 +153,11 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Close, Grid, Search, Plus } from '@element-plus/icons-vue'
+import { Close, Grid, Search, Plus, Setting } from '@element-plus/icons-vue'
 import { usePermissionStore } from '@/stores/permissionStore'
 import { getIconComponent } from '@/utils/menuIcons'
 import { getMenuLabel } from '@/utils/menuLabels'
+import { getModuleTheme } from '@/views/dashboard/composables/customNavConstants'
 import { isRouteMatch, resolveMenuNavigationState } from '@/utils/menuTree'
 import SidebarMenu from './SidebarMenu.vue'
 import { useCustomNav } from '@/views/dashboard/composables/useCustomNav'
@@ -157,11 +178,27 @@ const selectedIndex = ref('')
 const isStayingInFavorites = ref(false)
 
 const menus = computed(() => permissionStore.preparedMenuTree)
-const modules = computed(() => menus.value.map((menu) => ({
-  menu,
-  label: getMenuLabel(menu, t),
-  icon: menu.icon ? getIconComponent(menu.icon) : Grid
-})))
+const modules = computed(() => menus.value.map((menu) => {
+  return {
+    menu,
+    label: getMenuLabel(menu, t),
+    icon: menu.icon ? getIconComponent(menu.icon) : Grid,
+    theme: getModuleTheme(menu)
+  }
+}))
+
+const getRailBadgeStyle = (item, isSelected) => {
+  if (isSelected) {
+    return {
+      backgroundColor: 'transparent',
+      color: item.theme?.color || 'var(--color-primary)'
+    }
+  }
+  return {
+    backgroundColor: 'transparent',
+    color: 'currentColor'
+  }
+}
 
 const dashboardMenu = computed(() => menus.value.find((m) => m.path === '/'))
 const dashboardMenuIndex = computed(() => dashboardMenu.value?.menuIndex || '')
@@ -188,9 +225,7 @@ const filteredFavorites = computed(() => {
 })
 
 // 精确判定常用项在当前路由中的高亮激活状态
-const isFavoriteActive = (path) => {
-  return Boolean(path) && isRouteMatch(path, route.fullPath)
-}
+const isFavoriteActive = (path) => Boolean(path) && isRouteMatch(path, route.fullPath)
 
 // 从常用功能直接点击跳转：保持左侧常用面板不切走，右侧直接切换显示页面
 const navigateFavorite = (path) => {
@@ -283,7 +318,7 @@ const selectModule = (menu) => {
 .workspace-dashboard-favorites {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   padding: 4px 0;
 }
 
@@ -293,21 +328,90 @@ const selectModule = (menu) => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .favorite-node {
   position: relative;
   display: flex;
   align-items: center;
+  border-radius: 6px;
+  transition: all var(--transition-fast, 0.15s) ease;
 }
 
-.favorite-node .app-menu-item {
+.favorite-item-link {
   width: 100%;
+  height: 38px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-right: 28px;
+  gap: 10px;
+  padding: 0 32px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-primary);
+  text-decoration: none;
+  cursor: pointer;
+  transition: all var(--transition-fast, 0.15s) ease;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.favorite-item-link:hover {
+  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-bg-base));
+  color: var(--color-primary);
+}
+
+.favorite-item-link.is-active {
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-base));
+  border-color: color-mix(in srgb, var(--color-primary) 20%, transparent);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.favorite-item-link.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--color-primary);
+}
+
+.favorite-icon-badge {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 15px;
+  transition: transform var(--transition-fast, 0.15s) ease, color var(--transition-fast, 0.15s) ease;
+}
+
+.favorite-item-link:hover .favorite-icon-badge,
+.favorite-item-link.is-active .favorite-icon-badge {
+  color: currentColor !important;
+}
+
+.favorite-item-link:hover .favorite-icon-badge {
+  transform: scale(1.08);
+}
+
+.favorite-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
 }
 
 .favorite-remove-btn {
@@ -315,52 +419,96 @@ const selectModule = (menu) => {
   right: 6px;
   top: 50%;
   transform: translateY(-50%);
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
   border: none;
   background: transparent;
-  color: var(--color-text-secondary, #94a3b8);
+  color: var(--color-text-secondary);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
   opacity: 0;
-  transition: all 0.15s ease;
+  transition: all var(--transition-fast, 0.15s) ease;
 }
 
-.favorite-node:hover .favorite-remove-btn {
+.favorite-node:hover .favorite-remove-btn,
+.favorite-node:focus-within .favorite-remove-btn {
   opacity: 1;
 }
 
 .favorite-remove-btn:hover {
-  background: var(--color-danger, #ef4444);
-  color: #fff;
+  background: var(--color-danger);
+  color: var(--color-on-danger, var(--ds-white));
 }
 
 .favorite-add-btn {
   width: 100%;
+  height: 36px;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  border: 1px dashed var(--color-border-base, #cbd5e1);
-  background: transparent;
-  color: var(--color-primary, #2563eb);
-  border-radius: 4px;
+  border: 1px dashed var(--color-border-base);
+  background: var(--color-bg-base);
+  color: var(--color-primary);
+  border-radius: 6px;
   cursor: pointer;
-  margin-top: 6px !important;
+  margin-top: 6px;
   font-size: 12px;
-  padding: 6px 10px;
-  transition: all 0.15s ease;
+  padding: 0 12px;
+  transition: all var(--transition-fast, 0.15s) ease;
 }
 
 .favorite-add-btn:hover {
-  border-color: var(--color-primary, #2563eb);
-  background: color-mix(in srgb, var(--color-primary, #2563eb) 8%, transparent);
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-bg-base));
+  transform: translateY(-1px);
 }
 
 .favorite-add-btn .add-icon {
-  color: var(--color-primary, #2563eb);
+  font-size: 14px;
+  color: var(--color-primary);
+}
+
+.favorite-add-label {
+  font-weight: 500;
+}
+
+.workspace-panel__section-extra {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workspace-panel__count-badge {
+  font-size: 11px;
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-weight: 500;
+}
+
+.workspace-panel__config-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all var(--transition-fast, 0.15s) ease;
+}
+
+.workspace-panel__config-btn:hover {
+  background: color-mix(in srgb, var(--color-primary) 15%, transparent);
+  color: var(--color-primary);
 }
 </style>

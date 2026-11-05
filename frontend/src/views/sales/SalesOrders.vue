@@ -635,7 +635,7 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { formatDate } from '@/utils/helpers/dateUtils'
 import { formatCurrency } from '@/utils/format'
@@ -981,14 +981,41 @@ const handlePrintOrder = async () => {
     printLoading.value = false
   }
 }
+
+const applyRouteParams = async () => {
+  const directId = Array.isArray(route.query.id) ? route.query.id[0] : route.query.id;
+  const linkedId = Array.isArray(route.query.orderId) ? route.query.orderId[0] : route.query.orderId;
+  const orderId = Number(directId || linkedId);
+  const orderNo = String(route.query.orderNo || route.query.keyword || '').trim();
+
+  if (orderNo && searchQuery.value !== orderNo) {
+    searchQuery.value = orderNo;
+    updateParams({ search: orderNo });
+  }
+
+  if (Number.isInteger(orderId) && orderId > 0) {
+    await handleView({ id: orderId });
+  }
+};
+
+watch(
+  [() => route.path, () => route.query.id, () => route.query.orderId, () => route.query.orderNo],
+  ([path]) => {
+    if (path === '/sales/orders') {
+      applyRouteParams();
+    }
+  }
+);
+
 // ========== 生命周期 ==========
 onMounted(async () => {
   try {
     await nextTick()
-    // 发票页「跳转到销售订单」带来的筛选
+    // 发票页或AI看板「跳转到销售订单」带来的筛选与直接开窗
     if (searchQuery.value) {
       updateParams({ search: searchQuery.value })
     }
+    await applyRouteParams()
     fetchStats()
     financeStore.loadSettings()
     setTimeout(() => { fetchCustomers() }, 500)

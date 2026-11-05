@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page inventory-transfer-container">
-    <PageHeader title="库存调拨管理" subtitle="管理库存调拨与转移">
+    <PageHeader title="库存调拨" subtitle="管理库存调拨与转移">
       <template #actions>
         <el-button type="primary" :icon="Plus" @click="openTransferDialog()">新建调拨单</el-button>
       </template>

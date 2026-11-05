@@ -16,7 +16,8 @@ jest.mock('../../src/utils/userHelper', () => ({
   getCurrentUserName: jest.fn().mockResolvedValue('当前操作员'),
 }));
 jest.mock('../../src/authorization/ScopeGuard', () => ({
-  denyUnlessAccess: jest.fn().mockResolvedValue(true),
+  assertAccess: jest.fn().mockResolvedValue(true),
+  ensureAccess: jest.requireActual('../../src/authorization/ScopeGuard').ensureAccess,
 }));
 jest.mock('../../src/services/business/TaskLifecycleService', () => ({
   promoteTaskToInspection: jest.fn(),
@@ -67,7 +68,7 @@ describe('production report quantities and authenticated operator', () => {
       }),
     };
     pool.getConnection.mockResolvedValue(connection);
-    ScopeGuard.denyUnlessAccess.mockResolvedValue(true);
+    ScopeGuard.assertAccess.mockResolvedValue(true);
   });
 
   test('stores all mobile quantity fields and ignores forged operator identity', async () => {
@@ -157,7 +158,7 @@ describe('production report quantities and authenticated operator', () => {
   });
 
   test('rejects a report outside the user scope before writing', async () => {
-    ScopeGuard.denyUnlessAccess.mockResolvedValue(false);
+    ScopeGuard.assertAccess.mockResolvedValue(false);
     await createReport(makeRequest(validBody()), {});
     expect(reportWrites()).toHaveLength(0);
     expect(connection.commit).not.toHaveBeenCalled();

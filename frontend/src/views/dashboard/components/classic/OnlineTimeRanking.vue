@@ -89,96 +89,34 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { Refresh, Timer, Trophy } from '@element-plus/icons-vue'
-import { useAuthStore } from '@/stores/auth'
-import { DEFAULT_AVATAR_FRAME, getAvatarFrameConfig, normalizeAvatarFrameId } from '@/utils/avatarFrames'
-import DecorativeAvatarFrame from '@/views/auth/components/DecorativeAvatarFrame.vue'
+import { Refresh, Timer, Trophy } from '@element-plus/icons-vue';
+import DecorativeAvatarFrame from '@/views/auth/components/DecorativeAvatarFrame.vue';
 
-const DEFAULT_AVATAR = '/default-avatar.webp'
+import {
+  DEFAULT_RANKING_AVATAR as DEFAULT_AVATAR,
+  useOnlineRankingPresentation,
+} from '@/views/dashboard/composables/useOnlineRankingPresentation';
 
 const props = defineProps({
   rankings: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   loading: {
     type: Boolean,
-    default: false
+    default: false,
   },
   date: {
     type: String,
-    default: ''
-  }
-})
+    default: '',
+  },
+});
 
-const emit = defineEmits(['refresh'])
-const authStore = useAuthStore()
-
-const normalizedRankings = computed(() => {
-  return props.rankings.slice(0, 3).map((item, index) => {
-    const hours = Number(item.hours || 0)
-    const minutes = Number(item.minutes || 0)
-    const totalSeconds = Number(
-      item.totalSeconds ?? ((hours * 60 + minutes) * 60)
-    )
-
-    const userId = item.userId
-    const isCurrentUser = isSameUser(userId, authStore.user?.id)
-    const avatar = isCurrentUser ? (authStore.user?.avatar || item.avatar) : item.avatar
-    const avatarFrame = isCurrentUser
-      ? (authStore.user?.avatarFrame || item.avatarFrame)
-      : (item.avatarFrame)
-
-    return {
-      rank: Number(item.rank || index + 1),
-      userId,
-      username: item.username || '',
-      realName: item.realName || '未命名用户',
-      avatar: avatar || DEFAULT_AVATAR,
-      avatarFrame: normalizeAvatarFrameId(avatarFrame, DEFAULT_AVATAR_FRAME),
-      totalSeconds: Number.isFinite(totalSeconds) ? totalSeconds : 0,
-      displayTime: formatDuration(totalSeconds)
-    }
-  })
-})
-
-const hasRanking = computed(() => normalizedRankings.value.length > 0)
-const maxSeconds = computed(() => {
-  return Math.max(...normalizedRankings.value.map((entry) => entry.totalSeconds), 1)
-})
-
-function formatDuration(seconds) {
-  const value = Number(seconds)
-  if (!Number.isFinite(value) || value <= 0) {
-    return '0分钟'
-  }
-
-  const hours = Math.floor(value / 3600)
-  const minutes = Math.floor((value % 3600) / 60)
-
-  if (hours > 0) {
-    return `${hours}h ${minutes}m`
-  }
-
-  return `${Math.max(minutes, 1)}m`
-}
-
-function getProgress(entry) {
-  if (!entry?.totalSeconds) {
-    return 0
-  }
-
-  return Math.max(12, Math.round((entry.totalSeconds / maxSeconds.value) * 100))
-}
-
-function getFrame(frameId) {
-  return getAvatarFrameConfig(frameId, 'none')
-}
-
-function isSameUser(left, right) {
-  return left != null && right != null && String(left) === String(right)
-}
+const emit = defineEmits(['refresh']);
+const { normalizedRankings, hasRanking, getProgress, getFrame } = useOnlineRankingPresentation(
+  props,
+  { compact: true, minimumProgress: 12 }
+);
 </script>
 
 <style scoped>
@@ -278,8 +216,12 @@ function isSameUser(left, right) {
 }
 
 @keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .ranking-body {
@@ -399,9 +341,15 @@ function isSameUser(left, right) {
   transition: width 0.4s ease;
 }
 
-.fill-1 { background: var(--color-warning); }
-.fill-2 { background: var(--color-primary); }
-.fill-3 { background: var(--color-success); }
+.fill-1 {
+  background: var(--color-warning);
+}
+.fill-2 {
+  background: var(--color-primary);
+}
+.fill-3 {
+  background: var(--color-success);
+}
 
 /* 空状态 */
 .empty-state {

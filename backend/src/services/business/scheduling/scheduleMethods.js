@@ -92,52 +92,29 @@ module.exports = {
       };
     }
 
-    // 总耗时 = 各工序工时之和 × 数量（串行工序）
-    const totalMinutes = processes.reduce(
-      (sum, proc) => sum + Math.ceil(proc.standardHours * quantity),
-      0
-    );
-
-    // 获取班次配置
     const calendar = await this.getDefaultCalendar();
-
-    // 预加载日历覆盖数据（覆盖的工作日/休息日）
     const overridesMap = await this.getOverridesMap(startTime);
-
-    // 推算结束时间（考虑午休和工作时间）
-    const estimatedEndTime = this._advanceWorkMinutes(
+    // Preview and persistence share the same rounding and work calendar.
+    const { totalMinutes, estimatedEnd, schedule } = this._buildProcessSchedule(
+      processes.map((process) => ({ ...process, standard_hours: process.standardHours / 60 })),
       startDate,
-      totalMinutes,
+      Number(quantity),
       calendar,
       overridesMap
     );
-
-    // 计算各工序的计划时间（串行排列）
-    let cursor = new Date(startDate);
-    const processSchedule = processes.map((proc) => {
-      const procMinutes = Math.ceil(proc.standardHours * quantity);
-      const procStart = new Date(cursor);
-      const procEnd = this._advanceWorkMinutes(
-        new Date(cursor),
-        procMinutes,
-        calendar,
-        overridesMap
-      );
-      cursor = new Date(procEnd);
-      return {
-        name: proc.name,
-        sequence: proc.sequence,
-        standardHours: proc.standardHours,
-        totalMinutes: procMinutes,
-        plannedStartTime: this._formatDateTime(procStart),
-        plannedEndTime: this._formatDateTime(procEnd),
-      };
-    });
+    const processSchedule = schedule.map((item, index) => ({
+      name: processes[index].name,
+      sequence: processes[index].sequence,
+      standardHours: processes[index].standardHours,
+      totalMinutes: item.totalMinutes,
+      plannedStartTime: item.plannedStartTime,
+      plannedEndTime: item.plannedEndTime,
+    }));
 
     return {
       totalMinutes,
       totalHours: (totalMinutes / 60).toFixed(1),
-      estimatedEndTime: this._formatDateTime(estimatedEndTime),
+      estimatedEndTime: estimatedEnd,
       processSchedule,
       templateId,
     };
@@ -154,7 +131,8 @@ module.exports = {
    */
   async checkConflicts(
     { manager, startTime, endTime, excludeTaskId = null, ignoreTaskIds = [] },
-    connection = null
+    connection = null,
+    scope = { join: '', where: '', params: [] }
   ) {
     if (!manager || !startTime || !endTime) {
       return { hasConflict: false, conflicts: [] };
@@ -175,6 +153,7 @@ module.exports = {
         FROM production_tasks t
         LEFT JOIN materials m ON t.product_id = m.id
         LEFT JOIN production_processes p ON p.task_id = t.id
+        ${scope.join}
         WHERE t.manager = ?
           AND t.status NOT IN ('completed', 'cancelled')
           AND t.deleted_at IS NULL
@@ -193,7 +172,9 @@ module.exports = {
       params.push(...ignoredIds);
     }
 
-    query += ' GROUP BY t.id';
+    query += `${scope.where} GROUP BY t.id`;
+    params.push(...scope.params);
+    if (connection) query += ' FOR UPDATE';
 
     const [tasks] = await conn.query(query, params);
 
@@ -245,46 +226,6 @@ module.exports = {
     };
   },
 
-  /**
-   * 为已创建的任务自动填充工序计划时间
-   * @param {number} taskId - 任务ID
-   * @param {string} startTime - 开始时间
-   * @param {number} quantity - 数量
-   * @param {Object} connection - 数据库连接
-   */
-  async fillProcessSchedule(taskId, startTime, quantity, connection) {
-    const startDate = this._parseScheduleDateTime(startTime);
-    if (!startDate) {
-      const error = new Error('Invalid startTime');
-      error.statusCode = 400;
-      throw error;
-    }
-
-    const calendar = await this.getDefaultCalendar();
-    const overridesMap = await this.getOverridesMap(startTime);
-
-    // 获取任务的工序列表
-    const [processes] = await connection.query(
-      `SELECT id, standard_hours, sequence FROM production_processes
-         WHERE task_id = ? ORDER BY sequence`,
-      [taskId]
-    );
-
-    if (processes.length === 0) return null;
-
-    const { schedule, estimatedEnd } = this._buildProcessSchedule(
-      processes,
-      startDate,
-      quantity,
-      calendar,
-      overridesMap
-    );
-    await this._applyProcessSchedule(connection, taskId, schedule, estimatedEnd);
-
-    logger.info(`[排程] 任务 ${taskId} 工序时间已填充，预计结束: ${estimatedEnd}`);
-    return estimatedEnd;
-  },
-
   async rescheduleTask(taskId, startTime, quantity, connection, options = {}) {
     const startDate = this._parseScheduleDateTime(startTime);
     if (!startDate) {
@@ -307,17 +248,18 @@ module.exports = {
     }
 
     const task = taskRows[0];
+    await this._lockScheduleGroup(connection, task.manager);
     await this._assertTaskSchedulable(connection, task);
 
     const [processes] = await connection.query(
       `SELECT id, standard_hours, sequence FROM production_processes
-         WHERE task_id = ? ORDER BY sequence`,
+         WHERE task_id = ? ORDER BY sequence, id FOR UPDATE`,
       [taskId]
     );
     if (processes.length === 0) return null;
 
-    const calendar = await this.getDefaultCalendar();
-    const overridesMap = await this.getOverridesMap(startTime);
+    const calendar = await this.getDefaultCalendar(connection);
+    const overridesMap = await this.getOverridesMap(startTime, undefined, connection);
     const taskQuantity = Number(quantity ?? task.quantity) || 0;
     const { schedule, estimatedEnd } = this._buildProcessSchedule(
       processes,
@@ -360,26 +302,27 @@ module.exports = {
    * @param {string} params.startTime - 第一个任务的开始时间
    * @returns {Object} { scheduled: [{ taskId, code, productName, startTime, endTime, totalMinutes }] }
    */
-  async batchSchedule({ taskIds, groups, startTime }) {
+  async batchSchedule({ taskIds, groups, startTime }, options = {}) {
     if (Array.isArray(groups) && groups.length > 0) {
-      return this.batchScheduleGroups({ groups, startTime });
+      return this.batchScheduleGroups({ groups, startTime }, options);
     }
 
     if (!taskIds || taskIds.length === 0) {
       return { scheduled: [] };
     }
 
-    const normalizedTaskIds = [
-      ...new Set(taskIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)),
-    ];
+    const normalizedTaskIds = this._normalizeTaskIds(taskIds);
     if (normalizedTaskIds.length === 0) {
       return { scheduled: [] };
     }
 
-    return this.batchScheduleGroups({
-      groups: [{ name: 'default', taskIds: normalizedTaskIds }],
-      startTime,
-    });
+    return this.batchScheduleGroups(
+      {
+        groups: [{ name: 'default', taskIds: normalizedTaskIds }],
+        startTime,
+      },
+      options
+    );
   },
 
   /**
@@ -389,7 +332,7 @@ module.exports = {
    * @param {Object} calendar - 班次配置
    * @returns {Date} 结束时间
    */
-  async batchScheduleGroups({ groups, startTime }) {
+  async batchScheduleGroups({ groups, startTime }, options = {}) {
     const normalizedGroups = this._normalizeBatchScheduleGroups(groups);
     if (normalizedGroups.length === 0) {
       return { scheduled: [], groups: [] };
@@ -402,13 +345,13 @@ module.exports = {
     }
 
     const connection = await pool.getConnection();
-    const calendar = await this.getDefaultCalendar();
-    const overridesMap = await this.getOverridesMap(startTime);
     const scheduled = [];
     const groupResults = [];
 
     try {
       await connection.beginTransaction();
+      const calendar = await this.getDefaultCalendar(connection);
+      const overridesMap = await this.getOverridesMap(startTime, undefined, connection);
 
       for (const group of normalizedGroups) {
         const groupScheduled = await this._scheduleTaskSequence({
@@ -418,6 +361,7 @@ module.exports = {
           taskIds: group.taskIds,
           startTime,
           groupName: group.name,
+          assertTaskAccess: options.assertTaskAccess,
         });
 
         groupResults.push({
@@ -447,14 +391,28 @@ module.exports = {
   },
 
   _normalizeBatchScheduleGroups(groups) {
+    if (!Array.isArray(groups)) {
+      throw new BusinessError('groups 必须为数组', null, 'VALIDATION_ERROR', 400);
+    }
     const grouped = new Map();
     const seenTaskIds = new Set();
 
     for (const [index, group] of groups.entries()) {
+      if (
+        !group ||
+        typeof group !== 'object' ||
+        !Array.isArray(group.taskIds) ||
+        (group.name !== undefined && typeof group.name !== 'string')
+      ) {
+        throw new BusinessError(
+          '每个排程分组必须包含有效的名称及 taskIds 数组',
+          null,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
       const name = String(group?.name || `group_${index + 1}`);
-      const taskIds = (Array.isArray(group?.taskIds) ? group.taskIds : [])
-        .map((id) => Number(id))
-        .filter((id) => Number.isInteger(id) && id > 0);
+      const taskIds = this._normalizeTaskIds(group.taskIds);
 
       if (taskIds.length === 0) continue;
       if (!grouped.has(name)) grouped.set(name, []);
@@ -480,8 +438,10 @@ module.exports = {
     taskIds,
     startTime,
     groupName,
+    assertTaskAccess,
   }) {
     const scheduled = [];
+    const lockedGroups = new Set();
     let cursor = this._parseScheduleDateTime(startTime);
 
     for (const taskId of taskIds) {
@@ -504,27 +464,26 @@ module.exports = {
       }
 
       const task = taskRows[0];
+      if (assertTaskAccess) await assertTaskAccess(connection, task.id);
+      if (!lockedGroups.has(task.manager)) {
+        await this._lockScheduleGroup(connection, task.manager);
+        lockedGroups.add(task.manager);
+      }
       await this._assertTaskSchedulable(connection, task);
       const quantity = parseFloat(task.quantity) || 0;
-      const { totalMinutesPerUnit } = await this.getProductStandardHours(
-        task.product_id,
-        connection
+      const [processes] = await connection.query(
+        `SELECT id, standard_hours, sequence FROM production_processes
+           WHERE task_id = ? ORDER BY sequence, id FOR UPDATE`,
+        [taskId]
       );
-      const totalMinutes = Math.ceil(totalMinutesPerUnit * quantity);
-      const hasStandardHours = totalMinutesPerUnit > 0;
-
       const taskStart = new Date(cursor);
-      const taskEnd =
-        totalMinutes > 0
-          ? this._advanceWorkMinutes(new Date(cursor), totalMinutes, calendar, overridesMap)
-          : this._advanceWorkMinutes(new Date(cursor), 480, calendar, overridesMap);
-
-      if (totalMinutes <= 0) {
-        logger.warn(`[批量排程] 任务 ${task.code} 缺少标准工时，已按 1 个工作日排程`);
-      }
-
-      const startStr = this._formatDateTime(taskStart);
-      const endStr = this._formatDateTime(taskEnd);
+      const {
+        schedule,
+        estimatedEnd: endStr,
+        totalMinutes,
+      } = this._buildProcessSchedule(processes, taskStart, quantity, calendar, overridesMap);
+      const taskEnd = this._parseScheduleDateTime(endStr);
+      const startStr = schedule[0].plannedStartTime;
       const manager = task.manager || groupName;
 
       const conflictResult = await this.checkConflicts(
@@ -547,38 +506,13 @@ module.exports = {
         throw error;
       }
 
+      await this._applyProcessSchedule(connection, taskId, schedule, endStr);
       await connection.query(
         `UPDATE production_tasks
-           SET start_date = ?, expected_end_date = ?
+           SET start_date = ?
            WHERE id = ? AND deleted_at IS NULL`,
-        [startStr.split(' ')[0], endStr.split(' ')[0], taskId]
+        [startStr.split(' ')[0], taskId]
       );
-
-      const [processes] = await connection.query(
-        `SELECT id, standard_hours, sequence FROM production_processes
-           WHERE task_id = ? ORDER BY sequence`,
-        [taskId]
-      );
-
-      let procCursor = new Date(taskStart);
-      for (const proc of processes) {
-        const minutes = Math.ceil((parseFloat(proc.standard_hours) || 0) * 60 * quantity);
-        const procStart = new Date(procCursor);
-        const procEnd = this._advanceWorkMinutes(
-          new Date(procCursor),
-          minutes,
-          calendar,
-          overridesMap
-        );
-
-        await connection.query(
-          `UPDATE production_processes
-             SET planned_start_time = ?, planned_end_time = ?
-             WHERE id = ?`,
-          [this._formatDateTime(procStart), this._formatDateTime(procEnd), proc.id]
-        );
-        procCursor = new Date(procEnd);
-      }
 
       let deliveryStatus = null;
       let overdueDays = 0;
@@ -601,8 +535,8 @@ module.exports = {
         totalHours: (totalMinutes / 60).toFixed(1),
         startTime: startStr,
         endTime: endStr,
-        hasStandardHours,
-        warning: !hasStandardHours ? '标准工时缺失，排程时间按默认值估算' : null,
+        hasStandardHours: true,
+        warning: null,
         deliveryDate: task.delivery_date ? this._formatDateTime(deliveryDate).split(' ')[0] : null,
         deliveryStatus,
         overdueDays: deliveryStatus === 'overdue' ? Math.abs(overdueDays) : 0,
@@ -623,10 +557,8 @@ module.exports = {
       throw error;
     }
 
-    const [usageRows] = await connection.query(
-      `SELECT
-           (SELECT COUNT(*)
-            FROM inventory_outbound o
+    const [outbounds] = await connection.query(
+      `SELECT o.id FROM inventory_outbound o
             WHERE o.status NOT IN ('cancelled', 'reversed')
               AND o.deleted_at IS NULL
               AND (
@@ -637,18 +569,24 @@ module.exports = {
                   AND o.source_task_ids IS NOT NULL
                   AND JSON_CONTAINS(o.source_task_ids, CAST(? AS JSON))
                 )
-              )) as outbound_count,
-           (SELECT COUNT(*) FROM production_reports WHERE task_id = ?) as report_count,
-           (SELECT COUNT(*)
-           FROM quality_inspections qi
-            WHERE qi.task_id = ?
-              AND qi.inspection_type IN ('first_article', 'process', 'final')
-              AND qi.deleted_at IS NULL
-              AND (qi.status IS NULL OR qi.status NOT IN ('cancelled'))) as inspection_count`,
-      [task.id, task.id, String(task.id), task.id, task.id]
+              ) FOR UPDATE`,
+      [task.id, task.id, String(task.id)]
     );
-
-    const usage = usageRows[0] || {};
+    const [reports] = await connection.query(
+      'SELECT id FROM production_reports WHERE task_id = ? FOR UPDATE',
+      [task.id]
+    );
+    const [inspections] = await connection.query(
+      `SELECT id FROM quality_inspections WHERE task_id = ?
+         AND inspection_type IN ('first_article', 'process', 'final')
+         AND deleted_at IS NULL AND (status IS NULL OR status <> 'cancelled') FOR UPDATE`,
+      [task.id]
+    );
+    const usage = {
+      outbound_count: outbounds.length,
+      report_count: reports.length,
+      inspection_count: inspections.length,
+    };
     if (
       Number(usage.outbound_count || 0) > 0 ||
       Number(usage.report_count || 0) > 0 ||
@@ -675,29 +613,38 @@ module.exports = {
     }
   },
 
+  async _lockScheduleGroup(connection, manager) {
+    if (!manager) return;
+    // Lock the shared production resource as well as the selected task. Two
+    // transactions scheduling different tasks in one group must serialize.
+    await connection.query(
+      `SELECT id FROM production_tasks WHERE manager = ? AND deleted_at IS NULL
+         AND status NOT IN ('completed', 'cancelled') ORDER BY id FOR UPDATE`,
+      [manager]
+    );
+  },
+
   async _syncScheduledPlanDates(connection, scheduledTaskIds) {
-    const taskIds = [
-      ...new Set(
-        (scheduledTaskIds || [])
-          .map((id) => Number(id))
-          .filter((id) => Number.isInteger(id) && id > 0)
-      ),
-    ];
+    const taskIds = this._normalizeTaskIds(scheduledTaskIds);
     if (taskIds.length === 0) return;
 
     const [planRows] = await connection.query(
       `SELECT DISTINCT plan_id
          FROM production_tasks
-         WHERE id IN (${taskIds.map(() => '?').join(',')}) AND plan_id IS NOT NULL`,
+         WHERE id IN (${taskIds.map(() => '?').join(',')}) AND plan_id IS NOT NULL FOR UPDATE`,
       taskIds
     );
 
     for (const { plan_id: planId } of planRows) {
+      await connection.query(
+        'SELECT id FROM production_plans WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        [planId]
+      );
       const [timeRange] = await connection.query(
         `SELECT MIN(start_date) as earliest_start, MAX(expected_end_date) as latest_end
            FROM production_tasks
            WHERE plan_id = ? AND start_date IS NOT NULL AND deleted_at IS NULL
-             AND status NOT IN ('cancelled')`,
+             AND status NOT IN ('cancelled') FOR UPDATE`,
         [planId]
       );
 
@@ -714,24 +661,55 @@ module.exports = {
   },
 
   _buildProcessSchedule(processes, startDate, quantity, calendar, overridesMap) {
-    let cursor = new Date(startDate);
+    if (!Number.isFinite(Number(quantity)) || Number(quantity) <= 0) {
+      throw new BusinessError('生产数量必须大于0', null, 'INVALID_SCHEDULE_QUANTITY', 400);
+    }
+    const processMinutes = processes.map((process) => {
+      const hours = Number(process.standard_hours);
+      return Number.isFinite(hours) && hours >= 0 ? Math.ceil(hours * 60 * Number(quantity)) : NaN;
+    });
+    const totalMinutes = processMinutes.reduce((sum, minutes) => sum + minutes, 0);
+    if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) {
+      throw new BusinessError(
+        '缺少有效工序标准工时，无法自动排程',
+        null,
+        'INVALID_SCHEDULE_STANDARD_HOURS',
+        400
+      );
+    }
+    let cursor = this._nextWorkStart(startDate, calendar, overridesMap);
     const schedule = [];
 
-    for (const proc of processes) {
-      const minutes = Math.ceil((parseFloat(proc.standard_hours) || 0) * 60 * quantity);
+    for (const [index, proc] of processes.entries()) {
+      const minutes = processMinutes[index];
+      if (minutes > 0) cursor = this._nextWorkStart(cursor, calendar, overridesMap);
       const procStart = new Date(cursor);
       const procEnd = this._advanceWorkMinutes(new Date(cursor), minutes, calendar, overridesMap);
       schedule.push({
         processId: proc.id,
         plannedStartTime: this._formatDateTime(procStart),
         plannedEndTime: this._formatDateTime(procEnd),
+        totalMinutes: minutes,
       });
       cursor = new Date(procEnd);
+    }
+
+    if (
+      this._formatDateOnly(cursor) >
+      this._formatDateOnly(this._addDays(startDate, runtime.MAX_SCHEDULE_LOOKAHEAD_DAYS))
+    ) {
+      throw new BusinessError(
+        '所需工时超出两年排程范围，请调整生产数量或工时配置',
+        null,
+        'SCHEDULE_HORIZON_EXCEEDED',
+        400
+      );
     }
 
     return {
       schedule,
       estimatedEnd: this._formatDateTime(cursor),
+      totalMinutes,
     };
   },
 

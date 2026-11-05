@@ -5,11 +5,16 @@
 
 const runtime = require('./runtime');
 const { db, DOCUMENT_TYPE_MAPPING, accountingConfig } = runtime;
+const { roundMoney } = require('../../../utils/money');
+const {
+  toDateString,
+  normalizeDateInput,
+  isDateWithinPeriod,
+  normalizeMysqlFlag,
+} = require('../../../models/finance/helpers');
 
 module.exports = {
-  roundMoney(value) {
-    return Math.round((parseFloat(value) || 0) * 100) / 100;
-  },
+  roundMoney,
 
   /**
    * 未冲销的「原」损益结转凭证条件（正规模型：is_reversed + reversal_entry_id 反查）
@@ -26,53 +31,10 @@ module.exports = {
              )`;
   },
 
-  toDateString(value) {
-    if (!value) return '';
-    if (value instanceof Date) {
-      const year = value.getFullYear();
-      const month = String(value.getMonth() + 1).padStart(2, '0');
-      const day = String(value.getDate()).padStart(2, '0');
-      return `${year}-${month}-${day}`;
-    }
-    return String(value).slice(0, 10);
-  },
-
-  normalizeDateInput(value, fieldName) {
-    const dateString = this.toDateString(value);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateString)) {
-      throw new Error(`${fieldName}格式必须为YYYY-MM-DD`);
-    }
-
-    const [year, month, day] = dateString.split('-').map(Number);
-    const parsed = new Date(Date.UTC(year, month - 1, day));
-    if (
-      parsed.getUTCFullYear() !== year ||
-      parsed.getUTCMonth() + 1 !== month ||
-      parsed.getUTCDate() !== day
-    ) {
-      throw new Error(`${fieldName}不是有效日期`);
-    }
-
-    return dateString;
-  },
-
-  isDateWithinPeriod(date, period) {
-    const startDate = this.toDateString(period.start_date);
-    const endDate = this.toDateString(period.end_date);
-    return date >= startDate && date <= endDate;
-  },
-
-  isClosed(value) {
-    if (value === true || value === 1 || value === 1n) return true;
-    if (Buffer.isBuffer(value)) {
-      return value.some((byte) => byte !== 0);
-    }
-    if (typeof value === 'string') {
-      const normalized = value.trim().toLowerCase();
-      return normalized === '1' || normalized === 'true' || normalized === 'yes';
-    }
-    return false;
-  },
+  toDateString,
+  normalizeDateInput,
+  isDateWithinPeriod,
+  isClosed: normalizeMysqlFlag,
 
   async getAccountIdByConfigKey(connection, configKey, accountLabel) {
     await accountingConfig.loadFromDatabase(db);

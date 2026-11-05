@@ -25,19 +25,16 @@ router.post('/callback', async (req, res) => {
 
     logger.info('[Dingtalk Callback] 收到回调请求');
 
-    // 验证签名 (如果配置了Token)
+    // Public callbacks require provider authentication in every environment.
     if (!dingtalkService.verifyCallback(signature, timestamp, nonce, encrypt)) {
       logger.warn('[Dingtalk Callback] 签名验证失败');
       return res.status(403).json({ errcode: 403, errmsg: '签名验证失败' });
     }
 
     // 解密数据
-    let callbackData = req.body;
-    if (encrypt) {
-      callbackData = dingtalkService.decryptCallback(encrypt);
-      if (!callbackData) {
-        return res.status(400).json({ errcode: 400, errmsg: '解密失败' });
-      }
+    const callbackData = dingtalkService.decryptCallback(encrypt);
+    if (!callbackData) {
+      return res.status(400).json({ errcode: 400, errmsg: '解密失败' });
     }
 
     logger.info('[Dingtalk Callback] Callback received', {
@@ -51,24 +48,13 @@ router.post('/callback', async (req, res) => {
     // 处理不同事件类型
     const { EventType } = callbackData;
 
-    if (EventType === 'check_url') {
-      // 钉钉验证回调URL
-      logger.info('[Dingtalk Callback] 回调URL验证成功');
-      return res.json({
-        msg_signature: signature,
-        timeStamp: timestamp,
-        nonce,
-        encrypt: 'success',
-      });
-    }
-
     if (EventType === 'bpms_instance_change') {
       // 审批实例状态变更
       await handleApprovalStatusChange(callbackData);
     }
 
-    // 返回成功响应
-    res.json({ errcode: 0, errmsg: 'success' });
+    // URL verification and event delivery use the same provider ACK protocol.
+    res.json(dingtalkService.createCallbackAcknowledgement());
   } catch (error) {
     logger.error('[Dingtalk Callback] 处理回调失败:', error);
     res.status(500).json({ errcode: 500, errmsg: '回调处理失败，请稍后重试' });

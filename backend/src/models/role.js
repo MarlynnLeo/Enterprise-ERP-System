@@ -10,6 +10,7 @@ const DBManager = require('../utils/dbManager');
 const { syncRolePermissionsFromMenus } = require('../services/PermissionRegistry');
 const RoleAccessService = require('../services/RoleAccessService');
 const { isSuperAdminRole } = require('../authorization/superAdmin');
+const AuthorizationManagement = require('../services/AuthorizationManagementService');
 const {
   disconnectUserSessions,
   revokeRoleSessionsInTransaction,
@@ -64,7 +65,7 @@ const getRolePermissionCodes = async (roleId) => {
  * @param {Array} menuIds
  * @returns {Promise<boolean>}
  */
-const setRoleMenus = async (roleId, menuIds = []) => {
+const setRoleMenus = async (roleId, menuIds = [], options = {}) => {
   try {
     let revokedUserIds = [];
     const normalizedMenuIds = [
@@ -72,6 +73,17 @@ const setRoleMenus = async (roleId, menuIds = []) => {
     ].filter((id) => Number.isInteger(id) && id > 0);
 
     const result = await DBManager.executeTransaction(async (connection) => {
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:permissions:manage'
+      );
+      const beforePermissions = await AuthorizationManagement.snapshotRoles(
+        connection,
+        actor,
+        [roleId],
+        { protectSuperAdmin: true }
+      );
       const [[role]] = await connection.execute(
         'SELECT id, code, is_super_admin FROM roles WHERE id = ? LIMIT 1',
         [roleId]
@@ -124,6 +136,9 @@ const setRoleMenus = async (roleId, menuIds = []) => {
 
       // 鉴权 SSOT：同步 role_permissions
       const sync = await syncRolePermissionsFromMenus(connection, roleId, scopedMenuIds);
+      await AuthorizationManagement.assertRoleChanges(connection, actor, beforePermissions, [
+        roleId,
+      ]);
       logger.info(`[事务] 角色 ${roleId} role_permissions 同步完成: inserted=${sync.inserted}`);
 
       revokedUserIds = await revokeRoleSessionsInTransaction(connection, [roleId]);

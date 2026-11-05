@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page inventory-check-container">
-    <PageHeader title="库存盘点管理" subtitle="管理库存盘点与差异处理">
+    <PageHeader title="库存盘点" subtitle="管理库存盘点与差异处理">
       <template #actions>
 <el-button type="primary" :icon="Plus" v-permission="'inventory:check:create'" @click="openCheckDialog()">新建盘点单</el-button>
       </template>

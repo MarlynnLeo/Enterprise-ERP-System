@@ -112,103 +112,43 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { Refresh, Timer, Trophy, UserFilled } from '@element-plus/icons-vue'
-import { useAuthStore } from '../../../stores/auth'
-import { DEFAULT_AVATAR_FRAME, getAvatarFrameConfig, normalizeAvatarFrameId } from '@/utils/avatarFrames'
-import DecorativeAvatarFrame from '../../auth/components/DecorativeAvatarFrame.vue'
+import { computed } from 'vue';
+import { Refresh, Timer, Trophy, UserFilled } from '@element-plus/icons-vue';
+import DecorativeAvatarFrame from '../../auth/components/DecorativeAvatarFrame.vue';
 
-const DEFAULT_AVATAR = '/default-avatar.webp'
+import {
+  DEFAULT_RANKING_AVATAR as DEFAULT_AVATAR,
+  useOnlineRankingPresentation,
+} from '@/views/dashboard/composables/useOnlineRankingPresentation';
 
 const props = defineProps({
   rankings: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   loading: {
     type: Boolean,
-    default: false
+    default: false,
   },
   date: {
     type: String,
-    default: ''
-  }
-})
+    default: '',
+  },
+});
 
-const emit = defineEmits(['refresh'])
-const authStore = useAuthStore()
-
-const normalizedRankings = computed(() => {
-  return props.rankings.slice(0, 3).map((item, index) => {
-    const hours = Number(item.hours || 0)
-    const minutes = Number(item.minutes || 0)
-    const totalSeconds = Number(
-      item.totalSeconds ?? ((hours * 60 + minutes) * 60)
-    )
-
-    const userId = item.userId
-    const isCurrentUser = isSameUser(userId, authStore.user?.id)
-    const avatar = isCurrentUser ? (authStore.user?.avatar || item.avatar) : item.avatar
-    const avatarFrame = isCurrentUser
-      ? (authStore.user?.avatarFrame || item.avatarFrame)
-      : (item.avatarFrame)
-
-    return {
-      rank: Number(item.rank || index + 1),
-      userId,
-      username: item.username || '',
-      realName: item.realName || '未命名用户',
-      avatar: avatar || DEFAULT_AVATAR,
-      avatarFrame: normalizeAvatarFrameId(avatarFrame, DEFAULT_AVATAR_FRAME),
-      totalSeconds: Number.isFinite(totalSeconds) ? totalSeconds : 0,
-      displayTime: formatDuration(totalSeconds)
-    }
-  })
-})
-
-const hasRanking = computed(() => normalizedRankings.value.length > 0)
-const champion = computed(() => normalizedRankings.value[0] || null)
-const championFrame = computed(() => getFrame(champion.value?.avatarFrame))
-const runnerEntries = computed(() => normalizedRankings.value.slice(1, 3))
+const emit = defineEmits(['refresh']);
+const { normalizedRankings, hasRanking, getProgress, getFrame } =
+  useOnlineRankingPresentation(props);
+const champion = computed(() => normalizedRankings.value[0] || null);
+const championFrame = computed(() => getFrame(champion.value?.avatarFrame));
+const runnerEntries = computed(() => normalizedRankings.value.slice(1, 3));
 const emptyRunnerSlots = computed(() => {
-  const startRank = runnerEntries.value.length + 2
-  return Array.from({ length: Math.max(0, 2 - runnerEntries.value.length) }, (_, index) => startRank + index)
-})
-const maxSeconds = computed(() => {
-  return Math.max(...normalizedRankings.value.map((entry) => entry.totalSeconds), 1)
-})
-
-function formatDuration(seconds) {
-  const value = Number(seconds)
-  if (!Number.isFinite(value) || value <= 0) {
-    return '0分钟'
-  }
-
-  const hours = Math.floor(value / 3600)
-  const minutes = Math.floor((value % 3600) / 60)
-
-  if (hours > 0) {
-    return `${hours}小时${minutes}分钟`
-  }
-
-  return `${Math.max(minutes, 1)}分钟`
-}
-
-function getProgress(entry) {
-  if (!entry?.totalSeconds) {
-    return 0
-  }
-
-  return Math.max(8, Math.round((entry.totalSeconds / maxSeconds.value) * 100))
-}
-
-function getFrame(frameId) {
-  return getAvatarFrameConfig(frameId, 'none')
-}
-
-function isSameUser(left, right) {
-  return left != null && right != null && String(left) === String(right)
-}
+  const startRank = runnerEntries.value.length + 2;
+  return Array.from(
+    { length: Math.max(0, 2 - runnerEntries.value.length) },
+    (_, index) => startRank + index
+  );
+});
 </script>
 
 <style scoped>
@@ -531,7 +471,12 @@ function isSameUser(left, right) {
 .skeleton-champion,
 .skeleton-row span {
   border-radius: 8px;
-  background: linear-gradient(90deg, var(--color-bg-section) 25%, var(--color-bg-hover) 50%, var(--color-bg-section) 75%);
+  background: linear-gradient(
+    90deg,
+    var(--color-bg-section) 25%,
+    var(--color-bg-hover) 50%,
+    var(--color-bg-section) 75%
+  );
   background-size: 220px 100%;
   animation: skeletonLoading 1.4s ease-in-out infinite;
 }

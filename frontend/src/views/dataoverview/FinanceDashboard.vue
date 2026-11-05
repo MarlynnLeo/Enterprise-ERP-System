@@ -114,7 +114,7 @@
             v-loading="loading"
             border
             :empty-text="bankAccounts.length === 0 ? '暂无银行账户数据' : '没有匹配的数据'"
-            @row-click="
+            @row-dblclick="
               (row, column, event) =>
                 handleTableRowView(row, column, event, () =>
                   router.push('/finance/cash/bank-transactions?account=' + row.id)

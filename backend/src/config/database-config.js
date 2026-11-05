@@ -40,11 +40,13 @@ const DATABASE_CONFIG = {
   database: process.env.DB_NAME,
 };
 
+const connectionLimit = parsePositiveIntEnv('DB_CONNECTION_LIMIT', 50);
+
 // MySQL2 连接池配置
 const POOL_CONFIG = {
   ...DATABASE_CONFIG,
   waitForConnections: true,
-  connectionLimit: parsePositiveIntEnv('DB_CONNECTION_LIMIT', 20),
+  connectionLimit,
   queueLimit: parseNonNegativeIntEnv('DB_QUEUE_LIMIT', 0),
 
   // 连接保活防断联配置
@@ -52,7 +54,7 @@ const POOL_CONFIG = {
   enableKeepAlive: true,
   keepAliveInitialDelay: 10000, // 10秒后开始 TCP 保活探测
 
-  maxIdle: parsePositiveIntEnv('DB_MAX_IDLE', 10), // 不囤积空闲连接
+  maxIdle: Math.min(parseNonNegativeIntEnv('DB_MAX_IDLE', 25), connectionLimit),
   idleTimeout: 30000, // 30秒无使用即释放
 
   namedPlaceholders: true,

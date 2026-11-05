@@ -18,6 +18,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ hasPermission: permission => mocks.permissions.has(permission) }),
 }))
+vi.mock('vue-router', async (importOriginal) => ({
+  ...await importOriginal(),
+  useRoute: () => ({ path: '/basedata/materials', query: {} }),
+}))
 vi.mock('@/api/material', () => ({
   materialApi: {
     getMaterials: mocks.getMaterials,

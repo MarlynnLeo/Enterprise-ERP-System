@@ -3,6 +3,20 @@
  */
 import api from '../client'
 
+function createDocument(path, data, idempotencyKey, options) {
+  if (idempotencyKey === undefined) {
+    return options === undefined ? api.post(path, data) : api.post(path, data, options)
+  }
+  if (typeof idempotencyKey !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(idempotencyKey)) {
+    throw new Error('请提供有效的创建请求标识')
+  }
+  return api.post(path, data, {
+    ...options,
+    idempotent: true,
+    headers: { ...options?.headers, 'Idempotency-Key': idempotencyKey }
+  })
+}
+
 export const inventoryApi = {
   // 看板
   getDashboard(params) {
@@ -46,8 +60,8 @@ export const inventoryApi = {
     return api.get(`/inventory/outbound/${id}`)
   },
 
-  createOutbound(data) {
-    return api.post('/inventory/outbound', data)
+  createOutbound(data, idempotencyKey, options) {
+    return createDocument('/inventory/outbound', data, idempotencyKey, options)
   },
 
   updateOutbound(id, data) {
@@ -67,7 +81,6 @@ export const inventoryApi = {
     return api.post(`/inventory/outbound/${id}/cancel`, { force })
   },
 
-
   // 入库管理
   getInboundList(params) {
     return api.get('/inventory/inbound', { params })
@@ -77,8 +90,8 @@ export const inventoryApi = {
     return api.get(`/inventory/inbound/${id}`)
   },
 
-  createInbound(data) {
-    return api.post('/inventory/inbound', data)
+  createInbound(data, idempotencyKey, options) {
+    return createDocument('/inventory/inbound', data, idempotencyKey, options)
   },
 
   createInboundFromQuality(data) {
@@ -98,8 +111,8 @@ export const inventoryApi = {
     return api.get(`/inventory/transfer/${id}`)
   },
 
-  createTransfer(data) {
-    return api.post('/inventory/transfer', data)
+  createTransfer(data, idempotencyKey, options) {
+    return createDocument('/inventory/transfer', data, idempotencyKey, options)
   },
 
   updateTransfer(id, data) {

@@ -1,3 +1,4 @@
+import { getExposedInstance } from './helpers/componentPublicInstance'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h, KeepAlive, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -114,7 +115,7 @@ test('validates exchange material, quantity and cost fields before submission', 
   const exchangeDialog = dialog('物料调货')
   expect(exchangeDialog.props('mode')).toBe('form')
   const form = exchangeDialog.findComponent(ElForm)
-  const missing = await form.vm.validate().catch(errors => errors)
+  const missing = await getExposedInstance(form).validate().catch(errors => errors)
   expect(Object.keys(missing).sort()).toEqual([
     'issue_material_id', 'issue_quantity', 'return_material_id', 'return_quantity', 'return_unit_cost'
   ])
@@ -124,11 +125,11 @@ test('validates exchange material, quantity and cost fields before submission', 
     issue_material_id: 20, issue_quantity: 2
   })
   await nextTick()
-  const invalidCost = await form.vm.validate().catch(errors => errors)
+  const invalidCost = await getExposedInstance(form).validate().catch(errors => errors)
   expect(Object.keys(invalidCost)).toEqual(['return_unit_cost'])
   wrapper.vm.exchangeForm.return_unit_cost = 1.25
   await nextTick()
-  await expect(form.vm.validate()).resolves.toBe(true)
+  await expect(getExposedInstance(form).validate()).resolves.toBe(true)
 })
 
 describe('stock detail source and parallel lookups', () => {

@@ -170,6 +170,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
 import { ref, reactive, onMounted, computed, watch, onDeactivated, onBeforeUnmount } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Download, Upload, DocumentCopy, ArrowDown } from '@element-plus/icons-vue';
@@ -191,6 +192,11 @@ import MaterialViewDialog from './components/MaterialViewDialog.vue';
 import BomLocateResultsDialog from './components/BomLocateResultsDialog.vue';
 
 const authStore = useAuthStore();
+const route = useRoute();
+const routeKeyword = (value) => {
+  const keyword = Array.isArray(value) ? value[0] : value;
+  return typeof keyword === 'string' ? keyword.trim() : '';
+};
 const canCreate = computed(() => authStore.hasPermission('basedata:materials:create'));
 const canUpdate = computed(() => authStore.hasPermission('basedata:materials:update'));
 const canDelete = computed(() => authStore.hasPermission('basedata:materials:delete'));
@@ -236,7 +242,7 @@ const {
 } = useListDetailNavigation(tableData);
 
 const searchForm = reactive({
-  keyword: '',
+  keyword: routeKeyword(route.query.keyword),
   materialType: '',
   status: ''
 });
@@ -355,7 +361,10 @@ const loadOptions = async () => {
   }
 };
 
+let listRequestRevision = 0;
+onBeforeUnmount(() => { listRequestRevision++; });
 const fetchData = async () => {
+  const revision = ++listRequestRevision;
   loading.value = true;
   try {
     const params = {
@@ -370,6 +379,7 @@ const fetchData = async () => {
       materialApi.getMaterials(params),
       shouldFetchStats ? materialApi.getMaterialStats() : Promise.resolve(null)
     ]);
+    if (revision !== listRequestRevision) return;
 
     const { list, total: t } = parsePaginatedData(res);
     tableData.value = list;
@@ -383,14 +393,25 @@ const fetchData = async () => {
       }
     }
   } catch {
-    ElMessage.error('获取列表失败');
+    if (revision === listRequestRevision) ElMessage.error('获取列表失败');
   } finally {
-    loading.value = false;
+    if (revision === listRequestRevision) loading.value = false;
   }
 };
 
 onMounted(() => {
   loadOptions();
+  fetchData();
+});
+
+watch(() => [route.path, route.query.keyword], ([path, value]) => {
+  if (path !== '/basedata/materials' || value == null) return;
+  const keyword = routeKeyword(value);
+  if (searchForm.keyword === keyword && currentPage.value === 1 && searchForm.materialType === '' && searchForm.status === '') return;
+  searchForm.keyword = keyword;
+  searchForm.materialType = '';
+  searchForm.status = '';
+  currentPage.value = 1;
   fetchData();
 });
 

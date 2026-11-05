@@ -172,10 +172,6 @@ const bankTransactionController = {
     try {
       const id = safeParseId(req.params.id);
 
-      if (isNaN(id)) {
-        return ResponseHandler.error(res, '无效的交易ID', 'VALIDATION_ERROR', 400);
-      }
-
       if (
         !(await ScopeGuard.denyUnlessAccess(
           res,
@@ -199,7 +195,7 @@ const bankTransactionController = {
       ResponseHandler.success(res, toBankTransactionApi(transaction), '操作成功');
     } catch (error) {
       logger.error('Error fetching bank transaction:', error);
-      ResponseHandler.error(res, '获取银行交易失败', 'SERVER_ERROR', 500, error);
+      return sendCashBusinessError(res, error, '获取银行交易失败');
     }
   },
 
@@ -218,7 +214,7 @@ const bankTransactionController = {
       // HTTP 入参 camel → snake
       const body = mapKeysToSnake(req.body || {});
       const transactionData = {
-        bank_account_id: parseInt(body.bank_account_id, 10),
+        bank_account_id: safeParseId(body.bank_account_id, '银行账户ID'),
         transaction_date: body.transaction_date,
         transaction_type: body.transaction_type,
         amount: body.amount,
@@ -239,13 +235,6 @@ const bankTransactionController = {
         return ResponseHandler.error(res, '缺少交易编号', 'VALIDATION_ERROR', 400);
       }
 
-      if (!transactionData.bank_account_id || isNaN(transactionData.bank_account_id)) {
-        return ResponseHandler.error(res, '无效的银行账户ID', 'VALIDATION_ERROR', 400);
-      }
-
-      // gl_entry 字段不在此创建流程中处理
-      transactionData.gl_entry = null;
-
       const result = await BankTransactionModel.createBankTransaction(transactionData);
 
       ResponseHandler.success(
@@ -265,7 +254,7 @@ const bankTransactionController = {
       );
     } catch (error) {
       logger.error('创建银行交易失败:', error);
-      return ResponseHandler.error(res, '创建银行交易失败', 'SERVER_ERROR', 500, error);
+      return sendCashBusinessError(res, error, '创建银行交易失败');
     }
   },
 
@@ -275,10 +264,6 @@ const bankTransactionController = {
   updateBankTransaction: async (req, res) => {
     try {
       const id = safeParseId(req.params.id);
-
-      if (isNaN(id)) {
-        return ResponseHandler.error(res, '无效的交易ID', 'VALIDATION_ERROR', 400);
-      }
 
       if (
         !(await ScopeGuard.denyUnlessAccess(
@@ -301,10 +286,13 @@ const bankTransactionController = {
 
       const body = mapKeysToSnake(req.body || {});
       const transactionData = {
-        bank_account_id: parseInt(body.bank_account_id, 10),
+        bank_account_id:
+          body.bank_account_id === undefined
+            ? undefined
+            : safeParseId(body.bank_account_id, '银行账户ID'),
         transaction_date: body.transaction_date,
         transaction_type: body.transaction_type,
-        amount: parseFloat(body.amount),
+        amount: body.amount,
         description: body.description,
         reference_number: body.reference_number,
         transaction_number: body.transaction_number,
@@ -339,10 +327,6 @@ const bankTransactionController = {
   deleteBankTransaction: async (req, res) => {
     try {
       const id = safeParseId(req.params.id);
-
-      if (isNaN(id)) {
-        return ResponseHandler.error(res, '无效的交易ID', 'VALIDATION_ERROR', 400);
-      }
 
       if (
         !(await ScopeGuard.denyUnlessAccess(
@@ -388,9 +372,9 @@ const bankTransactionController = {
       const body = mapKeysToSnake(req.body || {});
       const transferData = {
         transaction_number: body.transaction_number,
-        from_account_id: parseInt(body.from_account_id, 10),
-        to_account_id: parseInt(body.to_account_id, 10),
-        amount: parseFloat(body.amount),
+        from_account_id: safeParseId(body.from_account_id, '源银行账户ID'),
+        to_account_id: safeParseId(body.to_account_id, '目标银行账户ID'),
+        amount: body.amount,
         transaction_date: body.transaction_date,
         description: body.description,
         reference_number: body.reference_number,
@@ -400,16 +384,6 @@ const bankTransactionController = {
       if (!transferData.transaction_number) {
         return ResponseHandler.error(res, '缺少交易编号', 'VALIDATION_ERROR', 400);
       }
-      if (!transferData.from_account_id || !transferData.to_account_id) {
-        return ResponseHandler.error(res, '源账户和目标账户不能为空', 'VALIDATION_ERROR', 400);
-      }
-      if (transferData.from_account_id === transferData.to_account_id) {
-        return ResponseHandler.error(res, '源账户和目标账户不能相同', 'VALIDATION_ERROR', 400);
-      }
-      if (!transferData.amount || transferData.amount <= 0) {
-        return ResponseHandler.error(res, '调拨金额必须大于0', 'VALIDATION_ERROR', 400);
-      }
-
       const result = await cash.transferFunds(transferData);
 
       ResponseHandler.success(
@@ -424,54 +398,33 @@ const bankTransactionController = {
       );
     } catch (error) {
       logger.error('Error transferring funds:', error);
-      if (
-        error.message &&
-        (error.message.includes('资金调拨') ||
-          error.message.includes('账户') ||
-          error.message.includes('余额不足') ||
-          error.message.includes('币种') ||
-          error.message.includes('会计期间') ||
-          error.message.includes('No open accounting period'))
-      ) {
-        return ResponseHandler.error(res, error.message, 'VALIDATION_ERROR', 400);
-      }
-      ResponseHandler.error(res, '资金调拨失败', 'SERVER_ERROR', 500, error);
+      return sendCashBusinessError(res, error, '资金调拨失败');
     }
   },
 
   approveFundTransfer: async (req, res) => {
     try {
-      const result = await cash.approveTransfer(req.params.id, getAuthenticatedUserId(req));
+      const id = safeParseId(req.params.id, '资金调拨申请ID');
+      const result = await cash.approveTransfer(id, getAuthenticatedUserId(req));
       return ResponseHandler.success(res, result, '资金调拨审核通过并已过账');
     } catch (error) {
       logger.error('审核资金调拨失败:', error);
-      return ResponseHandler.error(
-        res,
-        error.message || '审核资金调拨失败',
-        'VALIDATION_ERROR',
-        400,
-        error
-      );
+      return sendCashBusinessError(res, error, '审核资金调拨失败');
     }
   },
 
   rejectFundTransfer: async (req, res) => {
     try {
+      const id = safeParseId(req.params.id, '资金调拨申请ID');
       const result = await cash.rejectTransfer(
-        req.params.id,
+        id,
         getAuthenticatedUserId(req),
         req.body?.reason || req.body?.remark || ''
       );
       return ResponseHandler.success(res, result, '资金调拨申请已驳回');
     } catch (error) {
       logger.error('驳回资金调拨失败:', error);
-      return ResponseHandler.error(
-        res,
-        error.message || '驳回资金调拨失败',
-        'VALIDATION_ERROR',
-        400,
-        error
-      );
+      return sendCashBusinessError(res, error, '驳回资金调拨失败');
     }
   },
 

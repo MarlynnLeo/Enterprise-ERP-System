@@ -14,11 +14,14 @@ export const userApi = {
     getUserMenus: () => api.get('/auth/menus'),
     getPermissions: (timestamp = Date.now()) => api.get('/auth/permissions', { params: { _t: timestamp } }),
     getTheme: (config = {}) => api.get('/auth/theme', config),
+    getCustomNav: (config = {}) => api.get('/auth/custom-nav', config),
+    saveCustomNav: (navPaths, config = {}) => api.post('/auth/custom-nav', { navPaths }, config),
+    resetCustomNav: (config = {}) => api.delete('/auth/custom-nav', config),
     updateTheme: (data, config = {}) => api.post('/auth/theme', data, config),
     getActivities: (params) => api.get('/user-activities', { params }),
     getStatistics: () => api.get('/user-activities/statistics'),
     exportActivities: (params) => api.get('/user-activities/export', { params }),
-    getOnlineTimeRanking: (params) => api.get('/user-activities/online-time-ranking', { params })
+    getOnlineTimeRanking: (params, config = {}) => api.get('/user-activities/online-time-ranking', { ...config, params })
 };
 
 export const todoApi = {

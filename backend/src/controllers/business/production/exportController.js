@@ -47,6 +47,11 @@ exports.exportProductionData = async (req, res) => {
         tableAlias: 'pp',
         ownerAlias: 'production_plan_owner_scope',
       });
+      const taskScope = await ScopeGuard.applyListScope(req, 'production_task', {
+        tableAlias: 'pt',
+        ownerAlias: 'production_plan_export_task_owner_scope',
+        accessMode: 'read',
+      });
       const conditions = ['pp.deleted_at IS NULL'];
       if (startDate) {
         conditions.push('pp.start_date >= ?');
@@ -67,6 +72,7 @@ exports.exportProductionData = async (req, res) => {
 
       const whereClause = `${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}${scopeClause.where || ''}`;
       params.push(...(scopeClause.params || []));
+      params.unshift(...taskScope.params);
 
       query = `
         SELECT
@@ -87,7 +93,11 @@ exports.exportProductionData = async (req, res) => {
         FROM production_plans pp
         LEFT JOIN materials m ON pp.product_id = m.id
         LEFT JOIN units u ON m.unit_id = u.id
-        LEFT JOIN production_tasks pt ON pp.id = pt.plan_id
+        LEFT JOIN (
+          SELECT pt.id, pt.plan_id, pt.code FROM production_tasks pt
+          ${taskScope.join}
+          WHERE pt.deleted_at IS NULL${taskScope.where}
+        ) pt ON pp.id = pt.plan_id
         ${scopeClause.join || ''}
         ${whereClause}
         GROUP BY pp.id, pp.code, pp.name, pp.start_date, pp.end_date,

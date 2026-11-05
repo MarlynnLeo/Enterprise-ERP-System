@@ -231,7 +231,7 @@ const materialService = {
     }
   },
 
-  async createMaterial(data) {
+  async createMaterial(data, { connection = pool } = {}) {
     try {
       // 过滤非id 字段
       const materialData = materialInput(data, true);
@@ -240,7 +240,7 @@ const materialService = {
       delete materialData.updated_at;
 
       if (materialData.unit_id) {
-        const [[unit]] = await pool.query(
+        const [[unit]] = await connection.query(
           'SELECT id FROM units WHERE id = ? AND status = 1 AND deleted_at IS NULL',
           [materialData.unit_id]
         );
@@ -259,7 +259,7 @@ const materialService = {
       assertSafeColumns(keys);
 
       const sql = `INSERT INTO materials (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`;
-      const [result] = await pool.execute(sql, values);
+      const [result] = await connection.execute(sql, values);
 
       return { id: result.insertId, ...materialData };
     } catch (error) {

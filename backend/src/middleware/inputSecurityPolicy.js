@@ -149,8 +149,29 @@ function isBusinessNameField(fieldPath) {
   );
 }
 
+// Chat content and credentials are opaque strings, never SQL or HTML. Keep
+// this contract shared by detection and sanitization; route handlers validate
+// shape/length and clients render model output through their safe renderer.
+function isOpaqueAIField(requestPath, fieldPath) {
+  const field = String(fieldPath || '');
+  if (/^(query|params)\./.test(field)) return false;
+  const bodyField = field.replace(/^body\./, '');
+  const requestRoute = normalizeRequestPath(requestPath);
+  if (/^\/api\/ai-agent\/chat\/?$/i.test(requestRoute)) {
+    return bodyField === 'message' || /^history\.\d+\.content$/.test(bodyField);
+  }
+  if (/^\/api\/ai-agent\/history\/import\/?$/i.test(requestRoute)) {
+    return /^messages\.\d+\.content$/.test(bodyField);
+  }
+  return /^\/api\/ai-agent\/config(?:\/(?:test|models))?\/?$/i.test(requestRoute) && bodyField === 'apiKey';
+}
+
 function getSQLFieldMode(requestPath, fieldPath) {
   const normalizedPath = normalizeRequestPath(requestPath);
+
+  if (isOpaqueAIField(normalizedPath, fieldPath)) {
+    return SQL_FIELD_MODES.SKIP;
+  }
 
   if (
     normalizedPath === '/api/system/client-errors' &&
@@ -187,4 +208,5 @@ module.exports = {
   SQL_FIELD_MODES,
   containsSQLInjection,
   getSQLFieldMode,
+  isOpaqueAIField,
 };

@@ -6,7 +6,7 @@ const runtime = require('./runtime');
 const { pool, DEFAULT_WORK_START, DEFAULT_WORK_END } = runtime;
 
 module.exports = {
-  async getGanttData({ startDate, endDate } = {}) {
+  async getGanttData({ startDate, endDate } = {}, scope = { join: '', where: '', params: [] }) {
     const { start, end, rangeStartMs, rangeEndMs } = this._normalizeGanttRange(startDate, endDate);
 
     const [rows] = await pool.query(
@@ -35,6 +35,7 @@ module.exports = {
         LEFT JOIN units u ON m.unit_id = u.id
         LEFT JOIN production_plans pp ON t.plan_id = pp.id
         LEFT JOIN production_processes p ON p.task_id = t.id
+        ${scope.join}
         WHERE t.deleted_at IS NULL
           AND t.status <> 'cancelled'
           AND (
@@ -53,14 +54,14 @@ module.exports = {
               AND p.planned_start_time <= CONCAT(?, ' 23:59:59')
               AND COALESCE(p.planned_end_time, p.planned_start_time) >= CONCAT(?, ' 00:00:00')
             )
-          )
+          )${scope.where}
         GROUP BY
           t.id, t.code, t.quantity, t.manager, t.status, t.start_date,
           t.expected_end_date, t.actual_start_time, t.actual_end_date,
           m.name, m.code, u.name, pp.code, pp.name, pp.delivery_date
         ORDER BY manager ASC, COALESCE(MIN(p.planned_start_time), t.actual_start_time, t.start_date, t.created_at) ASC
         `,
-      [end, start, end, start, end, start]
+      [end, start, end, start, end, start, ...scope.params]
     );
 
     const today = this._formatDateOnly(new Date());

@@ -197,6 +197,40 @@ describe('DataScopeService', () => {
       expect(mockConn.execute.mock.calls[0][0]).toContain('`is_deleted` = ?');
     });
 
+    test.each([DataScopeService.DATA_SCOPE.ALL, DataScopeService.DATA_SCOPE.SELF])(
+      'write authorization reads and locks the current record for scope %p',
+      async (type) => {
+        const req = { authzScope: { type, userId: 5, departmentIds: [], locationIds: [] } };
+        mockConn.execute.mockResolvedValueOnce([[{ id: 7, owner_id: 5 }]]);
+        await expect(
+          DataScopeService.assertRecordAccess(mockConn, req, 'production_tasks', 7, {
+            ownerColumn: 'created_by',
+            deletedAtColumn: false,
+            lock: true,
+          })
+        ).resolves.toBe(true);
+        expect(mockConn.execute).toHaveBeenCalledWith(
+          expect.stringMatching(/LIMIT 1 FOR UPDATE$/),
+          [7]
+        );
+      }
+    );
+
+    test('ordinary reads do not lock and invalid IDs never query another record', async () => {
+      mockConn.execute.mockResolvedValueOnce([[{ id: 7 }]]);
+      await expect(
+        DataScopeService.assertRecordExists(mockConn, 'production_tasks', '7', {
+          deletedAtColumn: false,
+        })
+      ).resolves.toBe(true);
+      expect(mockConn.execute.mock.calls[0][0]).not.toContain('FOR UPDATE');
+      mockConn.execute.mockClear();
+      for (const id of ['7junk', 7.2, Number.MAX_SAFE_INTEGER + 1, [7]]) {
+        await expect(DataScopeService.assertRecordExists(mockConn, 'production_tasks', id)).resolves.toBe(false);
+      }
+      expect(mockConn.execute).not.toHaveBeenCalled();
+    });
+
     test('CUSTOM 库位不在授权列表则拒绝', async () => {
       const req = {
         authzScope: {

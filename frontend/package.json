@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "vite",
     "check:performance": "vitest run --config vitest.config.mjs tests/SidebarMenu.test.js tests/operationColumnAutoWidth.test.js tests/releaseRecovery.test.js tests/menuImplementation.test.js tests/routerNavigation.test.js tests/devDependencies.test.js tests/ProductionPlanLoading.test.js tests/performanceMode.test.js tests/performance-policy.test.js tests/theme-prefetch.test.js tests/theme-runtime.test.js tests/ChartPerformance.test.js tests/ChartTheme.test.js",
@@ -12,7 +15,7 @@
     "prebuild:legacy": "npm run prebuild",
     "build:legacy": "vite build --mode legacy",
     "postbuild:legacy": "npm run postbuild",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings=0",
     "lint:fix": "eslint . --fix",
     "test": "vitest run --config vitest.config.mjs",
     "test:watch": "vitest --config vitest.config.mjs",
@@ -29,14 +32,12 @@
     "echarts": "^6.1.0",
     "element-plus": "2.14.5",
     "exceljs": "^4.4.0",
-    "handlebars": "^4.7.10",
     "html2pdf.js": "^0.14.0",
     "lodash-es": "^4.17.21",
     "pinia": "^3.0.4",
     "socket.io-client": "^4.8.3",
     "vue": "^3.5.44",
-    "vue-demi": "^0.14.10",
-    "vue-i18n": "^9.14.5",
+    "vue-i18n": "^11.4.18",
     "vue-router": "^5.0.6"
   },
   "devDependencies": {
@@ -52,8 +53,8 @@
     "sass": "^1.69.5",
     "terser": "^5.43.1",
     "unplugin-vue-components": "^32.1.0",
-    "vite": "^8.0.16",
-    "vitest": "^4.1.11",
+    "vite": "^8.3.5",
+    "vitest": "^4.1.12",
     "vue-eslint-parser": "^10.4.1"
   },
   "overrides": {

@@ -6,11 +6,27 @@
  */
 
 const BusinessError = require('../../utils/BusinessError');
+const { normalizeId } = require('../../utils/safeParseId');
+const { isValidDateOnly } = require('../../utils/dateOnly');
+const { requireNonNegativeMoney } = require('../../utils/money');
+
+const DATE_TIME_INPUT_PATTERN =
+  /^\d{4}-\d{2}-\d{2}[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/;
+
+function normalizeMysqlFlag(value) {
+  if (value === true || value === 1 || value === 1n) return true;
+  if (Buffer.isBuffer(value)) return value.some((byte) => byte !== 0);
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    return normalized === '1' || normalized === 'true' || normalized === 'yes';
+  }
+  return false;
+}
 
 function requirePositiveInteger(value, fieldName) {
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0 || String(value).trim() !== String(parsed)) {
-    throw new Error(`${fieldName}必须为正整数`);
+  const parsed = normalizeId(value);
+  if (parsed === null || String(value).trim() !== String(parsed)) {
+    throw new BusinessError(`${fieldName}必须为正整数`, null, 'VALIDATION_ERROR');
   }
   return parsed;
 }
@@ -31,31 +47,25 @@ function currentDateString() {
 }
 
 function normalizeDateInput(value, fieldName) {
-  const dateString = toDateString(value);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateString)) {
-    throw new Error(`${fieldName}格式必须为YYYY-MM-DD`);
+  const input = typeof value === 'string' ? value.trim() : value;
+  if (
+    !(input instanceof Date) &&
+    (typeof input !== 'string' ||
+      (!/^\d{4}-\d{2}-\d{2}$/.test(input) && !DATE_TIME_INPUT_PATTERN.test(input)))
+  ) {
+    throw new BusinessError(`${fieldName}格式必须为YYYY-MM-DD`, null, 'VALIDATION_ERROR');
   }
 
-  const [year, month, day] = dateString.split('-').map(Number);
-  const parsed = new Date(Date.UTC(year, month - 1, day));
-  if (
-    parsed.getUTCFullYear() !== year ||
-    parsed.getUTCMonth() + 1 !== month ||
-    parsed.getUTCDate() !== day
-  ) {
-    throw new Error(`${fieldName}不是有效日期`);
+  const dateString = toDateString(input);
+  if (!isValidDateOnly(dateString)) {
+    throw new BusinessError(`${fieldName}不是有效日期`, null, 'VALIDATION_ERROR');
   }
 
   return dateString;
 }
 
-function isClosedFlag(value) {
-  return value === true || value === 1 || value === '1';
-}
-
-function isActiveFlag(value) {
-  return value === true || value === 1 || value === '1';
-}
+const isClosedFlag = normalizeMysqlFlag;
+const isActiveFlag = normalizeMysqlFlag;
 
 function parseOptionalBoolean(value, fieldName) {
   if (value === undefined || value === null || value === '') return null;
@@ -82,24 +92,7 @@ function fromCents(cents) {
 
 function normalizeOpeningAmount(value, fieldName) {
   const raw = value === undefined || value === null || value === '' ? 0 : value;
-  if (
-    !['string', 'number'].includes(typeof raw) ||
-    (typeof raw === 'string' && !raw.trim()) ||
-    !Number.isFinite(Number(raw))
-  ) {
-    throw new Error(`${fieldName}必须为有效金额`);
-  }
-  const Decimal = require('decimal.js');
-  const amount = new Decimal(raw);
-  if (amount.isNegative() && !amount.isZero()) {
-    throw new Error(`${fieldName}不能为负数`);
-  }
-  // 总账金额先按十进制舍入到分，避免 1.005 被浮点运算截成 1.00。
-  const cents = amount.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toNumber();
-  if (!Number.isSafeInteger(cents) || cents > 999999999999999) {
-    throw new Error(`${fieldName}超出金额范围`);
-  }
-  return fromCents(cents);
+  return requireNonNegativeMoney(raw, fieldName);
 }
 
 function normalizeOpeningBalanceLine(balanceData, label = 'opening balance') {
@@ -144,12 +137,11 @@ async function assertOpeningBalancesEditable(connection) {
 }
 
 async function assertAccountsAvailableForOpeningBalances(connection, accountIds) {
-  const uniqueIds = [...new Set(accountIds.map((id) => Number.parseInt(id, 10)))];
+  const uniqueIds = [
+    ...new Set(accountIds.map((id) => requirePositiveInteger(id, '期初余额科目'))),
+  ];
   if (uniqueIds.length === 0) {
     throw new Error('期初余额明细不能为空');
-  }
-  if (uniqueIds.some((id) => !Number.isInteger(id) || id <= 0)) {
-    throw new Error('期初余额科目必须为正整数');
   }
 
   const placeholders = uniqueIds.map(() => '?').join(',');
@@ -366,7 +358,7 @@ async function resolveOpenPeriodForDates(connection, periodId, entryDate, postin
   if (periodId) {
     const resolvedPeriodId = requirePositiveInteger(periodId, '会计期间');
     const [periods] = await connection.execute(
-      `SELECT id, is_closed, period_name, start_date, end_date
+      `SELECT id, is_closed, is_locked, period_name, start_date, end_date
        FROM gl_periods
        WHERE id = ?
        FOR UPDATE`,
@@ -387,12 +379,15 @@ async function resolveOpenPeriodForDates(connection, periodId, entryDate, postin
     if (isClosedFlag(period.is_closed)) {
       throw new Error(`不能在已关闭的会计期间[${period.period_name}]冲销凭证`);
     }
+    if (isClosedFlag(period.is_locked)) {
+      throw new Error(`不能在已锁定的会计期间[${period.period_name}]冲销凭证`);
+    }
 
     return period;
   }
 
   const [periods] = await connection.execute(
-    `SELECT id, is_closed, period_name, start_date, end_date
+    `SELECT id, is_closed, is_locked, period_name, start_date, end_date
      FROM gl_periods
      WHERE ? BETWEEN start_date AND end_date
        AND ? BETWEEN start_date AND end_date
@@ -409,6 +404,9 @@ async function resolveOpenPeriodForDates(connection, periodId, entryDate, postin
   if (isClosedFlag(periods[0].is_closed)) {
     throw new Error(`不能在已关闭的会计期间[${periods[0].period_name}]冲销凭证`);
   }
+  if (isClosedFlag(periods[0].is_locked)) {
+    throw new Error(`不能在已锁定的会计期间[${periods[0].period_name}]冲销凭证`);
+  }
 
   return periods[0];
 }
@@ -418,6 +416,7 @@ module.exports = {
   toDateString,
   currentDateString,
   normalizeDateInput,
+  normalizeMysqlFlag,
   isClosedFlag,
   isActiveFlag,
   parseOptionalBoolean,

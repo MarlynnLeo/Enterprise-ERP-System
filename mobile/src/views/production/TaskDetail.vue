@@ -164,6 +164,17 @@
           >生产报工</VanButton
         >
       </div>
+      <div v-if="pendingMaterialRequest" class="material-request-status" role="status">
+        <p>此任务有一份申请结果待核对，继续核对将沿用原申请。</p>
+        <VanButton size="small" :disabled="requestSaving" @click="openMaterialRequest(pendingMaterialRequest.payload.requestType)">核对申请结果</VanButton>
+      </div>
+      <div v-if="materialRequestReceipt" class="material-request-status" role="status">
+        <p>出库申请 {{ materialRequestReceipt.outboundNo || `#${materialRequestReceipt.outboundId}` }} 已保存为草稿。</p>
+        <p v-if="materialRequestReceipt.inboundId">退料申请 {{ materialRequestReceipt.inboundNo || `#${materialRequestReceipt.inboundId}` }} 已保存为草稿。</p>
+        <p>请在仓库页面核对并办理，库存尚未变更。</p>
+        <VanButton size="small" @click="router.push(`/inventory/outbound/${materialRequestReceipt.outboundId}`)">查看出库申请</VanButton>
+        <VanButton v-if="materialRequestReceipt.inboundId" size="small" @click="router.push(`/inventory/inbound/${materialRequestReceipt.inboundId}`)">查看退料申请</VanButton>
+      </div>
     </div>
 
     <div class="loading-state" v-else-if="loading">
@@ -174,6 +185,7 @@
     <Popup v-model:show="requestVisible" position="bottom" round :style="{ maxHeight: '88%' }">
       <div class="request-sheet">
         <div class="request-title">{{ requestType === 'exchange' ? '申请换料' : '申请补料' }}</div>
+        <p v-if="pendingMaterialRequest" class="request-pending-note">正在核对此前申请。物料和数量已锁定，核对不会重复创建申请。</p>
         <Field v-model="requestForm.taskCode" label="任务编号" readonly />
         <Field
           v-if="requestType === 'exchange'"
@@ -192,7 +204,7 @@
           placeholder="选择物料"
           @click="openMaterialPicker('to')"
         />
-        <Field v-model="requestForm.quantity" type="number" label="数量" placeholder="请输入数量" />
+        <Field v-model="requestForm.quantity" :disabled="requestSaving || Boolean(pendingMaterialRequest)" type="number" label="数量" placeholder="请输入数量" />
         <Field
           v-if="requestType === 'exchange'"
           v-model="requestForm.locationName"
@@ -200,14 +212,15 @@
           readonly
           label="退回仓库"
           placeholder="选择仓库"
-          @click="showLocationPicker = true"
+          @click="!requestSaving && !pendingMaterialRequest && (showLocationPicker = true)"
         />
-        <Field v-model="requestForm.reason" label="原因" placeholder="如来料不良、规格替换" />
-        <Field v-model="requestForm.remark" type="textarea" rows="2" autosize label="说明" placeholder="选填" />
+        <Field v-model="requestForm.reason" :disabled="requestSaving || Boolean(pendingMaterialRequest)" label="原因" placeholder="如来料不良、规格替换" />
+        <Field v-model="requestForm.remark" :disabled="requestSaving || Boolean(pendingMaterialRequest)" type="textarea" rows="2" autosize label="说明" placeholder="选填" />
+        <p v-if="materialRequestError" class="request-error" role="alert">{{ materialRequestError }}</p>
         <div class="request-actions">
-          <VanButton block round plain @click="requestVisible = false">取消</VanButton>
+          <VanButton block round plain :disabled="requestSaving" @click="requestVisible = false">{{ pendingMaterialRequest ? '稍后核对' : '取消' }}</VanButton>
           <VanButton block round type="primary" :loading="requestSaving" @click="submitMaterialRequest">
-            提交申请
+            {{ pendingMaterialRequest ? '核对并继续申请' : '提交申请' }}
           </VanButton>
         </div>
       </div>
@@ -235,8 +248,8 @@
 
 <script setup>
   import { getProductionTaskProgress } from '@/utils/productionTask'
-  import { extractApiList } from '@/utils/apiHelper'
-  import { ref, computed, onMounted } from 'vue'
+  import { extractApiData, extractApiList } from '@/utils/apiHelper'
+  import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
   import {
     NavBar,
@@ -256,6 +269,8 @@
   import { useAuthStore } from '@/stores/auth'
   import dayjs from 'dayjs'
   import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { createIdempotencyKey } from '@/utils/idempotency'
+  import { readPendingMaterialRequest, savePendingMaterialRequest, clearPendingMaterialRequest } from '@/utils/materialRequestSession'
 
   const router = useRouter()
   const route = useRoute()
@@ -264,6 +279,10 @@
   const issueLoading = ref(false)
   const task = ref(null)
   const taskProgress = computed(() => getProductionTaskProgress(task.value))
+  let disposed = false
+  let detailRevision = 0
+  let materialRequestRevision = 0
+  let materialRequestController
 
   const canIssueMaterials = computed(() =>
     authStore.hasPermission('inventory:outbound:create') &&
@@ -343,15 +362,20 @@
   }
 
   const loadTaskDetail = async () => {
+    const revision = ++detailRevision
+    const taskId = route.params.id
+    const generation = authStore.getSessionGeneration()
     loading.value = true
     try {
-      const response = await productionApi.getProductionTask(route.params.id)
+      const response = await productionApi.getProductionTask(taskId)
+      if (disposed || revision !== detailRevision || taskId !== route.params.id || generation !== authStore.getSessionGeneration()) return
       task.value = response.data || response
     } catch (e) {
+      if (disposed || revision !== detailRevision || generation !== authStore.getSessionGeneration()) return
       console.error('加载任务详情失败:', e)
       showToast('加载失败')
     } finally {
-      loading.value = false
+      if (!disposed && revision === detailRevision) loading.value = false
     }
   }
 
@@ -361,6 +385,9 @@
   const requestVisible = ref(false)
   const requestSaving = ref(false)
   const requestType = ref('supplement')
+  const pendingMaterialRequest = ref(null)
+  const materialRequestReceipt = ref(null)
+  const materialRequestError = ref('')
   const showMaterialPicker = ref(false)
   const showLocationPicker = ref(false)
   const materialPickerTarget = ref('to')
@@ -384,6 +411,19 @@
   })
 
   const openMaterialRequest = async (type) => {
+    if (requestSaving.value || disposed || !task.value || !authStore.isAuthenticated) return
+    materialRequestError.value = ''
+    try {
+      pendingMaterialRequest.value = readPendingMaterialRequest(authStore.user?.id, task.value.id)
+    } catch (error) {
+      showToast(getApiErrorMessage(error, '无法恢复申请，请先核对申请结果'))
+      return
+    }
+    if (pendingMaterialRequest.value) {
+      restoreMaterialRequestForm(pendingMaterialRequest.value)
+      requestVisible.value = true
+      return
+    }
     requestType.value = type
     requestForm.value = {
       taskCode: task.value?.code || task.value?.taskCode || '',
@@ -413,6 +453,7 @@
   }
 
   const openMaterialPicker = (target) => {
+    if (requestSaving.value || pendingMaterialRequest.value) return
     materialPickerTarget.value = target
     materialKeyword.value = ''
     materialOptions.value = []
@@ -447,6 +488,7 @@
   }
 
   const selectMaterial = (item) => {
+    if (requestSaving.value || pendingMaterialRequest.value) return
     const name = item.name || item.materialName || item.code || item.materialCode || '未命名物料'
     if (materialPickerTarget.value === 'from') {
       requestForm.value.fromMaterialId = item.id
@@ -461,71 +503,103 @@
   }
 
   const onLocationConfirm = ({ selectedOptions }) => {
+    if (requestSaving.value || pendingMaterialRequest.value) return
     requestForm.value.locationName = selectedOptions[0]?.text || ''
     requestForm.value.locationId = selectedOptions[0]?.value || null
     showLocationPicker.value = false
   }
 
+  function restoreMaterialRequestForm(pending) {
+    requestType.value = pending.payload.requestType
+    requestForm.value = {
+      ...pending.labels,
+      fromMaterialId: pending.payload.fromMaterialId,
+      toMaterialId: pending.payload.toMaterialId,
+      fromUnitId: pending.payload.fromUnitId,
+      toUnitId: pending.payload.toUnitId,
+      locationId: pending.payload.returnLocationId,
+      quantity: String(pending.payload.quantity),
+      reason: pending.payload.reason,
+      remark: pending.payload.remark
+    }
+  }
+
   const submitMaterialRequest = async () => {
-    if (!requestForm.value.toMaterialId || !requestForm.value.quantity) {
-      showToast('请填写物料和数量')
+    if (requestSaving.value || disposed || !task.value || !authStore.isAuthenticated) return
+    const permission = requestType.value === 'exchange' ? 'production:exchange:create' : 'production:supplement:create'
+    if (!authStore.hasPermission(permission) && !authStore.hasPermission('production:process:update')) {
+      showToast('无权提交此物料申请')
       return
     }
-    if (requestType.value === 'exchange' && (!requestForm.value.fromMaterialId || !requestForm.value.locationId)) {
-      showToast('换料请选择原物料和退回仓库')
-      return
-    }
+    const taskId = Number(task.value.id)
+    const userId = authStore.user?.id
+    const generation = authStore.getSessionGeneration()
+    const revision = ++materialRequestRevision
+    const controller = new AbortController()
+    const isCurrent = () => !disposed && revision === materialRequestRevision &&
+      userId === authStore.user?.id && generation === authStore.getSessionGeneration() &&
+      taskId === Number(route.params.id)
     requestSaving.value = true
+    materialRequestController = controller
+    materialRequestError.value = ''
     try {
-      const operator = authStore.user?.realName || authStore.realName || authStore.user?.name || ''
-      await inventoryApi.createOutbound({
-        outboundType: requestType.value === 'exchange' ? 'exchange' : 'supplement',
-        outboundDate: dayjs().format('YYYY-MM-DD'),
-        status: 'draft',
-        productionTaskId: task.value.id,
-        forceExcess: true,
-        issueReason: requestForm.value.reason,
-        remark: requestType.value === 'exchange'
-          ? `【换料申请】${requestForm.value.remark || requestForm.value.reason}`
-          : `【补料申请】${requestForm.value.remark || requestForm.value.reason}`,
-        operator,
-        items: [
-          {
-            materialId: requestForm.value.toMaterialId,
-            quantity: Number(requestForm.value.quantity),
-            unitId: requestForm.value.toUnitId,
-            remark: requestForm.value.remark
-          }
-        ]
-      })
-      if (requestType.value === 'exchange') {
-        await inventoryApi.createInbound({
-          inboundDate: dayjs().format('YYYY-MM-DD'),
-          locationId: requestForm.value.locationId,
-          status: 'draft',
-          operator,
-          inboundType: 'production_return',
-          referenceType: 'production_task',
-          referenceId: task.value.id,
-          referenceNo: requestForm.value.taskCode,
-          remark: `【换料退回】${requestForm.value.remark || requestForm.value.reason}`,
-          items: [
-            {
-              materialId: requestForm.value.fromMaterialId,
-              quantity: Number(requestForm.value.quantity),
-              unitId: requestForm.value.fromUnitId,
-              locationId: requestForm.value.locationId,
-              remark: requestForm.value.reason
-            }
-          ]
-        })
+      let pending = pendingMaterialRequest.value || readPendingMaterialRequest(userId, taskId)
+      if (!pending) {
+        const form = requestForm.value
+        const quantity = Number(form.quantity)
+        if (!Number.isSafeInteger(Number(form.toMaterialId)) || Number(form.toMaterialId) <= 0 ||
+            !Number.isFinite(quantity) || quantity <= 0 || !String(form.reason || '').trim()) {
+          throw new Error('请选择物料，并填写大于零的数量和申请原因')
+        }
+        if (requestType.value === 'exchange' && (!Number.isSafeInteger(Number(form.fromMaterialId)) ||
+            Number(form.fromMaterialId) <= 0 || !Number.isSafeInteger(Number(form.locationId)) || Number(form.locationId) <= 0)) {
+          throw new Error('换料请选择原物料和退回仓库')
+        }
+        pending = {
+          idempotencyKey: createIdempotencyKey('material-request'),
+          payload: {
+            requestType: requestType.value, toMaterialId: Number(form.toMaterialId),
+            fromMaterialId: requestType.value === 'exchange' ? Number(form.fromMaterialId) : null,
+            toUnitId: form.toUnitId || null, fromUnitId: form.fromUnitId || null, quantity,
+            returnLocationId: requestType.value === 'exchange' ? Number(form.locationId) : null,
+            reason: String(form.reason).trim(), remark: String(form.remark || '').trim()
+          },
+          labels: { taskCode: form.taskCode, toMaterialName: form.toMaterialName,
+            fromMaterialName: form.fromMaterialName, locationName: form.locationName }
+        }
+        savePendingMaterialRequest(userId, taskId, pending)
       }
-      showToast(requestType.value === 'exchange' ? '换料申请已提交，等待仓库确认' : '补料申请已提交，等待仓库确认')
+      pendingMaterialRequest.value = pending
+      restoreMaterialRequestForm(pending)
+      const response = await productionApi.createMaterialRequest(taskId, pending.payload, pending.idempotencyKey, { signal: controller.signal })
+      if (!isCurrent()) return
+      const receipt = extractApiData(response, {})
+      if (receipt.status !== 'draft' || !Number.isSafeInteger(Number(receipt.outboundId)) || Number(receipt.outboundId) <= 0 ||
+          (pending.payload.requestType === 'exchange' && (!Number.isSafeInteger(Number(receipt.inboundId)) || Number(receipt.inboundId) <= 0))) {
+        throw new Error('申请回执不完整，请沿用原申请核对结果')
+      }
+      clearPendingMaterialRequest(userId, taskId)
+      pendingMaterialRequest.value = null
+      materialRequestReceipt.value = receipt
+      showToast('申请已保存为草稿，等待仓库核对')
       requestVisible.value = false
     } catch (error) {
-      showToast(getApiErrorMessage(error, '提交失败'))
+      if (!isCurrent()) return
+      const message = getApiErrorMessage(error, '申请结果尚未确认')
+      const body = error?.response?.data || {}
+      const committed = body.data?.transactionCommitted ?? body.transactionCommitted
+      const code = body.errorCode || body.code || error?.code
+      if (pendingMaterialRequest.value && committed === false && code !== 'IDEMPOTENCY_CONFLICT') {
+        clearPendingMaterialRequest(userId, taskId)
+        pendingMaterialRequest.value = null
+      }
+      materialRequestError.value = pendingMaterialRequest.value ? `${message}。请核对并继续原申请，避免重复创建。` : message
+      showToast(materialRequestError.value)
     } finally {
-      requestSaving.value = false
+      if (isCurrent()) {
+        requestSaving.value = false
+        materialRequestController = undefined
+      }
     }
   }
 
@@ -615,7 +689,20 @@
     }
   }
 
-  onMounted(() => loadTaskDetail())
+  onMounted(async () => {
+    await loadTaskDetail()
+    if (!disposed && task.value) {
+      try { pendingMaterialRequest.value = readPendingMaterialRequest(authStore.user?.id, task.value.id) }
+      catch (error) { materialRequestError.value = getApiErrorMessage(error, '无法恢复申请，请先核对申请结果') }
+    }
+  })
+  onBeforeUnmount(() => {
+    disposed = true
+    detailRevision++
+    materialRequestRevision++
+    materialRequestController?.abort()
+    clearTimeout(materialTimer)
+  })
 </script>
 
 <style lang="scss" scoped>
@@ -816,6 +903,22 @@
     gap: 10px;
     margin-top: 12px;
   }
+
+  .material-request-status {
+    margin: 12px;
+    padding: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    background: var(--bg-secondary);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .request-pending-note, .request-error {
+    padding: 0 12px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .request-error { color: var(--color-danger, #b91c1c); }
   .loading-state {
     display: flex;
     flex-direction: column;

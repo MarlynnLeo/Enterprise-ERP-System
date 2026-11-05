@@ -18,12 +18,18 @@
 
 const db = require('../../config/db');
 const { logger } = require('../../utils/logger');
-const { assertAIConfigured, getAIModel } = require('../../config/aiConfig');
 const UnifiedAIClient = require('../ai/UnifiedAIClient');
-const { budgetDetailActualAmountSql } = require('../../utils/finance/budgetUsageSql');
+const AiSettingsService = require('../ai/AiSettingsService');
+const { AIAnalysisRequestContext } = require('./AIAnalysisRequestContext');
+const {
+  budgetDetailActualAmountSql,
+  budgetDepartmentExpression,
+} = require('../../utils/finance/budgetUsageSql');
+const { hasPricePermissionFromPermissions } = require('../../utils/desensitizer');
+const { normalizeStatus } = require('../../constants/statusRegistry');
+const BusinessError = require('../../utils/BusinessError');
+const Precision = require('../../utils/precision');
 const crypto = require('crypto');
-
-const getAIConfig = () => assertAIConfigured('Budget AI service');
 
 // 速率限制配置
 const RATE_LIMIT_CONFIG = {
@@ -38,6 +44,13 @@ const CACHE_TTL_MS = 30 * 60 * 1000; // 缓存有效期30分钟
 
 class BudgetAIService {
   // ==================== 基础设施 ====================
+
+  // Check before reading cached financial prose or fetching amounts for a model.
+  static _assertPriceAccess(authorization) {
+    if (!hasPricePermissionFromPermissions(authorization?.permissions, 'view')) {
+      throw new BusinessError('AI预算分析需要金额查看权限', null, 'FORBIDDEN', 403);
+    }
+  }
 
   // 上次请求时间戳，用于控制请求频率
   static _lastRequestTime = 0;
@@ -57,22 +70,49 @@ class BudgetAIService {
   /**
    * 延迟指定毫秒
    */
-  static _sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  static _sleep(ms, context) {
+    return context.sleep(ms);
   }
 
   /**
    * 请求间隔限流
    */
-  static async _throttle() {
+  static async _throttle(context) {
+    context.assertActive();
     const now = Date.now();
     const elapsed = now - this._lastRequestTime;
     if (elapsed < RATE_LIMIT_CONFIG.minRequestIntervalMs) {
       const waitTime = RATE_LIMIT_CONFIG.minRequestIntervalMs - elapsed;
       logger.info(`[AI限流] 距上次请求仅${elapsed}ms，等待${waitTime}ms...`);
-      await this._sleep(waitTime);
+      await this._sleep(waitTime, context);
     }
     this._lastRequestTime = Date.now();
+  }
+
+  static _execute(context, ...args) {
+    return context.run(() => db.pool.execute(...args));
+  }
+
+  static async _dataCacheKey(scope, data, context) {
+    const config = await context.run(() => AiSettingsService.getRuntimeConfig());
+    // The digest includes credentials and access settings without logging them.
+    const canonical = (value) => {
+      if (Array.isArray(value)) return value.map(canonical);
+      if (value instanceof Date) return value.toISOString();
+      if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+      return value;
+    };
+    const fingerprint = crypto.createHash('sha256').update(JSON.stringify(canonical([data, config]))).digest('hex');
+    return `${scope}:${fingerprint}`;
+  }
+
+  static async _setAnalysisCache(key, response, scope, data, context) {
+    // A settings edit while the provider is running must not bind a response
+    // to the previous configuration's cache key.
+    if (key === await this._dataCacheKey(scope, data, context)) {
+      context.assertActive();
+      this._setCache(key, response);
+    }
   }
 
   /**
@@ -119,14 +159,15 @@ class BudgetAIService {
    * @param {string} userPrompt - 用户消息（包含数据）
    * @returns {Promise<{content: string, usage: Object}>} AI回复内容和Token用量
    */
-  static async callAI(systemPrompt, userPrompt) {
-    const { model, provider } = getAIConfig();
-
+  static async callAI(systemPrompt, userPrompt, requestOptions = {}) {
+    const context = AIAnalysisRequestContext.from(requestOptions);
+    try {
     for (let attempt = 0; attempt <= RATE_LIMIT_CONFIG.maxRetries; attempt++) {
       try {
-        await this._throttle();
+        context.assertActive();
+        await this._throttle(context);
 
-        const result = await UnifiedAIClient.createChatCompletion({
+        const result = await context.run(() => UnifiedAIClient.createChatCompletion({
           serviceName: 'Budget AI service',
           messages: [
             { role: 'system', content: systemPrompt },
@@ -135,20 +176,24 @@ class BudgetAIService {
           temperature: 0.3,
           stream: false,
           retries: 0,
-        });
-        const { content, usage } = result;
+          deadline: context.deadline,
+          timeoutMs: context.remainingMs(),
+          signal: context.signal,
+        }));
+        const { content, usage, model, provider } = result;
 
-        this._totalUsage.prompt_tokens += usage.prompt_tokens;
-        this._totalUsage.completion_tokens += usage.completion_tokens;
-        this._totalUsage.reasoning_tokens += usage.reasoning_tokens;
-        this._totalUsage.total_tokens += usage.total_tokens;
+        this._totalUsage.prompt_tokens += usage.prompt_tokens || 0;
+        this._totalUsage.completion_tokens += usage.completion_tokens || 0;
+        this._totalUsage.reasoning_tokens += usage.reasoning_tokens || 0;
+        this._totalUsage.total_tokens += usage.total_tokens || 0;
         this._totalUsage.call_count += 1;
 
         logger.info(
           `[AI] 调用成功 | Provider:${provider} | 模型:${model} | Token: 输入${usage.prompt_tokens} 输出${usage.completion_tokens} 总计${usage.total_tokens}`
         );
-        return { content, usage };
+        return { content, usage, model };
       } catch (error) {
+        context.assertActive();
         if (error.status === 429 && attempt < RATE_LIMIT_CONFIG.maxRetries) {
           const jitter = crypto.randomInt(0, 1000);
           const delayMs = Math.min(
@@ -158,22 +203,25 @@ class BudgetAIService {
           logger.warn(
             `[AI] 触发速率限制(429)，第${attempt + 1}次重试，等待${Math.round(delayMs)}ms...`
           );
-          await this._sleep(delayMs);
+          await this._sleep(delayMs, context);
           continue;
         }
 
         if (
           attempt < RATE_LIMIT_CONFIG.maxRetries &&
-          (error.code === 'ECONNRESET' || error.code === 'ETIMEDOUT' || error.name === 'AbortError')
+          (error.code === 'ECONNRESET' || error.code === 'ETIMEDOUT')
         ) {
           logger.warn(`[AI] 网络异常或超时，第${attempt + 1}次重试...`);
-          await this._sleep(RATE_LIMIT_CONFIG.baseDelayMs);
+          await this._sleep(RATE_LIMIT_CONFIG.baseDelayMs, context);
           continue;
         }
 
         logger.error('AI调用异常:', error.message);
         throw error;
       }
+    }
+    } finally {
+      if (context !== requestOptions) context.dispose();
     }
   }
 
@@ -196,15 +244,105 @@ class BudgetAIService {
     }
   }
 
+  static _invalidAIResult(message) {
+    return new BusinessError(message, null, 'INVALID_AI_RESULT', 502);
+  }
+
+  static _parseAIResult(text) {
+    const result = this.extractJSON(text);
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      throw this._invalidAIResult('AI预算分析结果格式无效，请重新分析');
+    }
+    return result;
+  }
+
+  static _validatedMoney(value, label, { allowNegative = false } = {}) {
+    if (
+      !['number', 'string'].includes(typeof value) ||
+      (typeof value === 'string' && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) ||
+      !Number.isFinite(Number(value))
+    ) {
+      throw this._invalidAIResult(`AI返回的${label}不是有效金额，请重新分析`);
+    }
+    const amount = Precision.round2(Number(value));
+    if ((!allowNegative && Number(value) < 0) || !Number.isSafeInteger(Precision.mul(amount, 100))) {
+      throw this._invalidAIResult(`AI返回的${label}超出有效金额范围，请重新分析`);
+    }
+    return amount;
+  }
+
+  static _validateRecommendations(items = []) {
+    if (!Array.isArray(items)) throw this._invalidAIResult('AI预算建议明细格式无效，请重新分析');
+    return items.map((item, index) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw this._invalidAIResult(`AI预算建议第${index + 1}项格式无效，请重新分析`);
+      }
+      return {
+        ...item,
+        recommended_budget: this._validatedMoney(item.recommended_budget, `第${index + 1}项建议预算`),
+      };
+    });
+  }
+
+  static _validateAdjustments(items = [], executionData) {
+    if (!Array.isArray(items)) throw this._invalidAIResult('AI预算调配明细格式无效，请重新分析');
+    const outgoing = new Map();
+    const normalized = items.map((item, index) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw this._invalidAIResult(`AI预算调配第${index + 1}项格式无效，请重新分析`);
+      }
+      const amount = this._validatedMoney(item.suggested_amount, `第${index + 1}项调配金额`, { allowNegative: true });
+      const matches = executionData.filter((row) =>
+        item.budget_detail_id != null
+          ? String(row.detail_id) === String(item.budget_detail_id)
+          : String(row.code) === String(item.account_code) && (!item.department || row.department === item.department)
+      );
+      if (matches.length !== 1) {
+        throw this._invalidAIResult('AI调配科目或部门无法唯一对应预算明细，请重新分析');
+      }
+      const row = matches[0];
+      const direction = amount < 0 ? '调出' : '调入';
+      if (item.direction && item.direction !== direction) {
+        throw this._invalidAIResult('AI调配方向与金额不一致，请重新分析');
+      }
+      if (amount < 0) {
+        const key = executionData.indexOf(row);
+        const total = Precision.add(outgoing.get(key) || 0, Math.abs(amount));
+        if (total > Math.max(Math.min(Precision.round2(row.remaining), row.budget), 0)) {
+          throw this._invalidAIResult(`AI建议从${row.name}调出金额超过可调余额，请重新分析`);
+        }
+        outgoing.set(key, total);
+      }
+      return {
+        ...item,
+        budget_detail_id: row.detail_id,
+        account_code: row.code,
+        account_name: row.name,
+        department: row.department,
+        current_budget: row.budget,
+        execution_rate: row.rate,
+        suggested_amount: amount,
+        direction,
+      };
+    });
+    if (Precision.sumRound2(...normalized.map((item) => item.suggested_amount)) !== 0) {
+      throw this._invalidAIResult('AI调配资金不平衡：调入与调出总额必须相等，请重新分析');
+    }
+    return normalized;
+  }
+
   // ==================== 业务功能 ====================
 
   /**
    * 生成预算编制建议
    */
-  static async generateBudgetRecommendation(targetYear, departmentId = null) {
-    const cacheKey = `recommendation:${targetYear}:${departmentId || 'all'}`;
-    const cached = this._getCache(cacheKey);
-    if (cached) return cached;
+  static async generateBudgetRecommendation(targetYear, departmentId = null, authorization = {}, requestOptions = {}) {
+    this._assertPriceAccess(authorization);
+    if (!Number.isInteger(targetYear) || targetYear < 1903 || targetYear > 9999 ||
+        (departmentId !== null && (!Number.isSafeInteger(departmentId) || departmentId <= 0))) {
+      throw new BusinessError('请选择有效的预算年度和部门', null, 'VALIDATION_ERROR', 400);
+    }
+    const context = AIAnalysisRequestContext.from(requestOptions);
 
     try {
       // 1. 获取历史数据
@@ -225,18 +363,19 @@ class BudgetAIService {
                     AND ga.account_type IN ('费用', '成本', 'expense', 'cost')
                     AND ga.is_active = true
                     AND ge.is_posted = 1
+                    AND COALESCE(ge.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer')
             `;
       const params = [startYear, targetYear];
 
       if (departmentId) {
-        historicalQuery += ' AND (gei.cost_center_id = ? OR cc_budget_ai.department_id = ?)';
-        params.push(departmentId, departmentId);
+        historicalQuery += ' AND cc_budget_ai.department_id = ?';
+        params.push(departmentId);
       }
 
       historicalQuery +=
         ' GROUP BY ga.id, ga.account_code, ga.account_name, YEAR(ge.entry_date) ORDER BY ga.account_code, year';
 
-      const [historicalData] = await db.pool.execute(historicalQuery, params);
+      const [historicalData] = await this._execute(context, historicalQuery, params);
 
       // 按科目整理数据
       const accountMap = {};
@@ -248,8 +387,9 @@ class BudgetAIService {
             yearly_spending: {},
           };
         }
-        const amount = Math.max(parseFloat(row.total_debit) - parseFloat(row.total_credit), 0);
-        accountMap[row.account_id].yearly_spending[row.year] = Math.round(amount * 100) / 100;
+        // Refunds/reversals remain signed; closing transfers are excluded in SQL.
+        const amount = Precision.sub(this._toNumber(row.total_debit), this._toNumber(row.total_credit));
+        accountMap[row.account_id].yearly_spending[row.year] = Precision.round2(amount);
       });
 
       const accountsSummary = Object.values(accountMap).map((a) => ({
@@ -261,7 +401,7 @@ class BudgetAIService {
       if (accountsSummary.length === 0) {
         return {
           target_year: targetYear,
-          ai_model: getAIModel(),
+          ai_model: null,
           recommendations: [],
           ai_summary:
             '没有找到历史支出数据，无法生成预算建议。请确保系统中有过去几年的会计分录记录。',
@@ -269,6 +409,9 @@ class BudgetAIService {
           usage: null,
         };
       }
+      const cacheKey = await this._dataCacheKey(`recommendation:${targetYear}:${departmentId || 'all'}`, historicalData, context);
+      const cached = this._getCache(cacheKey);
+      if (cached) return cached;
 
       // 2. 构建AI提示词
       const systemPrompt = `你是一位资深的企业财务预算分析师，擅长根据历史财务数据制定预算方案。
@@ -309,16 +452,17 @@ ${departmentId ? `仅针对部门ID: ${departmentId}` : '全公司范围'}
 
       // 3. 调用AI
       logger.info(`[AI预算建议] 开始为${targetYear}年生成建议，${accountsSummary.length}个科目...`);
-      const { content: aiResponse, usage } = await this.callAI(systemPrompt, userPrompt);
-      const result = this.extractJSON(aiResponse);
+      const { content: aiResponse, usage, model } = await this.callAI(systemPrompt, userPrompt, context);
+      const result = this._parseAIResult(aiResponse);
+      const recommendations = this._validateRecommendations(result.recommendations);
 
       // 用真实科目名称补全AI返回数据（AI可能遗漏account_name）
       const codeToName = {};
       Object.values(accountMap).forEach((a) => {
         codeToName[a.account_code] = a.account_name;
       });
-      if (result.recommendations) {
-        result.recommendations.forEach((r) => {
+      if (recommendations.length) {
+        recommendations.forEach((r) => {
           if (!r.account_name && r.account_code && codeToName[r.account_code]) {
             r.account_name = codeToName[r.account_code];
           }
@@ -329,45 +473,46 @@ ${departmentId ? `仅针对部门ID: ${departmentId}` : '全公司范围'}
         target_year: targetYear,
         department_id: departmentId,
         analysis_period: `${startYear}-${targetYear - 1}`,
-        ai_model: getAIModel(),
-        total_recommended_budget: result.total_recommended_budget,
+        ai_model: model,
+        total_recommended_budget: this._validatedMoney(Precision.sumRound2(...recommendations.map((r) => r.recommended_budget)), '建议预算总额'),
         overall_analysis: result.overall_analysis,
         trend_analysis: result.trend_analysis || '',
-        recommendations: result.recommendations || [],
+        recommendations,
         risk_warnings: result.risk_warnings || [],
         optimization_tips: result.optimization_tips || [],
         summary: {
-          total_accounts: (result.recommendations || []).length,
-          high_confidence: (result.recommendations || []).filter((r) => r.confidence === '高')
+          total_accounts: recommendations.length,
+          high_confidence: recommendations.filter((r) => r.confidence === '高')
             .length,
-          medium_confidence: (result.recommendations || []).filter((r) => r.confidence === '中')
+          medium_confidence: recommendations.filter((r) => r.confidence === '中')
             .length,
-          low_confidence: (result.recommendations || []).filter((r) => r.confidence === '低')
+          low_confidence: recommendations.filter((r) => r.confidence === '低')
             .length,
         },
         data_source: `${accountsSummary.length}个科目，${lookbackYears}年历史数据`,
         usage,
       };
 
-      this._setCache(cacheKey, response);
+      await this._setAnalysisCache(cacheKey, response, `recommendation:${targetYear}:${departmentId || 'all'}`, historicalData, context);
       return response;
     } catch (error) {
       logger.error('AI预算建议生成失败:', error);
       throw error;
+    } finally {
+      if (context !== requestOptions) context.dispose();
     }
   }
 
   /**
    * 预算异常检测
    */
-  static async detectAnomalies(budgetId) {
-    const cacheKey = `anomalies:${budgetId}`;
-    const cached = this._getCache(cacheKey);
-    if (cached) return cached;
+  static async detectAnomalies(budgetId, authorization = {}, requestOptions = {}) {
+    this._assertPriceAccess(authorization);
+    const context = AIAnalysisRequestContext.from(requestOptions);
 
     try {
       // 1. 获取预算执行数据
-      const [details] = await db.pool.execute(
+      const [details] = await this._execute(context,
         `
                 SELECT
                     bd.*, ga.account_code, ga.account_name,
@@ -386,24 +531,28 @@ ${departmentId ? `仅针对部门ID: ${departmentId}` : '全公司范围'}
         [budgetId]
       );
 
-      const [budgetInfo] = await db.pool.execute(
-        'SELECT budget_name, budget_year, total_amount FROM budgets WHERE id = ?',
+      const [budgetInfo] = await this._execute(context,
+        'SELECT budget_name, budget_year, total_amount, department_id, start_date, end_date, status, approval_status, updated_at FROM budgets WHERE id = ?',
         [budgetId]
       );
 
       if (details.length === 0) {
         return {
           budget_id: budgetId,
-          ai_model: getAIModel(),
+          ai_model: null,
           anomalies: [],
           ai_summary: '该预算没有明细数据，无法进行异常检测。',
           summary: { total: 0, critical: 0, warning: 0, info: 0 },
           usage: null,
         };
       }
+      const cacheKey = await this._dataCacheKey(`anomalies:${budgetId}`, [budgetInfo, details], context);
+      const cached = this._getCache(cacheKey);
+      if (cached) return cached;
 
       // 2. 整理数据
       const executionData = details.map((d) => ({
+        detail_id: d.id,
         code: d.account_code,
         name: d.account_name,
         department: d.department_name || '全公司',
@@ -459,8 +608,8 @@ ${JSON.stringify(executionData, null, 2)}
 
       // 4. 调用AI
       logger.info(`[AI异常检测] 开始检测预算#${budgetId}，${executionData.length}个明细项...`);
-      const { content: aiResponse, usage } = await this.callAI(systemPrompt, userPrompt);
-      const result = this.extractJSON(aiResponse);
+      const { content: aiResponse, usage, model } = await this.callAI(systemPrompt, userPrompt, context);
+      const result = this._parseAIResult(aiResponse);
 
       const rates = executionData.map((d) => d.rate);
       const mean = rates.length > 0 ? rates.reduce((a, b) => a + b, 0) / rates.length : 0;
@@ -468,7 +617,7 @@ ${JSON.stringify(executionData, null, 2)}
       const response = {
         budget_id: budgetId,
         budget_name: budgetName,
-        ai_model: getAIModel(),
+        ai_model: model,
         risk_score: result.risk_score || 0,
         statistics: {
           mean_execution_rate: Math.round(mean * 100) / 100,
@@ -496,25 +645,26 @@ ${JSON.stringify(executionData, null, 2)}
         usage,
       };
 
-      this._setCache(cacheKey, response);
+      await this._setAnalysisCache(cacheKey, response, `anomalies:${budgetId}`, [budgetInfo, details], context);
       return response;
     } catch (error) {
       logger.error('AI异常检测失败:', error);
       throw error;
+    } finally {
+      if (context !== requestOptions) context.dispose();
     }
   }
 
   /**
    * 预算优化建议
    */
-  static async optimizeBudgetAllocation(budgetId) {
-    const cacheKey = `optimization:${budgetId}`;
-    const cached = this._getCache(cacheKey);
-    if (cached) return cached;
+  static async optimizeBudgetAllocation(budgetId, authorization = {}, requestOptions = {}) {
+    this._assertPriceAccess(authorization);
+    const context = AIAnalysisRequestContext.from(requestOptions);
 
     try {
       // 1. 获取数据
-      const [details] = await db.pool.execute(
+      const [details] = await this._execute(context,
         `
                 SELECT
                     bd.*, ga.account_code, ga.account_name,
@@ -532,15 +682,15 @@ ${JSON.stringify(executionData, null, 2)}
         [budgetId]
       );
 
-      const [budgetInfo] = await db.pool.execute(
-        'SELECT budget_name, budget_year, total_amount, start_date, end_date FROM budgets WHERE id = ?',
+      const [budgetInfo] = await this._execute(context,
+        'SELECT budget_name, budget_year, total_amount, department_id, start_date, end_date, status, approval_status, updated_at FROM budgets WHERE id = ?',
         [budgetId]
       );
 
       if (details.length === 0) {
         return {
           budget_id: budgetId,
-          ai_model: getAIModel(),
+          ai_model: null,
           health_score: 0,
           health_level: '无数据',
           ai_analysis: '该预算没有明细数据，无法进行优化分析。',
@@ -548,9 +698,13 @@ ${JSON.stringify(executionData, null, 2)}
           usage: null,
         };
       }
+      const cacheKey = await this._dataCacheKey(`optimization:${budgetId}`, [budgetInfo, details], context);
+      const cached = this._getCache(cacheKey);
+      if (cached) return cached;
 
       // 2. 整理数据
       const executionData = details.map((d) => ({
+        detail_id: d.id,
         code: d.account_code,
         name: d.account_name,
         department: d.department_name || '全公司',
@@ -560,8 +714,8 @@ ${JSON.stringify(executionData, null, 2)}
         rate: parseFloat(d.execution_rate),
       }));
 
-      const totalBudget = executionData.reduce((s, d) => s + d.budget, 0);
-      const totalUsed = executionData.reduce((s, d) => s + d.used, 0);
+      const totalBudget = Precision.sumRound2(...executionData.map((d) => d.budget));
+      const totalUsed = Precision.sumRound2(...executionData.map((d) => d.used));
 
       // 3. 构建AI提示词
       const systemPrompt = `你是一位资深的企业财务优化顾问，擅长预算资金调配和效率优化。
@@ -580,6 +734,7 @@ ${JSON.stringify(executionData, null, 2)}
   "adjustments": [
     {
       "direction": "调入/调出",
+      "budget_detail_id": 预算明细的detail_id,
       "account_code": "科目代码",
       "account_name": "科目名称",
       "department": "部门",
@@ -623,27 +778,28 @@ ${JSON.stringify(executionData, null, 2)}
 
       // 4. 调用AI
       logger.info(`[AI优化建议] 开始分析预算#${budgetId}...`);
-      const { content: aiResponse, usage } = await this.callAI(systemPrompt, userPrompt);
-      const result = this.extractJSON(aiResponse);
+      const { content: aiResponse, usage, model } = await this.callAI(systemPrompt, userPrompt, context);
+      const result = this._parseAIResult(aiResponse);
+      const adjustments = this._validateAdjustments(result.adjustments, executionData);
 
       const response = {
         budget_id: budgetId,
         budget_name: budgetName,
-        ai_model: getAIModel(),
+        ai_model: model,
         health_score: result.health_score || 0,
         health_level: result.health_level || '未知',
         overall_analysis: result.overall_analysis || '',
         distribution: result.distribution || {},
-        transferable_amount: (result.adjustments || [])
+        transferable_amount: adjustments
           .filter((a) => a.suggested_amount < 0)
-          .reduce((s, a) => s + Math.abs(a.suggested_amount), 0),
-        shortfall_amount: (result.adjustments || [])
+          .reduce((s, a) => Precision.add(s, Math.abs(a.suggested_amount)), 0),
+        shortfall_amount: adjustments
           .filter((a) => a.suggested_amount > 0)
-          .reduce((s, a) => s + a.suggested_amount, 0),
-        adjustments: result.adjustments || [],
+          .reduce((s, a) => Precision.add(s, a.suggested_amount), 0),
+        adjustments,
         strategic_suggestions: result.strategic_suggestions || [],
         // 桑基图数据
-        sankey_data: this._buildSankeyData(result.adjustments || []),
+        sankey_data: this._buildSankeyData(adjustments),
         summary: {
           total_budget: totalBudget,
           total_used: totalUsed,
@@ -652,11 +808,13 @@ ${JSON.stringify(executionData, null, 2)}
         usage,
       };
 
-      this._setCache(cacheKey, response);
+      await this._setAnalysisCache(cacheKey, response, `optimization:${budgetId}`, [budgetInfo, details], context);
       return response;
     } catch (error) {
       logger.error('AI预算优化分析失败:', error);
       throw error;
+    } finally {
+      if (context !== requestOptions) context.dispose();
     }
   }
 
@@ -665,45 +823,38 @@ ${JSON.stringify(executionData, null, 2)}
    */
   static _buildSankeyData(adjustments) {
     if (!adjustments || adjustments.length === 0) return null;
-    const sources = adjustments.filter((a) => a.suggested_amount < 0); // 调出
-    const targets = adjustments.filter((a) => a.suggested_amount > 0); // 调入
-    if (sources.length === 0 || targets.length === 0) return null;
+    const validated = adjustments.map((item, index) => ({
+      ...item,
+      suggested_amount: this._validatedMoney(item.suggested_amount, `第${index + 1}项调配金额`, { allowNegative: true }),
+    }));
+    if (Precision.sumRound2(...validated.map((item) => item.suggested_amount)) !== 0) {
+      throw this._invalidAIResult('AI调配资金不平衡，无法生成资金流图');
+    }
+    const sources = validated.filter((item) => item.suggested_amount < 0);
+    const targets = validated.filter((item) => item.suggested_amount > 0);
+    if (!sources.length || !targets.length) return null;
 
-    const nodes = [];
+    const label = (item, direction) => `${item.account_name}${item.department ? ` · ${item.department}` : ''}(${direction})`;
+    const nodes = [...new Set([
+      ...sources.map((item) => label(item, '调出')),
+      ...targets.map((item) => label(item, '调入')),
+    ])].map((name) => ({ name }));
     const links = [];
-    const nodeSet = new Set();
-
-    sources.forEach((s) => {
-      const name = `${s.account_name}(调出)`;
-      if (!nodeSet.has(name)) {
-        nodes.push({ name });
-        nodeSet.add(name);
-      }
-    });
-    targets.forEach((t) => {
-      const name = `${t.account_name}(调入)`;
-      if (!nodeSet.has(name)) {
-        nodes.push({ name });
-        nodeSet.add(name);
-      }
-    });
-
-    // 按比例分配资金流
-    const totalOut = sources.reduce((s, a) => s + Math.abs(a.suggested_amount), 0);
-    sources.forEach((src) => {
-      const srcRatio = Math.abs(src.suggested_amount) / totalOut;
-      targets.forEach((tgt) => {
-        const flowAmount = Math.round(tgt.suggested_amount * srcRatio);
-        if (flowAmount > 0) {
-          links.push({
-            source: `${src.account_name}(调出)`,
-            target: `${tgt.account_name}(调入)`,
-            value: flowAmount,
-          });
+    // Allocate whole cents; each source and target keeps its exact validated total.
+    const targetCents = targets.map((item) => Precision.mul(item.suggested_amount, 100));
+    let targetIndex = 0;
+    for (const source of sources) {
+      let available = Precision.mul(Math.abs(source.suggested_amount), 100);
+      while (available > 0 && targetIndex < targets.length) {
+        const cents = Math.min(available, targetCents[targetIndex]);
+        if (cents > 0) {
+          links.push({ source: label(source, '调出'), target: label(targets[targetIndex], '调入'), value: cents / 100 });
+          available -= cents;
+          targetCents[targetIndex] -= cents;
         }
-      });
-    });
-
+        if (targetCents[targetIndex] === 0) targetIndex++;
+      }
+    }
     return { nodes, links };
   }
 
@@ -822,7 +973,7 @@ ${JSON.stringify(executionData, null, 2)}
     return {
       year1,
       year2,
-      ai_model: getAIModel(),
+      ai_model: null,
       overall_comparison: `AI分析暂不可用，已根据系统预算数据生成本地年度对比。预算总额${budgetDirection}${Math.abs(summary.budget_change_rate)}%，实际执行${usedDirection}${Math.abs(summary.used_change_rate)}%。`,
       key_changes: keyChanges,
       trend_insights: [
@@ -844,57 +995,185 @@ ${JSON.stringify(executionData, null, 2)}
   /**
    * 年度对比分析
    */
-  static async compareYearlyBudgets(year1, year2) {
-    const cacheKey = `comparison:${year1}:${year2}`;
-    const cached = this._getCache(cacheKey);
-    if (cached) return cached;
+  static _selectComparisonBudgetIds(rows) {
+    const versions = new Map();
+    const eligibleStatuses = new Set(['approved', 'executing', 'completed', 'closed']);
+    const dateKey = (value) =>
+      value instanceof Date
+        ? `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
+        : String(value || '').slice(0, 10);
+    for (const row of rows) {
+      if (
+        !['年度预算', 'annual'].includes(row.budget_type) ||
+        !eligibleStatuses.has(normalizeStatus('budget', row.budget_status)) ||
+        !['已通过', 'approved'].includes(row.approval_status)
+      )
+        continue;
+      const id = Number(row.budget_id);
+      if (!Number.isSafeInteger(id) || id <= 0) continue;
+      // The schema has no revision pointer. A named budget in the same year,
+      // department and period is one family; different named budgets are additive.
+      const family = JSON.stringify([
+        row.budget_year,
+        String(row.budget_name).trim().toLowerCase(),
+        row.budget_department_id ?? null,
+        dateKey(row.start_date),
+        dateKey(row.end_date),
+      ]);
+      const approvedAt =
+        row.approved_at instanceof Date
+          ? row.approved_at.getTime()
+          : Date.parse(String(row.approved_at || '')) || 0;
+      const previous = versions.get(family);
+      if (
+        !previous ||
+        approvedAt > previous.approvedAt ||
+        (approvedAt === previous.approvedAt && id > previous.id)
+      ) {
+        versions.set(family, { id, approvedAt });
+      }
+    }
+    return [...versions.values()].map((version) => version.id).sort((a, b) => a - b);
+  }
 
+  static _aggregateYearComparison(rows, actualAmounts, year1, year2) {
+    const accounts = new Map();
+    for (const row of rows) {
+      const key = String(row.account_id);
+      const account = accounts.get(key) || {
+        code: row.account_code || key,
+        name: row.account_name || '未命名科目',
+        y1_budget: 0,
+        y1_used: 0,
+        y1_rate: 0,
+        y2_budget: 0,
+        y2_used: 0,
+        y2_rate: 0,
+      };
+      const year = Number(row.budget_year);
+      if (year !== year1 && year !== year2) continue;
+      const field = year === year1 ? 'y1_budget' : 'y2_budget';
+      account[field] = Precision.add(account[field], this._toNumber(row.budget_amount));
+      accounts.set(key, account);
+    }
+    for (const row of actualAmounts) {
+      const account = accounts.get(String(row.account_id));
+      const year = Number(row.budget_year);
+      if (!account || (year !== year1 && year !== year2)) continue;
+      const field = year === year1 ? 'y1_used' : 'y2_used';
+      account[field] = Precision.add(account[field], this._toNumber(row.actual_used));
+    }
+    for (const account of accounts.values()) {
+      for (const prefix of ['y1', 'y2']) {
+        account[`${prefix}_budget`] = Precision.round2(account[`${prefix}_budget`]);
+        account[`${prefix}_used`] = Precision.round2(account[`${prefix}_used`]);
+        account[`${prefix}_rate`] =
+          account[`${prefix}_budget`] > 0
+            ? Precision.round(
+                Precision.mul(
+                  Precision.div(account[`${prefix}_used`], account[`${prefix}_budget`]),
+                  100
+                ),
+                2
+              )
+            : 0;
+      }
+    }
+    return [...accounts.values()].sort((a, b) => String(a.code).localeCompare(String(b.code)));
+  }
+
+  static async compareYearlyBudgets(year1, year2, authorization = {}, requestOptions = {}) {
+    this._assertPriceAccess(authorization);
+    if (
+      ![year1, year2].every((year) => Number.isInteger(year) && year >= 1900 && year <= 9999) ||
+      year1 === year2
+    ) {
+      throw new BusinessError('请选择两个不同的有效年度', null, 'VALIDATION_ERROR', 400);
+    }
+    const context = AIAnalysisRequestContext.from(requestOptions);
     try {
-      // 获取两个年度的预算执行数据
-      const [data] = await db.pool.execute(
+      // Annual budgets only: drafts, rejected approvals, monthly/project budgets
+      // cannot be combined with the approved annual baseline.
+      const [data] = await this._execute(context,
         `
                 SELECT
-                    b.budget_year,
+                    b.id as budget_id, b.budget_year, b.budget_name, b.budget_type,
+                    b.department_id as budget_department_id, b.start_date, b.end_date,
+                    b.status as budget_status, b.approval_status, b.approved_at,
+                    bd.account_id,
                     ga.account_code, ga.account_name,
-                    bd.budget_amount,
-                    ${budgetDetailActualAmountSql({ budgetAlias: 'b', detailAlias: 'bd' })} as actual_used,
-                    CASE WHEN bd.budget_amount > 0
-                        THEN ROUND((${budgetDetailActualAmountSql({ budgetAlias: 'b', detailAlias: 'bd' })} / bd.budget_amount) * 100, 2)
-                        ELSE 0 END as execution_rate
+                    bd.budget_amount
                 FROM budget_details bd
                 JOIN budgets b ON bd.budget_id = b.id
                 LEFT JOIN gl_accounts ga ON bd.account_id = ga.id
                 WHERE b.budget_year IN (?, ?)
+                  AND b.budget_type IN ('年度预算', 'annual')
+                  AND b.status IN ('已审批', '执行中', '已完成', '已关闭', 'approved', 'executing', 'completed', 'closed')
+                  AND b.approval_status IN ('已通过', 'approved')
                 ORDER BY ga.account_code, b.budget_year
             `,
         [year1, year2]
       );
 
-      if (data.length === 0) {
+      const budgetIds = this._selectComparisonBudgetIds(data);
+      const selectedIds = new Set(budgetIds);
+      const selectedRows = data.filter((row) => selectedIds.has(Number(row.budget_id)));
+      const comparisonScope = {
+        budget_type: '年度预算',
+        effective_budget_count: budgetIds.length,
+        replaced_budget_count: new Set(data.map((row) => row.budget_id)).size - budgetIds.length,
+        description:
+          '仅比较已通过审批的年度预算；同名、同部门、同周期的预算使用最近审批记录，其余独立预算和部门累计汇总。实际支出按已过账账簿计一次，执行率按累计已用金额除以累计预算计算。',
+      };
+      if (selectedRows.length === 0) {
         return {
           year1,
           year2,
-          ai_model: getAIModel(),
-          comparison: [],
-          ai_analysis: '没有找到这两个年度的预算数据。',
+          ai_model: null,
+          comparison_data: [],
+          comparison_scope: comparisonScope,
+          summary: this._buildYearComparisonSummary([]),
+          overall_comparison: '没有找到这两个年度可比较的已审批年度预算。',
           usage: null,
         };
       }
 
-      // 按科目整理对比数据
-      const comparisonMap = {};
-      data.forEach((row) => {
-        const key = row.account_code;
-        if (!comparisonMap[key]) {
-          comparisonMap[key] = { code: row.account_code, name: row.account_name };
-        }
-        const prefix = String(row.budget_year) === String(year1) ? 'y1' : 'y2';
-        comparisonMap[key][`${prefix}_budget`] = parseFloat(row.budget_amount);
-        comparisonMap[key][`${prefix}_used`] = parseFloat(row.actual_used);
-        comparisonMap[key][`${prefix}_rate`] = parseFloat(row.execution_rate);
-      });
-
-      const comparisonData = Object.values(comparisonMap);
+      // EXISTS prevents a ledger row from being counted again when several
+      // effective budgets share an account, department or overlapping dates.
+      const departmentExpr = budgetDepartmentExpression('b_usage', 'bd_usage');
+      const [actualAmounts] = await this._execute(context,
+        `
+        SELECT YEAR(ge.entry_date) as budget_year, gei.account_id,
+               SUM(COALESCE(gei.debit_amount, 0) - COALESCE(gei.credit_amount, 0)) as actual_used
+        FROM gl_entry_items gei
+        JOIN gl_entries ge ON ge.id = gei.entry_id
+        LEFT JOIN cost_centers cc_budget_compare ON cc_budget_compare.id = gei.cost_center_id
+        WHERE ge.entry_date >= ? AND ge.entry_date <= ?
+          AND ge.is_posted = 1
+          AND COALESCE(ge.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer')
+          AND EXISTS (
+            SELECT 1 FROM budget_details bd_usage
+            JOIN budgets b_usage ON b_usage.id = bd_usage.budget_id
+            WHERE b_usage.id IN (${budgetIds.map(() => '?').join(',')})
+              AND bd_usage.account_id = gei.account_id
+              AND YEAR(ge.entry_date) = b_usage.budget_year
+              AND ge.entry_date BETWEEN b_usage.start_date AND b_usage.end_date
+              AND (${departmentExpr} IS NULL OR cc_budget_compare.department_id = ${departmentExpr})
+          )
+        GROUP BY YEAR(ge.entry_date), gei.account_id
+      `,
+        [`${Math.min(year1, year2)}-01-01`, `${Math.max(year1, year2)}-12-31`, ...budgetIds]
+      );
+      const comparisonData = this._aggregateYearComparison(
+        selectedRows,
+        actualAmounts,
+        year1,
+        year2
+      );
+      // A new approval or ledger posting changes this fingerprint immediately.
+      const cacheKey = await this._dataCacheKey(`comparison:${year1}:${year2}`, [budgetIds, comparisonData], context);
+      const cached = this._getCache(cacheKey);
+      if (cached) return cached;
 
       const systemPrompt = `你是一位资深的企业财务分析师，擅长预算年度对比分析。
 分析两个年度的预算和实际执行数据，找出关键变化和趋势。
@@ -916,6 +1195,8 @@ ${JSON.stringify(executionData, null, 2)}
 
       const userPrompt = `请对比${year1}年和${year2}年的预算执行情况：
 
+口径：${comparisonScope.description}
+
 ${JSON.stringify(comparisonData, null, 2)}
 
 字段说明：y1_=第一年, y2_=第二年, budget=预算, used=实际使用, rate=执行率
@@ -929,20 +1210,28 @@ ${JSON.stringify(comparisonData, null, 2)}
       logger.info(`[AI年度对比] 开始对比${year1}年和${year2}年...`);
       let result;
       let usage = null;
+      let model = null;
       try {
-        const aiResult = await this.callAI(systemPrompt, userPrompt);
+        const aiResult = await this.callAI(systemPrompt, userPrompt, context);
         usage = aiResult.usage;
-        result = this.extractJSON(aiResult.content);
+        model = aiResult.model;
+        result = this._parseAIResult(aiResult.content);
       } catch (aiError) {
+        // Cancellation and expiry stop the request; they are not cached analyses.
+        context.assertActive();
+        if (aiError.name === 'AbortError' || aiError.code === 'AI_DEADLINE_EXCEEDED') throw aiError;
         logger.warn('AI年度对比分析降级为本地数据分析:', aiError.message);
-        const response = this._buildYearComparisonFallback(
-          year1,
-          year2,
-          comparisonData,
-          aiError.message,
-          usage
-        );
-        this._setCache(cacheKey, response);
+        const response = {
+          ...this._buildYearComparisonFallback(
+            year1,
+            year2,
+            comparisonData,
+            aiError.message,
+            usage
+          ),
+          comparison_scope: comparisonScope,
+        };
+        await this._setAnalysisCache(cacheKey, response, `comparison:${year1}:${year2}`, [budgetIds, comparisonData], context);
         return response;
       }
 
@@ -951,41 +1240,43 @@ ${JSON.stringify(comparisonData, null, 2)}
       const response = {
         year1,
         year2,
-        ai_model: getAIModel(),
+        ai_model: model,
         overall_comparison: result.overall_comparison || '',
         key_changes: result.key_changes || [],
         trend_insights: result.trend_insights || [],
         recommendations: result.recommendations || [],
         comparison_data: comparisonData, // 图表用原始数据
+        comparison_scope: comparisonScope,
         summary,
         usage,
       };
 
-      this._setCache(cacheKey, response);
+      await this._setAnalysisCache(cacheKey, response, `comparison:${year1}:${year2}`, [budgetIds, comparisonData], context);
       return response;
     } catch (error) {
       logger.error('AI年度对比分析失败:', error);
       throw error;
+    } finally {
+      if (context !== requestOptions) context.dispose();
     }
   }
 
   /**
    * 综合报告生成 - 一键生成完整的AI分析报告
    */
-  static async generateComprehensiveReport(budgetId) {
-    const cacheKey = `comprehensive:${budgetId}`;
-    const cached = this._getCache(cacheKey);
-    if (cached) return cached;
+  static async generateComprehensiveReport(budgetId, authorization = {}, requestOptions = {}) {
+    this._assertPriceAccess(authorization);
+    const context = AIAnalysisRequestContext.from(requestOptions);
 
     try {
       // 获取预算完整数据
-      const [budgetInfo] = await db.pool.execute(
+      const [budgetInfo] = await this._execute(context,
         'SELECT id, budget_no, budget_name, budget_year, budget_type, department_id, start_date, end_date, total_amount, used_amount, remaining_amount, status, approval_status, description, created_by, approved_by, approved_at, created_at, updated_at FROM budgets WHERE id = ?',
         [budgetId]
       );
       if (!budgetInfo.length) throw new Error('预算不存在');
 
-      const [details] = await db.pool.execute(
+      const [details] = await this._execute(context,
         `
                 SELECT
                     bd.*, ga.account_code, ga.account_name,
@@ -1007,11 +1298,14 @@ ${JSON.stringify(comparisonData, null, 2)}
       if (details.length === 0) {
         return {
           budget_id: budgetId,
-          ai_model: getAIModel(),
+          ai_model: null,
           report: { summary: '该预算没有明细数据，无法生成综合报告。' },
           usage: null,
         };
       }
+      const cacheKey = await this._dataCacheKey(`comprehensive:${budgetId}`, [budgetInfo, details], context);
+      const cached = this._getCache(cacheKey);
+      if (cached) return cached;
 
       const executionData = details.map((d) => ({
         code: d.account_code,
@@ -1023,8 +1317,8 @@ ${JSON.stringify(comparisonData, null, 2)}
         rate: parseFloat(d.execution_rate),
       }));
 
-      const totalBudget = executionData.reduce((s, d) => s + d.budget, 0);
-      const totalUsed = executionData.reduce((s, d) => s + d.used, 0);
+      const totalBudget = Precision.sumRound2(...executionData.map((d) => d.budget));
+      const totalUsed = Precision.sumRound2(...executionData.map((d) => d.used));
 
       const systemPrompt = `你是一位资深的企业CFO顾问，需要为管理层撰写一份专业的预算分析综合报告。
 报告需要全面、数据驱动、可操作。
@@ -1081,14 +1375,14 @@ ${JSON.stringify(executionData, null, 2)}
 5. 未来展望`;
 
       logger.info(`[AI综合报告] 开始生成预算#${budgetId}的综合报告...`);
-      const { content: aiResponse, usage } = await this.callAI(systemPrompt, userPrompt);
-      const result = this.extractJSON(aiResponse);
+      const { content: aiResponse, usage, model } = await this.callAI(systemPrompt, userPrompt, context);
+      const result = this._parseAIResult(aiResponse);
 
       const response = {
         budget_id: budgetId,
         budget_name: budget.budget_name,
         budget_year: budget.budget_year,
-        ai_model: getAIModel(),
+        ai_model: model,
         generated_at: new Date().toISOString(),
         report: result,
         execution_data: executionData,
@@ -1101,11 +1395,13 @@ ${JSON.stringify(executionData, null, 2)}
         usage,
       };
 
-      this._setCache(cacheKey, response);
+      await this._setAnalysisCache(cacheKey, response, `comprehensive:${budgetId}`, [budgetInfo, details], context);
       return response;
     } catch (error) {
       logger.error('AI综合报告生成失败:', error);
       throw error;
+    } finally {
+      if (context !== requestOptions) context.dispose();
     }
   }
 }

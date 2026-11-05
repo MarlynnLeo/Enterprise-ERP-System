@@ -5,7 +5,7 @@
  *
  * 核心优化：
  * 1. D1 团队基于公司真实部门结构（品质部/技术部/生产部/采购部等）
- * 2. D2 问题描述自动融入当日日期，符合5W2H专业格式
+ * 2. D2 保留已知发生日期，未知日期留空
  * 3. D6 实施结果留空（尚未验证），仅生成验证方法和验证计划
  * 4. 提示词深度优化，贴合电气/工控产品制造场景
  *
@@ -13,11 +13,12 @@
  */
 
 const { logger } = require('../../utils/logger');
-const { assertAIConfigured, getAIModel } = require('../../config/aiConfig');
 const UnifiedAIClient = require('../ai/UnifiedAIClient');
+const { AIAnalysisRequestContext } = require('./AIAnalysisRequestContext');
+const { isValidDateOnly } = require('../../utils/dateOnly');
+const { mapKeysToSnake } = require('../../utils/fieldMap');
+const BusinessError = require('../../utils/BusinessError');
 const crypto = require('crypto');
-
-const getAIConfig = () => assertAIConfigured('8D AI service');
 
 // 速率限制
 const RATE_LIMIT = {
@@ -35,18 +36,19 @@ class EightDAIService {
   /**
    * 延迟工具
    */
-  static _sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  static _sleep(ms, context) {
+    return context.sleep(ms);
   }
 
   /**
    * 请求限流
    */
-  static async _throttle() {
+  static async _throttle(context) {
+    context.assertActive();
     const now = Date.now();
     const elapsed = now - this._lastRequestTime;
     if (elapsed < RATE_LIMIT.minRequestIntervalMs) {
-      await this._sleep(RATE_LIMIT.minRequestIntervalMs - elapsed);
+      await this._sleep(RATE_LIMIT.minRequestIntervalMs - elapsed, context);
     }
     this._lastRequestTime = Date.now();
   }
@@ -68,83 +70,46 @@ class EightDAIService {
    * @param {string} userPrompt - 用户消息
    * @returns {Promise<{content: string, usage: Object}>}
    */
-  static async callAI(systemPrompt, userPrompt) {
-    const { model: primaryModel, provider } = getAIConfig();
-    const candidateModels = [primaryModel, 'meta/llama-3.2-11b-vision-instruct'].filter(Boolean);
-    const uniqueModels = [...new Set(candidateModels)];
-
-    let lastError = null;
-
-    for (const currentModel of uniqueModels) {
-      for (let attempt = 0; attempt <= RATE_LIMIT.maxRetries; attempt++) {
-        try {
-          await this._throttle();
-
-          const result = await UnifiedAIClient.createChatCompletion({
-            serviceName: '8D AI service',
-            model: currentModel,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userPrompt },
-            ],
-            temperature: 0.35,
-            topP: 0.95,
-            stream: false,
-            retries: 0,
-          });
-          const { content, usage } = result;
-
-          logger.info(
-            `[8D-AI] 调用成功 | Provider:${provider} | 模型:${currentModel} | Token: 输入${usage.prompt_tokens} 输出${usage.completion_tokens} 总计${usage.total_tokens}`
-          );
-          return { content, usage, model: currentModel };
-        } catch (error) {
-          lastError = error;
-          if (error.status === 429) {
-            if (attempt < RATE_LIMIT.maxRetries) {
-              const delay = Math.min(
-                RATE_LIMIT.baseDelayMs * Math.pow(2, attempt) + crypto.randomInt(0, 1000),
-                RATE_LIMIT.maxDelayMs
-              );
-              logger.warn(
-                `[8D-AI] 速率限制(429)，模型${currentModel}第${attempt + 1}次重试，等待${Math.round(delay)}ms`
-              );
-              await this._sleep(delay);
-              continue;
-            }
-          } else if (attempt < RATE_LIMIT.maxRetries && error.status >= 500) {
-            const delay = Math.min(
-              RATE_LIMIT.baseDelayMs * Math.pow(2, attempt) + crypto.randomInt(0, 1000),
-              RATE_LIMIT.maxDelayMs
-            );
-            logger.warn(
-              `[8D-AI] 服务端错误(${error.status})，模型${currentModel}第${attempt + 1}次重试，等待${Math.round(delay)}ms`
-            );
-            await this._sleep(delay);
-            continue;
-          } else if (
-            attempt < RATE_LIMIT.maxRetries &&
-            (error.code === 'ECONNRESET' ||
-              error.code === 'ETIMEDOUT' ||
-              error.name === 'AbortError')
-          ) {
-            logger.warn(`[8D-AI] 网络异常或超时，模型${currentModel}第${attempt + 1}次重试...`);
-            await this._sleep(RATE_LIMIT.baseDelayMs);
-            continue;
-          }
-
-          // 如果当前模型失败且有备用模型，跳到下一个备用模型
-          if (uniqueModels.indexOf(currentModel) < uniqueModels.length - 1) {
-            logger.warn(
-              `[8D-AI] 模型 ${currentModel} 请求失败 (${error.message})，自动切换至备用模型...`
-            );
-            break;
-          }
-        }
+  static async callAI(systemPrompt, userPrompt, requestOptions = {}) {
+    const context = AIAnalysisRequestContext.from(requestOptions);
+    try {
+    for (let attempt = 0; attempt <= RATE_LIMIT.maxRetries; attempt++) {
+      try {
+        context.assertActive();
+        await this._throttle(context);
+        const result = await context.run(() => UnifiedAIClient.createChatCompletion({
+          serviceName: '8D AI service',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: 0.35,
+          topP: 0.95,
+          retries: 0,
+          deadline: context.deadline,
+          timeoutMs: context.remainingMs(),
+          signal: context.signal,
+        }));
+        const { content, usage, model, provider } = result;
+        logger.info(`[8D-AI] Provider:${provider} | 模型:${model} | Token:${usage.total_tokens}`);
+        return { content, usage, model };
+      } catch (error) {
+        context.assertActive();
+        const retryable =
+          error.status === 429 ||
+          error.status >= 500 ||
+          ['ECONNRESET', 'ETIMEDOUT'].includes(error.code);
+        if (!retryable || attempt === RATE_LIMIT.maxRetries) throw error;
+        const delay = Math.min(
+          RATE_LIMIT.baseDelayMs * 2 ** attempt + crypto.randomInt(0, 1000),
+          RATE_LIMIT.maxDelayMs
+        );
+        await this._sleep(delay, context);
       }
     }
-
-    throw lastError || new Error('AI服务暂不可用，请稍后重试');
+    } finally {
+      if (context !== requestOptions) context.dispose();
+    }
   }
 
   /**
@@ -190,6 +155,49 @@ class EightDAIService {
     }
   }
 
+  static _validateReport(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new BusinessError('AI未返回有效的8D报告内容，请重试', null, 'INVALID_AI_RESULT', 502);
+    }
+    const result = mapKeysToSnake(raw);
+    const textFields = ['d2_problem_description', 'd4_root_cause', 'd6_verification_method',
+      'd7_standardization', 'd8_summary', 'd8_lessons_learned'];
+    const actionFields = ['d3_containment_actions', 'd5_corrective_actions', 'd7_preventive_actions'];
+    const invalid = textFields.filter((field) => typeof result[field] !== 'string' || !result[field].trim());
+    for (const field of actionFields) {
+      if (!Array.isArray(result[field]) || !result[field].length ||
+          result[field].some((value) => typeof value !== 'string' || !value.trim())) invalid.push(field);
+    }
+    for (const field of ['d1_team_members', 'd4_contributing_factors']) {
+      if (result[field] !== undefined && (!Array.isArray(result[field]) ||
+          result[field].some((value) => typeof value !== 'string' || !value.trim()))) invalid.push(field);
+    }
+    for (const field of ['title', 'd1_team_leader', 'd2_defect_type', 'd4_analysis_method']) {
+      if (result[field] !== undefined && typeof result[field] !== 'string') invalid.push(field);
+    }
+    if (result.d5_target_date_days !== undefined && (!Number.isInteger(result.d5_target_date_days) || result.d5_target_date_days < 1 || result.d5_target_date_days > 365)) invalid.push('d5_target_date_days');
+    if (invalid.length) {
+      throw new BusinessError(`AI返回的8D报告章节不完整（${[...new Set(invalid.map((field) => field.slice(0, 2).toUpperCase()))].join('、')}），请重新生成`, null, 'INVALID_AI_RESULT', 502);
+    }
+    for (const [field, value] of Object.entries(result)) {
+      if (typeof value === 'string') result[field] = value.trim();
+      if (Array.isArray(value)) result[field] = value.map((item) => typeof item === 'string' ? item.trim() : item);
+    }
+    return result;
+  }
+
+  static _resolveOccurrenceDate(problemDescription, suppliedDate) {
+    if (suppliedDate !== undefined && suppliedDate !== null && suppliedDate !== '') {
+      if (!isValidDateOnly(suppliedDate)) {
+        throw new BusinessError('问题发生日期必须为有效的YYYY-MM-DD日期', null, 'VALIDATION_ERROR', 400);
+      }
+      return suppliedDate;
+    }
+    const matches = [...problemDescription.matchAll(/(?<!\d)(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})(?:日)?(?!\d)/g)];
+    const dates = new Set(matches.map((match) => `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`).filter(isValidDateOnly));
+    return dates.size === 1 ? [...dates][0] : '';
+  }
+
   // ==================== 核心业务方法 ====================
 
   /**
@@ -204,7 +212,7 @@ class EightDAIService {
    * @param {string} [params.usersListStr] - 真实公司员工花名册
    * @returns {Promise<Object>} 生成的8D报告内容
    */
-  static async generateFullReport(params) {
+  static async generateFullReport(params, requestOptions = {}) {
     const {
       problemDescription,
       materialName,
@@ -213,13 +221,16 @@ class EightDAIService {
       quantityAffected,
       priority,
       usersListStr,
+      occurrenceDate: suppliedOccurrenceDate,
     } = params;
 
-    if (!problemDescription || problemDescription.trim().length < 5) {
+    if (typeof problemDescription !== 'string' || problemDescription.trim().length < 5) {
       throw new Error('请输入至少5个字的问题描述');
     }
 
     const today = this._getToday();
+    const occurrenceDate = this._resolveOccurrenceDate(problemDescription, suppliedOccurrenceDate);
+    const dateFact = occurrenceDate || '未知，发生日期留空，在问题描述中注明待确认';
 
     const systemPrompt = `你是浙江开控电气有限公司(KACON品牌)的资深质量管理总监，精通8D问题解决方法论、IATF 16949和ISO 9001标准。
 公司主营工业电气控制元件（脚踏开关、按钮开关、行程开关等），产品面向全球工业客户。
@@ -236,14 +247,15 @@ class EightDAIService {
 
 你需要根据客户投诉或内部发现的质量问题，生成面向客户的专业级8D纠正预防措施报告。
 
-今日日期：${today}
+报告生成日期：${today}。问题发生日期：${dateFact}。生成日期与发生日期是两个不同字段。
 
 请严格返回以下JSON格式（不要包含任何markdown代码块标记，直接输出JSON）：
 {
   "title": "简明专业的报告标题（格式：[产品类型][缺陷]纠正预防措施报告，15-30字）",
   "d1_team_leader": "张三（仅输出纯数字或纯汉字的人名，绝对不允许带任何括号、职务或部门名）",
   "d1_team_members": ["李四", "王五", "赵六（数组内每个元素必须是纯粹的姓名，绝对不要在名字后面追加任何括号或部门）"],
-  "d2_problem_description": "结构化的问题描述，必须包含5W2H要素：What(具体缺陷现象)、When(${today}发现/反馈)、Where(发现环节-客户端/出货检验/过程巡检)、Who(发现人-客户/QC)、Why(影响-功能/安全/外观)、How(缺陷表现形式)、How many(影响数量/批次)",
+  "d2_problem_description": "结构化的问题描述，必须包含5W2H要素：What(具体缺陷现象)、When(已知发生日期:${dateFact})、Where(发现环节-客户端/出货检验/过程巡检)、Who(发现人-客户/QC)、Why(影响-功能/安全/外观)、How(缺陷表现形式)、How many(影响数量/批次)",
+  "d2_occurrence_date": "${occurrenceDate}",
   "d2_defect_type": "缺陷分类",
   "d3_containment_actions": ["24小时内可执行的紧急遏制措施1", "措施2", "措施3（至少3条，含隔离/排查/通知客户等）"],
   "d4_root_cause": "根本原因分析，使用5-Why逐层深入：Why1→Why2→Why3→Why4→Why5→根因结论。必须区分直接原因与根本原因",
@@ -260,7 +272,7 @@ class EightDAIService {
 
 硬性要求：
 1. D1团队组长和成员必须从下文【公司部门负责人名单】中挑选真实的员工姓名填充，【极其重要】输出必须仅仅是干干净净的姓名（如：张三），不要、严禁在姓名后面增加任何括号、部门名或冒号（绝不能输出类似“李四(品质部)”或“生产部主管：王五”这种格式，这会导致系统崩溃，只能输出“李四”）。
-2. D2问题描述中所有日期必须使用 ${today}
+2. D2发生日期以输入业务事实为准：${dateFact}。未知日期不得编造，也不得用报告生成日期补齐；其他未知事实标注待确认。
 3. D3遏制措施至少3条，且必须是24小时内可落地执行的动作
 4. D4根因分析必须体现逐层递进的5-Why逻辑链
 5. D4促成因素必须按人/机/料/法/环五大维度分析
@@ -276,7 +288,7 @@ class EightDAIService {
     if (supplierName) contextInfo += `\n【投诉客户】${supplierName}`;
     if (defectType) contextInfo += `\n【初步缺陷分类】${defectType}`;
     if (quantityAffected) contextInfo += `\n【影响数量】${quantityAffected} 件/批`;
-    contextInfo += `\n【问题发现/反馈日期】${today}`;
+    contextInfo += `\n【问题发生日期】${dateFact}\n【报告生成日期】${today}`;
     if (priority) {
       const priorityMap = { low: '一般', medium: '重要', high: '紧急', critical: '特急(停线级)' };
       contextInfo += `\n【紧急程度】${priorityMap[priority] || priority}`;
@@ -292,7 +304,7 @@ ${contextInfo}
 
 特别注意：
 1. D1团队组长必须从提供名单的"品质部"或"总经办"负责人中挑选其真实姓名，团队成员也必须从名单里的各个部门负责人中挑选真名，同时涵盖3个以上的不同部门。【最重要的铁律】：只需输出纯姓名字符串，不要带上任何职务、括号、修饰词！！
-2. D2日期统一使用 ${today}
+2. D2使用已知问题发生日期 ${dateFact}，保留原始追溯事实。
 3. D3遏制措施须立即可执行：如对在库成品100%全检、暂停发货、向客户发出质量预警通知等
 4. D4因果分析要追溯到管理体系层面的根本原因，而不仅仅是操作层面
 5. D6验证方法要明确但不包含结果数据（注明"待纠正措施实施后执行验证"）
@@ -302,22 +314,24 @@ ${contextInfo}
       `[8D-AI] 开始生成专业级8D报告 | 公司:KACON | 日期:${today} | 描述长度:${problemDescription.length}字`
     );
 
+    const context = AIAnalysisRequestContext.from(requestOptions);
     try {
-      const { content, usage } = await this.callAI(systemPrompt, userPrompt);
-      const result = this.extractJSON(content);
+      const { content, usage, model } = await this.callAI(systemPrompt, userPrompt, context);
+      const result = this._validateReport(this.extractJSON(content));
 
       // 规范化返回数据 —— 确保所有字段有合理默认值
       return {
         success: true,
+        generated_at: new Date().toISOString(),
         data: {
           title: result.title || `成品质量问题纠正预防措施报告-${today}`,
           // D1 - 团队（基于公司真实部门）
           d1_team_leader: result.d1_team_leader || '',
           d1_team_members: Array.isArray(result.d1_team_members) ? result.d1_team_members : [],
-          // D2 - 问题描述（日期使用当天）
-          d2_problem_description: result.d2_problem_description || problemDescription,
+          // D2 - 发生日期来自输入业务事实，未知时留空
+          d2_problem_description: result.d2_problem_description,
           d2_defect_type: result.d2_defect_type || defectType || '',
-          d2_occurrence_date: today, // 强制使用当天日期
+          d2_occurrence_date: occurrenceDate,
           // D3 - 遏制措施
           d3_containment_actions: Array.isArray(result.d3_containment_actions)
             ? result.d3_containment_actions
@@ -347,11 +361,13 @@ ${contextInfo}
           d8_lessons_learned: result.d8_lessons_learned || '',
         },
         usage,
-        model: getAIModel(),
+        model,
       };
     } catch (error) {
       logger.error('[8D-AI] 生成8D报告失败:', error.message);
       throw error;
+    } finally {
+      if (context !== requestOptions) context.dispose();
     }
   }
 }

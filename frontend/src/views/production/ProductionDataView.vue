@@ -418,7 +418,7 @@ const renderPieChart = () => {
 const refreshAll = async () => {
   loading.value = true
   try {
-    await Promise.all([
+    await Promise.allSettled([
       fetchStatistics(),
       fetchPendingTasks(),
       fetchProcessRates(),
@@ -607,7 +607,7 @@ const handleResize = () => {
 onMounted(async () => {
   loading.value = true
   try {
-    await Promise.all([
+    await Promise.allSettled([
       fetchStatistics(),
       fetchPendingTasks(),
       fetchProcessRates(),
@@ -616,6 +616,8 @@ onMounted(async () => {
     ])
     await nextTick()
     renderPieChart()
+  } catch (error) {
+    console.error('初始化生产看板异常:', error)
   } finally {
     loading.value = false
   }

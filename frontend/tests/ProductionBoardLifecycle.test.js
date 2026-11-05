@@ -1,3 +1,4 @@
+import { getExposedInstance } from './helpers/componentPublicInstance'
 import { mount, flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ElTable, ElTableColumn } from 'element-plus/es/components/table/index'
@@ -32,13 +33,13 @@ describe('production board fetch and settings lifecycle', () => {
     const checks = () => table.findAll('.el-table__body-wrapper input[type="checkbox"]')
     await checks()[0].setValue(true)
     await checks()[1].setValue(true)
-    expect(table.vm.getSelectionRows().map(plan => plan.id)).toEqual([1, 2])
+    expect(getExposedInstance(table).getSelectionRows().map(plan => plan.id)).toEqual([1, 2])
     await table.get('.el-table__header-wrapper input[type="checkbox"]').setValue(false)
-    await vi.waitFor(() => expect(table.vm.getSelectionRows()).toEqual([]))
+    await vi.waitFor(() => expect(getExposedInstance(table).getSelectionRows()).toEqual([]))
     await table.get('.el-table__header-wrapper input[type="checkbox"]').setValue(true)
-    await vi.waitFor(() => expect(table.vm.getSelectionRows().map(plan => plan.id)).toEqual([1, 2]))
+    await vi.waitFor(() => expect(getExposedInstance(table).getSelectionRows().map(plan => plan.id)).toEqual([1, 2]))
     await clickButton(wrapper, '刷新看板')
-    await vi.waitFor(() => expect(table.vm.getSelectionRows()).toEqual([]))
+    await vi.waitFor(() => expect(getExposedInstance(table).getSelectionRows()).toEqual([]))
     expect(checks()).toHaveLength(1)
     expect(table.text()).toContain('PP-1')
     expect(wrapper.vm.getStepCount('in_progress')).toBe(5)

@@ -30,6 +30,17 @@ export default {
             }
         },
         {
+            path: 'ai-agent',
+            name: 'aiAgentAssistant',
+            component: () => import('../../views/baseData/AIAgentAssistant.vue'),
+            meta: {
+                requiresAuth: true,
+                // Tool access is authorized independently by the backend.
+                permission: null,
+                title: 'MES 全域 Kopilot'
+            }
+        },
+        {
             path: 'customers',
             name: 'customers',
             component: () => import('../../views/baseData/Customers.vue'),

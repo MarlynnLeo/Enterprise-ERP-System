@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page production-process-container">
-    <PageHeader title="生产过程管理" subtitle="管理生产工序与进度" />
+    <PageHeader title="生产过程" subtitle="管理生产工序与进度" />
 
     <!-- 搜索区域 -->
     <FinanceQueryCard
@@ -318,7 +318,7 @@
       <pre v-if="currentSopContent" class="process-sop-text">{{ currentSopContent }}</pre>
       <div v-if="currentInstructionDocs.length > 0">
         <el-table :data="currentInstructionDocs" border class="table-row-click w-full"
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => openInstructionDoc(row))">
+      @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => openInstructionDoc(row))">
           <el-table-column prop="name" label="文件名称" min-width="200" />
           <el-table-column label="上传时间" width="180">
             <template #default="scope">
@@ -348,7 +348,7 @@
           :data="allProcessInstructionDocs"
           border
           class="table-row-click w-full"
-          @row-click="(row, column, event) => handleTableRowView(row, column, event, () => openInstructionDoc(row))"
+          @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => openInstructionDoc(row))"
         >
           <el-table-column prop="processName" label="工序名称" width="120" />
           <el-table-column prop="name" label="文件名称" min-width="200" />

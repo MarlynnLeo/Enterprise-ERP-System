@@ -1,0 +1,68 @@
+const aliases = Object.freeze({
+  clone_material_and_bom: {
+    sourceProductKeyword: [
+      'sourceModel',
+      'sourceCode',
+      'source_code',
+      'sourceKeyword',
+      'productKeyword',
+    ],
+    newSpecs: ['newModel', 'specs', 'model', 'new_specs'],
+    customMaterialKeyword: ['materialKeyword'],
+    customQuantity: ['quantity'],
+  },
+  create_material: {
+    name: ['materialName'],
+    specs: ['model', 'specification', 'newSpecs'],
+    unitName: ['unit_name', 'unit'],
+    safetyStock: ['safety_stock'],
+  },
+  replace_bom_material: {
+    productKeyword: ['product_code', 'productCode', 'model'],
+    oldMaterialKeyword: ['oldMaterial', 'old_material', 'sourceMaterial', 'from'],
+    newMaterialKeyword: ['newMaterial', 'new_material', 'targetMaterial', 'to'],
+    referenceProductKeyword: [
+      'referenceProduct',
+      'reference_product',
+      'sourceProduct',
+      'refProduct',
+    ],
+    quantity: ['newQuantity'],
+  },
+  delete_bom_material: {
+    productKeyword: ['product_code', 'productCode', 'model'],
+    materialKeyword: ['material_code', 'materialCode', 'material', 'target', 'deleteMaterial'],
+  },
+  update_bom_material_quantity: {
+    productKeyword: ['product_code', 'productCode', 'model'],
+    materialKeyword: ['material_code', 'materialCode', 'material', 'target'],
+    newQuantity: ['quantity'],
+  },
+  add_bom_material: {
+    productKeyword: ['product_code', 'productCode', 'model'],
+    materialKeyword: ['material_code', 'materialCode', 'material', 'target'],
+  },
+  create_purchase_requisition: {
+    materialKeyword: ['material_code', 'materialCode', 'material', 'keyword'],
+    quantity: ['qty'],
+  },
+  delete_purchase_requisition: {
+    requisitionNumber: ['requisition_number', 'order_no', 'prNumber'],
+  },
+});
+
+function normalizeToolArguments(name, input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+  const args = { ...input };
+  for (const [canonical, names] of Object.entries(aliases[name] || {})) {
+    for (const alias of names) {
+      if (!Object.hasOwn(args, alias)) continue;
+      if (args[canonical] !== undefined && args[canonical] !== args[alias]) return null;
+      args[canonical] = args[alias];
+      delete args[alias];
+    }
+  }
+  return args;
+}
+
+module.exports = { normalizeToolArguments };

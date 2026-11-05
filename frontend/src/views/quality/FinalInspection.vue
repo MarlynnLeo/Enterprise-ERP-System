@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page inspection-container">
-    <PageHeader title="成品检验管理" subtitle="成品检验任务与结果管理">
+    <PageHeader title="成品检验" subtitle="成品检验任务与结果管理">
       <template #actions>
         <el-button
           type="primary"

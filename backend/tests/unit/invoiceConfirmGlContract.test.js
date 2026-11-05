@@ -6,7 +6,7 @@ jest.mock('../../src/config/db', () => ({
   pool: { getConnection: jest.fn() },
 }));
 jest.mock('../../src/models/finance', () => ({ createEntry: jest.fn() }));
-jest.mock('../../src/services/business/DocumentLinkService', () => ({ tryAutoLink: jest.fn() }));
+jest.mock('../../src/services/business/DocumentLinkService', () => ({ createLink: jest.fn() }));
 jest.mock('../../src/services/finance/VoucherReversalService', () => ({}));
 jest.mock('../../src/services/finance/SettlementCashService', () => ({}));
 jest.mock('../../src/utils/userUtils', () => ({ resolveActorUserId: jest.fn(async () => 8) }));
@@ -93,7 +93,7 @@ beforeEach(() => {
     events.push('create-gl');
     return 77;
   });
-  links.tryAutoLink.mockImplementation(async () => {
+  links.createLink.mockImplementation(async () => {
     events.push('link-gl');
   });
 });
@@ -110,8 +110,8 @@ describe.each(['ar', 'ap'])('%s confirmation shares a real transaction boundary'
       connection,
       { allowFxRoundingAdjustment: true }
     );
-    expect(links.tryAutoLink.mock.calls[0][0]).toBe(`${kind}_invoice`);
-    expect(links.tryAutoLink.mock.calls[0].at(-1)).toBe(connection);
+    expect(links.createLink.mock.calls[0][0].source_type).toBe(`${kind}_invoice`);
+    expect(links.createLink.mock.calls[0].at(-1)).toBe(connection);
     expect(connection.rollback).not.toHaveBeenCalled();
   });
 
@@ -120,7 +120,7 @@ describe.each(['ar', 'ap'])('%s confirmation shares a real transaction boundary'
     async (failure) => {
       if (failure === 'voucher')
         finance.createEntry.mockRejectedValueOnce(new Error('voucher failure'));
-      else links.tryAutoLink.mockRejectedValueOnce(new Error('link failure'));
+      else links.createLink.mockRejectedValueOnce(new Error('link failure'));
       await expect(
         models[kind].updateInvoiceStatus(6, '已确认', { updated_by: 8 })
       ).rejects.toThrow(`${failure} failure`);
@@ -136,7 +136,7 @@ describe.each(['ar', 'ap'])('%s confirmation shares a real transaction boundary'
     await models[kind].createInvoice({ ...invoice, status: '已确认' });
     expect(events).toEqual(['begin', 'insert-invoice', 'create-gl', 'link-gl', 'commit']);
     expect(finance.createEntry.mock.calls[0][2]).toBe(connection);
-    expect(links.tryAutoLink.mock.calls[0].at(-1)).toBe(connection);
+    expect(links.createLink.mock.calls[0].at(-1)).toBe(connection);
   });
 
   test('repairing a confirmed invoice creates and links its voucher without changing invoice status', async () => {
@@ -155,7 +155,7 @@ describe.each(['ar', 'ap'])('%s confirmation shares a real transaction boundary'
       reason: 'not_posted_status',
     });
     expect(finance.createEntry).not.toHaveBeenCalled();
-    expect(links.tryAutoLink).not.toHaveBeenCalled();
+    expect(links.createLink).not.toHaveBeenCalled();
     expect(events).toEqual(['begin', 'rollback']);
   });
 });

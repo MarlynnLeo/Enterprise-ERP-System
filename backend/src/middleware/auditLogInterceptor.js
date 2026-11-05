@@ -11,6 +11,16 @@ function getRequestPath(req) {
   return String(req.originalUrl || req.url || '').split('?')[0] || '/';
 }
 
+function getRequestAuditBody(req, isAiChat) {
+  if (!isAiChat) return maskSensitiveData(req.body);
+  // Conversation text can contain data from several independently authorized modules.
+  // Audit access must not create another way to read that text, including rejected requests.
+  return {
+    message_length: typeof req.body?.message === 'string' ? req.body.message.length : null,
+    history_count: Array.isArray(req.body?.history) ? req.body.history.length : null,
+  };
+}
+
 function shouldAudit(req) {
   if (!AUDITED_METHODS.has(req.method)) return false;
 
@@ -157,6 +167,10 @@ function auditLogInterceptor(req, res, next) {
     return next();
   }
 
+  // Match the endpoint before authentication/validation in its router. Express accepts
+  // case-insensitive route names and a trailing slash, so the audit policy does too.
+  const isAiChat = /^\/api\/ai-agent\/chat\/?$/i.test(getRequestPath(req));
+
   let responseSummary = {};
   if (typeof res.json === 'function') {
     const originalJson = res.json;
@@ -167,7 +181,7 @@ function auditLogInterceptor(req, res, next) {
       };
       // Keep the per-document batch outcome, without copying complete response data.
       const result = body?.data;
-      if (result && Array.isArray(result.results)) {
+      if (!isAiChat && result && Array.isArray(result.results)) {
         responseSummary.results = result.results.map((item) => ({
           id: item.id,
           success: item.success,
@@ -194,12 +208,12 @@ function auditLogInterceptor(req, res, next) {
         null,
       operator_id: operator.id,
       operator_name: String(operator.name),
-      action: inferAction(req.method, getRequestPath(req)),
+      action: isAiChat ? 'CHAT' : inferAction(req.method, getRequestPath(req)),
       module: moduleName,
       target_table: inferTargetTable(req),
-      target_id: String(inferTargetId(req)),
+      target_id: isAiChat ? 'N/A' : String(inferTargetId(req)),
       // A submitted payload is not proof of the values actually committed.
-      request_body: maskSensitiveData(req.body),
+      request_body: getRequestAuditBody(req, isAiChat),
       response_status: res.statusCode,
       response_body: {
         ...responseSummary,

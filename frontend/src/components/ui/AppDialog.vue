@@ -424,6 +424,35 @@ const cancelPendingOpen = () => {
   flex: 1 1 auto;
 }
 
+/* Footer slot wrappers need their own gap; the outer flex gap cannot reach their buttons. */
+.app-dialog__footer-actions :deep(:is(.dialog-footer, .footer-left, .footer-right, .dialog-footer-left, .dialog-footer-actions)) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--app-dialog-action-gap, 12px);
+}
+
+.app-dialog__footer-actions :deep(> .dialog-footer) {
+  width: 100%;
+}
+
+.app-dialog__footer-actions :deep(> .dialog-footer:not(:has(> :is(.footer-left, .footer-right, .dialog-footer-left, .dialog-footer-actions)))) {
+  justify-content: flex-end;
+}
+
+.app-dialog__footer-actions :deep(.dialog-footer:has(> :is(.footer-left, .footer-right, .dialog-footer-left, .dialog-footer-actions))) {
+  gap: var(--app-dialog-action-gap, 12px) var(--app-dialog-action-group-gap, 24px);
+}
+
+.app-dialog__record-actions :deep(:is(.table-actions, .operation-buttons, .operation-btns, .row-actions)),
+.app-dialog__header-actions :deep(.el-button-group) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--app-dialog-action-gap, 12px);
+}
+
 .app-dialog__navigation :deep(.el-button + .el-button),
 .app-dialog__record-actions :deep(.el-button + .el-button),
 .app-dialog__footer-actions :deep(.el-button + .el-button) {
@@ -438,6 +467,7 @@ const cancelPendingOpen = () => {
   flex-shrink: 0;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--app-dialog-action-gap, 12px);
 }
 

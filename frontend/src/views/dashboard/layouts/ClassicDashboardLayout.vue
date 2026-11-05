@@ -286,7 +286,7 @@ const {
   border-radius: var(--classic-card-radius);
   box-shadow: none;
   box-sizing: border-box;
-  min-height: 82px;
+  min-height: 86px;
   overflow: hidden;
 }
 
@@ -340,7 +340,7 @@ const {
 .blue { --metric-color: var(--color-primary); }
 .red { --metric-color: var(--color-danger); }
 .green { --metric-color: var(--color-success); }
-.purple { --metric-color: #8B5CF6; }
+.purple { --metric-color: var(--ds-purple); }
 
 .dashboard-stat-content {
   display: flex;

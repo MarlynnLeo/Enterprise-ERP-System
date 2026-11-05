@@ -1,0 +1,1218 @@
+/* global afterEach, beforeEach, describe, expect, jest, test */
+
+jest.mock('../../src/config/db', () => ({
+  pool: { query: jest.fn(), execute: jest.fn(), getConnection: jest.fn() },
+}));
+jest.mock('../../src/utils/logger', () => ({
+  logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+}));
+jest.mock('../../src/services/PermissionService', () => ({
+  getUserPermissions: jest.fn(),
+  isAdmin: jest.fn(),
+  getUserRolePermissions: jest.fn(),
+}));
+jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
+jest.mock('../../src/services/business/CodeGeneratorService', () => ({ nextCode: jest.fn() }));
+jest.mock('../../src/services/business/DLQService', () => ({ recordSideEffectFailure: jest.fn() }));
+jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
+
+const { DatabaseSync } = require('node:sqlite');
+const { pool } = require('../../src/config/db');
+const { logger } = require('../../src/utils/logger');
+const PermissionService = require('../../src/services/PermissionService');
+const DataScopeService = require('../../src/services/DataScopeService');
+const ScopeGuard = require('../../src/authorization/ScopeGuard');
+const AuditLogService = require('../../src/services/system/AuditLogService');
+const CodeGeneratorService = require('../../src/services/business/CodeGeneratorService');
+const bomService = require('../../src/services/bomService');
+const BomExplosionService = require('../../src/services/BomExplosionService');
+const client = require('../../src/services/ai/UnifiedAIClient');
+const Agent = require('../../src/services/ai/AIAgentService');
+const Operations = require('../../src/services/ai/AIMutationOperationService');
+
+const actor = {
+  user: { id: 7, username: 'operator', realName: '张三', tokenVersion: 0 },
+  method: 'POST',
+};
+const selfScope = (id) => ({
+  type: 4,
+  userId: id,
+  departmentId: id === 7 ? 10 : 20,
+  departmentIds: [],
+  locationIds: [],
+});
+const argsByTool = {
+  clone_material_and_bom: {
+    sourceProductKeyword: 'PRODUCT',
+    newCode: 'CLONE',
+    newSpecs: 'MODEL-NEW',
+  },
+  create_material: { code: 'NEW', name: '新物料', specs: 'N-1', unitName: '个' },
+  update_bom_material_quantity: {
+    productKeyword: 'PRODUCT',
+    materialKeyword: 'PART',
+    newQuantity: 4,
+  },
+  delete_bom_material: { productKeyword: 'PRODUCT', materialKeyword: 'PART' },
+  add_bom_material: { productKeyword: 'PRODUCT', materialKeyword: 'SPRING', quantity: 2 },
+  replace_bom_material: {
+    productKeyword: 'PRODUCT',
+    oldMaterialKeyword: 'PART',
+    newMaterialKeyword: 'EXTRA',
+    quantity: 4,
+  },
+  create_purchase_requisition: { materialKeyword: 'PART', quantity: 2.5 },
+  delete_purchase_requisition: { requisitionNumber: 'PR-DRAFT' },
+};
+const businessTables = [
+  'materials',
+  'bom_masters',
+  'bom_details',
+  'purchase_requisitions',
+  'purchase_requisition_items',
+];
+let database;
+let sqlExecutions;
+let connections;
+let transactionQueue;
+let permissions;
+let scopes;
+let faults;
+
+// Business SQL and COMMIT/ROLLBACK are real. Only mysql2 OK packets, array/date
+// bindings, epoch date functions and MySQL locking clauses are adapted to SQLite.
+// Its single-writer transaction queue lets concurrent confirmations read the durable receipt.
+async function executeSql(sql, parameters = [], connectionId = null) {
+  let query = sql
+    .replace(/\s+FOR\s+(UPDATE|SHARE)\b/gi, '')
+    .replace(/NOW\(\)/gi, 'CURRENT_TIMESTAMP');
+  const values = [];
+  let index = 0;
+  query = query.replace(/\?/g, () => {
+    const value = parameters[index++];
+    if (Array.isArray(value)) {
+      values.push(...value);
+      return value.map(() => '?').join(',');
+    }
+    values.push(
+      value instanceof Date
+        ? value.toISOString()
+        : typeof value === 'boolean'
+          ? Number(value)
+          : value
+    );
+    return '?';
+  });
+  sqlExecutions.push({ sql: query, connectionId });
+  const injected = faults.query?.(query);
+  if (injected) throw injected;
+  const statement = database.prepare(query);
+  if (/^\s*SELECT/i.test(query)) return [statement.all(...values)];
+  const result = statement.run(...values);
+  return [{ insertId: Number(result.lastInsertRowid), affectedRows: Number(result.changes) }];
+}
+
+function newConnection() {
+  let unlock;
+  const connection = {
+    id: connections.length + 1,
+    active: false,
+    query: jest.fn((sql, values) => executeSql(sql, values, connection.id)),
+    execute: jest.fn((sql, values) => executeSql(sql, values, connection.id)),
+    beginTransaction: jest.fn(async () => {
+      const previous = transactionQueue;
+      transactionQueue = new Promise((resolve) => {
+        unlock = resolve;
+      });
+      await previous;
+      database.exec('BEGIN IMMEDIATE');
+      connection.active = true;
+    }),
+    commit: jest.fn(async () => {
+      database.exec('COMMIT');
+      connection.active = false;
+      unlock();
+      unlock = null;
+      if (faults.commitResponseLost) {
+        faults.commitResponseLost = false;
+        throw Object.assign(new Error('Commit acknowledgement lost'), { code: 'ECONNRESET' });
+      }
+    }),
+    rollback: jest.fn(async () => {
+      if (faults.rollback) {
+        faults.rollback = false;
+        throw Object.assign(new Error('Rollback acknowledgement lost'), {
+          code: 'ROLLBACK_FAILED',
+        });
+      }
+      if (connection.active) database.exec('ROLLBACK');
+      connection.active = false;
+      unlock?.();
+      unlock = null;
+    }),
+    release: jest.fn(async () => {
+      if (faults.release) {
+        faults.release = false;
+        throw Object.assign(new Error('Release failed'), { code: 'RELEASE_FAILED' });
+      }
+    }),
+    destroy: jest.fn(async () => {
+      if (connection.active) database.exec('ROLLBACK');
+      connection.active = false;
+      unlock?.();
+      unlock = null;
+      if (faults.destroy) {
+        faults.destroy = false;
+        throw Object.assign(new Error('Destroy acknowledgement lost'), { code: 'DESTROY_FAILED' });
+      }
+    }),
+  };
+  connections.push(connection);
+  return connection;
+}
+
+const businessSnapshot = () =>
+  Object.fromEntries(
+    businessTables.map((table) => [
+      table,
+      database.prepare(`SELECT * FROM ${table} ORDER BY id`).all(),
+    ])
+  );
+const businessWrites = () =>
+  sqlExecutions.filter(({ sql }) =>
+    /^\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+`?(?:materials|bom_masters|bom_details|purchase_requisitions|purchase_requisition_items)\b/i.test(
+      sql
+    )
+  );
+const storedOperation = (id) =>
+  database.prepare('SELECT * FROM ai_operations WHERE id = ?').get(id);
+const auditRows = (id) =>
+  database.prepare('SELECT * FROM test_ai_audit WHERE operation_id = ? ORDER BY id').all(id);
+const prepare = (tool = 'create_purchase_requisition', request = actor) =>
+  Operations.prepare(tool, argsByTool[tool], request);
+const confirm = (preview, request = actor) =>
+  Operations.confirm(preview.operationId, preview.confirmationToken, request);
+
+function seedSubBomReferences(previousBomId = 90) {
+  database.exec(`
+    INSERT INTO bom_masters (id,product_id,version,status,approved_by,approved_at,created_by,updated_by)
+      VALUES (80,301,'V1.0',2,'审核员','2026-10-01','operator','operator'),
+             (90,301,'V1.1',1,'审核员','2026-11-02','operator','operator');
+    INSERT INTO bom_details (id,bom_id,material_id,quantity,base_quantity,unit_id,level,parent_id)
+      VALUES (600,80,304,1,1,1,1,0),(601,90,304,2,1,1,1,0);
+  `);
+  database
+    .prepare('UPDATE bom_details SET has_sub_bom=1, ref_bom_id=? WHERE id=501')
+    .run(previousBomId);
+}
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  database = new DatabaseSync(':memory:');
+  database.function('FROM_UNIXTIME', (seconds) => new Date(Number(seconds) * 1000).toISOString());
+  database.function('UNIX_TIMESTAMP', (value) => {
+    const milliseconds = Date.parse(value);
+    return Number.isFinite(milliseconds) ? milliseconds / 1000 : null;
+  });
+  sqlExecutions = [];
+  connections = [];
+  transactionQueue = Promise.resolve();
+  permissions = new Map([
+    [7, ['*']],
+    [8, ['*']],
+  ]);
+  scopes = new Map([
+    [7, selfScope(7)],
+    [8, selfScope(8)],
+  ]);
+  faults = {};
+  database.exec(`
+    CREATE TABLE units (id INTEGER PRIMARY KEY, name TEXT, code TEXT, status INTEGER, deleted_at TEXT);
+    CREATE TABLE materials (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, name TEXT, specs TEXT,
+      unit_id INTEGER, supplier_id INTEGER, status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, deleted_at TEXT);
+    CREATE TABLE bom_masters (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, version TEXT,
+      status INTEGER, remark TEXT, attachment TEXT, created_by TEXT, updated_by TEXT, approved_by TEXT,
+      approved_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      deleted_at TEXT, UNIQUE(product_id, version));
+    CREATE TABLE bom_details (id INTEGER PRIMARY KEY AUTOINCREMENT, bom_id INTEGER, material_id INTEGER,
+      position TEXT, quantity REAL, base_quantity REAL DEFAULT 1, is_critical INTEGER DEFAULT 0,
+      unit_id INTEGER, remark TEXT, level INTEGER DEFAULT 1, parent_id INTEGER DEFAULT 0,
+      has_sub_bom INTEGER DEFAULT 0, ref_bom_id INTEGER);
+    CREATE TABLE bom_explosion_cache (bom_id INTEGER);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, real_name TEXT, avatar TEXT, status INTEGER, token_version INTEGER, department_id INTEGER);
+    CREATE TABLE suppliers (id INTEGER PRIMARY KEY, name TEXT);
+    CREATE TABLE purchase_requisitions (id INTEGER PRIMARY KEY AUTOINCREMENT,
+      requisition_number TEXT UNIQUE, request_date TEXT, requester TEXT, contract_code TEXT,
+      real_name TEXT, remarks TEXT, status TEXT, source_type TEXT, source_id INTEGER,
+      source_material_id INTEGER, created_by INTEGER, created_at TEXT, updated_at TEXT, deleted_at TEXT);
+    CREATE TABLE purchase_requisition_items (id INTEGER PRIMARY KEY AUTOINCREMENT,
+      requisition_id INTEGER, material_id INTEGER, material_code TEXT, material_name TEXT,
+      specification TEXT, unit TEXT, unit_id INTEGER, quantity REAL);
+    CREATE TABLE purchase_orders (id INTEGER PRIMARY KEY, requisition_id INTEGER, status TEXT, deleted_at TEXT);
+    CREATE TABLE sales_orders (id INTEGER PRIMARY KEY, order_no TEXT, deleted_at TEXT);
+    CREATE TABLE ai_operations (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, auth_version TEXT NOT NULL,
+      scope_hash TEXT NOT NULL, tool_name TEXT NOT NULL, args_json TEXT NOT NULL, snapshot_json TEXT NOT NULL,
+      snapshot_hash TEXT NOT NULL, preview_json TEXT NOT NULL, confirmation_token TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending', response_json TEXT, expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, completed_at TEXT);
+    CREATE TABLE test_ai_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT, outcome TEXT,
+      connection_id INTEGER, body TEXT);
+    INSERT INTO users VALUES (7,'operator','张三',NULL,1,0,10),(8,'other','李四',NULL,1,0,20);
+    INSERT INTO units VALUES (1,'个','PCS',1,NULL),(2,'米','M',1,NULL);
+    INSERT INTO materials (id,code,name,specs,unit_id,status) VALUES
+      (10,'PRODUCT','产品','MODEL',1,1),(301,'PART','零件','S1',1,1),
+      (302,'WIRE','电线','RVV',2,1),(303,'SPRING','弹簧','S3',1,1),(304,'EXTRA','替代件','S4',1,1);
+    INSERT INTO bom_masters (id,product_id,version,status,approved_by,approved_at,created_by,updated_by)
+      VALUES (88,10,'V1.1',1,'审核员','2026-11-01','operator','operator');
+    INSERT INTO bom_details (id,bom_id,material_id,quantity,base_quantity,unit_id,level,parent_id)
+      VALUES (501,88,301,6,2,1,1,0),(502,88,302,6,2,2,2,501),(503,88,303,1,1,1,1,0);
+    INSERT INTO bom_explosion_cache VALUES (88);
+    INSERT INTO purchase_requisitions (id,requisition_number,request_date,requester,real_name,status,created_by)
+      VALUES (22,'PR-DRAFT','2026-11-05','operator','张三','draft',7);
+    INSERT INTO purchase_requisition_items (id,requisition_id,material_id,material_code,material_name,specification,unit,unit_id,quantity)
+      VALUES (1,22,301,'PART','零件','S1','个',1,2);
+  `);
+  pool.query.mockImplementation((sql, values) => executeSql(sql, values));
+  pool.execute.mockImplementation((sql, values) => executeSql(sql, values));
+  pool.getConnection.mockImplementation(async () => newConnection());
+  PermissionService.getUserPermissions.mockImplementation(
+    async (id) => permissions.get(Number(id)) || []
+  );
+  PermissionService.isAdmin.mockResolvedValue(false);
+  PermissionService.getUserRolePermissions.mockImplementation(async (id, connection) => {
+    if (!connection.active)
+      throw new Error('Permissions must load inside the operation transaction');
+    return permissions.get(Number(id)) || [];
+  });
+  jest
+    .spyOn(DataScopeService, 'getUserDataScope')
+    .mockImplementation(async (id) => ({ ...scopes.get(Number(id)) }));
+  jest.spyOn(DataScopeService, 'loadUserDataScope').mockImplementation(async (id, connection) => {
+    if (!connection.active) throw new Error('Scope must load inside the operation transaction');
+    return { ...scopes.get(Number(id)) };
+  });
+  AuditLogService.log.mockImplementation(async (parameters, connection) => {
+    const executor = connection || pool;
+    await executor.execute(
+      'INSERT INTO test_ai_audit (operation_id,outcome,connection_id,body) VALUES (?,?,?,?)',
+      [
+        parameters.response_body.operationId,
+        parameters.response_body.outcome,
+        connection?.id ?? null,
+        JSON.stringify(parameters),
+      ]
+    );
+  });
+  let nextNumber = 0;
+  CodeGeneratorService.nextCode.mockImplementation(
+    async (type) => `${type === 'material' ? 'M' : 'PR'}${++nextNumber}`
+  );
+  jest.spyOn(bomService, '_asyncRecalcStandardCost').mockImplementation(() => {});
+});
+afterEach(() => database.close());
+
+describe('AI operation previews and atomic confirmation', () => {
+  test.each([
+    null,
+    [],
+    { materialKeyword: 'PART', quantity: 0 },
+    { materialKeyword: 'PART', quantity: Infinity },
+    { materialKeyword: 'PART', quantity: 2, userId: 8 },
+    { materialKeyword: 'PART', material_code: 'OTHER', quantity: 2 },
+  ])(
+    'the durable preview entry rejects invalid arguments %p before acquiring a connection',
+    async (args) => {
+      await expect(
+        Operations.prepare('create_purchase_requisition', args, actor)
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 });
+      expect(pool.getConnection).not.toHaveBeenCalled();
+      expect(businessWrites()).toHaveLength(0);
+    }
+  );
+
+  test('the durable preview entry normalizes documented aliases and excludes read tools', async () => {
+    const preview = await Operations.prepare(
+      'create_material',
+      {
+        code: 'NEW',
+        materialName: '新物料',
+        model: 'N-1',
+        unit: '个',
+      },
+      actor
+    );
+    expect(JSON.parse(storedOperation(preview.operationId).args_json)).toEqual(
+      argsByTool.create_material
+    );
+    expect(preview.data).toMatchObject({ name: '新物料', specs: 'N-1', unit: '个' });
+    for (const name of ['query_sales_orders', '__proto__']) {
+      await expect(Operations.prepare(name, {}, actor)).rejects.toMatchObject({
+        code: 'UNKNOWN_TOOL',
+        statusCode: 400,
+      });
+    }
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test.each(Object.keys(argsByTool))(
+    '%s preview persists only an operation and audit, without business writes',
+    async (tool) => {
+      const before = businessSnapshot();
+      const preview = await prepare(tool);
+      expect(preview).toMatchObject({
+        success: true,
+        type: 'mutation_preview',
+        executed: false,
+        requiresUserAction: true,
+      });
+      expect(preview.confirmationToken).toMatch(/^[a-f0-9]{64}$/);
+      expect(storedOperation(preview.operationId)).toMatchObject({
+        status: 'pending',
+        user_id: 7,
+        auth_version: '0',
+        response_json: null,
+      });
+      expect(businessSnapshot()).toEqual(before);
+      expect(businessWrites()).toHaveLength(0);
+      expect(auditRows(preview.operationId)).toMatchObject([
+        { outcome: 'pending_confirmation', connection_id: connections[0].id },
+      ]);
+    }
+  );
+
+  test('an erroneous model write choice still returns a preview and never sends its token to a summary model', async () => {
+    const before = businessSnapshot();
+    client.createChatCompletion.mockResolvedValue({
+      content: '已创建采购申请',
+      toolCalls: [
+        {
+          id: 'write-1',
+          type: 'function',
+          function: {
+            name: 'create_purchase_requisition',
+            arguments: JSON.stringify(argsByTool.create_purchase_requisition),
+          },
+        },
+      ],
+    });
+    const result = await Agent.run({ userPrompt: '查看零件的库存', request: actor });
+    expect(result.toolResult).toMatchObject({ type: 'mutation_preview', executed: false });
+    expect(result.reply).toContain('待确认');
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(client.createChatCompletion.mock.calls)).not.toContain(
+      result.toolResult.confirmationToken
+    );
+    expect(result.reply).not.toContain(result.toolResult.confirmationToken);
+    expect(businessSnapshot()).toEqual(before);
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test.each(['create_material', 'add_bom_material', 'create_purchase_requisition'])(
+    '%s confirmation commits business, receipt and audit on the same connection',
+    async (tool) => {
+      const preview = await prepare(tool);
+      const result = await confirm(preview);
+      expect(result.toolResult).toMatchObject({
+        success: true,
+        executed: true,
+        operationId: preview.operationId,
+      });
+      const operation = storedOperation(preview.operationId);
+      expect(operation.status).toBe('completed');
+      expect(operation.completed_at).not.toBeNull();
+      expect(JSON.parse(operation.response_json)).toEqual(result);
+      expect(JSON.stringify(result)).not.toContain(preview.confirmationToken);
+      expect(JSON.stringify(result)).not.toContain('confirmationToken');
+      const writerIds = [...new Set(businessWrites().map((query) => query.connectionId))];
+      expect(writerIds).toEqual([connections[1].id]);
+      expect(
+        auditRows(preview.operationId).find((row) => row.outcome === 'committed').connection_id
+      ).toBe(connections[1].id);
+      if (tool === 'create_material')
+        expect(database.prepare("SELECT name FROM materials WHERE code='NEW'").get().name).toBe(
+          '新物料'
+        );
+      if (tool === 'create_purchase_requisition') {
+        const requisition = database
+          .prepare('SELECT * FROM purchase_requisitions WHERE id=?')
+          .get(result.toolResult.data.requisitionId);
+        expect(requisition).toMatchObject({ status: 'draft', created_by: 7 });
+        expect(
+          database
+            .prepare('SELECT quantity FROM purchase_requisition_items WHERE requisition_id=?')
+            .get(requisition.id).quantity
+        ).toBe(2.5);
+      }
+      if (tool === 'add_bom_material') {
+        const bom = database
+          .prepare('SELECT * FROM bom_masters WHERE id=?')
+          .get(result.toolResult.data.bomId);
+        expect(bom.approved_by).toBeNull();
+        expect(bom.approved_at).toBeNull();
+        expect(bom.id).not.toBe(88);
+        expect(
+          database
+            .prepare('SELECT quantity FROM bom_details WHERE bom_id=? AND material_id=303')
+            .get(bom.id).quantity
+        ).toBe(3);
+        expect(
+          database.prepare('SELECT quantity FROM bom_details WHERE id=503').get().quantity
+        ).toBe(1);
+      }
+      expect(await Operations.get(preview.operationId, actor)).toEqual(result);
+    }
+  );
+
+  test('concurrent confirmations and later replays execute the same operation exactly once', async () => {
+    const preview = await prepare();
+    const [first, concurrent] = await Promise.all([confirm(preview), confirm(preview)]);
+    expect(concurrent).toEqual(first);
+    expect(await confirm(preview)).toEqual(first);
+    expect(
+      database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM purchase_requisitions WHERE requisition_number <> 'PR-DRAFT'"
+        )
+        .get().count
+    ).toBe(1);
+    expect(
+      database
+        .prepare(
+          'SELECT COUNT(*) AS count FROM purchase_requisition_items WHERE requisition_id <> 22'
+        )
+        .get().count
+    ).toBe(1);
+    expect(
+      auditRows(preview.operationId).filter((row) => row.outcome === 'committed')
+    ).toHaveLength(1);
+    expect(
+      businessWrites().filter((row) => /^\s*INSERT\s+INTO\s+purchase_requisitions\b/i.test(row.sql))
+    ).toHaveLength(1);
+  });
+});
+
+describe('AI operation ownership, authentication and target authorization', () => {
+  test.each([undefined, 'invalid', '0'.repeat(64)])(
+    'confirmation token %s cannot authorize a business mutation',
+    async (token) => {
+      const preview = await prepare();
+      await expect(Operations.confirm(preview.operationId, token, actor)).rejects.toMatchObject({
+        code: 'INVALID_CONFIRMATION',
+        statusCode: 403,
+        transactionCommitted: false,
+      });
+      expect(storedOperation(preview.operationId).status).toBe('pending');
+      expect(businessWrites()).toHaveLength(0);
+    }
+  );
+
+  test('a valid token for a different operation is rejected', async () => {
+    const preview = await prepare();
+    const different = await prepare('create_material');
+    await expect(
+      Operations.confirm(preview.operationId, different.confirmationToken, actor)
+    ).rejects.toMatchObject({ code: 'INVALID_CONFIRMATION' });
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('another account cannot confirm or retrieve the operation even with its token', async () => {
+    const preview = await prepare();
+    const other = { user: { id: 8, username: 'other', tokenVersion: 0 } };
+    await expect(confirm(preview, other)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      statusCode: 404,
+    });
+    await expect(Operations.get(preview.operationId, other)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      statusCode: 404,
+    });
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test.each(['status', 'token_version'])(
+    'current user %s is reloaded before confirmation and receipt recovery',
+    async (field) => {
+      const preview = await prepare();
+      database.prepare(`UPDATE users SET ${field}=? WHERE id=7`).run(field === 'status' ? 0 : 1);
+      await expect(confirm(preview)).rejects.toMatchObject({
+        code: 'UNAUTHORIZED',
+        statusCode: 401,
+      });
+      await expect(Operations.get(preview.operationId, actor)).rejects.toMatchObject({
+        code: 'UNAUTHORIZED',
+        statusCode: 401,
+      });
+      expect(businessWrites()).toHaveLength(0);
+    }
+  );
+
+  test('a new valid login cannot execute a preview from the earlier token version', async () => {
+    const preview = await prepare();
+    database.exec('UPDATE users SET token_version=1 WHERE id=7');
+    const renewed = { ...actor, user: { ...actor.user, tokenVersion: 1 } };
+    await expect(confirm(preview, renewed)).rejects.toMatchObject({
+      code: 'OPERATION_SESSION_CHANGED',
+      statusCode: 409,
+    });
+    await expect(Operations.get(preview.operationId, renewed)).rejects.toMatchObject({
+      code: 'OPERATION_SESSION_CHANGED',
+      statusCode: 409,
+    });
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test.each([undefined, null, '0', -1, 0.5, NaN, Infinity])(
+    'invalid tokenVersion %p is rejected for preview, confirmation and recovery',
+    async (tokenVersion) => {
+      const preview = await prepare();
+      const invalidActor = { ...actor, user: { ...actor.user, tokenVersion } };
+      await expect(prepare('create_material', invalidActor)).rejects.toMatchObject({
+        code: 'UNAUTHORIZED',
+        statusCode: 401,
+      });
+      await expect(confirm(preview, invalidActor)).rejects.toMatchObject({
+        code: 'UNAUTHORIZED',
+        statusCode: 401,
+      });
+      await expect(Operations.get(preview.operationId, invalidActor)).rejects.toMatchObject({
+        code: 'UNAUTHORIZED',
+        statusCode: 401,
+      });
+      expect(businessWrites()).toHaveLength(0);
+    }
+  );
+
+  test('revoked business permissions reject confirmation and completed receipt recovery', async () => {
+    const pending = await prepare();
+    const completed = await prepare('create_material');
+    await confirm(completed);
+    const writes = businessWrites().length;
+    permissions.set(7, []);
+    await expect(confirm(pending)).rejects.toMatchObject({ code: 'FORBIDDEN', statusCode: 403 });
+    await expect(Operations.get(completed.operationId, actor)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      statusCode: 403,
+    });
+    expect(businessWrites()).toHaveLength(writes);
+    expect(PermissionService.getUserRolePermissions).toHaveBeenLastCalledWith(
+      7,
+      connections.at(-1)
+    );
+  });
+
+  test('changed scope is freshly loaded and prevents confirmation or recovery', async () => {
+    const preview = await prepare();
+    scopes.set(7, { ...selfScope(7), type: 3, departmentIds: [10] });
+    await expect(confirm(preview)).rejects.toMatchObject({ code: 'FORBIDDEN', statusCode: 403 });
+    await expect(Operations.get(preview.operationId, actor)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      statusCode: 403,
+    });
+    expect(DataScopeService.loadUserDataScope).toHaveBeenLastCalledWith(7, connections.at(-1));
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('unchanged scope still applies real record ownership checks to the deletion target', async () => {
+    const preview = await prepare('delete_purchase_requisition');
+    database.exec('UPDATE purchase_requisitions SET created_by=8 WHERE id=22');
+    await expect(confirm(preview)).rejects.toMatchObject({ code: 'FORBIDDEN', statusCode: 403 });
+    await expect(Operations.get(preview.operationId, actor)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      statusCode: 403,
+    });
+    expect(
+      database.prepare('SELECT deleted_at FROM purchase_requisitions WHERE id=22').get().deleted_at
+    ).toBeNull();
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('completed receipt recovery still applies current target ownership with an unchanged scope', async () => {
+    const preview = await prepare();
+    const result = await confirm(preview);
+    const writes = businessWrites().length;
+    database
+      .prepare('UPDATE purchase_requisitions SET created_by=8 WHERE id=?')
+      .run(result.toolResult.data.requisitionId);
+    await expect(Operations.get(preview.operationId, actor)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      statusCode: 403,
+    });
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      statusCode: 403,
+      transactionCommitted: true,
+    });
+    expect(storedOperation(preview.operationId).status).toBe('completed');
+    expect(businessWrites()).toHaveLength(writes);
+  });
+
+  test('an expired preview cannot be confirmed', async () => {
+    const preview = await prepare();
+    database
+      .prepare('UPDATE ai_operations SET expires_at=? WHERE id=?')
+      .run('2000-01-01T00:00:00.000Z', preview.operationId);
+    const recovered = await Operations.get(preview.operationId, actor);
+    expect(recovered.toolResult).toMatchObject({
+      type: 'mutation_preview',
+      executed: false,
+      expiresAt: '2000-01-01T00:00:00.000Z',
+    });
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'OPERATION_EXPIRED',
+      statusCode: 409,
+      transactionCommitted: false,
+    });
+    expect(businessWrites()).toHaveLength(0);
+  });
+});
+
+describe('AI operation expiry and persisted input validation', () => {
+  test('expiry uses the persisted UTC second and rejects confirmation exactly at that boundary', async () => {
+    const preview = await prepare();
+    expect(new Date(preview.expiresAt).getUTCMilliseconds()).toBe(0);
+    expect((await Operations.get(preview.operationId, actor)).toolResult.expiresAt).toBe(
+      preview.expiresAt
+    );
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(preview.expiresAt));
+    try {
+      await expect(confirm(preview)).rejects.toMatchObject({
+        code: 'OPERATION_EXPIRED',
+        transactionCommitted: false,
+      });
+      expect(businessWrites()).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test.each(['short', 'g'.repeat(64)])(
+    'a malformed stored confirmation credential %s cannot cause a timing comparison error',
+    async (token) => {
+      const preview = await prepare();
+      database
+        .prepare('UPDATE ai_operations SET confirmation_token=? WHERE id=?')
+        .run(token, preview.operationId);
+      await expect(confirm(preview)).rejects.toMatchObject({
+        code: 'INVALID_CONFIRMATION',
+        statusCode: 403,
+        transactionCommitted: false,
+      });
+      expect(businessWrites()).toHaveLength(0);
+    }
+  );
+
+  test('confirmation validates persisted arguments against the current tool registry', async () => {
+    const preview = await prepare();
+    database
+      .prepare('UPDATE ai_operations SET args_json=? WHERE id=?')
+      .run(
+        JSON.stringify({ ...argsByTool.create_purchase_requisition, quantity: -1 }),
+        preview.operationId
+      );
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+      transactionCommitted: false,
+    });
+    expect(businessWrites()).toHaveLength(0);
+  });
+});
+
+describe('AI operation changes, rollback and recovery', () => {
+  test.each([
+    ['create_material', 'UPDATE units SET status=0 WHERE id=1'],
+    [
+      'create_purchase_requisition',
+      'UPDATE materials SET deleted_at=CURRENT_TIMESTAMP WHERE id=301',
+    ],
+    ['add_bom_material', 'UPDATE bom_masters SET status=0 WHERE id=88'],
+    [
+      'delete_purchase_requisition',
+      "UPDATE purchase_requisitions SET status='approved' WHERE id=22",
+    ],
+    [
+      'delete_purchase_requisition',
+      "INSERT INTO purchase_orders (id,requisition_id,status) VALUES (77,22,'approved')",
+    ],
+  ])(
+    '%s converts a no-longer-valid target into a changed-preview conflict',
+    async (tool, change) => {
+      const preview = await prepare(tool);
+      database.exec(change);
+      const before = businessSnapshot();
+      await expect(confirm(preview)).rejects.toMatchObject({
+        code: 'OPERATION_TARGET_CHANGED',
+        statusCode: 409,
+        transactionCommitted: false,
+      });
+      expect(businessSnapshot()).toEqual(before);
+      expect(storedOperation(preview.operationId).status).toBe('pending');
+      expect(businessWrites()).toHaveLength(0);
+    }
+  );
+
+  test.each(['prepare', 'get', 'confirm'])(
+    'a failed %s rollback discards the connection and leaves recovery available',
+    async (stage) => {
+      const preview = stage === 'prepare' ? null : await prepare();
+      const before = businessSnapshot();
+      const failure = Object.assign(new Error('Operation interrupted'), { code: 'QUERY_FAILED' });
+      const failingQuery = {
+        prepare: /INSERT\s+INTO\s+ai_operations/i,
+        get: /FROM\s+ai_operations/i,
+        confirm: /UPDATE\s+ai_operations\s+SET\s+status/i,
+      }[stage];
+      faults.query = (sql) => (failingQuery.test(sql) ? failure : null);
+      faults.rollback = true;
+      const run = () =>
+        stage === 'prepare'
+          ? prepare()
+          : stage === 'get'
+            ? Operations.get(preview.operationId, actor)
+            : confirm(preview);
+      await expect(run()).rejects.toBe(failure);
+      if (stage !== 'get') expect(failure.transactionCommitted).toBeNull();
+      const failedConnection = connections.at(-1);
+      expect(failedConnection.destroy).toHaveBeenCalledTimes(1);
+      expect(failedConnection.release).not.toHaveBeenCalled();
+      expect(failedConnection.active).toBe(false);
+      expect(businessSnapshot()).toEqual(before);
+      if (stage === 'confirm') {
+        expect(auditRows(preview.operationId).map((row) => row.outcome)).toEqual([
+          'pending_confirmation',
+          'outcome_unknown',
+        ]);
+      }
+      faults.query = null;
+      if (preview) {
+        expect((await Operations.get(preview.operationId, actor)).toolResult).toEqual(preview);
+        expect((await confirm(preview)).toolResult.executed).toBe(true);
+      } else expect((await prepare()).type).toBe('mutation_preview');
+    }
+  );
+
+  test('a destroy failure preserves the original operation error and unknown commit status', async () => {
+    const preview = await prepare();
+    const failure = Object.assign(new Error('Receipt write interrupted'), {
+      code: 'RECEIPT_FAILED',
+    });
+    faults.query = (sql) => (/UPDATE\s+ai_operations\s+SET\s+status/i.test(sql) ? failure : null);
+    faults.rollback = true;
+    faults.destroy = true;
+    await expect(confirm(preview)).rejects.toBe(failure);
+    expect(failure).toMatchObject({
+      operationId: preview.operationId,
+      transactionCommitted: null,
+    });
+    expect(connections[1].destroy).toHaveBeenCalledTimes(1);
+    expect(connections[1].release).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith('AI操作连接销毁失败', {
+      operationId: preview.operationId,
+      code: 'DESTROY_FAILED',
+    });
+  });
+
+  test('a failed rollback on a denied replay preserves the previously committed receipt', async () => {
+    const preview = await prepare();
+    const result = await confirm(preview);
+    const before = businessSnapshot();
+    permissions.set(7, []);
+    faults.rollback = true;
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      transactionCommitted: true,
+    });
+    expect(connections[2].destroy).toHaveBeenCalledTimes(1);
+    expect(connections[2].release).not.toHaveBeenCalled();
+    expect(businessSnapshot()).toEqual(before);
+    permissions.set(7, ['*']);
+    expect(await Operations.get(preview.operationId, actor)).toEqual(result);
+  });
+
+  test('a lost preview COMMIT acknowledgement retains the operation ID for durable recovery', async () => {
+    faults.commitResponseLost = true;
+    let failure;
+    try {
+      await prepare();
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({ code: 'ECONNRESET', transactionCommitted: null });
+    expect(failure.operationId).toMatch(/^[a-f0-9-]{36}$/);
+    const recovered = await Operations.get(failure.operationId, actor);
+    expect(recovered.toolResult).toMatchObject({
+      type: 'mutation_preview',
+      executed: false,
+      operationId: failure.operationId,
+    });
+    expect(businessWrites()).toHaveLength(0);
+    expect(
+      (await Operations.confirm(failure.operationId, recovered.toolResult.confirmationToken, actor))
+        .toolResult.executed
+    ).toBe(true);
+  });
+
+  test('the chat envelope preserves an uncertain preview ID without asking another model to summarize it', async () => {
+    faults.commitResponseLost = true;
+    client.createChatCompletion.mockResolvedValue({
+      content: '',
+      toolCalls: [
+        {
+          id: 'write-1',
+          type: 'function',
+          function: {
+            name: 'create_material',
+            arguments: JSON.stringify(argsByTool.create_material),
+          },
+        },
+      ],
+    });
+    const result = await Agent.run({ userPrompt: '创建新物料', request: actor });
+    expect(result.toolResult).toMatchObject({
+      success: false,
+      code: 'ECONNRESET',
+      transactionCommitted: null,
+    });
+    expect(result.toolResult.operationId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(result.reply).toContain('核对结果');
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+    const recovered = await Operations.get(result.toolResult.operationId, actor);
+    expect(recovered.toolResult.type).toBe('mutation_preview');
+    expect(result.reply).not.toContain(recovered.toolResult.confirmationToken);
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('failure to persist the final receipt rolls back its business rows and permits recovery of the original preview', async () => {
+    const preview = await prepare();
+    const before = businessSnapshot();
+    faults.query = (sql) =>
+      /UPDATE\s+ai_operations\s+SET\s+status/i.test(sql)
+        ? Object.assign(new Error('Receipt write failed'), { code: 'RECEIPT_WRITE_FAILED' })
+        : null;
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'RECEIPT_WRITE_FAILED',
+      transactionCommitted: false,
+    });
+    expect(businessSnapshot()).toEqual(before);
+    expect(storedOperation(preview.operationId)).toMatchObject({
+      status: 'pending',
+      response_json: null,
+    });
+    expect((await Operations.get(preview.operationId, actor)).toolResult).toEqual(preview);
+    faults.query = null;
+    expect((await confirm(preview)).toolResult.executed).toBe(true);
+  });
+
+  test.each([
+    ['create_material', "UPDATE units SET code='CHANGED' WHERE id=1"],
+    ['create_purchase_requisition', "UPDATE materials SET specs='CHANGED' WHERE id=301"],
+    ['add_bom_material', 'UPDATE bom_details SET quantity=9 WHERE id=503'],
+  ])('%s refuses a changed business snapshot', async (tool, change) => {
+    const preview = await prepare(tool);
+    database.exec(change);
+    const before = businessSnapshot();
+    expect((await Operations.get(preview.operationId, actor)).toolResult).toEqual(preview);
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'OPERATION_TARGET_CHANGED',
+      statusCode: 409,
+      transactionCommitted: false,
+    });
+    expect(businessSnapshot()).toEqual(before);
+    expect(businessWrites()).toHaveLength(0);
+    expect(storedOperation(preview.operationId).status).toBe('pending');
+  });
+
+  test('receipt loading failure rolls back the inserted requisition and its items and permits a clean retry', async () => {
+    const preview = await prepare();
+    const before = businessSnapshot();
+    faults.query = (sql) =>
+      /SELECT\s+id,\s*requisition_number,\s*request_date,/i.test(sql)
+        ? Object.assign(new Error('Receipt read failed'), { code: 'RECEIPT_READ_FAILED' })
+        : null;
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'RECEIPT_READ_FAILED',
+      transactionCommitted: false,
+    });
+    expect(businessSnapshot()).toEqual(before);
+    expect(storedOperation(preview.operationId)).toMatchObject({
+      status: 'pending',
+      response_json: null,
+    });
+    expect(auditRows(preview.operationId).some((row) => row.outcome === 'committed')).toBe(false);
+    faults.query = null;
+    const result = await confirm(preview);
+    expect(result.toolResult.executed).toBe(true);
+    expect(
+      database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM purchase_requisitions WHERE requisition_number <> 'PR-DRAFT'"
+        )
+        .get().count
+    ).toBe(1);
+  });
+
+  test('an audit insertion followed by failure rolls business, operation response and that audit back together', async () => {
+    const preview = await prepare();
+    const before = businessSnapshot();
+    const realAudit = AuditLogService.log.getMockImplementation();
+    AuditLogService.log.mockImplementationOnce(async (parameters, connection) => {
+      await realAudit(parameters, connection);
+      throw Object.assign(new Error('Audit failed after insert'), { code: 'AUDIT_FAILED' });
+    });
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'AUDIT_FAILED',
+      transactionCommitted: false,
+    });
+    expect(businessSnapshot()).toEqual(before);
+    expect(storedOperation(preview.operationId)).toMatchObject({
+      status: 'pending',
+      response_json: null,
+    });
+    expect(auditRows(preview.operationId).map((row) => row.outcome)).toEqual([
+      'pending_confirmation',
+      'rolled_back',
+    ]);
+    expect(auditRows(preview.operationId)[1].connection_id).toBeNull();
+    expect(connections[1].rollback).toHaveBeenCalledTimes(1);
+  });
+
+  test('a lost COMMIT acknowledgement recovers the completed receipt and cannot duplicate a retry', async () => {
+    const preview = await prepare();
+    faults.commitResponseLost = true;
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'ECONNRESET',
+      operationId: preview.operationId,
+      transactionCommitted: null,
+    });
+    expect(storedOperation(preview.operationId).status).toBe('completed');
+    const recovered = await Operations.get(preview.operationId, actor);
+    expect(recovered.toolResult).toMatchObject({
+      success: true,
+      executed: true,
+      operationId: preview.operationId,
+    });
+    expect(await confirm(preview)).toEqual(recovered);
+    expect(
+      database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM purchase_requisitions WHERE requisition_number <> 'PR-DRAFT'"
+        )
+        .get().count
+    ).toBe(1);
+    expect(
+      auditRows(preview.operationId).filter((row) => row.outcome === 'committed')
+    ).toHaveLength(1);
+    expect(auditRows(preview.operationId).some((row) => row.outcome === 'outcome_unknown')).toBe(
+      true
+    );
+  });
+
+  test('a soft-deleted requisition retains its completed receipt and can be safely replayed', async () => {
+    const preview = await prepare('delete_purchase_requisition');
+    const result = await confirm(preview);
+    expect(result.toolResult).toMatchObject({
+      executed: true,
+      data: { requisitionId: 22, status: 'deleted' },
+    });
+    expect(
+      database.prepare('SELECT deleted_at FROM purchase_requisitions WHERE id=22').get().deleted_at
+    ).not.toBeNull();
+    expect(
+      await ScopeGuard.assertAccess(
+        pool,
+        { ...actor, authzScope: selfScope(7) },
+        'purchase_requisition',
+        22
+      )
+    ).toBe(false);
+    expect(await Operations.get(preview.operationId, actor)).toEqual(result);
+    const writes = businessWrites().length;
+    expect(await confirm(preview)).toEqual(result);
+    expect(businessWrites()).toHaveLength(writes);
+  });
+
+  test('connection release failure cannot turn a committed preview into failure', async () => {
+    faults.release = true;
+    faults.destroy = true;
+    const preview = await prepare();
+    expect(preview).toMatchObject({ success: true, type: 'mutation_preview', executed: false });
+    expect(storedOperation(preview.operationId).status).toBe('pending');
+    expect(connections[0].destroy).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalled();
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('connection release failure cannot turn a committed business operation into failure', async () => {
+    const preview = await prepare();
+    faults.release = true;
+    faults.destroy = true;
+    const result = await confirm(preview);
+    expect(result.toolResult.executed).toBe(true);
+    expect(storedOperation(preview.operationId).status).toBe('completed');
+    expect(connections[1].destroy).toHaveBeenCalledTimes(1);
+    expect(await Operations.get(preview.operationId, actor)).toEqual(result);
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
+  test('connection release failure cannot hide a completed receipt from its owner', async () => {
+    const preview = await prepare();
+    const result = await confirm(preview);
+    const writes = businessWrites().length;
+    faults.release = true;
+    faults.destroy = true;
+    expect(await Operations.get(preview.operationId, actor)).toEqual(result);
+    expect(connections[2].destroy).toHaveBeenCalledTimes(1);
+    expect(businessWrites()).toHaveLength(writes);
+    expect(logger.warn).toHaveBeenCalled();
+  });
+});
+
+describe('confirmed BOM dependencies and replacement quantities', () => {
+  test('a newer approved child BOM invalidates confirmation even when the parent header and lines are unchanged', async () => {
+    seedSubBomReferences();
+    const parent = database.prepare('SELECT * FROM bom_masters WHERE id=88').get();
+    const lines = database.prepare('SELECT * FROM bom_details WHERE bom_id=88 ORDER BY id').all();
+    const preview = await prepare('add_bom_material');
+    const selection = JSON.parse(
+      storedOperation(preview.operationId).snapshot_json
+    ).writeDependencies.selections.find((line) => line.detailId === 501);
+    expect(selection.selectedBomId).toBe(90);
+    database.exec(`
+      INSERT INTO bom_masters (id,product_id,version,status,approved_by,approved_at,created_by,updated_by)
+        VALUES (91,301,'V1.2',1,'审核员','2026-11-05','operator','operator');
+      INSERT INTO bom_details (id,bom_id,material_id,quantity,base_quantity,unit_id,level,parent_id)
+        VALUES (602,91,304,3,1,1,1,0);
+    `);
+    const before = businessSnapshot();
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'OPERATION_TARGET_CHANGED',
+      statusCode: 409,
+      transactionCommitted: false,
+    });
+    expect(database.prepare('SELECT * FROM bom_masters WHERE id=88').get()).toEqual(parent);
+    expect(database.prepare('SELECT * FROM bom_details WHERE bom_id=88 ORDER BY id').all()).toEqual(
+      lines
+    );
+    expect(businessSnapshot()).toEqual(before);
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test.each(['clone_material_and_bom', 'add_bom_material'])(
+    '%s inserts the confirmed reference map without another latest-version selection',
+    async (tool) => {
+      seedSubBomReferences(80);
+      const selector = jest.spyOn(BomExplosionService, 'getLatestApprovedBomMap');
+      const realInsert = bomService._insertBomDetails;
+      const insertion = jest
+        .spyOn(bomService, '_insertBomDetails')
+        .mockImplementation(async function (connection, bomId, details, productId, options) {
+          expect(options.subBomMap).toBeInstanceOf(Map);
+          expect(options.subBomMap.get(301).id).toBe(90);
+          const selectionsBeforeInsert = selector.mock.calls.length;
+          const result = await realInsert.call(
+            this,
+            connection,
+            bomId,
+            details,
+            productId,
+            options
+          );
+          expect(selector).toHaveBeenCalledTimes(selectionsBeforeInsert);
+          return result;
+        });
+      const preview = await prepare(tool);
+      const selection = JSON.parse(
+        storedOperation(preview.operationId).snapshot_json
+      ).writeDependencies.selections.find((line) => line.detailId === 501);
+      expect(selection).toMatchObject({
+        previousBomId: 80,
+        selectedBomId: 90,
+        selectedVersion: 'V1.1',
+      });
+      expect(preview.data.referenceChanges).toContainEqual(
+        expect.objectContaining({
+          materialId: 301,
+          previousBomId: 80,
+          nextBomId: 90,
+          nextVersion: 'V1.1',
+        })
+      );
+      expect(preview.message).toContain('项子BOM引用');
+      const result = await confirm(preview);
+      const persisted = database
+        .prepare('SELECT * FROM bom_details WHERE bom_id=? AND material_id=301')
+        .get(result.toolResult.data.bomId);
+      expect(persisted).toMatchObject({
+        has_sub_bom: 1,
+        ref_bom_id: selection.selectedBomId,
+        quantity: 6,
+        base_quantity: 2,
+      });
+      expect(insertion).toHaveBeenCalledTimes(1);
+      expect(
+        database.prepare('SELECT ref_bom_id FROM bom_details WHERE id=501').get().ref_bom_id
+      ).toBe(80);
+    }
+  );
+
+  test('replacement preview identifies removed descendants and preserves per-unit quantity when units match', async () => {
+    const args = { ...argsByTool.replace_bom_material };
+    delete args.quantity;
+    const preview = await Operations.prepare('replace_bom_material', args, actor);
+    expect(preview.data).toMatchObject({
+      removedCount: 1,
+      oldMaterial: { quantity: 3, unit: '个' },
+      newMaterial: { quantity: 3, unit: '个' },
+      finalQuantity: 3,
+    });
+    expect(preview.message).toContain('移除原物料的 1 项子级');
+    const result = await confirm(preview);
+    expect(result.toolResult.data.finalQuantity).toBe(3);
+    const details = database
+      .prepare('SELECT * FROM bom_details WHERE bom_id=? ORDER BY id')
+      .all(result.toolResult.data.bomId);
+    expect(details).toHaveLength(2);
+    expect(details.some((line) => line.material_id === 302)).toBe(false);
+    expect(details.find((line) => line.material_id === 304)).toMatchObject({
+      quantity: 6,
+      base_quantity: 2,
+      unit_id: 1,
+    });
+    expect(
+      database.prepare('SELECT COUNT(*) AS count FROM bom_details WHERE bom_id=88').get().count
+    ).toBe(3);
+  });
+
+  test('replacement cannot infer a quantity across different material units', async () => {
+    database.exec('UPDATE materials SET unit_id=2 WHERE id=304');
+    const args = { ...argsByTool.replace_bom_material };
+    delete args.quantity;
+    await expect(Operations.prepare('replace_bom_material', args, actor)).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+    });
+    expect(database.prepare('SELECT COUNT(*) AS count FROM ai_operations').get().count).toBe(0);
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('replacement with an explicit quantity in a different unit saves exactly that per-unit quantity', async () => {
+    database.exec('UPDATE materials SET unit_id=2 WHERE id=304');
+    const args = { ...argsByTool.replace_bom_material, quantity: 4.25 };
+    const preview = await Operations.prepare('replace_bom_material', args, actor);
+    expect(preview.data).toMatchObject({
+      removedCount: 1,
+      oldMaterial: { quantity: 3, unit: '个' },
+      newMaterial: { quantity: 4.25, unit: '米' },
+      finalQuantity: 4.25,
+    });
+    const result = await confirm(preview);
+    expect(result.toolResult.data).toMatchObject({
+      finalQuantity: 4.25,
+      newMaterial: { quantity: 4.25, unit: '米' },
+    });
+    const persisted = database
+      .prepare('SELECT * FROM bom_details WHERE bom_id=? AND material_id=304')
+      .get(result.toolResult.data.bomId);
+    expect(persisted).toMatchObject({ quantity: 8.5, base_quantity: 2, unit_id: 2 });
+  });
+});

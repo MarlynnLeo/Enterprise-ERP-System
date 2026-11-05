@@ -75,6 +75,7 @@ export default {
     review: '审核',
     archive: '归档',
     avatarEffect: '头像特效',
+    desktopPet: '桌面萌宠',
     expandCollapseSidebar: '展开/收起侧边栏',
     themeSettings: '主题设置',
     notificationCenter: '通知中心',

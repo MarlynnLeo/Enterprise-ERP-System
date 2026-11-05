@@ -10,9 +10,15 @@
   <div class="module-page aging-container">
     <PageHeader title="账龄分析" subtitle="分析客户账款账龄">
       <template #actions>
-<el-button type="primary" @click="generateReport" v-permission="'finance:reports:view'">生成报表</el-button>
-          <el-button v-permission="'finance:reports:view'" @click="exportExcel" :disabled="!hasData">导出Excel</el-button>
-          <el-button v-permission="'finance:reports:view'" @click="printReport" :disabled="!hasData">打印报表</el-button>
+        <el-button type="primary" @click="generateReport" v-permission="'finance:reports:view'"
+          >生成报表</el-button
+        >
+        <el-button v-permission="'finance:reports:view'" @click="exportExcel" :disabled="!hasData"
+          >导出Excel</el-button
+        >
+        <el-button v-permission="'finance:reports:view'" @click="printReport" :disabled="!hasData"
+          >打印报表</el-button
+        >
       </template>
     </PageHeader>
 
@@ -46,7 +52,11 @@
           </el-select>
         </el-form-item>
         <el-form-item label="客户名称">
-          <el-input v-model="queryParams.customerName" placeholder="输入客户名称" clearable></el-input>
+          <el-input
+            v-model="queryParams.customerName"
+            placeholder="输入客户名称"
+            clearable
+          ></el-input>
         </el-form-item>
       </template>
     </FinanceQueryCard>
@@ -61,14 +71,19 @@
       <!-- 报表主体 -->
       <div class="report-body" v-if="hasData">
         <el-table
-          :data="safeReportData"
+          :data="reportData"
           class="w-full"
           :summary-method="getSummaries"
           show-summary
           border
         >
           <el-table-column type="selection" width="45" fixed="left" />
-          <el-table-column prop="customerName" label="客户名称" width="200" fixed="left"></el-table-column>
+          <el-table-column
+            prop="customerName"
+            label="客户名称"
+            width="200"
+            fixed="left"
+          ></el-table-column>
           <el-table-column prop="customerType" label="客户类型" width="100">
             <template #default="scope">
               {{ getCustomerTypeText(scope.row.customerType) }}
@@ -104,7 +119,7 @@
               {{ formatAmount(scope.row.over90Days) }}
             </template>
           </el-table-column>
-          <el-table-column label="逾期比例" width="120">
+          <el-table-column prop="overduePercentage" label="逾期比例" width="120">
             <template #default="scope">
               {{ calculateOverduePercentage(scope.row) }}
             </template>
@@ -120,10 +135,10 @@
         <div class="chart-title">账龄分析图表</div>
         <div class="charts">
           <div class="chart-item">
-            <div ref="pieChart" style="width: 100%; height: 300px;"></div>
+            <div ref="pieChart" style="width: 100%; height: 300px"></div>
           </div>
           <div class="chart-item">
-            <div ref="barChart" style="width: 100%; height: 300px;"></div>
+            <div ref="barChart" style="width: 100%; height: 300px"></div>
           </div>
         </div>
       </div>
@@ -136,7 +151,14 @@
 </template>
 <script setup>
 import { formatAmount, formatLocalDate } from '@/utils/format';
-import { formatDate } from '@/utils/helpers/dateUtils'
+import {
+  normalizeAgingRows,
+  getAgingTotals,
+  getOverdueAmount,
+  calculateOverduePercentage,
+  getAgingSummaries,
+} from '../agingPresentation';
+import { formatDate } from '@/utils/helpers/dateUtils';
 // 版本标识 - 强制刷新缓存 v3.0 - 使用安全数据访问器
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -150,36 +172,13 @@ import { loadExcelJS } from '@/utils/lazyVendors';
 const queryParams = reactive({
   reportDate: formatLocalDate(new Date()), // 默认为今天
   customerType: '',
-  customerName: ''
+  customerName: '',
 });
 // 报表数据 - 使用响应式数据，确保始终是数组
 const reportData = ref([]);
 const loading = ref(false);
 const showAdvancedSearch = ref(false);
-// 创建一个安全的数据访问器
-const safeReportData = computed(() => {
-  const data = reportData.value;
-  if (!data || !Array.isArray(data)) {
-    return [];
-  }
-  return data;
-});
-// 确保reportData始终是数组的辅助函数
-const ensureReportDataIsArray = () => {
-  if (!reportData.value || !Array.isArray(reportData.value)) {
-    reportData.value = [];
-  }
-};
-// 计算属性：是否有数据 - 使用安全的数据访问器
-const hasData = computed(() => {
-  try {
-    const data = safeReportData.value;
-    return Array.isArray(data) && data.length > 0;
-  } catch (error) {
-    console.error('[hasData计算属性错误]:', error);
-    return false;
-  }
-});
+const hasData = computed(() => reportData.value.length > 0);
 
 const resetQuery = () => {
   queryParams.reportDate = formatLocalDate(new Date());
@@ -197,90 +196,16 @@ const handleChartResize = () => {
   if (pieChartInstance && !pieChartInstance.isDisposed()) pieChartInstance.resize();
   if (barChartInstance && !barChartInstance.isDisposed()) barChartInstance.resize();
 };
-// 计算逾期比例
-const calculateOverduePercentage = (row) => {
-  if (!row.totalAmount || row.totalAmount === 0) return '0.00%';
-
-  const overdueAmount = row.within30Days + row.within60Days + row.within90Days + row.over90Days;
-  const percentage = (overdueAmount / row.totalAmount) * 100;
-
-  return percentage.toFixed(2) + '%';
-};
 // 获取客户类型文本
 const getCustomerTypeText = (type) => {
   const typeMap = {
     direct: '直销客户',
     distributor: '经销商',
-    retail: '零售客户'
+    retail: '零售客户',
   };
   return typeMap[type] || type;
 };
-// 获取表格合计 - 增强错误处理
-const getSummaries = (param) => {
-  try {
-    // 确保参数安全
-    if (!param || typeof param !== 'object') {
-      return [];
-    }
-    const { columns, data } = param;
-    // 确保reportData安全
-    ensureReportDataIsArray();
-    // 安全检查
-    if (!data || !Array.isArray(data) || data.length === 0) {
-      return Array.isArray(columns) ? columns.map((_, index) => index === 0 ? '总计' : '') : [];
-    }
-    if (!Array.isArray(columns)) {
-      return [];
-    }
-    const sums = [];
-    columns.forEach((column, index) => {
-    if (index === 0) {
-      sums[index] = '总计';
-      return;
-    }
-
-    if (index === 1) {
-      sums[index] = '';
-      return;
-    }
-
-    const values = data.map(item => Number(item[column.property]) || 0);
-
-    if (values.every(value => Number.isNaN(value))) {
-      sums[index] = 'N/A';
-    } else {
-      const sum = values.reduce((prev, curr) => {
-        const value = Number(curr);
-        if (!Number.isNaN(value)) {
-          return prev + value;
-        } else {
-          return prev;
-        }
-      }, 0);
-
-      if (index === 8) { // 逾期比例列
-        const totalAmount = data.reduce((prev, curr) => prev + (curr.totalAmount || 0), 0);
-        const overdueAmount = data.reduce((prev, curr) => {
-          return prev + (curr.within30Days || 0) + (curr.within60Days || 0) +
-                 (curr.within90Days || 0) + (curr.over90Days || 0);
-        }, 0);
-
-        const percentage = totalAmount ? (overdueAmount / totalAmount) * 100 : 0;
-        sums[index] = percentage.toFixed(2) + '%';
-      } else if (index >= 2 && index <= 7) { // 金额列
-        sums[index] = formatAmount(sum);
-      } else {
-        sums[index] = '';
-      }
-    }
-  });
-  return sums;
-  } catch (error) {
-    console.error('[getSummaries错误]:', error);
-    // 返回安全的默认值
-    return Array.isArray(param?.columns) ? param.columns.map((_, index) => index === 0 ? '总计' : '') : [];
-  }
-};
+const getSummaries = getAgingSummaries;
 // 生成报表
 const generateReport = async () => {
   if (!queryParams.reportDate) {
@@ -294,18 +219,18 @@ const generateReport = async () => {
     const response = await financeApi.getReceivablesAging({
       reportDate: queryParams.reportDate,
       customerType: queryParams.customerType,
-      customerName: queryParams.customerName
+      customerName: queryParams.customerName,
     });
     const list = parseListData(response, { enableLog: false });
-    reportData.value = list;
+    reportData.value = normalizeAgingRows(list);
     if (list.length === 0) {
       ElMessage.info('暂无符合条件的应收账款数据');
     }
 
     // 更新图表
     nextTick(() => {
-      const data = safeReportData.value;
-      if (Array.isArray(data) && data.length > 0) {
+      const data = reportData.value;
+      if (data.length > 0) {
         initCharts();
       }
     });
@@ -328,15 +253,11 @@ const initCharts = () => {
 // 初始化饼图
 const initPieChart = () => {
   if (!pieChart.value) return;
-  const data = safeReportData.value;
-  if (!Array.isArray(data) || data.length === 0) return;
+  const data = reportData.value;
+  if (data.length === 0) return;
   // 计算各账龄段合计金额
-  const _totalAmount = data.reduce((sum, item) => sum + (item.totalAmount || 0), 0);
-  const currentAmount = data.reduce((sum, item) => sum + (item.currentAmount || 0), 0);
-  const within30Days = data.reduce((sum, item) => sum + (item.within30Days || 0), 0);
-  const within60Days = data.reduce((sum, item) => sum + (item.within60Days || 0), 0);
-  const within90Days = data.reduce((sum, item) => sum + (item.within90Days || 0), 0);
-  const over90Days = data.reduce((sum, item) => sum + (item.over90Days || 0), 0);
+  const { currentAmount, within30Days, within60Days, within90Days, over90Days } =
+    getAgingTotals(data);
 
   // 销毁旧图表
   if (pieChartInstance) {
@@ -349,17 +270,17 @@ const initPieChart = () => {
   const pieOption = {
     title: {
       text: '应收账款账龄比例',
-      left: 'center'
+      left: 'center',
     },
     tooltip: {
       trigger: 'item',
-      formatter: '{a} <br/>{b}: {c} ({d}%)'
+      formatter: '{a} <br/>{b}: {c} ({d}%)',
     },
     legend: {
       orient: 'horizontal',
       left: 'center',
       top: 'bottom',
-      data: ['未逾期', '1-30天', '31-60天', '61-90天', '90天以上']
+      data: ['未逾期', '1-30天', '31-60天', '61-90天', '90天以上'],
     },
     series: [
       {
@@ -370,27 +291,27 @@ const initPieChart = () => {
         avoidLabelOverlap: false,
         label: {
           show: false,
-          position: 'center'
+          position: 'center',
         },
         emphasis: {
           label: {
             show: true,
             fontSize: '18',
-            fontWeight: 'bold'
-          }
+            fontWeight: 'bold',
+          },
         },
         labelLine: {
-          show: false
+          show: false,
         },
         data: [
           { value: currentAmount, name: '未逾期' },
           { value: within30Days, name: '1-30天' },
           { value: within60Days, name: '31-60天' },
           { value: within90Days, name: '61-90天' },
-          { value: over90Days, name: '90天以上' }
-        ]
-      }
-    ]
+          { value: over90Days, name: '90天以上' },
+        ],
+      },
+    ],
   };
 
   pieChartInstance.setOption(pieOption);
@@ -398,23 +319,19 @@ const initPieChart = () => {
 // 初始化柱状图
 const initBarChart = () => {
   if (!barChart.value) return;
-  const data = safeReportData.value;
-  if (!Array.isArray(data) || data.length === 0) return;
+  const data = reportData.value;
+  if (data.length === 0) return;
   // 筛选出有逾期金额的前10名客户
   const top10Customers = [...data]
-    .sort((a, b) => {
-      const aOverdue = (a.within30Days || 0) + (a.within60Days || 0) + (a.within90Days || 0) + (a.over90Days || 0);
-      const bOverdue = (b.within30Days || 0) + (b.within60Days || 0) + (b.within90Days || 0) + (b.over90Days || 0);
-      return bOverdue - aOverdue;
-    })
+    .sort((a, b) => getOverdueAmount(b) - getOverdueAmount(a))
     .slice(0, 10);
 
   // 准备数据
-  const customerNames = top10Customers.map(item => item.customerName);
-  const within30DaysData = top10Customers.map(item => item.within30Days || 0);
-  const within60DaysData = top10Customers.map(item => item.within60Days || 0);
-  const within90DaysData = top10Customers.map(item => item.within90Days || 0);
-  const over90DaysData = top10Customers.map(item => item.over90Days || 0);
+  const customerNames = top10Customers.map((item) => item.customerName);
+  const within30DaysData = top10Customers.map((item) => item.within30Days || 0);
+  const within60DaysData = top10Customers.map((item) => item.within60Days || 0);
+  const within90DaysData = top10Customers.map((item) => item.within90Days || 0);
+  const over90DaysData = top10Customers.map((item) => item.over90Days || 0);
 
   // 销毁旧图表
   if (barChartInstance) {
@@ -427,43 +344,43 @@ const initBarChart = () => {
   const barOption = {
     title: {
       text: '逾期TOP10客户账龄分布',
-      left: 'center'
+      left: 'center',
     },
     tooltip: {
       trigger: 'axis',
       axisPointer: {
-        type: 'shadow'
-      }
+        type: 'shadow',
+      },
     },
     legend: {
       data: ['1-30天', '31-60天', '61-90天', '90天以上'],
-      top: 'bottom'
+      top: 'bottom',
     },
     grid: {
       left: '3%',
       right: '4%',
       bottom: 64,
-      containLabel: true
+      containLabel: true,
     },
     xAxis: {
       type: 'value',
       splitNumber: 3,
       axisLabel: {
         hideOverlap: true,
-        formatter: value => Number(value) >= 10000 ? `${Number(value) / 10000}万` : value
-      }
+        formatter: (value) => (Number(value) >= 10000 ? `${Number(value) / 10000}万` : value),
+      },
     },
     yAxis: {
       type: 'category',
       data: customerNames,
       axisLabel: {
-        formatter: function(value) {
+        formatter: function (value) {
           if (value.length > 8) {
             return value.substring(0, 8) + '...';
           }
           return value;
-        }
-      }
+        },
+      },
     },
     series: [
       {
@@ -471,59 +388,59 @@ const initBarChart = () => {
         type: 'bar',
         stack: 'total',
         label: {
-          show: false
+          show: false,
         },
         emphasis: {
-          focus: 'series'
+          focus: 'series',
         },
-        data: within30DaysData
+        data: within30DaysData,
       },
       {
         name: '31-60天',
         type: 'bar',
         stack: 'total',
         label: {
-          show: false
+          show: false,
         },
         emphasis: {
-          focus: 'series'
+          focus: 'series',
         },
-        data: within60DaysData
+        data: within60DaysData,
       },
       {
         name: '61-90天',
         type: 'bar',
         stack: 'total',
         label: {
-          show: false
+          show: false,
         },
         emphasis: {
-          focus: 'series'
+          focus: 'series',
         },
-        data: within90DaysData
+        data: within90DaysData,
       },
       {
         name: '90天以上',
         type: 'bar',
         stack: 'total',
         label: {
-          show: false
+          show: false,
         },
         emphasis: {
-          focus: 'series'
+          focus: 'series',
         },
-        data: over90DaysData
-      }
-    ]
+        data: over90DaysData,
+      },
+    ],
   };
 
   barChartInstance.setOption(barOption);
 };
 // 导出Excel
 const exportExcel = async () => {
-  const data = safeReportData.value;
+  const data = reportData.value;
   // 安全检查
-  if (!Array.isArray(data) || data.length === 0) {
+  if (data.length === 0) {
     ElMessage.warning('没有数据可以导出');
     return;
   }
@@ -544,10 +461,10 @@ const exportExcel = async () => {
     { header: '逾期比例', key: 'overduePercentage', width: 12 },
     { header: '最近收款', key: 'lastPaymentDate', width: 15 },
     { header: '联系人', key: 'contactPerson', width: 12 },
-    { header: '联系电话', key: 'contactPhone', width: 15 }
+    { header: '联系电话', key: 'contactPhone', width: 15 },
   ];
   // 添加数据
-  data.forEach(item => {
+  data.forEach((item) => {
     worksheet.addRow({
       customerName: item.customerName,
       customerType: getCustomerTypeText(item.customerType),
@@ -560,30 +477,20 @@ const exportExcel = async () => {
       overduePercentage: calculateOverduePercentage(item),
       lastPaymentDate: item.lastPaymentDate,
       contactPerson: item.contactPerson,
-      contactPhone: item.contactPhone
+      contactPhone: item.contactPhone,
     });
   });
   // 生成Excel文件并下载
   const buffer = await workbook.xlsx.writeBuffer();
-  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
   const url = window.URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = `账龄分析_${queryParams.reportDate}.xlsx`;
   link.click();
   window.URL.revokeObjectURL(url);
-};
-const getAgingTotals = () => {
-  const data = safeReportData.value;
-  return data.reduce((totals, item) => {
-    totals.totalAmount += Number(item.totalAmount || 0);
-    totals.currentAmount += Number(item.currentAmount || 0);
-    totals.within30Days += Number(item.within30Days || 0);
-    totals.within60Days += Number(item.within60Days || 0);
-    totals.within90Days += Number(item.within90Days || 0);
-    totals.over90Days += Number(item.over90Days || 0);
-    return totals;
-  }, { totalAmount: 0, currentAmount: 0, within30Days: 0, within60Days: 0, within90Days: 0, over90Days: 0 });
 };
 
 // 打印报表
@@ -594,7 +501,7 @@ const printReport = async () => {
   }
 
   try {
-    const totals = getAgingTotals();
+    const totals = getAgingTotals(reportData.value);
     const html = await printService.generateByDefaultTemplate('finance', 'ar_aging', {
       report_date: formatDate(queryParams.reportDate),
       entity_label: '客户',
@@ -605,7 +512,7 @@ const printReport = async () => {
       days_61_to_90: formatAmount(totals.within90Days),
       over_90_days: formatAmount(totals.over90Days),
       print_time: new Date().toLocaleString(),
-      items: safeReportData.value.map((item, index) => ({
+      items: reportData.value.map((item, index) => ({
         index: index + 1,
         entity_name: item.customerName || '',
         entity_type: getCustomerTypeText(item.customerType),
@@ -617,8 +524,8 @@ const printReport = async () => {
         over_90_days: formatAmount(item.over90Days),
         overdue_ratio: calculateOverduePercentage(item),
         contact_person: item.contactPerson || '',
-        contact_phone: item.contactPhone || ''
-      }))
+        contact_phone: item.contactPhone || '',
+      })),
     });
     printService.previewDocument(html);
     ElMessage.success('打印预览已打开');
@@ -629,8 +536,6 @@ const printReport = async () => {
 };
 // 页面加载时执行
 onMounted(() => {
-  // 确保初始数据安全
-  ensureReportDataIsArray();
   // 注册统一的 resize 监听
   window.addEventListener('resize', handleChartResize);
 });
@@ -639,8 +544,14 @@ onUnmounted(() => {
   window.removeEventListener('resize', handleChartResize);
 
   // 销毁 ECharts 实例
-  if (pieChartInstance) { pieChartInstance.dispose(); pieChartInstance = null; }
-  if (barChartInstance) { barChartInstance.dispose(); barChartInstance = null; }
+  if (pieChartInstance) {
+    pieChartInstance.dispose();
+    pieChartInstance = null;
+  }
+  if (barChartInstance) {
+    barChartInstance.dispose();
+    barChartInstance = null;
+  }
 });
 </script>
 <style scoped>

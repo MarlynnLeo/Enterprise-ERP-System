@@ -1,3 +1,4 @@
+import { getExposedInstance } from './helpers/componentPublicInstance'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ElTable, ElTableColumn } from 'element-plus/es/components/table/index'
@@ -84,17 +85,17 @@ describe('cost center flat ledger', () => {
     await bodyChecks()[1].setValue(true)
     expect(wrapper.vm.selectedCenter.id).toBe(2)
     await bodyChecks()[2].setValue(true)
-    expect(table.vm.getSelectionRows().map(row => row.id)).toEqual([2, 3])
+    expect(getExposedInstance(table).getSelectionRows().map(row => row.id)).toEqual([2, 3])
     expect(wrapper.vm.selectedCenter.id).toBe(2)
     await bodyRows()[2].get('.el-table-column--selection').trigger('dblclick')
     expect(wrapper.vm.centerDialogVisible).toBe(false)
     await wrapper.get('.el-table__header-wrapper input[type="checkbox"]').setValue(true)
-    await vi.waitFor(() => expect(table.vm.getSelectionRows().map(row => row.id).sort()).toEqual([1, 2, 3, 4]))
+    await vi.waitFor(() => expect(getExposedInstance(table).getSelectionRows().map(row => row.id).sort()).toEqual([1, 2, 3, 4]))
 
     apiTree = centerTree()
     await wrapper.vm.loadCostCenters()
     await flushPromises()
-    expect(table.vm.getSelectionRows()).toEqual([])
+    expect(getExposedInstance(table).getSelectionRows()).toEqual([])
     expect(bodyChecks().every(check => !check.element.checked)).toBe(true)
     expect(wrapper.find('.el-table__expand-icon').exists()).toBe(false)
   })

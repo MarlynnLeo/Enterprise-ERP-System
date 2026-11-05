@@ -6,6 +6,12 @@
  */
 
 const { logger } = require('../utils/logger');
+const {
+  getOpenPeriodIdByDate,
+  getAccountIdByCode,
+  linkDocumentToVoucher,
+  invoiceVoucherJoinSql,
+} = require('../services/finance/postingContext');
 const db = require('../config/db');
 const financeModel = require('./finance');
 const {
@@ -86,24 +92,6 @@ const normalizeInvoiceAmountPolicy = (invoiceData) => {
   };
 };
 
-const getOpenPeriodIdByDate = async (connection, entryDate) => {
-  const date = toLocalDateString(entryDate || currentDateString());
-  const [periods] = await connection.execute(
-    `SELECT id, period_name
-     FROM gl_periods
-     WHERE start_date <= ? AND end_date >= ? AND is_closed = 0
-     ORDER BY start_date DESC
-     LIMIT 1`,
-    [date, date]
-  );
-
-  if (periods.length === 0) {
-    throw new Error(`日期 ${date} 没有可用的开放会计期间，请先维护会计期间`);
-  }
-
-  return periods[0].id;
-};
-
 async function resolveInvoiceApprover(connection, invoice, options = {}) {
   const approverId = await resolveActorUserId(
     connection,
@@ -121,23 +109,6 @@ async function resolveInvoiceApprover(connection, invoice, options = {}) {
   }
   return approverId;
 }
-
-const getAccountIdByCode = async (connection, accountCode, accountLabel) => {
-  if (!accountCode) {
-    throw new Error(`${accountLabel}科目编码未配置`);
-  }
-
-  const [accounts] = await connection.execute(
-    'SELECT id FROM gl_accounts WHERE account_code = ? AND (is_active = 1 OR is_active IS NULL) LIMIT 1',
-    [accountCode]
-  );
-
-  if (accounts.length === 0) {
-    throw new Error(`${accountLabel}科目 ${accountCode} 不存在或未启用`);
-  }
-
-  return accounts[0].id;
-};
 
 const assertManualStatusTransition = (currentStatus, nextStatus, invoice = null) => {
   if (currentStatus === nextStatus) {
@@ -175,37 +146,6 @@ const ensureNoActiveInvoiceEntry = async (connection, documentNumber) => {
   );
 
   return entries.length === 0;
-};
-
-const getEntryNumberById = async (connection, entryId) => {
-  if (!entryId) return null;
-  const [entries] = await connection.execute('SELECT entry_number FROM gl_entries WHERE id = ?', [
-    entryId,
-  ]);
-  return entries[0]?.entry_number || null;
-};
-
-const linkDocumentToVoucher = async (
-  connection,
-  sourceType,
-  sourceId,
-  sourceCode,
-  entryId,
-  createdBy
-) => {
-  if (!sourceId || !entryId) return null;
-  const entryNumber = await getEntryNumberById(connection, entryId);
-  await DocumentLinkService.tryAutoLink(
-    sourceType,
-    sourceId,
-    sourceCode,
-    DocType.FINANCE_VOUCHER,
-    entryId,
-    entryNumber,
-    createdBy || null,
-    connection
-  );
-  return entryNumber;
 };
 
 const linkBankTransactionToVoucher = async (
@@ -623,12 +563,7 @@ const apModel = {
        FROM ap_invoices a
        LEFT JOIN suppliers s ON a.supplier_id = s.id
        LEFT JOIN users approver ON approver.id = a.approved_by
-       LEFT JOIN (
-         SELECT id, document_number, voucher_word, voucher_number, entry_number,
-                ROW_NUMBER() OVER (PARTITION BY document_number ORDER BY id DESC) as rn
-         FROM gl_entries
-         WHERE is_reversed = 0
-       ) gle ON gle.document_number = a.invoice_number AND gle.rn = 1
+       ${invoiceVoucherJoinSql('ap')}
        WHERE a.id = ?`,
       [id]
     );
@@ -772,12 +707,7 @@ const apModel = {
         FROM ap_invoices a
         LEFT JOIN suppliers s ON a.supplier_id = s.id
         LEFT JOIN users approver ON approver.id = a.approved_by
-       LEFT JOIN (
-         SELECT id, document_number, voucher_word, voucher_number, entry_number,
-                ROW_NUMBER() OVER (PARTITION BY document_number ORDER BY id DESC) as rn
-         FROM gl_entries
-         WHERE is_reversed = 0
-       ) gle ON gle.document_number = a.invoice_number AND gle.rn = 1
+       ${invoiceVoucherJoinSql('ap')}
         LEFT JOIN purchase_orders po_direct
           ON a.source_type = 'purchase_order' AND a.source_id = po_direct.id AND po_direct.deleted_at IS NULL
         LEFT JOIN purchase_receipts pr

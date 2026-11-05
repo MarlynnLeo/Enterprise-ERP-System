@@ -35,6 +35,7 @@
 
 const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
+const { normalizeId } = require('../utils/safeParseId');
 
 const DATA_SCOPE = {
   ALL: 1,
@@ -116,7 +117,7 @@ class DataScopeService {
     dataScopeInflight.clear();
   }
 
-  static async loadUserDataScope(userId) {
+  static async loadUserDataScope(userId, connection = pool) {
     if (!userId) {
       return {
         type: DATA_SCOPE.SELF,
@@ -127,13 +128,13 @@ class DataScopeService {
       };
     }
 
-    const [users] = await pool.execute(
+    const [users] = await connection.execute(
       'SELECT id, username, department_id FROM users WHERE id = ? LIMIT 1',
       [userId]
     );
     const user = users[0] || { id: userId, department_id: null };
 
-    const [roles] = await pool.execute(
+    const [roles] = await connection.execute(
       `SELECT r.id, r.is_super_admin, COALESCE(r.data_scope, ?) AS data_scope
          FROM roles r
          JOIN user_roles ur ON ur.role_id = r.id
@@ -165,8 +166,13 @@ class DataScopeService {
     }
 
     const roleIds = roles.map((role) => role.id);
-    const departmentIds = await this.resolveDepartmentIds(type, user.department_id, roleIds);
-    const locationIds = await this.resolveLocationIds(type, roleIds);
+    const departmentIds = await this.resolveDepartmentIds(
+      type,
+      user.department_id,
+      roleIds,
+      connection
+    );
+    const locationIds = await this.resolveLocationIds(type, roleIds, connection);
 
     return {
       type,
@@ -177,14 +183,14 @@ class DataScopeService {
     };
   }
 
-  static async resolveDepartmentIds(type, departmentId, roleIds) {
+  static async resolveDepartmentIds(type, departmentId, roleIds, connection = pool) {
     if (type === DATA_SCOPE.SELF) return [];
     if (type === DATA_SCOPE.DEPARTMENT && departmentId) return [Number(departmentId)];
 
     if (type === DATA_SCOPE.CUSTOM && roleIds.length) {
       try {
         const placeholders = roleIds.map(() => '?').join(',');
-        const [rows] = await pool.execute(
+        const [rows] = await connection.execute(
           `SELECT DISTINCT department_id
              FROM role_data_departments
             WHERE role_id IN (${placeholders})`,
@@ -199,7 +205,7 @@ class DataScopeService {
 
     if (type === DATA_SCOPE.DEPARTMENT_AND_CHILDREN && departmentId) {
       try {
-        const [rows] = await pool.execute(
+        const [rows] = await connection.execute(
           `WITH RECURSIVE dept_tree AS (
              SELECT id FROM departments WHERE id = ?
              UNION ALL
@@ -220,12 +226,12 @@ class DataScopeService {
     return [];
   }
 
-  static async resolveLocationIds(type, roleIds) {
+  static async resolveLocationIds(type, roleIds, connection = pool) {
     if (type !== DATA_SCOPE.CUSTOM || !roleIds.length) return [];
 
     try {
       const placeholders = roleIds.map(() => '?').join(',');
-      const [rows] = await pool.execute(
+      const [rows] = await connection.execute(
         `SELECT DISTINCT location_id
            FROM role_data_locations
           WHERE role_id IN (${placeholders})`,
@@ -389,8 +395,8 @@ class DataScopeService {
   }
 
   static async assertRecordExists(connection, tableName, recordId, options = {}) {
-    const normalizedRecordId = Number(recordId);
-    if (!Number.isInteger(normalizedRecordId) || normalizedRecordId <= 0) return false;
+    const normalizedRecordId = normalizeId(recordId);
+    if (normalizedRecordId === null) return false;
 
     const idColumn = options.idColumn || 'id';
     const deletedAtColumn =
@@ -405,7 +411,7 @@ class DataScopeService {
     if (extraSoftDelete?.column) {
       sql += ` AND ${q(extraSoftDelete.column)} = ?`;
     }
-    sql += ' LIMIT 1';
+    sql += options.lock === true ? ' LIMIT 1 FOR UPDATE' : ' LIMIT 1';
 
     const params = [normalizedRecordId];
     if (extraSoftDelete?.column) {
@@ -422,8 +428,8 @@ class DataScopeService {
       return this.assertRecordExists(connection, tableName, recordId, options);
     }
 
-    const normalizedRecordId = Number(recordId);
-    if (!Number.isInteger(normalizedRecordId) || normalizedRecordId <= 0) return false;
+    const normalizedRecordId = normalizeId(recordId);
+    if (normalizedRecordId === null) return false;
 
     const idColumn = options.idColumn || 'id';
     const ownerColumn = options.ownerColumn || null;
@@ -469,7 +475,7 @@ class DataScopeService {
     if (extraSoftDelete?.column) {
       sql += ` AND t.${q(extraSoftDelete.column)} = ?`;
     }
-    sql += ' LIMIT 1';
+    sql += options.lock === true ? ' LIMIT 1 FOR UPDATE' : ' LIMIT 1';
 
     const params = [normalizedRecordId];
     if (extraSoftDelete?.column) {

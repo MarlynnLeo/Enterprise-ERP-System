@@ -151,7 +151,6 @@ exports.getProductionTaskManagers = async (req, res) => {
  */
 exports.getProductionTasks = async (req, res) => {
   try {
-    const ScopeGuard = require('../../../authorization/ScopeGuard');
     const scopeClause = await ScopeGuard.applyListScope(req, 'production_task', {
       tableAlias: 'pt',
       ownerAlias: 'production_task_owner_scope',
@@ -376,6 +375,7 @@ exports.createProductionTask = async (req, res) => {
 exports.updateProductionTask = async (req, res) => {
   const connection = await pool.getConnection();
   try {
+    await connection.beginTransaction();
     const { id } = req.params;
     const { productionTaskMap } = require('../../../utils/production/productionFieldMap');
     const startTimeInput = req.body?.startDate ?? req.body?.start_date;
@@ -391,21 +391,9 @@ exports.updateProductionTask = async (req, res) => {
       status,
     } = productionTaskMap.fromApi(req.body || {});
 
-    const ScopeGuard = require('../../../authorization/ScopeGuard');
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        id,
-        '无权修改该生产任务'
-      ))
-    ) {
-      return;
-    }
-
-    await connection.beginTransaction();
+    await ScopeGuard.ensureAccess(connection, req, 'production_task', id, '无权修改该生产任务', {
+      lock: true,
+    });
 
     const [taskCheck] = await connection.query(
       'SELECT id, code, status, plan_id, product_id, quantity, manager, process_template_id FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
@@ -628,23 +616,12 @@ exports.updateProductionTask = async (req, res) => {
 exports.deleteProductionTask = async (req, res) => {
   const connection = await pool.getConnection();
   try {
+    await connection.beginTransaction();
     const { id } = req.params;
 
-    const ScopeGuard = require('../../../authorization/ScopeGuard');
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        id,
-        '无权删除该生产任务'
-      ))
-    ) {
-      return;
-    }
-
-    await connection.beginTransaction();
+    await ScopeGuard.ensureAccess(connection, req, 'production_task', id, '无权删除该生产任务', {
+      lock: true,
+    });
 
     const task = await TaskRepository.findById(connection, id, true);
 
@@ -714,7 +691,6 @@ exports.getProductionTaskById = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const ScopeGuard = require('../../../authorization/ScopeGuard');
     if (
       !(await ScopeGuard.denyUnlessAccess(
         res,
@@ -756,20 +732,11 @@ exports.getProductionTaskById = async (req, res) => {
 exports.updateProductionTaskProgress = async (req, res) => {
   const connection = await pool.getConnection();
   try {
-    const { id } = req.params;
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        id,
-        '无权修改该生产任务'
-      ))
-    ) {
-      return;
-    }
     await connection.beginTransaction();
+    const { id } = req.params;
+    await ScopeGuard.ensureAccess(connection, req, 'production_task', id, '无权修改该生产任务', {
+      lock: true,
+    });
     const { progress, completed_quantity } = mapKeysToSnake(req.body || {});
 
     const [taskCheck] = await connection.query(
@@ -837,21 +804,19 @@ exports.updateProductionTaskStatus = async (req, res) => {
   let transactionStarted = false;
 
   try {
-    const { id } = req.params;
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        id,
-        '无权变更该生产任务状态'
-      ))
-    ) {
-      return;
-    }
     await connection.beginTransaction();
     transactionStarted = true;
+    const { id } = req.params;
+    await ScopeGuard.ensureAccess(
+      connection,
+      req,
+      'production_task',
+      id,
+      '无权变更该生产任务状态',
+      {
+        lock: true,
+      }
+    );
     let { status } = req.body;
 
     // 兼容前端的驼峰命名，统一转换为下划线命名
@@ -1068,24 +1033,14 @@ exports.completeTask = async (req, res) => {
     const { id } = req.params;
     const { quantity, remark } = req.body;
 
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        id,
-        '无权完工该生产任务'
-      ))
-    ) {
-      return;
-    }
-
     if (!quantity || quantity <= 0) {
       return ResponseHandler.error(res, '请输入有效的完工数量', 'VALIDATION_ERROR', 400);
     }
 
     await connection.beginTransaction();
+    await ScopeGuard.ensureAccess(connection, req, 'production_task', id, '无权完工该生产任务', {
+      lock: true,
+    });
     const warnings = [];
 
     // 第一性原理防御：获取当前任务信息并开启悲观排他锁，防并发完工超卖

@@ -1,0 +1,76 @@
+<template>
+  <div class="ai-receipt-details">
+    <div v-if="receipt.previewItems?.length" class="tool-preview-items">
+      <table>
+        <caption>提交前明细（{{ receipt.previewItems.length }} 项）</caption>
+        <thead><tr><th scope="col">子件 / 物料</th><th scope="col">数量 / 用量调整</th><th scope="col">单位</th></tr></thead>
+        <tbody>
+          <tr v-for="(item, index) in receipt.previewItems" :key="index">
+            <td>{{ item.material || '—' }}</td><td>{{ item.quantity || '—' }}</td><td>{{ item.unit || '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <section v-if="receipt.queryDetails?.candidates.length" class="tool-candidates" aria-label="物料候选">
+      <h4>候选物料编码</h4>
+      <p class="detail-scope">{{ receipt.queryDetails.candidatesScope }}</p>
+      <ol class="result-rows">
+        <li v-for="candidate in receipt.queryDetails.candidates" :key="candidate.key" class="tool-candidate-row">
+          <strong v-if="candidate.code" class="candidate-code">{{ candidate.code }}</strong>
+          <dl class="result-fields"><div v-for="(field, index) in candidate.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+          <div v-if="candidate.code" class="code-actions">
+            <button type="button" class="tool-copy-code" :aria-label="`复制编码 ${candidate.code}`" @click.stop="$emit('copy-code', candidate.code)">复制编码</button>
+            <button type="button" class="tool-select-code" :aria-label="`填入下一问 ${candidate.code}`" @click.stop="$emit('select-code', candidate.code)">填入下一问</button>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <details v-if="receipt.queryDetails?.sections.length || receipt.queryDetails?.facts.length" open class="tool-query-results">
+      <summary>查看返回的查询明细</summary>
+      <p class="detail-scope">{{ receipt.queryDetails.scope }}</p>
+      <dl v-if="receipt.queryDetails.facts.length" class="result-fields query-facts"><div v-for="(field, index) in receipt.queryDetails.facts" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+      <section v-for="section in receipt.queryDetails.sections" :key="section.key" class="query-section">
+        <h4>{{ section.title }}（{{ section.rows.length }} 条）</h4>
+        <p v-if="!section.rows.length" class="detail-scope">本次查询没有返回记录。</p>
+        <ol v-else class="result-rows">
+          <li v-for="row in section.rows" :key="row.key" class="tool-query-row">
+            <dl class="result-fields"><div v-for="(field, index) in row.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+            <div v-if="row.code" class="code-actions">
+              <button type="button" class="tool-copy-code" :aria-label="`复制编码 ${row.code}`" @click.stop="$emit('copy-code', row.code)">复制编码</button>
+              <button type="button" class="tool-select-code" :aria-label="`填入下一问 ${row.code}`" @click.stop="$emit('select-code', row.code)">填入下一问</button>
+            </div>
+          </li>
+        </ol>
+      </section>
+    </details>
+  </div>
+</template>
+
+<script setup>
+  defineProps({ receipt: { type: Object, required: true } })
+  defineEmits(['copy-code', 'select-code'])
+</script>
+
+<style scoped lang="scss">
+  .ai-receipt-details { width: 100%; min-width: 0; }
+  .tool-preview-items { overflow-x: auto; margin: 8px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
+  caption { text-align: left; font-weight: 600; padding: 4px 0; }
+  th, td { padding: 6px; border: 1px solid var(--border-subtle, #e2e8f0); overflow-wrap: anywhere; }
+  th { background: var(--bg-tertiary, #f1f5f9); }
+  .tool-query-results, .tool-candidates { margin: 8px 0; font-size: 12px; }
+  summary { cursor: pointer; color: var(--primary-color, #2563eb); font-weight: 600; padding: 6px 0; }
+  h4 { font-size: 12px; margin: 8px 0 4px; }
+  .detail-scope { color: var(--text-secondary, #64748b); margin: 4px 0 8px; line-height: 1.5; }
+  .result-rows { margin: 0; padding: 0; list-style: none; }
+  .result-rows > li { border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 6px; padding: 8px; margin: 6px 0; }
+  .candidate-code { font-size: 13px; overflow-wrap: anywhere; }
+  .result-fields { margin: 4px 0; }
+  .result-fields > div { display: grid; grid-template-columns: minmax(70px, 32%) minmax(0, 1fr); gap: 8px; margin: 3px 0; }
+  dt { color: var(--text-secondary, #64748b); overflow-wrap: anywhere; }
+  dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .code-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  .code-actions button { border: 1px solid var(--border-subtle, #bfdbfe); border-radius: 5px; background: var(--bg-primary, #fff); color: var(--primary-color, #2563eb); padding: 6px 10px; font-size: 12px; }
+</style>

@@ -412,159 +412,28 @@ const getInboundDetail = async (req, res) => {
 // 创建入库单
 
 const createInbound = async (req, res) => {
-  const connection = await db.pool.getConnection();
   try {
-    await connection.beginTransaction();
-
-    // HTTP camel → snake（inventoryInboundMap）
-    const mapped = inventoryInboundMap.fromApi(req.body || {});
-    const inbound_date = mapped.inbound_date;
-    const warehouseId = mapped.location_id ?? mapped.warehouse_id;
-    // Operator is an audit identity, never a client-supplied display field.
-    const operator = getRequestActorLabel(req);
-    mapped.operator = operator;
-    const remark = mapped.remark ?? null;
-    const items = mapped.items || [];
-    const inbound_type = mapped.inbound_type || 'other';
-    const reference_type = mapped.reference_type ?? null;
-    const reference_id = mapped.reference_id ?? null;
-    const reference_no = mapped.reference_no ?? null;
-    const { assertShopFloorInbound } = require('../../../authorization/shopFloorMaterialRequest');
-    assertShopFloorInbound(req, mapped);
-    InboundTransactionService.assertGenericInboundSource(mapped);
-    const status = mapped.status;
-
-    // 验证必填字段
-    if (!inbound_date || !warehouseId || !status || !operator || !items || items.length === 0) {
-      throw new Error('缺少必填字段：入库日期、仓库、状态、操作员、物料项不能为空');
-    }
-
-    // 创建仅允许草稿/已确认；完成写库存必须走状态接口
-    const allowedCreateStatuses = [STATUS.INBOUND.DRAFT, STATUS.INBOUND.CONFIRMED];
-    if (!allowedCreateStatuses.includes(status)) {
-      throw new Error('创建入库单仅允许 draft/confirmed，完成入库请使用状态接口');
-    }
-
-    // ===== 年度结存校验 =====
-    const PeriodValidationService = require('../../../services/business/PeriodValidationService');
-    const inventoryCheck = await PeriodValidationService.validateInventoryTransaction(inbound_date);
-    if (!inventoryCheck.allowed) {
-      throw new Error(inventoryCheck.message);
-    }
-    // ===== 年度结存校验结束 =====
-
-    await InboundTransactionService.validateProductionSource(connection, mapped, items, req);
-    // Shop-floor applications may leave batch selection to the warehouse.
-    // Drafts reserve nothing; a confirmed document must prove its exact source.
-    if (status === STATUS.INBOUND.CONFIRMED) {
-      await ProductionReturnService.validate(
-        connection,
-        { ...mapped, id: null, location_id: warehouseId },
-        items
-      );
-    }
-
-    await require('../../../services/business/FinalInspectionReleaseService').validate(
-      connection,
-      mapped,
-      items
+    const result = await require('../../../services/business/InventoryInboundCreateService').create(
+      req,
+      req.body || {}
     );
-    // ✅ 使用统一编码规则引擎生成入库单号
-    const inbound_no = await CodeGenerators.generateInboundCode(connection);
-
-    // 插入入库单主表（包含入库类型、关联信息和审计创建人）
-    const ScopeGuard = require('../../../authorization/ScopeGuard');
-    const ownerStamp = ScopeGuard.tryStampOwner(req, 'inventory_inbound');
-    const [inboundResult] = await connection.execute(
-      `INSERT INTO inventory_inbound
-       (inbound_no, inbound_date, inbound_type, reference_type, reference_id, reference_no, location_id, status, operator, remark, created_by, inspection_id, inspection_no)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        inbound_no,
-        inbound_date,
-        inbound_type,
-        reference_type,
-        reference_id,
-        reference_no,
-        warehouseId,
-        status,
-        operator,
-        remark,
-        ownerStamp.created_by,
-        mapped.inspection_id || null,
-        mapped.inspection_no || null,
-      ]
-    );
-
-    const inboundId = inboundResult.insertId;
-
-    // 批量预取所有物料信息（消除循环内 N+1 查询）
-    const inboundMaterialIds = items.map((i) => i.material_id);
-    const inboundMaterialInfoMap = await InventoryService.getBatchMaterialInfo(
-      inboundMaterialIds,
-      connection
-    );
-
-    // 插入入库单明细（创建路径不写库存）
-    for (const item of items) {
-      if (!item.material_id || !item.quantity || item.quantity <= 0) {
-        throw new Error('物料信息不完整或数量无效');
-      }
-
-      // 从批量预取结果获取物料的默认单位和仓库
-      const matInfo = inboundMaterialInfoMap.get(item.material_id);
-      const unitId = item.unit_id || matInfo.unitId;
-      // 核心破案：修复强制用物料默认库位覆盖手工选定隔离区库位的终极 Bug
-      const itemLocationId = item.location_id || warehouseId || matInfo.locationId;
-
-      await connection.execute(
-        'INSERT INTO inventory_inbound_items (inbound_id, material_id, quantity, unit_id, location_id, batch_number, remark) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [
-          inboundId,
-          item.material_id,
-          item.quantity,
-          unitId,
-          itemLocationId,
-          item.batch_number || null,
-          item.remark || null,
-        ]
-      );
-    }
-
-    await connection.commit();
     ResponseHandler.success(
       res,
       {
         message: '入库单创建成功',
-        data: {
-          id: inboundId,
-          inboundNo: inbound_no,
-        },
+        data: result,
       },
       '创建成功',
-      201
+      result.replayed ? 200 : 201
     );
   } catch (error) {
-    await connection.rollback();
     logger.error('创建入库单失败:', error);
-    const msg = error?.message || '创建入库单失败';
-    if (error.statusCode === 403) {
-      return ResponseHandler.forbidden(res, msg);
-    }
-    if (BusinessError.is(error)) {
-      return BusinessError.handleError(res, error, '创建入库单失败', ResponseHandler);
-    }
-    const isValidation =
-      /缺少必填|仅允许 draft\/confirmed|请使用状态接口|年度结存|必须关联|物料信息/.test(msg);
-    ResponseHandler.error(
+    return require('../../../services/business/InventoryCreateRequestService').handleError(
+      req,
       res,
-      isValidation ? msg : '创建入库单失败',
-      isValidation ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
-      isValidation ? 400 : 500,
-      error
+      error,
+      '创建入库单失败'
     );
-  } finally {
-    connection.release();
   }
 };
 
@@ -799,6 +668,7 @@ const updateInbound = async (req, res) => {
 
 const createInboundFromQuality = async (req, res) => {
   const connection = await db.pool.getConnection();
+  const ScopeGuard = require('../../../authorization/ScopeGuard');
   try {
     await connection.beginTransaction();
 
@@ -847,6 +717,23 @@ const createInboundFromQuality = async (req, res) => {
 
       inspectionContext = inspectionResult[0];
       InboundTransactionService.assertGenericInboundSource(inspectionContext);
+      const inspectionTaskId = inspectionContext.task_id || inspectionContext.reference_id;
+      if (
+        inspectionContext.inspection_type === 'final' &&
+        inspectionTaskId &&
+        !(await ScopeGuard.denyUnlessAccess(
+          res,
+          connection,
+          req,
+          'production_task',
+          inspectionTaskId,
+          '无权为该生产任务创建入库单',
+          { lock: true }
+        ))
+      ) {
+        await connection.rollback();
+        return;
+      }
       if (!['passed', 'partial', 'completed'].includes(inspectionContext.status)) {
         await connection.rollback();
         return ResponseHandler.error(
@@ -921,7 +808,6 @@ const createInboundFromQuality = async (req, res) => {
       }))
     );
     // 创建入库单（写入审计创建人 + 业务类型/来源，保证生产闭环）
-    const ScopeGuard = require('../../../authorization/ScopeGuard');
     const ownerStamp = ScopeGuard.tryStampOwner(req, 'inventory_inbound');
     const [inboundResult] = await connection.execute(
       `INSERT INTO inventory_inbound (

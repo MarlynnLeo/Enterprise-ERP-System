@@ -9,7 +9,7 @@
 <template>
   <div class="module-page outbound-container">
     <!-- 页面标题 -->
-    <PageHeader title="销售换货管理" subtitle="管理销售换货与处理">
+    <PageHeader title="销售换货" subtitle="管理销售换货与处理">
       <template #actions>
 <el-button v-permission="'sales:exchanges:create'" type="primary" :icon="Plus" @click="handleCreate">新增换货单</el-button>
       </template>

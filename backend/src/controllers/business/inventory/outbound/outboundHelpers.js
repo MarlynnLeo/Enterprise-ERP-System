@@ -558,7 +558,6 @@ const getTaskMaterialIssueRecords = async (req, res) => {
 
     // The inventory permission is not an object-level check.  Protect the
     // production task before exposing material usage and return quantities.
-    const ScopeGuard = require('../../../../authorization/ScopeGuard');
     if (
       !(await ScopeGuard.assertAccess(db.pool, req, 'production_task', normalizedTaskId, {
         accessMode: 'read',

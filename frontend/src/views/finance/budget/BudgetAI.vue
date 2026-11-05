@@ -3,9 +3,9 @@
     <!-- 页头卡片 -->
     <PageHeader title="AI预算建议" subtitle="基于统一 AI 大模型服务 · 智能预算编制 · 异常检测 · 优化建议">
       <template #actions>
-        <div class="token-stats flex-row gap-sm" v-if="usageStats.call_count > 0">
-          <el-tag type="primary" effect="plain" round>调用 <strong>{{ usageStats.call_count }}</strong> 次</el-tag>
-          <el-tag type="success" effect="plain" round>消耗 <strong>{{ formatTokens(usageStats.total_tokens) }}</strong> Tokens</el-tag>
+        <div class="token-stats flex-row gap-sm" v-if="usageStats.callCount > 0">
+          <el-tag type="primary" effect="plain" round>调用 <strong>{{ usageStats.callCount }}</strong> 次</el-tag>
+          <el-tag type="success" effect="plain" round>消耗 <strong>{{ formatTokens(usageStats.totalTokens) }}</strong> Tokens</el-tag>
         </div>
       </template>
     </PageHeader>
@@ -13,7 +13,8 @@
     <el-button v-if="budgetOptionsError" :loading="budgetOptionsLoading" @click="fetchBudgetList">重试加载预算</el-button>
 
     <!-- 功能标签页 -->
-    <el-tabs v-model="activeTab" type="border-card" class="ai-tabs">
+    <el-alert v-if="!canAnalyze" type="info" title="AI预算分析需要金额查看权限" :closable="false" />
+    <el-tabs v-else v-model="activeTab" type="border-card" class="ai-tabs">
 
       <!-- ==================== 智能预算建议 ==================== -->
       <el-tab-pane label="智能预算建议" name="recommendation">
@@ -32,7 +33,7 @@
         </div>
 
         <!-- AI思考动画 -->
-        <AiThinking v-if="loading.recommendation" text="AI正在分析历史数据并生成预算建议" />
+        <AiThinking v-if="loading.recommendation" text="AI正在分析历史数据并生成预算建议" @cancel="cancelAnalysis('recommendation')" />
 
         <div v-if="recommendation && !loading.recommendation">
           <!-- 汇总卡片 -->
@@ -40,35 +41,35 @@
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card gradient-blue">
                 <div class="stat-label">建议总预算</div>
-                <div class="stat-value">{{ formatMoney(recommendation.total_recommended_budget) }}</div>
+                <div class="stat-value">{{ formatMoney(recommendation.totalRecommendedBudget) }}</div>
               </el-card>
             </el-col>
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card gradient-purple">
                 <div class="stat-label">分析科目数</div>
-                <div class="stat-value">{{ recommendation.summary?.total_accounts || 0 }} <small>个</small></div>
+                <div class="stat-value">{{ recommendation.summary?.totalAccounts || 0 }} <small>个</small></div>
               </el-card>
             </el-col>
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card gradient-green">
                 <div class="stat-label">高置信度</div>
-                <div class="stat-value">{{ recommendation.summary?.high_confidence || 0 }} <small>个</small></div>
+                <div class="stat-value">{{ recommendation.summary?.highConfidence || 0 }} <small>个</small></div>
               </el-card>
             </el-col>
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card gradient-orange">
                 <div class="stat-label">数据来源</div>
-                <div class="stat-value-sm">{{ recommendation.data_source }}</div>
-                <div class="ai-model-tag"><el-icon class="icon-mid-sm"><Cpu /></el-icon> {{ recommendation.ai_model }}</div>
+                <div class="stat-value-sm">{{ recommendation.dataSource }}</div>
+                <div class="ai-model-tag"><el-icon class="icon-mid-sm"><Cpu /></el-icon> {{ recommendation.aiModel }}</div>
               </el-card>
             </el-col>
           </el-row>
 
           <!-- AI 整体分析 -->
-          <el-alert v-if="recommendation.overall_analysis" title="AI 整体分析" type="info"
-            :description="recommendation.overall_analysis" show-icon :closable="false" class="ai-alert" />
-          <el-alert v-if="recommendation.trend_analysis" title="趋势研判" type="success"
-            :description="recommendation.trend_analysis" show-icon :closable="false" class="ai-alert" />
+          <el-alert v-if="recommendation.overallAnalysis" title="AI 整体分析" type="info"
+            :description="recommendation.overallAnalysis" show-icon :closable="false" class="ai-alert" />
+          <el-alert v-if="recommendation.trendAnalysis" title="趋势研判" type="success"
+            :description="recommendation.trendAnalysis" show-icon :closable="false" class="ai-alert" />
 
           <!-- 图表区 -->
           <el-row :gutter="20" class="mt-md">
@@ -89,7 +90,7 @@
             <template #header>
               <div class="flex-between">
                 <span><el-icon class="icon-mid"><List /></el-icon> 科目预算建议明细</span>
-                <el-button v-permission="'finance:budgets:create'" type="success" size="small" @click="createBudgetFromAI" :loading="loading.createBudget" :disabled="!selectedRecs.length || loading.recommendation || recommendedYear !== recYear">
+                <el-button v-if="canCreateBudget" v-permission="'finance:budgets:create'" type="success" size="small" @click="createBudgetFromAI" :loading="loading.createBudget" :disabled="!selectedRecs.length || loading.recommendation || recommendedYear !== recYear">
                   <el-icon><Promotion /></el-icon> 一键生成预算 ({{ selectedRecs.length }}项)
                 </el-button>
               </div>
@@ -121,15 +122,15 @@
           </el-card>
 
           <!-- 风险提示 & 优化建议 -->
-          <el-row :gutter="20" class="mt-md" v-if="recommendation.risk_warnings?.length || recommendation.optimization_tips?.length">
-            <el-col :span="12" v-if="recommendation.risk_warnings?.length">
+          <el-row :gutter="20" class="mt-md" v-if="recommendation.riskWarnings?.length || recommendation.optimizationTips?.length">
+            <el-col :span="12" v-if="recommendation.riskWarnings?.length">
               <el-card shadow="hover" class="tip-card risk dashboard-card"><template #header><span><el-icon class="icon-mid-warning"><Warning /></el-icon> 风险提示</span></template>
-                <ul class="tip-list"><li v-for="(w, i) in recommendation.risk_warnings" :key="i">{{ w }}</li></ul>
+                <ul class="tip-list"><li v-for="(w, i) in recommendation.riskWarnings" :key="i">{{ w }}</li></ul>
               </el-card>
             </el-col>
-            <el-col :span="12" v-if="recommendation.optimization_tips?.length">
+            <el-col :span="12" v-if="recommendation.optimizationTips?.length">
               <el-card shadow="hover" class="tip-card success dashboard-card"><template #header><span><el-icon class="icon-mid-primary"><InfoFilled /></el-icon> 优化建议</span></template>
-                <ul class="tip-list"><li v-for="(t, i) in recommendation.optimization_tips" :key="i">{{ t }}</li></ul>
+                <ul class="tip-list"><li v-for="(t, i) in recommendation.optimizationTips" :key="i">{{ t }}</li></ul>
               </el-card>
             </el-col>
           </el-row>
@@ -155,20 +156,20 @@
           <UsageBadge :usage="anomalies?.usage" />
         </div>
 
-        <AiThinking v-if="loading.anomalies" text="AI正在扫描预算数据，识别异常模式" />
+        <AiThinking v-if="loading.anomalies" text="AI正在扫描预算数据，识别异常模式" @cancel="cancelAnalysis('anomalies')" />
 
         <div v-if="anomalies && !loading.anomalies">
           <el-row :gutter="20" class="summary-row">
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card gradient-blue">
                 <div class="stat-label">平均执行率</div>
-                <div class="stat-value">{{ anomalies.statistics?.mean_execution_rate || 0 }}%</div>
+                <div class="stat-value">{{ anomalies.statistics?.meanExecutionRate || 0 }}%</div>
               </el-card>
             </el-col>
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card gradient-red">
                 <div class="stat-label">风险评分</div>
-                <div class="stat-value">{{ anomalies.risk_score || 0 }}<small>/100</small></div>
+                <div class="stat-value">{{ anomalies.riskScore || 0 }}<small>/100</small></div>
               </el-card>
             </el-col>
             <el-col :span="6">
@@ -185,8 +186,8 @@
             </el-col>
           </el-row>
 
-          <el-alert v-if="anomalies.overall_assessment" title="AI 整体评估" type="warning"
-            :description="anomalies.overall_assessment" show-icon :closable="false" class="ai-alert" />
+          <el-alert v-if="anomalies.overallAssessment" title="AI 整体评估" type="warning"
+            :description="anomalies.overallAssessment" show-icon :closable="false" class="ai-alert" />
 
           <!-- 散点图 -->
           <el-card shadow="hover" class="mt-md"><template #header>执行率 vs 预算金额 散点分析</template>
@@ -227,9 +228,9 @@
             </el-table>
           </el-card>
 
-          <el-card v-if="anomalies.management_advice?.length" shadow="hover" class="mt-md tip-card info">
+          <el-card v-if="anomalies.managementAdvice?.length" shadow="hover" class="mt-md tip-card info">
             <template #header><span><el-icon class="icon-mid"><Memo /></el-icon> 管理层建议</span></template>
-            <ul class="tip-list"><li v-for="(a, i) in anomalies.management_advice" :key="i">{{ a }}</li></ul>
+            <ul class="tip-list"><li v-for="(a, i) in anomalies.managementAdvice" :key="i">{{ a }}</li></ul>
           </el-card>
         </div>
         <EmptyState v-else-if="!loading.anomalies" description="请选择预算并点击 AI 异常检测" />
@@ -253,7 +254,7 @@
           <UsageBadge :usage="optimization?.usage" />
         </div>
 
-        <AiThinking v-if="loading.optimization" text="AI正在评估预算健康度并制定调配方案" />
+        <AiThinking v-if="loading.optimization" text="AI正在评估预算健康度并制定调配方案" @cancel="cancelAnalysis('optimization')" />
 
         <div v-if="optimization && !loading.optimization">
           <el-row :gutter="20" class="summary-row">
@@ -266,29 +267,29 @@
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card gradient-green">
                 <div class="stat-label">可调配资金</div>
-                <div class="stat-value">{{ formatMoney(optimization.transferable_amount) }}</div>
+                <div class="stat-value">{{ formatMoney(optimization.transferableAmount) }}</div>
               </el-card>
             </el-col>
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card gradient-red">
                 <div class="stat-label">资金缺口</div>
-                <div class="stat-value">{{ formatMoney(optimization.shortfall_amount) }}</div>
+                <div class="stat-value">{{ formatMoney(optimization.shortfallAmount) }}</div>
               </el-card>
             </el-col>
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card gradient-blue">
                 <div class="stat-label">整体执行率</div>
-                <div class="stat-value">{{ optimization.summary?.overall_rate || 0 }}%</div>
-                <div class="ai-model-tag"><el-icon class="icon-mid-sm"><Cpu /></el-icon> {{ optimization.ai_model }}</div>
+                <div class="stat-value">{{ optimization.summary?.overallRate || 0 }}%</div>
+                <div class="ai-model-tag"><el-icon class="icon-mid-sm"><Cpu /></el-icon> {{ optimization.aiModel }}</div>
               </el-card>
             </el-col>
           </el-row>
 
-          <el-alert v-if="optimization.overall_analysis" title="AI 整体诊断" type="success"
-            :description="optimization.overall_analysis" show-icon :closable="false" class="ai-alert" />
+          <el-alert v-if="optimization.overallAnalysis" title="AI 整体诊断" type="success"
+            :description="optimization.overallAnalysis" show-icon :closable="false" class="ai-alert" />
 
           <!-- 桑基图 -->
-          <el-card v-if="optimization.sankey_data" shadow="hover" class="mt-md">
+          <el-card v-if="optimization.sankeyData" shadow="hover" class="mt-md">
             <template #header>资金调配流向图</template>
             <div ref="sankeyChart" class="chart-box-350"></div>
           </el-card>
@@ -324,8 +325,8 @@
           </el-card>
 
           <!-- 战略建议 -->
-          <el-row :gutter="16" class="mt-md" v-if="optimization.strategic_suggestions?.length">
-            <el-col :span="8" v-for="(s, i) in optimization.strategic_suggestions" :key="i">
+          <el-row :gutter="16" class="mt-md" v-if="optimization.strategicSuggestions?.length">
+            <el-col :span="8" v-for="(s, i) in optimization.strategicSuggestions" :key="i">
               <el-card shadow="hover" class="suggestion-card dashboard-card">
                 <div class="suggestion-header">
                   <span class="suggestion-title">{{ s.title }}</span>
@@ -357,48 +358,50 @@
           <UsageBadge :usage="comparison?.usage" />
         </div>
 
-        <AiThinking v-if="loading.comparison" text="AI正在对比两个年度的预算执行数据" />
+        <AiThinking v-if="loading.comparison" text="AI正在对比两个年度的预算执行数据" @cancel="cancelAnalysis('comparison')" />
 
         <div v-if="comparison && !loading.comparison">
           <el-row :gutter="20" class="summary-row">
             <el-col :span="6"><el-card shadow="hover" class="stat-card gradient-blue">
               <div class="stat-label">{{ cmpYear1 }}年总预算</div>
-              <div class="stat-value-sm">{{ formatMoney(comparison.summary?.year1_total_budget) }}</div>
+              <div class="stat-value-sm">{{ formatMoney(comparison.summary?.year1TotalBudget) }}</div>
             </el-card></el-col>
             <el-col :span="6"><el-card shadow="hover" class="stat-card gradient-purple">
               <div class="stat-label">{{ cmpYear2 }}年总预算</div>
-              <div class="stat-value-sm">{{ formatMoney(comparison.summary?.year2_total_budget) }}</div>
+              <div class="stat-value-sm">{{ formatMoney(comparison.summary?.year2TotalBudget) }}</div>
             </el-card></el-col>
             <el-col :span="6"><el-card shadow="hover" class="stat-card gradient-green">
               <div class="stat-label">对比科目数</div>
-              <div class="stat-value">{{ comparison.summary?.total_accounts || 0 }} <small>个</small></div>
+              <div class="stat-value">{{ comparison.summary?.totalAccounts || 0 }} <small>个</small></div>
             </el-card></el-col>
             <el-col :span="6"><el-card shadow="hover" class="stat-card gradient-orange">
               <div class="stat-label">关键变化</div>
-              <div class="stat-value">{{ comparison.key_changes?.length || 0 }} <small>项</small></div>
+              <div class="stat-value">{{ comparison.keyChanges?.length || 0 }} <small>项</small></div>
             </el-card></el-col>
           </el-row>
 
-          <el-alert v-if="comparison.overall_comparison" title="AI 对比分析" type="info"
-            :description="comparison.overall_comparison" show-icon :closable="false" class="ai-alert" />
+          <el-alert v-if="comparison.comparisonScope?.description" title="年度比较口径" type="info"
+            :description="comparison.comparisonScope.description" :closable="false" />
+          <el-alert v-if="comparison.overallComparison" title="AI 对比分析" type="info"
+            :description="comparison.overallComparison" show-icon :closable="false" class="ai-alert" />
 
           <el-card shadow="hover" class="mt-md"><template #header>年度预算对比图</template>
             <div ref="comparisonBarChart" class="chart-box-380"></div>
           </el-card>
 
           <el-row :gutter="20" class="mt-md">
-            <el-col :span="12" v-if="comparison.key_changes?.length">
+            <el-col :span="12" v-if="comparison.keyChanges?.length">
               <el-card shadow="hover" class="tip-card info dashboard-card"><template #header><span><el-icon class="icon-mid"><Refresh /></el-icon> 关键变化</span></template>
-                <div v-for="(c, i) in comparison.key_changes" :key="i" class="change-item">
-                  <el-tag size="small" :type="c.change_type === '大幅增长' ? 'danger' : c.change_type === '大幅下降' ? 'success' : 'info'">{{ c.change_type }}</el-tag>
+                <div v-for="(c, i) in comparison.keyChanges" :key="i" class="change-item">
+                  <el-tag size="small" :type="c.changeType === '大幅增长' ? 'danger' : c.changeType === '大幅下降' ? 'success' : 'info'">{{ c.changeType }}</el-tag>
                   <strong>{{ c.accountName }}</strong>: {{ c.description }}
                 </div>
               </el-card>
             </el-col>
             <el-col :span="12">
-              <el-card shadow="hover" class="tip-card success dashboard-card" v-if="comparison.trend_insights?.length">
+              <el-card shadow="hover" class="tip-card success dashboard-card" v-if="comparison.trendInsights?.length">
                 <template #header><span><el-icon class="icon-mid"><TrendCharts /></el-icon> 趋势洞察</span></template>
-                <ul class="tip-list"><li v-for="(t, i) in comparison.trend_insights" :key="i">{{ t }}</li></ul>
+                <ul class="tip-list"><li v-for="(t, i) in comparison.trendInsights" :key="i">{{ t }}</li></ul>
               </el-card>
               <el-card shadow="hover" class="tip-card risk mt-md dashboard-card" v-if="comparison.recommendations?.length">
                 <template #header><span><el-icon class="icon-mid-primary"><InfoFilled /></el-icon> 改进建议</span></template>
@@ -428,25 +431,25 @@
           <UsageBadge :usage="report?.usage" />
         </div>
 
-        <AiThinking v-if="loading.report" text="AI正在全面分析预算数据并生成综合报告" />
+        <AiThinking v-if="loading.report" text="AI正在全面分析预算数据并生成综合报告" @cancel="cancelAnalysis('report')" />
 
         <div v-if="report && !loading.report" class="report-container">
           <!-- 管理层摘要 -->
           <el-card shadow="hover" class="report-section">
             <template #header><span class="report-header"><el-icon class="icon-mid"><Stamp /></el-icon> 管理层摘要</span>
-              <el-tag :type="report.report?.health_level === '健康' || report.report?.health_level === '良好' ? 'success' : report.report?.health_level === '一般' ? 'warning' : 'danger'" effect="dark">
-                健康度 {{ report.report?.health_score }}/100 · {{ report.report?.health_level }}
+              <el-tag :type="report.report?.healthLevel === '健康' || report.report?.healthLevel === '良好' ? 'success' : report.report?.healthLevel === '一般' ? 'warning' : 'danger'" effect="dark">
+                健康度 {{ report.report?.healthScore }}/100 · {{ report.report?.healthLevel }}
               </el-tag>
             </template>
-            <p class="report-text">{{ report.report?.executive_summary }}</p>
+            <p class="report-text">{{ report.report?.executiveSummary }}</p>
           </el-card>
 
           <!-- 分析章节 -->
           <el-card v-for="(sec, i) in report.report?.sections" :key="i" shadow="hover" class="report-section">
             <template #header><span class="report-header"><el-icon class="icon-mid"><Document /></el-icon> {{ sec.title }}</span></template>
             <p class="report-text">{{ sec.content }}</p>
-            <div v-if="sec.key_metrics?.length" class="metrics-row">
-              <div v-for="(m, j) in sec.key_metrics" :key="j" class="metric-item">
+            <div v-if="sec.keyMetrics?.length" class="metrics-row">
+              <div v-for="(m, j) in sec.keyMetrics" :key="j" class="metric-item">
                 <span class="metric-label">{{ m.label }}</span>
                 <span class="metric-value" :class="m.status === '危险' ? 'text-red' : m.status === '警告' ? 'text-orange' : 'text-green'">{{ m.value }}</span>
               </div>
@@ -468,9 +471,9 @@
           </el-card>
 
           <!-- 行动计划 -->
-          <el-card v-if="report.report?.action_plan?.length" shadow="hover" class="report-section">
+          <el-card v-if="report.report?.actionPlan?.length" shadow="hover" class="report-section">
             <template #header><span class="report-header"><el-icon class="icon-mid"><List /></el-icon> 行动计划</span></template>
-            <el-table :data="report.report.action_plan" border stripe size="small">
+            <el-table :data="report.report.actionPlan" border stripe size="small">
               <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="优先级" width="80">
                 <template #default="{ row }"><el-tag :type="row.priority === '紧急' ? 'danger' : row.priority === '重要' ? 'warning' : 'info'" size="small" effect="dark">{{ row.priority }}</el-tag></template>
@@ -495,10 +498,12 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, watch, onMounted, onBeforeUnmount, nextTick, h } from 'vue'
+import { ref, computed, watch, onMounted, onDeactivated, onBeforeUnmount, nextTick, h } from 'vue'
 import { useRouter } from 'vue-router'
 import { financeApi } from '@/api/finance'
 import { loadBudgetOptions } from '@/utils/budgetOptions'
+import { useAuthStore } from '@/stores/auth'
+import { canViewMaterialPrices, canMaintainMaterialPrices } from '@/utils/priceVisibility'
 import { API_CONFIG } from '@/config/app'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -520,6 +525,10 @@ import { echarts } from '@/utils/echartsCore'
 import { alphaColor, getCssTokenValue } from '@/utils/designTokens'
 
 const router = useRouter()
+const auth = useAuthStore()
+const hasPermission = code => auth.hasPermission(code)
+const canAnalyze = computed(() => canViewMaterialPrices(hasPermission) || hasPermission('inventory:value:view'))
+const canCreateBudget = computed(() => canAnalyze.value && hasPermission('finance:budgets:create') && canMaintainMaterialPrices(hasPermission))
 
 // ==================== 小组件 ====================
 const AiThinking = (props) => {
@@ -550,16 +559,17 @@ const AiThinking = (props) => {
       h('div', { class: 'ai-progress-bar' }, [
         h('div', { class: 'ai-progress-fill' }),
       ]),
+      h('button', { type: 'button', class: 'ai-cancel', onClick: props.onCancel }, '取消分析'),
     ]),
   ])
 }
-AiThinking.props = ['text']
+AiThinking.props = ['text', 'onCancel']
 
 const UsageBadge = (props) => {
   if (!props.usage) return null
   return h('div', { class: 'usage-badge' }, [
-    h('span', null, `Token: ${props.usage.total_tokens || 0}`),
-    h('span', null, `(推理:${props.usage.reasoning_tokens || 0})`),
+    h('span', null, `Token: ${props.usage.totalTokens || 0}`),
+    h('span', null, `(推理:${props.usage.reasoningTokens || 0})`),
   ])
 }
 UsageBadge.props = ['usage']
@@ -572,7 +582,7 @@ const budgetList = ref([])
 const budgetOptionsLoading = ref(false)
 const budgetOptionsError = ref(false)
 let budgetOptionsVersion = 0
-const usageStats = ref({ call_count: 0, total_tokens: 0 })
+const usageStats = ref({ callCount: 0, totalTokens: 0 })
 const selectedRecs = ref([])
 const recTableRef = ref(null)
 
@@ -591,7 +601,31 @@ const comparison = ref(null)
 const reportBudgetId = ref('')
 const report = ref(null)
 const analysisVersions = { anomalies: 0, optimization: 0, comparison: 0, report: 0 }
+const analysisControllers = new Map()
+const abortAnalysisRequest = key => {
+  analysisControllers.get(key)?.abort()
+  analysisControllers.delete(key)
+}
+const beginAnalysisRequest = key => {
+  abortAnalysisRequest(key)
+  const controller = new AbortController()
+  analysisControllers.set(key, controller)
+  return controller
+}
+const releaseAnalysisRequest = (key, controller) => {
+  if (analysisControllers.get(key) === controller) analysisControllers.delete(key)
+}
+const cancelAnalysis = key => {
+  abortAnalysisRequest(key)
+  if (key === 'recommendation') recommendationVersion++
+  else analysisVersions[key]++
+  loading.value[key] = false
+}
+const cancelAllAnalysis = () => {
+  for (const key of ['recommendation', ...Object.keys(analysisVersions)]) cancelAnalysis(key)
+}
 watch(recYear, () => {
+  abortAnalysisRequest('recommendation')
   recommendationVersion += 1
   loading.value.recommendation = false
   recommendation.value = null
@@ -602,8 +636,18 @@ for (const [key, source, result] of [
   ['anomalies', anomalyBudgetId, anomalies], ['optimization', optBudgetId, optimization],
   ['comparison', () => [cmpYear1.value, cmpYear2.value], comparison], ['report', reportBudgetId, report],
 ]) {
-  watch(source, () => { analysisVersions[key] += 1; result.value = null; loading.value[key] = false })
+  watch(source, () => { abortAnalysisRequest(key); analysisVersions[key] += 1; result.value = null; loading.value[key] = false })
 }
+watch(canAnalyze, allowed => {
+  if (allowed) return
+  cancelAllAnalysis()
+  recommendationVersion++
+  recommendation.value = anomalies.value = optimization.value = comparison.value = report.value = null
+  recommendedYear.value = null
+  selectedRecs.value = []
+  for (const key of Object.keys(analysisVersions)) analysisVersions[key]++
+  for (const key of Object.keys(loading.value)) loading.value[key] = false
+}, { flush: 'sync' })
 
 // 图表引用
 const recBarChart = ref(null)
@@ -638,7 +682,7 @@ const formatTokens = (n) => n >= 10000 ? (n / 10000).toFixed(1) + '万' : n
 const fetchUsageStats = async () => {
   try {
     const res = await financeApi.budgets.getAiUsageStats()
-    usageStats.value = res.data || { call_count: 0, total_tokens: 0 }
+    usageStats.value = res.data || { callCount: 0, totalTokens: 0 }
   } catch { /* 静默 */ }
 }
 
@@ -687,7 +731,7 @@ const renderRecCharts = () => {
 }
 
 const renderAnomalyChart = () => {
-  const scatter = anomalies.value?.scatter_data || []
+  const scatter = anomalies.value?.scatterData || []
   if (!scatter.length) return
   nextTick(() => {
     const chart = initChart(anomalyScatterChart.value)
@@ -707,7 +751,7 @@ const renderHealthGauge = () => {
   nextTick(() => {
     const chart = initChart(healthGaugeChart.value)
     if (!chart) return
-    const score = optimization.value.health_score || 0
+    const score = optimization.value.healthScore || 0
     chart.setOption({
       series: [{
         type: 'gauge', radius: '90%', startAngle: 200, endAngle: -20,
@@ -715,7 +759,7 @@ const renderHealthGauge = () => {
         axisLine: { lineStyle: { width: 15, color: [[0.3, getCssTokenValue('danger')], [0.5, getCssTokenValue('warning')], [0.7, getCssTokenValue('primary')], [1, getCssTokenValue('success')]] } },
         axisTick: { show: false }, splitLine: { show: false }, axisLabel: { show: false },
         pointer: { width: 4, length: '60%' },
-        detail: { formatter: `${score}\n${optimization.value.health_level}`, fontSize: 16, offsetCenter: [0, '60%'], color: 'auto' },
+        detail: { formatter: `${score}\n${optimization.value.healthLevel}`, fontSize: 16, offsetCenter: [0, '60%'], color: 'auto' },
         data: [{ value: score }],
       }],
     })
@@ -723,7 +767,7 @@ const renderHealthGauge = () => {
 }
 
 const renderSankeyChart = () => {
-  const sk = optimization.value?.sankey_data
+  const sk = optimization.value?.sankeyData
   if (!sk) return
   nextTick(() => {
     const chart = initChart(sankeyChart.value)
@@ -742,7 +786,7 @@ const renderSankeyChart = () => {
 }
 
 const renderComparisonChart = () => {
-  const data = comparison.value?.comparison_data || []
+  const data = comparison.value?.comparisonData || []
   if (!data.length) return
   nextTick(() => {
     const chart = initChart(comparisonBarChart.value)
@@ -754,10 +798,10 @@ const renderComparisonChart = () => {
       xAxis: { type: 'category', data: data.map(d => d.name), axisLabel: { rotate: 30, fontSize: 11 } },
       yAxis: { type: 'value', axisLabel: { formatter: v => '¥' + (v >= 10000 ? (v/10000).toFixed(0)+'万' : v) } },
       series: [
-        { name: `${cmpYear1.value}预算`, type: 'bar', data: data.map(d => d.y1_budget || 0), itemStyle: { color: getCssTokenValue('primary') } },
-        { name: `${cmpYear1.value}实际`, type: 'bar', data: data.map(d => d.y1_used || 0), itemStyle: { color: getCssTokenValue('border') } },
-        { name: `${cmpYear2.value}预算`, type: 'bar', data: data.map(d => d.y2_budget || 0), itemStyle: { color: getCssTokenValue('success') } },
-        { name: `${cmpYear2.value}实际`, type: 'bar', data: data.map(d => d.y2_used || 0), itemStyle: { color: getCssTokenValue('borderLight') } },
+        { name: `${cmpYear1.value}预算`, type: 'bar', data: data.map(d => d.y1Budget || 0), itemStyle: { color: getCssTokenValue('primary') } },
+        { name: `${cmpYear1.value}实际`, type: 'bar', data: data.map(d => d.y1Used || 0), itemStyle: { color: getCssTokenValue('border') } },
+        { name: `${cmpYear2.value}预算`, type: 'bar', data: data.map(d => d.y2Budget || 0), itemStyle: { color: getCssTokenValue('success') } },
+        { name: `${cmpYear2.value}实际`, type: 'bar', data: data.map(d => d.y2Used || 0), itemStyle: { color: getCssTokenValue('borderLight') } },
       ],
     })
   })
@@ -780,14 +824,15 @@ const fetchBudgetList = async () => {
 }
 
 const fetchRecommendation = async () => {
-  if (loading.value.createBudget || loading.value.recommendation || !/^\d{4}$/.test(recYear.value)) return
+  if (!canAnalyze.value || loading.value.createBudget || loading.value.recommendation || !/^\d{4}$/.test(recYear.value)) return
   const year = recYear.value
   const version = ++recommendationVersion
+  const controller = beginAnalysisRequest('recommendation')
   selectedRecs.value = []
   recommendedYear.value = null
   loading.value.recommendation = true; recommendation.value = null
   try {
-    const res = await financeApi.budgets.getAiRecommendation({ year }, AI_TIMEOUT)
+    const res = await financeApi.budgets.getAiRecommendation({ year }, { ...AI_TIMEOUT, signal: controller.signal })
     if (version !== recommendationVersion || year !== recYear.value) return
     recommendation.value = res.data
     recommendedYear.value = year
@@ -799,12 +844,12 @@ const fetchRecommendation = async () => {
     ElMessage.error('AI 预算建议生成失败: ' + (getApiErrorMessage(e, '未知错误')))
     console.error(e)
   }
-  finally { if (version === recommendationVersion) loading.value.recommendation = false }
+  finally { if (version === recommendationVersion) loading.value.recommendation = false; releaseAnalysisRequest('recommendation', controller) }
 }
 
 // 一键生成预算到预算管理
 const createBudgetFromAI = async () => {
-  if (loading.value.createBudget || loading.value.recommendation || recommendedYear.value !== recYear.value) return
+  if (!canCreateBudget.value || loading.value.createBudget || loading.value.recommendation || recommendedYear.value !== recYear.value) return
   if (!selectedRecs.value.length) {
     ElMessage.warning('请先勾选需要纳入预算的科目')
     return
@@ -822,6 +867,10 @@ const createBudgetFromAI = async () => {
       { type: 'info', confirmButtonText: '生成预算', cancelButtonText: '取消' }
     )
   } catch { loading.value.createBudget = false; return }
+  if (!canCreateBudget.value || recommendedYear.value !== year) {
+    loading.value.createBudget = false
+    return
+  }
   try {
     const res = await financeApi.budgets.createFromAi({
       budgetYear: parseInt(year),
@@ -845,12 +894,14 @@ const createBudgetFromAI = async () => {
 }
 
 const fetchAnomalies = async () => {
+  if (!canAnalyze.value) return
   if (!anomalyBudgetId.value || loading.value.anomalies) return
   const version = ++analysisVersions.anomalies
+  const controller = beginAnalysisRequest('anomalies')
   const budgetId = anomalyBudgetId.value
   loading.value.anomalies = true; anomalies.value = null
   try {
-    const res = await financeApi.budgets.getAiAnomalies(budgetId, AI_TIMEOUT)
+    const res = await financeApi.budgets.getAiAnomalies(budgetId, { ...AI_TIMEOUT, signal: controller.signal })
     if (version !== analysisVersions.anomalies || budgetId !== anomalyBudgetId.value) return
     anomalies.value = res.data
     const count = res.data?.summary?.total || 0
@@ -858,55 +909,61 @@ const fetchAnomalies = async () => {
     renderAnomalyChart()
     fetchUsageStats()
   } catch (e) { if (version === analysisVersions.anomalies) ElMessage.error('AI 异常检测失败: ' + getApiErrorMessage(e, '未知错误')) }
-  finally { if (version === analysisVersions.anomalies) loading.value.anomalies = false }
+  finally { if (version === analysisVersions.anomalies) loading.value.anomalies = false; releaseAnalysisRequest('anomalies', controller) }
 }
 
 const fetchOptimization = async () => {
+  if (!canAnalyze.value) return
   if (!optBudgetId.value || loading.value.optimization) return
   const version = ++analysisVersions.optimization
+  const controller = beginAnalysisRequest('optimization')
   const budgetId = optBudgetId.value
   loading.value.optimization = true; optimization.value = null
   try {
-    const res = await financeApi.budgets.getAiOptimization(budgetId, AI_TIMEOUT)
+    const res = await financeApi.budgets.getAiOptimization(budgetId, { ...AI_TIMEOUT, signal: controller.signal })
     if (version !== analysisVersions.optimization || budgetId !== optBudgetId.value) return
     optimization.value = res.data
-    ElMessage.success(`AI 评估完成: 健康度 ${res.data?.health_score || 0}分 (${res.data?.health_level || ''})`)
+    ElMessage.success(`AI 评估完成: 健康度 ${res.data?.healthScore || 0}分 (${res.data?.healthLevel || ''})`)
     renderHealthGauge()
     renderSankeyChart()
     fetchUsageStats()
   } catch (e) { if (version === analysisVersions.optimization) ElMessage.error('AI 优化分析失败: ' + getApiErrorMessage(e, '未知错误')) }
-  finally { if (version === analysisVersions.optimization) loading.value.optimization = false }
+  finally { if (version === analysisVersions.optimization) loading.value.optimization = false; releaseAnalysisRequest('optimization', controller) }
 }
 
 const fetchComparison = async () => {
+  if (!canAnalyze.value) return
   if (loading.value.comparison || !/^\d{4}$/.test(cmpYear1.value) || !/^\d{4}$/.test(cmpYear2.value)) return
   const version = ++analysisVersions.comparison
+  const controller = beginAnalysisRequest('comparison')
   const year1 = cmpYear1.value, year2 = cmpYear2.value
   loading.value.comparison = true; comparison.value = null
   try {
-    const res = await financeApi.budgets.getAiYearComparison({ year1, year2 }, AI_TIMEOUT)
+    const res = await financeApi.budgets.getAiYearComparison({ year1, year2 }, { ...AI_TIMEOUT, signal: controller.signal })
     if (version !== analysisVersions.comparison || year1 !== cmpYear1.value || year2 !== cmpYear2.value) return
     comparison.value = res.data
     ElMessage.success(`AI 已完成${cmpYear1.value}vs${cmpYear2.value}对比分析`)
     renderComparisonChart()
     fetchUsageStats()
   } catch (e) { if (version === analysisVersions.comparison) ElMessage.error('AI 年度对比失败: ' + getApiErrorMessage(e, '未知错误')) }
-  finally { if (version === analysisVersions.comparison) loading.value.comparison = false }
+  finally { if (version === analysisVersions.comparison) loading.value.comparison = false; releaseAnalysisRequest('comparison', controller) }
 }
 
 const fetchReport = async () => {
+  if (!canAnalyze.value) return
   if (!reportBudgetId.value || loading.value.report) return
   const version = ++analysisVersions.report
+  const controller = beginAnalysisRequest('report')
   const budgetId = reportBudgetId.value
   loading.value.report = true; report.value = null
   try {
-    const res = await financeApi.budgets.getAiComprehensiveReport(budgetId, AI_TIMEOUT)
+    const res = await financeApi.budgets.getAiComprehensiveReport(budgetId, { ...AI_TIMEOUT, signal: controller.signal })
     if (version !== analysisVersions.report || budgetId !== reportBudgetId.value) return
     report.value = res.data
     ElMessage.success('AI 综合报告已生成')
     fetchUsageStats()
   } catch (e) { if (version === analysisVersions.report) ElMessage.error('AI 综合报告失败: ' + getApiErrorMessage(e, '未知错误')) }
-  finally { if (version === analysisVersions.report) loading.value.report = false }
+  finally { if (version === analysisVersions.report) loading.value.report = false; releaseAnalysisRequest('report', controller) }
 }
 
 // 统一的 resize 处理函数
@@ -930,7 +987,9 @@ onMounted(() => {
   window.addEventListener('resize', handleResize)
 })
 
+onDeactivated(cancelAllAnalysis)
 onBeforeUnmount(() => {
+  cancelAllAnalysis()
   budgetOptionsVersion += 1
   recommendationVersion += 1
   for (const key of Object.keys(analysisVersions)) analysisVersions[key] += 1
@@ -953,6 +1012,7 @@ onBeforeUnmount(() => {
 <style scoped>
 /* ===== 全局容器（匹配生产看板） ===== */
 .budget-ai-container { padding: 20px; }
+.ai-cancel { margin-top: 10px; padding: 4px 12px; border: 1px solid var(--color-border); border-radius: 4px; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
 
 /* ===== 页头布局 ===== */
 .header-card { margin-bottom: 20px; }

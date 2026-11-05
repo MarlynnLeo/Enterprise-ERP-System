@@ -6,134 +6,12 @@
  */
 
 const { logger } = require('../../utils/logger');
+const { appendTransactionTypeFilter } = require('./filters');
 const db = require('../../config/db');
 const { toLocalDateString } = require('../../utils/dateUtils');
-
-function appendTransactionTypeFilter(whereParts, params, alias, transactionType) {
-  if (!transactionType) return;
-  const qualifiedColumn = alias ? `${alias}.transaction_type` : 'transaction_type';
-  if (Array.isArray(transactionType)) {
-    const normalizedTypes = transactionType.filter(Boolean);
-    if (normalizedTypes.length === 0) return;
-    whereParts.value += ` AND ${qualifiedColumn} IN (${normalizedTypes.map(() => '?').join(',')})`;
-    params.push(...normalizedTypes);
-    return;
-  }
-  whereParts.value += ` AND ${qualifiedColumn} = ?`;
-  params.push(transactionType);
-}
+const { getMonthRange } = require('../../utils/dateOnly');
 
 class CashReportsModel {
-  /**
-   * 现金流预测
-   */
-  static async getCashFlowForecast(startDate, endDate) {
-    // 获取当前银行账户余额
-    const [bankAccounts] = await db.pool.execute(
-      'SELECT id, bank_name, account_name, account_number, currency_code, current_balance FROM bank_accounts WHERE is_active = true'
-    );
-
-    // 获取未来期间的应收账款
-    const [receivables] = await db.pool.execute(
-      `SELECT
-        DATE(due_date) as date,
-        SUM(balance_amount) as amount,
-        'AR' as type,
-        '应收账款' as description
-      FROM ar_invoices
-      WHERE status != '已付款' AND status != '已取消' AND due_date BETWEEN ? AND ?
-      GROUP BY DATE(due_date)`,
-      [startDate, endDate]
-    );
-
-    // 获取未来期间的应付账款
-    const [payables] = await db.pool.execute(
-      `SELECT
-        DATE(due_date) as date,
-        SUM(balance_amount) as amount,
-        'AP' as type,
-        '应付账款' as description
-      FROM ap_invoices
-      WHERE status != '已付款' AND status != '已取消' AND due_date BETWEEN ? AND ?
-      GROUP BY DATE(due_date)`,
-      [startDate, endDate]
-    );
-
-    const [plannedTransactions] = await db.pool.execute(
-      `SELECT
-        DATE(transaction_date) as date,
-        amount,
-        transaction_type as type,
-        description
-      FROM planned_transactions
-      WHERE transaction_date BETWEEN ? AND ?
-        AND status IN ('planned', 'approved')`,
-      [startDate, endDate]
-    );
-
-    // 合并所有现金流数据
-    const cashFlows = [...receivables, ...payables, ...plannedTransactions].sort(
-      (a, b) => new Date(a.date) - new Date(b.date)
-    );
-
-    // 计算每日现金流余额
-    let currentBalance = bankAccounts.reduce(
-      (sum, account) => sum + parseFloat(account.current_balance),
-      0
-    );
-
-    const dailyCashFlows = [];
-    const currentDate = new Date(startDate);
-    const endDateObj = new Date(endDate);
-
-    while (currentDate <= endDateObj) {
-      const dateStr = toLocalDateString(currentDate);
-      const dayFlows = cashFlows.filter((flow) => flow.date === dateStr);
-
-      let inflow = 0;
-      let outflow = 0;
-
-      dayFlows.forEach((flow) => {
-        if (
-          flow.type === 'AR' ||
-          flow.type === '存款' ||
-          flow.type === '转入' ||
-          flow.type === '利息'
-        ) {
-          inflow += parseFloat(flow.amount);
-        } else {
-          outflow += parseFloat(flow.amount);
-        }
-      });
-
-      const netFlow = inflow - outflow;
-      currentBalance += netFlow;
-
-      dailyCashFlows.push({
-        date: dateStr,
-        inflow,
-        outflow,
-        netFlow,
-        balance: currentBalance,
-        details: dayFlows,
-      });
-
-      currentDate.setDate(currentDate.getDate() + 1);
-    }
-
-    return {
-      startDate,
-      endDate,
-      initialBalance: bankAccounts.reduce(
-        (sum, account) => sum + parseFloat(account.current_balance),
-        0
-      ),
-      finalBalance: currentBalance,
-      accounts: bankAccounts,
-      dailyCashFlows,
-    };
-  }
-
   /**
    * 获取交易统计
    */
@@ -268,13 +146,9 @@ class CashReportsModel {
       `);
 
       // 计算本月的开始和结束日期
-      const now = new Date();
-      const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
-        .toISOString()
-        .slice(0, 10);
-      const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0)
-        .toISOString()
-        .slice(0, 10);
+      const { start: firstDayOfMonth, end: lastDayOfMonth } = getMonthRange(
+        toLocalDateString().slice(0, 7)
+      );
 
       // 获取本月的收入和支出统计
       const [monthlyStats] = await db.pool.execute(

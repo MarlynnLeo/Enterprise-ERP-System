@@ -1,6 +1,7 @@
 /**
  * 头像特效配置
  * 已移除金光圣环，默认特效为彩虹星芒。
+ * glow：与特效图主色一致的背景柔光色，由 DecorativeAvatarFrame 渲染。
  */
 
 export const DEFAULT_AVATAR_FRAME = 'rainbow-star'
@@ -37,6 +38,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '彩虹', '星光', '梦幻'],
     variant: 'image-frame',
     image: '/avatar-frames/rainbow-star.png',
+    glow: '#A78BFA',
     motion: 'breath',
     avatarRatio: 0.64,
     featured: true
@@ -48,6 +50,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '月光', '星光'],
     variant: 'image-frame',
     image: '/avatar-frames/silver-moon.png',
+    glow: '#93C5FD',
     motion: 'slow-spin',
     avatarRatio: 0.64,
     featured: true
@@ -59,6 +62,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '火焰', '华丽'],
     variant: 'image-frame',
     image: '/avatar-frames/flame-phoenix.png',
+    glow: '#F97316',
     motion: 'breath',
     avatarRatio: 0.62,
     featured: true
@@ -70,6 +74,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '海洋', '宝石'],
     variant: 'image-frame',
     image: '/avatar-frames/ocean-crystal.png',
+    glow: '#0EA5E9',
     motion: 'slow-spin',
     avatarRatio: 0.64,
     featured: true
@@ -81,6 +86,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '藤蔓', '自然'],
     variant: 'image-frame',
     image: '/avatar-frames/emerald-vine.png',
+    glow: '#22C55E',
     motion: 'breath',
     avatarRatio: 0.64,
     featured: true
@@ -92,6 +98,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '霓虹', '科技'],
     variant: 'image-frame',
     image: '/avatar-frames/neon-prism.png',
+    glow: '#D946EF',
     motion: 'slow-spin',
     avatarRatio: 0.64,
     featured: true
@@ -103,6 +110,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '皇冠', '金色', '华丽'],
     variant: 'image-frame',
     image: '/avatar-frames/royal-crown.png',
+    glow: '#F59E0B',
     // 皇冠非对称，不用整图旋转
     motion: 'breath',
     avatarRatio: 0.66,
@@ -115,6 +123,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '星河', '科技', '梦幻'],
     variant: 'image-frame',
     image: '/avatar-frames/galaxy-orbit.png',
+    glow: '#6366F1',
     motion: 'slow-spin',
     avatarRatio: 0.64,
     featured: true
@@ -126,6 +135,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '樱花', '自然', '梦幻'],
     variant: 'image-frame',
     image: '/avatar-frames/sakura-dream.png',
+    glow: '#F472B6',
     // 樱花非对称，呼吸即可
     motion: 'breath',
     avatarRatio: 0.66,
@@ -138,6 +148,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '冰晶', '宝石', '梦幻'],
     variant: 'image-frame',
     image: '/avatar-frames/ice-crystal.png',
+    glow: '#67E8F9',
     motion: 'slow-spin',
     avatarRatio: 0.64,
     featured: true
@@ -149,6 +160,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '赛博', '科技', '霓虹'],
     variant: 'image-frame',
     image: '/avatar-frames/cyber-blue.png',
+    glow: '#3B82F6',
     motion: 'slow-spin',
     avatarRatio: 0.64,
     featured: true
@@ -161,6 +173,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '熔岩', '火焰', '华丽'],
     variant: 'image-frame',
     image: '/avatar-frames/lava-dragon.png',
+    glow: '#EF4444',
     motion: 'breath',
     avatarRatio: 0.62,
     featured: true
@@ -172,6 +185,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '羽翼', '宝石', '华丽'],
     variant: 'image-frame',
     image: '/avatar-frames/pearl-wings.png',
+    glow: '#FCD34D',
     motion: 'breath',
     avatarRatio: 0.64,
     featured: true
@@ -183,6 +197,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '竹叶', '自然', '清新'],
     variant: 'image-frame',
     image: '/avatar-frames/jade-bamboo.png',
+    glow: '#10B981',
     motion: 'breath',
     avatarRatio: 0.64,
     featured: true
@@ -194,6 +209,7 @@ export const AVATAR_FRAME_OPTIONS = Object.freeze([
     tags: ['图片框', '魔法', '宝石', '梦幻'],
     variant: 'image-frame',
     image: '/avatar-frames/purple-magic.png',
+    glow: '#A855F7',
     motion: 'slow-spin',
     avatarRatio: 0.64,
     featured: true

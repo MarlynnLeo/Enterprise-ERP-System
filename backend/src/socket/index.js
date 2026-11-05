@@ -12,7 +12,8 @@ const { createCorsOptions } = require('../config/cors');
 const { verifyAccessToken } = require('../config/jwtEnhanced');
 const PermissionService = require('../services/PermissionService');
 const { PermissionUtils } = require('../utils/authUtils');
-const { normalizeAvatarUrl } = require('../utils/avatarUrl');
+const { normalizeId } = require('../utils/safeParseId');
+const ChatMessageService = require('../services/ChatMessageService');
 
 let io = null;
 // userId -> Set<socketId> 的映射，支持多端登录
@@ -21,8 +22,6 @@ const allowLegacyAccessTokens =
   process.env.NODE_ENV !== 'production' && process.env.ALLOW_LEGACY_ACCESS_TOKENS === 'true';
 const CHAT_ACCESS_PERMISSIONS = ['chat:access', 'system:notifications'];
 const CHAT_SEND_PERMISSIONS = ['chat:send', 'chat:access', 'system:notifications'];
-const MAX_CHAT_MESSAGE_LENGTH = 2000;
-const ALLOWED_CLIENT_MESSAGE_TYPES = new Set(['text']);
 const SOCKET_AUTH_REFRESH_INTERVAL_MS = 30 * 1000;
 const SOCKET_MAX_CONNECTIONS_PER_IP =
   Number.parseInt(process.env.SOCKET_MAX_CONNECTIONS_PER_IP, 10) || 25;
@@ -45,24 +44,6 @@ function hasAnyPermission(userPermissions, permissions) {
   );
 }
 
-function normalizeChatMessage(data = {}) {
-  const conversationId = Number.parseInt(data.conversationId, 10);
-  const type = String(data.type || 'text').trim();
-  const content = String(data.content || '').trim();
-
-  if (!Number.isInteger(conversationId) || conversationId <= 0) {
-    return { error: '参数不完整' };
-  }
-  if (!ALLOWED_CLIENT_MESSAGE_TYPES.has(type)) {
-    return { error: '不支持的消息类型' };
-  }
-  if (!content || content.length > MAX_CHAT_MESSAGE_LENGTH) {
-    return { error: `消息长度需在 1-${MAX_CHAT_MESSAGE_LENGTH} 字之间` };
-  }
-
-  return { conversationId, type, content };
-}
-
 function getCookieValue(cookieHeader, name) {
   if (!cookieHeader) return null;
   const cookies = cookieHeader.split(';');
@@ -75,10 +56,14 @@ function getCookieValue(cookieHeader, name) {
   return null;
 }
 
+function authenticationError(message) {
+  return Object.assign(new Error(message), { data: { code: 'AUTHENTICATION_ERROR' } });
+}
+
 async function verifySocketToken(token) {
   const decoded = verifyAccessToken(token);
-  const userId = Number(decoded?.id || decoded?.userId);
-  if (!Number.isInteger(userId) || userId <= 0) {
+  const userId = normalizeId(decoded?.id ?? decoded?.userId);
+  if (userId === null) {
     throw new Error('Invalid token user');
   }
 
@@ -103,7 +88,7 @@ async function verifySocketToken(token) {
   }
 
   return {
-    id: user.id,
+    id: userId,
     username: user.username,
     realName: user.real_name,
     tokenVersion: Number(user.token_version || 0),
@@ -112,7 +97,9 @@ async function verifySocketToken(token) {
 
 async function isConversationMember(conversationId, userId) {
   const [memberRows] = await pool.execute(
-    'SELECT id FROM chat_conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
+    `SELECT cm.id FROM chat_conversation_members cm
+     JOIN chat_conversations c ON c.id = cm.conversation_id
+     WHERE cm.conversation_id = ? AND cm.user_id = ? AND c.deleted_at IS NULL LIMIT 1`,
     [conversationId, userId]
   );
   return memberRows.length > 0;
@@ -205,7 +192,7 @@ function initSocket(httpServer, { trustProxy = () => false } = {}) {
         socket.handshake.auth?.token ||
         getCookieValue(socket.handshake.headers?.cookie, 'accessToken');
       if (!token) {
-        return next(new Error('未提供认证令牌'));
+        return next(authenticationError('未提供认证令牌'));
       }
       const user = await verifySocketToken(token);
       const userPermissions = await PermissionService.getUserPermissions(user.id);
@@ -218,7 +205,7 @@ function initSocket(httpServer, { trustProxy = () => false } = {}) {
       next();
     } catch (error) {
       logger.warn('[Socket] Token validation failed:', { error: error.message });
-      return next(new Error('令牌无效或已过期'));
+      return next(authenticationError('令牌无效或已过期'));
     }
   });
 
@@ -260,6 +247,8 @@ function initSocket(httpServer, { trustProxy = () => false } = {}) {
     // 加入会话房间
     socket.on('chat:join', async (conversationId, callback) => {
       try {
+        conversationId = normalizeId(conversationId);
+        if (conversationId === null) return callback?.({ error: '参数不完整' });
         if (!(await ensureFreshAuthorization())) return callback?.({ error: 'UNAUTHORIZED' });
         if (!socket.chatAccessAllowed) {
           return callback?.({ error: 'FORBIDDEN' });
@@ -268,12 +257,7 @@ function initSocket(httpServer, { trustProxy = () => false } = {}) {
           return callback?.({ error: 'FORBIDDEN' });
         }
 
-        socket.join(`conv:${conversationId}`);
-        // 清零未读数
-        await pool.execute(
-          'UPDATE chat_conversation_members SET unread_count = 0, last_read_at = NOW() WHERE conversation_id = ? AND user_id = ?',
-          [conversationId, userId]
-        );
+        await socket.join(`conv:${conversationId}`);
         callback?.({ success: true });
       } catch (err) {
         logger.error('[Socket] 加入会话房间失败:', err.message);
@@ -283,93 +267,54 @@ function initSocket(httpServer, { trustProxy = () => false } = {}) {
 
     // 离开会话房间
     socket.on('chat:leave', (conversationId) => {
+      conversationId = normalizeId(conversationId);
+      if (conversationId === null) return;
       socket.leave(`conv:${conversationId}`);
     });
 
     // 发送消息
     socket.on('chat:send', async (data, callback) => {
       try {
+        const normalized = ChatMessageService.normalizeChatMessage(data);
+        if (normalized.error) return callback?.({ error: normalized.error });
         if (!(await ensureFreshAuthorization())) return callback?.({ error: 'UNAUTHORIZED' });
         if (!socket.chatSendAllowed) {
           return callback?.({ error: 'FORBIDDEN' });
         }
 
-        const normalized = normalizeChatMessage(data);
-        if (normalized.error) {
-          return callback?.({ error: normalized.error });
-        }
-        const { conversationId, content, type } = normalized;
-
-        // 验证用户是否为会话成员
-        if (!(await isConversationMember(conversationId, userId))) {
-          return callback?.({ error: '您不是该会话的成员' });
-        }
-
-        // 插入消息
-        const [result] = await pool.execute(
-          'INSERT INTO chat_messages (conversation_id, sender_id, content, type) VALUES (?, ?, ?, ?)',
-          [conversationId, userId, content, type]
+        const { conversationId } = normalized;
+        const { message, preview, recipients, duplicate } = await ChatMessageService.sendMessage(
+          { id: userId, tokenVersion: socket.tokenVersion },
+          normalized
         );
-
-        // 获取发送者信息
-        const [userRows] = await pool.execute(
-          'SELECT id, username, real_name, avatar FROM users WHERE id = ?',
-          [userId]
-        );
-        const sender = userRows[0] || {};
-
-        const preview =
-          type === 'text' ? content.substring(0, 100) : `[${type === 'image' ? '图片' : '文件'}]`;
-
-        // 更新会话最后消息
-        await pool.execute(
-          'UPDATE chat_conversations SET last_message_at = NOW(), last_message_preview = ? WHERE id = ?',
-          [preview, conversationId]
-        );
-
-        // 增加其他成员的未读数
-        await pool.execute(
-          'UPDATE chat_conversation_members SET unread_count = unread_count + 1 WHERE conversation_id = ? AND user_id != ?',
-          [conversationId, userId]
-        );
-
-        const message = {
-          id: result.insertId,
-          conversation_id: conversationId,
-          sender_id: userId,
-          sender_name: sender.real_name || sender.username,
-          sender_avatar: normalizeAvatarUrl(sender.avatar),
-          content,
-          type,
-          created_at: new Date().toISOString(),
-        };
-
-        // 广播给会话所有成员
-        io.to(`conv:${conversationId}`).emit('chat:message', message);
-
-        // 同时通知不在会话房间但在线的成员（通过用户专属房间）
-        const [allMembers] = await pool.execute(
-          'SELECT user_id FROM chat_conversation_members WHERE conversation_id = ? AND user_id != ?',
-          [conversationId, userId]
-        );
-        allMembers.forEach((m) => {
-          io.to(`user:${m.user_id}`).emit('chat:new-message', {
-            conversationId,
-            preview,
-            senderName: sender.real_name || sender.username,
+        // Nothing is observable on the socket until every database change has
+        // committed. Retried keys acknowledge the stored message without replay.
+        if (!duplicate) {
+          io.to(`conv:${conversationId}`).emit('chat:message', message);
+          recipients.forEach((member) => {
+            io.to(`user:${member.user_id}`).emit('chat:new-message', {
+              conversationId,
+              messageId: message.id,
+              preview,
+              senderName: message.sender_name,
+              createdAt: message.created_at,
+              unreadCount: Number(member.unread_count),
+            });
           });
-        });
+        }
 
         callback?.({ success: true, message });
       } catch (err) {
         logger.error('[Socket] 发送消息失败:', err.message);
-        callback?.({ error: '发送失败' });
+        callback?.({ error: err.statusCode ? err.message : '发送失败' });
       }
     });
 
     // 正在输入
     socket.on('chat:typing', async (conversationId) => {
       try {
+        conversationId = normalizeId(conversationId);
+        if (conversationId === null) return;
         if (!(await ensureFreshAuthorization())) return;
         if (!socket.chatAccessAllowed) {
           return;
@@ -378,6 +323,7 @@ function initSocket(httpServer, { trustProxy = () => false } = {}) {
           return;
         }
         socket.to(`conv:${conversationId}`).emit('chat:typing', {
+          conversationId,
           userId,
           userName: socket.userName,
         });
@@ -408,8 +354,8 @@ function initSocket(httpServer, { trustProxy = () => false } = {}) {
  * changes.  HTTP token_version checks alone cannot invalidate a long-lived
  * Socket.IO connection. */
 function disconnectUserSockets(userId, reason = 'authorization_revoked') {
-  const normalizedUserId = Number(userId);
-  if (!io || !Number.isInteger(normalizedUserId) || normalizedUserId <= 0) return 0;
+  const normalizedUserId = normalizeId(userId);
+  if (!io || normalizedUserId === null) return 0;
   const sockets = onlineUsers.get(normalizedUserId);
   if (!sockets) return 0;
   let count = 0;

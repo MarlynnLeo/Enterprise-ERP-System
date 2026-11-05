@@ -1,3 +1,4 @@
+import { getExposedInstance } from './helpers/componentPublicInstance'
 import { describe, it, expect, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -204,17 +205,17 @@ describe('财务凭证明细导航 (useListDetailNavigation 机制对标 Materia
       await cell(0, 1).trigger('click')
       expect(wrapper.get('.journal-selection').text()).toContain('已选凭证：记-201')
       await cell(1, 0).get('input[type="checkbox"]').setValue(true)
-      expect(table.vm.getSelectionRows()).toHaveLength(1)
+      expect(getExposedInstance(table).getSelectionRows()).toHaveLength(1)
       expect(wrapper.get('.journal-selection').text()).toContain('已选凭证：记-202')
-      const selectedRowKey = table.vm.store.states.currentRow.value.rowKey
+      const selectedRowKey = getExposedInstance(table).store.states.currentRow.value.rowKey
 
       await wrapper.get('.el-table__header-wrapper input[type="checkbox"]').setValue(true)
-      await vi.waitFor(() => expect(table.vm.getSelectionRows()).toHaveLength(2))
+      await vi.waitFor(() => expect(getExposedInstance(table).getSelectionRows()).toHaveLength(2))
       await cell(1, 0).trigger('click')
       await cell(1, 0).trigger('dblclick')
       await cell(1, 0).get('input[type="checkbox"]').trigger('dblclick')
       await flushPromises()
-      expect(table.vm.store.states.currentRow.value.rowKey).toBe(selectedRowKey)
+      expect(getExposedInstance(table).store.states.currentRow.value.rowKey).toBe(selectedRowKey)
       expect(wrapper.get('.journal-selection').text()).toContain('已选凭证：记-202')
       expect(financeApi.getEntry).not.toHaveBeenCalled()
       expect(wrapper.find('.entry-dialog').exists()).toBe(false)

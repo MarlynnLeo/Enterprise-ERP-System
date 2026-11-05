@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page purchase-returns-container">
-    <PageHeader title="采购退货管理" subtitle="管理采购退货与处理">
+    <PageHeader title="采购退货" subtitle="管理采购退货与处理">
       <template #actions>
 <el-button type="primary" :icon="Plus" @click="showAddDialog" v-permission="'purchase:returns:create'">新建退货单</el-button>
       </template>
@@ -533,12 +533,16 @@ const returnRules = {
 };
 // 生命周期钩子
 onMounted(async () => {
-  await Promise.all([
-    loadReturns(),
-    loadSuppliers(),
-    loadCompletedReceipts(),
-    loadWarehouses()
-  ]);
+  try {
+    await Promise.allSettled([
+      loadReturns(),
+      loadSuppliers(),
+      loadCompletedReceipts(),
+      loadWarehouses()
+    ]);
+  } catch (error) {
+    console.error('退货单初始化加载异常:', error);
+  }
 });
 // 方法：加载退货单列表
 async function loadReturns() {

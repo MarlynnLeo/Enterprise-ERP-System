@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent, h, KeepAlive, nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import SalesReturns from '@/views/sales/SalesReturns.vue'
 import SalesOutbound from '@/views/sales/SalesOutbound.vue'
@@ -46,10 +47,15 @@ const deferred = () => {
   return { promise, resolve, reject }
 }
 let wrapper
-const mountPage = async page => {
+const mountPage = async (page, activePage = null) => {
   const source = readFileSync(resolve(process.cwd(), `src/views/sales/${page.file}.vue`), 'utf8')
   const tags = [...source.matchAll(/<((?:el-|[A-Z])[\w-]+)/g)].map(match => match[1])
-  wrapper = mount(page.component, { global: {
+  const component = activePage ? defineComponent({
+    setup: () => () => h(KeepAlive, null, {
+      default: () => activePage.value ? h(page.component) : null,
+    }),
+  }) : page.component
+  wrapper = mount(component, { global: {
     components: { AppDialog, BusinessTable },
     stubs: {
       ...Object.fromEntries(tags.map(tag => [tag, true])),
@@ -63,7 +69,7 @@ const mountPage = async page => {
     directives: { permission() {}, loading() {} },
   } })
   await flushPromises()
-  return wrapper.vm
+  return activePage ? wrapper.getComponent(page.component).vm : wrapper.vm
 }
 
 beforeEach(() => {
@@ -79,6 +85,71 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => { wrapper?.unmount(); wrapper = null })
+
+test.each(['success', 'failure'])(
+  'cached outbound page loads once per activation and discards late auxiliary %s',
+  async outcome => {
+    const activePage = ref(true)
+    const page = pages.find(item => item.file === 'SalesOutbound')
+    const vm = await mountPage(page, activePage)
+    for (const method of ['getOutbounds', 'getOutboundStats', 'getOrders']) {
+      expect(mocks.sales[method]).toHaveBeenCalledTimes(1)
+    }
+
+    const oldList = deferred(), oldStats = deferred(), oldOrders = deferred()
+    mocks.sales.getOutbounds.mockReturnValueOnce(oldList.promise)
+    mocks.sales.getOutboundStats.mockReturnValueOnce(oldStats.promise)
+    mocks.sales.getOrders.mockReturnValueOnce(oldOrders.promise)
+    const reads = [vm.fetchOutbounds(), vm.fetchStats(), vm.fetchOrders()]
+    activePage.value = false
+    await nextTick()
+    expect(vm.loading).toBe(false)
+    vm.searchQuery = 'current query'
+    vm.outboundPagination.current = 3
+    await Promise.all([vm.fetchOutbounds(), vm.fetchStats(), vm.fetchOrders()])
+    for (const method of ['getOutbounds', 'getOutboundStats', 'getOrders']) {
+      expect(mocks.sales[method]).toHaveBeenCalledTimes(2)
+    }
+
+    mocks.sales.getOutbounds.mockResolvedValue(listResponse([record(2)]))
+    mocks.sales.getOutboundStats.mockResolvedValue({ data: { total: 40, completed: 40 } })
+    mocks.sales.getOrders.mockResolvedValue(listResponse([{ id: 20, status: 'confirmed' }]))
+    activePage.value = true
+    await nextTick()
+    await flushPromises()
+    for (const method of ['getOutbounds', 'getOutboundStats', 'getOrders']) {
+      expect(mocks.sales[method]).toHaveBeenCalledTimes(3)
+    }
+    expect(mocks.sales.getOutbounds).toHaveBeenLastCalledWith(
+      expect.objectContaining({ search: 'current query', page: 3 })
+    )
+
+    if (outcome === 'success') {
+      oldList.resolve(listResponse([record(1)]))
+      oldStats.resolve({ data: { total: 999 } })
+      oldOrders.resolve(listResponse([{ id: 999, status: 'confirmed' }]))
+    } else {
+      for (const old of [oldList, oldStats, oldOrders]) old.reject(new Error('old activation failed'))
+    }
+    await Promise.all(reads)
+    expect(vm.outbounds.map(row => row.id)).toEqual([2])
+    expect(vm.outboundStats.total).toBe(40)
+    expect(vm.orders.map(row => row.id)).toEqual([20])
+    expect(vm.loading).toBe(false)
+    expect(mocks.message.error).not.toHaveBeenCalled()
+  }
+)
+
+test('failed outbound statistics retain the last server totals and report the failed refresh', async () => {
+  mocks.sales.getOutboundStats.mockResolvedValue({ data: { total: 40, completed: 40 } })
+  const page = pages.find(item => item.file === 'SalesOutbound')
+  const vm = await mountPage(page)
+  expect(vm.outbounds).toHaveLength(1)
+  mocks.sales.getOutboundStats.mockRejectedValueOnce(new Error('statistics unavailable'))
+  await vm.fetchStats()
+  expect(vm.outboundStats.total).toBe(40)
+  expect(mocks.message.error).toHaveBeenCalledOnce()
+})
 
 describe.each(pages)('$file 库存审核回归', page => {
   test.each(['success', 'failure'])('关闭后重开新单，旧详情 %s 不覆盖或关闭新单', async outcome => {

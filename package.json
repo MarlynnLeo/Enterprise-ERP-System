@@ -1,7 +1,7 @@
 {
   "scripts": {
     "lint": "npm run lint:backend && npm run lint:frontend && npm run lint:mobile && npm run check:dual-case && npm run check:app-dialog && npm run check:theme-tokens && npm run check:repository",
-    "lint:backend": "eslint backend/src",
+    "lint:backend": "eslint backend/src --max-warnings=0",
     "lint:frontend": "cd frontend && npm run lint",
     "lint:mobile": "cd mobile && npm run lint",
     "check:dual-case": "node scripts/check-no-dual-case.mjs",

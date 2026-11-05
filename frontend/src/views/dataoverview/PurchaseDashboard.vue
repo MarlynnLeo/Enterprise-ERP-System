@@ -122,7 +122,7 @@
             border
             :max-height="400"
             :empty-text="purchaseOrders.length === 0 ? '暂无采购订单' : '没有匹配的数据'"
-            @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewOrder(row.id))"
+            @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => viewOrder(row.id))"
           >
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="orderNo" label="订单编号" min-width="140" show-overflow-tooltip />

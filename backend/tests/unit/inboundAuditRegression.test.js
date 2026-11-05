@@ -32,13 +32,24 @@ jest.mock('../../src/authorization/ScopeGuard', () => ({
   denyUnlessAccess: jest.fn(),
   tryStampOwner: jest.fn(),
   assertAccess: jest.fn(),
+  ensureAccess: jest.requireActual('../../src/authorization/ScopeGuard').ensureAccess,
   applyListScope: jest.fn(),
+}));
+jest.mock('../../src/services/PermissionService', () => ({
+  isAdmin: jest.fn(),
+  getUserRolePermissions: jest.fn(),
+}));
+jest.mock('../../src/services/DataScopeService', () => ({
+  loadUserDataScope: jest.fn(),
+  canAccessLocation: jest.fn(),
 }));
 const db = require('../../src/config/db');
 const InventoryService = require('../../src/services/InventoryService');
 const ScopeGuard = require('../../src/authorization/ScopeGuard');
 const PeriodValidationService = require('../../src/services/business/PeriodValidationService');
 const InboundTransactionService = require('../../src/services/business/InboundTransactionService');
+const PermissionService = require('../../src/services/PermissionService');
+const DataScopeService = require('../../src/services/DataScopeService');
 const {
   createInbound,
   updateInbound,
@@ -72,17 +83,21 @@ const req = (value = {}) => ({
   params: { id: '10' },
   query: {},
   body: value,
-  user: { id: 1, username: '仓管' },
+  user: { id: 1, username: '仓管', tokenVersion: 0 },
   userPermissions: ['inventory:inbound:create', 'inventory:inbound:update'],
 });
 const res = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() });
 const connect = (handler) => {
+  const execute = async (sql, parameters) =>
+    /FROM users WHERE.*FOR UPDATE/.test(sql)
+      ? [[{ id: 1, username: '仓管', real_name: '仓管', status: 1, token_version: 0 }]]
+      : handler(sql, parameters);
   const conn = {
     beginTransaction: jest.fn(),
     commit: jest.fn(),
     rollback: jest.fn(),
     release: jest.fn(),
-    execute: jest.fn(handler),
+    execute: jest.fn(execute),
     query: jest.fn(handler),
   };
   db.pool.getConnection.mockResolvedValue(conn);
@@ -91,6 +106,13 @@ const connect = (handler) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  PermissionService.isAdmin.mockResolvedValue(false);
+  PermissionService.getUserRolePermissions.mockResolvedValue([
+    'inventory:inbound:create',
+    'inventory:inbound:update',
+  ]);
+  DataScopeService.loadUserDataScope.mockResolvedValue({ type: 1 });
+  DataScopeService.canAccessLocation.mockResolvedValue(true);
   ScopeGuard.denyUnlessAccess.mockResolvedValue(true);
   ScopeGuard.assertAccess.mockResolvedValue(true);
   ScopeGuard.tryStampOwner.mockReturnValue({ created_by: 1 });
@@ -101,12 +123,80 @@ beforeEach(() => {
   );
 });
 
+test.each(['defective_return', 'exchange_return'])(
+  '%s shop-floor drafts reject a task outside the caller workshop before inserting',
+  async (type) => {
+    ScopeGuard.assertAccess.mockResolvedValue(false);
+    const conn = connect(async () => {
+      throw new Error('must not query or mutate an unauthorized source');
+    });
+    const result = res();
+    const request = req(
+      body({ inboundType: type, referenceType: 'production_task', referenceId: 99 })
+    );
+    request.userPermissions = ['production:supplement:create'];
+    PermissionService.getUserRolePermissions.mockResolvedValue(request.userPermissions);
+    await createInbound(request, result);
+    expect(result.status).toHaveBeenCalledWith(403);
+    expect(ScopeGuard.assertAccess).toHaveBeenCalledWith(
+      conn,
+      expect.objectContaining({
+        user: expect.objectContaining({ id: 1, tokenVersion: 0 }),
+        userPermissions: ['production:supplement:create'],
+        authzScope: { type: 1 },
+      }),
+      'production_task',
+      99,
+      {
+        lock: true,
+      }
+    );
+    expect(conn.execute.mock.calls.some(([sql]) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql))).toBe(
+      false
+    );
+    expect(conn.commit).not.toHaveBeenCalled();
+    expect(conn.rollback).toHaveBeenCalled();
+  }
+);
+
+test.each(['defective_return', 'exchange_return'])(
+  '%s shop-floor drafts retain an authorized task and force draft status',
+  async (type) => {
+    const conn = connect(async (sql) => {
+      if (/INSERT INTO inventory_inbound\b/.test(sql)) return [{ insertId: 10 }];
+      if (/INSERT INTO inventory_inbound_items\b/.test(sql)) return [{ affectedRows: 1 }];
+      throw new Error(`Unexpected SQL: ${sql}`);
+    });
+    const result = res();
+    const request = req(
+      body({
+        inboundType: type,
+        referenceType: 'production_task',
+        referenceId: 8,
+        status: 'confirmed',
+      })
+    );
+    request.userPermissions = ['production:supplement:create'];
+    PermissionService.getUserRolePermissions.mockResolvedValue(request.userPermissions);
+    await createInbound(request, result);
+    expect(result.status).toHaveBeenCalledWith(201);
+    const insert = conn.execute.mock.calls.find(([sql]) =>
+      /INSERT INTO inventory_inbound\b/.test(sql)
+    );
+    expect(insert[1][4]).toBe(8);
+    expect(insert[1][7]).toBe('draft');
+    expect(conn.commit).toHaveBeenCalled();
+  }
+);
+
 test('manual production inbound must reference an accessible task and its product', async () => {
   const conn = connect(async () => [[{ id: 7, product_id: 9, quantity: 10 }]]);
   const missing = res();
   await createInbound(req(body({ inboundType: 'production' })), missing);
   expect(missing.status).toHaveBeenCalledWith(400);
-  expect(conn.execute).not.toHaveBeenCalled();
+  expect(conn.execute.mock.calls.some(([sql]) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql))).toBe(
+    false
+  );
   const mismatch = res();
   await createInbound(
     req(body({ inboundType: 'production', referenceType: 'production_task', referenceId: 7 })),
@@ -120,7 +210,8 @@ test('manual production inbound must reference an accessible task and its produc
     conn,
     expect.anything(),
     'production_task',
-    7
+    7,
+    { lock: true }
   );
   expect(conn.commit).not.toHaveBeenCalled();
 });
@@ -143,6 +234,7 @@ test('shop-floor return draft can await warehouse batch selection without reserv
     })
   );
   request.userPermissions = ['production:process:update'];
+  PermissionService.getUserRolePermissions.mockResolvedValue(request.userPermissions);
   await createInbound(request, response);
   expect(response.status).toHaveBeenCalledWith(201);
   expect(conn.commit).toHaveBeenCalledTimes(1);
@@ -181,8 +273,29 @@ test('new confirmed return cannot exclude a prior return by supplying a body id'
 test('changing a draft production task persists source and details together', async () => {
   const conn = connect(async (sql) => {
     if (sql.includes('SELECT ii.quantity')) return [[]];
-    if (sql.includes('FROM nonconforming_products') || sql.includes('FROM production_processes') || sql.includes("inspection_type IN ('first_article'")) return [[]];
-    if (sql.includes('FROM quality_inspections')) return [[{ id: 9, inspection_no: 'FQC-9', inspection_type: 'final', status: 'passed', task_id: 7, quantity: 10, qualified_quantity: 10, unqualified_quantity: 0, product_id: 3, batch_no: 'B1' }]];
+    if (
+      sql.includes('FROM nonconforming_products') ||
+      sql.includes('FROM production_processes') ||
+      sql.includes("inspection_type IN ('first_article'")
+    )
+      return [[]];
+    if (sql.includes('FROM quality_inspections'))
+      return [
+        [
+          {
+            id: 9,
+            inspection_no: 'FQC-9',
+            inspection_type: 'final',
+            status: 'passed',
+            task_id: 7,
+            quantity: 10,
+            qualified_quantity: 10,
+            unqualified_quantity: 0,
+            product_id: 3,
+            batch_no: 'B1',
+          },
+        ],
+      ];
     if (/FROM inventory_inbound\b/.test(sql))
       return [
         [
@@ -194,12 +307,22 @@ test('changing a draft production task persists source and details together', as
         ],
       ];
     if (/FROM inventory_posting_documents reversal/.test(sql)) return [[]];
-    if (/FROM production_tasks(?! guard_task)/.test(sql)) return [[{ id: 7, product_id: 3, quantity: 10, status: 'inspection', completed_quantity: 10 }]];
+    if (/FROM production_tasks(?! guard_task)/.test(sql))
+      return [
+        [{ id: 7, product_id: 3, quantity: 10, status: 'inspection', completed_quantity: 10 }],
+      ];
     return [{ affectedRows: 1 }];
   });
   const response = res();
   await updateInbound(
-    req(body({ inboundType: 'production', inspectionId: 9, referenceType: 'production_task', referenceId: 7 })),
+    req(
+      body({
+        inboundType: 'production',
+        inspectionId: 9,
+        referenceType: 'production_task',
+        referenceId: 7,
+      })
+    ),
     response
   );
   expect(response.status).toHaveBeenCalledWith(200);
@@ -214,7 +337,8 @@ test('changing a draft production task persists source and details together', as
     'draft',
     '仓管',
     '保持备注',
-    9, 'FQC-9',
+    9,
+    'FQC-9',
     10,
   ]);
   expect(conn.commit).toHaveBeenCalled();

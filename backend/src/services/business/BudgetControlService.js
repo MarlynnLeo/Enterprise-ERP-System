@@ -9,6 +9,7 @@
 const budgetModel = require('../../models/budget');
 const { logger } = require('../../utils/logger');
 const db = require('../../config/db');
+const BusinessError = require('../../utils/BusinessError');
 const {
   budgetDepartmentExpression,
   budgetDetailActualAmountSql,
@@ -246,7 +247,7 @@ class BudgetControlService {
             reason: checkResult.reason,
           };
         }
-        throw new Error(checkResult.reason);
+        throw new BusinessError(checkResult.reason);
       }
 
       const budget = checkResult.budget;

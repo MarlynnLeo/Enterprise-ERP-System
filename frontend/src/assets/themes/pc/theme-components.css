@@ -24,8 +24,9 @@
   color: var(--color-text-secondary) !important;
   font-size: var(--font-size-base, 14px) !important;
   font-weight: 600 !important;
+  letter-spacing: 0.02em;
   border-bottom: 1px solid var(--color-border-base) !important;
-  padding: 8px 0 !important;
+  padding: 10px 0 !important;
   background-image: var(--erp-table-header-image, none) !important;
 }
 
@@ -33,7 +34,7 @@
   border-bottom: 1px solid var(--color-border-light, var(--color-border-base)) !important;
   color: var(--color-text-primary) !important;
   font-size: var(--font-size-base, 14px) !important;
-  padding: 8px 0 !important;
+  padding: 9px 0 !important;
 }
 
 [data-theme] .el-table--border,
@@ -57,6 +58,19 @@
 
 [data-theme] .el-table--striped .el-table__body tr.el-table__row--striped:not(.current-row):not(.hover-row):not(:hover) td.el-table__cell {
   background-color: var(--erp-table-fixed-striped-bg) !important;
+}
+
+[data-theme] .el-table .el-button.is-link,
+[data-theme] .el-table .el-button.is-text {
+  padding: 2px 6px !important;
+  font-size: var(--font-size-sm, var(--font-size-base)) !important;
+  font-weight: 500;
+  border-radius: var(--radius-sm, 4px) !important;
+}
+
+[data-theme] .el-table .el-button--danger.is-link:hover,
+[data-theme] .el-table .el-button--danger.is-text:hover {
+  background-color: color-mix(in srgb, var(--color-danger, #ef4444) 10%, transparent) !important;
 }
 
 [data-theme] .el-table .ascending .sort-caret.ascending {
@@ -178,9 +192,21 @@
   background-color: color-mix(in srgb, var(--color-primary) 8%, transparent) !important;
 }
 
-/* ========== 标签 ========== */
+/* ========== 标签形状；语义色与 light/dark/plain 状态在下方统一定义 ========== */
 [data-theme] .el-tag {
   border-radius: var(--radius-round, 999px);
+  font-weight: 500;
+  padding: 0 10px;
+  height: 24px;
+  line-height: 22px;
+  border-width: 1px;
+}
+
+[data-theme] .el-tag--small {
+  height: 20px;
+  line-height: 18px;
+  padding: 0 8px;
+  font-size: var(--font-size-xs, var(--font-size-base));
 }
 
 /* ========== 按钮（主色渐变壳，语义色走 token） ========== */
@@ -212,6 +238,24 @@
   box-shadow:
     0 0 0 3px color-mix(in srgb, var(--color-primary) 12%, transparent),
     var(--shadow-sm, 0 1px 3px rgba(0, 0, 0, 0.08)) !important;
+}
+
+[data-theme] .el-button--primary:not(.is-text):not(.is-link):not(.is-disabled) {
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05),
+              0 2px 6px color-mix(in srgb, var(--color-primary) 22%, transparent);
+}
+
+[data-theme] .el-button--primary:not(.is-text):not(.is-link):not(.is-disabled):hover {
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--color-primary) 30%, transparent);
+}
+
+[data-theme] .el-button--danger:not(.is-text):not(.is-link):not(.is-disabled) {
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05),
+              0 2px 6px color-mix(in srgb, var(--color-danger) 22%, transparent);
+}
+
+[data-theme] .el-button--danger:not(.is-text):not(.is-link):not(.is-disabled):hover {
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--color-danger) 30%, transparent);
 }
 
 /* All filled/plain button types share the same state transitions. */
@@ -458,6 +502,12 @@
 [data-theme] .app-sidebar .app-menu-link span,
 [data-theme] .app-sidebar .app-menu-title span {
   color: inherit !important;
+}
+
+[data-theme] .sidebar .app-menu-icon-badge,
+[data-theme] .app-sidebar .app-menu-icon-badge {
+  background: transparent !important;
+  box-shadow: none !important;
 }
 
 [data-theme] .sidebar .app-menu-link .el-icon,
@@ -710,14 +760,6 @@
 
 [data-theme] .el-breadcrumb__inner.is-link:hover,
 [data-theme] .el-breadcrumb__inner a:hover {
-  color: var(--color-primary-text) !important;
-}
-
-[data-theme] .el-link--primary:not(.is-disabled) {
-  color: var(--color-primary-text) !important;
-}
-
-[data-theme] .el-link--primary:not(.is-disabled):hover {
   color: var(--color-primary-text) !important;
 }
 

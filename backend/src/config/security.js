@@ -50,7 +50,7 @@ const RATE_LIMIT_CONFIG = {
   // 全局限制 - 从环境变量读取，支持批量操作场景
   global: {
     windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000, // 默认15分钟
-    max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 1500, // 默认1500次（支持多客户端并发+批量处理）
+    max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 10000, // 每用户限制；匿名请求按 IP 计数，可由部署环境覆盖
     message: {
       success: false,
       message: '请求过于频繁，请稍后再试',
@@ -69,7 +69,7 @@ const RATE_LIMIT_CONFIG = {
     },
   },
 
-  // 登录限制 - 防止暴力破解（已禁用）
+  // 登录限制 - 防止暴力破解
   login: {
     windowMs: 15 * 60 * 1000, // 15分钟
     max: 20, // 15分钟内最多20次登录尝试
@@ -79,6 +79,17 @@ const RATE_LIMIT_CONFIG = {
       code: 'AUTH_RATE_LIMIT_EXCEEDED',
     },
     skipSuccessfulRequests: true,
+  },
+
+  // Model requests have a separate per-user budget from ordinary ERP requests.
+  ai: {
+    windowMs: 60 * 1000,
+    max: Math.max(1, Number.parseInt(process.env.AI_RATE_LIMIT_MAX_REQUESTS, 10) || 12),
+    message: {
+      success: false,
+      message: 'AI 请求过于频繁，请稍后再试',
+      code: 'AI_RATE_LIMIT_EXCEEDED',
+    },
   },
 
   // 可疑活动检测配置（高级安全功能）
@@ -106,20 +117,6 @@ const FILE_UPLOAD_CONFIG = {
   allowedExtensions: [...ATTACHMENT_EXTENSIONS],
   uploadPath: './uploads/',
   tempPath: './temp/',
-};
-
-// 数据库安全配置
-const DATABASE_CONFIG = {
-  connectionLimit: 10,
-  acquireTimeout: 60000,
-  timeout: 60000,
-  reconnect: true,
-  ssl:
-    process.env.NODE_ENV === 'production'
-      ? {
-          rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false',
-        }
-      : false,
 };
 
 // 内容安全策略
@@ -201,7 +198,6 @@ module.exports = {
   SESSION_CONFIG,
   RATE_LIMIT_CONFIG,
   FILE_UPLOAD_CONFIG,
-  DATABASE_CONFIG,
   CSP_CONFIG,
   SECURITY_HEADERS,
   INPUT_VALIDATION,

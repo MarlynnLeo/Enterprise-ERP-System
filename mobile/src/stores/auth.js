@@ -11,6 +11,10 @@ import api from '../api'
 import { resetCsrfToken } from '../api/client'
 import { buildResourceUrl } from '@/config/app'
 import { resetThemeForSession } from '@/composables/useTheme'
+import { isActionPermission } from '@/utils/permissionActions'
+import { clearMaterialRequestSession } from '@/utils/materialRequestSession'
+import { clearAiOperationSession } from '@/utils/aiOperationSession'
+import { clearInventoryCreateSession } from '@/utils/inventoryCreateSession'
 
 // 存储键名
 const STORAGE_KEYS = {
@@ -22,8 +26,9 @@ const STORAGE_KEYS = {
 /**
  * 安全地从指定 storage 获取并解析 JSON
  */
-const safeGetJSON = (key, defaultValue = null, storage = sessionStorage) => {
+const safeGetJSON = (key, defaultValue = null, storageName = 'sessionStorage') => {
   try {
+    const storage = globalThis[storageName]
     const value = storage.getItem(key)
     if (!value || value === 'undefined' || value === 'null') {
       return defaultValue
@@ -37,8 +42,9 @@ const safeGetJSON = (key, defaultValue = null, storage = sessionStorage) => {
 /**
  * 安全地保存 JSON 到指定 storage
  */
-const safeSaveJSON = (key, value, storage = sessionStorage) => {
+const safeSaveJSON = (key, value, storageName = 'sessionStorage') => {
   try {
+    const storage = globalThis[storageName]
     if (value === null || value === undefined) {
       storage.removeItem(key)
     } else {
@@ -85,19 +91,17 @@ export const useAuthStore = defineStore('auth', () => {
   // 后端使用 httpOnly cookie 管理 accessToken / refreshToken，前端无需操作 token
   // 用户信息优先 sessionStorage；localStorage 仅存最小化登录标记（降低共享设备 PII）
   const token = ref('')
-  const user = ref(normalizeUserData(
-    safeGetJSON(STORAGE_KEYS.USER, null, sessionStorage) ||
-    safeGetJSON(STORAGE_KEYS.USER, null, localStorage)
-  ))
+  const user = ref(
+    normalizeUserData(
+      safeGetJSON(STORAGE_KEYS.USER) || safeGetJSON(STORAGE_KEYS.USER, null, 'localStorage')
+    )
+  )
   const profileLoaded = ref(false)
   const refreshToken = ref('')
 
   // 权限状态 — 与网页端 authStore 保持一致
   // 权限缓存使用 sessionStorage，关闭浏览器即失效，降低泄露风险
-  const permissions = ref(
-    safeGetJSON(STORAGE_KEYS.PERMISSIONS, [], sessionStorage) ||
-    []
-  )
+  const permissions = ref(safeGetJSON(STORAGE_KEYS.PERMISSIONS, []) || [])
   const permissionsLoaded = ref(false)
   const permissionsLoading = ref(false)
 
@@ -115,8 +119,8 @@ export const useAuthStore = defineStore('auth', () => {
     if (user.value) return true
     if (!sessionProbed.value) {
       return (
-        localStorage.getItem(STORAGE_KEYS.IS_LOGGED_IN) === 'true' ||
-        sessionStorage.getItem(STORAGE_KEYS.IS_LOGGED_IN) === 'true'
+        safeGetJSON(STORAGE_KEYS.IS_LOGGED_IN, false, 'localStorage') === true ||
+        safeGetJSON(STORAGE_KEYS.IS_LOGGED_IN, false) === true
       )
     }
     return false
@@ -133,7 +137,10 @@ export const useAuthStore = defineStore('auth', () => {
    * 设置认证头
    */
   const setAuthHeader = () => {
-    delete api.defaults.headers.common['Authorization']
+    const headers = api.defaults.headers.common
+    for (const key of Object.keys(headers)) {
+      if (['authorization', 'x-csrf-token'].includes(key.toLowerCase())) delete headers[key]
+    }
   }
 
   /**
@@ -148,17 +155,17 @@ export const useAuthStore = defineStore('auth', () => {
       user.value = userData
       profileLoaded.value = true
       // 完整用户资料仅放 sessionStorage；localStorage 仅存 id/username 便于会话恢复探测
-      safeSaveJSON(STORAGE_KEYS.USER, userData, sessionStorage)
+      safeSaveJSON(STORAGE_KEYS.USER, userData)
       safeSaveJSON(
         STORAGE_KEYS.USER,
         { id: userData.id, username: userData.username },
-        localStorage
+        'localStorage'
       )
     }
 
     // 登录标记：session 为主，local 仅布尔标记
-    sessionStorage.setItem(STORAGE_KEYS.IS_LOGGED_IN, 'true')
-    localStorage.setItem(STORAGE_KEYS.IS_LOGGED_IN, 'true')
+    safeSaveJSON(STORAGE_KEYS.IS_LOGGED_IN, true)
+    safeSaveJSON(STORAGE_KEYS.IS_LOGGED_IN, true, 'localStorage')
     setAuthHeader()
   }
 
@@ -166,12 +173,13 @@ export const useAuthStore = defineStore('auth', () => {
    * 清除认证信息
    */
   const clearAuthData = () => {
-    resetThemeForSession()
+    // Revoke the current principal before any browser storage cleanup.
     authGeneration++
     profileGeneration++
     permissionsGeneration++
     _profilePromise = null
     _permissionsPromise = null
+    sessionProbed.value = true
     token.value = ''
     user.value = null
     profileLoaded.value = false
@@ -179,20 +187,27 @@ export const useAuthStore = defineStore('auth', () => {
     permissions.value = []
     permissionsLoaded.value = false
     permissionsLoading.value = false
-    sessionProbed.value = false
-
-    // 清除所有存储的认证数据
-    sessionStorage.removeItem('token')
-    sessionStorage.removeItem(STORAGE_KEYS.USER)
-    sessionStorage.removeItem(STORAGE_KEYS.IS_LOGGED_IN)
-    localStorage.removeItem(STORAGE_KEYS.USER)
-    localStorage.removeItem(STORAGE_KEYS.IS_LOGGED_IN)
-    localStorage.removeItem('refreshToken')
-    sessionStorage.removeItem(STORAGE_KEYS.PERMISSIONS)
-    localStorage.removeItem(STORAGE_KEYS.PERMISSIONS)
-
     setAuthHeader()
     resetCsrfToken()
+
+    resetThemeForSession()
+    clearMaterialRequestSession()
+    clearAiOperationSession()
+    clearInventoryCreateSession()
+
+    // 清除所有存储的认证数据
+    for (const [storageName, key] of [
+      ['sessionStorage', 'token'],
+      ['sessionStorage', STORAGE_KEYS.USER],
+      ['sessionStorage', STORAGE_KEYS.IS_LOGGED_IN],
+      ['localStorage', STORAGE_KEYS.USER],
+      ['localStorage', STORAGE_KEYS.IS_LOGGED_IN],
+      ['localStorage', 'refreshToken'],
+      ['sessionStorage', STORAGE_KEYS.PERMISSIONS],
+      ['localStorage', STORAGE_KEYS.PERMISSIONS]
+    ]) {
+      safeSaveJSON(key, null, storageName)
+    }
   }
 
   // ==================== 公共方法 ====================
@@ -226,7 +241,7 @@ export const useAuthStore = defineStore('auth', () => {
       // 登录成功后清除旧权限缓存，再获取新权限
       permissions.value = []
       permissionsLoaded.value = false
-      sessionStorage.removeItem(STORAGE_KEYS.PERMISSIONS)
+      safeSaveJSON(STORAGE_KEYS.PERMISSIONS, null)
       try {
         await fetchUserPermissions()
       } catch (e) {
@@ -287,14 +302,14 @@ export const useAuthStore = defineStore('auth', () => {
           user.value = userData
           profileLoaded.value = true
           sessionProbed.value = true
-          safeSaveJSON(STORAGE_KEYS.USER, userData, sessionStorage)
+          safeSaveJSON(STORAGE_KEYS.USER, userData)
           safeSaveJSON(
             STORAGE_KEYS.USER,
             { id: userData.id, username: userData.username },
-            localStorage
+            'localStorage'
           )
-          sessionStorage.setItem(STORAGE_KEYS.IS_LOGGED_IN, 'true')
-          localStorage.setItem(STORAGE_KEYS.IS_LOGGED_IN, 'true')
+          safeSaveJSON(STORAGE_KEYS.IS_LOGGED_IN, true)
+          safeSaveJSON(STORAGE_KEYS.IS_LOGGED_IN, true, 'localStorage')
           return true
         }
         clearAuthData()
@@ -323,11 +338,11 @@ export const useAuthStore = defineStore('auth', () => {
     if (failedAvatar && user.value.avatar !== failedAvatar) return false
 
     user.value = { ...user.value, avatar: null }
-    safeSaveJSON(STORAGE_KEYS.USER, user.value, sessionStorage)
+    safeSaveJSON(STORAGE_KEYS.USER, user.value)
     safeSaveJSON(
       STORAGE_KEYS.USER,
       { id: user.value?.id, username: user.value?.username },
-      localStorage
+      'localStorage'
     )
     return true
   }
@@ -344,11 +359,11 @@ export const useAuthStore = defineStore('auth', () => {
     if (response.data) {
       user.value = normalizeUserData({ ...user.value, ...response.data })
       profileLoaded.value = true
-      safeSaveJSON(STORAGE_KEYS.USER, user.value, sessionStorage)
+      safeSaveJSON(STORAGE_KEYS.USER, user.value)
       safeSaveJSON(
         STORAGE_KEYS.USER,
         { id: user.value?.id, username: user.value?.username },
-        localStorage
+        'localStorage'
       )
     }
     return true
@@ -388,32 +403,38 @@ export const useAuthStore = defineStore('auth', () => {
           reject(new Error('权限加载超时'))
         }, 10000)
       })
-    ]).then((response) => {
-      if (!isCurrent()) return false
-      const data = response.data
-      const permissionList = Array.isArray(data) ? data : data?.permissions
-      if (!Array.isArray(permissionList) || permissionList.some((permission) => typeof permission !== 'string')) {
-        throw new Error('权限数据格式不正确')
-      }
-      permissions.value = permissionList
-      safeSaveJSON(STORAGE_KEYS.PERMISSIONS, permissionList, sessionStorage)
-      permissionsLoaded.value = true
-      return true
-    }).catch((error) => {
-      if (!isCurrent()) return false
-      permissions.value = []
-      permissionsLoaded.value = false
-      safeSaveJSON(STORAGE_KEYS.PERMISSIONS, null, localStorage)
-      safeSaveJSON(STORAGE_KEYS.PERMISSIONS, null, sessionStorage)
-      if (error?.message === '权限加载超时') return false
-      throw error
-    }).finally(() => {
-      clearTimeout(timer)
-      if (isCurrent()) {
-        permissionsLoading.value = false
-        _permissionsPromise = null
-      }
-    })
+    ])
+      .then((response) => {
+        if (!isCurrent()) return false
+        const data = response.data
+        const permissionList = Array.isArray(data) ? data : data?.permissions
+        if (
+          !Array.isArray(permissionList) ||
+          permissionList.some((permission) => typeof permission !== 'string')
+        ) {
+          throw new Error('权限数据格式不正确')
+        }
+        permissions.value = permissionList
+        safeSaveJSON(STORAGE_KEYS.PERMISSIONS, permissionList)
+        permissionsLoaded.value = true
+        return true
+      })
+      .catch((error) => {
+        if (!isCurrent()) return false
+        permissions.value = []
+        permissionsLoaded.value = false
+        safeSaveJSON(STORAGE_KEYS.PERMISSIONS, null, 'localStorage')
+        safeSaveJSON(STORAGE_KEYS.PERMISSIONS, null)
+        if (error?.message === '权限加载超时') return false
+        throw error
+      })
+      .finally(() => {
+        clearTimeout(timer)
+        if (isCurrent()) {
+          permissionsLoading.value = false
+          _permissionsPromise = null
+        }
+      })
     _permissionsPromise = pending
     return pending
   }
@@ -425,8 +446,8 @@ export const useAuthStore = defineStore('auth', () => {
     permissions.value = []
     permissionsLoaded.value = false
     permissionsLoading.value = false
-    sessionStorage.removeItem(STORAGE_KEYS.PERMISSIONS)
-    localStorage.removeItem(STORAGE_KEYS.PERMISSIONS)
+    safeSaveJSON(STORAGE_KEYS.PERMISSIONS, null)
+    safeSaveJSON(STORAGE_KEYS.PERMISSIONS, null, 'localStorage')
     return await fetchUserPermissions(true)
   }
 
@@ -458,7 +479,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     // 前缀通配符匹配（如 'production:*' 匹配 'production:tasks:view'）
-    return permissions.value.some(p => {
+    return permissions.value.some((p) => {
       if (p.endsWith(':*')) {
         const prefix = p.slice(0, -2)
         return perm.startsWith(prefix + ':')
@@ -476,6 +497,7 @@ export const useAuthStore = defineStore('auth', () => {
   const hasChildPermission = (permission) => {
     if (Array.isArray(permission)) return permission.some(hasChildPermission)
     if (typeof permission !== 'string' || !permission) return false
+    if (isActionPermission(permission)) return false
     if (!permissionsLoaded.value) {
       return false
     }
@@ -485,7 +507,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     // 后端已展开别名，直接前缀匹配
-    return permissions.value.some(p => p.startsWith(`${permission}:`))
+    return permissions.value.some((p) => p.startsWith(`${permission}:`))
   }
 
   // ==================== 初始化 ====================
@@ -513,6 +535,8 @@ export const useAuthStore = defineStore('auth', () => {
     // 方法
     login,
     logout,
+    clearClientSession: clearAuthData,
+    getSessionGeneration: () => authGeneration,
     fetchUserProfile,
     clearInvalidAvatar,
     updateProfile,

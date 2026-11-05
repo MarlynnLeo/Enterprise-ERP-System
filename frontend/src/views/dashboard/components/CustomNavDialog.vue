@@ -2,13 +2,13 @@
   <AppDialog
     v-model="dialogVisible"
     title="自定义常用导航菜单"
-    width="820px"
     mode="form"
+    wide
     destroy-on-close
     class="custom-nav-config-dialog"
   >
     <div class="dialog-body-container">
-      <!-- 左侧：可选功能库 -->
+      <!-- 左侧：可选功能库（仅展示当前登录用户有权访问的功能菜单） -->
       <div class="menu-selection-pane">
         <div class="pane-header">
           <span class="pane-title">系统功能菜单</span>
@@ -42,12 +42,11 @@
                   @click="toggleSelectMenu(menu.path)"
                 >
                   <div class="item-left">
-                    <div class="item-icon" :style="{ backgroundColor: menu.theme.bg, color: menu.theme.color }">
+                    <div class="item-icon" :style="{ backgroundColor: 'transparent', color: menu.theme.color }">
                       <el-icon><component :is="menu.iconComponent" /></el-icon>
                     </div>
                     <div class="item-details">
                       <span class="item-name">{{ menu.label }}</span>
-                      <span class="item-path">{{ menu.path }}</span>
                     </div>
                   </div>
                   <div class="item-action">
@@ -67,12 +66,12 @@
             </div>
           </div>
           <div v-else class="search-empty">
-            <el-empty :image-size="40" description="未找到匹配的功能菜单" />
+            <EmptyState :image-size="40" description="未找到匹配或有权限的功能菜单" />
           </div>
         </el-scrollbar>
       </div>
 
-      <!-- 右侧：已选常用管理与排序 -->
+      <!-- 右侧：已选常用管理与排序（仅展示当前用户具有权限的常用功能） -->
       <div class="selected-management-pane">
         <div class="pane-header">
           <div class="selected-count-title">
@@ -100,7 +99,7 @@
             >
               <div class="selected-item-left">
                 <span class="item-order">{{ index + 1 }}</span>
-                <div class="item-icon-small" :style="{ backgroundColor: item.theme.bg, color: item.theme.color }">
+                <div class="item-icon-small" :style="{ backgroundColor: 'transparent', color: item.theme.color }">
                   <el-icon><component :is="item.iconComponent" /></el-icon>
                 </div>
                 <div class="selected-item-text">
@@ -143,7 +142,7 @@
             </div>
           </div>
           <div v-else class="no-selection-empty">
-            <el-empty :image-size="40" description="请从左侧选择常用功能" />
+            <EmptyState :image-size="40" description="请从左侧选择常用功能" />
           </div>
         </el-scrollbar>
       </div>
@@ -159,7 +158,7 @@
         </div>
         <div class="footer-right">
           <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="saveConfig">保存设置</el-button>
+          <el-button type="primary" :loading="saving" @click="saveConfig">保存设置</el-button>
         </div>
       </div>
     </template>
@@ -168,6 +167,8 @@
 
 <script setup>
 import { computed } from 'vue'
+import AppDialog from '@/components/ui/AppDialog.vue'
+import EmptyState from '@/components/ui/EmptyState.vue'
 import {
   Compass,
   Plus,
@@ -191,10 +192,11 @@ const {
   moveDown,
   removePath,
   resetToDefault,
+  saving,
   saveConfig
 } = useCustomNav()
 
-// 过滤后的分组菜单
+// 过滤后的分组菜单（仅在用户拥有权限的分组中搜索）
 const filteredGroups = computed(() => {
   const kw = searchKeyword.value.trim().toLowerCase()
   if (!kw) return groupedMenuItems.value
@@ -217,24 +219,26 @@ const filteredGroups = computed(() => {
   return result
 })
 
-// 已选常用项的高效视图模型投影，避免在模板中反复调用检索
+// 已选常用项投影（严格剔除当前用户未授权的残留项，避免显示幽灵卡片）
 const selectedNavItems = computed(() => {
-  return editingPaths.value.map((path) => {
-    const item = pathToMenuMap.value.get(path)
-    return {
-      path,
-      label: item?.label || path,
-      category: item?.parentName ? item.parentName.split(' / ')[0] : '',
-      iconComponent: item?.iconComponent || Compass,
-      theme: item?.theme || { bg: 'var(--color-bg-section)', color: 'var(--color-primary)' }
-    }
-  })
+  return editingPaths.value
+    .filter((path) => pathToMenuMap.value.has(path))
+    .map((path) => {
+      const item = pathToMenuMap.value.get(path)
+      return {
+        path,
+        label: item?.label || path,
+        category: item?.parentName ? item.parentName.split(' / ')[0] : '',
+        iconComponent: item?.iconComponent || Compass,
+        theme: item?.theme || { bg: 'var(--color-bg-section)', color: 'var(--color-primary)' }
+      }
+    })
 })
 
 const isSelected = (path) => editingPaths.value.includes(path)
 
 const clearAllEditing = () => {
-  editingPaths.value = []
+  if (!saving.value) editingPaths.value = []
 }
 </script>
 
@@ -346,7 +350,7 @@ const clearAllEditing = () => {
 }
 
 .menu-picker-item:hover {
-  background: var(--color-bg-section, #f8fafc);
+  background: var(--color-bg-section);
   border-color: var(--color-primary);
 }
 
@@ -363,14 +367,15 @@ const clearAllEditing = () => {
 }
 
 .item-icon {
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
   border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
+  background: transparent;
+  font-size: 16px;
 }
 
 .item-details {
@@ -383,12 +388,6 @@ const clearAllEditing = () => {
   font-size: 13px;
   font-weight: 500;
   color: var(--color-text-primary);
-}
-
-.item-path {
-  font-size: 11px;
-  color: var(--color-text-secondary);
-  font-family: monospace;
 }
 
 .item-action {
@@ -416,7 +415,7 @@ const clearAllEditing = () => {
   align-items: center;
   justify-content: space-between;
   padding: 7px 8px;
-  background: var(--color-bg-section, #f8fafc);
+  background: var(--color-bg-section);
   border: 1px solid var(--color-border-lighter);
   border-radius: 6px;
 }
@@ -439,14 +438,15 @@ const clearAllEditing = () => {
 }
 
 .item-icon-small {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   border-radius: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
-  flex: 0 0 24px;
+  background: transparent;
+  font-size: 15px;
+  flex: 0 0 20px;
 }
 
 .selected-item-text {

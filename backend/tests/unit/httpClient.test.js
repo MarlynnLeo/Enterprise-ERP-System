@@ -54,4 +54,21 @@ describe('httpClient', () => {
 
     expect(attempts).toBe(1);
   });
+
+  test('retries POST requests when retries is explicitly configured', async () => {
+    let attempts = 0;
+    const baseUrl = await listen((req, _res) => {
+      attempts += 1;
+      req.socket.destroy();
+    });
+
+    await expect(
+      request('POST', `${baseUrl}/mutate`, {
+        data: { value: 1 },
+        retries: 2,
+      })
+    ).rejects.toBeDefined();
+
+    expect(attempts).toBe(3);
+  });
 });

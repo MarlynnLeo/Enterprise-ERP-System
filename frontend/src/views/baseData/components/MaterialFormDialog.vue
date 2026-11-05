@@ -24,7 +24,7 @@
                 label: 'displayName',
                 children: 'children',
                 checkStrictly: true,
-                emitPath: false
+                emitPath: false,
               }"
               placeholder="请选择物料大类（支持搜索）"
               clearable
@@ -72,7 +72,8 @@
                 v-for="item in materialTypeOptions"
                 :key="item.value"
                 :label="item.label"
-                :value="item.value">
+                :value="item.value"
+              >
               </el-option>
             </el-select>
           </el-form-item>
@@ -84,7 +85,8 @@
                 v-for="item in unitOptions"
                 :key="item.id"
                 :label="item.name"
-                :value="item.id">
+                :value="item.id"
+              >
               </el-option>
             </el-select>
           </el-form-item>
@@ -95,12 +97,18 @@
       <el-row :gutter="16">
         <el-col :span="8">
           <el-form-item label="检验方式" prop="inspectionMethodId">
-            <el-select v-model="form.inspectionMethodId" placeholder="请选择检验方式" clearable class="w-full">
+            <el-select
+              v-model="form.inspectionMethodId"
+              placeholder="请选择检验方式"
+              clearable
+              class="w-full"
+            >
               <el-option
                 v-for="item in inspectionMethodOptions"
                 :key="item.id"
                 :label="item.name"
-                :value="item.id">
+                :value="item.id"
+              >
               </el-option>
             </el-select>
           </el-form-item>
@@ -112,7 +120,8 @@
                 v-for="item in materialSourceOptions"
                 :key="item.id"
                 :label="item.name"
-                :value="item.id">
+                :value="item.id"
+              >
                 <span class="option-row--split">
                   <span class="option-code">{{ item.name }}</span>
                   <span class="option-name">{{ getSourceTypeLabel(item.type) }}</span>
@@ -123,10 +132,7 @@
         </el-col>
         <el-col :span="8">
           <el-form-item label="库位">
-            <el-input
-              v-model="form.locationDetail"
-              placeholder="请输入库位"
-              clearable />
+            <el-input v-model="form.locationDetail" placeholder="请输入库位" clearable />
           </el-form-item>
         </el-col>
       </el-row>
@@ -154,12 +160,14 @@
               reserve-keyword
               :remote-method="searchSuppliers"
               :loading="supplierLoading"
-              class="w-full">
+              class="w-full"
+            >
               <el-option
                 v-for="item in filteredSupplierOptions"
                 :key="item.id"
                 :label="item.name"
-                :value="item.id">
+                :value="item.id"
+              >
                 <span class="option-row--split">
                   <span class="option-code">{{ item.name }}</span>
                   <span class="option-name">{{ item.code }}</span>
@@ -178,12 +186,14 @@
               v-model="form.productionGroupId"
               placeholder="请选择生产组"
               clearable
-              class="w-full">
+              class="w-full"
+            >
               <el-option
                 v-for="item in productionGroupOptions"
                 :key="item.id"
                 :label="item.name"
-                :value="item.id">
+                :value="item.id"
+              >
                 <span class="option-row--split">
                   <span class="option-code">{{ item.name }}</span>
                   <span class="option-name">{{ item.code }}</span>
@@ -203,15 +213,13 @@
       <el-row :gutter="16">
         <el-col :span="12">
           <el-form-item label="仓库" prop="locationId">
-            <el-select
-              v-model="form.locationId"
-              placeholder="请选择仓库"
-              class="w-full">
+            <el-select v-model="form.locationId" placeholder="请选择仓库" class="w-full">
               <el-option
                 v-for="item in locationOptions"
                 :key="item.id"
                 :label="item.name"
-                :value="item.id">
+                :value="item.id"
+              >
               </el-option>
             </el-select>
           </el-form-item>
@@ -236,16 +244,11 @@
         </el-col>
       </el-row>
 
-
       <!-- 销售价格、采购成本、安全库存 -->
       <el-row :gutter="16">
         <el-col :span="8">
           <el-form-item label="销售价格">
-            <el-input
-              v-if="canMaintainPrice"
-              v-model="form.price"
-              placeholder="0.00"
-            />
+            <el-input v-if="canMaintainPrice" v-model="form.price" placeholder="0.00" />
             <el-input v-else :model-value="canViewPrice ? form.price : '***'" disabled />
           </el-form-item>
         </el-col>
@@ -292,7 +295,8 @@
                 v-for="rate in financeStore.vatRateOptions"
                 :key="rate"
                 :label="financeStore.formatTaxRate(rate)"
-                :value="rate">
+                :value="rate"
+              >
               </el-option>
             </el-select>
           </el-form-item>
@@ -327,23 +331,23 @@
         <el-button type="primary" @click="submitForm" :loading="submitting">确定</el-button>
       </span>
     </template>
-    </AppDialog>
+  </AppDialog>
 </template>
 
 <script setup>
-import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, reactive, computed, watch, nextTick } from 'vue'
-import { Refresh, InfoFilled, Upload } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus/es/components/message/index'
-import { ElMessageBox } from 'element-plus/es/components/message-box/index'
-import { materialApi } from '@/api/material'
-import { useFinanceStore } from '@/stores/finance'
-import { MATERIAL_TYPE_OPTIONS, normalizeMaterialType } from '@/utils/materialTypes'
-import { parseDataObject } from '@/utils/responseParser'
-import { useDialogFormSession } from '@/composables/useDialogFormSession'
+import { getApiErrorMessage } from '@/utils/errorHandler';
+import { ref, reactive, computed, watch, nextTick } from 'vue';
+import { Refresh, InfoFilled, Upload } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus/es/components/message/index';
+import { ElMessageBox } from 'element-plus/es/components/message-box/index';
+import { materialApi } from '@/api/material';
+import { useFinanceStore } from '@/stores/finance';
+import { MATERIAL_TYPE_OPTIONS, normalizeMaterialType } from '@/utils/materialTypes';
+import { parseDataObject } from '@/utils/responseParser';
+import { useDialogFormSession } from '@/composables/useDialogFormSession';
 
-const financeStore = useFinanceStore()
-financeStore.loadSettings()
+const financeStore = useFinanceStore();
+financeStore.loadSettings();
 
 const props = defineProps({
   modelValue: Boolean,
@@ -357,23 +361,23 @@ const props = defineProps({
   productionGroupOptions: { type: Array, default: () => [] },
   managerOptions: { type: Array, default: () => [] },
   canMaintainPrice: { type: Boolean, default: false },
-  canViewPrice: { type: Boolean, default: false }
-})
+  canViewPrice: { type: Boolean, default: false },
+});
 
-const emit = defineEmits(['update:modelValue', 'success', 'search-suppliers'])
+const emit = defineEmits(['update:modelValue', 'success', 'search-suppliers']);
 
-const formRef = ref(null)
-const { submitting, beginSubmission, captureSession, invalidate } = useDialogFormSession(props)
-let codeRequest = 0
-let supplierRequest = 0
-let attachmentRequest = 0
-const supplierLoading = ref(false)
-const filteredSupplierOptions = ref([])
-const productCategoryCascaderValue = ref(null)
-const materialTypeOptions = MATERIAL_TYPE_OPTIONS
+const formRef = ref(null);
+const { submitting, beginSubmission, captureSession, invalidate } = useDialogFormSession(props);
+let codeRequest = 0;
+let supplierRequest = 0;
+let attachmentRequest = 0;
+const supplierLoading = ref(false);
+const filteredSupplierOptions = ref([]);
+const productCategoryCascaderValue = ref(null);
+const materialTypeOptions = MATERIAL_TYPE_OPTIONS;
 
-const isEdit = computed(() => !!props.editData?.id)
-const isCopyMode = computed(() => !!props.editData && !props.editData.id)
+const isEdit = computed(() => !!props.editData?.id);
+const isCopyMode = computed(() => !!props.editData && !props.editData.id);
 
 const COPYABLE_FIELDS = [
   'name',
@@ -395,8 +399,8 @@ const COPYABLE_FIELDS = [
   'minStock',
   'maxStock',
   'taxRate',
-  'remark'
-]
+  'remark',
+];
 
 const ID_FIELDS = [
   'productCategoryId',
@@ -407,30 +411,30 @@ const ID_FIELDS = [
   'locationId',
   'managerId',
   'supplierId',
-  'productionGroupId'
-]
+  'productionGroupId',
+];
 
 const toId = (value) => {
-  if (value === null || value === undefined || value === '') return null
-  const numeric = Number(value)
-  return Number.isFinite(numeric) ? numeric : value
-}
+  if (value === null || value === undefined || value === '') return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : value;
+};
 
 const pickValue = (data, camelKey, snakeKey) => {
-  if (!data) return undefined
-  if (data[camelKey] !== undefined) return data[camelKey]
-  if (snakeKey && data[snakeKey] !== undefined) return data[snakeKey]
-  return undefined
-}
+  if (!data) return undefined;
+  if (data[camelKey] !== undefined) return data[camelKey];
+  if (snakeKey && data[snakeKey] !== undefined) return data[snakeKey];
+  return undefined;
+};
 
 const getSourceTypeLabel = (type) => {
   const labels = {
     internal: '内部',
     external: '外部',
-    outsourced: '外协'
-  }
-  return labels[type] || type || '-'
-}
+    outsourced: '外协',
+  };
+  return labels[type] || type || '-';
+};
 
 const createEmptyForm = () => ({
   id: '',
@@ -456,211 +460,214 @@ const createEmptyForm = () => ({
   minStock: '',
   maxStock: '',
   taxRate: financeStore.defaultVATRate,
-  remark: ''
-})
+  remark: '',
+});
 
-const form = reactive(createEmptyForm())
+const form = reactive(createEmptyForm());
 
 // 附件相关状态
-const attachmentFileList = ref([])
+const attachmentFileList = ref([]);
 
 // 附件选择
 const handleAttachmentChange = (file, fileList) => {
-  if (submitting.value) return
-  attachmentRequest += 1
-  attachmentFileList.value = fileList
-}
+  if (submitting.value) return;
+  attachmentRequest += 1;
+  attachmentFileList.value = fileList;
+};
 
 // 附件移除
 const handleAttachmentRemove = (file, fileList) => {
-  if (submitting.value) return
-  attachmentRequest += 1
-  attachmentFileList.value = fileList
-}
+  if (submitting.value) return;
+  attachmentRequest += 1;
+  attachmentFileList.value = fileList;
+};
 
 const rules = {
   name: [{ required: true, message: '请输入物料名称', trigger: 'blur' }],
   categoryId: [{ required: true, message: '请选择物料大类', trigger: 'change' }],
   code: [{ required: true, message: '请输入或生成物料编码', trigger: 'blur' }],
   unitId: [{ required: true, message: '请选择单位', trigger: 'change' }],
-  materialType: [{ required: true, message: '请选择物料类型', trigger: 'change' }]
-}
+  materialType: [{ required: true, message: '请选择物料类型', trigger: 'change' }],
+};
 
 const seedSupplierOption = (data) => {
-  const supplierId = toId(pickValue(data, 'supplierId', 'supplier_id'))
-  const supplierName = pickValue(data, 'supplierName', 'supplier_name')
-  const supplierCode = pickValue(data, 'supplierCode', 'supplier_code') || ''
+  const supplierId = toId(pickValue(data, 'supplierId', 'supplier_id'));
+  const supplierName = pickValue(data, 'supplierName', 'supplier_name');
+  const supplierCode = pickValue(data, 'supplierCode', 'supplier_code') || '';
   if (!supplierId) {
-    return
+    return;
   }
-  const exists = filteredSupplierOptions.value.some((item) => Number(item.id) === Number(supplierId))
-  if (exists) return
+  const exists = filteredSupplierOptions.value.some(
+    (item) => Number(item.id) === Number(supplierId)
+  );
+  if (exists) return;
   filteredSupplierOptions.value = [
     {
       id: supplierId,
       name: supplierName || '未命名供应商',
-      code: supplierCode
+      code: supplierCode,
     },
-    ...filteredSupplierOptions.value
-  ]
-}
+    ...filteredSupplierOptions.value,
+  ];
+};
 
 const syncProductCategoryFromLeaf = (leafId) => {
-  const categoryInfo = findCategoryPath(leafId, props.productCategoryOptions)
+  const categoryInfo = findCategoryPath(leafId, props.productCategoryOptions);
   if (!categoryInfo) {
-    if (leafId) form.productCategoryId = leafId
-    return
+    if (leafId) form.productCategoryId = leafId;
+    return;
   }
-  form.productCategoryId = categoryInfo.level3?.id || categoryInfo.level2?.id || categoryInfo.current?.id || leafId
-}
+  form.productCategoryId =
+    categoryInfo.level3?.id || categoryInfo.level2?.id || categoryInfo.current?.id || leafId;
+};
+
+const applyMaterialFields = (data, fields) => {
+  fields.forEach((key) => {
+    const snakeKey = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+    const value = pickValue(data, key, snakeKey);
+    if (value === undefined) return;
+    if (ID_FIELDS.includes(key)) {
+      form[key] = toId(value);
+    } else if (key === 'materialType') {
+      form[key] = normalizeMaterialType(value);
+    } else {
+      form[key] = value;
+    }
+  });
+};
 
 const fillFormData = (data) => {
   if (!data) {
-    resetForm()
-    return
+    resetForm();
+    return;
   }
 
-  Object.assign(form, createEmptyForm())
-  Object.keys(form).forEach((key) => {
-    const snakeKey = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-    const value = pickValue(data, key, snakeKey)
-    if (value === undefined) return
-    if (ID_FIELDS.includes(key)) {
-      form[key] = toId(value)
-    } else if (key === 'materialType') {
-      form[key] = normalizeMaterialType(value)
-    } else {
-      form[key] = value
-    }
-  })
-  form.id = data.id || ''
+  Object.assign(form, createEmptyForm());
+  applyMaterialFields(data, Object.keys(form));
+  form.id = data.id || '';
 
   if (!form.categoryId && form.productCategoryId) {
-    form.categoryId = form.productCategoryId
+    form.categoryId = form.productCategoryId;
   }
   if (form.categoryId) {
-    syncProductCategoryFromLeaf(form.categoryId)
+    syncProductCategoryFromLeaf(form.categoryId);
   }
 
-  seedSupplierOption(data)
-  productCategoryCascaderValue.value = form.categoryId
+  seedSupplierOption(data);
+  productCategoryCascaderValue.value = form.categoryId;
 
   if (!data.id && form.categoryId) {
-    const isCurrent = captureSession()
+    const isCurrent = captureSession();
     nextTick(() => {
-      if (isCurrent()) regenerateMaterialCode()
-    })
+      if (isCurrent()) regenerateMaterialCode();
+    });
   }
   if (data.id) {
-    loadExistingAttachments(data.id)
+    loadExistingAttachments(data.id);
   } else {
-    attachmentFileList.value = []
+    attachmentFileList.value = [];
   }
-}
+};
 
 // 加载已有附件（编辑模式）
 const loadExistingAttachments = async (materialId) => {
-  const request = ++attachmentRequest
-  const isCurrent = captureSession()
+  const request = ++attachmentRequest;
+  const isCurrent = captureSession();
   try {
-    const res = await materialApi.getMaterialAttachments(materialId)
-    if (!isCurrent() || request !== attachmentRequest || String(form.id) !== String(materialId)) return
-    const list = res?.data || res
-    const items = Array.isArray(list) ? list : (list?.data || [])
-    attachmentFileList.value = items.map(a => ({
+    const res = await materialApi.getMaterialAttachments(materialId);
+    if (!isCurrent() || request !== attachmentRequest || String(form.id) !== String(materialId))
+      return;
+    const list = res?.data || res;
+    const items = Array.isArray(list) ? list : list?.data || [];
+    attachmentFileList.value = items.map((a) => ({
       name: a.fileName || a.name || '附件',
       url: a.url || a.filePath,
       // 没有raw属性表示是已存在的附件，submitForm中会跳过
-    }))
+    }));
   } catch {
-    if (isCurrent() && request === attachmentRequest && String(form.id) === String(materialId)) attachmentFileList.value = []
+    if (isCurrent() && request === attachmentRequest && String(form.id) === String(materialId))
+      attachmentFileList.value = [];
   }
-}
+};
 
 const handleClose = () => {
-  if (submitting.value || !props.modelValue) return
-  invalidate()
-  emit('update:modelValue', false)
-}
+  if (submitting.value || !props.modelValue) return;
+  invalidate();
+  emit('update:modelValue', false);
+};
 const handleVisibilityChange = (visible) => {
-  if (!visible) handleClose()
-  else emit('update:modelValue', true)
-}
+  if (!visible) handleClose();
+  else emit('update:modelValue', true);
+};
 
 const resetForm = () => {
-  attachmentRequest += 1
-  if (formRef.value) formRef.value.resetFields()
-  Object.assign(form, createEmptyForm())
-  filteredSupplierOptions.value = []
-  productCategoryCascaderValue.value = null
-  attachmentFileList.value = []
-  supplierLoading.value = false
-}
+  attachmentRequest += 1;
+  if (formRef.value) formRef.value.resetFields();
+  Object.assign(form, createEmptyForm());
+  filteredSupplierOptions.value = [];
+  productCategoryCascaderValue.value = null;
+  attachmentFileList.value = [];
+  supplierLoading.value = false;
+};
 
 const buildSubmitPayload = () => {
-  const payload = { ...form }
-  delete payload.id
+  const payload = { ...form };
+  delete payload.id;
   if (form.categoryId) {
-    syncProductCategoryFromLeaf(form.categoryId)
-    payload.categoryId = form.categoryId
-    payload.productCategoryId = form.productCategoryId
+    syncProductCategoryFromLeaf(form.categoryId);
+    payload.categoryId = form.categoryId;
+    payload.productCategoryId = form.productCategoryId;
   }
   if (!props.canMaintainPrice) {
-    delete payload.price
-    delete payload.costPrice
-    delete payload.taxRate
+    delete payload.price;
+    delete payload.costPrice;
+    delete payload.taxRate;
   }
-  return payload
-}
+  return payload;
+};
 
 // === Cascader 级联选择器逻辑 ===
 // 搜索过滤方法：支持按编码和名称搜索
 const cascaderFilterMethod = (node, keyword) => {
-  const data = node.data
-  const kw = keyword.toLowerCase()
+  const data = node.data;
+  const kw = keyword.toLowerCase();
   return (
     (data.displayName && data.displayName.toLowerCase().includes(kw)) ||
     (data.name && data.name.toLowerCase().includes(kw)) ||
     (data.code && data.code.toLowerCase().includes(kw))
-  )
-}
+  );
+};
 
 const applyPreviousMaterial = (data) => {
-  const keptCode = form.code
-  const keptCategoryId = form.categoryId
-  const keptProductCategoryId = form.productCategoryId
+  const keptCode = form.code;
+  const keptCategoryId = form.categoryId;
+  const keptProductCategoryId = form.productCategoryId;
 
-  COPYABLE_FIELDS.forEach((key) => {
-    const snakeKey = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-    const value = pickValue(data, key, snakeKey)
-    if (value === undefined) return
-    if (ID_FIELDS.includes(key)) {
-      form[key] = toId(value)
-    } else if (key === 'materialType') {
-      form[key] = normalizeMaterialType(value)
-    } else {
-      form[key] = value
-    }
-  })
+  applyMaterialFields(data, COPYABLE_FIELDS);
 
-  form.id = ''
-  form.code = keptCode
-  form.categoryId = keptCategoryId
-  form.productCategoryId = keptProductCategoryId
-  seedSupplierOption(data)
-}
+  form.id = '';
+  form.code = keptCode;
+  form.categoryId = keptCategoryId;
+  form.productCategoryId = keptProductCategoryId;
+  seedSupplierOption(data);
+};
 
 const promptCopyPreviousMaterial = async (categoryId) => {
-  const isCurrent = captureSession()
-  const code = form.code
-  const canApply = () => isCurrent() && !submitting.value && !isEdit.value && form.categoryId === categoryId && form.code === code
+  const isCurrent = captureSession();
+  const code = form.code;
+  const canApply = () =>
+    isCurrent() &&
+    !submitting.value &&
+    !isEdit.value &&
+    form.categoryId === categoryId &&
+    form.code === code;
   try {
-    const res = await materialApi.getLatestMaterialByCategory({ categoryId })
-    if (!canApply()) return
-    const previous = parseDataObject(res)
-    if (!previous || !previous.id) return
+    const res = await materialApi.getLatestMaterialByCategory({ categoryId });
+    if (!canApply()) return;
+    const previous = parseDataObject(res);
+    if (!previous || !previous.id) return;
 
-    const label = [previous.code, previous.name].filter(Boolean).join(' ')
+    const label = [previous.code, previous.name].filter(Boolean).join(' ');
     await ElMessageBox.confirm(
       `该大类下上一个物料是「${label}」。是否复制它的信息？`,
       '复制上一物料',
@@ -668,221 +675,245 @@ const promptCopyPreviousMaterial = async (categoryId) => {
         confirmButtonText: '是',
         cancelButtonText: '否',
         type: 'info',
-        distinguishCancelAndClose: true
+        distinguishCancelAndClose: true,
       }
-    )
-    if (!canApply()) return
-    applyPreviousMaterial(previous)
-    ElMessage.success(`已复制物料 ${label} 的信息，请核对后保存`)
+    );
+    if (!canApply()) return;
+    applyPreviousMaterial(previous);
+    ElMessage.success(`已复制物料 ${label} 的信息，请核对后保存`);
   } catch (error) {
-    if (!canApply()) return
-    if (error === 'cancel' || error === 'close') return
-    console.error('获取上一物料失败:', error)
+    if (!canApply()) return;
+    if (error === 'cancel' || error === 'close') return;
+    console.error('获取上一物料失败:', error);
   }
-}
+};
 
 const handleCascaderChange = async (value) => {
-  if (submitting.value || !props.modelValue) return
-  form.categoryId = value || null
+  if (submitting.value || !props.modelValue) return;
+  form.categoryId = value || null;
   if (value) {
-    syncProductCategoryFromLeaf(value)
+    syncProductCategoryFromLeaf(value);
   } else {
-    form.productCategoryId = null
+    form.productCategoryId = null;
   }
   if (value && !isEdit.value) {
-    const generated = await regenerateMaterialCode({ silent: true })
+    const generated = await regenerateMaterialCode({ silent: true });
     if (generated && !isCopyMode.value) {
-      await promptCopyPreviousMaterial(value)
+      await promptCopyPreviousMaterial(value);
     }
   }
-}
+};
 
-watch(() => form.categoryId, (val) => {
-  if (val !== productCategoryCascaderValue.value) {
-    productCategoryCascaderValue.value = val
-  }
-}, { immediate: true })
+watch(
+  () => form.categoryId,
+  (val) => {
+    if (val !== productCategoryCascaderValue.value) {
+      productCategoryCascaderValue.value = val;
+    }
+  },
+  { immediate: true }
+);
 
-watch(() => props.productCategoryOptions, () => {
-  if (props.modelValue && form.categoryId) {
-    syncProductCategoryFromLeaf(form.categoryId)
-    productCategoryCascaderValue.value = form.categoryId
+watch(
+  () => props.productCategoryOptions,
+  () => {
+    if (props.modelValue && form.categoryId) {
+      syncProductCategoryFromLeaf(form.categoryId);
+      productCategoryCascaderValue.value = form.categoryId;
+    }
   }
-})
+);
 
 const findCategoryPath = (targetId, categories, path = []) => {
-  if (targetId === null || targetId === undefined || targetId === '') return null
+  if (targetId === null || targetId === undefined || targetId === '') return null;
   for (const category of categories) {
-    const currentPath = [...path, category]
+    const currentPath = [...path, category];
 
     if (Number(category.id) === Number(targetId)) {
       return {
         level1: currentPath[0] || null,
         level2: currentPath[1] || null,
         level3: currentPath[2] || null,
-        current: category
-      }
+        current: category,
+      };
     }
 
     if (category.children && category.children.length > 0) {
-      const found = findCategoryPath(targetId, category.children, currentPath)
-      if (found) return found
+      const found = findCategoryPath(targetId, category.children, currentPath);
+      if (found) return found;
     }
   }
-  return null
-}
+  return null;
+};
 
 // 获取下一个物料序号
 const getNextMaterialSequence = async (codePrefix) => {
   try {
-    const response = await materialApi.getNextMaterialCode({ prefix: codePrefix })
-    const responseData = response?.data || response
+    const response = await materialApi.getNextMaterialCode({ prefix: codePrefix });
+    const responseData = response?.data || response;
     if (responseData?.nextSequence) {
-      return responseData.nextSequence
+      return responseData.nextSequence;
     }
-    return 1
+    return 1;
   } catch (error) {
-    console.error('获取下一个物料序号失败:', error)
-    return 1
+    console.error('获取下一个物料序号失败:', error);
+    return 1;
   }
-}
+};
 
 // 生成物料编码
 const generateMaterialCode = async (selectedCategoryId) => {
   // 1. 找到选中的产品大类及其层级结构
-  const categoryInfo = findCategoryPath(selectedCategoryId, props.productCategoryOptions)
+  const categoryInfo = findCategoryPath(selectedCategoryId, props.productCategoryOptions);
   if (!categoryInfo) {
-    throw new Error('未找到选中的产品大类信息')
+    throw new Error('未找到选中的产品大类信息');
   }
 
   // 2. 检查是否选择了至少2级目录
   if (!categoryInfo.level2) {
-    throw new Error('请选择具体的2级产品大类，不能只选择1级大类')
+    throw new Error('请选择具体的2级产品大类，不能只选择1级大类');
   }
 
   // 3. 编码前缀：直接使用选中分类节点的数字编码（如 1052、100104）
-  const codePrefix = categoryInfo.current.code || ''
+  const codePrefix = categoryInfo.current.code || '';
 
   if (!codePrefix) {
-    throw new Error('产品大类编码信息不完整')
+    throw new Error('产品大类编码信息不完整');
   }
 
   // 4. 查询现有物料编码，找到下一个可用序号
-  const nextSequence = await getNextMaterialSequence(codePrefix)
+  const nextSequence = await getNextMaterialSequence(codePrefix);
 
   // 5. 生成完整编码（分类编码 + 3位序号，如 1052001）
-  const fullCode = codePrefix + nextSequence.toString().padStart(3, '0')
+  const fullCode = codePrefix + nextSequence.toString().padStart(3, '0');
 
-  return fullCode
-}
+  return fullCode;
+};
 
 // 手动重新生成物料编码
 const regenerateMaterialCode = async (options = {}) => {
-  if (submitting.value || !props.modelValue || isEdit.value) return false
+  if (submitting.value || !props.modelValue || isEdit.value) return false;
   if (!form.categoryId) {
-    if (!options.silent) ElMessage.warning('请先选择物料大类')
-    return false
+    if (!options.silent) ElMessage.warning('请先选择物料大类');
+    return false;
   }
 
-  const request = ++codeRequest
-  const isCurrent = captureSession()
-  const categoryId = form.categoryId
-  const previousCode = form.code
-  const canApply = () => isCurrent() && request === codeRequest && !submitting.value && form.categoryId === categoryId && form.code === previousCode
+  const request = ++codeRequest;
+  const isCurrent = captureSession();
+  const categoryId = form.categoryId;
+  const previousCode = form.code;
+  const canApply = () =>
+    isCurrent() &&
+    request === codeRequest &&
+    !submitting.value &&
+    form.categoryId === categoryId &&
+    form.code === previousCode;
   try {
-    const generatedCode = await generateMaterialCode(categoryId)
-    if (!canApply()) return false
+    const generatedCode = await generateMaterialCode(categoryId);
+    if (!canApply()) return false;
     if (generatedCode) {
-      form.code = generatedCode
+      form.code = generatedCode;
       if (!options.silent) {
-        ElMessage.success(`已生成物料编码: ${generatedCode}`)
+        ElMessage.success(`已生成物料编码: ${generatedCode}`);
       }
-      return true
+      return true;
     }
   } catch (error) {
-    if (!canApply()) return false
-    console.error('生成物料编码失败:', error)
-    ElMessage.error(getApiErrorMessage(error, '生成编码失败'))
+    if (!canApply()) return false;
+    console.error('生成物料编码失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '生成编码失败'));
   }
-  return false
-}
+  return false;
+};
 
 const searchSuppliers = (query) => {
-  if (submitting.value || !props.modelValue) return
-  const request = ++supplierRequest
-  const isCurrent = captureSession()
-  supplierLoading.value = true
+  if (submitting.value || !props.modelValue) return;
+  const request = ++supplierRequest;
+  const isCurrent = captureSession();
+  supplierLoading.value = true;
   emit('search-suppliers', query, (options) => {
-    if (!isCurrent() || request !== supplierRequest || submitting.value) return
-    const list = Array.isArray(options) ? options : []
-    const currentId = toId(form.supplierId)
+    if (!isCurrent() || request !== supplierRequest || submitting.value) return;
+    const list = Array.isArray(options) ? options : [];
+    const currentId = toId(form.supplierId);
     if (currentId && !list.some((item) => Number(item.id) === Number(currentId))) {
-      const current = filteredSupplierOptions.value.find((item) => Number(item.id) === Number(currentId))
-      filteredSupplierOptions.value = current ? [current, ...list] : list
+      const current = filteredSupplierOptions.value.find(
+        (item) => Number(item.id) === Number(currentId)
+      );
+      filteredSupplierOptions.value = current ? [current, ...list] : list;
     } else {
-      filteredSupplierOptions.value = list
+      filteredSupplierOptions.value = list;
     }
-    supplierLoading.value = false
-  })
-}
+    supplierLoading.value = false;
+  });
+};
 
 const submitForm = async () => {
-  if (!formRef.value) return
-  const submission = beginSubmission()
-  if (!submission) return
-  supplierLoading.value = false
-  supplierRequest += 1
+  if (!formRef.value) return;
+  const submission = beginSubmission();
+  if (!submission) return;
+  supplierLoading.value = false;
+  supplierRequest += 1;
   try {
-    const valid = await formRef.value.validate().catch(() => false)
-    if (!valid || !submission.isCurrent()) return
-    let materialId = form.id
-    const editing = !!materialId
-    const payload = buildSubmitPayload()
-    const pendingFiles = attachmentFileList.value.filter(file => file.raw).map(file => ({ name: file.name, raw: file.raw }))
+    const valid = await formRef.value.validate().catch(() => false);
+    if (!valid || !submission.isCurrent()) return;
+    let materialId = form.id;
+    const editing = !!materialId;
+    const payload = buildSubmitPayload();
+    const pendingFiles = attachmentFileList.value
+      .filter((file) => file.raw)
+      .map((file) => ({ name: file.name, raw: file.raw }));
     if (materialId) {
-      await materialApi.updateMaterial(materialId, payload)
+      await materialApi.updateMaterial(materialId, payload);
     } else {
-      const res = await materialApi.createMaterial(payload)
-      const resData = res?.data || res
-      materialId = resData?.id || resData?.data?.id
+      const res = await materialApi.createMaterial(payload);
+      const resData = res?.data || res;
+      materialId = resData?.id || resData?.data?.id;
     }
 
     if (materialId && pendingFiles.length > 0) {
-      let uploadedCount = 0
+      let uploadedCount = 0;
       for (const fileItem of pendingFiles) {
         try {
-          const formData = new FormData()
-          formData.append('file', fileItem.raw)
-          await materialApi.uploadMaterialAttachment(materialId, formData)
-          uploadedCount++
+          const formData = new FormData();
+          formData.append('file', fileItem.raw);
+          await materialApi.uploadMaterialAttachment(materialId, formData);
+          uploadedCount++;
         } catch (uploadErr) {
-          console.error('附件上传失败:', fileItem.name, uploadErr)
+          console.error('附件上传失败:', fileItem.name, uploadErr);
         }
       }
-      if (submission.isCurrent() && uploadedCount > 0) ElMessage.success(`已上传 ${uploadedCount} 个附件`)
-      if (submission.isCurrent() && uploadedCount < pendingFiles.length) ElMessage.warning(`${pendingFiles.length - uploadedCount} 个附件上传失败`)
+      if (submission.isCurrent() && uploadedCount > 0)
+        ElMessage.success(`已上传 ${uploadedCount} 个附件`);
+      if (submission.isCurrent() && uploadedCount < pendingFiles.length)
+        ElMessage.warning(`${pendingFiles.length - uploadedCount} 个附件上传失败`);
     }
 
-    if (!submission.isCurrent()) return
-    ElMessage.success(editing ? '更新成功' : '创建成功')
-    submitting.value = false
-    handleClose()
-    emit('success')
+    if (!submission.isCurrent()) return;
+    ElMessage.success(editing ? '更新成功' : '创建成功');
+    submitting.value = false;
+    handleClose();
+    emit('success');
   } catch (error) {
-    if (!submission.isCurrent()) return
-    ElMessage.error(getApiErrorMessage(error, '操作失败'))
+    if (!submission.isCurrent()) return;
+    ElMessage.error(getApiErrorMessage(error, '操作失败'));
   } finally {
-    submission.finish()
+    submission.finish();
   }
-}
+};
 
-watch([() => props.modelValue, () => props.editData], ([visible, data]) => {
-  if (!visible) return
-  resetForm()
-  if (visible && data) fillFormData(data)
-  const isCurrent = captureSession()
-  nextTick(() => { if (isCurrent()) formRef.value?.clearValidate?.() })
-}, { immediate: true, deep: true })
+watch(
+  [() => props.modelValue, () => props.editData],
+  ([visible, data]) => {
+    if (!visible) return;
+    resetForm();
+    if (visible && data) fillFormData(data);
+    const isCurrent = captureSession();
+    nextTick(() => {
+      if (isCurrent()) formRef.value?.clearValidate?.();
+    });
+  },
+  { immediate: true, deep: true }
+);
 </script>
 
 <style scoped>

@@ -964,23 +964,51 @@ describeLiveUat('UAT full business flow', () => {
   it('rolls back the budget header and earlier lines after a real database detail failure', async () => {
     const budgetModel = require('../../src/models/budget');
     const marker = `UAT-BUD-${Date.now()}`;
-    const account = await scalar('SELECT id FROM gl_accounts WHERE is_active = 1 ORDER BY id LIMIT 1');
-    expect(account.id).toBeTruthy();
+    const [accounts] = await db.pool.query(
+      'SELECT id FROM gl_accounts WHERE is_active = 1 ORDER BY id LIMIT 2'
+    );
+    expect(accounts).toHaveLength(2);
+    const triggerName = `uat_budget_detail_failure_${Date.now()}`;
 
-    // The second account id overflows MySQL INT after the header and first line
-    // have been inserted, proving a database-level failure rolls back all rows.
-    await expect(budgetModel.createBudget({
-      budget_no: marker, budget_name: marker, budget_year: Number(today().slice(0, 4)),
-      start_date: `${today().slice(0, 4)}-01-01`, end_date: `${today().slice(0, 4)}-12-31`,
-      created_by: 1,
-    }, [
-      { account_id: account.id, budget_amount: 100, description: `${marker}-first` },
-      { account_id: 2147483648, budget_amount: 100, description: `${marker}-invalid` },
-    ])).rejects.toThrow(/Out of range value for column 'account_id'/);
+    // Use valid references so validation reaches both real INSERTs. This scoped
+    // test-database trigger forces the second detail INSERT to fail in MySQL.
+    await db.pool.query(
+      `CREATE TRIGGER \`${triggerName}\` BEFORE INSERT ON budget_details FOR EACH ROW
+       BEGIN
+         IF NEW.description = ? THEN
+           SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'UAT budget detail insert failure';
+         END IF;
+       END`,
+      [`${marker}-invalid`]
+    );
+    try {
+      await expect(
+        budgetModel.createBudget(
+          {
+            budget_no: marker,
+            budget_name: marker,
+            budget_year: Number(today().slice(0, 4)),
+            start_date: `${today().slice(0, 4)}-01-01`,
+            end_date: `${today().slice(0, 4)}-12-31`,
+            created_by: 1,
+          },
+          [
+            { account_id: accounts[0].id, budget_amount: 100, description: `${marker}-first` },
+            { account_id: accounts[1].id, budget_amount: 100, description: `${marker}-invalid` },
+          ]
+        )
+      ).rejects.toThrow('UAT budget detail insert failure');
+    } finally {
+      await db.pool.query(`DROP TRIGGER IF EXISTS \`${triggerName}\``);
+    }
 
-    const headers = await scalar('SELECT COUNT(*) AS count FROM budgets WHERE budget_no = ?', [marker]);
-    const lines = await scalar('SELECT COUNT(*) AS count FROM budget_details WHERE description IN (?, ?)',
-      [`${marker}-first`, `${marker}-invalid`]);
+    const headers = await scalar('SELECT COUNT(*) AS count FROM budgets WHERE budget_no = ?', [
+      marker,
+    ]);
+    const lines = await scalar(
+      'SELECT COUNT(*) AS count FROM budget_details WHERE description IN (?, ?)',
+      [`${marker}-first`, `${marker}-invalid`]
+    );
     expect(Number(headers.count)).toBe(0);
     expect(Number(lines.count)).toBe(0);
   });

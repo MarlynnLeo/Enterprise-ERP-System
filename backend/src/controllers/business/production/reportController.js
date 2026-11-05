@@ -373,19 +373,16 @@ exports.createReport = async (req, res) => {
     const reportData = mapKeysToSnake(req.body || {});
     const { task_id, process_id, process_name, report_time, remarks } = reportData;
 
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        task_id,
-        '无权为该生产任务报工'
-      ))
-    ) {
-      await connection.rollback();
-      return;
-    }
+    await ScopeGuard.ensureAccess(
+      connection,
+      req,
+      'production_task',
+      task_id,
+      '无权为该生产任务报工',
+      {
+        lock: true,
+      }
+    );
 
     // 获取任务信息
     const [taskCheck] = await connection.query(
@@ -511,19 +508,16 @@ exports.updateReport = async (req, res) => {
     }
 
     const task_id = reportCheck[0].task_id;
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        task_id,
-        '无权修改该生产任务报工'
-      ))
-    ) {
-      await connection.rollback();
-      return;
-    }
+    await ScopeGuard.ensureAccess(
+      connection,
+      req,
+      'production_task',
+      task_id,
+      '无权修改该生产任务报工',
+      {
+        lock: true,
+      }
+    );
     const {
       completedQty: newCompletedQty,
       qualifiedQty: newQualifiedQty,
@@ -640,19 +634,16 @@ exports.deleteReport = async (req, res) => {
     }
 
     const task_id = reportCheck[0].task_id;
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        task_id,
-        '无权删除该生产任务报工'
-      ))
-    ) {
-      await connection.rollback();
-      return;
-    }
+    await ScopeGuard.ensureAccess(
+      connection,
+      req,
+      'production_task',
+      task_id,
+      '无权删除该生产任务报工',
+      {
+        lock: true,
+      }
+    );
 
     const [taskRows] = await connection.query(
       'SELECT status FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',

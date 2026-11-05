@@ -234,10 +234,12 @@ export const getIconComponent = (iconName) => {
   if (normalizedIconCache.has(rawName)) return normalizedIconCache.get(rawName)
 
   const normalizedName = toKebabIconName(rawName)
+  const cleanCore = normalizedName.replace(/^(el-icon-|icon-)/, '')
   const lookupKeys = [
     rawName,
     normalizedName,
-    rawName.startsWith('icon-') ? rawName : `icon-${normalizedName}`
+    `icon-${cleanCore}`,
+    cleanCore
   ]
   const component = lookupKeys.map((key) => iconMap[key]).find(Boolean) || Document
   normalizedIconCache.set(rawName, component)

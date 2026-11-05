@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page outsourced-processing-container">
-    <PageHeader title="委外加工管理" subtitle="管理委外加工单据">
+    <PageHeader title="外委加工" subtitle="管理委外加工单据">
       <template #actions>
         <el-button
           type="primary"

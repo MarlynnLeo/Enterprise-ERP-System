@@ -8,6 +8,7 @@
 
 import { api } from '../services/axiosInstance';
 import { API_CONFIG } from '../config/app';
+import { withAIAnalysisRequestConfig } from '@/utils/aiAnalysisRequest';
 
 /**
  * @typedef {import('axios').AxiosResponse} AxiosResponse
@@ -151,16 +152,16 @@ export const financeApi = {
     getExecutionAnalysis: (id) => api.get(`/finance/budgets/${id}/analysis/execution`),
     getAiUsageStats: () => api.get('/finance/budgets/ai/usage-stats'),
     getAiRecommendation: (params, config = {}) =>
-      api.get('/finance/budgets/ai/recommendation', { ...config, params }),
+      api.get('/finance/budgets/ai/recommendation', { ...withAIAnalysisRequestConfig(config), params }),
     createFromAi: (data, config = {}) =>
       api.post('/finance/budgets/ai/create-from-ai', data, config),
-    getAiAnomalies: (id, config = {}) => api.get(`/finance/budgets/${id}/ai/anomalies`, config),
+    getAiAnomalies: (id, config = {}) => api.get(`/finance/budgets/${id}/ai/anomalies`, withAIAnalysisRequestConfig(config)),
     getAiOptimization: (id, config = {}) =>
-      api.get(`/finance/budgets/${id}/ai/optimization`, config),
+      api.get(`/finance/budgets/${id}/ai/optimization`, withAIAnalysisRequestConfig(config)),
     getAiYearComparison: (params, config = {}) =>
-      api.get('/finance/budgets/ai/year-comparison', { ...config, params }),
+      api.get('/finance/budgets/ai/year-comparison', { ...withAIAnalysisRequestConfig(config), params }),
     getAiComprehensiveReport: (id, config = {}) =>
-      api.get(`/finance/budgets/${id}/ai/comprehensive-report`, config),
+      api.get(`/finance/budgets/${id}/ai/comprehensive-report`, withAIAnalysisRequestConfig(config)),
   },
 
   openingBalances: {

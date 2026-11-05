@@ -9,7 +9,7 @@
     <li
       v-for="item in renderedItems"
       :key="item.key"
-      v-memo="[item.menu, item.open, item.active, item.activePath, item.visible, item.label, item.icon, mini]"
+      v-memo="[item.menu, item.open, item.active, item.activePath, item.visible, item.label, item.icon, item.theme, mini]"
       class="app-menu-node"
       :class="{
         'is-branch': item.menu.hasChildren,
@@ -34,7 +34,9 @@
         :title="mini ? item.label : undefined"
         @click.stop="toggleMenu(item)"
       >
-        <el-icon v-if="item.icon" class="app-menu-icon"><component :is="item.icon" /></el-icon>
+        <div class="app-menu-icon-badge" :style="{ backgroundColor: 'transparent', color: item.theme.color }">
+          <el-icon v-if="item.icon" class="app-menu-icon"><component :is="item.icon" /></el-icon>
+        </div>
         <span class="app-menu-label">{{ item.label }}</span>
         <el-icon class="app-menu-arrow"><component :is="arrowIcon" /></el-icon>
       </button>
@@ -51,7 +53,9 @@
         :title="mini ? item.label : undefined"
         @click.stop="navigate(item.menu.path)"
       >
-        <el-icon v-if="item.icon" class="app-menu-icon"><component :is="item.icon" /></el-icon>
+        <div class="app-menu-icon-badge" :style="{ backgroundColor: 'transparent', color: item.theme.color }">
+          <el-icon v-if="item.icon" class="app-menu-icon"><component :is="item.icon" /></el-icon>
+        </div>
         <span class="app-menu-label">{{ item.label }}</span>
       </button>
     </li>
@@ -64,6 +68,7 @@ import { useI18n } from 'vue-i18n'
 import { getIconComponent } from '../../utils/menuIcons'
 import { isRouteMatch } from '../../utils/menuTree'
 import { getMenuLabel } from '../../utils/menuLabels'
+import { getModuleTheme } from '../../views/dashboard/composables/customNavConstants'
 
 defineOptions({ name: 'SidebarMenu' })
 
@@ -79,6 +84,15 @@ const emit = defineEmits(['expand', 'navigate'])
 const { t } = useI18n()
 
 const arrowIcon = getIconComponent('icon-arrow-right')
+
+const resolveItemIcon = (menu) => {
+  if (menu?.icon) {
+    const comp = getIconComponent(menu.icon)
+    if (comp) return comp
+  }
+  return menu?.hasChildren ? getIconComponent('icon-folder') : getIconComponent('icon-document')
+}
+
 const mountedBranches = shallowRef(new Set())
 // Branch clicks belong to this component. Updating Layout's state here used
 // to invalidate its Element Plus slots and update the current business page.
@@ -120,7 +134,8 @@ const menuIndex = computed(() => {
         depth,
         parentChain,
         label: getMenuLabel(menu, t),
-        icon: menu.icon ? getIconComponent(menu.icon) : null,
+        icon: resolveItemIcon(menu),
+        theme: getModuleTheme(menu),
         position: items.length,
         end: 0,
         open: false,

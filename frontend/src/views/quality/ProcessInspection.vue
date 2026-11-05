@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page inspection-container">
-    <PageHeader title="过程检验管理" subtitle="过程检验任务与结果管理">
+    <PageHeader title="过程检验" subtitle="过程检验任务与结果管理">
       <template #actions>
         <el-button v-permission="'quality:settings:view'" type="primary" @click="showRulesDialog = true">
               <el-icon><Setting /></el-icon>检验规则

@@ -110,7 +110,7 @@
             border
             :max-height="400"
             :empty-text="alertItems.length === 0 ? '当前无库存预警物料' : '暂无数据'"
-            @row-click="(row, column, event) => handleTableRowView(row, column, event, () => router.push(`/inventory/stock?materialCode=${row.code}`))"
+            @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => router.push(`/inventory/stock?materialCode=${row.code}`))"
           >
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column label="物料编码" prop="code" min-width="120" />

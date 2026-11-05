@@ -42,33 +42,16 @@ jest.mock('../../src/utils/authUtils', () => ({
   },
 }));
 
-// Socket 模块导出的纯函数不多，这里测试内部逻辑的安全约束
+const { normalizeChatMessage } = require('../../src/services/ChatMessageService');
+
 describe('Socket.IO - 消息安全', () => {
-  // 模拟 normalizeChatMessage 的逻辑进行测试
   const MAX_CHAT_MESSAGE_LENGTH = 2000;
-  const ALLOWED_CLIENT_MESSAGE_TYPES = new Set(['text']);
-
-  function normalizeChatMessage(data = {}) {
-    const conversationId = Number.parseInt(data.conversationId, 10);
-    const type = String(data.type || 'text').trim();
-    const content = String(data.content || '').trim();
-
-    if (!Number.isInteger(conversationId) || conversationId <= 0) {
-      return { error: '参数不完整' };
-    }
-    if (!ALLOWED_CLIENT_MESSAGE_TYPES.has(type)) {
-      return { error: '不支持的消息类型' };
-    }
-    if (!content || content.length > MAX_CHAT_MESSAGE_LENGTH) {
-      return { error: `消息长度需在 1-${MAX_CHAT_MESSAGE_LENGTH} 字之间` };
-    }
-    return { conversationId, type, content };
-  }
 
   test('正常消息应通过验证', () => {
     const result = normalizeChatMessage({
       conversationId: '1',
       content: 'Hello',
+      clientMessageId: null,
       type: 'text',
     });
 
@@ -76,6 +59,7 @@ describe('Socket.IO - 消息安全', () => {
       conversationId: 1,
       type: 'text',
       content: 'Hello',
+      clientMessageId: null,
     });
   });
 
@@ -176,10 +160,7 @@ describe('Socket.IO - Cookie 解析', () => {
   });
 
   test('应正确解析多个 Cookie', () => {
-    const result = getCookieValue(
-      'sessionId=xyz; accessToken=abc123; theme=dark',
-      'accessToken'
-    );
+    const result = getCookieValue('sessionId=xyz; accessToken=abc123; theme=dark', 'accessToken');
     expect(result).toBe('abc123');
   });
 

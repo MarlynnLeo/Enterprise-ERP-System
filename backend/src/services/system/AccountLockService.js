@@ -279,9 +279,9 @@ class AccountLockService {
    * 管理员手动解锁
    * @param {string} username - 用户名
    */
-  static async unlock(username) {
+  static async unlock(username, connection = pool) {
     username = canonicalUsername(username);
-    await pool.execute(
+    await connection.execute(
       'UPDATE users SET failed_login_attempts = 0, locked_until = NULL, updated_at = NOW() WHERE LOWER(username) = ?',
       [username]
     );

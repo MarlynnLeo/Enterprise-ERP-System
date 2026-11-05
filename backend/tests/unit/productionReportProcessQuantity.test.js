@@ -13,8 +13,8 @@ jest.mock('../../src/utils/userHelper', () => ({
   getCurrentUserName: jest.fn(async () => 'operator'),
 }));
 jest.mock('../../src/authorization/ScopeGuard', () => ({
-  denyUnlessAccess: jest.fn(async () => true),
   assertAccess: jest.fn(async () => true),
+  ensureAccess: jest.requireActual('../../src/authorization/ScopeGuard').ensureAccess,
 }));
 jest.mock('../../src/services/business/TaskLifecycleService', () => ({
   promoteTaskToInspection: jest.fn(),

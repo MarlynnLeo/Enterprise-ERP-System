@@ -10,6 +10,7 @@ const router = express.Router();
 // 更新：使用重构后的生产控制器（向后兼容）
 const productionController = require('../controllers/business/production');
 const scheduleController = require('../controllers/business/production/productionScheduleController');
+const materialRequestController = require('../controllers/business/production/materialRequestController');
 const { authenticateToken } = require('../middleware/authEnhanced');
 const { requirePermission } = require('../middleware/requirePermission');
 const {
@@ -327,6 +328,15 @@ router.get(
   '/tasks/:id/bom',
   requirePermission('production:tasks:view'),
   productionController.getProductionTaskBom
+);
+router.post(
+  '/tasks/:id/material-requests',
+  requirePermission([
+    'production:supplement:create',
+    'production:exchange:create',
+    'production:process:update',
+  ]),
+  materialRequestController.create
 );
 
 // 生产过程相关路由

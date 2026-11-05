@@ -125,9 +125,6 @@
         </div>
       </section>
     </main>
-
-    <!-- 悬浮扫码按钮 -->
-
   </div>
 </template>
 
@@ -135,11 +132,12 @@
   // KeepAlive 需要组件名称
   defineOptions({ name: 'Home' })
 
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+  import { ref, computed, onMounted, onActivated, onBeforeUnmount, watch } from 'vue'
   import { useRouter } from 'vue-router'
   import { useAuthStore } from '@/stores/auth'
   import { inventoryApi, productionApi, salesApi, systemApi } from '@/api'
   import { extractApiData } from '@/utils/apiHelper'
+  import { SCAN_PERMISSIONS } from '@/constants/systemConstants'
 
   import {
     BellIcon,
@@ -165,7 +163,16 @@
   const router = useRouter()
   const authStore = useAuthStore()
   let disposed = false
-  onBeforeUnmount(() => { disposed = true })
+  let mounted = false
+  let statisticsRevision = 0
+  const statisticsOwner = computed(() => JSON.stringify([
+    authStore.user?.id,
+    authStore.isAuthenticated,
+    authStore.getSessionGeneration(),
+    authStore.permissionsLoaded,
+    [...authStore.permissions].sort()
+  ]))
+  onBeforeUnmount(() => { disposed = true; statisticsRevision++ })
 
   const notificationCount = ref(0)
   const showAllModules = ref(false)
@@ -234,17 +241,7 @@
       desc: '扫描二维码/条形码快速定位',
       path: '/scan',
       tag: 'SCAN',
-      permission: [
-        'inventory:stock:view',
-        'inventory:outbound:view',
-        'inventory:inbound:view',
-        'production:tasks:view',
-        'quality:inspections:view',
-        'quality:incoming:view',
-        'quality:process:view',
-        'quality:final:view',
-        'basedata:materials:view'
-      ]
+      permission: SCAN_PERMISSIONS
     },
     { title: '库存查询', desc: '查看物料实时库存与批次', path: '/inventory/stock', tag: 'INV', permission: 'inventory:stock:view' },
     { title: '生产任务', desc: '查看和管理生产任务进度', path: '/production/tasks', tag: 'PROD', permission: 'production:tasks:view' },
@@ -277,7 +274,18 @@
     return found !== undefined && Number.isFinite(number) ? number : '--'
   }
 
+  const clearHomeStats = () => {
+    statisticsRevision++
+    notificationCount.value = 0
+    dashboardStats.value.forEach(stat => { stat.value = '--' })
+  }
+
   const loadHomeStats = async () => {
+    clearHomeStats()
+    if (!authStore.isAuthenticated || !authStore.permissionsLoaded || disposed) return
+    const revision = statisticsRevision
+    const owner = statisticsOwner.value
+    const isCurrent = () => !disposed && revision === statisticsRevision && owner === statisticsOwner.value
     try {
       const canStock = authStore.hasPermission('inventory:stock:view')
       const canProd =
@@ -288,9 +296,10 @@
       const results = await Promise.allSettled([
         canStock ? inventoryApi.getInventoryStock({ page: 1, pageSize: 1 }) : Promise.resolve(null),
         canProd ? productionApi.getDashboardStatistics() : Promise.resolve(null),
-        canSales ? salesApi.getSalesStatistics() : Promise.resolve(null)
+        canSales ? salesApi.getSalesStatistics() : Promise.resolve(null),
+        systemApi.getUnreadCount()
       ])
-      if (disposed) return
+      if (!isCurrent()) return
       if (canStock && results[0].status === 'fulfilled' && results[0].value) {
         const d = unwrapData(results[0].value)
         dashboardStats.value[0].value = String(firstNumber(d.total, d.totalCount, d.pagination?.total, Array.isArray(d) ? d.length : undefined))
@@ -299,17 +308,34 @@
         const d = unwrapData(results[1].value)
         dashboardStats.value[1].value = String(firstNumber(d?.tasks?.total))
       }
-      if (disposed) return
       if (canSales && results[2].status === 'fulfilled' && results[2].value) {
         const d = unwrapData(results[2].value)
         dashboardStats.value[2].value = String(firstNumber(d.pending_orders, d.pendingOrders, d.orders?.pending, d.pending))
+      }
+      if (results[3].status === 'fulfilled' && results[3].value) {
+        const data = unwrapData(results[3].value)
+        const count = Number(data.count ?? data)
+        notificationCount.value = Number.isFinite(count) ? count : 0
       }
     } catch {
       /* 静默 */
     }
   }
 
+  watch(statisticsOwner, () => {
+    clearHomeStats()
+    if (mounted && authStore.isAuthenticated && authStore.permissionsLoaded) void loadHomeStats()
+  }, { flush: 'sync' })
+
+  let activated = false
+  onActivated(() => {
+    if (activated) void loadHomeStats()
+    activated = true
+  })
+
   onMounted(async () => {
+    const userId = authStore.user?.id
+    const generation = authStore.getSessionGeneration()
     if (authStore.isAuthenticated) {
       // 确保权限数据已加载（首页菜单过滤依赖此数据）
       if (!authStore.permissionsLoaded) {
@@ -320,16 +346,11 @@
         }
       }
       // 刷新用户信息（用 cookie 验证后端会话是否有效）
-      if (disposed) return
+      if (disposed || generation !== authStore.getSessionGeneration() ||
+          userId !== authStore.user?.id || !authStore.isAuthenticated) return
+      mounted = true
       authStore.fetchUserProfile().catch(() => {})
       loadHomeStats()
-      // 加载未读通知数
-      systemApi.getUnreadCount().then(res => {
-        if (disposed) return
-        const data = extractApiData(res)
-        const count = Number(data.count ?? data)
-        notificationCount.value = Number.isFinite(count) ? count : 0
-      }).catch(() => {})
     }
   })
 </script>

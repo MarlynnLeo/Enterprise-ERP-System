@@ -194,6 +194,18 @@ html.dark .app-shell {
 .app-menu-title.is-active-path {
   color: var(--shell-sidebar-active-text, var(--shell-accent));
 }
+.app-menu-icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  line-height: 1;
+}
+.app-menu-item:is(.is-active, .is-opened, .is-active-path) .app-menu-icon-badge {
+  color: currentColor !important;
+}
 .app-menu-list .app-menu-icon {
   width: var(--shell-menu-icon-size);
   min-width: var(--shell-menu-icon-size);
@@ -590,4 +602,21 @@ html.dark .app-shell {
 
 .el-table.table-row-click .el-table__body tr {
   cursor: pointer;
+}
+
+
+/* 桌面萌宠下拉菜单样式 */
+.pet-selector-dropdown {
+  min-width: 176px;
+}
+.pet-selector-item {
+  gap: 10px;
+}
+.pet-selector-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pet-menu-avatar {
+  flex-shrink: 0;
 }

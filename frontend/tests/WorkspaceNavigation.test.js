@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { reactive } from 'vue'
 import { mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { usePermissionStore } from '../src/stores/permissionStore'
 import WorkspaceNavigation from '../src/components/layout/WorkspaceNavigation.vue'
@@ -13,12 +13,23 @@ const route = reactive({
   fullPath: '/production/plan',
   get path() { return this.fullPath.split(/[?#]/)[0] }
 })
-vi.mock('vue-router', () => ({ useRoute: () => route }))
+vi.mock('vue-router', () => ({
+  useRoute: () => route,
+  useRouter: () => ({ resolve: path => ({ name: path, matched: [{ path }], meta: {} }) })
+}))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
+  user: { id: 1 }, isAuthenticated: true, permissionsLoaded: true, isAdmin: true
+}) }))
+vi.mock('@/api/user', () => ({ userApi: {
+  getCustomNav: vi.fn().mockResolvedValue({ data: null }),
+  saveCustomNav: vi.fn().mockResolvedValue({ data: [] })
+} }))
 
 let wrapper
 let i18n
+let pinia
 const createNavigation = (props = {}) => {
-  const pinia = createPinia()
+  pinia = createPinia()
   i18n = createI18n({ legacy: false, locale: 'en', messages: { en, ko, 'zh-CN': zhCN } })
   setActivePinia(pinia)
   usePermissionStore().setMenuTree([
@@ -47,6 +58,7 @@ const createNavigation = (props = {}) => {
 }
 afterEach(() => {
   wrapper?.unmount()
+  disposePinia(pinia)
   route.fullPath = '/production/plan'
   localStorage.clear()
 })
@@ -148,7 +160,7 @@ describe('workspace module navigation', () => {
   test('removes revoked favorite destinations while the dashboard remains available', async () => {
     route.fullPath = '/'
     createNavigation()
-    expect(wrapper.findAll('.favorite-node')).toHaveLength(1)
+    expect(wrapper.findAll('.favorite-node')).toHaveLength(2)
     usePermissionStore().setMenuTree([{ id: 1, name: '首页', path: '/' }])
     await wrapper.vm.$nextTick()
     expect(wrapper.findAll('.favorite-node')).toHaveLength(0)
@@ -156,7 +168,7 @@ describe('workspace module navigation', () => {
   })
 
   test('matches favorite query destinations independently of extra query parameters', async () => {
-    localStorage.setItem('erp_dashboard_custom_nav_anonymous', JSON.stringify(['/finance/settings?tab=automation']))
+    localStorage.setItem('erp_dashboard_custom_nav_1', JSON.stringify(['/finance/settings?tab=automation']))
     route.fullPath = '/'
     createNavigation()
     await wrapper.get('.favorite-node .app-menu-link').trigger('click')
@@ -197,6 +209,31 @@ describe('workspace module navigation', () => {
     expect(wrapper.get('.workspace-panel__close').attributes('aria-label')).toBe(messages.workspaceNavigation.close)
     expect(wrapper.findAll('.workspace-module')[0].text()).toBe(messages.menu.dashboard)
     expect(wrapper.get('input').attributes('placeholder')).toBe(messages.workspaceNavigation.filterPlaceholder)
-    expect(wrapper.get('.workspace-panel__section > span').text()).toBe(i18n.global.t('workspaceNavigation.itemCount', { count: 1 }))
+    expect(wrapper.get('.workspace-panel__count-badge').text()).toBe(i18n.global.t('workspaceNavigation.itemCount', { count: 1 }))
+  })
+
+  test('renders module and menu icon badges with transparent backgrounds across selected and unselected states', async () => {
+    route.fullPath = '/production/plan'
+    createNavigation()
+    await wrapper.vm.$nextTick()
+    const badges = wrapper.findAll('.workspace-module-badge')
+    expect(badges.length).toBeGreaterThan(0)
+
+    // 选中的生产管理模块，badge 采用透明背景与主题色前景
+    const selectedBadge = wrapper.find('.workspace-module.is-selected .workspace-module-badge')
+    expect(selectedBadge.exists()).toBe(true)
+    expect(selectedBadge.attributes('style')).toMatch(/background-color:\s*transparent/i)
+    expect(selectedBadge.attributes('style')).toContain('var(--ds-teal)')
+
+    // 未选中的模块，badge 背景同样为透明并继承模块文字色
+    const unselectedBadges = wrapper.findAll('.workspace-module:not(.is-selected) .workspace-module-badge')
+    expect(unselectedBadges.length).toBeGreaterThan(0)
+    expect(unselectedBadges[0].attributes('style')).toMatch(/background-color:\s*transparent/i)
+    expect(unselectedBadges[0].attributes('style')).toMatch(/color:\s*currentColor/i)
+
+    // 二级菜单图标同样采用透明背景
+    const menuBadge = wrapper.find('.app-menu-icon-badge')
+    expect(menuBadge.exists()).toBe(true)
+    expect(menuBadge.attributes('style')).toMatch(/background-color:\s*transparent/i)
   })
 })

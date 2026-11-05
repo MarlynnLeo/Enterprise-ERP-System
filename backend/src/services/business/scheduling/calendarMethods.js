@@ -3,6 +3,7 @@
  */
 
 const runtime = require('./runtime');
+const BusinessError = require('../../../utils/BusinessError');
 const {
   pool,
   MAX_SCHEDULE_LOOKAHEAD_DAYS,
@@ -57,7 +58,7 @@ module.exports = {
    * @param {number} [days=730] - 加载天数
    * @returns {Map<string, Object>} dateStr => override row
    */
-  async getOverridesMap(startDate, days = MAX_SCHEDULE_LOOKAHEAD_DAYS) {
+  async getOverridesMap(startDate, days = MAX_SCHEDULE_LOOKAHEAD_DAYS, connection = pool) {
     const start = this._parseScheduleDateTime(startDate);
     if (!start) {
       const error = new Error('Invalid startDate');
@@ -70,7 +71,7 @@ module.exports = {
     const startStr = this._formatDateOnly(start);
     const endStr = this._formatDateOnly(end);
 
-    const [rows] = await pool.query(
+    const [rows] = await connection.query(
       `SELECT DATE_FORMAT(calendar_date, '%Y-%m-%d') AS calendar_date, is_workday, work_start, work_end, break_start, break_end, dinner_start, dinner_end, label
          FROM production_calendar_overrides
          WHERE calendar_date BETWEEN ? AND ?`,
@@ -85,7 +86,11 @@ module.exports = {
     return map;
   },
 
-  async analyzeCalendarImpact(criteria = {}, connection = null) {
+  async analyzeCalendarImpact(
+    criteria = {},
+    connection = null,
+    scope = { join: '', where: '', params: [] }
+  ) {
     const conn = connection || pool;
     const range = this._normalizeCalendarImpactCriteria(criteria);
     const calendar = await this.getDefaultCalendar(conn);
@@ -131,8 +136,9 @@ module.exports = {
         LEFT JOIN materials m ON t.product_id = m.id
         LEFT JOIN production_plans pp ON t.plan_id = pp.id
         LEFT JOIN production_processes p ON p.task_id = t.id
+        ${scope.join}
         WHERE t.deleted_at IS NULL
-          AND t.status NOT IN ('completed', 'cancelled')
+          AND t.status NOT IN ('completed', 'cancelled')${scope.where}
         GROUP BY
           t.id, t.code, t.quantity, t.manager, t.status, t.start_date,
           t.expected_end_date, t.actual_start_time,
@@ -153,7 +159,7 @@ module.exports = {
           CONCAT(DATE_FORMAT(t.start_date, '%Y-%m-%d'), ' 00:00:00')
         ) ASC, t.id ASC
         `,
-      [range.endDate, range.startDate, range.endDate, range.startDate]
+      [...scope.params, range.endDate, range.startDate, range.endDate, range.startDate]
     );
 
     const tasks = [];
@@ -208,20 +214,21 @@ module.exports = {
     };
   },
 
-  async rescheduleCalendarImpact(criteria = {}, connection = null) {
+  async rescheduleCalendarImpact(criteria = {}, connection = null, options = {}) {
+    const requestedTaskIds = this._normalizeTaskIds(criteria.taskIds);
     const shouldRelease = !connection;
     const conn = connection || (await pool.getConnection());
     const scheduled = [];
     const skipped = [];
     let analysis;
+    const scope = options.scope || { join: '', where: '', params: [] };
 
     try {
       if (shouldRelease) await conn.beginTransaction();
 
-      analysis = await this.analyzeCalendarImpact(criteria, conn);
-      const requestedTaskIds = this._normalizeTaskIds(criteria.taskIds);
+      analysis = await this.analyzeCalendarImpact(criteria, conn, scope);
       const candidateIds =
-        requestedTaskIds.length > 0
+        criteria.taskIds !== undefined
           ? requestedTaskIds
           : analysis.tasks.filter((task) => task.reschedulable).map((task) => Number(task.taskId));
 
@@ -238,123 +245,151 @@ module.exports = {
              m.name AS product_name
            FROM production_tasks t
            LEFT JOIN materials m ON t.product_id = m.id
-           WHERE t.id IN (${placeholders}) AND t.deleted_at IS NULL
+           ${scope.join}
+           WHERE t.id IN (${placeholders}) AND t.deleted_at IS NULL${scope.where}
            FOR UPDATE`,
-        candidateIds
+        [...candidateIds, ...scope.params]
       );
-
-      const [processWindows] = await conn.query(
-        `SELECT
-             task_id,
-             DATE_FORMAT(MIN(planned_start_time), '%Y-%m-%d %H:%i:%s') AS planned_start,
-             DATE_FORMAT(MAX(planned_end_time), '%Y-%m-%d %H:%i:%s') AS planned_end
-           FROM production_processes
-           WHERE task_id IN (${placeholders})
-           GROUP BY task_id`,
-        candidateIds
-      );
-      const windowMap = new Map(processWindows.map((row) => [Number(row.task_id), row]));
-
-      const calendar = await this.getDefaultCalendar(conn);
-      const tasksByGroup = new Map();
-      for (const task of taskRows) {
-        const window = windowMap.get(Number(task.id)) || {};
-        const currentStart =
-          window.planned_start || (await this.resolveStartTime(task.start_date, conn));
-        const groupName = task.manager || '未分配';
-        if (!tasksByGroup.has(groupName)) tasksByGroup.set(groupName, []);
-        tasksByGroup.get(groupName).push({
-          ...task,
-          groupName,
-          currentStart,
-        });
+      if (options.assertTaskAccess) {
+        if (taskRows.length !== candidateIds.length) {
+          const error = new Error('重排请求包含无权访问或不存在的生产任务');
+          error.statusCode = 403;
+          throw error;
+        }
+        for (const task of taskRows) await options.assertTaskAccess(conn, task.id);
       }
 
-      for (const groupTasks of tasksByGroup.values()) {
-        groupTasks.sort(
-          (a, b) => this._parseDateTimeMs(a.currentStart) - this._parseDateTimeMs(b.currentStart)
+      for (const manager of [
+        ...new Set(taskRows.map((task) => task.manager).filter(Boolean)),
+      ].sort()) {
+        await this._lockScheduleGroup(conn, manager);
+      }
+      const [processRows] = await conn.query(
+        `SELECT
+             id, task_id, standard_hours, sequence,
+             DATE_FORMAT(planned_start_time, '%Y-%m-%d %H:%i:%s') AS planned_start_time
+           FROM production_processes
+           WHERE task_id IN (${placeholders})
+           ORDER BY task_id, sequence, id FOR UPDATE`,
+        candidateIds
+      );
+      const processesByTask = new Map();
+      for (const process of processRows) {
+        const id = Number(process.task_id);
+        if (!processesByTask.has(id)) processesByTask.set(id, []);
+        processesByTask.get(id).push(process);
+      }
+      const calendar = await this.getDefaultCalendar(conn);
+      let candidates = [];
+      for (const task of taskRows) {
+        try {
+          await this._assertTaskSchedulable(conn, task);
+        } catch (error) {
+          if (!BusinessError.is(error) || BusinessError.statusCodeOf(error) !== 400) throw error;
+          skipped.push({ taskId: task.id, code: task.code, reason: error.message });
+          continue;
+        }
+        const processes = processesByTask.get(Number(task.id)) || [];
+        const plannedStart = processes
+          .map((process) => process.planned_start_time)
+          .filter(Boolean)
+          .sort()[0];
+        const currentStart = this._parseScheduleDateTime(
+          this._getTaskScheduleStart({ ...task, planned_start: plannedStart }, calendar)
         );
-        let cursor = null;
+        if (!processes.length || !currentStart) {
+          skipped.push({
+            taskId: task.id,
+            code: task.code,
+            reason: !processes.length ? '任务未配置工序' : '缺少有效排程开始时间',
+          });
+          continue;
+        }
+        candidates.push({ ...task, groupName: task.manager || '未分配', processes, currentStart });
+      }
 
-        for (const task of groupTasks) {
-          try {
-            await this._assertTaskSchedulable(conn, task);
-
-            const proposedStart = this._parseScheduleDateTime(task.currentStart);
-            if (!proposedStart) {
-              skipped.push({ taskId: task.id, code: task.code, reason: '缺少有效排程开始时间' });
-              continue;
-            }
-            if (!cursor || proposedStart > cursor) cursor = new Date(proposedStart);
-
-            const [processes] = await conn.query(
-              `SELECT id, standard_hours, sequence
-                 FROM production_processes
-                 WHERE task_id = ?
-                 ORDER BY sequence`,
-              [task.id]
-            );
-            if (processes.length === 0) {
-              skipped.push({ taskId: task.id, code: task.code, reason: '任务未配置工序' });
-              continue;
-            }
-
-            const startStr = this._formatDateTime(cursor);
-            const overridesMap = await this.getOverridesMap(startStr);
-            const { schedule, estimatedEnd } = this._buildProcessSchedule(
-              processes,
-              cursor,
-              Number(task.quantity || 0),
-              calendar,
-              overridesMap
-            );
-
-            if (task.manager && estimatedEnd) {
-              const conflictResult = await this.checkConflicts(
-                {
-                  manager: task.manager,
-                  startTime: startStr,
-                  endTime: estimatedEnd,
-                  excludeTaskId: task.id,
-                  ignoreTaskIds: candidateIds,
-                },
-                conn
+      // Plan before writing. A skipped task retains its original occupied window;
+      // excluding it must trigger a new plan for every remaining candidate.
+      let plans = [];
+      while (candidates.length) {
+        plans = [];
+        const rejected = new Map();
+        const tasksByGroup = new Map();
+        for (const task of candidates) {
+          if (!tasksByGroup.has(task.groupName)) tasksByGroup.set(task.groupName, []);
+          tasksByGroup.get(task.groupName).push(task);
+        }
+        for (const groupTasks of tasksByGroup.values()) {
+          groupTasks.sort((a, b) => a.currentStart - b.currentStart || Number(a.id) - Number(b.id));
+          let cursor = null;
+          for (const task of groupTasks) {
+            if (!cursor || task.currentStart > cursor) cursor = new Date(task.currentStart);
+            try {
+              const overrides = await this.getOverridesMap(cursor, undefined, conn);
+              const plan = this._buildProcessSchedule(
+                task.processes,
+                cursor,
+                task.quantity,
+                calendar,
+                overrides
               );
-              if (conflictResult.hasConflict) {
-                skipped.push({
-                  taskId: task.id,
-                  code: task.code,
-                  reason: `与既有排程 ${conflictResult.conflicts[0]?.taskCode || ''} 冲突`,
-                });
-                continue;
-              }
+              plans.push({
+                task,
+                ...plan,
+                startTime: plan.schedule[0]?.plannedStartTime || this._formatDateTime(cursor),
+              });
+              cursor = this._parseScheduleDateTime(plan.estimatedEnd);
+            } catch (error) {
+              if (!BusinessError.is(error) || BusinessError.statusCodeOf(error) !== 400)
+                throw error;
+              rejected.set(task.id, error.message);
             }
-
-            await this._applyProcessSchedule(conn, task.id, schedule, estimatedEnd);
-            await conn.query(
-              `UPDATE production_tasks
-                 SET start_date = ?, expected_end_date = ?
-                 WHERE id = ? AND deleted_at IS NULL`,
-              [startStr.split(' ')[0], estimatedEnd ? estimatedEnd.split(' ')[0] : null, task.id]
-            );
-
-            scheduled.push({
-              taskId: task.id,
-              code: task.code,
-              productName: task.product_name || '',
-              manager: task.groupName,
-              startTime: startStr,
-              endTime: estimatedEnd,
-            });
-            cursor = this._parseScheduleDateTime(estimatedEnd) || cursor;
-          } catch (error) {
-            skipped.push({
-              taskId: task.id,
-              code: task.code,
-              reason: error.message || '重排失败',
-            });
           }
         }
+        if (!rejected.size) {
+          const ignoredIds = candidates.map((task) => Number(task.id));
+          for (const plan of plans) {
+            if (!plan.task.manager) continue;
+            const conflicts = await this.checkConflicts(
+              {
+                manager: plan.task.manager,
+                startTime: plan.startTime,
+                endTime: plan.estimatedEnd,
+                excludeTaskId: plan.task.id,
+                ignoreTaskIds: ignoredIds,
+              },
+              conn
+            );
+            if (conflicts.hasConflict)
+              rejected.set(
+                plan.task.id,
+                `与既有排程 ${conflicts.conflicts[0]?.taskCode || ''} 冲突`
+              );
+          }
+        }
+        if (!rejected.size) break;
+        for (const task of candidates) {
+          if (rejected.has(task.id))
+            skipped.push({ taskId: task.id, code: task.code, reason: rejected.get(task.id) });
+        }
+        candidates = candidates.filter((task) => !rejected.has(task.id));
+        plans = [];
+      }
+
+      for (const plan of plans) {
+        await this._applyProcessSchedule(conn, plan.task.id, plan.schedule, plan.estimatedEnd);
+        await conn.query(
+          'UPDATE production_tasks SET start_date = ? WHERE id = ? AND deleted_at IS NULL',
+          [plan.startTime.split(' ')[0], plan.task.id]
+        );
+        scheduled.push({
+          taskId: plan.task.id,
+          code: plan.task.code,
+          productName: plan.task.product_name || '',
+          manager: plan.task.groupName,
+          startTime: plan.startTime,
+          endTime: plan.estimatedEnd,
+        });
       }
 
       await this._syncScheduledPlanDates(
@@ -373,17 +408,25 @@ module.exports = {
   },
 
   _normalizeCalendarImpactCriteria(criteria = {}) {
-    const explicitDates = [
-      ...new Set(
-        (Array.isArray(criteria.dates) ? criteria.dates : [])
-          .map((date) =>
-            String(date || '')
-              .trim()
-              .slice(0, 10)
-          )
-          .filter((date) => this._isValidDateOnlyString(date))
-      ),
-    ].sort();
+    if (criteria.dates !== undefined && !Array.isArray(criteria.dates)) {
+      throw new BusinessError('dates 必须为日期数组', null, 'VALIDATION_ERROR', 400);
+    }
+    const dates = (criteria.dates || []).map((date) =>
+      typeof date === 'string' ? date.trim() : ''
+    );
+    if (
+      dates.some((date) => !this._isValidDateOnlyString(date)) ||
+      (criteria.startDate !== undefined && !this._isValidDateOnlyString(criteria.startDate)) ||
+      (criteria.endDate !== undefined && !this._isValidDateOnlyString(criteria.endDate))
+    ) {
+      throw new BusinessError(
+        '排程日期必须为有效的 YYYY-MM-DD 日期',
+        null,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+    const explicitDates = [...new Set(dates)].sort();
 
     let startDate = this._isValidDateOnlyString(criteria.startDate) ? criteria.startDate : null;
     let endDate = this._isValidDateOnlyString(criteria.endDate) ? criteria.endDate : null;

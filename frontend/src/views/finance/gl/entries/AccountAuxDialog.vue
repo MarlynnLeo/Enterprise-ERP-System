@@ -280,14 +280,14 @@ const handleClose = () => {
 </script>
 
 <style scoped>
-/* 整个弹窗外壳严格锁定宽大舒适的固定尺寸 (宽 740px, 高 540px，禁止随页面伸缩) */
+/* 保留桌面默认尺寸，窄屏与低高度窗口内由内容区滚动。 */
 :deep(.account-aux-fixed-dialog) {
-  width: 740px !important;
-  min-width: 740px !important;
-  max-width: 740px !important;
-  height: 540px !important;
-  min-height: 540px !important;
-  max-height: 540px !important;
+  width: min(740px, calc(100vw - 32px)) !important;
+  min-width: 0 !important;
+  max-width: calc(100vw - 32px) !important;
+  height: min(540px, calc(100dvh - 32px)) !important;
+  min-height: 0 !important;
+  max-height: calc(100dvh - 32px) !important;
   display: flex !important;
   flex-direction: column !important;
   margin: 0 auto !important;

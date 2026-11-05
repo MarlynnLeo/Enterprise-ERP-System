@@ -8,10 +8,10 @@
       }
     ]"
   >
-    <ErrorBoundary ref="errorBoundaryRef" class="app-boundary">
+    <ErrorBoundary class="app-boundary">
       <main class="app-main" role="main">
         <RouterView v-slot="{ Component, route: viewRoute }">
-          <KeepAlive :include="keepAlivePages">
+          <KeepAlive :key="pageSessionKey" :include="keepAlivePages">
             <component :is="Component" :key="viewRoute.path" />
           </KeepAlive>
         </RouterView>
@@ -21,47 +21,64 @@
         <Tabbar class="app-tabbar" route :fixed="false" :safe-area-inset-bottom="false">
           <TabbarItem name="Home" to="/" icon="home-o" replace>首页</TabbarItem>
           <TabbarItem v-if="canScan" name="Scan" to="/scan" icon="scan" replace>扫码</TabbarItem>
+          <!-- 扫码和通知中间的圆形 AI 按钮 -->
+          <TabbarItem class="ai-tabbar-item" @click="openAiChat">
+            <template #icon>
+              <div class="ai-circle-btn">
+                <div class="ai-circle-inner">
+                  <svg class="ai-circle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  </svg>
+                </div>
+              </div>
+            </template>
+            <span class="ai-circle-text">AI</span>
+          </TabbarItem>
           <TabbarItem name="Notifications" to="/system/notifications" icon="bell" replace>通知</TabbarItem>
           <TabbarItem name="Profile" to="/profile" icon="user-o" replace>我的</TabbarItem>
         </Tabbar>
       </footer>
     </ErrorBoundary>
+    <!-- 全局 AI 智能助理抽屉对话框 -->
+    <AiChatDialog v-model:visible="aiChatVisible" />
   </div>
 </template>
 
 <script setup>
-  import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
   import { useRoute } from 'vue-router'
   import { Tabbar, TabbarItem } from 'vant'
   import { useAuthStore } from './stores/auth'
   import { useKeyboardScroll } from './composables/useKeyboardScroll'
   import { getPwaViewportState, onPwaViewportChange } from './utils/pwaViewport'
+  import { SCAN_PERMISSIONS } from './constants/systemConstants'
   import ErrorBoundary from './components/ErrorBoundary.vue'
+  import AiChatDialog from './components/AiChatDialog.vue'
+
+  const aiChatVisible = ref(false)
+  const openAiChat = () => {
+    aiChatVisible.value = true
+  }
 
   const route = useRoute()
   const authStore = useAuthStore()
-  const errorBoundaryRef = ref(null)
   const pwaState = ref(getPwaViewportState())
 
   const keepAlivePages = ['Home', 'Notifications']
   const tabbarRouteNames = new Set(['Home', 'Scan', 'Notifications', 'Profile'])
+  const pageSessionKey = computed(() => JSON.stringify([
+    authStore.user?.id,
+    authStore.isAuthenticated,
+    authStore.getSessionGeneration(),
+    authStore.permissionsLoaded,
+    [...authStore.permissions].sort()
+  ]))
+  watch(pageSessionKey, () => { aiChatVisible.value = false }, { flush: 'sync' })
 
   const isStandalone = computed(() => pwaState.value.isStandalone)
   // 扫码 Tab 与路由权限对齐，避免无业务权限仍露出入口
   const canScan = computed(() => {
-    const perms = [
-      'inventory:stock:view',
-      'inventory:outbound:view',
-      'inventory:inbound:view',
-      'inventory:check:view',
-      'production:tasks:view',
-      'quality:inspections:view',
-      'quality:incoming:view',
-      'quality:process:view',
-      'quality:final:view',
-      'basedata:materials:view'
-    ]
-    return perms.some((p) => authStore.hasPermission(p))
+    return SCAN_PERMISSIONS.some((p) => authStore.hasPermission(p))
   })
   const showTabbar = computed(() => {
     if (!authStore.isAuthenticated) return false
@@ -264,7 +281,7 @@
     z-index: 100;
     background: var(--app-tabbar-background);
     border-top: var(--app-tabbar-border-top);
-    overflow: hidden;
+    overflow: visible;
   }
 
   .app-container.has-tabbar .app-tabbar-shell::after {
@@ -282,6 +299,7 @@
     border: 0;
     background: transparent;
     z-index: 1;
+    overflow: visible;
   }
 
   .app-container.has-tabbar .app-tabbar .van-tabbar-item {
@@ -289,11 +307,65 @@
     width: auto;
     min-width: 0;
     height: 100%;
+    overflow: visible;
   }
 
   .app-container.has-tabbar .app-tabbar .van-tabbar-item--active {
     background: transparent;
   }
+
+  /* 居中圆形 AI 按钮（高位悬浮凸起，全局无截断） */
+  .app-container.has-tabbar .app-tabbar .ai-tabbar-item {
+    cursor: pointer;
+    overflow: visible;
+    position: relative;
+    z-index: 10;
+
+    .van-tabbar-item__icon {
+      margin-bottom: 2px;
+      overflow: visible;
+    }
+
+    .ai-circle-btn {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: -14px;
+      z-index: 10;
+      transition: transform 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+
+      &:active {
+        transform: scale(0.92);
+      }
+
+      .ai-circle-inner {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #2563eb, #6366f1);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #ffffff;
+        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.4), 0 2px 4px rgba(0, 0, 0, 0.1);
+        border: 3px solid var(--app-tabbar-background, var(--bg-secondary));
+
+        .ai-circle-icon {
+          width: 20px;
+          height: 20px;
+        }
+      }
+    }
+
+    .ai-circle-text {
+      font-size: 11px;
+      color: var(--text-secondary, #64748b);
+      font-weight: 600;
+      line-height: 1;
+    }
+  }
+
 
   .app-container :where(
     .page-container,

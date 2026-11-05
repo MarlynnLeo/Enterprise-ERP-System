@@ -120,7 +120,7 @@
             border
             :max-height="400"
             :empty-text="recentOrders.length === 0 ? '暂无销售订单' : '没有匹配的数据'"
-            @row-click="(row, column, event) => handleTableRowView(row, column, event, () => router.push(`/sales/orders?id=${row.id}`))"
+            @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => router.push(`/sales/orders?id=${row.id}`))"
           >
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column label="订单编号" prop="orderNo" min-width="120" />

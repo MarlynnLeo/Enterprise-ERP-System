@@ -331,16 +331,16 @@ onUnmounted(() => {
 }
 
 .item-icon {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--shell-radius-sm, var(--radius-sm));
-  background-color: var(--color-bg-hover);
+  background-color: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-right: 12px;
-  color: var(--color-text-regular);
-  font-size: 16px;
+  margin-right: 10px;
+  color: var(--color-primary);
+  font-size: 18px;
 }
 
 .item-content {

@@ -1,4 +1,5 @@
 import { api } from '../services/axiosInstance';
+import { withAIAnalysisRequestConfig } from '@/utils/aiAnalysisRequest';
 
 export const qualityApi = {
   uploadInspectionPhoto: (formData) => api.post('/upload/file', formData, {
@@ -164,5 +165,5 @@ export const eightDReportApi = {
   closeReport: (id) => api.post(`/quality/eight-d-reports/${id}/close`),
   deleteReport: (id) => api.delete(`/quality/eight-d-reports/${id}`),
   getStatistics: () => api.get('/quality/eight-d-reports/statistics'),
-  aiAnalyze: (data) => api.post('/quality/eight-d-reports/ai-analyze', data, { timeout: 60000 }),
+  aiAnalyze: (data, config = {}) => api.post('/quality/eight-d-reports/ai-analyze', data, withAIAnalysisRequestConfig(config)),
 };

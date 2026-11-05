@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page inventory-stock-container">
-    <PageHeader title="库存明细" subtitle="查看库存明细与变动记录">
+    <PageHeader title="库存查询" subtitle="查看库存明细与变动记录">
       <template #actions>
 <el-button v-if="canEdit" type="primary" :icon="Plus" @click="stockAddDialogVisible = true">{{ $t('common.adjust') }}</el-button>
       </template>
@@ -248,7 +248,7 @@
             class="table-row-click"
             border
             :aria-busy="batchLoading"
-            @row-click="(row, column, event) => handleTableRowView(row, column, event, () => showBatchTransactions(row.batchNumber))"
+            @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => showBatchTransactions(row.batchNumber))"
           >
             <el-table-column prop="batchNumber" label="批次号" width="200" show-overflow-tooltip>
               <template #default="{ row }">

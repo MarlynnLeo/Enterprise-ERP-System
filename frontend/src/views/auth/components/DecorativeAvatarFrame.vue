@@ -4,8 +4,11 @@
     :class="rootClasses"
     :style="frameCssVars"
     role="img"
-    :aria-label="frame?.name || '用户头像'"
+    :aria-label="ariaLabel"
   >
+    <!-- 背景柔光层：仅 opacity/transform 动画，走合成层不触发重绘 -->
+    <span v-if="showGlow" class="avatar-frame-glow" aria-hidden="true"></span>
+
     <!-- 原有图片特效框（全部保留） -->
     <img
       v-if="frameImage"
@@ -14,6 +17,8 @@
       alt=""
       aria-hidden="true"
       draggable="false"
+      decoding="async"
+      :loading="lazy ? 'lazy' : 'eager'"
       @error="onFrameImageError"
     />
 
@@ -31,6 +36,9 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { getAvatarInnerRatio } from '@/utils/avatarFrames'
+
+/** 不大于该尺寸（顶栏 / 排行榜小头像）时关闭动效与柔光，只保留静态外框 */
+const COMPACT_FRAME_SIZE = 48
 
 const props = defineProps({
   frame: {
@@ -57,6 +65,11 @@ const props = defineProps({
   defaultAvatar: {
     type: String,
     default: '/default-avatar.webp'
+  },
+  /** 列表/选择器中大量出现时开启，延迟加载离屏特效图 */
+  lazy: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -103,27 +116,40 @@ const isNone = computed(
   () => !props.frame || props.frame.variant === 'none' || props.frame.id === 'none' || !frameImage.value
 )
 
+const isCompact = computed(() => props.size <= COMPACT_FRAME_SIZE)
+
 const resolvedAvatarSize = computed(() => {
   if (props.avatarSize > 0) return props.avatarSize
-  const ratio = getAvatarInnerRatio(props.frame)
+  // 特效图缺失/加载失败时不再预留外框空间，头像占满容器
+  const ratio = isNone.value ? 1 : getAvatarInnerRatio(props.frame)
   return Math.max(20, Math.round(props.size * ratio))
 })
 
-const rootClasses = computed(() => {
-  const id = props.frame?.id || 'none'
-  const motion = props.frame?.motion || 'none'
-  return [
-    `frame-${id}`,
-    `variant-${props.frame?.variant || 'none'}`,
-    motion && motion !== 'none' ? `frame-motion-${motion}` : '',
-    { 'is-none': isNone.value }
-  ]
+const motion = computed(() => {
+  if (isNone.value || isCompact.value) return ''
+  const value = props.frame?.motion
+  return value && value !== 'none' ? value : ''
 })
 
-const frameCssVars = computed(() => ({
-  '--frame-size': `${props.size}px`,
-  '--avatar-size': `${resolvedAvatarSize.value}px`
-}))
+const showGlow = computed(() => !isNone.value && !isCompact.value && Boolean(props.frame?.glow))
+
+const rootClasses = computed(() => [
+  `frame-${props.frame?.id || 'none'}`,
+  `variant-${props.frame?.variant || 'none'}`,
+  motion.value ? `frame-motion-${motion.value}` : '',
+  { 'is-none': isNone.value, 'is-compact': isCompact.value }
+])
+
+const frameCssVars = computed(() => {
+  const vars = {
+    '--frame-size': `${props.size}px`,
+    '--avatar-size': `${resolvedAvatarSize.value}px`
+  }
+  if (showGlow.value) vars['--frame-glow'] = props.frame.glow
+  return vars
+})
+
+const ariaLabel = computed(() => (props.name ? `${props.name}的头像` : '用户头像'))
 
 const fallbackInitial = computed(() => {
   return props.name ? props.name.slice(0, 1).toUpperCase() : 'U'
@@ -150,6 +176,7 @@ function onFrameImageError() {
 .decorative-avatar-frame {
   --frame-size: 140px;
   --avatar-size: 100px;
+  --frame-glow: transparent;
   position: relative;
   width: var(--frame-size);
   height: var(--frame-size);
@@ -167,6 +194,22 @@ function onFrameImageError() {
   contain: style;
 }
 
+/* —— 背景柔光：静态径向渐变只绘制一次，动画仅改 opacity/transform —— */
+.avatar-frame-glow {
+  position: absolute;
+  inset: 6%;
+  z-index: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--frame-glow) 46%, transparent) 0%,
+    color-mix(in srgb, var(--frame-glow) 20%, transparent) 55%,
+    transparent 72%
+  );
+  opacity: 0.7;
+}
+
 /* —— 图片特效框 —— */
 .avatar-frame-image {
   position: absolute;
@@ -179,8 +222,8 @@ function onFrameImageError() {
   pointer-events: none;
   user-select: none;
   transform-origin: center center;
-  /* 轻微投影，减轻「贴图假」 */
-  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--color-text-primary) 12%, transparent));
+  /* 无偏移的对称投影：旋转时阴影不会跟着绕圈晃动 */
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-text-primary) 14%, transparent));
 }
 
 .decorative-avatar {
@@ -211,14 +254,29 @@ function onFrameImageError() {
   box-shadow: 0 2px 8px color-mix(in srgb, var(--color-text-primary) 6%, transparent);
 }
 
+/* 顶栏/排行榜等小尺寸：减弱阴影，静态展示 */
+.is-compact .avatar-frame-image {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--color-text-primary) 10%, transparent));
+}
+
+.is-compact .decorative-avatar {
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text-primary) 8%, transparent);
+}
+
 /* Keep motion on transform/opacity so avatar frames reuse their painted
-   image instead of recalculating a drop-shadow on every animation frame. */
+   image instead of recalculating a drop-shadow on every animation frame.
+   低配 / 减少动效模式由全局 performance-policy.css 统一降级。 */
 .frame-motion-breath .avatar-frame-image {
   animation: avatarFrameImageBreath 4s ease-in-out infinite;
 }
 
 .frame-motion-slow-spin .avatar-frame-image {
   animation: avatarFrameImageSpin 22s linear infinite;
+}
+
+.frame-motion-breath .avatar-frame-glow,
+.frame-motion-slow-spin .avatar-frame-glow {
+  animation: avatarFrameGlowPulse 4s ease-in-out infinite;
 }
 
 @keyframes avatarFrameImageBreath {
@@ -237,16 +295,14 @@ function onFrameImageError() {
   to { transform: rotate(360deg); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .avatar-frame-image {
-    animation: none !important;
+@keyframes avatarFrameGlowPulse {
+  0%, 100% {
+    transform: scale(0.96);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 0.9;
   }
 }
-
-/* 顶栏等超小尺寸：减弱阴影即可 */
-.decorative-avatar-frame[style*='--frame-size: 44px'] .avatar-frame-image,
-.decorative-avatar-frame[style*='--frame-size: 48px'] .avatar-frame-image {
-  filter: drop-shadow(0 1px 3px color-mix(in srgb, var(--color-text-primary) 10%, transparent));
-}
-
 </style>

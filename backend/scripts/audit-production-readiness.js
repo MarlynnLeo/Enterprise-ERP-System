@@ -17,6 +17,20 @@ const SELF_SERVICE_ROUTES = new Set([
   'auth.js GET /theme',
   'auth.js POST /theme',
   'auth.js DELETE /theme',
+  'auth.js GET /custom-nav',
+  'auth.js POST /custom-nav',
+  'auth.js DELETE /custom-nav',
+  // Conversation is self-service; each business tool checks its own permission.
+  'aiAgentRoutes.js POST /chat',
+  // History is account-owned. AIChatHistoryService reloads the real grants and
+  // data scope, and hides business content that is no longer readable.
+  'aiAgentRoutes.js GET /history',
+  'aiAgentRoutes.js DELETE /history',
+  'aiAgentRoutes.js POST /history/import',
+  // Owned operation receipts select their business permission inside the
+  // transaction, together with the current session and target data scope.
+  'aiAgentRoutes.js POST /operations/:id/confirm',
+  'aiAgentRoutes.js GET /operations/:id',
   'business/workflowRoutes.js POST /instances/:id/approve',
   'business/workflowRoutes.js POST /instances/:id/withdraw',
   'business/workflowRoutes.js GET /instances/:id',

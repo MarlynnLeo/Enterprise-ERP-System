@@ -107,7 +107,7 @@
 
 ### 1. 环境要求
 
-- Node.js 20.19+ 或 22.12+（推荐 22 LTS）
+- Node.js 22.12+（前端依赖 Vue I18n 11；Docker 与 CI 均使用 Node 22）
 - MySQL 8+
 - Redis 7+（可按环境关闭，但生产建议开启）
 - npm

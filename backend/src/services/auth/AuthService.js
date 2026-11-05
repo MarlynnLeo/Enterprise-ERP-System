@@ -9,6 +9,7 @@ const { logger } = require('../../utils/logger');
 const { retryTransientDatabaseRead } = require('../../utils/databaseAvailability');
 const { normalizeUsername } = require('../../utils/usernameSecurity');
 const { normalizeAvatarUrl } = require('../../utils/avatarUrl');
+const { saveBase64ImageToDisk, cleanupDiskImage } = require('../../utils/imageStorage');
 
 /** 用户查询返回的安全字段（不含 password_hash, deleted_at 等敏感字段） */
 const USER_PROFILE_FIELDS = `u.id, u.username, u.real_name, u.email, u.department_id,
@@ -169,7 +170,7 @@ class AuthService {
    * @param {number} userId
    * @param {Object} fields - 允许更新的字段
    */
-  static async updateUserProfile(userId, fields) {
+  static async updateUserProfile(userId, fields, { uploadedAvatar = false } = {}) {
     if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
       throw new Error('profile fields must be an object');
     }
@@ -193,6 +194,7 @@ class AuthService {
           error.code = 'PROFILE_FIELD_INVALID';
           throw error;
         }
+        if (field === 'avatar') continue;
         if (typeof fields[field] === 'string' && fields[field].length > 1000) {
           const error = new Error(`profile field is too long: ${field}`);
           error.code = 'PROFILE_FIELD_INVALID';
@@ -203,37 +205,95 @@ class AuthService {
       }
     }
 
+    if (fields.avatar !== undefined) {
+      return this.updateProfileWithAvatar(
+        userId,
+        updateFields,
+        updateValues,
+        fields.avatar,
+        uploadedAvatar
+      );
+    }
     if (updateFields.length === 0) return false;
 
     updateFields.push('updated_at = NOW()');
     updateValues.push(userId);
 
-    await pool.execute(`UPDATE users SET ${updateFields.join(', ')} WHERE id = ?`, updateValues);
-    return true;
+    const [result] = await pool.execute(
+      `UPDATE users SET ${updateFields.join(', ')} WHERE id = ?`,
+      updateValues
+    );
+    return result.affectedRows > 0;
   }
 
   /**
-   * 获取用户头像路径
-   * @param {number} userId
-   * @returns {Promise<string|null>}
+   * Serialize avatar replacements with the profile row. Files are removed only
+   * after a committed replacement; failed writes retain the previous avatar.
    */
-  static async getUserAvatar(userId) {
-    const [rows] = await pool.execute('SELECT avatar FROM users WHERE id = ?', [userId]);
-    return rows[0]?.avatar || null;
+  static async updateProfileWithAvatar(userId, updateFields, updateValues, avatar, uploadedAvatar) {
+    let connection;
+    let oldAvatar;
+    let newAvatar = uploadedAvatar ? avatar : null;
+    let commitAttempted = false;
+    try {
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      const [rows] = await connection.execute('SELECT avatar FROM users WHERE id = ? FOR UPDATE', [
+        userId,
+      ]);
+      if (!rows.length)
+        throw Object.assign(new Error('用户不存在'), { code: 'PROFILE_USER_NOT_FOUND' });
+      oldAvatar = rows[0].avatar;
+      let normalizedAvatar = avatar || null;
+      if (typeof avatar === 'string' && avatar.startsWith('data:')) {
+        newAvatar = await saveBase64ImageToDisk(avatar);
+        normalizedAvatar = newAvatar;
+      } else if (avatar && !uploadedAvatar && avatar !== oldAvatar) {
+        throw Object.assign(new Error('请上传头像文件，不能直接设置其它文件路径'), {
+          code: 'PROFILE_FIELD_INVALID',
+        });
+      }
+      await connection.execute(
+        `UPDATE users SET ${[...updateFields, 'avatar = ?', 'updated_at = NOW()'].join(', ')} WHERE id = ?`,
+        [...updateValues, normalizedAvatar, userId]
+      );
+      commitAttempted = true;
+      await connection.commit();
+    } catch (error) {
+      if (connection) {
+        try {
+          await connection.rollback();
+        } catch (rollbackError) {
+          logger.error('[Auth] 头像更新事务回滚失败', { code: rollbackError.code });
+        }
+      }
+      // A lost commit acknowledgement may already have persisted the new path.
+      if (newAvatar && !commitAttempted) await cleanupDiskImage(newAvatar);
+      throw error;
+    } finally {
+      connection?.release();
+    }
+    if (oldAvatar && oldAvatar !== (newAvatar || avatar)) {
+      try {
+        const [references] = await pool.execute('SELECT id FROM users WHERE avatar = ? LIMIT 1', [
+          oldAvatar,
+        ]);
+        if (!references.length) await cleanupDiskImage(oldAvatar);
+      } catch (error) {
+        logger.warn('[Auth] 旧头像清理延后，已保存的新头像不受影响', { code: error.code });
+      }
+    }
+    return true;
   }
 
   /**
    * 更新用户头像
    * @param {number} userId
    * @param {string} avatarUrl
-   * @returns {Promise<number>} affectedRows
+   * @returns {Promise<boolean>}
    */
   static async updateAvatar(userId, avatarUrl) {
-    const [result] = await pool.execute(
-      'UPDATE users SET avatar = ?, updated_at = NOW() WHERE id = ?',
-      [avatarUrl, userId]
-    );
-    return result.affectedRows;
+    return this.updateUserProfile(userId, { avatar: avatarUrl }, { uploadedAvatar: true });
   }
 
   /**
@@ -307,42 +367,6 @@ class AuthService {
     );
     return roleMenus.map((r) => r.menu_id);
   }
-
-  /**
-   * 根据菜单 ID 列表获取菜单详情
-   * @param {number[]} menuIds
-   * @returns {Promise<Array>}
-   */
-  static async getMenusByIds(menuIds) {
-    if (menuIds.length === 0) return [];
-    const placeholders = menuIds.map(() => '?').join(',');
-    const [menus] = await pool.execute(
-      `SELECT ${MENU_FIELDS}
-       FROM menus
-       WHERE id IN (${placeholders}) AND status = 1 AND visible = 1 AND type <> 2
-       ORDER BY sort_order`,
-      menuIds
-    );
-    return menus;
-  }
-
-  /**
-   * 根据 ID 列表获取父菜单
-   * @param {number[]} parentIds
-   * @returns {Promise<Array>}
-   */
-  static async getParentMenus(parentIds) {
-    if (parentIds.length === 0) return [];
-    const placeholders = parentIds.map(() => '?').join(',');
-    const [parents] = await pool.execute(
-      `SELECT ${MENU_FIELDS}
-       FROM menus
-       WHERE id IN (${placeholders}) AND status = 1 AND visible = 1 AND type <> 2`,
-      parentIds
-    );
-    return parents;
-  }
-
   /**
    * 使用递归 CTE 获取菜单及其所有祖先菜单（MySQL 8.x）
    * 一次查询替代 while 循环多次查父节点

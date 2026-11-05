@@ -1,7 +1,10 @@
 /* global jest, beforeEach, afterEach, test, expect */
 jest.mock('../../src/config/db', () => ({ pool: { getConnection: jest.fn() } }));
 jest.mock('../../src/utils/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
-jest.mock('../../src/authorization/ScopeGuard', () => ({ denyUnlessAccess: jest.fn(async () => true) }));
+jest.mock('../../src/authorization/ScopeGuard', () => ({
+  assertAccess: jest.fn(async () => true),
+  ensureAccess: jest.requireActual('../../src/authorization/ScopeGuard').ensureAccess,
+}));
 jest.mock('../../src/utils/codeGenerator', () => ({ CodeGenerators: { generateReportCode: jest.fn(async () => 'RP-1') } }));
 jest.mock('../../src/utils/userHelper', () => ({ getCurrentUserName: jest.fn(async () => '当前报工人') }));
 jest.mock('../../src/services/business/TaskLifecycleService', () => ({ promoteTaskToInspection: jest.fn(), promoteTaskToInProgress: jest.fn() }));

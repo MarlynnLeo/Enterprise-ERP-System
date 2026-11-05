@@ -23,6 +23,7 @@ const BusinessError = require('../../utils/BusinessError');
 // 以下模块原散落于各函数体内，统一移至顶部（P1 治理）
 const PermissionService = require('../../services/PermissionService');
 const RoleAccessService = require('../../services/RoleAccessService');
+const AuthorizationManagement = require('../../services/AuthorizationManagementService');
 const { getRequestActorLabel } = require('../../utils/userUtils');
 const { isSuperAdminRole } = require('../../authorization/superAdmin');
 const {
@@ -190,6 +191,7 @@ const systemController = {
       if (req.body?.roleIds !== undefined) userData.roleIds = req.body.roleIds;
       else if (userData.role_ids !== undefined) userData.roleIds = userData.role_ids;
       const newUser = await systemModel.createUser(userData, {
+        actor: req.user,
         allowAdminRole: await isSuperAdminRequest(req),
       });
 
@@ -242,6 +244,7 @@ const systemController = {
       await assertCanManageTargetUser(req, id);
 
       const updatedUser = await systemModel.updateUser(id, userData, {
+        actor: req.user,
         allowAdminRole: await isSuperAdminRequest(req),
       });
       await PermissionService.clearUserPermissionsCache(id);
@@ -298,7 +301,7 @@ const systemController = {
       if ((await targetUserHasAdminRole(id)) && normalizedStatus === 0) {
         return ResponseHandler.error(res, '超级管理员账号不允许禁用', 'FORBIDDEN', 403);
       }
-      const result = await systemModel.updateUserStatus(id, normalizedStatus);
+      const result = await systemModel.updateUserStatus(id, normalizedStatus, { actor: req.user });
 
       if (!result) {
         return ResponseHandler.error(res, '用户不存在', 'NOT_FOUND', 404);
@@ -339,7 +342,7 @@ const systemController = {
         return ResponseHandler.error(res, '缺少密码参数', 'VALIDATION_ERROR', 400);
       }
 
-      const result = await systemModel.resetUserPassword(id, password);
+      const result = await systemModel.resetUserPassword(id, password, { actor: req.user });
 
       if (!result) {
         return ResponseHandler.error(res, '用户不存在', 'NOT_FOUND', 404);
@@ -374,7 +377,23 @@ const systemController = {
         failed_login_attempts: Number(user.failed_login_attempts || 0),
         locked_until: user.locked_until || null,
       };
-      await AccountLockService.unlock(user.username);
+      const connection = await pool.getConnection();
+      try {
+        await connection.beginTransaction();
+        const actor = await AuthorizationManagement.loadActor(
+          connection,
+          req.user,
+          'system:users:update'
+        );
+        await AuthorizationManagement.assertTargetUser(connection, actor, id);
+        await AccountLockService.unlock(user.username, connection);
+        await connection.commit();
+      } catch (error) {
+        await connection.rollback();
+        throw error;
+      } finally {
+        connection.release();
+      }
       await logUserManagementEvent(req, 'login_unlock', id, previousState, {
         username: user.username,
         login_locked: false,
@@ -562,7 +581,7 @@ const systemController = {
       else if (roleData.menu_ids !== undefined) roleData.menuIds = roleData.menu_ids;
       // 行级数据范围已停用；角色只控制功能/动作权限。
       roleData.data_scope = 1;
-      const newRole = await systemModel.createRole(roleData);
+      const newRole = await systemModel.createRole(roleData, { actor: req.user });
 
       try {
         await PermissionChangeService.auditRoleProfile(req, newRole.id, null, {
@@ -602,7 +621,7 @@ const systemController = {
       roleData.data_scope = 1;
 
       const before = await PermissionChangeService.getRoleSnapshot(id);
-      const result = await systemModel.updateRole(id, roleData);
+      const result = await systemModel.updateRole(id, roleData, { actor: req.user });
 
       await PermissionService.clearUserPermissionsCache();
 
@@ -643,7 +662,7 @@ const systemController = {
           );
         }
       }
-      const result = await systemModel.updateRoleStatus(id, normalizedStatus);
+      const result = await systemModel.updateRoleStatus(id, normalizedStatus, { actor: req.user });
 
       if (!result) {
         return ResponseHandler.error(res, '角色不存在', 'NOT_FOUND', 404);
@@ -691,7 +710,7 @@ const systemController = {
         return ResponseHandler.error(res, '系统内置超级管理员角色不允许删除', 'FORBIDDEN', 403);
       }
 
-      await systemModel.deleteRole(id);
+      await systemModel.deleteRole(id, { actor: req.user });
 
       await PermissionService.clearUserPermissionsCache();
 
@@ -732,7 +751,7 @@ const systemController = {
   async createMenu(req, res) {
     try {
       const menuData = mapKeysToSnake(req.body || {});
-      const newMenu = await systemModel.createMenu(menuData);
+      const newMenu = await systemModel.createMenu(menuData, { actor: req.user });
       await PermissionService.clearUserPermissionsCache();
 
       ResponseHandler.success(res, newMenu, '创建菜单成功', 201);
@@ -747,7 +766,7 @@ const systemController = {
       const { id } = req.params;
       const menuData = mapKeysToSnake(req.body || {});
 
-      const result = await systemModel.updateMenu(id, menuData);
+      const result = await systemModel.updateMenu(id, menuData, { actor: req.user });
       if (result) {
         await PermissionService.clearUserPermissionsCache();
       }
@@ -773,7 +792,7 @@ const systemController = {
       }
 
       const normalizedStatus = normalizeBinaryStatus(status);
-      const result = await systemModel.updateMenuStatus(id, normalizedStatus);
+      const result = await systemModel.updateMenuStatus(id, normalizedStatus, { actor: req.user });
       if (result) {
         await PermissionService.clearUserPermissionsCache();
       }
@@ -793,7 +812,7 @@ const systemController = {
     try {
       const { id } = req.params;
 
-      await systemModel.deleteMenu(id);
+      await systemModel.deleteMenu(id, { actor: req.user });
       await PermissionService.clearUserPermissionsCache();
 
       ResponseHandler.success(res, null, '删除菜单成功');
@@ -962,12 +981,26 @@ const systemController = {
       let revokedUserIds = [];
       try {
         await connection.beginTransaction();
+        const actor = await AuthorizationManagement.loadActor(
+          connection,
+          req.user,
+          'system:permissions:manage'
+        );
+        const beforePermissions = await AuthorizationManagement.snapshotRoles(
+          connection,
+          actor,
+          [role.id],
+          { protectSuperAdmin: true }
+        );
         result = await RoleAccessService.applyRole(connection, {
           id: role.id,
           code: role.code,
           name: role.name,
           is_super_admin: role.is_super_admin,
         });
+        await AuthorizationManagement.assertRoleChanges(connection, actor, beforePermissions, [
+          role.id,
+        ]);
         revokedUserIds = await revokeRoleSessionsInTransaction(connection, [role.id]);
         await connection.commit();
       } catch (error) {
@@ -982,7 +1015,7 @@ const systemController = {
       return ResponseHandler.success(res, result, '已按岗位模板重置角色权限');
     } catch (error) {
       logger.error('按岗位模板重置角色权限失败:', error);
-      return ResponseHandler.error(res, '按岗位模板重置角色权限失败', 'SERVER_ERROR', 500, error);
+      return sendBusinessError(res, error, '按岗位模板重置角色权限失败');
     }
   },
 
@@ -996,6 +1029,12 @@ const systemController = {
       let revokedUserIds = [];
       try {
         await connection.beginTransaction();
+        const actor = await AuthorizationManagement.loadActor(
+          connection,
+          req.user,
+          'system:permissions:manage'
+        );
+        if (!actor?.isSuperAdmin) throw new Error('FORBIDDEN: 批量重置系统角色需要超级管理员权限');
         summary = await RoleAccessService.applyAllProfiles(connection);
         const [roles] = await connection.execute('SELECT id FROM roles ORDER BY id');
         revokedUserIds = await revokeRoleSessionsInTransaction(
@@ -1015,7 +1054,7 @@ const systemController = {
       return ResponseHandler.success(res, { summary }, '已按岗位模板重置全部系统角色');
     } catch (error) {
       logger.error('批量重置系统角色权限失败:', error);
-      return ResponseHandler.error(res, '批量重置系统角色权限失败', 'SERVER_ERROR', 500, error);
+      return sendBusinessError(res, error, '批量重置系统角色权限失败');
     }
   },
 
@@ -1061,7 +1100,7 @@ const systemController = {
       const oldMenuIds = await roleModel.getRoleMenus(id);
 
       // 使用角色模型直接更新权限
-      await roleModel.setRoleMenus(id, menuIds);
+      await roleModel.setRoleMenus(id, menuIds, { actor: req.user });
 
       // 清除权限缓存（统一由 PermissionService 管理）
       try {
@@ -1094,7 +1133,7 @@ const systemController = {
       return ResponseHandler.success(res, null, '权限更新成功');
     } catch (error) {
       logger.error('更新角色权限失败:', error);
-      return ResponseHandler.error(res, '更新角色权限失败', 'SERVER_ERROR', 500, error);
+      return sendBusinessError(res, error, '更新角色权限失败');
     }
   },
 
@@ -1191,6 +1230,12 @@ const systemController = {
 
       try {
         let insertedCount = 0;
+        const actor = await AuthorizationManagement.loadActor(
+          connection,
+          req.user,
+          'system:permissions:manage'
+        );
+        const beforePermissions = await AuthorizationManagement.snapshotRoles(connection, actor);
         let updatedCount = 0;
         const {
           bindMenuPermission,
@@ -1314,6 +1359,7 @@ const systemController = {
         // Imported status/permission changes must update the same authorization
         // graph and session version as an individual menu edit, in one commit.
         let revokedUserIds = [];
+        let affectedRoleIds = [];
         if (changedMenuIds.size) {
           const placeholders = [...changedMenuIds].map(() => '?').join(',');
           const [affectedRoles] = await connection.execute(
@@ -1321,6 +1367,7 @@ const systemController = {
             [...changedMenuIds]
           );
           const roleIds = affectedRoles.map((role) => role.role_id);
+          affectedRoleIds = roleIds;
           for (const roleId of roleIds) {
             const [roleMenus] = await connection.execute(
               'SELECT menu_id FROM role_menus WHERE role_id = ?',
@@ -1332,8 +1379,9 @@ const systemController = {
               roleMenus.map((row) => row.menu_id)
             );
           }
-          revokedUserIds = await revokeRoleSessionsInTransaction(connection, roleIds);
         }
+        await AuthorizationManagement.assertRoleChanges(connection, actor, beforePermissions);
+        revokedUserIds = await revokeRoleSessionsInTransaction(connection, affectedRoleIds);
         await connection.commit();
         disconnectUserSessions(revokedUserIds, 'menus_imported');
         await PermissionService.clearUserPermissionsCache();
@@ -1356,14 +1404,14 @@ const systemController = {
       }
     } catch (error) {
       logger.error('导入菜单数据失败:', error);
-      return ResponseHandler.error(res, '导入菜单数据失败', 'SERVER_ERROR', 500, error);
+      return sendBusinessError(res, error, '导入菜单数据失败');
     }
   },
 
   async getSettings(req, res) {
     try {
       const [settings] = await pool.execute(
-        'SELECT id, `key`, value, description, created_at, updated_at FROM system_settings'
+        "SELECT id, `key`, value, description, created_at, updated_at FROM system_settings WHERE SUBSTRING(LOWER(`key`), 1, 3) <> 'ai_'"
       );
       return ResponseHandler.success(res, settings, '获取系统设置成功');
     } catch (error) {
@@ -1375,8 +1423,17 @@ const systemController = {
   async updateSettings(req, res) {
     try {
       const { key, value } = req.body;
-      if (!key) {
+      if (typeof key !== 'string' || !key.trim()) {
         return ResponseHandler.error(res, '设置键不能为空', 'VALIDATION_ERROR', 400);
+      }
+
+      if (key.trim().toLowerCase().startsWith('ai_')) {
+        return ResponseHandler.error(
+          res,
+          'AI 配置请通过专用 AI 配置接口更新',
+          'VALIDATION_ERROR',
+          400
+        );
       }
 
       if (key === 'accounting.account_codes') {

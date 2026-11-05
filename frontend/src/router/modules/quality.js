@@ -41,7 +41,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:first-article',
                 title: '首检管理',
-                icon: 'el-icon-check'
+                icon: 'icon-check'
             }
         },
         {
@@ -52,7 +52,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:templates',
                 title: '检验模板',
-                icon: 'el-icon-document'
+                icon: 'icon-document'
             }
         },
         {
@@ -63,7 +63,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:nonconforming',
                 title: '不合格品',
-                icon: 'el-icon-warning'
+                icon: 'icon-warning'
             }
         },
         {
@@ -74,7 +74,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:8d',
                 title: '8D报告',
-                icon: 'el-icon-document-checked'
+                icon: 'icon-document-checked'
             }
         },
         {
@@ -85,7 +85,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:aql',
                 title: 'AQL 抽样标准库',
-                icon: 'el-icon-setting'
+                icon: 'icon-setting'
             }
         },
         {
@@ -96,7 +96,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:replacement',
                 title: '换货单管理',
-                icon: 'el-icon-refresh'
+                icon: 'icon-refresh'
             }
         },
         {
@@ -107,7 +107,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:rework',
                 title: '返工任务管理',
-                icon: 'el-icon-tools'
+                icon: 'icon-tools'
             }
         },
         {
@@ -118,7 +118,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:scrap',
                 title: '报废记录管理',
-                icon: 'el-icon-delete'
+                icon: 'icon-delete'
             }
         },
         {
@@ -129,7 +129,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:statistics',
                 title: '质量统计报表',
-                icon: 'el-icon-data-analysis'
+                icon: 'icon-data-analysis'
             }
         },
         {
@@ -150,7 +150,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:traceability',
                 title: '批次追溯',
-                icon: 'el-icon-connection'
+                icon: 'icon-connection'
             }
         },
 
@@ -162,7 +162,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:gauges',
                 title: '量具管理',
-                icon: 'el-icon-odometer'
+                icon: 'icon-odometer'
             }
         },
         {
@@ -173,7 +173,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:spc',
                 title: 'SPC 控制图',
-                icon: 'el-icon-data-line'
+                icon: 'icon-data-line'
             }
         },
         {
@@ -184,7 +184,7 @@ export default {
                 requiresAuth: true,
                 permission: 'quality:supplier-quality',
                 title: '供应商质量计分卡',
-                icon: 'el-icon-trophy'
+                icon: 'icon-trophy'
             }
         }
     ]

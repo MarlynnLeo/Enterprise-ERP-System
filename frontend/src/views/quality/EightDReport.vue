@@ -15,19 +15,19 @@
         <div class="stat-label">全部报告</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-warning">{{ statistics.in_progress_count || 0 }}</div>
+        <div class="stat-value text-warning">{{ statistics.inProgressCount || 0 }}</div>
         <div class="stat-label">进行中</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-primary">{{ statistics.review_count || 0 }}</div>
+        <div class="stat-value text-primary">{{ statistics.reviewCount || 0 }}</div>
         <div class="stat-label">待审核</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-success">{{ statistics.completed_count || 0 }}</div>
+        <div class="stat-value text-success">{{ statistics.completedCount || 0 }}</div>
         <div class="stat-label">已完成</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-danger">{{ statistics.critical_count || 0 }}</div>
+        <div class="stat-value text-danger">{{ statistics.criticalCount || 0 }}</div>
         <div class="stat-label">紧急</div>
       </el-card>
     </div>
@@ -243,12 +243,12 @@
         <el-tab-pane label="D1 团队" name="d1">
           <el-form :model="formData" label-width="120px">
             <el-form-item label="团队组长">
-              <el-select v-model="formData.d1_team_leader" filterable placeholder="请选择团队组长" class="w-full" clearable>
+              <el-select v-model="formData.d1TeamLeader" filterable placeholder="请选择团队组长" class="w-full" clearable>
                 <el-option v-for="user in userList" :key="user.id" :label="`${user.realName || user.username}`" :value="user.realName || user.username" />
               </el-select>
             </el-form-item>
             <el-form-item label="团队成员">
-              <el-input v-model="formData.d1_team_members_str" type="textarea" :rows="3" placeholder="团队成员（每行一人）" />
+              <el-input v-model="formData.d1TeamMembersStr" type="textarea" :rows="3" placeholder="团队成员（每行一人）" />
             </el-form-item>
           </el-form>
         </el-tab-pane>
@@ -256,25 +256,25 @@
         <el-tab-pane label="D2 问题描述" name="d2">
           <el-form :model="formData" label-width="120px">
             <el-form-item label="问题描述">
-              <el-input v-model="formData.d2_problem_description" type="textarea" :rows="4" placeholder="详细描述问题现象..." />
+              <el-input v-model="formData.d2ProblemDescription" type="textarea" :rows="4" placeholder="详细描述问题现象..." />
             </el-form-item>
             <el-row :gutter="16">
               <el-col :span="12">
                 <el-form-item label="发生日期">
-                  <el-date-picker v-model="formData.d2_occurrence_date" class="w-full" />
+                  <el-date-picker v-model="formData.d2OccurrenceDate" class="w-full" />
                 </el-form-item>
               </el-col>
               <el-col :span="12">
                 <el-form-item label="影响数量">
-                  <el-input-number v-model="formData.d2_quantity_affected" :min="0" class="w-full" />
+                  <el-input-number v-model="formData.d2QuantityAffected" :min="0" class="w-full" />
                 </el-form-item>
               </el-col>
             </el-row>
             <el-form-item label="缺陷类型">
-              <el-input v-model="formData.d2_defect_type" placeholder="缺陷类型分类" />
+              <el-input v-model="formData.d2DefectType" placeholder="缺陷类型分类" />
             </el-form-item>
             <el-form-item label="责任人">
-              <el-select v-model="formData.d2_responsible_person" filterable placeholder="请选择责任人" class="w-full" clearable>
+              <el-select v-model="formData.d2ResponsiblePerson" filterable placeholder="请选择责任人" class="w-full" clearable>
                 <el-option v-for="user in userList" :key="user.id" :label="`${user.realName || user.username}`" :value="user.realName || user.username" />
               </el-select>
             </el-form-item>
@@ -284,13 +284,13 @@
         <el-tab-pane label="D3 遏制措施" name="d3">
           <el-form :model="formData" label-width="120px">
             <el-form-item label="遏制措施">
-              <el-input v-model="formData.d3_containment_actions_str" type="textarea" :rows="4" placeholder="临时遏制措施（每行一条）" />
+              <el-input v-model="formData.d3ContainmentActionsStr" type="textarea" :rows="4" placeholder="临时遏制措施（每行一条）" />
             </el-form-item>
             <el-form-item label="生效日期">
-              <el-date-picker v-model="formData.d3_effective_date" class="w-full" />
+              <el-date-picker v-model="formData.d3EffectiveDate" class="w-full" />
             </el-form-item>
             <el-form-item label="责任人">
-              <el-select v-model="formData.d3_responsible_person" filterable placeholder="请选择责任人" class="w-full" clearable>
+              <el-select v-model="formData.d3ResponsiblePerson" filterable placeholder="请选择责任人" class="w-full" clearable>
                 <el-option v-for="user in userList" :key="user.id" :label="`${user.realName || user.username}`" :value="user.realName || user.username" />
               </el-select>
             </el-form-item>
@@ -301,10 +301,10 @@
           <el-alert v-if="formData.currentPhase === 'd1_d3'" title="当前处于D1-D3阶段，请先完成初审后再填写D4" type="info" :closable="false" show-icon class="mb-md" />
           <el-form :model="formData" label-width="120px">
             <el-form-item label="根本原因">
-              <el-input v-model="formData.d4_root_cause" type="textarea" :rows="4" placeholder="经分析得出的根本原因..." />
+              <el-input v-model="formData.d4RootCause" type="textarea" :rows="4" placeholder="经分析得出的根本原因..." />
             </el-form-item>
             <el-form-item label="分析方法">
-              <el-select v-model="formData.d4_analysis_method" class="w-full">
+              <el-select v-model="formData.d4AnalysisMethod" class="w-full">
                 <el-option label="5 Why 分析法" value="5why" />
                 <el-option label="鱼骨图（因果图）" value="fishbone" />
                 <el-option label="FMEA 失效模式分析" value="fmea" />
@@ -313,10 +313,10 @@
               </el-select>
             </el-form-item>
             <el-form-item label="促成因素">
-              <el-input v-model="formData.d4_contributing_factors_str" type="textarea" :rows="3" placeholder="其他促成因素（每行一条）" />
+              <el-input v-model="formData.d4ContributingFactorsStr" type="textarea" :rows="3" placeholder="其他促成因素（每行一条）" />
             </el-form-item>
             <el-form-item label="责任人">
-              <el-select v-model="formData.d4_responsible_person" filterable placeholder="请选择责任人" class="w-full" clearable>
+              <el-select v-model="formData.d4ResponsiblePerson" filterable placeholder="请选择责任人" class="w-full" clearable>
                 <el-option v-for="user in userList" :key="user.id" :label="`${user.realName || user.username}`" :value="user.realName || user.username" />
               </el-select>
             </el-form-item>
@@ -326,19 +326,19 @@
         <el-tab-pane label="D5 纠正措施" name="d5">
           <el-form :model="formData" label-width="120px">
             <el-form-item label="纠正措施">
-              <el-input v-model="formData.d5_corrective_actions_str" type="textarea" :rows="4" placeholder="永久纠正措施（每行一条）" />
+              <el-input v-model="formData.d5CorrectiveActionsStr" type="textarea" :rows="4" placeholder="永久纠正措施（每行一条）" />
             </el-form-item>
             <el-row :gutter="16">
               <el-col :span="12">
                 <el-form-item label="责任人">
-                  <el-select v-model="formData.d5_responsible_person" filterable placeholder="请选择责任人" class="w-full" clearable>
+                  <el-select v-model="formData.d5ResponsiblePerson" filterable placeholder="请选择责任人" class="w-full" clearable>
                     <el-option v-for="user in userList" :key="user.id" :label="`${user.realName || user.username}`" :value="user.realName || user.username" />
                   </el-select>
                 </el-form-item>
               </el-col>
               <el-col :span="12">
                 <el-form-item label="目标完成日期">
-                  <el-date-picker v-model="formData.d5_target_date" class="w-full" />
+                  <el-date-picker v-model="formData.d5TargetDate" class="w-full" />
                 </el-form-item>
               </el-col>
             </el-row>
@@ -348,20 +348,20 @@
         <el-tab-pane label="D6 实施验证" name="d6">
           <el-form :model="formData" label-width="120px">
             <el-form-item label="实施结果">
-              <el-input v-model="formData.d6_implementation_results" type="textarea" :rows="4" placeholder="实施结果记录..." />
+              <el-input v-model="formData.d6ImplementationResults" type="textarea" :rows="4" placeholder="实施结果记录..." />
             </el-form-item>
             <el-form-item label="验证方法">
-              <el-input v-model="formData.d6_verification_method" placeholder="使用的验证方法" />
+              <el-input v-model="formData.d6VerificationMethod" placeholder="使用的验证方法" />
             </el-form-item>
             <el-form-item label="验证结果">
-              <el-select v-model="formData.d6_verification_result" class="w-full">
+              <el-select v-model="formData.d6VerificationResult" class="w-full">
                 <el-option label="待验证" value="pending" />
                 <el-option label="通过" value="pass" />
                 <el-option label="未通过" value="fail" />
               </el-select>
             </el-form-item>
             <el-form-item label="责任人">
-              <el-select v-model="formData.d6_responsible_person" filterable placeholder="请选择责任人" class="w-full" clearable>
+              <el-select v-model="formData.d6ResponsiblePerson" filterable placeholder="请选择责任人" class="w-full" clearable>
                 <el-option v-for="user in userList" :key="user.id" :label="`${user.realName || user.username}`" :value="user.realName || user.username" />
               </el-select>
             </el-form-item>
@@ -371,13 +371,13 @@
         <el-tab-pane label="D7 预防措施" name="d7">
           <el-form :model="formData" label-width="120px">
             <el-form-item label="预防措施">
-              <el-input v-model="formData.d7_preventive_actions_str" type="textarea" :rows="4" placeholder="预防再发生措施（每行一条）" />
+              <el-input v-model="formData.d7PreventiveActionsStr" type="textarea" :rows="4" placeholder="预防再发生措施（每行一条）" />
             </el-form-item>
             <el-form-item label="标准化内容">
-              <el-input v-model="formData.d7_standardization" type="textarea" :rows="3" placeholder="需要标准化/制度化的内容" />
+              <el-input v-model="formData.d7Standardization" type="textarea" :rows="3" placeholder="需要标准化/制度化的内容" />
             </el-form-item>
             <el-form-item label="责任人">
-              <el-select v-model="formData.d7_responsible_person" filterable placeholder="请选择责任人" class="w-full" clearable>
+              <el-select v-model="formData.d7ResponsiblePerson" filterable placeholder="请选择责任人" class="w-full" clearable>
                 <el-option v-for="user in userList" :key="user.id" :label="`${user.realName || user.username}`" :value="user.realName || user.username" />
               </el-select>
             </el-form-item>
@@ -388,16 +388,16 @@
           <el-alert v-if="formData.currentPhase !== 'd8' && formData.currentPhase !== 'completed'" title="请先通过D4-D7结案审核后再填写D8总结" type="info" :closable="false" show-icon class="mb-md" />
           <el-form :model="formData" label-width="120px">
             <el-form-item label="总结">
-              <el-input v-model="formData.d8_summary" type="textarea" :rows="4" placeholder="8D报告总结..." />
+              <el-input v-model="formData.d8Summary" type="textarea" :rows="4" placeholder="8D报告总结..." />
             </el-form-item>
             <el-form-item label="经验教训">
-              <el-input v-model="formData.d8_lessons_learned" type="textarea" :rows="3" placeholder="经验教训总结" />
+              <el-input v-model="formData.d8LessonsLearned" type="textarea" :rows="3" placeholder="经验教训总结" />
             </el-form-item>
             <el-form-item label="团队表彰">
-              <el-input v-model="formData.d8_team_recognition" type="textarea" :rows="2" placeholder="团队贡献表彰" />
+              <el-input v-model="formData.d8TeamRecognition" type="textarea" :rows="2" placeholder="团队贡献表彰" />
             </el-form-item>
             <el-form-item label="责任人">
-              <el-select v-model="formData.d8_responsible_person" filterable placeholder="请选择责任人" class="w-full" clearable>
+              <el-select v-model="formData.d8ResponsiblePerson" filterable placeholder="请选择责任人" class="w-full" clearable>
                 <el-option v-for="user in userList" :key="user.id" :label="`${user.realName || user.username}`" :value="user.realName || user.username" />
               </el-select>
             </el-form-item>
@@ -457,7 +457,7 @@
               <div class="role-icon role-icon-info">👥</div>
               <div class="role-info">
                 <div class="role-title">D1团队组长</div>
-                <div class="role-name">{{ detailData.d1_team_leader || '-' }}</div>
+                <div class="role-name">{{ detailData.d1TeamLeader || '-' }}</div>
               </div>
             </el-card>
           </el-col>
@@ -487,48 +487,48 @@
           <el-descriptions-item label="客户联系人">{{ detailData.customerContact || '-' }}</el-descriptions-item>
         </el-descriptions>
         <el-timeline class="row-mt-20">
-          <el-timeline-item :type="detailData.d1_completed_at ? 'success' : 'info'" timestamp="D1 - 组建团队">
-            <p><strong>组长:</strong> {{ detailData.d1_team_leader || '-' }}</p>
-            <p><strong>成员:</strong> {{ Array.isArray(detailData.d1_team_members) ? detailData.d1_team_members.join(', ') : (detailData.d1_team_members || '-') }}</p>
+          <el-timeline-item :type="detailData.d1CompletedAt ? 'success' : 'info'" timestamp="D1 - 组建团队">
+            <p><strong>组长:</strong> {{ detailData.d1TeamLeader || '-' }}</p>
+            <p><strong>成员:</strong> {{ Array.isArray(detailData.d1TeamMembers) ? detailData.d1TeamMembers.join(', ') : (detailData.d1TeamMembers || '-') }}</p>
           </el-timeline-item>
-          <el-timeline-item :type="detailData.d2_completed_at ? 'success' : 'info'" timestamp="D2 - 问题描述">
-            <p><strong>责任人:</strong> {{ detailData.d2_responsible_person || '-' }}</p>
-            <p>{{ detailData.d2_problem_description || '未填写' }}</p>
+          <el-timeline-item :type="detailData.d2CompletedAt ? 'success' : 'info'" timestamp="D2 - 问题描述">
+            <p><strong>责任人:</strong> {{ detailData.d2ResponsiblePerson || '-' }}</p>
+            <p>{{ detailData.d2ProblemDescription || '未填写' }}</p>
           </el-timeline-item>
-          <el-timeline-item :type="detailData.d3_completed_at ? 'success' : 'info'" timestamp="D3 - 遏制措施">
-            <p><strong>责任人:</strong> {{ detailData.d3_responsible_person || '-' }}</p>
-            <p>{{ Array.isArray(detailData.d3_containment_actions) ? detailData.d3_containment_actions.join('；') : (detailData.d3_containment_actions || '未填写') }}</p>
+          <el-timeline-item :type="detailData.d3CompletedAt ? 'success' : 'info'" timestamp="D3 - 遏制措施">
+            <p><strong>责任人:</strong> {{ detailData.d3ResponsiblePerson || '-' }}</p>
+            <p>{{ Array.isArray(detailData.d3ContainmentActions) ? detailData.d3ContainmentActions.join('；') : (detailData.d3ContainmentActions || '未填写') }}</p>
           </el-timeline-item>
-          <el-timeline-item :type="detailData.d4_completed_at ? 'success' : 'info'" timestamp="D4 - 根因分析">
-            <p><strong>责任人:</strong> {{ detailData.d4_responsible_person || '-' }}</p>
-            <p><strong>根因:</strong> {{ detailData.d4_root_cause || '未填写' }}</p>
-            <p><strong>方法:</strong> {{ detailData.d4_analysis_method || '-' }}</p>
+          <el-timeline-item :type="detailData.d4CompletedAt ? 'success' : 'info'" timestamp="D4 - 根因分析">
+            <p><strong>责任人:</strong> {{ detailData.d4ResponsiblePerson || '-' }}</p>
+            <p><strong>根因:</strong> {{ detailData.d4RootCause || '未填写' }}</p>
+            <p><strong>方法:</strong> {{ detailData.d4AnalysisMethod || '-' }}</p>
           </el-timeline-item>
-          <el-timeline-item :type="detailData.d5_completed_at ? 'success' : 'info'" timestamp="D5 - 纠正措施">
-            <p><strong>责任人:</strong> {{ detailData.d5_responsible_person || '-' }}</p>
-            <p>{{ Array.isArray(detailData.d5_corrective_actions) ? detailData.d5_corrective_actions.join('；') : (detailData.d5_corrective_actions || '未填写') }}</p>
+          <el-timeline-item :type="detailData.d5CompletedAt ? 'success' : 'info'" timestamp="D5 - 纠正措施">
+            <p><strong>责任人:</strong> {{ detailData.d5ResponsiblePerson || '-' }}</p>
+            <p>{{ Array.isArray(detailData.d5CorrectiveActions) ? detailData.d5CorrectiveActions.join('；') : (detailData.d5CorrectiveActions || '未填写') }}</p>
           </el-timeline-item>
-          <el-timeline-item :type="detailData.d6_completed_at ? 'success' : 'info'" timestamp="D6 - 验证">
-            <p><strong>责任人:</strong> {{ detailData.d6_responsible_person || '-' }}</p>
-            <p><strong>结果:</strong> {{ detailData.d6_implementation_results || '未填写' }}</p>
-            <p><strong>验证:</strong> {{ detailData.d6_verification_result === 'pass' ? '通过' : detailData.d6_verification_result === 'fail' ? '未通过' : '待验证' }}</p>
+          <el-timeline-item :type="detailData.d6CompletedAt ? 'success' : 'info'" timestamp="D6 - 验证">
+            <p><strong>责任人:</strong> {{ detailData.d6ResponsiblePerson || '-' }}</p>
+            <p><strong>结果:</strong> {{ detailData.d6ImplementationResults || '未填写' }}</p>
+            <p><strong>验证:</strong> {{ detailData.d6VerificationResult === 'pass' ? '通过' : detailData.d6VerificationResult === 'fail' ? '未通过' : '待验证' }}</p>
           </el-timeline-item>
-          <el-timeline-item :type="detailData.d7_completed_at ? 'success' : 'info'" timestamp="D7 - 预防措施">
-            <p><strong>责任人:</strong> {{ detailData.d7_responsible_person || '-' }}</p>
-            <p>{{ Array.isArray(detailData.d7_preventive_actions) ? detailData.d7_preventive_actions.join('；') : (detailData.d7_preventive_actions || '未填写') }}</p>
+          <el-timeline-item :type="detailData.d7CompletedAt ? 'success' : 'info'" timestamp="D7 - 预防措施">
+            <p><strong>责任人:</strong> {{ detailData.d7ResponsiblePerson || '-' }}</p>
+            <p>{{ Array.isArray(detailData.d7PreventiveActions) ? detailData.d7PreventiveActions.join('；') : (detailData.d7PreventiveActions || '未填写') }}</p>
           </el-timeline-item>
-          <el-timeline-item :type="detailData.d8_completed_at ? 'success' : 'info'" timestamp="D8 - 总结关闭">
-            <p><strong>责任人:</strong> {{ detailData.d8_responsible_person || '-' }}</p>
-            <p>{{ detailData.d8_summary || '未填写' }}</p>
+          <el-timeline-item :type="detailData.d8CompletedAt ? 'success' : 'info'" timestamp="D8 - 总结关闭">
+            <p><strong>责任人:</strong> {{ detailData.d8ResponsiblePerson || '-' }}</p>
+            <p>{{ detailData.d8Summary || '未填写' }}</p>
           </el-timeline-item>
         </el-timeline>
       </div>
       <!-- 审核信息 -->
       <el-descriptions :column="2" border class="mt-md" v-if="detailData && (detailData.phase1ApprovedBy)">
-        <el-descriptions-item label="初审人" v-if="detailData.phase1_approved_by">{{ detailData.phase1_approved_by }}</el-descriptions-item>
-        <el-descriptions-item label="初审时间" v-if="detailData.phase1_approved_at">{{ formatDate(detailData.phase1_approved_at) }}</el-descriptions-item>
-        <el-descriptions-item label="结案审核人" v-if="detailData.phase2_approved_by">{{ detailData.phase2_approved_by }}</el-descriptions-item>
-        <el-descriptions-item label="结案审核时间" v-if="detailData.phase2_approved_at">{{ formatDate(detailData.phase2_approved_at) }}</el-descriptions-item>
+        <el-descriptions-item label="初审人" v-if="detailData.phase1ApprovedBy">{{ detailData.phase1ApprovedBy }}</el-descriptions-item>
+        <el-descriptions-item label="初审时间" v-if="detailData.phase1ApprovedAt">{{ formatDate(detailData.phase1ApprovedAt) }}</el-descriptions-item>
+        <el-descriptions-item label="结案审核人" v-if="detailData.phase2ApprovedBy">{{ detailData.phase2ApprovedBy }}</el-descriptions-item>
+        <el-descriptions-item label="结案审核时间" v-if="detailData.phase2ApprovedAt">{{ formatDate(detailData.phase2ApprovedAt) }}</el-descriptions-item>
         <el-descriptions-item label="审核意见" :span="2" v-if="detailData.reviewComments">{{ detailData.reviewComments }}</el-descriptions-item>
       </el-descriptions>
 
@@ -544,7 +544,7 @@
     <!-- 审核对话框 -->
     <AppDialog v-model="reviewDialogVisible" title="审核8D报告" mode="form" width="500px">
       <el-alert
-        :title="currentRow?.current_phase === 'd1_d3' ? '当前审核：D1-D3初审（审核通过后将进入D4-D7整改阶段）' : '当前审核：D4-D7结案审核（审核通过后将进入D8总结阶段）'"
+        :title="currentRow?.currentPhase === 'd1_d3' ? '当前审核：D1-D3初审（审核通过后将进入D4-D7整改阶段）' : '当前审核：D4-D7结案审核（审核通过后将进入D8总结阶段）'"
         type="info" :closable="false" show-icon class="mb-md" />
       <el-form :model="reviewForm" label-width="100px">
         <el-form-item label="审核结果" required>
@@ -569,10 +569,13 @@
       mode="form"
       width="600px"
     >
-      <el-alert title="基于KACON公司部门结构，智能生成符合IATF 16949标准的专业8D报告。团队组建将自动匹配品质部/技术部/生产部等真实部门，D2日期使用当天。" type="success" :closable="false" show-icon class="mb-20" />
+      <el-alert title="根据问题事实生成8D草稿。发生日期沿用已填写的日期；未知日期留空，验证结果保持待验证。" type="success" :closable="false" show-icon class="mb-20" />
       <el-form :model="aiForm" label-width="100px" v-loading="aiLoading" element-loading-text="AI正在深度思考生成中，约需要10-30秒...">
         <el-form-item label="问题描述" required>
           <el-input v-model="aiForm.problemDescription" type="textarea" :rows="5" placeholder="请详细描述问题（5W2H）：什么时候，在哪里，发现了什么缺陷，影响了多少数量，临时是怎么处理的..." />
+        </el-form-item>
+        <el-form-item label="发生日期">
+          <el-date-picker v-model="aiForm.occurrenceDate" type="date" value-format="YYYY-MM-DD" placeholder="未知时留空" class="w-full" />
         </el-form-item>
         <el-form-item label="物料/零件">
           <el-input v-model="aiForm.materialName" placeholder="(选填) 例如: 压铸铝外壳" />
@@ -585,7 +588,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="aiDialogVisible = false" :disabled="aiLoading">取消</el-button>
+        <el-button @click="aiDialogVisible = false">{{ aiLoading ? '取消生成' : '取消' }}</el-button>
         <el-button v-permission="'quality:8d:create'" type="primary" @click="submitAiGenerate" :loading="aiLoading">开始生成</el-button>
       </template>
         </AppDialog>
@@ -601,7 +604,7 @@
         <el-timeline>
           <el-timeline-item v-for="(log, idx) in auditLogs" :key="idx" :timestamp="dayjs(log.createdAt).format('YYYY-MM-DD HH:mm:ss')" :type="log.action.includes('reject') ? 'danger' : 'success'">
             <h4>[{{ log.action }}] 由 {{ log.operator }} 触发</h4>
-            <p>阶段变化: {{ log.old_phase || '起步' }} -> {{ log.new_phase }}</p>
+            <p>阶段变化: {{ log.oldPhase || '起步' }} -> {{ log.newPhase }}</p>
             <p v-if="log.comments">意见/备注: {{ log.comments }}</p>
           </el-timeline-item>
         </el-timeline>
@@ -610,48 +613,48 @@
         <!-- 打印视图 -->
         <h1 class="print-title">8D 纠正预防措施报告</h1>
         <div class="print-meta-row">
-          <span><strong>报告编号:</strong> {{ currentPrintRow?.report_no }}</span>
-          <span><strong>发生日期:</strong> {{ dayjs(currentPrintRow?.d2_occurrence_date).format('YYYY-MM-DD') }}</span>
-          <span><strong>缺陷描述:</strong> {{ currentPrintRow?.d2_defect_type }}</span>
+          <span><strong>报告编号:</strong> {{ currentPrintRow?.reportNo }}</span>
+          <span><strong>发生日期:</strong> {{ currentPrintRow?.d2OccurrenceDate ? dayjs(currentPrintRow.d2OccurrenceDate).format('YYYY-MM-DD') : '' }}</span>
+          <span><strong>缺陷描述:</strong> {{ currentPrintRow?.d2DefectType }}</span>
         </div>
         <table border="1" class="print-table" cellpadding="8">
           <tbody>
             <tr>
               <th width="20%">D1 团队组建</th>
-              <td>组长: {{ currentPrintRow?.d1_team_leader }} | 成员: {{ formatList(currentPrintRow?.d1_team_members) }}</td>
+              <td>组长: {{ currentPrintRow?.d1TeamLeader }} | 成员: {{ formatList(currentPrintRow?.d1TeamMembers) }}</td>
             </tr>
             <tr>
               <th>D2 问题描述</th>
-              <td>{{ currentPrintRow?.d2_problem_description }}<br/><strong>影响数量:</strong> {{ currentPrintRow?.d2_quantity_affected }}</td>
+              <td>{{ currentPrintRow?.d2ProblemDescription }}<br/><strong>影响数量:</strong> {{ currentPrintRow?.d2QuantityAffected }}</td>
             </tr>
             <tr>
               <th>D3 临时遏制措施</th>
               <td>
-                 <p>{{ formatList(currentPrintRow?.d3_containment_actions) }}</p>
-                 <div v-if="currentPrintRow?.d3_attachments && currentPrintRow.d3_attachments !== '[]'">
+                 <p>{{ formatList(currentPrintRow?.d3ContainmentActions) }}</p>
+                 <div v-if="currentPrintRow?.d3Attachments && currentPrintRow.d3Attachments !== '[]'">
                     <p>附图：已归档至服务器</p>
                  </div>
               </td>
             </tr>
             <tr>
               <th>D4 根本原因分析</th>
-              <td>{{ currentPrintRow?.d4_root_cause }}</td>
+              <td>{{ currentPrintRow?.d4RootCause }}</td>
             </tr>
             <tr>
               <th>D5 永久纠正措施</th>
-              <td>{{ formatList(currentPrintRow?.d5_corrective_actions) }}</td>
+              <td>{{ formatList(currentPrintRow?.d5CorrectiveActions) }}</td>
             </tr>
             <tr>
               <th>D6 实施与效果验证</th>
-              <td>{{ currentPrintRow?.d6_verification_method }}<br/>验证结果: {{ currentPrintRow?.d6_verification_result }}</td>
+              <td>{{ currentPrintRow?.d6VerificationMethod }}<br/>验证结果: {{ currentPrintRow?.d6VerificationResult }}</td>
             </tr>
             <tr>
               <th>D7 预防与标准化</th>
-              <td>{{ currentPrintRow?.d7_standardization }}</td>
+              <td>{{ currentPrintRow?.d7Standardization }}</td>
             </tr>
             <tr>
               <th>D8 团队认可与结案</th>
-              <td>{{ currentPrintRow?.d8_summary }}<br/><strong>经验教训:</strong> {{ currentPrintRow?.d8_lessons_learned }}</td>
+              <td>{{ currentPrintRow?.d8Summary }}<br/><strong>经验教训:</strong> {{ currentPrintRow?.d8LessonsLearned }}</td>
             </tr>
           </tbody>
         </table>
@@ -716,36 +719,36 @@ const handlePrintCommand = async () => {
       report_no: row.reportNo || '',
       title: row.title || '',
       ncp_no: row.ncpNo || '',
-      occurrence_date: row.d2_occurrence_date ? dayjs(row.d2_occurrence_date).format('YYYY-MM-DD') : '',
-      defect_type: row.d2_defect_type || '',
+      occurrence_date: row.d2OccurrenceDate ? dayjs(row.d2OccurrenceDate).format('YYYY-MM-DD') : '',
+      defect_type: row.d2DefectType || '',
       status: getStatusLabel(row.status),
       current_phase: getPhaseLabel(row.currentPhase),
       materialName: row.materialName || row.productName || '',
       customer_name: row.supplierName || row.customerName || '',
       targetCloseDate: row.targetCloseDate ? dayjs(row.targetCloseDate).format('YYYY-MM-DD') : '',
-      team_leader: row.d1_team_leader || '',
-      team_members: formatList(row.d1_team_members),
-      problem_description: row.d2_problem_description || '',
-      quantity_affected: row.d2_quantity_affected || '',
-      containment_actions: formatList(row.d3_containment_actions),
-      root_cause: row.d4_root_cause || '',
-      corrective_actions: formatList(row.d5_corrective_actions),
-      verification_method: row.d6_verification_method || '',
-      verification_result: row.d6_verification_result || '',
-      preventive_actions: formatList(row.d7_preventive_actions),
-      standardization: row.d7_standardization || '',
-      summary: row.d8_summary || '',
-      lessons_learned: row.d8_lessons_learned || '',
+      team_leader: row.d1TeamLeader || '',
+      team_members: formatList(row.d1TeamMembers),
+      problem_description: row.d2ProblemDescription || '',
+      quantity_affected: row.d2QuantityAffected || '',
+      containment_actions: formatList(row.d3ContainmentActions),
+      root_cause: row.d4RootCause || '',
+      corrective_actions: formatList(row.d5CorrectiveActions),
+      verification_method: row.d6VerificationMethod || '',
+      verification_result: row.d6VerificationResult || '',
+      preventive_actions: formatList(row.d7PreventiveActions),
+      standardization: row.d7Standardization || '',
+      summary: row.d8Summary || '',
+      lessons_learned: row.d8LessonsLearned || '',
       print_time: new Date().toLocaleString(),
       items: [
-        { index: 1, phase: 'D1 团队', owner: row.d1_team_leader || '', action: formatList(row.d1_team_members), result: row.d1_completed_at ? '完成' : '' },
-        { index: 2, phase: 'D2 问题描述', owner: row.d2_responsible_person || '', action: row.d2_problem_description || '', result: row.d2_completed_at ? '完成' : '' },
-        { index: 3, phase: 'D3 遏制措施', owner: row.d3_responsible_person || '', action: formatList(row.d3_containment_actions), result: row.d3_completed_at ? '完成' : '' },
-        { index: 4, phase: 'D4 根因分析', owner: row.d4_responsible_person || '', action: row.d4_root_cause || '', result: row.d4_completed_at ? '完成' : '' },
-        { index: 5, phase: 'D5 纠正措施', owner: row.d5_responsible_person || '', action: formatList(row.d5_corrective_actions), result: row.d5_completed_at ? '完成' : '' },
-        { index: 6, phase: 'D6 效果验证', owner: row.d6_responsible_person || '', action: `${row.d6_verification_method || ''} ${row.d6_implementation_results || ''}`.trim(), result: row.d6_verification_result || '' },
-        { index: 7, phase: 'D7 预防措施', owner: row.d7_responsible_person || '', action: formatList(row.d7_preventive_actions), result: row.d7_completed_at ? '完成' : '' },
-        { index: 8, phase: 'D8 总结关闭', owner: row.d8_responsible_person || '', action: row.d8_summary || '', result: row.d8_completed_at ? '完成' : '' }
+        { index: 1, phase: 'D1 团队', owner: row.d1TeamLeader || '', action: formatList(row.d1TeamMembers), result: row.d1CompletedAt ? '完成' : '' },
+        { index: 2, phase: 'D2 问题描述', owner: row.d2ResponsiblePerson || '', action: row.d2ProblemDescription || '', result: row.d2CompletedAt ? '完成' : '' },
+        { index: 3, phase: 'D3 遏制措施', owner: row.d3ResponsiblePerson || '', action: formatList(row.d3ContainmentActions), result: row.d3CompletedAt ? '完成' : '' },
+        { index: 4, phase: 'D4 根因分析', owner: row.d4ResponsiblePerson || '', action: row.d4RootCause || '', result: row.d4CompletedAt ? '完成' : '' },
+        { index: 5, phase: 'D5 纠正措施', owner: row.d5ResponsiblePerson || '', action: formatList(row.d5CorrectiveActions), result: row.d5CompletedAt ? '完成' : '' },
+        { index: 6, phase: 'D6 效果验证', owner: row.d6ResponsiblePerson || '', action: `${row.d6VerificationMethod || ''} ${row.d6ImplementationResults || ''}`.trim(), result: row.d6VerificationResult || '' },
+        { index: 7, phase: 'D7 预防措施', owner: row.d7ResponsiblePerson || '', action: formatList(row.d7PreventiveActions), result: row.d7CompletedAt ? '完成' : '' },
+        { index: 8, phase: 'D8 总结关闭', owner: row.d8ResponsiblePerson || '', action: row.d8Summary || '', result: row.d8CompletedAt ? '完成' : '' }
       ]
     }
     const html = await printService.generateByDefaultTemplate('quality', 'eight_d_report', printData)
@@ -763,7 +766,7 @@ const exportDetailToPdf = async () => {
   if (!element) return;
   const opt = {
     margin:       10,
-    filename:     `8D_Report_${detailData.value?.report_no || 'Detail'}.pdf`,
+    filename:     `8D_Report_${detailData.value?.reportNo || 'Detail'}.pdf`,
     image:        { type: 'jpeg', quality: 0.98 },
     html2canvas:  { scale: 2, useCORS: true },
     jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
@@ -789,6 +792,25 @@ const detailDialogVisible = ref(false)
 const reviewDialogVisible = ref(false)
 const aiDialogVisible = ref(false)
 const aiLoading = ref(false)
+let formRevision = 0
+let aiRequestRevision = 0
+let aiRequestController = null
+const cancelAiRequest = () => {
+  aiRequestController?.abort()
+  aiRequestController = null
+  aiRequestRevision++
+  aiLoading.value = false
+}
+const invalidateAiGeneration = () => { formRevision++; cancelAiRequest() }
+watch(formDialogVisible, visible => {
+  if (!visible) {
+    aiDialogVisible.value = false
+    invalidateAiGeneration()
+  }
+}, { flush: 'sync' })
+watch(aiDialogVisible, visible => { if (!visible) cancelAiRequest() }, { flush: 'sync' })
+onDeactivated(invalidateAiGeneration)
+onBeforeUnmount(invalidateAiGeneration)
 const isEdit = ref(false)
 const activeTab = ref('basic')
 const currentRow = ref(null)
@@ -840,65 +862,67 @@ const aiForm = reactive({
   supplierName: '',
   defectType: '',
   quantityAffected: 0,
+  occurrenceDate: '',
   priority: 'high'
 })
+watch(aiForm, () => { if (aiLoading.value) cancelAiRequest() }, { flush: 'sync' })
 // 表单数据
 const formData = reactive({
   title: '',
   priority: 'medium',
   status: 'draft',
-  current_phase: 'draft',
+  currentPhase: 'draft',
   ncpId: '',
-  ncp_no: '',
-  inspection_id: '',
-  inspection_no: '',
-  material_id: '',
+  ncpNo: '',
+  inspectionId: '',
+  inspectionNo: '',
+  materialId: '',
   materialCode: '',
   materialName: '',
-  supplier_id: '',
+  supplierId: '',
   supplierName: '',
   // 角色字段
   initiatedBy: '',
   owner: '',
-  owner_department: '',
+  ownerDepartment: '',
   customerContact: '',
   targetCloseDate: '',
   // D1
-  d1_team_leader: '',
-  d1_team_members_str: '',
+  d1TeamLeader: '',
+  d1TeamMembersStr: '',
   // D2
-  d2_problem_description: '',
-  d2_occurrence_date: '',
-  d2_quantity_affected: 0,
-  d2_defect_type: '',
-  d2_responsible_person: '',
+  d2ProblemDescription: '',
+  d2OccurrenceDate: '',
+  d2QuantityAffected: 0,
+  d2DefectType: '',
+  d2ResponsiblePerson: '',
   // D3
-  d3_containment_actions_str: '',
-  d3_effective_date: '',
-  d3_responsible_person: '',
+  d3ContainmentActionsStr: '',
+  d3EffectiveDate: '',
+  d3ResponsiblePerson: '',
   // D4
-  d4_root_cause: '',
-  d4_analysis_method: '',
-  d4_contributing_factors_str: '',
-  d4_responsible_person: '',
+  d4RootCause: '',
+  d4AnalysisMethod: '',
+  d4ContributingFactorsStr: '',
+  d4ResponsiblePerson: '',
   // D5
-  d5_corrective_actions_str: '',
-  d5_responsible_person: '',
-  d5_target_date: '',
+  d5CorrectiveActionsStr: '',
+  d5ResponsiblePerson: '',
+  d5TargetDate: '',
   // D6
-  d6_implementation_results: '',
-  d6_verification_method: '',
-  d6_verification_result: 'pending',
-  d6_responsible_person: '',
+  d6ImplementationResults: '',
+  d6VerificationMethod: '',
+  d6VerificationResult: 'pending',
+  d6ResponsiblePerson: '',
   // D7
-  d7_preventive_actions_str: '',
-  d7_standardization: '',
-  d7_responsible_person: '',
+  d7PreventiveActionsStr: '',
+  d7Standardization: '',
+  d7ResponsiblePerson: '',
   // D8
-  d8_summary: '',
-  d8_lessons_learned: '',
-  d8_team_recognition: '',
-  d8_responsible_person: ''
+  d8Summary: '',
+  d8LessonsLearned: '',
+  d8TeamRecognition: '',
+  d8ResponsiblePerson: ''
 })
 // 审核表单
 const reviewForm = reactive({
@@ -940,9 +964,9 @@ const handleNcpSelect = (val) => {
     formData.materialName = ''
     formData.supplierId = ''
     formData.supplierName = ''
-    formData.d2_problem_description = ''
-    formData.d2_quantity_affected = 0
-    formData.d2_defect_type = ''
+    formData.d2ProblemDescription = ''
+    formData.d2QuantityAffected = 0
+    formData.d2DefectType = ''
     return
   }
   const selectedNcp = ncpList.value.find(item => item.id === val)
@@ -955,9 +979,9 @@ const handleNcpSelect = (val) => {
     formData.materialName = selectedNcp.materialName || ''
     formData.supplierId = selectedNcp.supplierId || ''
     formData.supplierName = selectedNcp.supplierName || ''
-    if (!formData.d2_problem_description) formData.d2_problem_description = selectedNcp.defectDescription || ''
-    if (!formData.d2_quantity_affected) formData.d2_quantity_affected = selectedNcp.defectQuantity || selectedNcp.quantity || 0
-    if (!formData.d2_defect_type) formData.d2_defect_type = selectedNcp.defectType || ''
+    if (!formData.d2ProblemDescription) formData.d2ProblemDescription = selectedNcp.defectDescription || ''
+    if (!formData.d2QuantityAffected) formData.d2QuantityAffected = selectedNcp.defectQuantity || selectedNcp.quantity || 0
+    if (!formData.d2DefectType) formData.d2DefectType = selectedNcp.defectType || ''
   }
 }
 const fetchData = async () => {
@@ -994,82 +1018,82 @@ const fetchStatistics = async () => {
 }
 // ===================== AI 辅助生成 =====================
 const openAiDialog = () => {
-  aiForm.problemDescription = ''
+  aiForm.problemDescription = formData.d2ProblemDescription || ''
   aiForm.materialName = formData.materialName || ''
   aiForm.supplierName = formData.supplierName || ''
-  aiForm.defectType = ''
-  aiForm.quantityAffected = formData.d2_quantity_affected || 0
+  aiForm.defectType = formData.d2DefectType || ''
+  aiForm.quantityAffected = formData.d2QuantityAffected || 0
   aiForm.priority = formData.priority || 'medium'
+  aiForm.occurrenceDate = formData.d2OccurrenceDate ? dayjs(formData.d2OccurrenceDate).format('YYYY-MM-DD') : ''
   aiDialogVisible.value = true
 }
 const submitAiGenerate = async () => {
+  if (aiLoading.value || !formDialogVisible.value) return
   if (!aiForm.problemDescription || aiForm.problemDescription.trim().length < 5) {
     ElMessage.warning('请输入至少5个字的详细问题描述')
     return
   }
-  // 防覆盖警告机制
-  if (formData.d2ProblemDescription || formData.d4RootCause) {
-    try {
-      await ElMessageBox.confirm('您已经填写了部分报告数据，使用AI生成会直接覆盖当前的D1-D8表单内容，是否确认继续？', '防覆盖警告', {
-        confirmButtonText: '坚决覆盖！',
-        cancelButtonText: '取消生成',
-        type: 'warning'
-      })
-    } catch {
-      return
-    }
-  }
+  const request = ++aiRequestRevision
+  const generation = formRevision
+  const isCurrent = () => request === aiRequestRevision && generation === formRevision && formDialogVisible.value
+  const params = { ...aiForm }
+  const controller = new AbortController()
+  aiRequestController = controller
   aiLoading.value = true
   try {
-    const response = await eightDReportApi.aiAnalyze(aiForm)
+    const hasReportContent = ['title', 'd1TeamLeader', 'd1TeamMembersStr', 'd2ProblemDescription',
+      'd3ContainmentActionsStr', 'd4RootCause', 'd4ContributingFactorsStr', 'd5CorrectiveActionsStr',
+      'd6ImplementationResults', 'd6VerificationMethod', 'd7PreventiveActionsStr', 'd7Standardization',
+      'd8Summary', 'd8LessonsLearned'].some(field => String(formData[field] || '').trim())
+    if (hasReportContent) {
+      try {
+        await ElMessageBox.confirm('您已经填写了部分报告数据，使用AI生成会覆盖当前的D1-D8表单内容，是否确认继续？', '确认覆盖', {
+          confirmButtonText: '覆盖', cancelButtonText: '取消生成', type: 'warning'
+        })
+      } catch { return }
+    }
+    if (!isCurrent()) return
+    const response = await eightDReportApi.aiAnalyze(params, { signal: controller.signal })
+    if (!isCurrent()) return
     const result = parseResponseData(response)
-
-    if (result) {
-      // 成功获取AI数据，填充到主表单
-      if (result.title) formData.title = result.title
-      // D1 - 团队（基于公司真实部门结构）
-      if (result.d1_team_leader) formData.d1_team_leader = result.d1_team_leader
-      if (result.d1_team_members && result.d1_team_members.length) formData.d1_team_members_str = result.d1_team_members.join('\n')
-      // D2 - 问题描述 + 发生日期设为当天
-      if (result.d2_problem_description) formData.d2_problem_description = result.d2_problem_description
-      if (result.d2_defect_type) formData.d2_defect_type = result.d2_defect_type
-      if (aiForm.quantityAffected) formData.d2_quantity_affected = aiForm.quantityAffected
-      // 发生日期：优先使用AI返回日期，否则用当天
-      formData.d2_occurrence_date = result.d2_occurrence_date || dayjs().format('YYYY-MM-DD')
-      // D3 - 遏制措施
-      if (result.d3_containment_actions && result.d3_containment_actions.length) formData.d3_containment_actions_str = result.d3_containment_actions.join('\n')
-      // D4 - 根因分析
-      if (result.d4_root_cause) formData.d4_root_cause = result.d4_root_cause
-      if (result.d4_analysis_method) formData.d4_analysis_method = result.d4_analysis_method
-      if (result.d4_contributing_factors && result.d4_contributing_factors.length) formData.d4_contributing_factors_str = result.d4_contributing_factors.join('\n')
-      // D5 - 纠正措施
-      if (result.d5_corrective_actions && result.d5_corrective_actions.length) formData.d5_corrective_actions_str = result.d5_corrective_actions.join('\n')
-      if (result.d5_target_date_days) {
-        formData.d5_target_date = dayjs().add(result.d5_target_date_days, 'day').format('YYYY-MM-DD')
-        formData.targetCloseDate = formData.d5_target_date // 同步目标关闭日期
+    const requiredText = ['d2ProblemDescription', 'd4RootCause', 'd6VerificationMethod', 'd7Standardization', 'd8Summary', 'd8LessonsLearned']
+    const requiredLists = ['d3ContainmentActions', 'd5CorrectiveActions', 'd7PreventiveActions']
+    if (!result || typeof result !== 'object' || Array.isArray(result) ||
+        requiredText.some(field => typeof result[field] !== 'string' || !result[field].trim()) ||
+        requiredLists.some(field => !Array.isArray(result[field]) || !result[field].length ||
+          result[field].some(value => typeof value !== 'string' || !value.trim()))) {
+      throw new Error('AI未返回有效的8D报告内容，请重试')
+    }
+    for (const field of ['title', 'd1TeamLeader', 'd2ProblemDescription', 'd2DefectType',
+      'd4RootCause', 'd4AnalysisMethod', 'd6VerificationMethod', 'd7Standardization', 'd8Summary', 'd8LessonsLearned']) {
+      if (typeof result[field] === 'string' && result[field].trim()) formData[field] = result[field].trim()
+    }
+    for (const field of ['d1TeamMembers', 'd3ContainmentActions', 'd4ContributingFactors', 'd5CorrectiveActions', 'd7PreventiveActions']) {
+      if (Array.isArray(result[field])) {
+        const values = result[field].filter(value => typeof value === 'string').map(value => value.trim()).filter(Boolean)
+        if (values.length) formData[`${field}Str`] = values.join('\n')
       }
-      // D6 - 验证方法（仅方法，实施结果留空待后续填写）
-      if (result.d6_verification_method) formData.d6_verification_method = result.d6_verification_method
-      formData.d6_implementation_results = '' // 显式清空——尚未实施验证
-      formData.d6_verification_result = 'pending' // 标记为待验证
-      // D7 - 预防措施
-      if (result.d7_preventive_actions && result.d7_preventive_actions.length) formData.d7_preventive_actions_str = result.d7_preventive_actions.join('\n')
-      if (result.d7_standardization) formData.d7_standardization = result.d7_standardization
-      // D8 - 总结
-      if (result.d8_summary) formData.d8_summary = result.d8_summary
-      if (result.d8_lessons_learned) formData.d8_lessons_learned = result.d8_lessons_learned
-      ElMessage.success('🎉 AI已生成专业级8D报告初稿（基于KACON部门结构），请逐步检查并完善')
-      aiDialogVisible.value = false
     }
+    formData.d2QuantityAffected = params.quantityAffected || 0
+    const occurrenceDate = params.occurrenceDate || (!formData.d2OccurrenceDate ? result.d2OccurrenceDate : '')
+    if (typeof occurrenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(occurrenceDate) &&
+        dayjs(occurrenceDate).format('YYYY-MM-DD') === occurrenceDate) {
+      formData.d2OccurrenceDate = occurrenceDate
+    }
+    if (Number.isInteger(result.d5TargetDateDays) && result.d5TargetDateDays > 0) {
+      formData.d5TargetDate = dayjs().add(result.d5TargetDateDays, 'day').format('YYYY-MM-DD')
+      formData.targetCloseDate = formData.d5TargetDate
+    }
+    // AI supplies a proposal, never evidence that corrective actions passed.
+    formData.d6ImplementationResults = ''
+    formData.d6VerificationResult = 'pending'
+    ElMessage.success('AI已生成8D报告初稿，请检查并完善')
+    aiDialogVisible.value = false
   } catch (error) {
-    console.error('AI生成失败:', error)
-    if (error.response?.data?.message?.includes('ECONNREFUSED') || error.response?.data?.message?.includes('connect')) {
-      ElMessageBox.alert('无法连接到 AI 服务，请确认后端已配置 AI_API_KEY 或 NVIDIA_API_KEY，且统一 AI 服务可访问', 'AI 服务未就绪', { type: 'warning' })
-    } else {
-      ElMessage.error(getApiErrorMessage(error, 'AI生成失败，请稍后重试'))
-    }
+    if (isCurrent()) ElMessage.error(getApiErrorMessage(error, 'AI生成失败，请稍后重试'))
   } finally {
-    aiLoading.value = false
+    if (request === aiRequestRevision) aiLoading.value = false
+    if (aiRequestController === controller) aiRequestController = null
   }
 }
 // ===================== 附件上传 =====================
@@ -1122,11 +1146,11 @@ const handleCreate = () => {
   Object.keys(formData).forEach(key => {
     if (key === 'priority') formData[key] = 'medium'
     else if (key === 'status') formData[key] = 'draft'
-    else if (key === 'current_phase') formData[key] = 'draft'
-    else if (key === 'd6_verification_result') formData[key] = 'pending'
-    else if (key === 'd2_quantity_affected') formData[key] = 0
+    else if (key === 'currentPhase') formData[key] = 'draft'
+    else if (key === 'd6VerificationResult') formData[key] = 'pending'
+    else if (key === 'd2QuantityAffected') formData[key] = 0
     else formData[key] = ''
-    if (key.endsWith('_attachments')) formData[key] = []
+    if (key.endsWith('Attachments')) formData[key] = []
   })
   formDialogVisible.value = true
 }
@@ -1139,20 +1163,20 @@ const handleEdit = async (row) => {
     const response = await eightDReportApi.getReportById(row.id)
     const data = parseResponseData(response)
     Object.keys(formData).forEach(key => {
-      if (key.endsWith('_str')) return
+      if (key.endsWith('Str')) return
       if (data[key] !== undefined) formData[key] = data[key]
     })
     // 数组字段转为文本
-    formData.d1_team_members_str = Array.isArray(data.d1_team_members) ? data.d1_team_members.join('\n') : (data.d1_team_members || '')
-    formData.d3_containment_actions_str = Array.isArray(data.d3_containment_actions) ? data.d3_containment_actions.join('\n') : (data.d3_containment_actions || '')
-    formData.d4_contributing_factors_str = Array.isArray(data.d4_contributing_factors) ? data.d4_contributing_factors.join('\n') : (data.d4_contributing_factors || '')
-    formData.d5_corrective_actions_str = Array.isArray(data.d5_corrective_actions) ? data.d5_corrective_actions.join('\n') : (data.d5_corrective_actions || '')
-    formData.d7_preventive_actions_str = Array.isArray(data.d7_preventive_actions) ? data.d7_preventive_actions.join('\n') : (data.d7_preventive_actions || '')
+    formData.d1TeamMembersStr = Array.isArray(data.d1TeamMembers) ? data.d1TeamMembers.join('\n') : (data.d1TeamMembers || '')
+    formData.d3ContainmentActionsStr = Array.isArray(data.d3ContainmentActions) ? data.d3ContainmentActions.join('\n') : (data.d3ContainmentActions || '')
+    formData.d4ContributingFactorsStr = Array.isArray(data.d4ContributingFactors) ? data.d4ContributingFactors.join('\n') : (data.d4ContributingFactors || '')
+    formData.d5CorrectiveActionsStr = Array.isArray(data.d5CorrectiveActions) ? data.d5CorrectiveActions.join('\n') : (data.d5CorrectiveActions || '')
+    formData.d7PreventiveActionsStr = Array.isArray(data.d7PreventiveActions) ? data.d7PreventiveActions.join('\n') : (data.d7PreventiveActions || '')
 
     // 附件数组解析
-    try { formData.d3_attachments = typeof data.d3_attachments === 'string' ? JSON.parse(data.d3_attachments) : (data.d3_attachments || []) } catch { formData.d3_attachments = [] }
-    try { formData.d5_attachments = typeof data.d5_attachments === 'string' ? JSON.parse(data.d5_attachments) : (data.d5_attachments || []) } catch { formData.d5_attachments = [] }
-    try { formData.d6_attachments = typeof data.d6_attachments === 'string' ? JSON.parse(data.d6_attachments) : (data.d6_attachments || []) } catch { formData.d6_attachments = [] }
+    try { formData.d3Attachments = typeof data.d3Attachments === 'string' ? JSON.parse(data.d3Attachments) : (data.d3Attachments || []) } catch { formData.d3Attachments = [] }
+    try { formData.d5Attachments = typeof data.d5Attachments === 'string' ? JSON.parse(data.d5Attachments) : (data.d5Attachments || []) } catch { formData.d5Attachments = [] }
+    try { formData.d6Attachments = typeof data.d6Attachments === 'string' ? JSON.parse(data.d6Attachments) : (data.d6Attachments || []) } catch { formData.d6Attachments = [] }
     formDialogVisible.value = true
   } catch {
     ElMessage.error('获取报告详情失败')
@@ -1173,29 +1197,29 @@ const submitForm = async () => {
   try {
     const submitData = { ...formData }
     // 文本转数组
-    submitData.d1_team_members = formData.d1_team_members_str ? formData.d1_team_members_str.split('\n').filter(s => s.trim()) : []
-    submitData.d3_containment_actions = formData.d3_containment_actions_str ? formData.d3_containment_actions_str.split('\n').filter(s => s.trim()) : []
-    submitData.d4_contributing_factors = formData.d4_contributing_factors_str ? formData.d4_contributing_factors_str.split('\n').filter(s => s.trim()) : []
-    submitData.d5_corrective_actions = formData.d5_corrective_actions_str ? formData.d5_corrective_actions_str.split('\n').filter(s => s.trim()) : []
-    submitData.d7_preventive_actions = formData.d7_preventive_actions_str ? formData.d7_preventive_actions_str.split('\n').filter(s => s.trim()) : []
-    // 移除 _str 后缀字段
-    delete submitData.d1_team_members_str
-    delete submitData.d3_containment_actions_str
-    delete submitData.d4_contributing_factors_str
-    delete submitData.d5_corrective_actions_str
-    delete submitData.d7_preventive_actions_str
+    submitData.d1TeamMembers = formData.d1TeamMembersStr ? formData.d1TeamMembersStr.split('\n').filter(s => s.trim()) : []
+    submitData.d3ContainmentActions = formData.d3ContainmentActionsStr ? formData.d3ContainmentActionsStr.split('\n').filter(s => s.trim()) : []
+    submitData.d4ContributingFactors = formData.d4ContributingFactorsStr ? formData.d4ContributingFactorsStr.split('\n').filter(s => s.trim()) : []
+    submitData.d5CorrectiveActions = formData.d5CorrectiveActionsStr ? formData.d5CorrectiveActionsStr.split('\n').filter(s => s.trim()) : []
+    submitData.d7PreventiveActions = formData.d7PreventiveActionsStr ? formData.d7PreventiveActionsStr.split('\n').filter(s => s.trim()) : []
+    // 移除文本编辑辅助字段
+    delete submitData.d1TeamMembersStr
+    delete submitData.d3ContainmentActionsStr
+    delete submitData.d4ContributingFactorsStr
+    delete submitData.d5CorrectiveActionsStr
+    delete submitData.d7PreventiveActionsStr
     delete submitData.status
-    delete submitData.current_phase
+    delete submitData.currentPhase
     // 自动标记步骤完成时间
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss')
-    if (submitData.d1_team_leader && !submitData.d1_completed_at) submitData.d1_completed_at = now
-    if (submitData.d2_problem_description && !submitData.d2_completed_at) submitData.d2_completed_at = now
-    if (submitData.d3_containment_actions?.length && !submitData.d3_completed_at) submitData.d3_completed_at = now
-    if (submitData.d4_root_cause && !submitData.d4_completed_at) submitData.d4_completed_at = now
-    if (submitData.d5_corrective_actions?.length && !submitData.d5_completed_at) submitData.d5_completed_at = now
-    if (submitData.d6_implementation_results && !submitData.d6_completed_at) submitData.d6_completed_at = now
-    if (submitData.d7_preventive_actions?.length && !submitData.d7_completed_at) submitData.d7_completed_at = now
-    if (submitData.d8_summary && !submitData.d8_completed_at) submitData.d8_completed_at = now
+    if (submitData.d1TeamLeader && !submitData.d1CompletedAt) submitData.d1CompletedAt = now
+    if (submitData.d2ProblemDescription && !submitData.d2CompletedAt) submitData.d2CompletedAt = now
+    if (submitData.d3ContainmentActions?.length && !submitData.d3CompletedAt) submitData.d3CompletedAt = now
+    if (submitData.d4RootCause && !submitData.d4CompletedAt) submitData.d4CompletedAt = now
+    if (submitData.d5CorrectiveActions?.length && !submitData.d5CompletedAt) submitData.d5CompletedAt = now
+    if (submitData.d6ImplementationResults && !submitData.d6CompletedAt) submitData.d6CompletedAt = now
+    if (submitData.d7PreventiveActions?.length && !submitData.d7CompletedAt) submitData.d7CompletedAt = now
+    if (submitData.d8Summary && !submitData.d8CompletedAt) submitData.d8CompletedAt = now
     if (isEdit.value) {
       await eightDReportApi.updateReport(currentRow.value.id, submitData)
       ElMessage.success('更新成功')
@@ -1366,14 +1390,14 @@ const getPhaseStep = (phase) => {
 }
 const getProgress = (row) => {
   let count = 0
-  if (row.d1_completed_at) count++
-  if (row.d2_completed_at) count++
-  if (row.d3_completed_at) count++
-  if (row.d4_completed_at) count++
-  if (row.d5_completed_at) count++
-  if (row.d6_completed_at) count++
-  if (row.d7_completed_at) count++
-  if (row.d8_completed_at) count++
+  if (row.d1CompletedAt) count++
+  if (row.d2CompletedAt) count++
+  if (row.d3CompletedAt) count++
+  if (row.d4CompletedAt) count++
+  if (row.d5CompletedAt) count++
+  if (row.d6CompletedAt) count++
+  if (row.d7CompletedAt) count++
+  if (row.d8CompletedAt) count++
   return Math.round(count / 8 * 100)
 }
 const getProgressColor = (row) => {

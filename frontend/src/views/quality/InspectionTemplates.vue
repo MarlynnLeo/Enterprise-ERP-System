@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page template-container">
-    <PageHeader title="检验模板管理" subtitle="检验项目模板与默认规则">
+    <PageHeader title="检验模板" subtitle="检验项目模板与默认规则">
       <template #actions>
         <el-button type="success" :icon="Upload" @click="handleOpenImportDialog">
           导入检验记录单 (.docx)
@@ -64,7 +64,12 @@
             </el-select>
           </el-form-item>
           <el-form-item label="状态">
-            <el-select v-model="statusFilter" placeholder="全部状态" clearable @change="handleSearch">
+            <el-select
+              v-model="statusFilter"
+              placeholder="全部状态"
+              clearable
+              @change="handleSearch"
+            >
               <el-option label="启用" value="active" />
               <el-option label="停用" value="inactive" />
               <el-option label="草稿" value="draft" />
@@ -79,7 +84,13 @@
           </div>
         </template>
         <!-- 模板列表 -->
-        <BusinessTable ref="tableRef" title="检验模板管理" :loading="loading" :batch-actions="batchActions" :batch-loading="operationLoading || importSubmitting || savingStandard" :batch-refresh="fetchData"
+        <BusinessTable
+          ref="tableRef"
+          title="检验模板管理"
+          :loading="loading"
+          :batch-actions="batchActions"
+          :batch-loading="operationLoading || importSubmitting || savingStandard"
+          :batch-refresh="fetchData"
           :data="templateList"
           border
           class="table-row-click w-full mt-md"
@@ -136,51 +147,51 @@
             </template>
           </el-table-column>
           <template #actions="scope">
-              <el-button
-                v-if="scope.row.status !== 'active'"
-                size="small"
-                type="primary"
-                @click="handleEdit(scope.row)"
-                v-permission="'quality:templates:update'"
-              >
-                编辑
-              </el-button>
-              <el-button
-                v-if="scope.row.status === 'inactive' || scope.row.status === 'draft'"
-                size="small"
-                type="primary"
-                @click="handleActivate(scope.row)"
-                v-permission="'quality:templates:update'"
-              >
-                启用
-              </el-button>
-              <el-button
-                v-if="scope.row.status === 'active'"
-                size="small"
-                type="danger"
-                @click="handleDropdownCommand('deactivate', scope.row)"
-                v-permission="'quality:templates:update'"
-              >
-                停用
-              </el-button>
-              <el-button
-                size="small"
-                type="primary"
-                @click="handleDropdownCommand('copy', scope.row)"
-                v-permission="'quality:templates:create'"
-              >
-                复制
-              </el-button>
-              <el-button
-                v-if="scope.row.status === 'inactive' || scope.row.status === 'draft'"
-                size="small"
-                type="danger"
-                @click="handleDropdownCommand('delete', scope.row)"
-                v-permission="'quality:templates:delete'"
-              >
-                删除
-              </el-button>
-            </template>
+            <el-button
+              v-if="scope.row.status !== 'active'"
+              size="small"
+              type="primary"
+              @click="handleEdit(scope.row)"
+              v-permission="'quality:templates:update'"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="scope.row.status === 'inactive' || scope.row.status === 'draft'"
+              size="small"
+              type="primary"
+              @click="handleActivate(scope.row)"
+              v-permission="'quality:templates:update'"
+            >
+              启用
+            </el-button>
+            <el-button
+              v-if="scope.row.status === 'active'"
+              size="small"
+              type="danger"
+              @click="handleDropdownCommand('deactivate', scope.row)"
+              v-permission="'quality:templates:update'"
+            >
+              停用
+            </el-button>
+            <el-button
+              size="small"
+              type="primary"
+              @click="handleDropdownCommand('copy', scope.row)"
+              v-permission="'quality:templates:create'"
+            >
+              复制
+            </el-button>
+            <el-button
+              v-if="scope.row.status === 'inactive' || scope.row.status === 'draft'"
+              size="small"
+              type="danger"
+              @click="handleDropdownCommand('delete', scope.row)"
+              v-permission="'quality:templates:delete'"
+            >
+              删除
+            </el-button>
+          </template>
         </BusinessTable>
 
         <!-- 分页 -->
@@ -302,7 +313,17 @@
                       :disabled="!isEdit && Boolean(getFormMaterialOccupiedInfo(item.value))"
                     >
                       <div class="flex items-center justify-between w-full">
-                        <span>{{ item.code }} <small style="margin-left: 8px; color: var(--color-text-muted); font-size: 12px">{{ item.name }}</small></span>
+                        <span
+                          >{{ item.code }}
+                          <small
+                            style="
+                              margin-left: 8px;
+                              color: var(--color-text-muted);
+                              font-size: 12px;
+                            "
+                            >{{ item.name }}</small
+                          ></span
+                        >
                         <el-tag
                           v-if="getFormMaterialOccupiedInfo(item.value)"
                           type="warning"
@@ -429,7 +450,11 @@
                     </el-table-column>
                     <el-table-column prop="method" label="检测方法" width="120">
                       <template #default="scope">
-                        <el-input v-model="scope.row.method" placeholder="请输入检测方法" size="small" />
+                        <el-input
+                          v-model="scope.row.method"
+                          placeholder="请输入检测方法"
+                          size="small"
+                        />
                       </template>
                     </el-table-column>
                     <el-table-column prop="dimensionValue" label="标准尺寸" width="80">
@@ -518,7 +543,7 @@
         :detail-record="currentTemplate"
         :loading="viewLoading"
         :detail-loading="operationLoading || dialogVisible"
-      @closed="!viewDialogVisible && (currentTemplate = null)"
+        @closed="!viewDialogVisible && (currentTemplate = null)"
       >
         <el-descriptions :column="2" border>
           <el-descriptions-item label="模板编号">{{
@@ -619,7 +644,13 @@
         </div>
       </AppDialog>
       <!-- 检验标准选择对话框 -->
-      <AppDialog v-model="standardSelectorVisible" :loading="loadingStandards" title="选择检验标准" mode="form" wide>
+      <AppDialog
+        v-model="standardSelectorVisible"
+        :loading="loadingStandards"
+        title="选择检验标准"
+        mode="form"
+        wide
+      >
         <div class="standard-search-form">
           <el-row :gutter="16">
             <el-col :span="8">
@@ -777,9 +808,7 @@
                     已有: {{ getPickerMaterialOccupiedInfo(row.id).templateCode }}
                   </el-tag>
                 </el-tooltip>
-                <el-tag v-else type="success" size="small" effect="plain">
-                  未配置
-                </el-tag>
+                <el-tag v-else type="success" size="small" effect="plain"> 未配置 </el-tag>
               </template>
             </el-table-column>
             <el-table-column prop="code" label="编码" width="170" show-overflow-tooltip>
@@ -808,7 +837,8 @@
 
           <div class="flex items-center justify-between mt-12">
             <div class="text-xs text-muted">
-              共 {{ pickerTotal }} 条相关物料（按编码顺序排列），已选 {{ pickerSelectedIds.length }} 条
+              共 {{ pickerTotal }} 条相关物料（按编码顺序排列），已选
+              {{ pickerSelectedIds.length }} 条
             </div>
             <el-pagination
               v-model:current-page="pickerPage"
@@ -985,28 +1015,28 @@
               <el-tag size="small" type="success" class="ml-sm">已自动匹配提取</el-tag>
             </div>
 
-          <div v-if="importDuplicateWarning" class="mt-sm mb-xs w-full">
-            <el-alert
-              :title="importDuplicateWarning.message"
-              type="warning"
-              :closable="false"
-              show-icon
-            >
-              <template #default>
-                <div class="mt-xs flex items-center gap-10">
-                  <span>如需查看或调整已有模板，请点击：</span>
-                  <el-button
-                    type="primary"
-                    link
-                    size="small"
-                    @click="handleJumpToExistingTemplate(importDuplicateWarning.occupiedTemplate)"
-                  >
-                    查看已有模板 ({{ importDuplicateWarning.occupiedTemplate.templateCode }})
-                  </el-button>
-                </div>
-              </template>
-            </el-alert>
-          </div>
+            <div v-if="importDuplicateWarning" class="mt-sm mb-xs w-full">
+              <el-alert
+                :title="importDuplicateWarning.message"
+                type="warning"
+                :closable="false"
+                show-icon
+              >
+                <template #default>
+                  <div class="mt-xs flex items-center gap-10">
+                    <span>如需查看或调整已有模板，请点击：</span>
+                    <el-button
+                      type="primary"
+                      link
+                      size="small"
+                      @click="handleJumpToExistingTemplate(importDuplicateWarning.occupiedTemplate)"
+                    >
+                      查看已有模板 ({{ importDuplicateWarning.occupiedTemplate.templateCode }})
+                    </el-button>
+                  </div>
+                </template>
+              </el-alert>
+            </div>
             <el-button size="small" text type="danger" @click="parsedTemplateData = null"
               >清除解析结果</el-button
             >
@@ -1102,7 +1132,13 @@
               </el-col>
             </el-row>
 
-            <el-alert v-if="parsedTemplateData.samplingWarning" :title="parsedTemplateData.samplingWarning" type="warning" :closable="false" show-icon />
+            <el-alert
+              v-if="parsedTemplateData.samplingWarning"
+              :title="parsedTemplateData.samplingWarning"
+              type="warning"
+              :closable="false"
+              show-icon
+            />
             <el-form-item label="描述/依据">
               <el-input v-model="parsedTemplateData.description" type="textarea" :rows="2" />
             </el-form-item>
@@ -1138,11 +1174,32 @@
             <el-table-column label="标准尺寸/公差" min-width="220">
               <template #default="scope">
                 <div class="flex items-center gap-xs">
-                  <el-input-number v-model="scope.row.dimensionValue" placeholder="基准" :step="0.01" size="small" :controls="false" style="width: 75px" />
+                  <el-input-number
+                    v-model="scope.row.dimensionValue"
+                    placeholder="基准"
+                    :step="0.01"
+                    size="small"
+                    :controls="false"
+                    style="width: 75px"
+                  />
                   <span class="text-xs">+</span>
-                  <el-input-number v-model="scope.row.toleranceUpper" placeholder="上差" :step="0.01" size="small" :controls="false" style="width: 60px" />
+                  <el-input-number
+                    v-model="scope.row.toleranceUpper"
+                    placeholder="上差"
+                    :step="0.01"
+                    size="small"
+                    :controls="false"
+                    style="width: 60px"
+                  />
                   <span class="text-xs">-</span>
-                  <el-input-number v-model="scope.row.toleranceLower" placeholder="下差" :step="0.01" size="small" :controls="false" style="width: 60px" />
+                  <el-input-number
+                    v-model="scope.row.toleranceLower"
+                    placeholder="下差"
+                    :step="0.01"
+                    size="small"
+                    :controls="false"
+                    style="width: 60px"
+                  />
                 </div>
               </template>
             </el-table-column>
@@ -1190,12 +1247,23 @@
   </div>
 </template>
 <script setup>
-import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
-import { getThemeDefaultPageSize } from '@/utils/themePageSize'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
+import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { handleTableRowView } from '@/utils/tableRowView';
-import { ref, reactive, onMounted, computed, nextTick, watch, onBeforeUnmount, onDeactivated } from 'vue';
+import {
+  ref,
+  reactive,
+  onMounted,
+  computed,
+  nextTick,
+  watch,
+  onBeforeUnmount,
+  onDeactivated,
+} from 'vue';
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { debounce } from 'lodash-es';
 import AQLStandards from './AQLStandards.vue';
 import {
   Search,
@@ -1207,7 +1275,7 @@ import {
   CircleCheckFilled,
   View,
 } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus/es/components/message/index'
+import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { formatDateTime } from '@/utils/helpers/dateUtils';
 import { baseDataApi, qualityApi } from '@/api';
@@ -1219,7 +1287,12 @@ import {
   mapMaterialData,
   searchMaterials as performSearchMaterials,
 } from '@/utils/searchConfig';
-import { getApiErrorMessage, handleApiError, handleSuccess, handleWarning } from '@/utils/errorHandler';
+import {
+  getApiErrorMessage,
+  handleApiError,
+  handleSuccess,
+  handleWarning,
+} from '@/utils/errorHandler';
 import {
   validateInspectionItems,
   normalizeBoolean,
@@ -1245,7 +1318,6 @@ const tableRef = ref(null);
 const operationLoading = ref(false);
 let viewRequest = 0;
 let viewReady = false;
-let listRequest = 0;
 const templateList = ref([]);
 const {
   previousItem: previousViewTemplate,
@@ -1260,7 +1332,29 @@ const total = ref(0);
 // 物料列表数据
 const materialsList = ref([]);
 const loadingMaterials = ref(false);
-const materialsMap = ref({}); // 新增：材料ID到代码的映射
+const pageRequestScope = usePageRequestScope({
+  onLeave: () => {
+    debouncedMaterialSearch.cancel();
+    loadingMaterials.value = false;
+    loading.value = false;
+  },
+  onResume: () => {
+    void fetchData();
+  },
+});
+const materialsMap = ref({});
+const cacheMaterialDetails = (details) => {
+  if (!Array.isArray(details)) return;
+  details.forEach((material) => {
+    if (material && material.id && !materialsMap.value[material.id]) {
+      materialsMap.value[material.id] = {
+        name: material.name,
+        code: material.code,
+        specs: material.specs || material.specification || '',
+      };
+    }
+  });
+};
 // 物料选择弹窗（与 BOM 新增页的双击选择方案保持一致）
 const materialPickerVisible = ref(false);
 const pickerTarget = ref('form');
@@ -1269,7 +1363,13 @@ const pickerTableData = ref([]);
 const pickerLoading = ref(false);
 const pickerSession = useDialogLoadSession(materialPickerVisible, pickerLoading);
 let pickerReady = false;
-watch(materialPickerVisible, visible => { if (!visible) pickerReady = false; }, { flush: 'sync' });
+watch(
+  materialPickerVisible,
+  (visible) => {
+    if (!visible) pickerReady = false;
+  },
+  { flush: 'sync' }
+);
 const pickerTotal = ref(0);
 const pickerPage = ref(1);
 const pickerPageSize = ref(50);
@@ -1290,17 +1390,27 @@ const viewDialogVisible = ref(false);
 const viewLoading = ref(false);
 const isEdit = ref(false);
 const currentTemplate = ref(null);
-watch(viewDialogVisible, visible => {
-  if (visible) return;
-  viewReady = false;
-  viewRequest++;
-  viewLoading.value = false;
-}, { flush: 'sync' });
-const closeCurrentDetail = id => {
-  if (viewDialogVisible.value && String(currentTemplate.value?.id) === String(id)) viewDialogVisible.value = false;
+watch(
+  viewDialogVisible,
+  (visible) => {
+    if (visible) return;
+    viewReady = false;
+    viewRequest++;
+    viewLoading.value = false;
+  },
+  { flush: 'sync' }
+);
+const closeCurrentDetail = (id) => {
+  if (viewDialogVisible.value && String(currentTemplate.value?.id) === String(id))
+    viewDialogVisible.value = false;
 };
-onDeactivated(() => { viewDialogVisible.value = false; viewRequest++; });
-onBeforeUnmount(() => { viewRequest++; listRequest++; });
+onDeactivated(() => {
+  viewDialogVisible.value = false;
+  viewRequest++;
+});
+onBeforeUnmount(() => {
+  viewRequest++;
+});
 const formRef = ref(null);
 // 表单数据
 const form = reactive({
@@ -1370,7 +1480,13 @@ const reusableStandards = ref([]);
 const loadingStandards = ref(false);
 const standardSession = useDialogLoadSession(standardSelectorVisible, loadingStandards);
 let standardsReady = false;
-watch(standardSelectorVisible, visible => { if (!visible) standardsReady = false; }, { flush: 'sync' });
+watch(
+  standardSelectorVisible,
+  (visible) => {
+    if (!visible) standardsReady = false;
+  },
+  { flush: 'sync' }
+);
 const standardSearch = reactive({
   keyword: '',
   method: '',
@@ -1508,7 +1624,8 @@ const fetchUsers = async () => {
 };
 // 获取模板列表
 const fetchData = async () => {
-  const request = ++listRequest;
+  const isCurrent = pageRequestScope.start('templates');
+  if (!isCurrent()) return;
   loading.value = true;
   try {
     const response = await qualityApi.getTemplates({
@@ -1518,72 +1635,37 @@ const fetchData = async () => {
       inspectionType: typeFilter.value,
       status: statusFilter.value,
     });
-    if (request !== listRequest) return;
+    if (!isCurrent()) return;
     const normalized = normalizeTemplateListResponse(response);
     const list = normalized.list.map(normalizeTemplateRow);
 
     // 自动将后端预加载的物料详情同步注入 materialsMap，避免冗余查询
-    list.forEach((row) => {
-      const details = row.materialDetails;
-      if (Array.isArray(details)) {
-        details.forEach((m) => {
-          if (m && m.id && !materialsMap.value[m.id]) {
-            materialsMap.value[m.id] = {
-              name: m.name,
-              code: m.code,
-              specs: m.specs || m.specification || '',
-            };
-          }
-        });
-      }
-    });
+    list.forEach((row) => cacheMaterialDetails(row.materialDetails));
 
     templateList.value = list;
     total.value = normalized.total;
   } catch (error) {
-    if (request !== listRequest) return;
+    if (!isCurrent()) return;
     ElMessage.error(`获取模板列表失败: ${getApiErrorMessage(error)}`);
     templateList.value = [];
     total.value = 0;
   } finally {
-    if (request === listRequest) loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 };
 // ====== 物料搜索相关 (开始) ======
-let currentSearchId = 0;
-// 防抖函数
-const debounce = (func, wait) => {
-  let timeout;
-  return function executedFunction(...args) {
-    const later = () => {
-      clearTimeout(timeout);
-      func(...args);
-    };
-    clearTimeout(timeout);
-    timeout = setTimeout(later, wait);
-  };
-};
-const searchProducts = async (query) => {
-  const searchId = ++currentSearchId;
+const searchProducts = async (query, isCurrent) => {
+  if (!isCurrent()) return;
   loadingMaterials.value = true;
 
   try {
-    let resultItems = [];
-    if (!query || query.trim().length === 0) {
-      const defaultResults = await performSearchMaterials(baseDataApi, '', {
-        pageSize: 50,
-        includeAll: true,
-      });
-      resultItems = defaultResults;
-    } else {
-      const searchResults = await performSearchMaterials(baseDataApi, query.trim(), {
-        pageSize: SEARCH_CONFIG.REMOTE_SEARCH_PAGE_SIZE,
-        includeAll: true,
-      });
-      resultItems = searchResults;
-    }
+    const keyword = String(query || '').trim();
+    const resultItems = await performSearchMaterials(baseDataApi, keyword, {
+      pageSize: SEARCH_CONFIG.REMOTE_SEARCH_PAGE_SIZE,
+      includeAll: true,
+    });
 
-    if (searchId === currentSearchId) {
+    if (isCurrent()) {
       const mapped = mapMaterialData(resultItems);
       materialsList.value = mapped.map((item) => ({
         value: item.id,
@@ -1603,19 +1685,20 @@ const searchProducts = async (query) => {
       });
     }
   } catch {
-    if (searchId === currentSearchId) {
+    if (isCurrent()) {
       materialsList.value = [];
     }
   } finally {
-    if (searchId === currentSearchId) {
+    if (isCurrent()) {
       loadingMaterials.value = false;
     }
   }
 };
-const debouncedSearchMaterials = debounce(
-  searchProducts,
-  SEARCH_CONFIG.SEARCH_DEBOUNCE_DELAY || 300
-);
+const debouncedMaterialSearch = debounce(searchProducts, SEARCH_CONFIG.SEARCH_DEBOUNCE_DELAY);
+const debouncedSearchMaterials = (query) => {
+  const isCurrent = pageRequestScope.start('materials');
+  if (isCurrent()) debouncedMaterialSearch(query, isCurrent);
+};
 const handleMaterialSelectFocus = () => {
   if (materialsList.value.length === 0) {
     debouncedSearchMaterials('');
@@ -1636,11 +1719,7 @@ const normalizePickerMaterial = (material = {}) => ({
   id: material.id ?? material.materialId,
   code: material.code || material.materialCode || '',
   name: material.name || material.materialName || '',
-  specs:
-    material.specs ||
-    material.specification ||
-    material.materialSpecs ||
-    '',
+  specs: material.specs || material.specification || material.materialSpecs || '',
   unitName: material.unitName || material.unit || '',
 });
 
@@ -1669,9 +1748,7 @@ const rememberPickerMaterial = (material) => {
     specs: normalized.specs,
   };
 
-  const exists = materialsList.value.some(
-    (item) => String(item.value) === String(normalized.id)
-  );
+  const exists = materialsList.value.some((item) => String(item.value) === String(normalized.id));
   if (!exists) {
     materialsList.value.push({
       value: normalized.id,
@@ -1683,15 +1760,12 @@ const rememberPickerMaterial = (material) => {
   }
 };
 
-const getPickerTarget = () =>
-  pickerTarget.value === 'parsed' ? parsedTemplateData.value : form;
+const getPickerTarget = () => (pickerTarget.value === 'parsed' ? parsedTemplateData.value : form);
 
 // 兼容历史模板只保存单个 materialType 的情况。
 const getTargetMaterialIds = (target) => {
   const materialTypes = dedupeMaterialIds(target?.materialTypes);
-  return materialTypes.length > 0
-    ? materialTypes
-    : dedupeMaterialIds(target?.materialType);
+  return materialTypes.length > 0 ? materialTypes : dedupeMaterialIds(target?.materialType);
 };
 
 // 已添加的物料只读勾选；已被生效模板占用的物料禁用勾选，避免重复创建
@@ -1826,9 +1900,7 @@ const handlePickerReset = () => {
 const handlePickerSelectionChange = (selection = []) => {
   if (pickerSyncingSelection.value) return;
 
-  const selectedKeys = new Set(
-    selection.map((row) => materialIdKey(row?.id)).filter(Boolean)
-  );
+  const selectedKeys = new Set(selection.map((row) => materialIdKey(row?.id)).filter(Boolean));
   const nextIds = dedupeMaterialIds(pickerSelectedIds.value);
   const nextMap = { ...pickerSelectionMap.value };
 
@@ -1863,9 +1935,7 @@ const handlePickerConfirmRow = (row) => {
 
   const material = normalizePickerMaterial(row);
   const selectedIds = getTargetMaterialIds(target);
-  const alreadySelected = selectedIds.some(
-    (id) => String(id) === String(material.id)
-  );
+  const alreadySelected = selectedIds.some((id) => String(id) === String(material.id));
 
   if (alreadySelected) {
     materialPickerVisible.value = false;
@@ -1874,7 +1944,10 @@ const handlePickerConfirmRow = (row) => {
   }
 
   const occupied = getPickerMaterialOccupiedInfo(material.id);
-  if (occupied && !(isEdit.value && pickerTarget.value === 'form' && form.id === occupied.templateId)) {
+  if (
+    occupied &&
+    !(isEdit.value && pickerTarget.value === 'form' && form.id === occupied.templateId)
+  ) {
     ElMessage.warning(
       `物料 ${material.code} 已存在生效中的检验模板「${occupied.templateName} (${occupied.templateCode})」，不可重复选择！`
     );
@@ -2250,8 +2323,11 @@ const handleEdit = async (row) => {
       ElMessage.error('获取模板详情失败');
     }
   } catch (error) {
-    if (!fromDetail || (viewDialogVisible.value && request === viewRequest)) ElMessage.error(`获取模板详情失败: ${getApiErrorMessage(error)}`);
-  } finally { operationLoading.value = false; }
+    if (!fromDetail || (viewDialogVisible.value && request === viewRequest))
+      ElMessage.error(`获取模板详情失败: ${getApiErrorMessage(error)}`);
+  } finally {
+    operationLoading.value = false;
+  }
 };
 // 查看模板
 const handleView = async (row) => {
@@ -2266,18 +2342,7 @@ const handleView = async (row) => {
     const templateData = response.data;
     if (templateData) {
       // 预加载详情中的物料至 materialsMap
-      const details = templateData.materialDetails;
-      if (Array.isArray(details)) {
-        details.forEach((m) => {
-          if (m && m.id && !materialsMap.value[m.id]) {
-            materialsMap.value[m.id] = {
-              name: m.name,
-              code: m.code,
-              specs: m.specs || m.specification || '',
-            };
-          }
-        });
-      }
+      cacheMaterialDetails(templateData.materialDetails);
 
       // 确保模板数据正确
       const rawItems = templateData.InspectionItems || templateData.items || [];
@@ -2508,7 +2573,9 @@ const handleDropdownCommand = async (command, row) => {
   } catch (error) {
     if (error === 'cancel' || error === 'close') return;
     ElMessage.error(`操作失败: ${getApiErrorMessage(error)}`);
-  } finally { operationLoading.value = false; }
+  } finally {
+    operationLoading.value = false;
+  }
 };
 // 打开检验标准选择器
 const openStandardSelector = (index) => {
@@ -2587,7 +2654,9 @@ const handleActivate = async (row) => {
     }
   } catch (error) {
     ElMessage.error(`启用失败: ${getApiErrorMessage(error)}`);
-  } finally { operationLoading.value = false; }
+  } finally {
+    operationLoading.value = false;
+  }
 };
 // 打开添加标准对话框
 const openAddStandardDialog = () => {
@@ -2654,7 +2723,8 @@ const saveNewStandard = async () => {
       if (currentEditingIndex.value >= 0 && currentEditingIndex.value < form.items.length) {
         form.items[currentEditingIndex.value].itemName = newStandard.itemName;
         form.items[currentEditingIndex.value].standard = newStandard.standard;
-        form.items[currentEditingIndex.value].method = newStandard.method || newStandard.inspectionMethod || '目测';
+        form.items[currentEditingIndex.value].method =
+          newStandard.method || newStandard.inspectionMethod || '目测';
         form.items[currentEditingIndex.value].type = newStandard.type;
         form.items[currentEditingIndex.value].isCritical = normalizeBoolean(newStandard.isCritical);
         form.items[currentEditingIndex.value].dimensionValue = newStandard.dimensionValue ?? null;
@@ -2701,6 +2771,20 @@ const loadingPresets = ref(false);
 const parsedTemplateData = ref(null);
 const uploadFileList = ref([]);
 
+const appendImportedMaterialOptions = (details) => {
+  if (!Array.isArray(details)) return;
+  details.forEach((material) => {
+    if (!materialsList.value.some((item) => item.value === material.id)) {
+      materialsList.value.push({
+        value: material.id,
+        label: `${material.code} - ${material.name}`,
+        code: material.code,
+        name: material.name,
+      });
+    }
+  });
+};
+
 const handleOpenImportDialog = async () => {
   importDialogVisible.value = true;
   parsedTemplateData.value = null;
@@ -2742,18 +2826,7 @@ const handleFileUploadChange = async (uploadFile) => {
       isGeneral: false,
       priority: 100,
     };
-    if (Array.isArray(data.materialDetails)) {
-      data.materialDetails.forEach((m) => {
-        if (!materialsList.value.some((item) => item.value === m.id)) {
-          materialsList.value.push({
-            value: m.id,
-            label: `${m.code} - ${m.name}`,
-            code: m.code,
-            name: m.name,
-          });
-        }
-      });
-    }
+    appendImportedMaterialOptions(data.materialDetails);
     ElMessage.success('Word 检验单解析成功，请在下方预览确认');
   } catch (error) {
     handleApiError(error, '解析 Word 检验单失败');
@@ -2775,18 +2848,7 @@ const handleParsePreset = async (preset) => {
       isGeneral: false,
       priority: 100,
     };
-    if (Array.isArray(data.materialDetails)) {
-      data.materialDetails.forEach((m) => {
-        if (!materialsList.value.some((item) => item.value === m.id)) {
-          materialsList.value.push({
-            value: m.id,
-            label: `${m.code} - ${m.name}`,
-            code: m.code,
-            name: m.name,
-          });
-        }
-      });
-    }
+    appendImportedMaterialOptions(data.materialDetails);
     ElMessage.success(`预置文档「${preset.fileName}」解析成功，请在下方预览确认`);
   } catch (err) {
     handleApiError(err, '解析预置文档失败');
@@ -2905,8 +2967,8 @@ const getPickerMaterialOccupiedInfo = (materialId) => {
   if (!materialId) return null;
   const inspectionType =
     pickerTarget.value === 'parsed'
-      ? (parsedTemplateData.value?.inspectionType || 'incoming')
-      : (form.inspectionType || 'incoming');
+      ? parsedTemplateData.value?.inspectionType || 'incoming'
+      : form.inspectionType || 'incoming';
   const key = `${inspectionType}_${materialId}`;
   return occupiedMaterialMap.value[key] || null;
 };
@@ -2921,7 +2983,9 @@ const duplicateMaterialWarning = computed(() => {
   if (isEdit.value || form.isGeneral || !form.materialTypes || form.materialTypes.length === 0) {
     return '';
   }
-  const cleanSelectedIds = form.materialTypes.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+  const cleanSelectedIds = form.materialTypes
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0);
   if (cleanSelectedIds.length === 0) return '';
 
   for (const matId of cleanSelectedIds) {
@@ -2945,16 +3009,24 @@ const duplicateMaterialWarning = computed(() => {
 
 // 防重校验：导入文档时检测匹配物料是否已有生效模板（全量实时校验并提供跳转）
 const importDuplicateWarning = computed(() => {
-  if (!parsedTemplateData.value || !parsedTemplateData.value.materialTypes || parsedTemplateData.value.materialTypes.length === 0) {
+  if (
+    !parsedTemplateData.value ||
+    !parsedTemplateData.value.materialTypes ||
+    parsedTemplateData.value.materialTypes.length === 0
+  ) {
     return null;
   }
-  const importMatIds = parsedTemplateData.value.materialTypes.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+  const importMatIds = parsedTemplateData.value.materialTypes
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0);
   if (importMatIds.length === 0) return null;
 
   for (const matId of importMatIds) {
     const occupied = getParsedMaterialOccupiedInfo(matId);
     if (occupied) {
-      const mat = materialsMap.value[matId] || (parsedTemplateData.value.materialDetails || []).find((m) => m.id === matId);
+      const mat =
+        materialsMap.value[matId] ||
+        (parsedTemplateData.value.materialDetails || []).find((m) => m.id === matId);
       const matLabel = mat ? `「${mat.code} ${mat.name}」` : `ID=${matId}`;
       const typeLabel =
         parsedTemplateData.value.inspectionType === 'incoming'
@@ -2987,10 +3059,31 @@ const handleJumpToExistingTemplate = async (occupiedTemplate) => {
 };
 
 const batchActions = [
-  { key: 'activate', label: '启用', type: 'success', permission: 'quality:templates:update', canRun: row => ['inactive', 'draft'].includes(row.status), execute: row => qualityApi.updateTemplateStatus(row.id, 'active') },
-  { key: 'deactivate', label: '停用', type: 'warning', permission: 'quality:templates:update', canRun: row => row.status === 'active', execute: row => qualityApi.updateTemplateStatus(row.id, 'inactive') },
-  { key: 'delete', label: '删除', type: 'danger', permission: 'quality:templates:delete', canRun: row => ['inactive', 'draft'].includes(row.status), execute: row => qualityApi.deleteInspectionTemplate(row.id) }
-]
+  {
+    key: 'activate',
+    label: '启用',
+    type: 'success',
+    permission: 'quality:templates:update',
+    canRun: (row) => ['inactive', 'draft'].includes(row.status),
+    execute: (row) => qualityApi.updateTemplateStatus(row.id, 'active'),
+  },
+  {
+    key: 'deactivate',
+    label: '停用',
+    type: 'warning',
+    permission: 'quality:templates:update',
+    canRun: (row) => row.status === 'active',
+    execute: (row) => qualityApi.updateTemplateStatus(row.id, 'inactive'),
+  },
+  {
+    key: 'delete',
+    label: '删除',
+    type: 'danger',
+    permission: 'quality:templates:delete',
+    canRun: (row) => ['inactive', 'draft'].includes(row.status),
+    execute: (row) => qualityApi.deleteInspectionTemplate(row.id),
+  },
+];
 </script>
 <style scoped>
 .card-header {

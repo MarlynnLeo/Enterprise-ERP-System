@@ -17,6 +17,7 @@ const { logger } = require('../utils/logger');
 const { pool } = require('../config/db');
 const cacheService = require('./cache/CacheManager');
 const { getProfile, permissionAllowed } = require('../authorization/roleAccessProfiles');
+const { isSuperAdminRole } = require('../authorization/superAdmin');
 
 /**
  * 权限别名映射表（双向，前缀匹配）
@@ -287,11 +288,11 @@ class PermissionService {
    * @param {number} userId - 用户ID
    * @returns {Promise<boolean>}
    */
-  static async isAdmin(userId) {
+  static async isAdmin(userId, connection = pool) {
     try {
       if (!userId) return false;
 
-      const [result] = await pool.execute(
+      const [result] = await connection.execute(
         `SELECT COUNT(*) as count FROM user_roles ur
          JOIN roles r ON ur.role_id = r.id
          WHERE ur.user_id = ? AND r.status = 1 AND r.is_super_admin = 1`,
@@ -323,8 +324,8 @@ class PermissionService {
    * @param {number} userId - 用户ID
    * @returns {Promise<Array<string>>}
    */
-  static async getUserRolePermissions(userId) {
-    const [userRoles] = await pool.execute(
+  static async getUserRolePermissions(userId, connection = pool) {
+    const [userRoles] = await connection.execute(
       `SELECT r.id, r.code, r.name FROM roles r
        JOIN user_roles ur ON r.id = ur.role_id
        WHERE ur.user_id = ? AND r.status = 1`,
@@ -339,7 +340,7 @@ class PermissionService {
     const roleIds = userRoles.map((role) => role.id);
     const placeholders = roleIds.map(() => '?').join(',');
 
-    const [permissions] = await pool.execute(
+    const [permissions] = await connection.execute(
       `SELECT DISTINCT rp.role_id, p.code AS permission
          FROM permissions p
          JOIN role_permissions rp ON rp.permission_id = p.id
@@ -359,6 +360,29 @@ class PermissionService {
       .map((row) => row.permission);
 
     return expandPermissionsWithAliases(rawPermissions);
+  }
+
+  // Authorization writers use the same profile and alias rules as runtime
+  // checks, on their transaction connection and without a potentially stale cache.
+  static async getRoleEffectivePermissions(role, connection = pool) {
+    if (isSuperAdminRole(role)) return ['*'];
+    const [rows] = await connection.execute(
+      `SELECT p.code FROM permissions p
+       JOIN role_permissions rp ON rp.permission_id = p.id
+       WHERE rp.role_id = ? AND p.status = 1`,
+      [role.id]
+    );
+    return expandPermissionsWithAliases(
+      rows
+        .map((row) => row.code)
+        .filter(
+          (code) =>
+            typeof code === 'string' &&
+            code.trim() &&
+            code.trim() !== '*' &&
+            roleAllowsPermission(role, code)
+        )
+    );
   }
 
   /**

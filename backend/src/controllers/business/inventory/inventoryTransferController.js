@@ -21,6 +21,15 @@ const { getTransferStatusText } = require('../../../constants/systemConstants');
 const { getRequestActorLabel } = require('../../../utils/userUtils');
 const { inventoryTransferMap } = require('../../../utils/inventory/inventoryFieldMap');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const DataScopeService = require('../../../services/DataScopeService');
+const { PermissionUtils } = require('../../../utils/authUtils');
+const BusinessError = require('../../../utils/BusinessError');
+const { currentDateString } = require('../../../utils/dateUtils');
+const InventoryCreateRequestService = require('../../../services/business/InventoryCreateRequestService');
+const {
+  lockActor,
+  buildRequestContext,
+} = require('../../../services/auth/TransactionalActorService');
 
 const MAX_TRANSFER_ITEMS = 500;
 
@@ -54,8 +63,25 @@ function isValidTransferDate(value) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-async function canAccessTransferLocations() {
-  return true;
+async function canAccessProposedTransfer(
+  connection,
+  context,
+  header,
+  fromLocationId,
+  toLocationId
+) {
+  const scope = await ScopeGuard.applyListScope(context, 'inventory_transfer', {
+    tableAlias: 'candidate_transfer',
+    ownerAlias: 'candidate_transfer_owner_scope',
+  });
+  const [rows] = await connection.execute(
+    `SELECT candidate_transfer.id
+     FROM (SELECT ? AS id, ? AS created_by, ? AS from_location_id, ? AS to_location_id) candidate_transfer
+     ${scope.join}
+     WHERE 1 = 1${scope.where} LIMIT 1`,
+    [header.id, header.created_by ?? null, fromLocationId, toLocationId, ...scope.params]
+  );
+  return rows.length === 1;
 }
 
 async function assertTransferReferences(connection, fromLocationId, toLocationId, items) {
@@ -414,164 +440,100 @@ const getTransferDetails = async (req, res) => {
   }
 };
 
-const createTransfer = async (req, res) => {
-  const connection = await db.pool.getConnection();
-  let transactionStarted = false;
-  try {
-    // HTTP camel → snake（inventoryTransferMap）
-    const mapped = inventoryTransferMap.fromApi(req.body || {});
-    const transfer_date = mapped.transfer_date || new Date().toISOString().slice(0, 10);
-    const from_location_id = parsePositiveId(mapped.from_location_id);
-    const to_location_id = parsePositiveId(mapped.to_location_id);
-    const items = normalizeTransferItems(mapped.items);
-    const remark = mapped.remark;
-    const status = STATUS.TRANSFER.DRAFT || 'draft';
+async function authorizeTransferCreate(context, payload) {
+  if (!PermissionUtils.hasAnyPermission(context.userPermissions, ['inventory:transfer:create']))
+    throw new BusinessError('无权创建库存调拨单', null, 'FORBIDDEN', 403);
+  for (const locationId of [payload.from_location_id, payload.to_location_id]) {
+    if (!(await DataScopeService.canAccessLocation(context, locationId)))
+      throw new BusinessError('无权使用源库位或目标库位', null, 'FORBIDDEN', 403);
+  }
+}
 
-    // 基本验证
-    if (!from_location_id || !to_location_id || !items || !isValidTransferDate(transfer_date)) {
-      return ResponseHandler.error(
-        res,
-        `请提供有效的调拨日期、源库位、目标库位和1-${MAX_TRANSFER_ITEMS}条不重复物料明细`,
+async function writeTransfer(connection, context, payload) {
+  await authorizeTransferCreate(context, payload);
+  const { from_location_id, to_location_id, items } = payload;
+  const transfer_date = payload.transfer_date || currentDateString();
+  const PeriodValidationService = require('../../../services/business/PeriodValidationService');
+  const inventoryCheck = await PeriodValidationService.validateInventoryTransaction(
+    transfer_date,
+    connection
+  );
+  if (!inventoryCheck.allowed)
+    throw new BusinessError(inventoryCheck.message, null, 'VALIDATION_ERROR', 400);
+  await assertTransferReferences(connection, from_location_id, to_location_id, items);
+  for (const item of items) {
+    const validation = await InventoryService.validateStock(
+      item.material_id,
+      from_location_id,
+      item.quantity,
+      connection
+    );
+    if (!validation.isEnough) {
+      throw new BusinessError(
+        `库存不足: 物料 ${item.material_id} 当前库存 ${validation.currentStock}, 需要 ${item.quantity}`,
+        null,
         'VALIDATION_ERROR',
         400
       );
     }
-
-    if (mapped.status !== undefined && mapped.status !== status) {
-      return ResponseHandler.error(res, '新建调拨单只能为草稿状态', 'VALIDATION_ERROR', 400);
-    }
-
-    if (from_location_id === to_location_id) {
-      return ResponseHandler.error(res, '源库位和目标库位不能相同', 'VALIDATION_ERROR', 400);
-    }
-
-    if (!(await canAccessTransferLocations(req, from_location_id, to_location_id))) {
-      return ResponseHandler.forbidden(res, '无权使用源库位或目标库位');
-    }
-
-    // ===== 年度结存校验 =====
-    const PeriodValidationService = require('../../../services/business/PeriodValidationService');
-    const inventoryCheck =
-      await PeriodValidationService.validateInventoryTransaction(transfer_date);
-    if (!inventoryCheck.allowed) {
-      return ResponseHandler.error(res, inventoryCheck.message, 'VALIDATION_ERROR', 400);
-    }
-    // ===== 年度结存校验结束 =====
-
-    await connection.beginTransaction();
-    transactionStarted = true;
-    await assertTransferReferences(connection, from_location_id, to_location_id, items);
-    if (!(await canAccessTransferLocations(req, from_location_id, to_location_id))) {
-      throw Object.assign(new Error('无权使用源库位或目标库位'), { statusCode: 403 });
-    }
-
-    // 验证物料明细
-    for (const item of items) {
-      // 使用统一的库存服务检查库存是否足够
-      const validation = await InventoryService.validateStock(
-        item.material_id,
-        from_location_id,
-        item.quantity,
-        connection
-      );
-
-      if (!validation.isEnough) {
-        const [materialResult] = await connection.execute(
-          'SELECT code, name FROM materials WHERE id = ? AND deleted_at IS NULL',
-          [item.material_id]
-        );
-        const materialName =
-          materialResult.length > 0
-            ? `${materialResult[0].code || ''}${materialResult[0].name ? ` - ${materialResult[0].name}` : ''}`.trim()
-            : '所选物料';
-        await connection.rollback();
-        transactionStarted = false;
-        return ResponseHandler.error(
-          res,
-          `库存不足: ${materialName} 当前库存 ${validation.currentStock}, 需要 ${item.quantity}`,
-          'VALIDATION_ERROR',
-          400
-        );
-      }
-    }
-
-    // 生成调拨单号
-    const transfer_no = await CodeGenerators.generateTransferCode(connection);
-
-    // 创建调拨单
-    const [transferResult] = await connection.execute(
-      `INSERT INTO inventory_transfers (
-        transfer_no,
-        transfer_date,
-        from_location_id,
-        to_location_id,
-        status,
-        remark,
-        creator,
-        created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        transfer_no,
-        transfer_date,
-        from_location_id,
-        to_location_id,
-        status,
-        remark || '',
-        getRequestActorLabel(req),
-        ScopeGuard.tryStampOwner(req, 'inventory_transfer').created_by,
-      ]
+  }
+  const transfer_no = await CodeGenerators.generateTransferCode(connection);
+  const [header] = await connection.execute(
+    `INSERT INTO inventory_transfers
+     (transfer_no, transfer_date, from_location_id, to_location_id, status, remark, creator, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      transfer_no,
+      transfer_date,
+      from_location_id,
+      to_location_id,
+      'draft',
+      payload.remark || '',
+      getRequestActorLabel(context),
+      ScopeGuard.tryStampOwner(context, 'inventory_transfer').created_by,
+    ]
+  );
+  for (const item of items) {
+    await connection.execute(
+      'INSERT INTO inventory_transfer_items (transfer_id, material_id, quantity) VALUES (?, ?, ?)',
+      [header.insertId, item.material_id, item.quantity]
     );
+  }
+  return inventoryTransferMap.toApi({
+    id: header.insertId,
+    transfer_no,
+    transfer_date,
+    from_location_id,
+    to_location_id,
+    status: 'draft',
+    remark: payload.remark || '',
+  });
+}
 
-    const transferId = transferResult.insertId;
-
-    // 添加调拨物料明细
-    for (const item of items) {
-      await connection.execute(
-        `INSERT INTO inventory_transfer_items (
-          transfer_id,
-          material_id,
-          quantity
-        ) VALUES (?, ?, ?)`,
-        [transferId, item.material_id, item.quantity]
-      );
-    }
-
-    await connection.commit();
-    transactionStarted = false;
-
-    ResponseHandler.success(
-      res,
-      inventoryTransferMap.toApi({
-        id: transferId,
-        transfer_no,
-        transfer_date,
-        from_location_id,
-        to_location_id,
-        status,
-        remark: remark || '',
-      }),
-      '创建成功',
-      201
+const createTransfer = async (req, res) => {
+  try {
+    const payload = InventoryCreateRequestService.normalizePayload('transfer', req.body || {});
+    const result = await InventoryCreateRequestService.execute(
+      {
+        request: req,
+        scope: 'inventory.transfer.create',
+        payload,
+        authorizeReplay: async (connection, stored, context) => {
+          await authorizeTransferCreate(context, payload);
+          return InventoryCreateRequestService.readReceipt(
+            connection,
+            context,
+            'inventory_transfer',
+            stored
+          );
+        },
+      },
+      (connection, context) => writeTransfer(connection, context, payload)
     );
+    return ResponseHandler.success(res, result, '创建成功', result.replayed ? 200 : 201);
   } catch (error) {
-    if (transactionStarted) {
-      try {
-        await connection.rollback();
-      } catch {
-        // Preserve the original error.
-      }
-    }
     logger.error('创建库存调拨单失败:', error);
-    const statusCode = Number(error.statusCode) === 400 ? 400 : 500;
-    ResponseHandler.error(
-      res,
-      statusCode === 400 ? error.message : '创建库存调拨单失败',
-      statusCode === 400 ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
-      statusCode,
-      error
-    );
-  } finally {
-    connection.release();
+    return InventoryCreateRequestService.handleError(req, res, error, '创建库存调拨单失败');
   }
 };
 
@@ -610,23 +572,15 @@ const updateTransfer = async (req, res) => {
       return ResponseHandler.error(res, '源库位和目标库位不能相同', 'VALIDATION_ERROR', 400);
     }
 
-    if (!(await canAccessTransferLocations(req, from_location_id, to_location_id))) {
-      return ResponseHandler.forbidden(res, '无权使用源库位或目标库位');
-    }
-
-    const PeriodValidationService = require('../../../services/business/PeriodValidationService');
-    const inventoryCheck =
-      await PeriodValidationService.validateInventoryTransaction(transfer_date);
-    if (!inventoryCheck.allowed) {
-      return ResponseHandler.error(res, inventoryCheck.message, 'VALIDATION_ERROR', 400);
-    }
-
     await connection.beginTransaction();
     transactionStarted = true;
+    const context = buildRequestContext(req, await lockActor(connection, req.user));
+    if (!PermissionUtils.hasAnyPermission(context.userPermissions, ['inventory:transfer:update']))
+      throw new BusinessError('无权修改库存调拨单', null, 'FORBIDDEN', 403);
 
     // 检查调拨单是否存在
     const [transferResult] = await connection.execute(
-      'SELECT status, from_location_id, to_location_id FROM inventory_transfers WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+      'SELECT id, status, created_by, from_location_id, to_location_id FROM inventory_transfers WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [id]
     );
 
@@ -636,23 +590,16 @@ const updateTransfer = async (req, res) => {
       return ResponseHandler.error(res, '调拨单不存在', 'NOT_FOUND', 404);
     }
 
-    if (!(await ScopeGuard.assertAccess(connection, req, 'inventory_transfer', id))) {
+    if (
+      !(await ScopeGuard.assertAccess(connection, context, 'inventory_transfer', id, {
+        accessMode: 'write',
+        lock: true,
+      }))
+    ) {
       await connection.rollback();
       transactionStarted = false;
       return ResponseHandler.forbidden(res, '无权修改该调拨单');
     }
-    if (
-      !(await canAccessTransferLocations(
-        req,
-        transferResult[0].from_location_id,
-        transferResult[0].to_location_id
-      ))
-    ) {
-      await connection.rollback();
-      transactionStarted = false;
-      return ResponseHandler.forbidden(res, '无权使用该调拨单的源库位或目标库位');
-    }
-
     const currentStatus = transferResult[0].status;
 
     // 只有草稿状态的调拨单可以更新
@@ -662,10 +609,25 @@ const updateTransfer = async (req, res) => {
       return ResponseHandler.error(res, '只有草稿状态的调拨单可以更新', 'VALIDATION_ERROR', 400);
     }
 
+    if (
+      !(await canAccessProposedTransfer(
+        connection,
+        context,
+        transferResult[0],
+        from_location_id,
+        to_location_id
+      ))
+    )
+      throw new BusinessError('无权使用源库位或目标库位', null, 'FORBIDDEN', 403);
+
+    const PeriodValidationService = require('../../../services/business/PeriodValidationService');
+    const inventoryCheck = await PeriodValidationService.validateInventoryTransaction(
+      transfer_date,
+      connection
+    );
+    if (!inventoryCheck.allowed)
+      throw new BusinessError(inventoryCheck.message, null, 'VALIDATION_ERROR', 400);
     await assertTransferReferences(connection, from_location_id, to_location_id, items);
-    if (!(await canAccessTransferLocations(req, from_location_id, to_location_id))) {
-      throw Object.assign(new Error('无权使用源库位或目标库位'), { statusCode: 403 });
-    }
 
     // 验证物料明细
     for (const item of items) {
@@ -746,14 +708,7 @@ const updateTransfer = async (req, res) => {
       }
     }
     logger.error('更新库存调拨单失败:', error);
-    const statusCode = Number(error.statusCode) === 400 ? 400 : 500;
-    ResponseHandler.error(
-      res,
-      statusCode === 400 ? error.message : '更新库存调拨单失败',
-      statusCode === 400 ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
-      statusCode,
-      error
-    );
+    BusinessError.handleError(res, error, '更新库存调拨单失败', ResponseHandler);
   } finally {
     connection.release();
   }
@@ -867,12 +822,6 @@ const updateTransferStatus = async (req, res) => {
       if (!(await ScopeGuard.assertAccess(connection, req, 'inventory_transfer', id))) {
         await connection.rollback();
         return ResponseHandler.forbidden(res, '无权变更该调拨单状态');
-      }
-      if (
-        !(await canAccessTransferLocations(req, transfer.from_location_id, transfer.to_location_id))
-      ) {
-        await connection.rollback();
-        return ResponseHandler.forbidden(res, '无权使用该调拨单的源库位或目标库位');
       }
       const currentStatus = transfer.status;
       const validTransitions = INVENTORY_TRANSFER_TRANSITIONS;
@@ -1307,15 +1256,6 @@ const batchDeleteTransfers = async (req, res) => {
       await connection.rollback();
       return ResponseHandler.forbidden(res, '批量调拨单中包含无权删除的记录');
     }
-    for (const transfer of transferResults) {
-      if (
-        !(await canAccessTransferLocations(req, transfer.from_location_id, transfer.to_location_id))
-      ) {
-        await connection.rollback();
-        return ResponseHandler.forbidden(res, '批量调拨单包含无权使用的库位');
-      }
-    }
-
     // 检查是否有非草稿状态的调拨单
     const nonDraftTransfers = transferResults.filter((t) => t.status !== 'draft');
     if (nonDraftTransfers.length > 0) {

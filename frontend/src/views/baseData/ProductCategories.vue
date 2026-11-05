@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page base-data-list-page product-categories-container">
-    <PageHeader title="物料类型管理" subtitle="管理物料类型、物料来源与检验方式">
+    <PageHeader title="物料类型" subtitle="管理物料类型、物料来源与检验方式">
       <template #actions>
         <el-dropdown v-if="canCreate" @command="handleDropdownCommand" trigger="click">
           <el-button type="primary">

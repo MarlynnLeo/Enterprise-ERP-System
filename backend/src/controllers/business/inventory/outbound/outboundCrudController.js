@@ -10,7 +10,6 @@ const { CodeGenerators } = require('../../../../utils/codeGenerator');
 const db = require('../../../../config/db');
 const { softDelete } = require('../../../../utils/softDelete');
 const InventoryService = require('../../../../services/InventoryService');
-const { getCurrentUserName } = require('../../../../utils/userHelper');
 const {
   checkAndUpdateTaskStatus,
   _syncProductionStatus,
@@ -28,8 +27,12 @@ const {
 } = require('./outboundHelpers');
 
 const { fetchBomItemsForOutbound } = require('./outboundBomController');
-const { resolveActorLabel } = require('../../../../utils/userUtils');
+const { resolveActorLabel, getRequestActorLabel } = require('../../../../utils/userUtils');
 const { inventoryOutboundMap } = require('../../../../utils/inventory/inventoryFieldMap');
+const InventoryCreateRequestService = require('../../../../services/business/InventoryCreateRequestService');
+const DataScopeService = require('../../../../services/DataScopeService');
+const BusinessError = require('../../../../utils/BusinessError');
+const { assertShopFloorOutbound } = require('../../../../authorization/shopFloorMaterialRequest');
 
 // Each source contributes only its latest movement. Pending or rejected
 // supplements keep the whole outbound from being reported as fully approved.
@@ -912,10 +915,18 @@ const updateOutbound = async (req, res) => {
 
 // 内部方法：创建出库单
 
-const _createOutbound = async (outboundData) => {
-  const connection = await db.pool.getConnection();
+async function assertOutboundLocationAccess(context, locationIds) {
+  for (const locationId of new Set(locationIds.filter(Boolean))) {
+    if (!(await DataScopeService.canAccessLocation(context, locationId)))
+      throw new BusinessError('无权使用该出库仓库', null, 'FORBIDDEN', 403);
+  }
+}
+
+const _createOutbound = async (outboundData, { connection: externalConnection } = {}) => {
+  const connection = externalConnection || (await db.pool.getConnection());
+  const ownsTransaction = !externalConnection;
   try {
-    await connection.beginTransaction();
+    if (ownsTransaction) await connection.beginTransaction();
 
     // 确保outboundData是一个对象
     if (!outboundData || typeof outboundData !== 'object') {
@@ -926,10 +937,12 @@ const _createOutbound = async (outboundData) => {
     const outboundDateForCheck =
       outboundData.outboundDate || new Date().toISOString().split('T')[0];
     const PeriodValidationService = require('../../../../services/business/PeriodValidationService');
-    const inventoryCheck =
-      await PeriodValidationService.validateInventoryTransaction(outboundDateForCheck);
+    const inventoryCheck = await PeriodValidationService.validateInventoryTransaction(
+      outboundDateForCheck,
+      connection
+    );
     if (!inventoryCheck.allowed) {
-      throw new Error(inventoryCheck.message);
+      throw new BusinessError(inventoryCheck.message, null, 'VALIDATION_ERROR');
     }
     // ===== 年度结存校验结束 =====
 
@@ -937,17 +950,20 @@ const _createOutbound = async (outboundData) => {
     const outboundNo = await CodeGenerators.generateInventoryOutboundCode(connection);
 
     // 获取操作人信息
-    const operator = await resolveActorLabel(
-      connection,
-      outboundData.created_by,
-      outboundData.operator
-    );
+    const operator =
+      externalConnection && outboundData.request
+        ? getRequestActorLabel(outboundData.request)
+        : await resolveActorLabel(connection, outboundData.created_by, outboundData.operator);
 
     // 创建仅允许草稿/已确认；完成扣库必须走状态接口，避免 CRUD 与 status 双路径
     const requestedStatus = outboundData.status || STATUS.OUTBOUND.DRAFT;
     const allowedCreateStatuses = [STATUS.OUTBOUND.DRAFT, STATUS.OUTBOUND.CONFIRMED];
     if (!allowedCreateStatuses.includes(requestedStatus)) {
-      throw new Error('创建出库单仅允许 draft/confirmed，完成/取消请使用出库状态接口或撤销接口');
+      throw new BusinessError(
+        '创建出库单仅允许 draft/confirmed，完成/取消请使用出库状态接口或撤销接口',
+        null,
+        'VALIDATION_ERROR'
+      );
     }
     const status = requestedStatus;
 
@@ -1020,6 +1036,7 @@ const _createOutbound = async (outboundData) => {
           if (!outboundData.allowExcess && !outboundData.forceExcess) {
             const error = new Error('存在超额领料，请确认');
             error.code = 'EXCESS_ISSUE';
+            error.statusCode = 409;
             error.details = enrichedExcess; // 将超额详情返回给前端
             throw error;
           }
@@ -1030,6 +1047,7 @@ const _createOutbound = async (outboundData) => {
             if (!hasItemReason) {
               const error = new Error('超额领料必须填写补发/超额原因');
               error.code = 'MISSING_ISSUE_REASON';
+              error.statusCode = 400;
               throw error;
             }
           }
@@ -1039,8 +1057,8 @@ const _createOutbound = async (outboundData) => {
         }
       }
 
-      // 创建生产出库单 → 任务进入发料中（状态机）
-      try {
+      // 草稿只记录申请。仓库确认后才推进任务与计划的发料状态。
+      if (status === STATUS.OUTBOUND.CONFIRMED) {
         const { promoteTaskStatus } = require('../../../../services/business/TaskLifecycleService');
         const promoted = await promoteTaskStatus(
           connection,
@@ -1073,9 +1091,6 @@ const _createOutbound = async (outboundData) => {
             `生产任务 ${productionTaskId} 状态已更新为"发料中"，发料时间: ${outboundDate}`
           );
         }
-      } catch (taskError) {
-        logger.error('更新生产任务状态失败:', taskError);
-        throw taskError;
       }
     }
 
@@ -1127,16 +1142,17 @@ const _createOutbound = async (outboundData) => {
         if (!fillResult.success) {
           throw new Error(fillResult.error);
         }
-        await connection.commit();
+        if (ownsTransaction) await connection.commit();
         return {
           id: outboundId,
           outboundNo: outboundNo,
+          status,
           generatedItems: fillResult.itemCount,
           warning: 'Production outbound items were generated from net material requirements',
         };
       }
 
-      throw new Error('出库单没有明细项，不能创建');
+      throw new BusinessError('出库单没有明细项，不能创建', null, 'VALIDATION_ERROR');
     }
 
     // 批量获取所有物料的仓库和单位信息（通过 InventoryService 统一入口）
@@ -1155,14 +1171,14 @@ const _createOutbound = async (outboundData) => {
     // 插入出库单明细
     for (const item of outboundData.items) {
       if (!item.materialId) {
-        throw new Error('每个出库项目必须选择物料并填写数量');
+        throw new BusinessError('每个出库项目必须选择物料并填写数量', null, 'VALIDATION_ERROR');
       }
 
       const matInfo = materialInfoMap.get(item.materialId);
       const { plannedQuantity, actualQuantity, shortageQuantity, isShortage } =
         normalizeIssueQuantities(item);
       if (plannedQuantity <= 0) {
-        throw new Error('Invalid outbound item quantity');
+        throw new BusinessError('Invalid outbound item quantity', null, 'VALIDATION_ERROR');
       }
 
       // 如果没有提供 unitId，使用批查询中获取的默认单位
@@ -1177,9 +1193,11 @@ const _createOutbound = async (outboundData) => {
 
       // 获取物料对应的库位
       let locationId = materialLocationMap[item.materialId];
+      if (outboundData.request)
+        await assertOutboundLocationAccess(outboundData.request, [locationId]);
       if (!locationId && actualQuantity > 0) {
         if (status === STATUS.OUTBOUND.CONFIRMED) {
-          throw new Error(
+          throw new BusinessError(
             `物料“${matInfo?.code || '所选物料'}”不存在或没有设置默认库位，请先维护物料资料`
           );
         }
@@ -1190,49 +1208,6 @@ const _createOutbound = async (outboundData) => {
 
       // 确保remark不是undefined，如果是undefined则设为null
       const itemRemark = item.remark !== undefined ? item.remark : null;
-
-      // ========== 部分发料支持: 检查库存并设置planned/actual quantity ==========
-      // 查询当前库存
-      try {
-        const [stockResult] = await connection.execute(
-          `SELECT COALESCE(SUM(quantity), 0) as total_quantity
-           FROM inventory_ledger
-           WHERE material_id = ? AND location_id = ?`,
-          [item.materialId, locationId]
-        );
-
-        const _currentStock = parseFloat(stockResult[0].total_quantity) || 0;
-
-        // 获取物料信息用于错误提示 (直接从已加载的缓存中取)
-        const _materialName = matInfo
-          ? `${matInfo.code || ''} - ${matInfo.name || ''}`
-          : '所选物料';
-
-        // 移除库存检查，允许出库数量大于库存数量
-        // 这样可以支持预出库、负库存等业务场景
-        // if (currentStock < plannedQuantity) {
-        //   // 如果是草稿状态,允许创建但标记为缺料
-        //   if (status === 'draft') {
-        //     actualQuantity = currentStock > 0 ? currentStock : 0;
-        //     shortageQuantity = plannedQuantity - actualQuantity;
-        //     isShortage = 1;
-        //     logger.info(`物料 ${materialName} 库存不足: 计划${plannedQuantity}, 库存${currentStock}, 实际${actualQuantity}, 缺料${shortageQuantity}`);
-        //   } else {
-        //     // 如果是confirmed或completed状态,直接报错
-        //     throw new Error(`物料 ${materialName} 库存不足! 需要出库 ${plannedQuantity} 件,当前库存仅有 ${currentStock} 件,缺少 ${plannedQuantity - currentStock} 件。请先补充库存或调整出库数量。`);
-        //   }
-        // }
-      } catch (stockError) {
-        // 如果是库存不足的错误,直接抛出
-        if (stockError.message.includes('库存不足')) {
-          throw stockError;
-        }
-        logger.error('查询库存失败:', stockError);
-        // 查询失败时,如果不是草稿状态则报错
-        if (status !== 'draft') {
-          throw new Error('查询库存失败,无法创建出库单', { cause: stockError });
-        }
-      }
 
       try {
         await connection.execute(
@@ -1266,11 +1241,11 @@ const _createOutbound = async (outboundData) => {
     }
 
     // 检查并更新生产任务状态
-    if (productionTaskId) {
+    if (status === STATUS.OUTBOUND.CONFIRMED && productionTaskId) {
       await checkAndUpdateTaskStatus(connection, productionTaskId);
     }
 
-    await connection.commit();
+    if (ownsTransaction) await connection.commit();
 
     // 添加警告信息
     let warning = null;
@@ -1286,11 +1261,11 @@ const _createOutbound = async (outboundData) => {
       warning: warning,
     };
   } catch (error) {
-    await connection.rollback();
+    if (ownsTransaction) await connection.rollback();
     logger.error('Error creating outbound:', error);
     throw error;
   } finally {
-    connection.release();
+    if (ownsTransaction) connection.release();
   }
 };
 
@@ -1298,54 +1273,63 @@ const _createOutbound = async (outboundData) => {
 
 const createOutbound = async (req, res) => {
   try {
-    // HTTP camel → 内部适配结构（inventoryOutboundMap）
-    const mapped = inventoryOutboundMap.fromApi(req.body || {});
-    const formatDateForDB = (date) => {
-      if (!date) return null;
-      const d = new Date(date);
-      if (Number.isNaN(d.getTime())) return null;
-      const year = d.getFullYear();
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${year}-${month}-${day}`;
+    const payload = InventoryCreateRequestService.normalizePayload('outbound', req.body || {});
+    const authorize = async (connection, context, data, checkSource = false) => {
+      assertShopFloorOutbound(context, data);
+      await assertOutboundLocationAccess(context, [
+        data.locationId,
+        ...data.items.map((item) => item.locationId),
+      ]);
+      if (
+        checkSource &&
+        data.productionTaskId &&
+        !(await assertOutboundSourceAccess(connection, context, {
+          reference_type: 'production_task',
+          reference_id: data.productionTaskId,
+        }))
+      ) {
+        throw new BusinessError('无权核对该生产任务的出库申请', null, 'FORBIDDEN', 403);
+      }
     };
-
-    // _createOutbound 内部用 camel 适配对象（字段名与 _createOutbound 读取一致）
-    const issueReason =
-      mapped.issue_reason ?? req.body?.issueReason ?? req.body?.issue_reason ?? null;
-    const {
-      assertShopFloorOutbound,
-    } = require('../../../../authorization/shopFloorMaterialRequest');
-    const adaptedData = {
-      outboundDate: formatDateForDB(mapped.outbound_date),
-      status: mapped.status || 'draft',
-      operator: mapped.operator || (await getCurrentUserName(req)),
-      created_by: req.user?.id || req.user?.userId || null,
-      remark: mapped.remark ?? null,
-      outbound_type: mapped.outbound_type || req.body?.outboundType || 'manual',
-      productionTaskId: mapped.production_task_id ?? null,
-      issueReason,
-      isExcess: Boolean(mapped.is_excess),
-      allowExcess: Boolean(mapped.allow_excess || mapped.is_excess || req.body?.allowExcess),
-      forceExcess: Boolean(req.body?.forceExcess || mapped.force_excess),
-      items: Array.isArray(mapped.items)
-        ? mapped.items.map((item) => ({
-            materialId: item.material_id,
-            quantity: item.quantity,
-            unitId: item.unit_id,
-            locationId: item.location_id,
-            batchNumber: item.batch_number,
-            remark: item.remark,
-            issueReason: item.issue_reason ?? item.issueReason ?? null,
-          }))
-        : [],
-      request: req,
-    };
-
-    assertShopFloorOutbound(req, adaptedData);
-
-    // 调用内部方法创建出库单
-    const result = await _createOutbound(adaptedData);
+    const result = await InventoryCreateRequestService.execute(
+      {
+        request: req,
+        scope: 'inventory.outbound.create',
+        payload,
+        authorizeReplay: async (connection, stored, context) => {
+          const data = { ...payload, items: payload.items.map((item) => ({ ...item })) };
+          await authorize(connection, context, data, true);
+          const current = await InventoryCreateRequestService.readReceipt(
+            connection,
+            context,
+            'inventory_outbound',
+            stored
+          );
+          const [locations] = await connection.execute(
+            `SELECT DISTINCT m.location_id
+             FROM inventory_outbound_items i JOIN materials m ON m.id = i.material_id
+             WHERE i.outbound_id = ? FOR UPDATE`,
+            [stored.id]
+          );
+          await assertOutboundLocationAccess(
+            context,
+            locations.map((item) => item.location_id)
+          );
+          return current;
+        },
+      },
+      async (connection, context) => {
+        const data = {
+          ...payload,
+          items: payload.items.map((item) => ({ ...item })),
+          operator: getRequestActorLabel(context),
+          created_by: context.user.id,
+          request: context,
+        };
+        await authorize(connection, context, data);
+        return _createOutbound(data, { connection });
+      }
+    );
 
     // 返回成功响应
     ResponseHandler.success(
@@ -1357,7 +1341,7 @@ const createOutbound = async (req, res) => {
         warning: result.warning,
       },
       '创建成功',
-      201
+      result.replayed ? 200 : 201
     );
   } catch (error) {
     logger.error('创建出库单失败:', error);
@@ -1373,44 +1357,7 @@ const createOutbound = async (req, res) => {
       changedFields: Object.keys(req.body || {}),
     });
 
-    // 根据业务错误码选择正确的HTTP状态码
-    const errorMessage = error.message;
-    let statusCode = 500;
-
-    if (error.statusCode) {
-      statusCode = error.statusCode;
-    } else if (error.code === 'EXCESS_ISSUE') {
-      // 超额领料需要用户确认 → 409 Conflict
-      statusCode = 409;
-    } else if (error.code === 'MISSING_ISSUE_REASON') {
-      // 缺少超额原因 → 400 Bad Request
-      statusCode = 400;
-    } else if (error.message && error.message.includes('不存在或没有设置默认库位')) {
-      statusCode = 400;
-    } else if (error.message && error.message.includes('库存不足')) {
-      statusCode = 400;
-    } else if (error.message && error.message.includes('年度结存')) {
-      statusCode = 400;
-    } else if (
-      error.message &&
-      (error.message.includes('仅允许 draft/confirmed') ||
-        error.message.includes('请使用出库状态接口') ||
-        error.message.includes('请使用状态接口'))
-    ) {
-      statusCode = 400;
-    }
-
-    const responseError = error instanceof Error ? error : new Error(error.message || errorMessage);
-    responseError.code = error.code;
-    responseError.details = error.details;
-
-    ResponseHandler.error(
-      res,
-      error.message || '创建出库单失败',
-      error.code || (statusCode === 400 ? 'VALIDATION_ERROR' : 'SERVER_ERROR'),
-      statusCode,
-      responseError
-    );
+    return InventoryCreateRequestService.handleError(req, res, error, '创建出库单失败');
   }
 };
 

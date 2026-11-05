@@ -84,7 +84,7 @@
         :selected-rows="selectedApprovalRows"
         source-type="sales_outbound"
         source-no-key="outboundNo"
-        :disabled="loading || _outboundsLoading"
+        :disabled="loading"
         @clear="clearApprovalSelection"
         @changed="handleApprovalChanged"
       />
@@ -672,12 +672,13 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import { parseListData, parseResponseData } from '@/utils/responseParser';
 import { formatDate } from '@/utils/helpers/dateUtils'
 import dayjs from 'dayjs'
-import { ref, computed, onMounted, onActivated, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { ref, computed, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { salesApi, inventoryApi } from '@/api'
 import { usePaginatedFetching, useFormSubmit } from '@/composables/useDataFetching'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import printService from '@/services/printService'
 import { Search, Refresh, Plus } from '@element-plus/icons-vue'
@@ -686,7 +687,9 @@ import InventoryBatchApproval from '@/components/inventory/InventoryBatchApprova
 const authStore = useAuthStore()
 let detailRequestSequence = 0
 let detailLoadedForSession = false
-let statsRequestSequence = 0
+const pageRequests = usePageRequestScope({
+  onResume: () => { void Promise.allSettled([fetchOrders(), fetchStats()]) }
+})
 const canResubmitOutbound = row => Boolean(row?.id) && authStore.hasPermission('sales:outbound:update') &&
   row.status === 'completed' && row.financeStatus === 'rejected' && [true, 1].includes(row.canResubmitInventory)
 const batchActions = [
@@ -704,12 +707,11 @@ const batchActions = [
 import { getCommonStatusText } from '@/constants/systemConstants'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 // 状态变量
-const loading = ref(false)
 const approvalTableRef = ref(null)
 const selectedApprovalRows = ref([])
 const canBatchApprove = computed(() => authStore.canViewInventoryApproval && authStore.canApproveInventoryApproval)
 const isApprovalSelectable = row => Boolean(
-  canBatchApprove.value && !loading.value && !_outboundsLoading.value && row?.id && row.status === 'completed' &&
+  canBatchApprove.value && !loading.value && row?.id && row.status === 'completed' &&
   (!row.financeStatus || row.financeStatus === 'pending')
 )
 const clearApprovalSelection = () => {
@@ -720,10 +722,6 @@ const handleApprovalSelectionChange = rows => {
   selectedApprovalRows.value = rows.filter(isApprovalSelectable)
 }
 const orders = ref([])
-// 缓存相关
-const dataLoaded = ref(false)
-const lastLoadTime = ref(0)
-const CACHE_DURATION = 30000 // 30秒缓存
 const searchQuery = ref('')
 const statusFilter = ref('')
 const dateRange = ref([])
@@ -794,27 +792,13 @@ const outboundStatuses = [
 // 已在上面使用统一常量定义了状态映射函数，删除重复定义
 // 格式化日期
 // formatDate: 使用公共实现
-const calculateOutboundStats = (dataToCount) => {
-  const stats = {
-    total: dataToCount.length,
-    draft: 0,
-    processing: 0,
-    completed: 0,
-    cancelled: 0
-  }
-
-  dataToCount.forEach(outbound => {
-    stats[outbound.status] = (stats[outbound.status] || 0) + 1
-  })
-
-  outboundStats.value = stats
-}
 // 获取全量出库单统计数据
 const fetchStats = async () => {
-  const request = ++statsRequestSequence
+  const current = pageRequests.start('statistics')
+  if (!current()) return
   try {
     const response = await salesApi.getOutboundStats();
-    if (request !== statsRequestSequence) return
+    if (!current()) return
     const stats = parseResponseData(response, {});
     outboundStats.value = {
       total: Number(stats.total) || 0,
@@ -824,14 +808,14 @@ const fetchStats = async () => {
       cancelled: Number(stats.cancelled) || 0
     };
   } catch (error) {
-    if (request !== statsRequestSequence) return
+    if (!current()) return
     console.error('获取出库单统计数据失败:', error);
-    calculateOutboundStats(outbounds.value || []);
+    ElMessage.error(getApiErrorMessage(error, '获取出库单统计数据失败'));
   }
 }
 // 使用统一的分页数据获取Hook
 const {
-  loading: _outboundsLoading,
+  loading,
   data: outbounds,
   pagination: outboundPagination,
   fetchData: fetchOutbounds,
@@ -894,11 +878,14 @@ const resetSearch = () => {
 }
 // 获取订单列表
 const fetchOrders = async () => {
+  const current = pageRequests.start('orders')
+  if (!current()) return
   try {
     // 获取可以发货的订单（包括已确认、生产中、可发货等状态）
     const response = await salesApi.getOrders({
       pageSize: 50
     })
+    if (!current()) return
     // 使用统一解析器
     const allOrders = parseListData(response, { enableLog: false })
     // 过滤出可发货的订单
@@ -909,48 +896,12 @@ const fetchOrders = async () => {
 
     orders.value = filteredOrders
   } catch (error) {
+    if (!current()) return
     console.error('获取订单列表失败:', error)
     orders.value = []
   }
 }
-// 在组件挂载时获取数据
-onMounted(async () => {
-  // 检查缓存是否有效
-  const now = Date.now()
-  if (dataLoaded.value && (now - lastLoadTime.value) < CACHE_DURATION) {
-    return
-  }
-  loading.value = true
-  try {
-    // 并行加载数据，提高加载速度
-    await Promise.allSettled([
-      fetchOutbounds(),
-      fetchOrders(),
-      fetchStats()
-    ])
-    // 更新缓存状态
-    dataLoaded.value = true
-    lastLoadTime.value = now
-  } catch (error) {
-    console.error('页面初始化失败:', error)
-  } finally {
-    loading.value = false
-  }
-})
-// 监听页面激活事件（用于 keep-alive 缓存时的自动刷新）
-onActivated(async () => {
-  // 强制刷新数据，确保用户切换回来时能看到最新创建的单据
-  loading.value = true
-  try {
-    await Promise.allSettled([
-      fetchOutbounds(),
-      fetchOrders(),
-      fetchStats()
-    ])
-  } finally {
-    loading.value = false
-  }
-})
+onMounted(() => { void Promise.allSettled([fetchOrders(), fetchStats()]) })
 // 查看详情
 const showDetails = async (row) => {
   if (!row?.id || !authStore.hasPermission('sales:outbound:view')) return
@@ -982,8 +933,8 @@ const clearOutboundDetail = () => {
   detailsLoading.value = false
 }
 watch(detailsVisible, visible => { if (!visible) clearOutboundDetail() }, { flush: 'sync' })
-onBeforeUnmount(() => { clearApprovalSelection(); clearOutboundDetail(); statsRequestSequence += 1 })
-onDeactivated(() => { clearApprovalSelection(); detailsVisible.value = false; clearOutboundDetail(); statsRequestSequence += 1 })
+onBeforeUnmount(() => { clearApprovalSelection(); clearOutboundDetail() })
+onDeactivated(() => { clearApprovalSelection(); detailsVisible.value = false; clearOutboundDetail() })
 
 const refreshOutbound = async (id, context = detailRequestSequence) => {
   await Promise.all([fetchOutbounds(), fetchStats()])

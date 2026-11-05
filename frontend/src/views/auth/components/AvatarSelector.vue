@@ -47,6 +47,7 @@
             :avatar="avatar"
             :name="name"
             :size="112"
+            lazy
             class="tile-preview"
           />
         </div>

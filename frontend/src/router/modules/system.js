@@ -135,6 +135,16 @@ export default {
                 permission: 'system:notification-rules',
                 title: '通知规则'
             }
-        }
+        },
+        {
+            path: 'ai-config',
+            name: 'system-ai-config',
+            component: () => import('../../views/system/AiApiSettings.vue'),
+            meta: {
+                requiresAuth: true,
+                permission: 'system:settings:read',
+                title: 'AI 引擎与 API 管理'
+            }
+        },
     ]
 }

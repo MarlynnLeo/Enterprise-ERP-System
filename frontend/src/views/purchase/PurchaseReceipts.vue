@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page purchase-receipts-container">
-    <PageHeader title="采购收货管理" subtitle="管理采购收货与验收">
+    <PageHeader title="采购入库" subtitle="管理采购收货与验收">
       <template #actions>
 <el-button type="primary" :icon="Plus" v-permission="'purchase:receipts:create'" @click="showAddDialog">新建收货单</el-button>
       </template>

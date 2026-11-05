@@ -523,7 +523,7 @@ const FileUploadMiddlewares = {
   // 用户头像上传
   avatar: createFileUploadMiddleware({
     allowedTypes: ['AVATAR'],
-    maxSize: 2 * 1024 * 1024,
+    maxSize: FILE_TYPES.AVATAR.maxSize,
     storage: STORAGE_STRATEGIES.DISK,
     destination: 'uploads/avatars',
     fieldName: 'avatar',

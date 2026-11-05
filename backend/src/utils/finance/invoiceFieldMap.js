@@ -294,7 +294,7 @@ function fromInvoiceListQuery(query = {}, kind = 'ap') {
  * - 模型内部与 SQL 仍 snake
  */
 
-function toPaymentItemApi(item = {}) {
+function toSettlementItemApi(item = {}) {
   if (item == null) return null;
   return {
     id: item.id ?? null,
@@ -305,6 +305,9 @@ function toPaymentItemApi(item = {}) {
     baseSettlementAmount: toNumber(item.base_settlement_amount ?? item.baseSettlementAmount, null),
   };
 }
+
+const toPaymentItemApi = toSettlementItemApi;
+const toReceiptItemApi = toSettlementItemApi;
 
 /** One invoice's allocation within a receipt/payment, including void evidence. */
 function toInvoiceSettlementHistoryApi(row = {}, kind = 'ap') {
@@ -407,18 +410,6 @@ function fromPaymentListQuery(query = {}) {
   if (query.status) filters.status = query.status;
   if (query.invoiceNumber) filters.invoice_number = query.invoiceNumber;
   return filters;
-}
-
-function toReceiptItemApi(item = {}) {
-  if (item == null) return null;
-  return {
-    id: item.id ?? null,
-    invoiceId: item.invoice_id ?? item.invoiceId ?? null,
-    invoiceNumber: item.invoice_number ?? item.invoiceNumber ?? null,
-    amount: toNumber(item.amount, 0),
-    discountAmount: toNumber(item.discount_amount ?? item.discountAmount, 0),
-    baseSettlementAmount: toNumber(item.base_settlement_amount ?? item.baseSettlementAmount, null),
-  };
 }
 
 function toReceiptApi(row) {

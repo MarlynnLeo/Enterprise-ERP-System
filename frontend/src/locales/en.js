@@ -75,6 +75,7 @@ export default {
     review: 'Review',
     archive: 'Archive',
     avatarEffect: 'Avatar Effect',
+    desktopPet: 'Desktop Pet',
     expandCollapseSidebar: 'Toggle Sidebar',
     themeSettings: 'Theme Settings',
     notificationCenter: 'Notifications',

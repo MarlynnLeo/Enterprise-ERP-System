@@ -25,6 +25,8 @@ beforeEach(() => {
     CREATE TABLE materials (id INTEGER PRIMARY KEY, code TEXT, name TEXT, specs TEXT);
     CREATE TABLE gl_entries (id INTEGER PRIMARY KEY, document_number TEXT,
       voucher_word TEXT, voucher_number INTEGER, entry_number TEXT, is_reversed INTEGER);
+    CREATE TABLE document_links (source_type TEXT, source_id INTEGER,
+      target_type TEXT, target_id INTEGER);
     CREATE TABLE ar_invoice_items (id INTEGER PRIMARY KEY, invoice_id INTEGER, product_id INTEGER,
       description TEXT, quantity NUMERIC, unit_price NUMERIC, amount NUMERIC);
     CREATE TABLE ar_invoices (
@@ -158,4 +160,31 @@ test('invoice detail and edit source retain the actual creator, editor and updat
     exchangeRate: 6.50000001,
     totalAmount: 600,
   });
+});
+
+test('list and detail resolve the active typed voucher after invoice renumbering', async () => {
+  fixture.exec(`
+    INSERT INTO gl_entries VALUES
+      (8, 'AR-1', '记', 8, 'AR-VOUCHER', 0),
+      (9, 'AR-1', '记', 9, 'AP-VOUCHER', 0),
+      (10, 'AR-1', '记', 10, 'REVERSED', 1);
+    INSERT INTO document_links VALUES
+      ('ar_invoice', 1, 'finance_voucher', 8),
+      ('ap_invoice', 1, 'finance_voucher', 9),
+      ('ar_invoice', 1, 'finance_voucher', 10);
+    UPDATE ar_invoices SET invoice_number = 'RENAMED' WHERE id = 1;
+  `);
+  const list = await ar.getInvoices({ invoice_number: 'RENAMED' });
+  expect(list.pagination.total).toBe(1);
+  expect(list.invoices).toHaveLength(1);
+  const detail = await ar.getInvoiceById(1);
+  for (const invoice of [list.invoices[0], detail]) {
+    expect(invoice).toMatchObject({
+      id: 1,
+      invoiceNumber: 'RENAMED',
+      voucherId: 8,
+      voucherEntryNumber: 'AR-VOUCHER',
+      voucherNumber: 8,
+    });
+  }
 });

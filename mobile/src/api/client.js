@@ -6,6 +6,7 @@
  */
 
 import axios from 'axios'
+import { getActivePinia } from 'pinia'
 import { showToast } from 'vant'
 import { API_CONFIG, normalizeApiRequestUrl } from '@/config/app'
 import { normalizeApiError } from '@/utils/errorHandler'
@@ -46,21 +47,37 @@ const assertRequestSession = (config) => {
   }
 }
 
-const clearLegacyTokenStorage = () => {
-  sessionStorage.removeItem('token')
-  localStorage.removeItem('refreshToken')
+const removeStorageItems = items => {
+  for (const [storageName, key] of items) {
+    try {
+      globalThis[storageName].removeItem(key)
+    } catch {
+      // Browser storage may be unavailable; HttpOnly Cookie requests still run.
+    }
+  }
 }
 
+const clearLegacyTokenStorage = () => removeStorageItems([
+  ['sessionStorage', 'token'],
+  ['localStorage', 'refreshToken']
+])
+
 const clearClientAuthState = () => {
-  sessionStorage.removeItem('token')
-  sessionStorage.removeItem('user')
-  sessionStorage.removeItem('isLoggedIn')
-  localStorage.removeItem('user')
-  localStorage.removeItem('isLoggedIn')
-  localStorage.removeItem('refreshToken')
-  sessionStorage.removeItem('user_permissions')
-  localStorage.removeItem('user_permissions')
   resetCsrfToken()
+  // Revoke the existing memory session synchronously. Creating a store here
+  // could read unavailable storage or revive cached data during a 401 response.
+  const auth = getActivePinia()?._s.get('auth')
+  auth?.clearClientSession?.()
+  removeStorageItems([
+    ['sessionStorage', 'token'],
+    ['sessionStorage', 'user'],
+    ['sessionStorage', 'isLoggedIn'],
+    ['localStorage', 'user'],
+    ['localStorage', 'isLoggedIn'],
+    ['localStorage', 'refreshToken'],
+    ['sessionStorage', 'user_permissions'],
+    ['localStorage', 'user_permissions']
+  ])
 }
 
 const getLoginUrlWithRedirect = () => {

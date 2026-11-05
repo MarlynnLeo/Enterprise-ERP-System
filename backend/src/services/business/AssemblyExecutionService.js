@@ -4,21 +4,7 @@ const { mapKeysToSnake } = require('../../utils/fieldMap');
 const { jsonArray } = require('../../utils/productProcessDefinition');
 const ProductProcessTaskService = require('./ProductProcessTaskService');
 const ProductProcessExecutionService = require('./ProductProcessExecutionService');
-
-async function transaction(work) {
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const result = await work(connection);
-    await connection.commit();
-    return result;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-}
+const DBManager = require('../../utils/dbManager');
 
 const projection = `
   SELECT p.*, p.process_name AS step_name, p.template_detail_id AS route_step_id,
@@ -49,8 +35,9 @@ function stepView(row) {
 }
 
 class AssemblyExecutionService {
-  static async generateSteps(taskId) {
-    return transaction(async (connection) => {
+  static async generateSteps(taskId, options = {}) {
+    return DBManager.executeTransaction(async (connection) => {
+      if (options.assertTaskAccess) await options.assertTaskAccess(connection, taskId);
       await ProductProcessTaskService.initializeTask(connection, taskId);
       return this.getTaskSteps(taskId, connection);
     });
@@ -79,16 +66,16 @@ class AssemblyExecutionService {
     return rows.length ? stepView(rows[0]) : null;
   }
   static async changeStep(id, data, operator = {}) {
-    return transaction(async (connection) => {
+    return DBManager.executeTransaction(async (connection) => {
       const result = await ProductProcessExecutionService.update(connection, id, data, operator);
       return { ...result, step: await this.getStepDetail(id, connection) };
     });
   }
-  static async startStep(id, operatorId, stationId = null) {
+  static async startStep(id, operatorId, stationId = null, options = {}) {
     return this.changeStep(
       id,
       { status: 'in_progress', ...(stationId ? { station_id: stationId } : {}) },
-      { operatorId }
+      { ...options, operatorId }
     );
   }
   static async completeStep(id, data = {}, operator = {}) {
@@ -102,19 +89,28 @@ class AssemblyExecutionService {
   static async skipStep(id, reason, operator = {}) {
     return this.changeStep(id, { status: 'cancelled', remarks: reason }, operator);
   }
-  static async getBoardData() {
-    const [stations] = await pool.query(`
+  static async getBoardData(scope = { join: '', where: ' AND 1 = 0', params: [] }) {
+    const [stations] = await pool.query(
+      `
       SELECT ws.id, ws.code, ws.name, ws.line_code, ws.line_name, ws.station_type,
         p.task_id, p.process_name AS current_step, p.operator_id, u.real_name AS operator_name,
         p.actual_start_time AS started_at, t.code AS task_code, m.name AS product_name,
         CASE WHEN p.id IS NOT NULL THEN 'busy' ELSE 'idle' END AS status
       FROM work_stations ws
-      LEFT JOIN production_processes p ON p.station_id = ws.id AND p.status = 'in_progress'
+      LEFT JOIN (
+        SELECT scoped_process.* FROM production_processes scoped_process
+        JOIN production_tasks t ON t.id = scoped_process.task_id AND t.deleted_at IS NULL
+        ${scope.join}
+        WHERE scoped_process.status = 'in_progress'${scope.where}
+      ) p ON p.station_id = ws.id
       LEFT JOIN production_tasks t ON t.id = p.task_id AND t.deleted_at IS NULL
       LEFT JOIN materials m ON m.id = t.product_id
       LEFT JOIN users u ON u.id = p.operator_id
-      WHERE ws.is_active = 1 ORDER BY ws.line_code, ws.sort_order`);
-    const [taskProgress] = await pool.query(`
+      WHERE ws.is_active = 1 ORDER BY ws.line_code, ws.sort_order`,
+      scope.params
+    );
+    const [taskProgress] = await pool.query(
+      `
       SELECT p.task_id, t.code AS task_code, m.name AS product_name, t.process_template_version,
         COUNT(*) AS total_steps,
         SUM(CASE WHEN p.status IN ('completed', 'cancelled') THEN 1 ELSE 0 END) AS completed_steps,
@@ -122,8 +118,12 @@ class AssemblyExecutionService {
         ROUND(SUM(CASE WHEN p.status IN ('completed', 'cancelled') THEN 1 ELSE 0 END) / COUNT(*) * 100) AS progress_percent
       FROM production_processes p JOIN production_tasks t ON t.id = p.task_id
       LEFT JOIN materials m ON m.id = t.product_id
+      ${scope.join}
       WHERE t.status IN ('in_progress', 'material_issued', 'material_partial_issued', 'inspection')
-        AND t.deleted_at IS NULL GROUP BY p.task_id, t.code, m.name, t.process_template_version ORDER BY t.id DESC`);
+        AND t.deleted_at IS NULL${scope.where}
+      GROUP BY p.task_id, t.code, m.name, t.process_template_version ORDER BY t.id DESC`,
+      scope.params
+    );
     return { stations, taskProgress };
   }
 }

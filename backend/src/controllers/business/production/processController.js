@@ -155,19 +155,16 @@ exports.createProcess = async (req, res) => {
       req.body || {}
     );
 
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        task_id,
-        '无权修改该生产任务'
-      ))
-    ) {
-      await connection.rollback();
-      return;
-    }
+    await ScopeGuard.ensureAccess(
+      connection,
+      req,
+      'production_task',
+      task_id,
+      '无权修改该生产任务',
+      {
+        lock: true,
+      }
+    );
 
     const [taskCheck] = await connection.query(
       'SELECT id, status, process_template_id FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
@@ -230,26 +227,6 @@ exports.updateProcess = async (req, res) => {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    const [rows] = await connection.query('SELECT task_id FROM production_processes WHERE id = ?', [
-      req.params.id,
-    ]);
-    if (!rows.length) {
-      await connection.rollback();
-      return ResponseHandler.error(res, '生产工序不存在', 'NOT_FOUND', 404);
-    }
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        rows[0].task_id,
-        '无权修改该生产任务'
-      ))
-    ) {
-      await connection.rollback();
-      return;
-    }
     const result = await ProductProcessExecutionService.update(
       connection,
       req.params.id,
@@ -257,6 +234,10 @@ exports.updateProcess = async (req, res) => {
       {
         operatorId: getAuthenticatedUserId(req),
         operatorName: await getCurrentUserName(req),
+        assertTaskAccess: (conn, taskId) =>
+          ScopeGuard.ensureAccess(conn, req, 'production_task', taskId, '无权修改该生产任务', {
+            lock: true,
+          }),
       }
     );
     await connection.commit();
@@ -297,19 +278,14 @@ exports.deleteProcess = async (req, res) => {
       return ResponseHandler.error(res, 'Production process not found', 'NOT_FOUND', 404);
     }
 
-    if (
-      !(await ScopeGuard.denyUnlessAccess(
-        res,
-        connection,
-        req,
-        'production_task',
-        processCheck[0].task_id,
-        '无权删除该生产工序'
-      ))
-    ) {
-      await connection.rollback();
-      return;
-    }
+    await ScopeGuard.ensureAccess(
+      connection,
+      req,
+      'production_task',
+      processCheck[0].task_id,
+      '无权删除该生产工序',
+      { lock: true }
+    );
 
     if (
       processCheck[0].process_template_id ||

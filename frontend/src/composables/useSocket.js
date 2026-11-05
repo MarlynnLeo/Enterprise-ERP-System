@@ -9,9 +9,11 @@
 import { ref, onUnmounted } from 'vue'
 import { io } from 'socket.io-client'
 import { ElNotification } from 'element-plus/es/components/notification/index'
+import { useAuthStore } from '@/stores/auth'
 
 // 全局单例（多个组件共享同一个连接）
 let socketInstance = null
+let socketSessionGeneration = null
 const connectionStates = new Set()
 /** @type {Set<Function>} 未读数刷新回调（多组件共享，避免重复绑定 notification:new） */
 const unreadCountCallbacks = new Set()
@@ -30,12 +32,20 @@ function getSocketUrl() {
  * 创建或复用 Socket.IO 连接
  */
 function getOrCreateSocket() {
+  const authStore = useAuthStore()
+  const sessionGeneration = authStore.getSessionGeneration()
   // Socket.IO retains its manager while connecting or retrying; creating a
   // replacement here would orphan its transport and notification listeners.
-  if (socketInstance) return socketInstance
+  if (socketInstance && socketSessionGeneration === sessionGeneration) return socketInstance
+  if (socketInstance) {
+    socketInstance.removeAllListeners()
+    socketInstance.disconnect()
+    connectionStates.forEach(state => { state.value = false })
+  }
 
   const url = getSocketUrl()
-  socketInstance = io(url, {
+  socketSessionGeneration = sessionGeneration
+  const client = socketInstance = io(url, {
     path: '/socket.io',
     transports: ['websocket', 'polling'],
     withCredentials: true, // 发送 HttpOnly cookie（accessToken）
@@ -45,20 +55,38 @@ function getOrCreateSocket() {
     timeout: 10000,
     autoConnect: false,
   })
+  const isCurrentSession = () => socketInstance === client && authStore.getSessionGeneration() === sessionGeneration
 
-  socketInstance.on('connect', () => {
+  client.on('connect', () => {
+    if (!isCurrentSession()) return
     connectionStates.forEach(state => { state.value = true })
     if (isDev) console.log('[Socket] 已连接')
   })
-  socketInstance.on('disconnect', (reason) => {
+  client.on('disconnect', (reason) => {
+    if (!isCurrentSession()) return
     connectionStates.forEach(state => { state.value = false })
     if (isDev) console.log('[Socket] 已断开:', reason)
   })
-  socketInstance.on('connect_error', (error) => {
+  client.on('connect_error', (error) => {
+    if (!isCurrentSession()) return
     connectionStates.forEach(state => { state.value = false })
+    if (error.data?.code === 'AUTHENTICATION_ERROR') client.disconnect()
     if (isDev) console.warn('[Socket] 连接失败:', error.message)
   })
-  socketInstance.on('notification:new', handleNotification)
+  client.on('notification:new', data => {
+    if (isCurrentSession() && authStore.isAuthenticated) handleNotification(data)
+  })
+  client.on('auth:revoked', () => {
+    // A late event from a previous login must not clear the new principal.
+    if (!isCurrentSession()) return
+    authStore.clearClientSession()
+    const revokedGeneration = authStore.getSessionGeneration()
+    connectionStates.forEach(state => { state.value = false })
+    client.disconnect()
+    import('@/router').then(({ default: router }) => {
+      if (authStore.getSessionGeneration() === revokedGeneration && !authStore.isAuthenticated) return router.replace('/login')
+    }).catch(() => {})
+  })
 
   return socketInstance
 }
@@ -110,11 +138,11 @@ export function useSocket(options = {}) {
    * 连接 Socket.IO 服务器
    */
   function connect() {
-    if (socket) return
+    if (socket && socket === socketInstance && socketSessionGeneration === useAuthStore().getSessionGeneration()) return
     socket = getOrCreateSocket()
     connectionStates.add(connected)
 
-    if (typeof onUnreadCountChange === 'function') {
+    if (!registeredCallback && typeof onUnreadCountChange === 'function') {
       registeredCallback = () => onUnreadCountChange()
       unreadCountCallbacks.add(registeredCallback)
     }
@@ -144,9 +172,11 @@ export function useSocket(options = {}) {
     // Also close a connecting/retrying manager, so an unmounted account
     // cannot establish a late connection and continue receiving notifications.
     if (connectionStates.size === 0) {
-      releasedSocket.removeAllListeners()
-      releasedSocket.disconnect()
+      const lastSocket = socketInstance || releasedSocket
+      lastSocket.removeAllListeners()
+      lastSocket.disconnect()
       socketInstance = null
+      socketSessionGeneration = null
       if (isDev) console.log('[Socket] 所有引用已释放，断开连接')
     }
   }

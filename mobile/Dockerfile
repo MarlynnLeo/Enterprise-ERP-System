@@ -4,10 +4,11 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 
 ARG APP_BUILD_ID
+ARG NPM_REGISTRY=https://registry.npmmirror.com
 ENV APP_BUILD_ID=$APP_BUILD_ID
 
 COPY package*.json ./
-RUN npm config set registry https://registry.npmmirror.com && \
+RUN npm config set registry "${NPM_REGISTRY}" && \
     npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
 
 COPY . .
@@ -16,6 +17,8 @@ RUN npm run build
 
 FROM nginx:1.27-alpine
 
+ARG APK_MIRROR=mirrors.tuna.tsinghua.edu.cn
+
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
@@ -23,7 +26,7 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 RUN find /usr/share/nginx/html -type d -exec chmod 755 {} + && \
     find /usr/share/nginx/html -type f -exec chmod 644 {} +
 
-RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apk/repositories && \
+RUN sed -i "s|dl-cdn.alpinelinux.org|${APK_MIRROR}|g" /etc/apk/repositories && \
     apk add --no-cache tzdata
 ENV TZ=Asia/Shanghai
 

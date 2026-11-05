@@ -8,9 +8,15 @@
 -->
 <template>
   <div class="module-page purchase-requisitions-container">
-    <PageHeader title="采购申请管理" subtitle="提交采购申请后自动生成采购订单">
+    <PageHeader title="采购申请" subtitle="提交采购申请后自动生成采购订单">
       <template #actions>
-<el-button type="primary" :icon="Plus" v-permission="'purchase:requisitions:create'" @click="showCreateDialog">新建采购申请</el-button>
+        <el-button
+          type="primary"
+          :icon="Plus"
+          v-permission="'purchase:requisitions:create'"
+          @click="showCreateDialog"
+          >新建采购申请</el-button
+        >
       </template>
     </PageHeader>
 
@@ -95,17 +101,29 @@
     </div>
     <!-- 采购申请列表 -->
     <el-card class="data-card journal-card">
-      <BusinessTable title="采购申请管理" :loading="loading" :batch-actions="batchActions" :batch-loading="batchLoading || submittingIds.length > 0 || requisitionDialog.loading" :batch-refresh="loadRequisitions"
+      <BusinessTable
+        title="采购申请管理"
+        :loading="loading"
+        :batch-actions="batchActions"
+        :batch-loading="batchLoading || submittingIds.length > 0 || requisitionDialog.loading"
+        :batch-refresh="loadRequisitions"
         ref="requisitionTableRef"
         v-loading="loading"
         :data="requisitions"
         border
         class="table-row-click w-full"
         @selection-change="handleSelectionChange"
-
-      @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewRequisition(row))">
+        @row-open="
+          (row, column, event) => handleTableRowView(row, column, event, () => viewRequisition(row))
+        "
+      >
         <el-table-column type="selection" width="55" fixed="left"></el-table-column>
-        <el-table-column prop="requisitionNumber" label="申请单号" min-width="120" show-overflow-tooltip></el-table-column>
+        <el-table-column
+          prop="requisitionNumber"
+          label="申请单号"
+          min-width="120"
+          show-overflow-tooltip
+        ></el-table-column>
         <el-table-column prop="contractCode" label="合同编码" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">
             {{ row.contractCode || '-' }}
@@ -125,46 +143,53 @@
           <template #default="{ row }">
             <el-tag v-if="row.isFullyOrdered" type="success">已生成订单</el-tag>
             <el-tag v-else-if="row.isPartiallyOrdered" type="warning">部分生成订单</el-tag>
-            <el-tag v-else :type="getStatusType(row.status)">{{ getStatusText(row.status) }}</el-tag>
+            <el-tag v-else :type="getStatusType(row.status)">{{
+              getStatusText(row.status)
+            }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="remarks" label="备注" min-width="350" show-overflow-tooltip></el-table-column>
+        <el-table-column
+          prop="remarks"
+          label="备注"
+          min-width="350"
+          show-overflow-tooltip
+        ></el-table-column>
         <el-table-column label="创建时间" min-width="140" prop="createdAt" show-overflow-tooltip>
           <template #default="{ row }">
             {{ formatDate(row.createdAt) }}
           </template>
         </el-table-column>
         <template #actions="{ row }">
-            <el-button
-              v-if="canSubmitRequisition(row)"
-              size="small"
-              type="success"
-              v-permission="'purchase:requisitions:update'"
-              :loading="submittingIds.includes(row.id)"
-              :disabled="batchLoading"
-              @click="submitRequisition(row)"
-            >
-              {{ row.isPartiallyOrdered ? '生成剩余订单' : '提交' }}
-            </el-button>
-            <el-button
-              v-if="canEditRequisition(row)"
-              size="small"
-              type="primary"
-              v-permission="'purchase:requisitions:update'"
-              @click="editRequisition(row)"
-            >
-              编辑
-            </el-button>
-            <el-button
-              v-if="row.status === 'draft'"
-              size="small"
-              type="danger"
-              v-permission="'purchase:requisitions:delete'"
-              @click="confirmDelete(row)"
-            >
-              删除
-            </el-button>
-          </template>
+          <el-button
+            v-if="canSubmitRequisition(row)"
+            size="small"
+            type="success"
+            v-permission="'purchase:requisitions:update'"
+            :loading="submittingIds.includes(row.id)"
+            :disabled="batchLoading"
+            @click="submitRequisition(row)"
+          >
+            {{ row.isPartiallyOrdered ? '生成剩余订单' : '提交' }}
+          </el-button>
+          <el-button
+            v-if="canEditRequisition(row)"
+            size="small"
+            type="primary"
+            v-permission="'purchase:requisitions:update'"
+            @click="editRequisition(row)"
+          >
+            编辑
+          </el-button>
+          <el-button
+            v-if="row.status === 'draft'"
+            size="small"
+            type="danger"
+            v-permission="'purchase:requisitions:delete'"
+            @click="confirmDelete(row)"
+          >
+            删除
+          </el-button>
+        </template>
       </BusinessTable>
       <!-- 分页 -->
       <div class="pagination-container">
@@ -183,7 +208,8 @@
       </div>
     </el-card>
     <!-- 创建/编辑申请对话框 -->
-    <AppDialog :loading="requisitionDialog.loading"
+    <AppDialog
+      :loading="requisitionDialog.loading"
       v-model="requisitionDialog.visible"
       :title="requisitionDialog.isEdit ? '编辑采购申请' : '新建采购申请'"
       mode="form"
@@ -196,119 +222,163 @@
           :rules="requisitionRules"
           label-width="100px"
         >
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <el-form-item label="申请日期" prop="requestDate">
-              <el-date-picker
-                v-model="requisitionForm.requestDate"
-                type="date"
-                placeholder="选择日期"
-                class="w-full"
-                value-format="YYYY-MM-DD"
-              ></el-date-picker>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="合同编码">
-              <el-input
-                v-model="requisitionForm.contractCode"
-                placeholder="请输入关联的销售订单合同编码（选填）"
-                clearable
-                class="w-full"
-              />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-form-item label="备注" prop="remarks">
-          <el-input
-            v-model="requisitionForm.remarks"
-            type="textarea"
-            :rows="2"
-            placeholder="请输入备注"
-            class="w-full"
-          ></el-input>
-        </el-form-item>
-        <el-divider content-position="center">申请物料</el-divider>
-        <div class="materials-list">
-          <el-table :data="requisitionForm.materials" border class="w-full">
-            <el-table-column label="序号" type="index" width="55"></el-table-column>
-            <el-table-column label="物料编码" width="150" show-overflow-tooltip>
-              <template #default="{ row, $index }">
-                <el-autocomplete
-                  :ref="(el) => setMaterialSelectRef(el, $index)"
-                  v-model="row.materialCode"
-                  placeholder="输入物料编码"
-                  clearable
-                  :fetch-suggestions="(query, callback) => fetchMaterialSuggestions(query, callback, $index)"
-                  @select="(item) => handleMaterialSelect(item, $index)"
-                  @input="(value) => handleMaterialInput(value, $index)"
-                  @keydown.enter="handleMaterialEnter($index)"
+          <el-row :gutter="16">
+            <el-col :span="12">
+              <el-form-item label="申请日期" prop="requestDate">
+                <el-date-picker
+                  v-model="requisitionForm.requestDate"
+                  type="date"
+                  placeholder="选择日期"
                   class="w-full"
-                  :trigger-on-focus="false"
-                  :debounce="300"
-                >
-                  <template #default="{ item }">
-                    <div class="flex-row gap-12 py-4">
-                      <span class="option-code-fixed">{{ item.code }}</span>
-                      <span class="text-regular text-md flex-1">{{ item.name }}</span>
-                      <span v-if="item.specs" class="text-muted text-sm">{{ item.specs }}</span>
-                    </div>
-                  </template>
-                </el-autocomplete>
-              </template>
-            </el-table-column>
-            <el-table-column label="物料名称" width="130" show-overflow-tooltip>
-              <template #default="scope">
-                {{ scope.row.materialName || '-' }}
-              </template>
-            </el-table-column>
-            <el-table-column label="规格" width="180" show-overflow-tooltip>
-              <template #default="scope">
-                {{ scope.row.specification || '-' }}
-              </template>
-            </el-table-column>
-            <el-table-column label="单位" min-width="55" show-overflow-tooltip>
-              <template #default="scope">
-                {{ scope.row.unit || '-' }}
-              </template>
-            </el-table-column>
-            <el-table-column label="数量" width="120" show-overflow-tooltip>
-              <template #default="{ row, $index }">
+                  value-format="YYYY-MM-DD"
+                ></el-date-picker>
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="合同编码">
                 <el-input
-                  :ref="(el) => setQuantityInputRef(el, $index)"
-                  v-model="row.quantity"
-                  placeholder="数量"
-                  @keydown.enter="handleQuantityEnter($index)"
-                ></el-input>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" min-width="60" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-              <template #default="{ $index }">
-                <el-button
-                  type="danger"
-                  size="small"
-                  @click="removeMaterial($index)"
-                  v-permission="requisitionDialog.isEdit ? 'purchase:requisitions:update' : 'purchase:requisitions:create'"
-                >
-                  删除
-                </el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          <div class="add-material mt-10">
-            <el-button type="primary" v-permission="requisitionDialog.isEdit ? 'purchase:requisitions:update' : 'purchase:requisitions:create'" @click="addMaterialRow">
-              <el-icon><Plus /></el-icon>添加物料
-            </el-button>
+                  v-model="requisitionForm.contractCode"
+                  placeholder="请输入关联的销售订单合同编码（选填）"
+                  clearable
+                  class="w-full"
+                />
+              </el-form-item>
+            </el-col>
+          </el-row>
+          <el-form-item label="备注" prop="remarks">
+            <el-input
+              v-model="requisitionForm.remarks"
+              type="textarea"
+              :rows="2"
+              placeholder="请输入备注"
+              class="w-full"
+            ></el-input>
+          </el-form-item>
+          <el-divider content-position="center">申请物料</el-divider>
+          <div class="materials-list">
+            <el-table :data="requisitionForm.materials" border class="w-full">
+              <el-table-column label="序号" type="index" width="55"></el-table-column>
+              <el-table-column label="物料编码" width="150" show-overflow-tooltip>
+                <template #default="{ row, $index }">
+                  <el-autocomplete
+                    :ref="(el) => setMaterialSelectRef(el, $index)"
+                    v-model="row.materialCode"
+                    placeholder="输入物料编码"
+                    clearable
+                    :fetch-suggestions="
+                      (query, callback) => fetchMaterialSuggestions(query, callback, $index)
+                    "
+                    @select="(item) => handleMaterialSelect(item, $index)"
+                    @input="(value) => handleMaterialInput(value, $index)"
+                    @keydown.enter="handleMaterialEnter($index)"
+                    class="w-full"
+                    :trigger-on-focus="false"
+                    :debounce="300"
+                  >
+                    <template #default="{ item }">
+                      <div class="flex-row gap-12 py-4">
+                        <span class="option-code-fixed">{{ item.code }}</span>
+                        <span class="text-regular text-md flex-1">{{ item.name }}</span>
+                        <span v-if="item.specs" class="text-muted text-sm">{{ item.specs }}</span>
+                      </div>
+                    </template>
+                  </el-autocomplete>
+                </template>
+              </el-table-column>
+              <el-table-column label="物料名称" width="130" show-overflow-tooltip>
+                <template #default="scope">
+                  {{ scope.row.materialName || '-' }}
+                </template>
+              </el-table-column>
+              <el-table-column label="规格" width="180" show-overflow-tooltip>
+                <template #default="scope">
+                  {{ scope.row.specification || '-' }}
+                </template>
+              </el-table-column>
+              <el-table-column label="单位" min-width="55" show-overflow-tooltip>
+                <template #default="scope">
+                  {{ scope.row.unit || '-' }}
+                </template>
+              </el-table-column>
+              <el-table-column label="数量" width="120" show-overflow-tooltip>
+                <template #default="{ row, $index }">
+                  <el-input
+                    :ref="(el) => setQuantityInputRef(el, $index)"
+                    v-model="row.quantity"
+                    placeholder="数量"
+                    @keydown.enter="handleQuantityEnter($index)"
+                  ></el-input>
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="操作"
+                min-width="60"
+                fixed="right"
+                align="left"
+                header-align="left"
+                class-name="operation-column"
+                header-class-name="operation-column-header"
+              >
+                <template #default="{ $index }">
+                  <el-button
+                    type="danger"
+                    size="small"
+                    @click="removeMaterial($index)"
+                    v-permission="
+                      requisitionDialog.isEdit
+                        ? 'purchase:requisitions:update'
+                        : 'purchase:requisitions:create'
+                    "
+                  >
+                    删除
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <div class="add-material mt-10">
+              <el-button
+                type="primary"
+                v-permission="
+                  requisitionDialog.isEdit
+                    ? 'purchase:requisitions:update'
+                    : 'purchase:requisitions:create'
+                "
+                @click="addMaterialRow"
+              >
+                <el-icon><Plus /></el-icon>添加物料
+              </el-button>
+            </div>
           </div>
-        </div>
-      </el-form>
+        </el-form>
       </div>
       <template #footer>
-        <el-button @click="requisitionDialog.visible = false" :disabled="requisitionDialog.loading">取消</el-button>
-        <el-button v-permission="requisitionDialog.isEdit ? 'purchase:requisitions:update' : 'purchase:requisitions:create'" @click="submitForm(false)" :disabled="requisitionDialog.loading">保存草稿</el-button>
-        <el-button v-if="authStore.hasPermission('purchase:requisitions:update')" v-permission="requisitionDialog.isEdit ? 'purchase:requisitions:update' : 'purchase:requisitions:create'" type="primary" @click="submitForm(true)" :loading="requisitionDialog.loading">提交并生成采购订单</el-button>
+        <el-button @click="requisitionDialog.visible = false" :disabled="requisitionDialog.loading"
+          >取消</el-button
+        >
+        <el-button
+          v-permission="
+            requisitionDialog.isEdit
+              ? 'purchase:requisitions:update'
+              : 'purchase:requisitions:create'
+          "
+          @click="submitForm(false)"
+          :disabled="requisitionDialog.loading"
+          >保存草稿</el-button
+        >
+        <el-button
+          v-if="authStore.hasPermission('purchase:requisitions:update')"
+          v-permission="
+            requisitionDialog.isEdit
+              ? 'purchase:requisitions:update'
+              : 'purchase:requisitions:create'
+          "
+          type="primary"
+          @click="submitForm(true)"
+          :loading="requisitionDialog.loading"
+          >提交并生成采购订单</el-button
+        >
       </template>
-        </AppDialog>
+    </AppDialog>
     <!-- 采购申请详情对话框 -->
     <AppDialog
       v-model="viewDialog.visible"
@@ -322,51 +392,89 @@
     >
       <div :aria-busy="viewDialog.loading" class="requisition-view">
         <el-descriptions border :column="2" class="requisition-view-desc">
-        <el-descriptions-item label="申请单号">{{ viewData.requisitionNumber || '未知' }}</el-descriptions-item>
-        <el-descriptions-item label="申请日期">{{ formatDate(viewData.requestDate) }}</el-descriptions-item>
-        <el-descriptions-item label="申请人">
-          {{ viewData.realName || viewData.requester || '未知' }}
-        </el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag :type="getStatusType(viewData.status || 'draft')">{{ getStatusText(viewData.status || 'draft') }}</el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="创建时间">{{ formatDate(viewData.createdAt) }}</el-descriptions-item>
-        <el-descriptions-item label="更新时间">{{ formatDate(viewData.updatedAt) }}</el-descriptions-item>
-        <el-descriptions-item label="合同编码">{{ viewData.contractCode || '无' }}</el-descriptions-item>
-        <el-descriptions-item label="备注">{{ viewData.remarks || '无' }}</el-descriptions-item>
-      </el-descriptions>
-      <el-divider content-position="center">申请物料</el-divider>
-      <el-table :data="viewData.materials || []" border class="w-full requisition-view-table">
-        <el-table-column label="物料编码" prop="materialCode" min-width="110" show-overflow-tooltip>
-          <template #default="{ row }">
-            {{ row.materialCode || '未知' }}
-          </template>
-        </el-table-column>
-        <el-table-column label="物料名称" prop="materialName" min-width="130" show-overflow-tooltip>
-          <template #default="{ row }">
-            {{ row.materialName || '未知' }}
-          </template>
-        </el-table-column>
-        <el-table-column label="规格" prop="specification" min-width="150" show-overflow-tooltip></el-table-column>
-        <el-table-column label="单位" prop="unit" min-width="60" show-overflow-tooltip></el-table-column>
-        <el-table-column label="供应商" prop="supplierName" min-width="220" show-overflow-tooltip>
-          <template #default="{ row }">
-            {{ row.supplierName && row.supplierName !== '暂无设置供应商' ? row.supplierName : (row.supplierName || '暂无设置供应商') }}
-          </template>
-        </el-table-column>
-        <el-table-column label="数量" min-width="100" show-overflow-tooltip>
-          <template #default="{ row }">
-            {{ parseFloat(row.quantity || 0).toFixed(2) }}
-          </template>
-        </el-table-column>
-      </el-table>
-      <div v-if="!viewData.materials || viewData.materials.length === 0" class="no-data-message">
-        暂无物料数据
-      </div>
+          <el-descriptions-item label="申请单号">{{
+            viewData.requisitionNumber || '未知'
+          }}</el-descriptions-item>
+          <el-descriptions-item label="申请日期">{{
+            formatDate(viewData.requestDate)
+          }}</el-descriptions-item>
+          <el-descriptions-item label="申请人">
+            {{ viewData.realName || viewData.requester || '未知' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag :type="getStatusType(viewData.status || 'draft')">{{
+              getStatusText(viewData.status || 'draft')
+            }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="创建时间">{{
+            formatDate(viewData.createdAt)
+          }}</el-descriptions-item>
+          <el-descriptions-item label="更新时间">{{
+            formatDate(viewData.updatedAt)
+          }}</el-descriptions-item>
+          <el-descriptions-item label="合同编码">{{
+            viewData.contractCode || '无'
+          }}</el-descriptions-item>
+          <el-descriptions-item label="备注">{{ viewData.remarks || '无' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-divider content-position="center">申请物料</el-divider>
+        <el-table :data="viewData.materials || []" border class="w-full requisition-view-table">
+          <el-table-column
+            label="物料编码"
+            prop="materialCode"
+            min-width="110"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              {{ row.materialCode || '未知' }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="物料名称"
+            prop="materialName"
+            min-width="130"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              {{ row.materialName || '未知' }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="规格"
+            prop="specification"
+            min-width="150"
+            show-overflow-tooltip
+          ></el-table-column>
+          <el-table-column
+            label="单位"
+            prop="unit"
+            min-width="60"
+            show-overflow-tooltip
+          ></el-table-column>
+          <el-table-column label="供应商" prop="supplierName" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{
+                row.supplierName && row.supplierName !== '暂无设置供应商'
+                  ? row.supplierName
+                  : row.supplierName || '暂无设置供应商'
+              }}
+            </template>
+          </el-table-column>
+          <el-table-column label="数量" min-width="100" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ parseFloat(row.quantity || 0).toFixed(2) }}
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-if="!viewData.materials || viewData.materials.length === 0" class="no-data-message">
+          暂无物料数据
+        </div>
       </div>
       <template #footer>
         <el-button @click="viewDialog.visible = false">关闭</el-button>
-        <el-button type="primary" @click="handlePrintRequisition" :loading="printLoading">打印</el-button>
+        <el-button type="primary" @click="handlePrintRequisition" :loading="printLoading"
+          >打印</el-button
+        >
       </template>
     </AppDialog>
     <!-- 浮动批量操作栏 -->
@@ -374,7 +482,9 @@
       <div v-if="selectedRequisitions.length > 0" class="floating-batch-bar">
         <div class="batch-info">
           <el-icon><Select /></el-icon>
-          <span>已选中 <strong>{{ selectedRequisitions.length }}</strong> 个申请单</span>
+          <span
+            >已选中 <strong>{{ selectedRequisitions.length }}</strong> 个申请单</span
+          >
         </div>
         <div class="batch-buttons">
           <el-button
@@ -386,9 +496,7 @@
           >
             <el-icon><Promotion /></el-icon> 批量提交
           </el-button>
-          <el-button
-            @click="clearSelection"
-          >
+          <el-button @click="clearSelection">
             <el-icon><Close /></el-icon> 清空选择
           </el-button>
         </div>
@@ -399,13 +507,14 @@
 <script setup>
 import { toRef } from 'vue';
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
-import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
-import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { handleTableRowView } from '@/utils/tableRowView'
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
+import { getThemeDefaultPageSize } from '@/utils/themePageSize';
+import { handleTableRowView } from '@/utils/tableRowView';
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, onMounted, onActivated, nextTick, computed, watch, onBeforeUnmount, onDeactivated } from 'vue';
+import { ref, reactive, onMounted, nextTick, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ElMessage } from 'element-plus/es/components/message/index'
+import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { purchaseApi, baseDataApi } from '@/api';
 import { Plus, Select, Promotion, Close } from '@element-plus/icons-vue';
@@ -414,27 +523,43 @@ import { searchMaterials } from '@/utils/searchConfig';
 import { parseDataObject, parsePaginatedData } from '@/utils/responseParser';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { loadUserListOptions } from '@/utils/optionLoaders';
-import { formatDate } from '@/utils/helpers/dateUtils'
-import { getApiErrorMessage } from '@/utils/errorHandler'
-import printService from '@/services/printService'
+import { formatDate } from '@/utils/helpers/dateUtils';
+import { getApiErrorMessage } from '@/utils/errorHandler';
+import printService from '@/services/printService';
 // 初始化 authStore
 
 const authStore = useAuthStore();
 const route = useRoute();
+const firstQueryValue = (value) => (Array.isArray(value) ? value[0] : value);
+let quickPurchasePageActive = true;
+let lastQuickPurchaseQuery = '';
+let lastAppliedRouteQuery = '';
+const pageRequests = usePageRequestScope({
+  onLeave: () => {
+    quickPurchasePageActive = false;
+    lastQuickPurchaseQuery = '';
+    lastAppliedRouteQuery = '';
+    loading.value = false;
+  },
+  onResume: () => {
+    quickPurchasePageActive = true;
+    initializePage();
+  },
+});
 // 搜索表单
 
 const searchForm = reactive({
-  keyword: '',  // 申请单号或合同编码关键字
+  keyword: String(firstQueryValue(route.query.keyword) || '').trim(),
   status: '',
-  requester: '',  // 申请人
-  dateRange: null
+  requester: '', // 申请人
+  dateRange: null,
 });
 // 分页设置
 
 const pagination = reactive({
   page: 1,
   pageSize: getThemeDefaultPageSize(10),
-  total: 0
+  total: 0,
 });
 // 申请单列表
 
@@ -444,10 +569,10 @@ const {
   nextItem: nextViewRequisition,
   hasPrevious: hasPreviousViewRequisition,
   hasNext: hasNextViewRequisition,
-  setCurrentItem: setCurrentViewRequisition
+  setCurrentItem: setCurrentViewRequisition,
 } = useListDetailNavigation(requisitions);
 const loading = ref(false);
-const operators = ref([]);  // 操作人列表
+const operators = ref([]); // 操作人列表
 // 批量操作相关
 
 const requisitionTableRef = ref(null);
@@ -459,19 +584,21 @@ const submittingIds = ref([]);
 const requisitionDialog = reactive({
   visible: false,
   isEdit: false,
-  loading: false
+  loading: false,
 });
-const requisitionEditor = useDialogLoadSession(toRef(requisitionDialog, 'visible'), toRef(requisitionDialog, 'loading'));
-onDeactivated(() => { requisitionDialog.visible = false; requisitionEditor.invalidate(); });
+const requisitionEditor = useDialogLoadSession(
+  toRef(requisitionDialog, 'visible'),
+  toRef(requisitionDialog, 'loading')
+);
 // 申请单表单
 
 const requisitionFormRef = ref(null);
 const requisitionForm = reactive({
   id: null,
   requestDate: formatLocalDate(new Date()),
-  contractCode: '',  // 合同编码（选填）
+  contractCode: '', // 合同编码（选填）
   remarks: '',
-  materials: []
+  materials: [],
 });
 // 申请单表单验证规则
 
@@ -483,59 +610,99 @@ const requisitionRules = {
       required: true,
       message: '请至少选择一个物料',
       trigger: 'change',
-      validator: (rule, value) => value.length > 0
-    }
-  ]
+      validator: (rule, value) => value.length > 0,
+    },
+  ],
 };
 // 查看详情对话框
 
 const viewDialog = reactive({
   visible: false,
-  loading: false
+  loading: false,
 });
-let detailRequestSequence = 0;
 let detailLoadedForSession = false;
-const invalidateRequisitionDetail = () => { detailLoadedForSession = false; detailRequestSequence += 1; viewDialog.loading = false; };
-watch(() => viewDialog.visible, visible => { if (!visible) invalidateRequisitionDetail(); }, { flush: 'sync' });
-onBeforeUnmount(invalidateRequisitionDetail);
-onDeactivated(() => { viewDialog.visible = false; invalidateRequisitionDetail(); });
+const requisitionDetail = useDialogLoadSession(
+  toRef(viewDialog, 'visible'),
+  toRef(viewDialog, 'loading')
+);
+watch(
+  () => viewDialog.visible,
+  (visible) => {
+    if (!visible) detailLoadedForSession = false;
+  },
+  { flush: 'sync' }
+);
 // 查看详情数据
 
-const viewData = reactive({
-  requisition_number: '',
-  request_date: '',
+const createViewData = () => ({
+  id: null,
+  requisitionNumber: '',
+  requestDate: '',
   requester: '',
   status: '',
   remarks: '',
-  created_at: '',
-  updated_at: '',
-  materials: []
+  createdAt: '',
+  updatedAt: '',
+  materials: [],
 });
+const viewData = reactive(createViewData());
+const replaceViewData = (detail = {}) => {
+  Object.keys(viewData).forEach((key) => {
+    delete viewData[key];
+  });
+  Object.assign(viewData, createViewData(), detail);
+};
 // 申请单统计数据
 
 const requisitionStats = ref({
   total: 0,
   draftCount: 0,
   submittedCount: 0,
-  completedCount: 0
+  completedCount: 0,
 });
+watch(
+  () =>
+    JSON.stringify([
+      authStore.user?.id,
+      authStore.isAuthenticated,
+      authStore.permissionsLoaded,
+      [...(authStore.permissions || [])].sort(),
+    ]),
+  () => {
+    pageRequests.invalidate();
+    loading.value = false;
+    viewDialog.visible = false;
+    requisitionDialog.visible = false;
+    replaceViewData();
+    requisitions.value = [];
+    operators.value = [];
+    selectedRequisitions.value = [];
+    requisitionStats.value = {};
+    pagination.total = 0;
+    lastAppliedRouteQuery = '';
+    lastQuickPurchaseQuery = '';
+  },
+  { flush: 'sync' }
+);
 // 加载申请单列表
 
 const loadRequisitions = async (page = pagination.page) => {
+  const isCurrent = pageRequests.start('list');
   loading.value = true;
   try {
     const params = {
       page,
       pageSize: pagination.pageSize,
-      keyword: searchForm.keyword || undefined,  // 申请单号或合同编码关键字
+      keyword: searchForm.keyword || undefined, // 申请单号或合同编码关键字
       status: searchForm.status || undefined,
-      requester: searchForm.requester || undefined  // 申请人
+      requester: searchForm.requester || undefined, // 申请人
     };
     if (searchForm.dateRange && searchForm.dateRange.length === 2) {
       params.startDate = searchForm.dateRange[0];
       params.endDate = searchForm.dateRange[1];
     }
     const response = await purchaseApi.getRequisitions(params);
+    if (!isCurrent()) return;
     const pageData = parsePaginatedData(response, { enableLog: false });
 
     requisitions.value = pageData.list;
@@ -544,12 +711,10 @@ const loadRequisitions = async (page = pagination.page) => {
     pagination.pageSize = Number(pageData.pageSize ?? pagination.pageSize);
 
     requisitionStats.value = pageData.statistics || {};
+    return requisitions.value;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('加载采购申请列表失败:', error);
-    if (error.response) {
-      console.error('错误响应状态:', error.response.status);
-      console.error('错误响应数据:', error.response.data);
-    }
     ElMessage.error(`加载采购申请列表失败：${getApiErrorMessage(error, '请稍后重试')}`);
 
     // 加载失败时设置空数据
@@ -557,7 +722,7 @@ const loadRequisitions = async (page = pagination.page) => {
     pagination.total = 0;
     requisitionStats.value = {};
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 };
 // 搜索重置
@@ -572,9 +737,12 @@ const resetSearch = () => {
 // 加载操作人列表
 
 const loadOperators = async () => {
+  const isCurrent = pageRequests.start('operators');
   try {
-    operators.value = await loadUserListOptions();
+    const list = await loadUserListOptions();
+    if (isCurrent()) operators.value = list;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('加载操作人列表失败:', error);
     operators.value = [];
   }
@@ -592,47 +760,72 @@ const handleCurrentChange = (newPage) => {
 };
 // 获取状态文本
 
-const getStatusText = (status) => ({
-  draft: '草稿',
-  submitted: '待提交',
-  pending: '待提交',
-  approved: '待提交',
-  rejected: '待提交',
-  completed: '已生成订单',
-  cancelled: '已取消'
-}[status] || status);
+const getStatusText = (status) =>
+  ({
+    draft: '草稿',
+    submitted: '待提交',
+    pending: '待提交',
+    approved: '待提交',
+    rejected: '待提交',
+    completed: '已生成订单',
+    cancelled: '已取消',
+  })[status] || status;
 // 获取状态类型（用于标签样式）
 
-const getStatusType = (status) => status === 'completed' ? 'success' : status === 'draft' || status === 'cancelled' ? 'info' : 'warning';
+const getStatusType = (status) =>
+  status === 'completed'
+    ? 'success'
+    : status === 'draft' || status === 'cancelled'
+      ? 'info'
+      : 'warning';
 
-const canSubmitRequisition = (row) => !row.isFullyOrdered && ['draft', 'submitted', 'pending', 'approved', 'rejected', 'completed'].includes(row.status);
-const canEditRequisition = (row) => !row.isFullyOrdered && !row.isPartiallyOrdered && ['draft', 'submitted', 'pending', 'approved', 'rejected'].includes(row.status);
+const canSubmitRequisition = (row) =>
+  !row.isFullyOrdered &&
+  ['draft', 'submitted', 'pending', 'approved', 'rejected', 'completed'].includes(row.status);
+const canEditRequisition = (row) =>
+  !row.isFullyOrdered &&
+  !row.isPartiallyOrdered &&
+  ['draft', 'submitted', 'pending', 'approved', 'rejected'].includes(row.status);
 const batchActions = [
-  { key: 'delete', label: '删除', type: 'danger', permission: 'purchase:requisitions:delete',
-    canRun: row => row.status === 'draft', getLabel: row => row.requisitionNumber,
-    execute: row => purchaseApi.deleteRequisition(row.id) },
-  { key: 'submit', label: '提交并生成采购订单', type: 'success', permission: 'purchase:requisitions:update',
-    canRun: canSubmitRequisition, getLabel: row => row.requisitionNumber,
+  {
+    key: 'delete',
+    label: '删除',
+    type: 'danger',
+    permission: 'purchase:requisitions:delete',
+    canRun: (row) => row.status === 'draft',
+    getLabel: (row) => row.requisitionNumber,
+    execute: (row) => purchaseApi.deleteRequisition(row.id),
+  },
+  {
+    key: 'submit',
+    label: '提交并生成采购订单',
+    type: 'success',
+    permission: 'purchase:requisitions:update',
+    canRun: canSubmitRequisition,
+    getLabel: (row) => row.requisitionNumber,
     description: '按各申请单的待采购数量生成采购订单；已生成的数量不会重复生成。',
-    execute: row => purchaseApi.submitRequisition(row.id) }
+    execute: (row) => purchaseApi.submitRequisition(row.id),
+  },
 ];
 
 const notifyOrdersGenerated = (response) => {
   const result = parseDataObject(response, { enableLog: false }) || {};
   const orders = result.generatedOrders || [];
-  ElMessage.success(orders.length
-    ? `提交成功，已自动生成 ${orders.length} 个采购订单：${orders.map(order => order.orderNo).join('、')}`
-    : '提交成功，采购订单已生成');
+  ElMessage.success(
+    orders.length
+      ? `提交成功，已自动生成 ${orders.length} 个采购订单：${orders.map((order) => order.orderNo).join('、')}`
+      : '提交成功，采购订单已生成'
+  );
 };
 
 const getRequisitionErrorMessage = (error, fallback) => {
-  const message = getApiErrorMessage(error, fallback)
-  const invalidMaterial = message.match(/请购物料不存在或已停用[：:]\s*(.+)$/)
+  const message = getApiErrorMessage(error, fallback);
+  const invalidMaterial = message.match(/请购物料不存在或已停用[：:]\s*(.+)$/);
   if (invalidMaterial) {
-    return `申请单中的物料编码“${invalidMaterial[1]}”已不存在或已停用，请编辑申请单后重新选择有效物料。`
+    return `申请单中的物料编码“${invalidMaterial[1]}”已不存在或已停用，请编辑申请单后重新选择有效物料。`;
   }
-  return message
-}
+  return message;
+};
 // 显示创建对话框
 
 const showCreateDialog = () => {
@@ -648,11 +841,6 @@ const showCreateDialog = () => {
   requisitionDialog.visible = true;
 };
 
-const firstQueryValue = (value) => Array.isArray(value) ? value[0] : value;
-let quickPurchasePageActive = true;
-let lastQuickPurchaseQuery = '';
-onDeactivated(() => { quickPurchasePageActive = false; lastQuickPurchaseQuery = ''; });
-
 const openQuickPurchaseDialogFromQuery = () => {
   if (!quickPurchasePageActive) return;
   const queryKey = JSON.stringify(route.query);
@@ -661,13 +849,33 @@ const openQuickPurchaseDialogFromQuery = () => {
   if (firstQueryValue(route.query.source) !== 'quick_purchase') return;
   if (firstQueryValue(route.query.materials)) {
     let materials;
-    try { materials = JSON.parse(firstQueryValue(route.query.materials)); } catch { ElMessage.error('批量申购物料格式无效'); return; }
-    if (!Array.isArray(materials) || !materials.length || materials.some(item => !Number.isInteger(Number(item.materialId)) || Number(item.materialId) <= 0 || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0)) {
-      ElMessage.error('请核对批量申购物料与数量'); return;
+    try {
+      materials = JSON.parse(firstQueryValue(route.query.materials));
+    } catch {
+      ElMessage.error('批量申购物料格式无效');
+      return;
+    }
+    if (
+      !Array.isArray(materials) ||
+      !materials.length ||
+      materials.some(
+        (item) =>
+          !Number.isInteger(Number(item.materialId)) ||
+          Number(item.materialId) <= 0 ||
+          !Number.isFinite(Number(item.quantity)) ||
+          Number(item.quantity) <= 0
+      )
+    ) {
+      ElMessage.error('请核对批量申购物料与数量');
+      return;
     }
     showCreateDialog();
     requisitionForm.remarks = '库存批量申购，请核对申请数量';
-    requisitionForm.materials = materials.map(item => ({ ...item, materialId: Number(item.materialId), quantity: Number(item.quantity) }));
+    requisitionForm.materials = materials.map((item) => ({
+      ...item,
+      materialId: Number(item.materialId),
+      quantity: Number(item.quantity),
+    }));
     return;
   }
 
@@ -678,9 +886,10 @@ const openQuickPurchaseDialogFromQuery = () => {
 
   const currentStock = Number(firstQueryValue(route.query.current_stock));
   const minStock = Number(firstQueryValue(route.query.minStock));
-  const shortageQty = Number.isFinite(currentStock) && Number.isFinite(minStock)
-    ? Math.max(minStock - currentStock, 1)
-    : 1;
+  const shortageQty =
+    Number.isFinite(currentStock) && Number.isFinite(minStock)
+      ? Math.max(minStock - currentStock, 1)
+      : 1;
 
   showCreateDialog();
   requisitionForm.remarks = '库存快速申购';
@@ -689,10 +898,9 @@ const openQuickPurchaseDialogFromQuery = () => {
     materialCode: materialCode || '',
     materialName: materialName || '',
     unit: firstQueryValue(route.query.unit) || '',
-    quantity: Number(shortageQty.toFixed(2))
+    quantity: Number(shortageQty.toFixed(2)),
   });
 };
-watch(() => route.query, openQuickPurchaseDialogFromQuery, { flush: 'post' });
 // 编辑申请单
 
 const editRequisition = async (row) => {
@@ -710,14 +918,14 @@ const editRequisition = async (row) => {
     requisitionForm.remarks = detail.remarks;
 
     // 转换材料格式
-    requisitionForm.materials = (detail.materials || []).map(item => ({
+    requisitionForm.materials = (detail.materials || []).map((item) => ({
       materialId: item.materialId,
       materialCode: item.materialCode,
       materialName: item.materialName,
       specification: item.specification,
       unit: item.unit,
       unitId: item.unitId,
-      quantity: Number(item.quantity)
+      quantity: Number(item.quantity),
     }));
 
     requisitionDialog.isEdit = true;
@@ -745,7 +953,10 @@ const submitForm = async (submitImmediately = false) => {
       ElMessage.error('请至少添加一项申请物料');
       return;
     }
-    const invalidLine = requisitionForm.materials.findIndex(item => !item.materialId || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0);
+    const invalidLine = requisitionForm.materials.findIndex(
+      (item) =>
+        !item.materialId || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0
+    );
     if (invalidLine >= 0) {
       ElMessage.error(`第 ${invalidLine + 1} 行请选择物料并填写有效的正数数量`);
       return;
@@ -754,17 +965,16 @@ const submitForm = async (submitImmediately = false) => {
     // 先尝试获取最新的用户信息
     try {
       await authStore.fetchUserProfile();
-    } catch {
-    }
+    } catch {}
 
-    const processedMaterials = requisitionForm.materials.map(material => ({
+    const processedMaterials = requisitionForm.materials.map((material) => ({
       materialId: material.materialId || null,
       materialCode: material.materialCode || '',
       materialName: material.materialName || '',
       specification: material.specification || '',
       unit: material.unit || '',
       unitId: material.unitId || null,
-      quantity: material.quantity || 0
+      quantity: material.quantity || 0,
     }));
 
     const formData = {
@@ -773,7 +983,7 @@ const submitForm = async (submitImmediately = false) => {
       remarks: requisitionForm.remarks,
       materials: processedMaterials,
       requester: authStore.user?.realName || authStore.realName || '',
-      real_name: authStore.user?.realName || ''
+      real_name: authStore.user?.realName || '',
     };
 
     if (requisitionDialog.isEdit) {
@@ -820,7 +1030,7 @@ const addMaterialRow = () => {
     specification: '',
     unit: '',
     unitId: null,
-    quantity: ''
+    quantity: '',
   });
 };
 // 过滤物料
@@ -856,11 +1066,11 @@ const fetchMaterialSuggestions = async (query, callback) => {
     // 使用统一的搜索函数
 
     const searchResults = await searchMaterials(baseDataApi, query.trim(), {
-      includeAll: true
+      includeAll: true,
     });
     // 格式化数据供自动完成使用
 
-    const suggestions = searchResults.map(item => ({
+    const suggestions = searchResults.map((item) => ({
       value: item.code || '无编码',
       code: item.code || '无编码',
       name: item.name || '未命名',
@@ -868,7 +1078,7 @@ const fetchMaterialSuggestions = async (query, callback) => {
       stockQuantity: item.stockQuantity || 0,
       id: item.id,
       unitName: item.unitName || '个',
-      unitId: item.unitId
+      unitId: item.unitId,
     }));
     // 保存到全局变量供Enter键使用
     filteredProducts.value = suggestions;
@@ -911,9 +1121,7 @@ const _handleMaterialChange = (materialCode, index) => {
 
   // 从过滤结果中找到选中的物料
 
-  const selectedMaterial = filteredProducts.value.find(m =>
-    m.code === materialCode
-  );
+  const selectedMaterial = filteredProducts.value.find((m) => m.code === materialCode);
   if (selectedMaterial) {
     handleMaterialSelect(selectedMaterial, index);
   }
@@ -923,16 +1131,30 @@ const _handleMaterialChange = (materialCode, index) => {
 const handleMaterialEnter = (index) => {
   const row = requisitionForm.materials[index];
   if (!row || requisitionDialog.loading) return;
-  const query = String(row.materialCode || '').trim().toLowerCase();
-  const matches = filteredProducts.value.filter(item => query && [item.code, item.specs, item.name]
-    .some(value => String(value || '').toLowerCase() === query));
+  const query = String(row.materialCode || '')
+    .trim()
+    .toLowerCase();
+  const matches = filteredProducts.value.filter(
+    (item) =>
+      query &&
+      [item.code, item.specs, item.name].some(
+        (value) => String(value || '').toLowerCase() === query
+      )
+  );
   if (matches.length === 1) handleMaterialSelect(matches[0], index);
   else ElMessage.warning('请从搜索结果中选择确切的物料');
 };
 const handleMaterialInput = (value, index) => {
   const row = requisitionForm.materials[index];
   if (!row || requisitionDialog.loading) return;
-  Object.assign(row, { materialId: null, materialCode: value, materialName: '', specification: '', unit: '', unitId: null });
+  Object.assign(row, {
+    materialId: null,
+    materialCode: value,
+    materialName: '',
+    specification: '',
+    unit: '',
+    unitId: null,
+  });
 };
 // 处理数量Enter键
 
@@ -952,50 +1174,31 @@ const handleQuantityEnter = (_index) => {
 // 查看采购申请详情
 
 const viewRequisition = async (row) => {
-  const request = ++detailRequestSequence;
   const keepDetail = detailLoadedForSession;
-  viewDialog.visible = true;
-  viewDialog.loading = true;
+  const session = requisitionDetail.begin();
+  if (!session) return;
   try {
-    let response;
-    try {
-      response = await purchaseApi.getRequisition(row.id);
-    } catch (err) {
-      if (request !== detailRequestSequence || !viewDialog.visible) return;
-      console.error('获取申请详情失败:', err);
-      // 使用行数据作为备用
-      response = {
-        ...row,
-        materials: []
-      };
+    const response = await purchaseApi.getRequisition(row.id);
+    if (!session.isCurrent()) return;
+    const detail = parseDataObject(response, { enableLog: false });
+    if (
+      !detail ||
+      !Number.isSafeInteger(Number(detail.id)) ||
+      Number(detail.id) <= 0 ||
+      Number(detail.id) !== Number(row.id)
+    ) {
+      throw new Error('采购申请详情无效，请刷新后重试');
     }
-    if (request !== detailRequestSequence || !viewDialog.visible) return;
-
-    // 清空之前的数据
-    Object.keys(viewData).forEach(key => {
-      if (typeof viewData[key] === 'object' && !Array.isArray(viewData[key])) {
-        viewData[key] = {};
-      } else if (Array.isArray(viewData[key])) {
-        viewData[key] = [];
-      } else {
-        viewData[key] = '';
-      }
-    });
-
-    // 填充新数据
-
-    const detail = parseDataObject(response, { enableLog: false }) || {};
-    Object.assign(viewData, detail);
+    replaceViewData(detail);
     setCurrentViewRequisition(row);
     detailLoadedForSession = true;
-
   } catch (error) {
-    if (request !== detailRequestSequence || !viewDialog.visible) return;
+    if (!session.isCurrent()) return;
     console.error('获取采购申请详情失败:', error);
     ElMessage.error(`获取采购申请详情失败：${getApiErrorMessage(error, '请稍后重试')}`);
     if (!keepDetail) viewDialog.visible = false;
   } finally {
-    if (request === detailRequestSequence) viewDialog.loading = false;
+    session.finish();
   }
 };
 
@@ -1012,7 +1215,7 @@ const requisitionViewNavigation = computed(() => ({
   hasNext: hasNextViewRequisition.value,
   loading: viewDialog.loading,
   previous: handleViewPrevious,
-  next: handleViewNext
+  next: handleViewNext,
 }));
 // 批量操作相关计算属性
 
@@ -1032,7 +1235,13 @@ const clearSelection = () => {
   selectedRequisitions.value = [];
 };
 const handleBatchSubmit = async () => {
-  if (!authStore.hasPermission('purchase:requisitions:update') || batchLoading.value || submittingIds.value.length > 0 || !canBatchSubmit.value) return;
+  if (
+    !authStore.hasPermission('purchase:requisitions:update') ||
+    batchLoading.value ||
+    submittingIds.value.length > 0 ||
+    !canBatchSubmit.value
+  )
+    return;
   batchLoading.value = true;
   try {
     await ElMessageBox.confirm(
@@ -1041,7 +1250,7 @@ const handleBatchSubmit = async () => {
       {
         confirmButtonText: '确定',
         cancelButtonText: '取消',
-        type: 'warning'
+        type: 'warning',
       }
     );
     let successCount = 0;
@@ -1081,7 +1290,13 @@ const handleBatchSubmit = async () => {
   }
 };
 const submitRequisition = async (row) => {
-  if (!authStore.hasPermission('purchase:requisitions:update') || batchLoading.value || submittingIds.value.includes(row.id) || !canSubmitRequisition(row)) return;
+  if (
+    !authStore.hasPermission('purchase:requisitions:update') ||
+    batchLoading.value ||
+    submittingIds.value.includes(row.id) ||
+    !canSubmitRequisition(row)
+  )
+    return;
   submittingIds.value.push(row.id);
   try {
     const response = await purchaseApi.submitRequisition(row.id);
@@ -1090,21 +1305,17 @@ const submitRequisition = async (row) => {
   } catch (error) {
     ElMessage.error(`提交失败：${getRequisitionErrorMessage(error, '请检查申请内容后重试')}`);
   } finally {
-    submittingIds.value = submittingIds.value.filter(id => id !== row.id);
+    submittingIds.value = submittingIds.value.filter((id) => id !== row.id);
   }
 };
 // 确认删除
 
 const confirmDelete = (row) => {
-  ElMessageBox.confirm(
-    '确定要删除此采购申请吗？此操作无法撤销。',
-    '删除确认',
-    {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    }
-  )
+  ElMessageBox.confirm('确定要删除此采购申请吗？此操作无法撤销。', '删除确认', {
+    confirmButtonText: '确定',
+    cancelButtonText: '取消',
+    type: 'warning',
+  })
     .then(async () => {
       try {
         await purchaseApi.deleteRequisition(row.id);
@@ -1119,40 +1330,66 @@ const confirmDelete = (row) => {
 };
 // 格式化日期
 // formatDate: 使用公共实现
-// 页面加载时获取数据
-onMounted(async () => {
-  // 立即显示加载状态
-  loading.value = true;
-  // 并行加载数据，提高加载速度
-  try {
-    await Promise.allSettled([
-      loadRequisitions(1),
-      loadOperators(),
-      authStore.fetchUserProfile(false) // 不获取权限信息，提高速度
-    ]);
+async function applyRouteParams({ reload = true } = {}) {
+  if (
+    !quickPurchasePageActive ||
+    route.path !== '/purchase/requisitions' ||
+    !authStore.isAuthenticated ||
+    !authStore.permissionsLoaded
+  )
+    return;
+  if (firstQueryValue(route.query.source) === 'quick_purchase') {
     openQuickPurchaseDialogFromQuery();
-  } catch (error) {
-    console.error('页面初始化失败:', error);
-  } finally {
-    loading.value = false;
+    return;
   }
-});
-// 页面激活时刷新数据（从其他页面返回时）
-onActivated(async () => {
-  quickPurchasePageActive = true;
-  openQuickPurchaseDialogFromQuery();
-  // 刷新申请单列表和统计数据
-  try {
-    await loadRequisitions();
-  } catch (error) {
-    console.error('页面激活刷新失败:', error);
+  if (!['requisitionId', 'id', 'keyword'].some((key) => Object.hasOwn(route.query, key))) return;
+  const rawId = firstQueryValue(route.query.requisitionId ?? route.query.id);
+  const keyword = String(firstQueryValue(route.query.keyword) || '').trim();
+  const queryKey = JSON.stringify([rawId ?? '', keyword, firstQueryValue(route.query.autoOpen)]);
+  if (queryKey === lastAppliedRouteQuery) return;
+  lastAppliedRouteQuery = queryKey;
+  const isCurrent = pageRequests.start('route');
+  viewDialog.visible = false;
+  requisitionDialog.visible = false;
+  replaceViewData();
+
+  const hasId = rawId !== undefined && rawId !== null && rawId !== '';
+  const id = Number(rawId);
+  if (
+    hasId &&
+    (!['string', 'number'].includes(typeof rawId) || !Number.isSafeInteger(id) || id <= 0)
+  ) {
+    ElMessage.error('采购申请编号无效，请重新选择单据');
+    return;
   }
-});
+  const keywordChanged = keyword !== searchForm.keyword;
+  searchForm.keyword = keyword;
+  if (reload && keywordChanged) await loadRequisitions(1);
+  if (!isCurrent()) return;
+  if (hasId) await viewRequisition({ id });
+  else if (keyword && firstQueryValue(route.query.autoOpen) === 'true') {
+    const exact = requisitions.value.filter((row) => row.requisitionNumber === keyword);
+    if (exact.length === 1) await viewRequisition(exact[0]);
+  }
+}
+
+watch([() => route.path, () => route.query], () => applyRouteParams(), { flush: 'post' });
+
+async function initializePage() {
+  const isCurrent = pageRequests.start('initialize');
+  await Promise.allSettled([
+    loadRequisitions(1),
+    loadOperators(),
+    authStore.fetchUserProfile(false),
+  ]);
+  if (isCurrent()) await applyRouteParams({ reload: false });
+}
+onMounted(initializePage);
 // ========== 打印功能 ==========
 
-const printLoading = ref(false)
+const printLoading = ref(false);
 const handlePrintRequisition = async () => {
-  printLoading.value = true
+  printLoading.value = true;
   try {
     const printData = {
       requisition_number: viewData.requisitionNumber || '',
@@ -1167,18 +1404,22 @@ const handlePrintRequisition = async () => {
         specification: item.specification || '',
         quantity: parseFloat(item.quantity || 0).toFixed(2),
         unit_name: item.unit || item.unitName || '',
-        remark: item.remark || ''
-      }))
-    }
-    const html = await printService.generateByDefaultTemplate('purchase', 'purchase_requisition', printData)
-    printService.previewDocument(html)
+        remark: item.remark || '',
+      })),
+    };
+    const html = await printService.generateByDefaultTemplate(
+      'purchase',
+      'purchase_requisition',
+      printData
+    );
+    printService.previewDocument(html);
   } catch (error) {
-    console.error('打印采购申请单失败:', error)
-    ElMessage.error('打印失败: ' + (getApiErrorMessage(error, '未知错误')))
+    console.error('打印采购申请单失败:', error);
+    ElMessage.error('打印失败: ' + getApiErrorMessage(error, '未知错误'));
   } finally {
-    printLoading.value = false
+    printLoading.value = false;
   }
-}
+};
 </script>
 <style scoped>
 .header-card {

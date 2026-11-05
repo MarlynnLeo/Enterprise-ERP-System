@@ -1,4 +1,4 @@
-﻿<!--
+<!--
 /**
  * Boms.vue
  * @description 前端界面组件文件 (Refactored)
@@ -203,6 +203,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
 import { ref, reactive, onMounted, computed, watch, onDeactivated, onBeforeUnmount } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Plus, MoreFilled, Select, CopyDocument, Files, Position, Download, Upload, Switch } from '@element-plus/icons-vue';
@@ -219,6 +220,7 @@ import BomViewDialog from './components/BomViewDialog.vue';
 import BomCompareDialog from './components/BomCompareDialog.vue';
 import BomLocateResultsDialog from './components/BomLocateResultsDialog.vue';
 
+const route = useRoute();
 const authStore = useAuthStore();
 const canCreate = computed(() => authStore.hasPermission('basedata:boms:create'));
 const canUpdate = computed(() => authStore.hasPermission('basedata:boms:update'));
@@ -327,7 +329,7 @@ const fetchStats = async () => {
 };
 
 onMounted(() => {
-  fetchData();
+  applyRouteParams();
 });
 
 // 操作处理
@@ -440,6 +442,49 @@ const bomViewNavigation = computed(() => ({
   previous: handleViewPrevious,
   next: handleViewNext
 }));
+
+const applyRouteParams = async () => {
+  const keyword = String(route.query.keyword || route.query.code || route.query.search || route.query.productCode || '').trim();
+  const bomId = route.query.bomId || route.query.id;
+  const action = route.query.action;
+  let shouldFetch = false;
+
+  if (keyword && searchForm.keyword !== keyword) {
+    searchForm.keyword = keyword;
+    shouldFetch = true;
+  }
+  if (route.query.version && searchForm.version !== String(route.query.version).trim()) {
+    searchForm.version = String(route.query.version).trim();
+    shouldFetch = true;
+  }
+
+  if (shouldFetch || !tableData.value.length) {
+    await fetchData();
+  }
+
+  if (bomId) {
+    const targetId = Number(bomId);
+    if (Number.isInteger(targetId) && targetId > 0) {
+      if (action === 'edit' && canUpdate.value) {
+        await handleEdit({ id: targetId });
+      } else {
+        await handleView({ id: targetId });
+      }
+    }
+  } else if (keyword && tableData.value.length === 1 && route.query.autoOpen === 'true') {
+    await handleView(tableData.value[0]);
+  }
+};
+
+watch(
+  () => [route.path, route.query.bomId, route.query.id, route.query.keyword, route.query.code],
+  ([path]) => {
+    if (path === '/basedata/boms') {
+      applyRouteParams();
+    }
+  }
+);
+
 
 const handleDelete = async (row) => {
   if (detailActionLoading.value) return;

@@ -11,6 +11,10 @@ const {
   budgetTotalActualAmountSql,
 } = require('../utils/finance/budgetUsageSql');
 const { isValidTransition, normalizeStatus } = require('../constants/statusRegistry');
+const { safeParseId } = require('../utils/safeParseId');
+const { requirePositiveMoney, roundMoney, sumMoney } = require('../utils/money');
+const Precision = require('../utils/precision');
+const { normalizeDateInput, normalizeOpeningAmount } = require('./finance/helpers');
 
 const BUDGET_STATUS = {
   DRAFT: '草稿',
@@ -61,55 +65,58 @@ function assertBudgetTransition(currentStatus, nextStatus) {
   }
 }
 
-function validateBusinessDate(value, fieldName) {
-  const dateString = value ? String(value).slice(0, 10) : '';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateString)) {
-    throw createBudgetError(`${fieldName}格式必须为YYYY-MM-DD`);
-  }
-
-  const [year, month, day] = dateString.split('-').map(Number);
-  const parsed = new Date(Date.UTC(year, month - 1, day));
-  if (
-    parsed.getUTCFullYear() !== year ||
-    parsed.getUTCMonth() + 1 !== month ||
-    parsed.getUTCDate() !== day
-  ) {
-    throw createBudgetError(`${fieldName}不是有效日期`);
-  }
-
-  return dateString;
-}
-
 function validateBudgetDateRange(startDate, endDate) {
-  const normalizedStartDate = validateBusinessDate(startDate, '预算开始日期');
-  const normalizedEndDate = validateBusinessDate(endDate, '预算结束日期');
+  let normalizedStartDate;
+  let normalizedEndDate;
+  try {
+    normalizedStartDate = normalizeDateInput(startDate, '预算开始日期');
+    normalizedEndDate = normalizeDateInput(endDate, '预算结束日期');
+  } catch (error) {
+    throw createBudgetError(error.message);
+  }
   if (normalizedStartDate > normalizedEndDate) {
     throw createBudgetError('预算开始日期不能晚于结束日期');
   }
   return { startDate: normalizedStartDate, endDate: normalizedEndDate };
 }
 
+function normalizeOptionalBudgetId(value, fieldName) {
+  if (value === null || value === undefined || value === '') return null;
+  return safeParseId(value, fieldName);
+}
+
+function normalizeBudgetYear(value) {
+  const year = safeParseId(value, '预算年度');
+  if (year > 9999) throw createBudgetError('预算年度必须在1到9999之间');
+  return year;
+}
+
 function normalizeBudgetDetails(details = []) {
-  if (!Array.isArray(details)) return [];
+  if (!Array.isArray(details)) throw createBudgetError('预算明细必须为数组');
   const seenDetailKeys = new Set();
 
   return details.map((detail, index) => {
-    const accountId = Number.parseInt(detail.account_id, 10);
-    if (!Number.isInteger(accountId) || accountId <= 0) {
-      throw createBudgetError(`第${index + 1}行预算明细未选择有效会计科目`);
+    if (!detail || typeof detail !== 'object' || Array.isArray(detail)) {
+      throw createBudgetError(`第${index + 1}行预算明细格式无效`);
     }
-
-    const budgetAmount = Number.parseFloat(detail.budget_amount);
-    if (!Number.isFinite(budgetAmount) || budgetAmount <= 0) {
-      throw createBudgetError(`第${index + 1}行预算金额必须大于0`);
-    }
-
-    const warningThreshold = Number.parseFloat(detail.warning_threshold ?? 80);
-    if (!Number.isFinite(warningThreshold) || warningThreshold < 0 || warningThreshold > 100) {
+    const accountId = safeParseId(detail.account_id, `第${index + 1}行预算明细会计科目`);
+    const budgetAmount = requirePositiveMoney(detail.budget_amount, `第${index + 1}行预算金额`);
+    const thresholdInput = detail.warning_threshold ?? 80;
+    const warningThreshold = Number(thresholdInput);
+    if (
+      !['number', 'string'].includes(typeof thresholdInput) ||
+      (typeof thresholdInput === 'string' && !thresholdInput.trim()) ||
+      !Number.isFinite(warningThreshold) ||
+      warningThreshold < 0 ||
+      warningThreshold > 100
+    ) {
       throw createBudgetError(`第${index + 1}行预警阈值必须在0到100之间`);
     }
 
-    const departmentId = detail.department_id || null;
+    const departmentId = normalizeOptionalBudgetId(
+      detail.department_id,
+      `第${index + 1}行预算明细部门`
+    );
     const detailKey = `${accountId}:${departmentId || 'all'}`;
     if (seenDetailKeys.has(detailKey)) {
       throw createBudgetError(`第${index + 1}行预算明细和前面行的科目/部门重复`);
@@ -119,26 +126,56 @@ function normalizeBudgetDetails(details = []) {
     return {
       account_id: accountId,
       department_id: departmentId,
-      budget_amount: Math.round(budgetAmount * 100) / 100,
-      warning_threshold: Math.round(warningThreshold * 100) / 100,
+      budget_amount: budgetAmount,
+      warning_threshold: Precision.round2(thresholdInput),
       description: detail.description || null,
     };
   });
 }
 
 function getBudgetTotalAmount(totalAmount, normalizedDetails) {
-  if (normalizedDetails.length > 0) {
-    return (
-      Math.round(normalizedDetails.reduce((sum, detail) => sum + detail.budget_amount, 0) * 100) /
-      100
-    );
+  const amount =
+    normalizedDetails.length > 0
+      ? sumMoney(normalizedDetails.map((detail) => detail.budget_amount))
+      : totalAmount;
+  if (amount === null || amount === undefined || amount === '') {
+    throw createBudgetError('预算总额必须为有效金额');
   }
+  try {
+    return normalizeOpeningAmount(amount, '预算总额');
+  } catch (error) {
+    throw createBudgetError(error.message);
+  }
+}
 
-  const parsedTotal = Number.parseFloat(totalAmount);
-  if (!Number.isFinite(parsedTotal) || parsedTotal < 0) {
-    throw createBudgetError('预算总额不能为负数');
+async function assertBudgetReferences(connection, details, departmentId) {
+  const references = [
+    [
+      'gl_accounts',
+      'is_active = 1',
+      details.map((detail) => detail.account_id),
+      '预算明细会计科目',
+    ],
+    [
+      'departments',
+      'status = 1',
+      [departmentId, ...details.map((detail) => detail.department_id)],
+      '预算部门',
+    ],
+  ];
+  for (const [table, activeCondition, referencedIds, label] of references) {
+    const ids = [...new Set(referencedIds.filter((id) => id !== null))].sort((a, b) => a - b);
+    if (!ids.length) continue;
+    const [rows] = await connection.execute(
+      `SELECT id FROM ${table} WHERE id IN (${ids.map(() => '?').join(',')}) AND ${activeCondition}
+       ORDER BY id LOCK IN SHARE MODE`,
+      ids
+    );
+    const available = new Set(rows.map((row) => Number(row.id)));
+    if (ids.some((id) => !available.has(id))) {
+      throw createBudgetError(`${label}不存在或已停用，请刷新后重新选择`);
+    }
   }
-  return Math.round(parsedTotal * 100) / 100;
 }
 
 function parseLimit(value, defaultValue = 20) {
@@ -217,6 +254,10 @@ const budgetModel = {
       const { startDate, endDate } = validateBudgetDateRange(start_date, end_date);
       const normalizedDetails = normalizeBudgetDetails(details);
       const resolvedTotalAmount = getBudgetTotalAmount(total_amount, normalizedDetails);
+      const departmentId = normalizeOptionalBudgetId(department_id, '预算部门');
+      const createdBy = normalizeOptionalBudgetId(created_by, '预算创建人');
+      const budgetYear = normalizeBudgetYear(budget_year);
+      await assertBudgetReferences(conn, normalizedDetails, departmentId);
 
       // 插入预算主表
       const [result] = await conn.execute(
@@ -229,15 +270,15 @@ const budgetModel = {
         [
           budget_no,
           budget_name,
-          budget_year,
+          budgetYear,
           budget_type || '年度预算',
-          department_id ?? null,
+          departmentId,
           startDate,
           endDate,
           resolvedTotalAmount,
           BUDGET_STATUS.DRAFT,
           description || null,
-          created_by ?? null,
+          createdBy,
         ]
       );
 
@@ -312,11 +353,14 @@ const budgetModel = {
       const [budgets] = await db.pool.execute(query, params);
 
       // 用实时计算的real_used_amount覆盖主表的used_amount
-      const processedBudgets = budgets.map((b) => ({
-        ...b,
-        used_amount: parseFloat(b.real_used_amount) || 0,
-        remaining_amount: parseFloat(b.total_amount || 0) - (parseFloat(b.real_used_amount) || 0),
-      }));
+      const processedBudgets = budgets.map((b) => {
+        const usedAmount = roundMoney(b.real_used_amount);
+        return {
+          ...b,
+          used_amount: usedAmount,
+          remaining_amount: Precision.sub(roundMoney(b.total_amount), usedAmount),
+        };
+      });
 
       return processedBudgets;
     } catch (error) {
@@ -417,21 +461,20 @@ const budgetModel = {
       );
 
       // 用实时数据覆盖used_amount和remaining_amount
-      let totalUsed = 0;
       budget.details = details.map((item) => {
-        const actual = parseFloat(item.actual_amount) || 0;
-        const budgetAmt = parseFloat(item.budget_amount) || 0;
-        totalUsed += actual;
+        const actual = roundMoney(item.actual_amount);
+        const budgetAmt = roundMoney(item.budget_amount);
         return {
           ...item,
           used_amount: actual,
-          remaining_amount: budgetAmt - actual,
+          remaining_amount: Precision.sub(budgetAmt, actual),
         };
       });
 
       // 主表也同步
+      const totalUsed = sumMoney(budget.details.map((item) => item.used_amount));
       budget.used_amount = totalUsed;
-      budget.remaining_amount = parseFloat(budget.total_amount || 0) - totalUsed;
+      budget.remaining_amount = Precision.sub(roundMoney(budget.total_amount), totalUsed);
 
       return budget;
     } catch (error) {
@@ -447,13 +490,14 @@ const budgetModel = {
    * @returns {Promise<boolean>} 是否成功
    */
   updateBudget: async (id, budgetData, details = null) => {
+    const budgetId = safeParseId(id, '预算ID');
     const connection = await db.pool.getConnection();
     try {
       await connection.beginTransaction();
 
       const [budgets] = await connection.execute(
         'SELECT id, status, created_by FROM budgets WHERE id = ? FOR UPDATE',
-        [id]
+        [budgetId]
       );
 
       if (budgets.length === 0) {
@@ -475,8 +519,21 @@ const budgetModel = {
         description,
       } = budgetData;
       const { startDate, endDate } = validateBudgetDateRange(start_date, end_date);
-      const normalizedDetails = Array.isArray(details) ? normalizeBudgetDetails(details) : null;
-      const resolvedTotalAmount = getBudgetTotalAmount(total_amount, normalizedDetails || []);
+      let normalizedDetails;
+      const replaceDetails = details !== null;
+      if (replaceDetails) {
+        normalizedDetails = normalizeBudgetDetails(details);
+      } else {
+        const [storedDetails] = await connection.execute(
+          'SELECT account_id, department_id, budget_amount, warning_threshold, description FROM budget_details WHERE budget_id = ? ORDER BY id',
+          [budgetId]
+        );
+        normalizedDetails = normalizeBudgetDetails(storedDetails);
+      }
+      const resolvedTotalAmount = getBudgetTotalAmount(total_amount, normalizedDetails);
+      const departmentId = normalizeOptionalBudgetId(department_id, '预算部门');
+      const budgetYear = normalizeBudgetYear(budget_year);
+      await assertBudgetReferences(connection, normalizedDetails, departmentId);
 
       const [result] = await connection.execute(
         `
@@ -487,26 +544,26 @@ const budgetModel = {
       `,
         [
           budget_name,
-          budget_year,
+          budgetYear,
           budget_type,
-          department_id ?? null,
+          departmentId,
           startDate,
           endDate,
           resolvedTotalAmount,
           description ?? null,
-          id,
+          budgetId,
         ]
       );
 
-      if (Array.isArray(normalizedDetails)) {
-        await connection.execute('DELETE FROM budget_details WHERE budget_id = ?', [id]);
+      if (replaceDetails) {
+        await connection.execute('DELETE FROM budget_details WHERE budget_id = ?', [budgetId]);
         for (const detail of normalizedDetails) {
           await connection.execute(
             `INSERT INTO budget_details
               (budget_id, account_id, department_id, budget_amount, warning_threshold, description)
              VALUES (?, ?, ?, ?, ?, ?)`,
             [
-              id,
+              budgetId,
               detail.account_id,
               detail.department_id,
               detail.budget_amount,
@@ -917,34 +974,32 @@ const budgetModel = {
       // 3. 处理数据，计算差异和执行率
       const analysisDetails = details.map((item) => {
         // 使用实时计算的实际金额，如果想用缓存的 used_amount 也可以
-        const actualAmount = parseFloat(item.actual_amount_calc) || 0;
-        const budgetAmount = parseFloat(item.budget_amount) || 0;
-        const variance = budgetAmount - actualAmount;
-        const executionRate = budgetAmount !== 0 ? (actualAmount / budgetAmount) * 100 : 0;
+        const actualAmount = roundMoney(item.actual_amount_calc);
+        const budgetAmount = roundMoney(item.budget_amount);
+        const variance = Precision.sub(budgetAmount, actualAmount);
+        const executionRate = Precision.mul(Precision.div(actualAmount, budgetAmount), 100);
 
         return {
           ...item,
           budget_amount: budgetAmount,
           actual_amount: actualAmount,
           variance: variance,
-          execution_rate: parseFloat(executionRate.toFixed(2)),
+          execution_rate: Precision.round2(executionRate),
           status: executionRate > 100 ? 'over_budget' : executionRate > 80 ? 'warning' : 'normal',
         };
       });
 
       // 4. 计算汇总数据
-      const summary = analysisDetails.reduce(
-        (acc, item) => {
-          acc.total_budget += item.budget_amount;
-          acc.total_actual += item.actual_amount;
-          return acc;
-        },
-        { total_budget: 0, total_actual: 0 }
-      );
+      const summary = {
+        total_budget: sumMoney(analysisDetails.map((item) => item.budget_amount)),
+        total_actual: sumMoney(analysisDetails.map((item) => item.actual_amount)),
+      };
 
-      summary.total_variance = summary.total_budget - summary.total_actual;
-      summary.total_execution_rate =
-        summary.total_budget !== 0 ? (summary.total_actual / summary.total_budget) * 100 : 0;
+      summary.total_variance = Precision.sub(summary.total_budget, summary.total_actual);
+      summary.total_execution_rate = Precision.mul(
+        Precision.div(summary.total_actual, summary.total_budget),
+        100
+      );
 
       return {
         budget,

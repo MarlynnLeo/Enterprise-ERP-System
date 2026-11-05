@@ -10,7 +10,7 @@
   <div class="create-page">
     <NavBar title="新建出库单" left-arrow @click-left="$router.go(-1)" />
 
-    <Form @submit="onSubmit">
+    <Form :disabled="formLocked" @submit="onSubmit">
       <CellGroup inset title="基本信息">
         <Field
           v-model="form.outboundTypeLabel"
@@ -43,7 +43,7 @@
             :columns="warehouseOptions"
             :loading="warehouseLoading"
             @cancel="showWarehousePicker = false"
-            @confirm="onWarehouseConfirm"
+            @confirm="selectWarehouse"
           />
         </Popup>
 
@@ -96,11 +96,33 @@
       </CellGroup>
 
       <div class="submit-wrapper">
-        <Button round block type="primary" native-type="submit" :loading="submitting">
+        <Button
+          round
+          block
+          type="primary"
+          native-type="submit"
+          :loading="submitting"
+          :disabled="formLocked"
+        >
           提交出库单
         </Button>
       </div>
     </Form>
+
+    <div v-if="submissionNotice" class="submit-wrapper">
+      <NoticeBar wrapable :text="submissionNotice" />
+      <Button
+        v-if="submissionUncertain"
+        block
+        type="primary"
+        :disabled="submitDisabled"
+        @click="retrySubmission"
+      >
+        核对并继续原提交
+      </Button>
+      <Button v-if="recoveryError" block @click="restoreRecovery">重新读取恢复信息</Button>
+      <Button block @click="router.replace('/inventory/outbound')">查看出库单列表</Button>
+    </div>
 
     <!-- 物料搜索弹窗 -->
     <Popup v-model:show="showMaterialPicker" round position="bottom" :style="{ height: '60%' }">
@@ -133,9 +155,7 @@
 </template>
 
 <script setup>
-import { getBusinessDate } from '@/utils/format'
-
-  import { ref, reactive, onMounted } from 'vue'
+  import { reactive, ref } from 'vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,
@@ -150,98 +170,20 @@ import { getBusinessDate } from '@/utils/format'
     Cell,
     Empty,
     Loading,
+    NoticeBar,
     showToast
   } from 'vant'
   import { inventoryApi } from '@/api'
-  import { extractApiList } from '@/utils/apiHelper'
-  import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { useInventoryCreateForm } from '@/composables/useInventoryCreateForm'
+  import { getBusinessDate } from '@/utils/format'
 
   const router = useRouter()
-  const submitting = ref(false)
-
-  // ==================== 出库类型 ====================
   const showTypePicker = ref(false)
   const typeOptions = [
     { text: '生产领料', value: 'bom_issue' },
     { text: '其他出库', value: 'manual' }
   ]
 
-  // ==================== 仓库选择 ====================
-  const showWarehousePicker = ref(false)
-  const warehouseOptions = ref([])
-  const warehouseLoading = ref(false)
-
-  const loadWarehouses = async () => {
-    warehouseLoading.value = true
-    try {
-      const response = await inventoryApi.getWarehouses()
-      const list = extractApiList(response)
-      warehouseOptions.value = list.map((w) => ({
-        text: w.name || w.warehouseName || '未命名仓库',
-        value: String(w.id)
-      }))
-    } catch (error) {
-      console.error('加载仓库列表失败:', error)
-      warehouseOptions.value = []
-      showToast('仓库列表加载失败，请稍后重试')
-    } finally {
-      warehouseLoading.value = false
-    }
-  }
-
-  // ==================== 物料搜索 ====================
-  const showMaterialPicker = ref(false)
-  const materialKeyword = ref('')
-  const materialList = ref([])
-  const materialLoading = ref(false)
-  const activeMaterialIndex = ref(-1)
-  let searchTimer = null
-
-  const openMaterialPicker = (index) => {
-    activeMaterialIndex.value = index
-    materialKeyword.value = ''
-    materialList.value = []
-    showMaterialPicker.value = true
-  }
-
-  const onMaterialKeywordChange = (val) => {
-    clearTimeout(searchTimer)
-    if (val.length >= 1) {
-      searchTimer = setTimeout(() => searchMaterials(), 400)
-    }
-  }
-
-  const searchMaterials = async () => {
-    if (!materialKeyword.value) return
-    materialLoading.value = true
-    try {
-      const response = await inventoryApi.getMaterials({
-        keyword: materialKeyword.value,
-        page: 1,
-        pageSize: 30
-      })
-      const data = response.data || response
-      const items = data.items || data.list || data.rows || data || []
-      materialList.value = Array.isArray(items) ? items : []
-    } catch (error) {
-      console.error('搜索物料失败:', error)
-      materialList.value = []
-    } finally {
-      materialLoading.value = false
-    }
-  }
-
-  const onMaterialSelect = (mat) => {
-    if (activeMaterialIndex.value >= 0) {
-      form.items[activeMaterialIndex.value].materialId = mat.id
-      form.items[activeMaterialIndex.value].materialName =
-        mat.name || mat.materialName || mat.code || mat.materialCode || '未命名物料'
-      form.items[activeMaterialIndex.value].unitId = mat.unitId || null
-    }
-    showMaterialPicker.value = false
-  }
-
-  // ==================== 表单（纯 camel，后端 inventoryOutboundMap.fromApi） ====================
   const form = reactive({
     outboundTypeLabel: '生产领料',
     outboundType: 'bom_issue',
@@ -251,75 +193,80 @@ import { getBusinessDate } from '@/utils/format'
     remarks: '',
     items: [{ materialId: '', materialName: '', quantity: '', unitId: null }]
   })
+  const {
+    submitting,
+    formLocked,
+    submitDisabled,
+    submissionUncertain,
+    submissionNotice,
+    recoveryError,
+    submit,
+    retrySubmission,
+    restoreRecovery,
+    showWarehousePicker,
+    warehouseOptions,
+    warehouseLoading,
+    selectWarehouse,
+    showMaterialPicker,
+    materialKeyword,
+    materialList,
+    materialLoading,
+    openMaterialPicker,
+    onMaterialKeywordChange,
+    searchMaterials,
+    onMaterialSelect
+  } = useInventoryCreateForm({
+    form,
+    documentType: 'outbound',
+    createDocument: inventoryApi.createOutbound,
+    successMessage: '新建出库单成功',
+    onCreated: () => router.back(),
+    onClosePickers: () => {
+      showTypePicker.value = false
+    }
+  })
 
   const onTypeConfirm = ({ selectedOptions }) => {
+    if (formLocked.value || !selectedOptions?.[0]) return
     form.outboundTypeLabel = selectedOptions[0].text
     form.outboundType = selectedOptions[0].value
     showTypePicker.value = false
   }
 
-  const onWarehouseConfirm = ({ selectedOptions }) => {
-    const warehouseId = Number.parseInt(selectedOptions[0]?.value, 10)
-    if (!Number.isInteger(warehouseId) || warehouseId <= 0) {
-      showToast('请选择有效仓库')
-      return
-    }
-    form.locationName = selectedOptions[0].text
-    form.locationId = warehouseId
-    showWarehousePicker.value = false
-  }
-
   const addItem = () => {
+    if (formLocked.value) return
     form.items.push({ materialId: '', materialName: '', quantity: '', unitId: null })
   }
-
   const removeItem = (index) => {
-    form.items.splice(index, 1)
+    if (!formLocked.value) form.items.splice(index, 1)
   }
 
   const onSubmit = async () => {
+    if (formLocked.value) return
     if (form.items.some((item) => !item.materialId || !item.quantity)) {
       showToast('物料明细填写不完整')
       return
     }
-
     if (!form.locationId) {
       showToast('请选择仓库')
       return
     }
 
-    submitting.value = true
-    try {
-      const payload = {
-        outboundType: form.outboundType,
-        locationId: form.locationId,
-        referenceNo: form.referenceNo || null,
-        remarks: form.remarks,
-        status: 'draft',
-        outboundDate: getBusinessDate(),
-        items: form.items.map((i) => ({
-          materialId: parseInt(i.materialId, 10),
-          quantity: parseFloat(i.quantity),
-          unitId: i.unitId || null,
-          locationId: form.locationId
-        }))
-      }
-
-      await inventoryApi.createOutbound(payload)
-      showToast('新建出库单成功')
-      setTimeout(() => {
-        router.back()
-      }, 1000)
-    } catch (error) {
-      showToast(`提交失败：${getApiErrorMessage(error, '系统错误')}`)
-    } finally {
-      submitting.value = false
-    }
+    await submit({
+      outboundType: form.outboundType,
+      locationId: form.locationId,
+      referenceNo: form.referenceNo || null,
+      remarks: form.remarks,
+      status: 'draft',
+      outboundDate: getBusinessDate(),
+      items: form.items.map((item) => ({
+        materialId: Number(item.materialId),
+        quantity: Number(item.quantity),
+        unitId: item.unitId || null,
+        locationId: form.locationId
+      }))
+    })
   }
-
-  onMounted(() => {
-    loadWarehouses()
-  })
 </script>
 
 <style lang="scss" scoped>

@@ -22,6 +22,11 @@ exports.getDashboardStatistics = async (req, res) => {
       tableAlias: 'pp',
       ownerAlias: 'production_dashboard_plan_owner_scope',
     });
+    const taskScope = await ScopeGuard.applyListScope(req, 'production_task', {
+      tableAlias: 'pt',
+      ownerAlias: 'production_dashboard_task_owner_scope',
+      accessMode: 'read',
+    });
 
     // 生产计划统计 - 查询所有记录的总计，不限制为今天创建
     const [planRows] = await pool.query(
@@ -40,25 +45,33 @@ exports.getDashboardStatistics = async (req, res) => {
     );
 
     // 生产任务统计 - 查询所有记录的总计
-    const [taskRows] = await pool.query(`
+    const [taskRows] = await pool.query(
+      `
       SELECT
         COUNT(*) as total,
-        SUM(CASE WHEN status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END) as completed,
-        SUM(CASE WHEN status = '${PRODUCTION_STATUS_KEYS.IN_PROGRESS}' THEN 1 ELSE 0 END) as in_progress,
-        SUM(CASE WHEN status = '${PRODUCTION_STATUS_KEYS.PENDING}' THEN 1 ELSE 0 END) as pending
-      FROM production_tasks
-      WHERE deleted_at IS NULL
-    `);
+        SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END) as completed,
+        SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.IN_PROGRESS}' THEN 1 ELSE 0 END) as in_progress,
+        SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.PENDING}' THEN 1 ELSE 0 END) as pending
+      FROM production_tasks pt
+      ${taskScope.join}
+      WHERE pt.deleted_at IS NULL${taskScope.where}
+    `,
+      taskScope.params
+    );
 
     // 工序完成统计 - 本月完成的工序数
-    const [processRows] = await pool.query(`
+    const [processRows] = await pool.query(
+      `
       SELECT
         COUNT(*) as total,
         SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END) as completed
       FROM production_processes pp
       JOIN production_tasks pt ON pp.task_id = pt.id AND pt.deleted_at IS NULL
-      WHERE YEAR(pp.created_at) = YEAR(CURDATE()) AND MONTH(pp.created_at) = MONTH(CURDATE())
-    `);
+      ${taskScope.join}
+      WHERE YEAR(pp.created_at) = YEAR(CURDATE()) AND MONTH(pp.created_at) = MONTH(CURDATE())${taskScope.where}
+    `,
+      taskScope.params
+    );
 
     // 生产报工统计 - 总数和今日报工
     const [reportRows] = await pool.query(
@@ -68,8 +81,10 @@ exports.getDashboardStatistics = async (req, res) => {
         SUM(CASE WHEN DATE(pr.report_time) = ? THEN 1 ELSE 0 END) as today
       FROM production_reports pr
       JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
+      ${taskScope.join}
+      WHERE 1 = 1${taskScope.where}
     `,
-      [today]
+      [today, ...taskScope.params]
     );
 
     // 今日生产量（用于质量率计算）
@@ -81,9 +96,10 @@ exports.getDashboardStatistics = async (req, res) => {
         COALESCE(SUM(pr.defective_quantity), 0) as defective_quantity
       FROM production_reports pr
       JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-      WHERE DATE(pr.report_time) = ?
+      ${taskScope.join}
+      WHERE DATE(pr.report_time) = ?${taskScope.where}
     `,
-      [today]
+      [today, ...taskScope.params]
     );
 
     const plans = planRows[0] || { total: 0, completed: 0, in_progress: 0, pending: 0, draft: 0 };
@@ -156,6 +172,11 @@ exports.getDashboardTrends = async (req, res) => {
       tableAlias: 'pp',
       ownerAlias: 'production_dashboard_trend_plan_owner_scope',
     });
+    const taskScope = await ScopeGuard.applyListScope(req, 'production_task', {
+      tableAlias: 'pt',
+      ownerAlias: 'production_dashboard_trend_task_owner_scope',
+      accessMode: 'read',
+    });
 
     logger.info('[生产趋势] 请求参数:', { startDate, endDate, granularity, days });
 
@@ -182,12 +203,13 @@ exports.getDashboardTrends = async (req, res) => {
           SUM(pr.defective_quantity) as defective
         FROM production_reports pr
         JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-        WHERE DATE(pr.report_time) BETWEEN ? AND ?
+        ${taskScope.join}
+        WHERE DATE(pr.report_time) BETWEEN ? AND ?${taskScope.where}
         GROUP BY DATE(pr.report_time)
         ORDER BY date ASC
       `;
 
-      const [rows] = await pool.query(query, [startStr, endStr]);
+      const [rows] = await pool.query(query, [startStr, endStr, ...taskScope.params]);
 
       // 将结果映射为字典，便于补零
       const map = new Map();
@@ -259,11 +281,12 @@ exports.getDashboardTrends = async (req, res) => {
         SELECT DATE(pr.report_time) AS day, COALESCE(SUM(pr.completed_quantity), 0) AS completed
         FROM production_reports pr
         JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-        WHERE YEAR(pr.report_time) = ? AND MONTH(pr.report_time) = ?
+        ${taskScope.join}
+        WHERE YEAR(pr.report_time) = ? AND MONTH(pr.report_time) = ?${taskScope.where}
         GROUP BY DATE(pr.report_time)
         ORDER BY day ASC
       `,
-        [year, month + 1]
+        [year, month + 1, ...taskScope.params]
       );
 
       logger.info('[生产趋势] 完成数据行数:', completedRows.length);
@@ -312,14 +335,18 @@ exports.getDashboardTrends = async (req, res) => {
       );
 
       // 统计完成数量（报工）
-      const [completedRows] = await pool.query(`
+      const [completedRows] = await pool.query(
+        `
         SELECT DATE_FORMAT(pr.report_time, '%Y-%m') AS month, COALESCE(SUM(pr.completed_quantity), 0) AS completed
         FROM production_reports pr
         JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-        WHERE pr.report_time >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH)
+        ${taskScope.join}
+        WHERE pr.report_time >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH)${taskScope.where}
         GROUP BY DATE_FORMAT(pr.report_time, '%Y-%m')
         ORDER BY month ASC
-      `);
+      `,
+        taskScope.params
+      );
 
       const planMap = new Map(planRows.map((r) => [r.month, Number(r.planned) || 0]));
       const completedMap = new Map(completedRows.map((r) => [r.month, Number(r.completed) || 0]));

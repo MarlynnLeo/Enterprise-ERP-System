@@ -14,46 +14,26 @@ const { DOCUMENT_LINK_TYPES: DocType } = require('../constants/documentLinkTypes
 const BudgetControlService = require('../services/business/BudgetControlService');
 const VoucherReversalService = require('../services/finance/VoucherReversalService');
 const { DOCUMENT_TYPES } = require('../constants/financeConstants');
-const { currentDateString, toLocalDateString } = require('../utils/dateUtils');
+const { currentDateString } = require('../utils/dateUtils');
 const { isTruthyFlag } = require('../utils/finance/settlementMath');
-
-function toDateString(value) {
-  if (!value) return currentDateString();
-  return toLocalDateString(value);
-}
+const { requirePositiveMoney: normalizePositiveAmount } = require('../utils/money');
+const { normalizeDateInput } = require('./finance/helpers');
+const {
+  getAccountIdByCode,
+  getOpenPeriodIdByDate,
+  linkDocumentToVoucher,
+} = require('../services/finance/postingContext');
+const { safeParseId } = require('../utils/safeParseId');
+const BusinessError = require('../utils/BusinessError');
 
 function validateBusinessDate(value, fieldName) {
-  const dateString = toDateString(value);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateString)) {
-    throw new Error(`${fieldName}格式必须为YYYY-MM-DD`);
-  }
-  const [year, month, day] = dateString.split('-').map(Number);
-  const parsed = new Date(Date.UTC(year, month - 1, day));
-  if (
-    parsed.getUTCFullYear() !== year ||
-    parsed.getUTCMonth() + 1 !== month ||
-    parsed.getUTCDate() !== day
-  ) {
-    throw new Error(`${fieldName}不是有效日期`);
-  }
-  return dateString;
-}
-
-function normalizePositiveAmount(value, fieldName) {
-  const amount = Number.parseFloat(value);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new Error(`${fieldName}必须大于0`);
-  }
-  return Math.round(amount * 100) / 100;
+  const date = value === undefined || value === null || value === '' ? currentDateString() : value;
+  return normalizeDateInput(date, fieldName);
 }
 
 function normalizeOptionalPositiveInteger(value, fieldName) {
   if (value === undefined || value === null || value === '') return null;
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    throw new Error(`${fieldName}必须是正整数`);
-  }
-  return parsed;
+  return safeParseId(value, fieldName);
 }
 
 async function getCostCenterDepartmentId(connection, costCenterId) {
@@ -63,7 +43,7 @@ async function getCostCenterDepartmentId(connection, costCenterId) {
     [costCenterId]
   );
   if (rows.length === 0) {
-    throw new Error('成本中心不存在或已停用');
+    throw new BusinessError('成本中心不存在或已停用');
   }
   return rows[0].department_id || null;
 }
@@ -71,14 +51,6 @@ async function getCostCenterDepartmentId(connection, costCenterId) {
 async function generateExpensePaymentTransactionNumber(connection) {
   const { CodeGenerators } = require('../utils/codeGenerator');
   return await CodeGenerators.generateExpensePaymentCode(connection);
-}
-
-async function getEntryNumberById(connection, entryId) {
-  if (!entryId) return null;
-  const [entries] = await connection.execute('SELECT entry_number FROM gl_entries WHERE id = ?', [
-    entryId,
-  ]);
-  return entries[0]?.entry_number || null;
 }
 
 async function linkExpensePaymentDocuments({
@@ -90,45 +62,42 @@ async function linkExpensePaymentDocuments({
   glEntryId,
   createdBy,
 }) {
-  if (bankTransactionId) {
-    await DocumentLinkService.tryAutoLink(
-      DocType.EXPENSE,
-      expenseId,
-      expense.expense_number,
-      DocType.BANK_TRANSACTION,
-      bankTransactionId,
-      bankTransactionNumber,
-      createdBy || null,
-      connection
-    );
-  }
-
-  if (!glEntryId) return;
-
-  const glEntryNumber = await getEntryNumberById(connection, glEntryId);
-  await DocumentLinkService.tryAutoLink(
-    DocType.EXPENSE,
-    expenseId,
-    expense.expense_number,
-    DocType.FINANCE_VOUCHER,
-    glEntryId,
-    glEntryNumber,
-    createdBy || null,
+  await DocumentLinkService.createLink(
+    {
+      source_type: DocType.EXPENSE,
+      source_id: expenseId,
+      source_code: expense.expense_number,
+      target_type: DocType.BANK_TRANSACTION,
+      target_id: bankTransactionId,
+      target_code: bankTransactionNumber,
+      link_type: 'generate',
+      created_by: createdBy || null,
+    },
     connection
   );
 
-  if (bankTransactionId) {
-    await DocumentLinkService.tryAutoLink(
-      DocType.BANK_TRANSACTION,
-      bankTransactionId,
-      bankTransactionNumber,
-      DocType.FINANCE_VOUCHER,
-      glEntryId,
-      glEntryNumber,
-      createdBy || null,
-      connection
-    );
-  }
+  const glEntryNumber = await linkDocumentToVoucher(
+    connection,
+    DocType.EXPENSE,
+    expenseId,
+    expense.expense_number,
+    glEntryId,
+    createdBy || null
+  );
+
+  await DocumentLinkService.createLink(
+    {
+      source_type: DocType.BANK_TRANSACTION,
+      source_id: bankTransactionId,
+      source_code: bankTransactionNumber,
+      target_type: DocType.FINANCE_VOUCHER,
+      target_id: glEntryId,
+      target_code: glEntryNumber,
+      link_type: 'generate',
+      created_by: createdBy || null,
+    },
+    connection
+  );
 }
 
 async function getExistingExpensePaymentResult(connection, expense) {
@@ -937,6 +906,7 @@ const expenseModel = {
    * 包含：银行交易记录、银行余额更新、会计凭证生成
    */
   async payExpense(id, paymentData) {
+    const expenseId = safeParseId(id, '费用ID');
     const connection = await db.pool.getConnection();
     try {
       await connection.beginTransaction();
@@ -944,10 +914,10 @@ const expenseModel = {
       // 1. 验证费用状态
       const [current] = await connection.execute(
         'SELECT id, expense_number, category_id, title, amount, expense_date, payee, invoice_number, description, attachment_path, status, submitted_by, submitted_at, approved_by, approved_at, approval_remark, paid_at, payment_bank_account_id, payment_transaction_id, created_by, created_at, updated_at, dingtalk_instance_id, dingtalk_status, dingtalk_result, dingtalk_submit_time, deleted_at FROM expenses WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
-        [id]
+        [expenseId]
       );
       if (!current[0]) {
-        throw new Error('费用记录不存在');
+        throw new BusinessError('费用记录不存在');
       }
       if (current[0].status === 'paid') {
         const existingPayment = await getExistingExpensePaymentResult(connection, current[0]);
@@ -958,32 +928,30 @@ const expenseModel = {
         throw new Error('费用已付款，但缺少关联银行流水，请先修复数据');
       }
       if (current[0].status !== 'approved') {
-        throw new Error('只有已审批的费用可以付款');
+        throw new BusinessError('只有已审批的费用可以付款');
       }
       const expense = current[0];
       const paymentDate = validateBusinessDate(paymentData.payment_date, '付款日期');
 
       // 2. 验证银行账户
-      if (!paymentData.bank_account_id) {
-        throw new Error('请选择付款账户');
-      }
+      const bankAccountId = safeParseId(paymentData.bank_account_id, '付款账户ID');
       const [bankAccounts] = await connection.execute(
         'SELECT id, account_number, account_name, bank_name, branch_name, currency_code, current_balance, opening_balance, account_type, is_active, contact_person, contact_phone, notes, created_at, updated_at, created_by, updated_by, last_transaction_date FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE',
-        [paymentData.bank_account_id]
+        [bankAccountId]
       );
       if (bankAccounts.length === 0) {
-        throw new Error('付款账户不存在或已停用');
+        throw new BusinessError('付款账户不存在或已停用');
       }
       const bankAccount = bankAccounts[0];
 
       if (String(bankAccount.currency_code || 'CNY').toUpperCase() !== 'CNY') {
-        throw new Error('费用按人民币记账，当前不能使用非人民币账户付款');
+        throw new BusinessError('费用按人民币记账，当前不能使用非人民币账户付款');
       }
 
       // 检查余额是否足够
       const expenseAmount = normalizePositiveAmount(expense.amount, '费用金额');
       if (parseFloat(bankAccount.current_balance) < expenseAmount) {
-        throw new Error(
+        throw new BusinessError(
           `账户余额不足，当前余额: ${bankAccount.current_balance}, 需付款: ${expense.amount}`
         );
       }
@@ -1001,7 +969,7 @@ const expenseModel = {
         [expense.expense_number]
       );
       if (existingBankTransactions.length > 0) {
-        throw new Error(
+        throw new BusinessError(
           `费用付款银行流水已存在，不能重复付款: ${existingBankTransactions[0].transaction_number}`
         );
       }
@@ -1017,13 +985,13 @@ const expenseModel = {
         [expense.expense_number, DOCUMENT_TYPES.EXPENSE]
       );
       if (existingVoucherEntries.length > 0) {
-        throw new Error(
+        throw new BusinessError(
           `费用付款凭证已存在，不能重复付款: ${existingVoucherEntries[0].entry_number}`
         );
       }
 
       // 3. 生成交易流水号
-      const txNumber = await generateExpensePaymentTransactionNumber(connection, paymentDate);
+      const txNumber = await generateExpensePaymentTransactionNumber(connection);
 
       // 4. 创建银行交易记录
       const [bankTransactionResult] = await connection.execute(
@@ -1033,7 +1001,7 @@ const expenseModel = {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           txNumber,
-          paymentData.bank_account_id,
+          bankAccountId,
           paymentDate,
           '费用', // 交易类型
           expenseAmount,
@@ -1046,9 +1014,6 @@ const expenseModel = {
         ]
       );
       const bankTransactionId = bankTransactionResult.insertId;
-      let glEntryId = null;
-      let expenseAccountId = null;
-      let budgetControlResult = null;
       const costCenterId = normalizeOptionalPositiveInteger(
         paymentData.cost_center_id,
         '成本中心ID'
@@ -1066,7 +1031,7 @@ const expenseModel = {
       const newBalance = parseFloat(bankAccount.current_balance) - expenseAmount;
       await connection.execute(
         'UPDATE bank_accounts SET current_balance = current_balance - ?, last_transaction_date = ? WHERE id = ?',
-        [expenseAmount, paymentDate, paymentData.bank_account_id]
+        [expenseAmount, paymentDate, bankAccountId]
       );
 
       // 6. 更新费用状态
@@ -1077,140 +1042,97 @@ const expenseModel = {
                 payment_bank_account_id = ?,
                 payment_transaction_id = ?
                 WHERE id = ?`,
-        [paymentDate, paymentData.bank_account_id, bankTransactionId, id]
+        [paymentDate, bankAccountId, bankTransactionId, expenseId]
       );
 
-      // 7. 生成会计凭证（如果需要）
-      try {
-        const financeModel = require('./finance');
+      // 7. 同事务生成付款凭证，并校验科目和开放期间
+      const financeModel = require('./finance');
+      const [categories] = await connection.execute(
+        'SELECT id, name, code, parent_id, description, status, sort_order, created_at, updated_at, gl_account_code, deleted_at FROM expense_categories WHERE id = ?',
+        [expense.category_id]
+      );
+      const { accountingConfig } = require('../config/accountingConfig');
+      await accountingConfig.loadFromDatabase(db);
+      const debitAccountCode =
+        categories[0]?.gl_account_code || accountingConfig.getAccountCode('ADMIN_EXPENSE');
+      const creditAccountCode = accountingConfig.getAccountCode('BANK_DEPOSIT');
+      const expenseAccountId = await getAccountIdByCode(connection, debitAccountCode, '费用');
+      const bankAccountGlId = await getAccountIdByCode(connection, creditAccountCode, '银行存款');
 
-        // 获取费用类型以确定借方科目
-        const [categories] = await connection.execute(
-          'SELECT id, name, code, parent_id, description, status, sort_order, created_at, updated_at, gl_account_code, deleted_at FROM expense_categories WHERE id = ?',
-          [expense.category_id]
-        );
-
-        // 使用 accountingConfig 获取科目编码，避免硬编码
-        const { accountingConfig } = require('../config/accountingConfig');
-        await accountingConfig.loadFromDatabase(db);
-        let debitAccountCode = accountingConfig.getAccountCode('ADMIN_EXPENSE'); // 管理费用
-        if (categories.length > 0 && categories[0].gl_account_code) {
-          debitAccountCode = categories[0].gl_account_code;
-        }
-        const creditAccountCode = accountingConfig.getAccountCode('BANK_DEPOSIT');
-
-        // 查找对应的借方科目
-        const [debitAccounts] = await connection.execute(
-          'SELECT id FROM gl_accounts WHERE account_code = ? AND is_active = 1',
-          [debitAccountCode]
-        );
-
-        // 查找银行存款科目
-        const [creditAccounts] = await connection.execute(
-          'SELECT id FROM gl_accounts WHERE account_code = ? AND is_active = 1',
-          [creditAccountCode]
-        );
-
-        if (debitAccounts.length > 0 && creditAccounts.length > 0) {
-          // A department budget must reject an unassigned expense before the
-          // GL auxiliary validator obscures the actionable cost-center error.
-          if (!budgetDepartmentId) {
-            const budgetCheck = await BudgetControlService.checkBudgetAvailability(
-              debitAccounts[0].id,
-              null,
-              expenseAmount,
-              paymentDate,
-              connection
-            );
-            if (budgetCheck.budget && !budgetCheck.available) throw new Error(budgetCheck.reason);
-          }
-          // 获取当前会计期间
-          const [periods] = await connection.execute(
-            `SELECT id FROM gl_periods
-             WHERE start_date <= ? AND end_date >= ? AND is_closed = 0
-             ORDER BY start_date DESC LIMIT 1`,
-            [paymentDate, paymentDate]
-          );
-
-          if (periods.length > 0) {
-            const entryData = {
-              entry_date: paymentDate,
-              posting_date: paymentDate,
-              document_type: DOCUMENT_TYPES.EXPENSE,
-              document_number: expense.expense_number,
-              period_id: periods[0].id,
-              description: `费用付款: ${expense.title}`,
-              // created_by 必须是用户 ID（数字）；禁止写 'system' 字符串
-              created_by:
-                paymentData.created_by ||
-                paymentData.paid_by ||
-                expense.approved_by ||
-                expense.created_by ||
-                null,
-              status: 'posted',
-              is_posted: 1,
-            };
-
-            const entryItems = [
-              {
-                account_id: debitAccounts[0].id,
-                debit_amount: expenseAmount,
-                credit_amount: 0,
-                cost_center_id: costCenterId,
-                department_id: budgetDepartmentId,
-                description: `费用: ${expense.title}`,
-              },
-              {
-                account_id: creditAccounts[0].id,
-                debit_amount: 0,
-                credit_amount: expenseAmount,
-                description: `银行付款: ${bankAccount.account_name}`,
-              },
-            ];
-
-            expenseAccountId = debitAccounts[0].id;
-            glEntryId = await financeModel.createEntry(entryData, entryItems, connection);
-            await connection.execute('UPDATE bank_transactions SET gl_entry_id = ? WHERE id = ?', [
-              glEntryId,
-              bankTransactionId,
-            ]);
-            logger.info(`[费用付款] 会计凭证已生成: ${expense.expense_number}`);
-          } else {
-            throw new Error(`没有开放的会计期间，无法生成费用付款凭证: ${expense.expense_number}`);
-          }
-        } else {
-          throw new Error(
-            `会计科目缺失，无法生成费用付款凭证: 借方科目(${debitAccountCode || '未配置'})找到${debitAccounts.length}个, 贷方科目(${creditAccountCode || '未配置'})找到${creditAccounts.length}个`
-          );
-        }
-      } catch (entryError) {
-        logger.error(`[费用付款] 会计凭证生成失败: ${entryError.message}`);
-        throw new Error(`费用付款凭证生成失败: ${entryError.message}`, { cause: entryError });
-      }
-
-      if (expenseAccountId) {
-        budgetControlResult = await BudgetControlService.executeBudgetControl(
-          {
-            accountId: expenseAccountId,
-            departmentId: budgetDepartmentId,
-            amount: expenseAmount,
-            date: paymentDate,
-            documentType: 'expense_payment',
-            documentId: id,
-            documentNo: expense.expense_number,
-            glEntryId,
-            description: `费用付款: ${expense.title}`,
-            userId: paymentData.created_by || null,
-            skipIfNoBudget: true,
-          },
+      // 先提示缺失的预算归属，避免 GL 辅助核算错误掩盖具体原因。
+      if (!budgetDepartmentId) {
+        const budgetCheck = await BudgetControlService.checkBudgetAvailability(
+          expenseAccountId,
+          null,
+          expenseAmount,
+          paymentDate,
           connection
         );
+        if (budgetCheck.budget && !budgetCheck.available) {
+          throw new BusinessError(budgetCheck.reason);
+        }
       }
+      const periodId = await getOpenPeriodIdByDate(connection, paymentDate);
+      const entryData = {
+        entry_date: paymentDate,
+        posting_date: paymentDate,
+        document_type: DOCUMENT_TYPES.EXPENSE,
+        document_number: expense.expense_number,
+        period_id: periodId,
+        description: `费用付款: ${expense.title}`,
+        created_by:
+          paymentData.created_by ||
+          paymentData.paid_by ||
+          expense.approved_by ||
+          expense.created_by ||
+          null,
+        status: 'posted',
+        is_posted: 1,
+      };
+      const entryItems = [
+        {
+          account_id: expenseAccountId,
+          debit_amount: expenseAmount,
+          credit_amount: 0,
+          cost_center_id: costCenterId,
+          department_id: budgetDepartmentId,
+          description: `费用: ${expense.title}`,
+        },
+        {
+          account_id: bankAccountGlId,
+          debit_amount: 0,
+          credit_amount: expenseAmount,
+          description: `银行付款: ${bankAccount.account_name}`,
+        },
+      ];
+      const glEntryId = await financeModel.createEntry(entryData, entryItems, connection);
+      await connection.execute('UPDATE bank_transactions SET gl_entry_id = ? WHERE id = ?', [
+        glEntryId,
+        bankTransactionId,
+      ]);
+      logger.info(`[费用付款] 会计凭证已生成: ${expense.expense_number}`);
+
+      const budgetControlResult = await BudgetControlService.executeBudgetControl(
+        {
+          accountId: expenseAccountId,
+          departmentId: budgetDepartmentId,
+          amount: expenseAmount,
+          date: paymentDate,
+          documentType: 'expense_payment',
+          documentId: expenseId,
+          documentNo: expense.expense_number,
+          glEntryId,
+          description: `费用付款: ${expense.title}`,
+          userId: paymentData.created_by || null,
+          skipIfNoBudget: true,
+        },
+        connection
+      );
 
       await linkExpensePaymentDocuments({
         connection,
         expense,
-        expenseId: id,
+        expenseId,
         bankTransactionId,
         bankTransactionNumber: txNumber,
         glEntryId,
@@ -1219,7 +1141,7 @@ const expenseModel = {
 
       await connection.commit();
       logger.info(
-        `[费用付款] 付款成功: 费用ID=${id}, 金额=${expenseAmount}, 银行账户余额=${newBalance}`
+        `[费用付款] 付款成功: 费用ID=${expenseId}, 金额=${expenseAmount}, 银行账户余额=${newBalance}`
       );
 
       return {

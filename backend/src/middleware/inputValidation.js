@@ -7,7 +7,12 @@
 const validator = require('validator');
 const { logger } = require('../utils/logger');
 const { ResponseHandler } = require('../utils/responseHandler');
-const { SQL_FIELD_MODES, containsSQLInjection, getSQLFieldMode } = require('./inputSecurityPolicy');
+const {
+  SQL_FIELD_MODES,
+  containsSQLInjection,
+  getSQLFieldMode,
+  isOpaqueAIField,
+} = require('./inputSecurityPolicy');
 
 const sendInputError = (res, message, errorCode, statusCode = 400, details = null) => {
   const error = details ? { details } : null;
@@ -82,6 +87,7 @@ const ROUTE_SANITIZE_FIELD_BYPASSES = [
 const pathLeaf = (path) =>
   String(path || '')
     .split('.')
+    .filter((segment) => !/^\d+$/.test(segment))
     .pop();
 
 /**
@@ -128,6 +134,7 @@ const sanitizeObject = (obj, depth = 0, maxDepth = 10, currentKey = '', requestP
   }
 
   if (typeof obj === 'string') {
+    if (isOpaqueAIField(requestPath, currentKey)) return obj;
     const normalizedValue = normalizeLegacySlashEntities(obj);
     // 跳过文件路径等特殊字段
     if (shouldSkipSanitize(currentKey, normalizedValue, requestPath)) {
@@ -137,7 +144,9 @@ const sanitizeObject = (obj, depth = 0, maxDepth = 10, currentKey = '', requestP
   }
 
   if (Array.isArray(obj)) {
-    return obj.map((item) => sanitizeObject(item, depth + 1, maxDepth, currentKey, requestPath));
+    return obj.map((item, index) =>
+      sanitizeObject(item, depth + 1, maxDepth, `${currentKey}.${index}`, requestPath)
+    );
   }
 
   if (obj !== null && typeof obj === 'object') {
@@ -168,17 +177,17 @@ const validateAndSanitizeInput = (req, res, next) => {
 
     // 清理请求体
     if (req.body && Object.keys(req.body).length > 0) {
-      req.body = sanitizeObject(req.body, 0, 10, '', requestPath);
+      req.body = sanitizeObject(req.body, 0, 10, 'body', requestPath);
     }
 
     // 清理查询参数
     if (req.query && Object.keys(req.query).length > 0) {
-      req.query = sanitizeObject(req.query, 0, 10, '', requestPath);
+      req.query = sanitizeObject(req.query, 0, 10, 'query', requestPath);
     }
 
     // 清理URL参数
     if (req.params && Object.keys(req.params).length > 0) {
-      req.params = sanitizeObject(req.params, 0, 10, '', requestPath);
+      req.params = sanitizeObject(req.params, 0, 10, 'params', requestPath);
     }
 
     next();
@@ -391,9 +400,9 @@ const detectSQLInjection = (req, res, next) => {
   };
 
   // 检查请求体、查询参数和URL参数
-  if (checkInput(req.body || {})) return;
-  if (checkInput(req.query || {})) return;
-  if (checkInput(req.params || {})) return;
+  if (checkInput(req.body || {}, 'body')) return;
+  if (checkInput(req.query || {}, 'query')) return;
+  if (checkInput(req.params || {}, 'params')) return;
 
   next();
 };

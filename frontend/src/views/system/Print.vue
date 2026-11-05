@@ -61,7 +61,7 @@
       </FinanceQueryCard>
 
     <!-- 表格区域 -->
-    <el-card class="data-card journal-card">
+    <el-card class="data-card">
       <BusinessTable title="打印管理" :loading="loadingTemplates" :batch-actions="batchActions" :batch-loading="savingTemplate || deletingTemplate" :batch-refresh="fetchPrintTemplates"
         :data="printTemplates"
         class="w-full"

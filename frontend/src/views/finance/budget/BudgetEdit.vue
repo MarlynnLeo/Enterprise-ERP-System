@@ -398,7 +398,7 @@ const initializeForm = async () => {
   }
 };
 watch(budgetIdentity, initializeForm, { immediate: true, flush: 'sync' });
-onMounted(() => { Promise.all([fetchDepartments(), fetchAccounts()]); });
+onMounted(async () => { await Promise.allSettled([fetchDepartments(), fetchAccounts()]); });
 onBeforeUnmount(() => { loadVersion++; });
 </script>
 

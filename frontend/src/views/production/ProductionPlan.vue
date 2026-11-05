@@ -1581,7 +1581,7 @@ onBeforeUnmount(() => {
   <div class="module-page production-plan-container"
     v-loading="planDetailLoading && !planDetailVisible"
     element-loading-text="正在加载计划详情">
-    <PageHeader title="生产计划管理" subtitle="统筹产能排期与物料协调">
+    <PageHeader title="生产计划" subtitle="统筹产能排期与物料协调">
       <template #actions>
         <el-button type="primary" :icon="Plus" @click="showCreateModal" v-permission="'production:plans:create'">新建生产计划</el-button>
       </template>

@@ -33,11 +33,14 @@
                 v-for="item in productOptions"
                 :key="item.id"
                 :label="`${item.code} - ${item.name}${item.specs || item.specification ? ' (' + (item.specs || item.specification) + ')' : ''}`"
-                :value="item.id">
+                :value="item.id"
+              >
                 <div class="flex items-center justify-between gap-8">
                   <span class="font-weight-700">{{ item.code }}</span>
                   <span class="text-muted text-sm">{{ item.name }}</span>
-                  <span class="text-muted text-xs" v-if="item.specs || item.specification">{{ item.specs || item.specification }}</span>
+                  <span class="text-muted text-xs" v-if="item.specs || item.specification">{{
+                    item.specs || item.specification
+                  }}</span>
                 </div>
               </el-option>
             </el-select>
@@ -46,20 +49,14 @@
         <el-col :span="12">
           <el-form-item label="BOM版本" prop="version">
             <template v-if="isEditMode">
-              <el-input
-                v-model="form.version"
-                disabled
-              />
+              <el-input v-model="form.version" disabled />
               <div class="text-sm text-warning mt-4">
                 <el-icon class="icon-inline"><InfoFilled /></el-icon>
                 保存时版本号将自动升级
               </div>
             </template>
             <template v-else>
-              <el-input
-                v-model="form.version"
-                placeholder="请输入版本号，如：V1.1"
-                clearable />
+              <el-input v-model="form.version" placeholder="请输入版本号，如：V1.1" clearable />
             </template>
           </el-form-item>
         </el-col>
@@ -82,9 +79,7 @@
             <el-button type="primary">选择文件</el-button>
           </template>
           <template #tip>
-            <div class="el-upload__tip">
-              支持上传图片(jpg/jpeg/png)或PDF文件，大小不超过10MB
-            </div>
+            <div class="el-upload__tip">支持上传图片(jpg/jpeg/png)或PDF文件，大小不超过10MB</div>
           </template>
         </el-upload>
       </el-form-item>
@@ -96,7 +91,12 @@
         @close="showImageViewer = false"
       />
       <el-form-item label="备注">
-        <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="请输入备注"></el-input>
+        <el-input
+          v-model="form.remark"
+          type="textarea"
+          :rows="2"
+          placeholder="请输入备注"
+        ></el-input>
       </el-form-item>
       <!-- BOM明细 -->
       <el-divider content-position="center">BOM明细</el-divider>
@@ -136,14 +136,17 @@
                   loading-text="搜索中..."
                 >
                   <el-option
-                    v-for="item in (scope.row.materialOptions || [])"
+                    v-for="item in scope.row.materialOptions || []"
                     :key="item.id"
                     :label="item.code"
-                    :value="item.code">
+                    :value="item.code"
+                  >
                     <div class="flex items-center justify-between gap-8">
                       <span class="font-weight-700">{{ item.code }}</span>
                       <span class="text-muted text-sm">{{ item.name }}</span>
-                      <span class="text-muted text-xs" v-if="item.specs || item.specification">{{ item.specs || item.specification }}</span>
+                      <span class="text-muted text-xs" v-if="item.specs || item.specification">{{
+                        item.specs || item.specification
+                      }}</span>
                     </div>
                   </el-option>
                 </el-select>
@@ -154,7 +157,10 @@
             <template #header>
               <div class="flex items-center justify-center gap-4">
                 <span>关键件</span>
-                <el-tooltip content="标记为核心/重点追溯物料，将在详情与追溯中重点高亮展示" placement="top">
+                <el-tooltip
+                  content="标记为核心/重点追溯物料，将在详情与追溯中重点高亮展示"
+                  placement="top"
+                >
                   <el-icon class="cursor-pointer text-muted"><InfoFilled /></el-icon>
                 </el-tooltip>
               </div>
@@ -195,7 +201,10 @@
             <template #header>
               <div class="flex items-center gap-4">
                 <span>基数</span>
-                <el-tooltip content="每多少个成品消耗该用量。如普通物料填1；40个装一箱的外箱填40" placement="top">
+                <el-tooltip
+                  content="每多少个成品消耗该用量。如普通物料填1；40个装一箱的外箱填40"
+                  placement="top"
+                >
                   <el-icon class="cursor-pointer text-muted"><InfoFilled /></el-icon>
                 </el-tooltip>
               </div>
@@ -219,11 +228,10 @@
           </el-table-column>
           <el-table-column label="备注" min-width="120" show-overflow-tooltip>
             <template #default="scope">
-              <el-input  v-model="scope.row.remark" placeholder="备注" clearable ></el-input>
+              <el-input v-model="scope.row.remark" placeholder="备注" clearable></el-input>
             </template>
           </el-table-column>
         </el-table>
-
       </div>
     </el-form>
     <template #footer>
@@ -269,7 +277,7 @@
             v-model="pickerSearchKeyword"
             placeholder="请输入物料编码或品名定位相关物料"
             clearable
-            style="max-width: 320px;"
+            style="max-width: 320px"
             @keyup.enter="handlePickerSearch"
             @clear="handlePickerSearch"
           >
@@ -277,7 +285,12 @@
               <el-icon><Search /></el-icon>
             </template>
           </el-input>
-          <el-button type="primary" :icon="Search" @click="handlePickerSearch" :loading="pickerLoading">
+          <el-button
+            type="primary"
+            :icon="Search"
+            @click="handlePickerSearch"
+            :loading="pickerLoading"
+          >
             定位 / 查询
           </el-button>
           <el-button @click="handlePickerReset">重置</el-button>
@@ -311,7 +324,13 @@
             <span>{{ row.specs || row.specification || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="unitName" label="单位" width="70" align="center" show-overflow-tooltip>
+        <el-table-column
+          prop="unitName"
+          label="单位"
+          width="70"
+          align="center"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span>{{ row.unitName || '-' }}</span>
           </template>
@@ -320,9 +339,7 @@
 
       <!-- 分页栏 -->
       <div class="flex items-center justify-between mt-12">
-        <div class="text-xs text-muted">
-          共 {{ pickerTotal }} 条相关物料（按编码顺序排列）
-        </div>
+        <div class="text-xs text-muted">共 {{ pickerTotal }} 条相关物料（按编码顺序排列）</div>
         <el-pagination
           v-model:current-page="pickerPage"
           v-model:page-size="pickerPageSize"
@@ -340,7 +357,11 @@
     <template #footer>
       <div class="flex justify-end gap-10">
         <el-button @click="materialPickerVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="!pickerSelectedRow" @click="handlePickerConfirmSelected">
+        <el-button
+          type="primary"
+          :disabled="!pickerSelectedRow"
+          @click="handlePickerConfirmSelected"
+        >
           确认选择
         </el-button>
       </div>
@@ -348,56 +369,57 @@
   </AppDialog>
 </template>
 <script setup>
-import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
-import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { ref, reactive, computed, watch, nextTick } from 'vue'
-import { Plus, Delete, InfoFilled, Search } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus/es/components/message/index'
-import { ElImageViewer } from 'element-plus/es/components/image-viewer/index'
-import { materialApi } from '@/api/material'
-import { bomApi } from '@/api/bom'
-import { commonApi } from '@/api/common'
-import { parseListData, parsePaginatedData, parseResponseData } from '@/utils/responseParser'
-import { buildResourceUrl } from '@/config/app'
-import { isPreviewableAttachmentImage } from '@/utils/attachmentPreview'
-import { BOM_DIALOG_WIDTH } from '@/constants/bom'
-import { getApiErrorMessage } from '@/utils/errorHandler'
-import { useDialogFormSession } from '@/composables/useDialogFormSession'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
+import { getThemeDefaultPageSize } from '@/utils/themePageSize';
+import { ref, reactive, computed, watch, nextTick } from 'vue';
+import { Plus, Delete, InfoFilled, Search } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus/es/components/message/index';
+import { ElImageViewer } from 'element-plus/es/components/image-viewer/index';
+import { materialApi } from '@/api/material';
+import { bomApi } from '@/api/bom';
+import { commonApi } from '@/api/common';
+import { parseListData, parsePaginatedData, parseResponseData } from '@/utils/responseParser';
+import { buildResourceUrl } from '@/config/app';
+import { isPreviewableAttachmentImage } from '@/utils/attachmentPreview';
+import { BOM_DIALOG_WIDTH } from '@/constants/bom';
+import { assignBomWbs } from '@/utils/bomStructure';
+import { getApiErrorMessage } from '@/utils/errorHandler';
+import { useDialogFormSession } from '@/composables/useDialogFormSession';
 const props = defineProps({
   modelValue: Boolean,
   editData: {
     type: Object,
-    default: null
+    default: null,
   },
-  title: String
-})
-const emit = defineEmits(['update:modelValue', 'success'])
-const formRef = ref(null)
-const bomTableRef = ref(null)
-const { submitting, beginSubmission, captureSession, invalidate } = useDialogFormSession(props)
-let versionRequest = 0
-let productRequest = 0
-let pickerRequest = 0
-const isEditMode = computed(() => !!props.editData)
-const selectedDetailRows = ref([])
-const loadingProducts = ref(false)
-const productOptions = ref([])
-const fileList = ref([])
-const showImageViewer = ref(false)
-const previewList = ref([])
+  title: String,
+});
+const emit = defineEmits(['update:modelValue', 'success']);
+const formRef = ref(null);
+const bomTableRef = ref(null);
+const { submitting, beginSubmission, captureSession, invalidate } = useDialogFormSession(props);
+let versionRequest = 0;
+let productRequest = 0;
+let pickerRequest = 0;
+const isEditMode = computed(() => !!props.editData);
+const selectedDetailRows = ref([]);
+const loadingProducts = ref(false);
+const productOptions = ref([]);
+const fileList = ref([]);
+const showImageViewer = ref(false);
+const previewList = ref([]);
 
 // 选择物料对话框状态
-const materialPickerVisible = ref(false)
-const pickerTargetRow = ref(null)
-const pickerSearchKeyword = ref('')
-const pickerTableData = ref([])
-const pickerLoading = ref(false)
-const pickerTotal = ref(0)
-const pickerPage = ref(1)
-const pickerPageSize = ref(getThemeDefaultPageSize(50))
-const pickerSelectedRow = ref(null)
-const pickerInputRef = ref(null)
-const pickerTableRef = ref(null)
+const materialPickerVisible = ref(false);
+const pickerTargetRow = ref(null);
+const pickerSearchKeyword = ref('');
+const pickerTableData = ref([]);
+const pickerLoading = ref(false);
+const pickerTotal = ref(0);
+const pickerPage = ref(1);
+const pickerPageSize = ref(getThemeDefaultPageSize(50));
+const pickerSelectedRow = ref(null);
+const pickerInputRef = ref(null);
+const pickerTableRef = ref(null);
 
 const form = reactive({
   id: '',
@@ -405,67 +427,65 @@ const form = reactive({
   version: '',
   remark: '',
   details: [], // 扁平数组，包含 parent_id
-  attachment: null
-})
+  attachment: null,
+});
 const rules = {
-  productId: [
-    { required: true, message: '请选择产品', trigger: 'change' }
-  ],
-  version: [
-    { required: true, message: '请输入版本号', trigger: 'blur' }
-  ]
-}
+  productId: [{ required: true, message: '请选择产品', trigger: 'change' }],
+  version: [{ required: true, message: '请输入版本号', trigger: 'blur' }],
+};
 const handleClose = () => {
-  if (submitting.value || !props.modelValue) return
-  invalidate()
-  emit('update:modelValue', false)
-}
+  if (submitting.value || !props.modelValue) return;
+  invalidate();
+  emit('update:modelValue', false);
+};
 const handleVisibilityChange = (visible) => {
-  if (!visible) handleClose()
-  else emit('update:modelValue', true)
-}
+  if (!visible) handleClose();
+  else emit('update:modelValue', true);
+};
 const clearDetailSelection = () => {
-  selectedDetailRows.value = []
-  nextTick(() => bomTableRef.value?.clearSelection?.())
-}
+  selectedDetailRows.value = [];
+  nextTick(() => bomTableRef.value?.clearSelection?.());
+};
 const resetForm = () => {
-  if (formRef.value) formRef.value.resetFields()
-  form.id = ''
-  form.productId = ''
-  form.version = 'V1.1'
-  form.remark = ''
-  form.details = []
-  form.attachment = null
-  fileList.value = []
-  productOptions.value = []
-  loadingProducts.value = false
-  materialPickerVisible.value = false
-  pickerTargetRow.value = null
-  pickerTableData.value = []
-  pickerSelectedRow.value = null
-  pickerLoading.value = false
-  showImageViewer.value = false
-  clearDetailSelection()
-}
+  if (formRef.value) formRef.value.resetFields();
+  form.id = '';
+  form.productId = '';
+  form.version = 'V1.1';
+  form.remark = '';
+  form.details = [];
+  form.attachment = null;
+  fileList.value = [];
+  productOptions.value = [];
+  loadingProducts.value = false;
+  materialPickerVisible.value = false;
+  pickerTargetRow.value = null;
+  pickerTableData.value = [];
+  pickerSelectedRow.value = null;
+  pickerLoading.value = false;
+  showImageViewer.value = false;
+  clearDetailSelection();
+};
 const initForm = (data) => {
-  form.id = data.id || ''
-  form.productId = data.productId || ''
-  form.version = data.version || ''
-  form.remark = data.remark || ''
-  form.attachment = data.attachment || null
+  form.id = data.id || '';
+  form.productId = data.productId || '';
+  form.version = data.version || '';
+  form.remark = data.remark || '';
+  form.attachment = data.attachment || null;
 
   if (data.attachment) {
-    fileList.value = [{
-      name: data.attachment.split('/').pop() || '附件文件',
-      url: data.attachment
-    }]
+    fileList.value = [
+      {
+        name: data.attachment.split('/').pop() || '附件文件',
+        url: data.attachment,
+      },
+    ];
   } else {
-    fileList.value = []
+    fileList.value = [];
   }
 
   // 处理明细
   if (data.details && Array.isArray(data.details)) {
-    form.details = data.details.map(d => ({
+    form.details = data.details.map((d) => ({
       ...d,
       materialId: d.materialId ?? d.material_id ?? null,
       materialCode: d.materialCode ?? d.material_code ?? '',
@@ -475,222 +495,227 @@ const initForm = (data) => {
       unitId: d.unitId ?? d.unit_id ?? null,
       unitName: d.unitName ?? d.unit_name ?? '',
       quantity: d.quantity != null ? d.quantity : 1,
-      baseQuantity: Number(d.baseQuantity ?? d.base_quantity) > 0 ? Number(d.baseQuantity ?? d.base_quantity) : 1,
+      baseQuantity:
+        Number(d.baseQuantity ?? d.base_quantity) > 0
+          ? Number(d.baseQuantity ?? d.base_quantity)
+          : 1,
       isCritical: Boolean(d.isCritical || Number(d.isCritical) === 1),
       remark: d.remark || '',
       parentId: d.parentId ?? d.parent_id ?? 0,
       level: d.level || 1,
       children: [],
-      materialOptions: []
-    }))
+      materialOptions: [],
+    }));
   } else {
-    form.details = []
+    form.details = [];
   }
-  clearDetailSelection()
+  clearDetailSelection();
   if (data.productId) {
-    productOptions.value = [{
-      id: data.productId,
-      code: data.productCode,
-      name: data.productName,
-      specs: data.productSpecs
-    }]
+    productOptions.value = [
+      {
+        id: data.productId,
+        code: data.productCode,
+        name: data.productName,
+        specs: data.productSpecs,
+      },
+    ];
   }
-}
+};
 // 产品搜索
 const searchProducts = async (query) => {
-  if (submitting.value || !props.modelValue) return
-  const request = ++productRequest
-  const isCurrent = captureSession()
-  const canApply = () => isCurrent() && request === productRequest && !submitting.value
+  if (submitting.value || !props.modelValue) return;
+  const request = ++productRequest;
+  const isCurrent = captureSession();
+  const canApply = () => isCurrent() && request === productRequest && !submitting.value;
   if (query) {
-    loadingProducts.value = true
+    loadingProducts.value = true;
     try {
       const res = await materialApi.getMaterials({
         keyword: query,
         page: 1,
-        pageSize: 20
-      })
-      if (!canApply()) return
-      productOptions.value = parseListData(res)
+        pageSize: 20,
+      });
+      if (!canApply()) return;
+      productOptions.value = parseListData(res);
     } catch (error) {
-      if (!canApply()) return
-      console.error('搜索产品失败:', error)
-      productOptions.value = []
+      if (!canApply()) return;
+      console.error('搜索产品失败:', error);
+      productOptions.value = [];
     } finally {
-      if (canApply()) loadingProducts.value = false
+      if (canApply()) loadingProducts.value = false;
     }
   } else if (form.productId) {
-    const current = productOptions.value.find((item) => Number(item.id) === Number(form.productId))
-    productOptions.value = current ? [current] : productOptions.value
+    const current = productOptions.value.find((item) => Number(item.id) === Number(form.productId));
+    productOptions.value = current ? [current] : productOptions.value;
   }
-}
+};
 
 /** 根据已有 BOM 计算下一版本号 V1.1 → V1.2 */
 const calcNextVersion = (versions = []) => {
-  let maxMajor = 1
-  let maxMinor = 0
-  let found = false
+  let maxMajor = 1;
+  let maxMinor = 0;
+  let found = false;
   for (const v of versions) {
-    const match = String(v || '').match(/V(\d+)\.(\d+)/i)
+    const match = String(v || '').match(/V(\d+)\.(\d+)/i);
     if (match) {
-      found = true
-      const major = parseInt(match[1], 10)
-      const minor = parseInt(match[2], 10)
+      found = true;
+      const major = parseInt(match[1], 10);
+      const minor = parseInt(match[2], 10);
       if (major > maxMajor || (major === maxMajor && minor > maxMinor)) {
-        maxMajor = major
-        maxMinor = minor
+        maxMajor = major;
+        maxMinor = minor;
       }
     }
   }
-  if (!found) return 'V1.1'
-  return `V${maxMajor}.${maxMinor + 1}`
-}
+  if (!found) return 'V1.1';
+  return `V${maxMajor}.${maxMinor + 1}`;
+};
 
 const getNextBomVersion = async (productId) => {
-  const res = await bomApi.getBoms({ product_id: productId, page: 1, pageSize: 100 })
-  return calcNextVersion(parseListData(res).map(bom => bom.version).filter(Boolean))
-}
+  const res = await bomApi.getBoms({ product_id: productId, page: 1, pageSize: 100 });
+  return calcNextVersion(
+    parseListData(res)
+      .map((bom) => bom.version)
+      .filter(Boolean)
+  );
+};
 
 /** 选择产品后自动建议未占用的版本号，避免 uk_product_version 冲突 */
 const handleProductChange = async (productId) => {
-  if (!productId || isEditMode.value || submitting.value || !props.modelValue) return
-  const request = ++versionRequest
-  const isCurrent = captureSession()
-  const previousVersion = form.version
-  const canApply = () => isCurrent() && request === versionRequest && !submitting.value && form.productId === productId && form.version === previousVersion
+  if (!productId || isEditMode.value || submitting.value || !props.modelValue) return;
+  const request = ++versionRequest;
+  const isCurrent = captureSession();
+  const previousVersion = form.version;
+  const canApply = () =>
+    isCurrent() &&
+    request === versionRequest &&
+    !submitting.value &&
+    form.productId === productId &&
+    form.version === previousVersion;
   try {
-    const version = await getNextBomVersion(productId)
-    if (canApply()) form.version = version
+    const version = await getNextBomVersion(productId);
+    if (canApply()) form.version = version;
   } catch (e) {
-    if (!canApply()) return
-    console.error('获取产品已有BOM版本失败:', e)
+    if (!canApply()) return;
+    console.error('获取产品已有BOM版本失败:', e);
     // 失败时保留当前版本，提交时由后端校验
   }
-}
+};
 // 附件处理
 const handleAttachmentChange = (uploadFile, _uploadFiles) => {
-  if (submitting.value) return
-  form.attachment = uploadFile.raw
-  fileList.value = [uploadFile]
-}
+  if (submitting.value) return;
+  form.attachment = uploadFile.raw;
+  fileList.value = [uploadFile];
+};
 const handleAttachmentRemove = (_file, _uploadFiles) => {
-  if (submitting.value) return
-  form.attachment = null
-  fileList.value = []
-}
+  if (submitting.value) return;
+  form.attachment = null;
+  fileList.value = [];
+};
 const isImage = (url) => {
-  return isPreviewableAttachmentImage({ url })
-}
+  return isPreviewableAttachmentImage({ url });
+};
 const isPdf = (url) => {
-  if (!url) return false
-  return url.toLowerCase().endsWith('.pdf')
-}
+  if (!url) return false;
+  return url.toLowerCase().endsWith('.pdf');
+};
 
 const buildAttachmentUrl = (url) => {
-  if (!url) return ''
-  const fullUrl = buildResourceUrl(url)
-  if (!fullUrl) return ''
-  return /^https?:\/\//i.test(fullUrl) ? fullUrl : `${window.location.origin}${fullUrl}`
-}
+  if (!url) return '';
+  const fullUrl = buildResourceUrl(url);
+  if (!fullUrl) return '';
+  return /^https?:\/\//i.test(fullUrl) ? fullUrl : `${window.location.origin}${fullUrl}`;
+};
 
 const handlePreview = async (file) => {
-  if (!file.url && !file.raw) return
+  if (!file.url && !file.raw) return;
 
   if (file.raw) {
     // 根本解决：不使用 window.open 直接打开 Blob URL 导致下载变为 uid.htm
     // 如果是未上传的本地文件，直接用原生方式读取供预览
-    const url = URL.createObjectURL(file.raw)
+    const url = URL.createObjectURL(file.raw);
     if (isPreviewableAttachmentImage({ name: file.name, type: file.raw.type })) {
-      previewList.value = [url]
-      showImageViewer.value = true
+      previewList.value = [url];
+      showImageViewer.value = true;
     } else {
       // 提示用户可以自行查看或在上传后预览
-      ElMessage.info('本地文件请在提交保存后，在详情页进行完整预览或下载')
+      ElMessage.info('本地文件请在提交保存后，在详情页进行完整预览或下载');
     }
-    return
+    return;
   }
 
   // 已有文件
-  const url = buildAttachmentUrl(file.url)
+  const url = buildAttachmentUrl(file.url);
   if (!url) {
-    ElMessage.warning('附件地址不可用')
-    return
+    ElMessage.warning('附件地址不可用');
+    return;
   }
-  const fileName = file.name || file.url.split('/').pop() || 'attachment'
+  const fileName = file.name || file.url.split('/').pop() || 'attachment';
   if (isImage(fileName)) {
-    previewList.value = [url]
-    showImageViewer.value = true
+    previewList.value = [url];
+    showImageViewer.value = true;
   } else if (isPdf(fileName)) {
-    window.open(url, '_blank')
+    window.open(url, '_blank');
   } else {
     // 根本解决：采用二进制下载文件，防止跨域或强制转 HTML 问题
     try {
-      const response = await commonApi.downloadResource(url)
-      const blob = new Blob([response.data])
-      const downloadUrl = window.URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = downloadUrl
-      link.download = fileName
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      window.URL.revokeObjectURL(downloadUrl)
+      const response = await commonApi.downloadResource(url);
+      const blob = new Blob([response.data]);
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(downloadUrl);
     } catch {
-      ElMessage.error('无法直接下载预览文件，尝试新窗口打开')
-      window.open(url, '_blank')
+      ElMessage.error('无法直接下载预览文件，尝试新窗口打开');
+      window.open(url, '_blank');
     }
   }
-}
+};
 // 上传文件到服务器 (根源解决)
 const uploadFile = async (fileObj) => {
-  const formData = new FormData()
-  formData.append('file', fileObj)
+  const formData = new FormData();
+  formData.append('file', fileObj);
   try {
-    const res = await commonApi.uploadFile(formData)
-    return res?.data?.url || res?.url
+    const res = await commonApi.uploadFile(formData);
+    return res?.data?.url || res?.url;
   } catch (error) {
-    console.error('上传文件失败:', error)
-    return null
+    console.error('上传文件失败:', error);
+    return null;
   }
-}
+};
 // BOM明细相关逻辑
-const getParentId = (item) => item?.parentId ?? item?.parent_id ?? 0
+const getParentId = (item) => item?.parentId ?? item?.parent_id ?? 0;
 const bomDetailsTree = computed(() => {
-  if (!form.details || form.details.length === 0) return []
-  const itemMap = new Map()
-  const tree = []
-  form.details.forEach(item => {
-    item.children = []
-    itemMap.set(String(item.id), item)
-  })
-  form.details.forEach(item => {
-    const parentId = getParentId(item)
+  if (!form.details || form.details.length === 0) return [];
+  const itemMap = new Map();
+  const tree = [];
+  form.details.forEach((item) => {
+    item.children = [];
+    itemMap.set(String(item.id), item);
+  });
+  form.details.forEach((item) => {
+    const parentId = getParentId(item);
     if (parentId && parentId !== 0 && parentId !== '0') {
-      const parent = itemMap.get(String(parentId))
+      const parent = itemMap.get(String(parentId));
       if (parent) {
-        parent.children.push(item)
+        parent.children.push(item);
       } else {
-        tree.push(item)
+        tree.push(item);
       }
     } else {
-      tree.push(item)
+      tree.push(item);
     }
-  })
-  const assignWBS = (nodes, prefix = '') => {
-    nodes.forEach((node, index) => {
-      const currentWBS = prefix ? `${prefix}.${index + 1}` : `${index + 1}`
-      node.wbs = currentWBS
-      if (node.children && node.children.length > 0) {
-        assignWBS(node.children, currentWBS)
-      }
-    })
-  }
-  assignWBS(tree)
-  return tree
-})
+  });
+  assignBomWbs(tree);
+  return tree;
+});
 const addDetail = () => {
-  if (submitting.value || !props.modelValue) return
-  const newId = `temp_${globalThis.crypto?.randomUUID?.() || `${Date.now()}_${performance.now()}`}`
+  if (submitting.value || !props.modelValue) return;
+  const newId = `temp_${globalThis.crypto?.randomUUID?.() || `${Date.now()}_${performance.now()}`}`;
   form.details.push({
     id: newId,
     parentId: 0,
@@ -707,22 +732,25 @@ const addDetail = () => {
     isCritical: false,
     remark: '',
     children: [], // 用于树形展示
-    materialOptions: [] // 用于搜索缓存
-  })
+    materialOptions: [], // 用于搜索缓存
+  });
   nextTick(() => {
-    const tableEl = bomTableRef.value?.$el
+    const tableEl = bomTableRef.value?.$el;
     if (tableEl) {
-      const scrollWrap = tableEl.querySelector('.el-scrollbar__wrap') || tableEl.closest('.el-dialog__body') || tableEl.closest('.app-dialog__body')
+      const scrollWrap =
+        tableEl.querySelector('.el-scrollbar__wrap') ||
+        tableEl.closest('.el-dialog__body') ||
+        tableEl.closest('.app-dialog__body');
       if (scrollWrap) {
-        scrollWrap.scrollTo({ top: scrollWrap.scrollHeight, behavior: 'smooth' })
+        scrollWrap.scrollTo({ top: scrollWrap.scrollHeight, behavior: 'smooth' });
       }
     }
-  })
-  clearDetailSelection()
-}
+  });
+  clearDetailSelection();
+};
 const addSubDetailForRow = (row) => {
-  if (!row || submitting.value || !props.modelValue) return
-  const newId = `temp_${globalThis.crypto?.randomUUID?.() || `${Date.now()}_${performance.now()}`}`
+  if (!row || submitting.value || !props.modelValue) return;
+  const newId = `temp_${globalThis.crypto?.randomUUID?.() || `${Date.now()}_${performance.now()}`}`;
   form.details.push({
     id: newId,
     parentId: row.id,
@@ -739,298 +767,316 @@ const addSubDetailForRow = (row) => {
     isCritical: false,
     remark: '',
     children: [],
-    materialOptions: []
-  })
-  clearDetailSelection()
-}
+    materialOptions: [],
+  });
+  clearDetailSelection();
+};
 const handleDetailSelectionChange = (selection) => {
-  selectedDetailRows.value = selection
-}
+  selectedDetailRows.value = selection;
+};
 const removeSelectedDetails = () => {
-  if (submitting.value || selectedDetailRows.value.length === 0) return
+  if (submitting.value || selectedDetailRows.value.length === 0) return;
 
-  const idsToRemove = new Set(selectedDetailRows.value.map(row => String(row.id)))
-  let changed = true
+  const idsToRemove = new Set(selectedDetailRows.value.map((row) => String(row.id)));
+  let changed = true;
   while (changed) {
-    changed = false
-    form.details.forEach(detail => {
+    changed = false;
+    form.details.forEach((detail) => {
       if (idsToRemove.has(String(getParentId(detail))) && !idsToRemove.has(String(detail.id))) {
-        idsToRemove.add(String(detail.id))
-        changed = true
+        idsToRemove.add(String(detail.id));
+        changed = true;
       }
-    })
+    });
   }
 
-  const newDetails = form.details.filter(d => !idsToRemove.has(String(d.id)))
-  form.details.splice(0, form.details.length, ...newDetails)
-  clearDetailSelection()
-}
+  const newDetails = form.details.filter((d) => !idsToRemove.has(String(d.id)));
+  form.details.splice(0, form.details.length, ...newDetails);
+  clearDetailSelection();
+};
 const searchMaterialsForRow = async (query, row) => {
   if (query) {
-    row.loading = true
+    row.loading = true;
     try {
       const res = await materialApi.getMaterials({
         keyword: query,
         page: 1,
-        pageSize: 20
-      })
-      row.materialOptions = parseListData(res)
+        pageSize: 20,
+      });
+      row.materialOptions = parseListData(res);
     } catch (error) {
-      console.error('搜索物料失败:', error)
-      row.materialOptions = []
+      console.error('搜索物料失败:', error);
+      row.materialOptions = [];
     } finally {
-      row.loading = false
+      row.loading = false;
     }
   } else {
-    row.materialOptions = []
+    row.materialOptions = [];
   }
-}
+};
 const clearMaterialRow = (row) => {
-  row.materialCode = ''
-  row.materialId = null
-  row.materialName = ''
-  row.materialSpecs = ''
-  row.unitId = null
-  row.unitName = ''
-}
+  row.materialCode = '';
+  row.materialId = null;
+  row.materialName = '';
+  row.materialSpecs = '';
+  row.unitId = null;
+  row.unitName = '';
+};
 
 const handleMaterialCodeChangeByRow = async (val, row) => {
-  if (submitting.value || !props.modelValue) return
-  const isCurrent = captureSession()
-  const material = row.materialOptions?.find(m => m.code === val)
+  if (submitting.value || !props.modelValue) return;
+  const isCurrent = captureSession();
+  const material = row.materialOptions?.find((m) => m.code === val);
   if (material) {
-    const productId = form.productId
-    const canApply = () => isCurrent() && !submitting.value && form.details.includes(row) && row.materialId === material.id && form.productId === productId
-    row.materialId = material.id
-    row.materialName = material.name
-    row.materialSpecs = material.specs || material.specification || ''
+    const productId = form.productId;
+    const canApply = () =>
+      isCurrent() &&
+      !submitting.value &&
+      form.details.includes(row) &&
+      row.materialId === material.id &&
+      form.productId === productId;
+    row.materialId = material.id;
+    row.materialName = material.name;
+    row.materialSpecs = material.specs || material.specification || '';
     // 列表接口可能缺 unit_id：用 unit_id / unitId，没有则稍后按物料详情补
-    row.unitId = material.unitId ?? material.unitId ?? null
-    row.unitName = material.unitName || material.unit || ''
+    row.unitId = material.unitId ?? material.unitId ?? null;
+    row.unitName = material.unitName || material.unit || '';
 
     // 若单位缺失，拉一次物料详情补齐（避免提交 500）
     if (!row.unitId && material.id) {
       try {
-        const detailRes = await materialApi.getMaterial(material.id)
-        if (!canApply()) return
-        const detail = parseResponseData(detailRes, material) || material
-        row.unitId = detail.unitId ?? detail.unitId ?? null
-        row.unitName = detail.unitName || detail.unit || row.unitName || ''
+        const detailRes = await materialApi.getMaterial(material.id);
+        if (!canApply()) return;
+        const detail = parseResponseData(detailRes, material) || material;
+        row.unitId = detail.unitId ?? detail.unitId ?? null;
+        row.unitName = detail.unitName || detail.unit || row.unitName || '';
       } catch (e) {
-        console.error('补齐物料单位失败:', e)
+        console.error('补齐物料单位失败:', e);
       }
     }
 
     if (productId && material.id && canApply()) {
       try {
-        const res = await bomApi.detectCircularReference(productId, material.id)
-        if (!canApply()) return
-        const result = parseResponseData(res, {})
+        const res = await bomApi.detectCircularReference(productId, material.id);
+        if (!canApply()) return;
+        const result = parseResponseData(res, {});
         if (result.hasCircle) {
-          ElMessage.error(`检测到循环引用！路径: ${result.path}，该物料不能添加到此BOM`)
-          clearMaterialRow(row)
+          ElMessage.error(`检测到循环引用！路径: ${result.path}，该物料不能添加到此BOM`);
+          clearMaterialRow(row);
         }
       } catch (error) {
-        console.error('检测BOM循环引用失败:', error)
+        console.error('检测BOM循环引用失败:', error);
       }
     }
   }
-}
+};
 
 // 打开选择物料对话框（支持根据当前输入模糊定位或查看上下相邻编码）
 const openMaterialPicker = (row) => {
-  if (submitting.value || !props.modelValue || !row || !form.details.includes(row)) return
-  pickerTargetRow.value = row
-  pickerSearchKeyword.value = row?.materialCode || ''
-  pickerPage.value = 1
-  pickerSelectedRow.value = null
-  materialPickerVisible.value = true
-  fetchPickerMaterials()
-}
+  if (submitting.value || !props.modelValue || !row || !form.details.includes(row)) return;
+  pickerTargetRow.value = row;
+  pickerSearchKeyword.value = row?.materialCode || '';
+  pickerPage.value = 1;
+  pickerSelectedRow.value = null;
+  materialPickerVisible.value = true;
+  fetchPickerMaterials();
+};
 
 const onMaterialPickerOpened = () => {
   nextTick(() => {
-    pickerInputRef.value?.focus?.()
-  })
-}
+    pickerInputRef.value?.focus?.();
+  });
+};
 
 const fetchPickerMaterials = async () => {
-  if (submitting.value || !props.modelValue || !materialPickerVisible.value) return
-  const request = ++pickerRequest
-  const isCurrent = captureSession()
-  const canApply = () => isCurrent() && request === pickerRequest && materialPickerVisible.value && !submitting.value
-  pickerLoading.value = true
+  if (submitting.value || !props.modelValue || !materialPickerVisible.value) return;
+  const request = ++pickerRequest;
+  const isCurrent = captureSession();
+  const canApply = () =>
+    isCurrent() && request === pickerRequest && materialPickerVisible.value && !submitting.value;
+  pickerLoading.value = true;
   try {
     const res = await materialApi.getMaterials({
       keyword: pickerSearchKeyword.value?.trim() || undefined,
       page: pickerPage.value,
       pageSize: pickerPageSize.value,
-      status: 1
-    })
-    if (!canApply()) return
-    const { list, total } = parsePaginatedData(res)
-    pickerTableData.value = Array.isArray(list) ? list : []
-    pickerTotal.value = Number(total) || 0
+      status: 1,
+    });
+    if (!canApply()) return;
+    const { list, total } = parsePaginatedData(res);
+    pickerTableData.value = Array.isArray(list) ? list : [];
+    pickerTotal.value = Number(total) || 0;
 
     // 默认高亮第一条或精确匹配的那一条
     if (pickerTableData.value.length > 0) {
-      const keyword = pickerSearchKeyword.value?.trim()
-      const match = keyword ? pickerTableData.value.find(m => m.code === keyword) : null
-      const target = match || pickerTableData.value[0]
-      pickerSelectedRow.value = target
+      const keyword = pickerSearchKeyword.value?.trim();
+      const match = keyword ? pickerTableData.value.find((m) => m.code === keyword) : null;
+      const target = match || pickerTableData.value[0];
+      pickerSelectedRow.value = target;
       nextTick(() => {
-        if (canApply()) pickerTableRef.value?.setCurrentRow?.(target)
-      })
+        if (canApply()) pickerTableRef.value?.setCurrentRow?.(target);
+      });
     } else {
-      pickerSelectedRow.value = null
+      pickerSelectedRow.value = null;
     }
   } catch (error) {
-    if (!canApply()) return
-    console.error('获取物料列表失败:', error)
-    pickerTableData.value = []
-    pickerTotal.value = 0
-    pickerSelectedRow.value = null
+    if (!canApply()) return;
+    console.error('获取物料列表失败:', error);
+    pickerTableData.value = [];
+    pickerTotal.value = 0;
+    pickerSelectedRow.value = null;
   } finally {
-    if (canApply()) pickerLoading.value = false
+    if (canApply()) pickerLoading.value = false;
   }
-}
+};
 
 const handlePickerSizeChange = (size) => {
-  pickerPageSize.value = size
-  pickerPage.value = 1
-  return fetchPickerMaterials()
-}
+  pickerPageSize.value = size;
+  pickerPage.value = 1;
+  return fetchPickerMaterials();
+};
 
 const handlePickerSearch = () => {
-  pickerPage.value = 1
-  fetchPickerMaterials()
-}
+  pickerPage.value = 1;
+  fetchPickerMaterials();
+};
 
 const handlePickerReset = () => {
-  pickerSearchKeyword.value = ''
-  pickerPage.value = 1
-  fetchPickerMaterials()
-}
+  pickerSearchKeyword.value = '';
+  pickerPage.value = 1;
+  fetchPickerMaterials();
+};
 
 const handlePickerCurrentRowChange = (row) => {
   if (row) {
-    pickerSelectedRow.value = row
+    pickerSelectedRow.value = row;
   }
-}
+};
 
 const handlePickerConfirmRow = async (row) => {
-  if (!row || !pickerTargetRow.value || submitting.value || !materialPickerVisible.value) return
-  const isCurrent = captureSession()
-  const target = pickerTargetRow.value
-  const productId = form.productId
-  const canApply = () => isCurrent() && !submitting.value && materialPickerVisible.value && pickerTargetRow.value === target && form.details.includes(target) && target.materialId === row.id && form.productId === productId
-  target.materialId = row.id
-  target.materialCode = row.code
-  target.materialName = row.name
-  target.materialSpecs = row.specs || row.specification || ''
-  target.unitId = row.unitId ?? null
-  target.unitName = row.unitName || ''
+  if (!row || !pickerTargetRow.value || submitting.value || !materialPickerVisible.value) return;
+  const isCurrent = captureSession();
+  const target = pickerTargetRow.value;
+  const productId = form.productId;
+  const canApply = () =>
+    isCurrent() &&
+    !submitting.value &&
+    materialPickerVisible.value &&
+    pickerTargetRow.value === target &&
+    form.details.includes(target) &&
+    target.materialId === row.id &&
+    form.productId === productId;
+  target.materialId = row.id;
+  target.materialCode = row.code;
+  target.materialName = row.name;
+  target.materialSpecs = row.specs || row.specification || '';
+  target.unitId = row.unitId ?? null;
+  target.unitName = row.unitName || '';
 
   // 将选择的物料放到该行的备选列表中，保证 el-select 正常回显
-  if (!target.materialOptions) target.materialOptions = []
-  if (!target.materialOptions.some(m => m.id === row.id || m.code === row.code)) {
-    target.materialOptions.unshift(row)
+  if (!target.materialOptions) target.materialOptions = [];
+  if (!target.materialOptions.some((m) => m.id === row.id || m.code === row.code)) {
+    target.materialOptions.unshift(row);
   }
 
   // 若单位缺失，拉一次物料详情补齐
   if (!target.unitId && row.id) {
     try {
-      const detailRes = await materialApi.getMaterial(row.id)
-      if (!canApply()) return
-      const detail = parseResponseData(detailRes, row) || row
-      target.unitId = detail.unitId ?? detail.unit_id ?? null
-      target.unitName = detail.unitName || detail.unit || target.unitName || ''
+      const detailRes = await materialApi.getMaterial(row.id);
+      if (!canApply()) return;
+      const detail = parseResponseData(detailRes, row) || row;
+      target.unitId = detail.unitId ?? detail.unit_id ?? null;
+      target.unitName = detail.unitName || detail.unit || target.unitName || '';
     } catch (e) {
-      console.error('补齐物料单位失败:', e)
+      console.error('补齐物料单位失败:', e);
     }
   }
 
   if (productId && row.id && canApply()) {
     try {
-      const res = await bomApi.detectCircularReference(productId, row.id)
-      if (!canApply()) return
-      const result = parseResponseData(res, {})
+      const res = await bomApi.detectCircularReference(productId, row.id);
+      if (!canApply()) return;
+      const result = parseResponseData(res, {});
       if (result.hasCircle) {
-        ElMessage.error(`检测到循环引用！路径: ${result.path}，该物料不能添加到此BOM`)
-        clearMaterialRow(target)
-        return
+        ElMessage.error(`检测到循环引用！路径: ${result.path}，该物料不能添加到此BOM`);
+        clearMaterialRow(target);
+        return;
       }
     } catch (error) {
-      console.error('检测BOM循环引用失败:', error)
+      console.error('检测BOM循环引用失败:', error);
     }
   }
 
-  if (!canApply()) return
-  materialPickerVisible.value = false
-  ElMessage.success(`已选择物料: ${row.code} (${row.name})`)
-}
+  if (!canApply()) return;
+  materialPickerVisible.value = false;
+  ElMessage.success(`已选择物料: ${row.code} (${row.name})`);
+};
 
 const handlePickerConfirmSelected = () => {
   if (pickerSelectedRow.value) {
-    handlePickerConfirmRow(pickerSelectedRow.value)
+    handlePickerConfirmRow(pickerSelectedRow.value);
   } else {
-    ElMessage.warning('请先选择一个物料')
+    ElMessage.warning('请先选择一个物料');
   }
-}
+};
 // 提交表单 (根源解决核心: 在提交业务数据之前上传物理文件)
 const submitForm = async () => {
-  if (!formRef.value) return
-  const submission = beginSubmission()
-  if (!submission) return
-  loadingProducts.value = false
+  if (!formRef.value) return;
+  const submission = beginSubmission();
+  if (!submission) return;
+  loadingProducts.value = false;
   try {
-    const valid = await formRef.value.validate().catch(() => false)
-    if (!valid || !submission.isCurrent()) return
-    const draft = { ...form, details: form.details.map(detail => ({ ...detail })) }
+    const valid = await formRef.value.validate().catch(() => false);
+    if (!valid || !submission.isCurrent()) return;
+    const draft = { ...form, details: form.details.map((detail) => ({ ...detail })) };
     if (draft.details.length === 0) {
-      ElMessage.warning('请至少添加一条BOM明细')
-      return
+      ElMessage.warning('请至少添加一条BOM明细');
+      return;
     }
 
-    if (draft.details.some(detail => !detail.materialId || !detail.materialCode || !detail.quantity)) {
-      ElMessage.warning('请补全物料编码和用量信息')
-      return
+    if (
+      draft.details.some((detail) => !detail.materialId || !detail.materialCode || !detail.quantity)
+    ) {
+      ElMessage.warning('请补全物料编码和用量信息');
+      return;
     }
 
     // 补齐单位只修改本次保存的快照，避免旧请求改动另一个窗口。
     for (const detail of draft.details) {
       if (detail.materialId && (!detail.unitId || Number(detail.unitId) <= 0)) {
         try {
-          const response = await materialApi.getMaterial(detail.materialId)
-          if (!submission.isCurrent()) return
-          const material = parseResponseData(response, {}) || {}
-          detail.unitId = material.unitId ?? material.unit_id ?? null
+          const response = await materialApi.getMaterial(detail.materialId);
+          if (!submission.isCurrent()) return;
+          const material = parseResponseData(response, {}) || {};
+          detail.unitId = material.unitId ?? material.unit_id ?? null;
         } catch {
           // 后端按物料主数据或默认单位补全。
         }
       }
-      if (!submission.isCurrent()) return
+      if (!submission.isCurrent()) return;
     }
 
     if (draft.attachment instanceof File || draft.attachment?.constructor?.name === 'File') {
-      const uploadedUrl = await uploadFile(draft.attachment)
-      if (!submission.isCurrent()) return
+      const uploadedUrl = await uploadFile(draft.attachment);
+      if (!submission.isCurrent()) return;
       if (!uploadedUrl) {
-        ElMessage.error('附件上传失败，请移除或重试')
-        return
+        ElMessage.error('附件上传失败，请移除或重试');
+        return;
       }
-      form.attachment = uploadedUrl
-      fileList.value = [{ name: draft.attachment.name, url: uploadedUrl }]
-      draft.attachment = uploadedUrl
+      form.attachment = uploadedUrl;
+      fileList.value = [{ name: draft.attachment.name, url: uploadedUrl }];
+      draft.attachment = uploadedUrl;
     }
 
     const refreshVersion = async () => {
-      try { draft.version = await getNextBomVersion(draft.productId) }
-      catch (error) { if (submission.isCurrent()) console.error('获取产品已有BOM版本失败:', error) }
-      if (submission.isCurrent()) form.version = draft.version
-    }
-    if (!draft.id && draft.productId) await refreshVersion()
-    if (!submission.isCurrent()) return
+      try {
+        draft.version = await getNextBomVersion(draft.productId);
+      } catch (error) {
+        if (submission.isCurrent()) console.error('获取产品已有BOM版本失败:', error);
+      }
+      if (submission.isCurrent()) form.version = draft.version;
+    };
+    if (!draft.id && draft.productId) await refreshVersion();
+    if (!submission.isCurrent()) return;
 
     const buildPayload = () => ({
       productId: Number(draft.productId),
@@ -1038,7 +1084,7 @@ const submitForm = async () => {
       remark: draft.remark || null,
       status: draft.status !== undefined && draft.status !== '' ? Number(draft.status) : 1,
       attachment: draft.attachment,
-      details: draft.details.map(detail => ({
+      details: draft.details.map((detail) => ({
         id: detail.id,
         parent_id: detail.parentId ?? 0,
         level: detail.level || 1,
@@ -1053,43 +1099,49 @@ const submitForm = async () => {
         unit_id: detail.unitId != null && Number(detail.unitId) > 0 ? Number(detail.unitId) : null,
         remark: detail.remark || null,
       })),
-    })
+    });
 
     if (draft.id) {
-      await bomApi.updateBom(draft.id, buildPayload())
+      await bomApi.updateBom(draft.id, buildPayload());
     } else {
       try {
-        await bomApi.createBom(buildPayload())
+        await bomApi.createBom(buildPayload());
       } catch (error) {
-        const message = error?.response?.data?.message || error?.message || ''
-        if (!/已存在版本|Duplicate entry|不能重复|uk_product_version/i.test(message)) throw error
-        await refreshVersion()
-        if (!submission.isCurrent()) return
-        ElMessage.warning(`版本号冲突，已自动改为 ${draft.version} 并重试`)
-        await bomApi.createBom(buildPayload())
+        const message = error?.response?.data?.message || error?.message || '';
+        if (!/已存在版本|Duplicate entry|不能重复|uk_product_version/i.test(message)) throw error;
+        await refreshVersion();
+        if (!submission.isCurrent()) return;
+        ElMessage.warning(`版本号冲突，已自动改为 ${draft.version} 并重试`);
+        await bomApi.createBom(buildPayload());
       }
     }
-    if (!submission.isCurrent()) return
-    ElMessage.success(draft.id ? '更新成功' : `创建成功（版本 ${draft.version}）`)
-    submitting.value = false
-    handleClose()
-    emit('success')
+    if (!submission.isCurrent()) return;
+    ElMessage.success(draft.id ? '更新成功' : `创建成功（版本 ${draft.version}）`);
+    submitting.value = false;
+    handleClose();
+    emit('success');
   } catch (error) {
-    if (!submission.isCurrent()) return
-    console.error('提交失败:', error)
-    ElMessage.error(getApiErrorMessage(error, '操作失败').replace(/^创建BOM失败:\s*/, ''))
+    if (!submission.isCurrent()) return;
+    console.error('提交失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '操作失败').replace(/^创建BOM失败:\s*/, ''));
   } finally {
-    submission.finish()
+    submission.finish();
   }
-}
+};
 
-watch([() => props.modelValue, () => props.editData], ([visible, data]) => {
-  if (!visible) return
-  resetForm()
-  if (visible && data) initForm(data)
-  const isCurrent = captureSession()
-  nextTick(() => { if (isCurrent()) formRef.value?.clearValidate?.() })
-}, { immediate: true, deep: true })
+watch(
+  [() => props.modelValue, () => props.editData],
+  ([visible, data]) => {
+    if (!visible) return;
+    resetForm();
+    if (visible && data) initForm(data);
+    const isCurrent = captureSession();
+    nextTick(() => {
+      if (isCurrent()) formRef.value?.clearValidate?.();
+    });
+  },
+  { immediate: true, deep: true }
+);
 </script>
 <style scoped>
 .bom-details {

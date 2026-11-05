@@ -351,6 +351,9 @@ const updateUserProfile = async (req, res) => {
     if (error.code === 'PROFILE_FIELD_INVALID') {
       return ResponseHandler.error(res, error.message, 'VALIDATION_ERROR', 400);
     }
+    if (error.code === 'PROFILE_USER_NOT_FOUND') {
+      return ResponseHandler.error(res, '用户不存在', 'NOT_FOUND', 404);
+    }
     return ResponseHandler.error(res, '服务器错误', 'SERVER_ERROR', 500, error);
   }
 };
@@ -402,37 +405,6 @@ const changePassword = async (req, res) => {
   }
 };
 
-// Magic bytes 校验 — 防止伪造 Content-Type
-const MAGIC_BYTES = {
-  'image/jpeg': [Buffer.from([0xff, 0xd8, 0xff])],
-  'image/png': [Buffer.from([0x89, 0x50, 0x4e, 0x47])],
-  'image/gif': [Buffer.from('GIF87a'), Buffer.from('GIF89a')],
-  'image/webp': [Buffer.from('RIFF')], // RIFF header
-};
-
-function validateMagicBytes(filePath, mimetype) {
-  const fs = require('fs');
-  const buf = Buffer.alloc(12);
-  const fd = fs.openSync(filePath, 'r');
-  try {
-    fs.readSync(fd, buf, 0, 12, 0);
-  } finally {
-    fs.closeSync(fd);
-  }
-
-  const signatures = MAGIC_BYTES[mimetype];
-  if (!signatures) return false;
-
-  if (mimetype === 'image/webp') {
-    return (
-      buf.subarray(0, 4).equals(Buffer.from('RIFF')) &&
-      buf.subarray(8, 12).equals(Buffer.from('WEBP'))
-    );
-  }
-
-  return signatures.some((sig) => buf.subarray(0, sig.length).equals(sig));
-}
-
 // 上传用户头像（文件系统存储）
 const uploadAvatar = async (req, res) => {
   try {
@@ -442,40 +414,18 @@ const uploadAvatar = async (req, res) => {
       return ResponseHandler.error(res, '请上传头像文件', 'VALIDATION_ERROR', 400);
     }
 
-    // Magic bytes 校验 — 确保文件内容与声明的 MIME 类型一致
-    if (!validateMagicBytes(req.file.path, req.file.mimetype)) {
-      // 删除不合格的文件
-      const fs = require('fs');
-      fs.unlinkSync(req.file.path);
-      return ResponseHandler.error(res, '文件内容与声明的类型不一致', 'VALIDATION_ERROR', 400);
-    }
-
+    // FileUploadMiddlewares.avatar has already validated MIME, size and magic bytes.
     // 构建相对URL（前端通过 /uploads/avatars/xxx.png 访问）
     const avatarUrl = `/uploads/avatars/${req.file.filename}`;
 
-    // 删除旧头像文件（如果是文件系统路径）
-    const oldAvatar = await AuthService.getUserAvatar(userId);
-    if (oldAvatar && oldAvatar.startsWith('/uploads/avatars/')) {
-      const fs = require('fs');
-      const path = require('path');
-      const avatarDir = path.resolve(process.cwd(), 'uploads', 'avatars');
-      const oldPath = path.resolve(process.cwd(), `.${oldAvatar}`);
-      if (oldPath.startsWith(avatarDir + path.sep) && fs.existsSync(oldPath)) {
-        fs.unlinkSync(oldPath);
-        logger.info('[Auth] 已删除旧头像文件:', oldPath);
-      }
-    }
-
-    // 更新数据库：存文件路径而非 Base64
-    const affectedRows = await AuthService.updateAvatar(userId, avatarUrl);
-
-    if (affectedRows === 0) {
-      return ResponseHandler.error(res, '用户不存在', 'NOT_FOUND', 404);
-    }
+    await AuthService.updateAvatar(userId, avatarUrl);
 
     ResponseHandler.success(res, { avatarUrl }, '头像上传成功');
   } catch (error) {
     logger.error('[Auth] 头像上传失败:', error);
+    if (error.code === 'PROFILE_USER_NOT_FOUND') {
+      return ResponseHandler.error(res, '用户不存在', 'NOT_FOUND', 404);
+    }
     ResponseHandler.error(res, '头像上传失败', 'SERVER_ERROR', 500, error);
   }
 };

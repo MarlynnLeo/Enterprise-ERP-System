@@ -6,6 +6,7 @@
 const { pool } = require('../../config/db');
 const BusinessError = require('../../utils/BusinessError');
 const { jsonArray } = require('../../utils/productProcessDefinition');
+const { parsePagination } = require('../../utils/safePagination');
 
 class AssemblyVerificationService {
   /**
@@ -131,11 +132,9 @@ class AssemblyVerificationService {
   }
 
   /** 查询验证日志 */
-  static async getLogs(params = {}) {
-    const page = parseInt(params.page, 10) || 1;
-    const pageSize = parseInt(params.pageSize, 10) || 20;
+  static async getLogs(params = {}, scope = { join: '', where: ' AND 1 = 0', params: [] }) {
+    const { page, pageSize, offset } = parsePagination(params.page, params.pageSize);
     const { taskId, operatorId, result } = params;
-    const offset = (page - 1) * pageSize;
     let where = 'WHERE 1=1';
     const values = [];
 
@@ -151,9 +150,14 @@ class AssemblyVerificationService {
       where += ' AND avl.result = ?';
       values.push(result);
     }
+    // The same server-generated scope must precede counts and pagination.
+    where += scope.where;
+    values.push(...scope.params);
 
     const [[{ total }]] = await pool.query(
-      `SELECT COUNT(*) as total FROM assembly_verification_logs avl ${where}`,
+      `SELECT COUNT(*) as total FROM assembly_verification_logs avl
+       JOIN production_tasks pt ON pt.id = avl.task_id AND pt.deleted_at IS NULL
+       ${scope.join} ${where}`,
       values
     );
 
@@ -163,9 +167,10 @@ class AssemblyVerificationService {
        FROM assembly_verification_logs avl
        LEFT JOIN materials m ON avl.material_id = m.id
        LEFT JOIN users u ON avl.operator_id = u.id
-       LEFT JOIN production_tasks pt ON avl.task_id = pt.id
+       JOIN production_tasks pt ON avl.task_id = pt.id AND pt.deleted_at IS NULL
+       ${scope.join}
        ${where}
-       ORDER BY avl.created_at DESC
+       ORDER BY avl.created_at DESC, avl.id DESC
        LIMIT ? OFFSET ?`,
       [...values, pageSize, offset]
     );

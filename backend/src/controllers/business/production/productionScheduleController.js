@@ -12,6 +12,7 @@ const { isValidDateOnly, getMonthRange } = require('../../../utils/dateOnly');
 const { pool } = require('../../../config/db');
 const SchedulingService = require('../../../services/business/SchedulingService');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const BusinessError = require('../../../utils/BusinessError');
 
 // ==================== 辅助常量与函数 ====================
 
@@ -74,43 +75,31 @@ const validateEffectiveWorkdayTimes = (item, defaultCalendar) =>
     true
   );
 
-const formatDateOnlyLocal = (date) => {
-  const pad = (value) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-};
-
-const getDefaultCalendarImpactCriteria = () => {
-  const start = new Date();
-  const end = new Date(start);
-  end.setDate(end.getDate() + 180);
-  return {
-    startDate: formatDateOnlyLocal(start),
-    endDate: formatDateOnlyLocal(end),
-  };
-};
-
-async function assertProductionTaskWriteAccess(req, taskId, connection = pool) {
-  const normalized = Number(taskId);
-  if (!Number.isInteger(normalized) || normalized <= 0) {
-    const error = new Error('生产任务参数无效');
-    error.statusCode = 400;
-    throw error;
-  }
-  const allowed = await ScopeGuard.assertAccess(connection, req, 'production_task', normalized);
-  if (!allowed) {
-    const error = new Error('无权排程该生产任务');
-    error.statusCode = 403;
-    throw error;
-  }
-}
-
 async function assertProductionTaskWriteAccessMany(req, taskIds, connection = pool) {
-  const normalized = [...new Set((Array.isArray(taskIds) ? taskIds : []).map(Number))];
-  for (const taskId of normalized) {
-    await assertProductionTaskWriteAccess(req, taskId, connection);
+  if (taskIds === undefined) return [];
+  if (!Array.isArray(taskIds))
+    throw new BusinessError('taskIds 必须为数组', null, 'VALIDATION_ERROR', 400);
+  const normalized = [];
+  for (const taskId of taskIds) {
+    normalized.push(
+      await ScopeGuard.ensureAccess(
+        connection,
+        req,
+        'production_task',
+        taskId,
+        '无权排程该生产任务'
+      )
+    );
   }
   return normalized;
 }
+
+const buildProductionTaskScope = (req, accessMode = 'read') =>
+  ScopeGuard.applyListScope(req, 'production_task', {
+    tableAlias: 't',
+    ownerAlias: 'production_schedule_task_owner_scope',
+    accessMode,
+  });
 
 // ==================== 排程接口 ====================
 
@@ -149,11 +138,23 @@ module.exports = {
           400
         );
       }
+      if (taskId !== undefined && taskId !== null) {
+        await ScopeGuard.ensureAccess(
+          pool,
+          req,
+          'production_task',
+          taskId,
+          '无权查看该生产任务的排程',
+          {
+            accessMode: 'read',
+          }
+        );
+      }
       const result = await SchedulingService.calculateSchedule({
         productId: parseInt(productId),
         quantity: Number(quantity),
         processTemplateId: processTemplateId || null,
-        taskId: taskId || null,
+        taskId: taskId == null ? null : Number(taskId),
         startTime,
       });
       ResponseHandler.success(res, result);
@@ -174,12 +175,17 @@ module.exports = {
   checkConflicts: async (req, res) => {
     try {
       const { manager, startTime, endTime, excludeTaskId } = req.body;
-      const result = await SchedulingService.checkConflicts({
-        manager,
-        startTime,
-        endTime,
-        excludeTaskId: excludeTaskId ? parseInt(excludeTaskId) : null,
-      });
+      const scope = await buildProductionTaskScope(req);
+      const result = await SchedulingService.checkConflicts(
+        {
+          manager,
+          startTime,
+          endTime,
+          excludeTaskId: excludeTaskId ? parseInt(excludeTaskId) : null,
+        },
+        null,
+        scope
+      );
       ResponseHandler.success(res, result);
     } catch (error) {
       ResponseHandler.error(
@@ -294,7 +300,11 @@ module.exports = {
 
       const impact =
         Number(updated[0].is_default || 0) === 1
-          ? await SchedulingService.analyzeCalendarImpact(getDefaultCalendarImpactCriteria())
+          ? await SchedulingService.analyzeCalendarImpact(
+              {},
+              null,
+              await buildProductionTaskScope(req)
+            )
           : null;
 
       ResponseHandler.success(res, { calendar: updated[0], impact }, '班次配置更新成功');
@@ -331,8 +341,9 @@ module.exports = {
       );
 
       const impact = await SchedulingService.analyzeCalendarImpact(
-        getDefaultCalendarImpactCriteria(),
-        connection
+        {},
+        connection,
+        await buildProductionTaskScope(req)
       );
 
       await connection.commit();
@@ -472,7 +483,8 @@ module.exports = {
         {
           dates: [...new Set(affectedDates)],
         },
-        connection
+        connection,
+        await buildProductionTaskScope(req)
       );
 
       await connection.commit();
@@ -500,7 +512,11 @@ module.exports = {
         );
       }
       await pool.query('DELETE FROM production_calendar_overrides WHERE calendar_date = ?', [date]);
-      const impact = await SchedulingService.analyzeCalendarImpact({ dates: [date] });
+      const impact = await SchedulingService.analyzeCalendarImpact(
+        { dates: [date] },
+        null,
+        await buildProductionTaskScope(req)
+      );
       ResponseHandler.success(res, { impact }, '已恢复默认');
     } catch (error) {
       ResponseHandler.error(res, error.message, 'ERROR', 500, error);
@@ -512,7 +528,8 @@ module.exports = {
    */
   analyzeCalendarImpact: async (req, res) => {
     try {
-      const impact = await SchedulingService.analyzeCalendarImpact(req.body || {});
+      const scope = await buildProductionTaskScope(req);
+      const impact = await SchedulingService.analyzeCalendarImpact(req.body || {}, null, scope);
       ResponseHandler.success(res, impact, '日历影响分析完成');
     } catch (error) {
       ResponseHandler.error(
@@ -531,9 +548,25 @@ module.exports = {
   recalculateCalendarImpact: async (req, res) => {
     try {
       const criteria = { ...(req.body || {}) };
-      const requestedIds = Array.isArray(criteria.taskIds) ? criteria.taskIds : [];
-      await assertProductionTaskWriteAccessMany(req, requestedIds);
-      const result = await SchedulingService.rescheduleCalendarImpact(criteria);
+      if (criteria.taskIds !== undefined) {
+        criteria.taskIds = await assertProductionTaskWriteAccessMany(req, criteria.taskIds);
+      }
+      const scope = await buildProductionTaskScope(req, 'write');
+      // Automatic candidate selection and the locked mutation use the same scope.
+      const result = await SchedulingService.rescheduleCalendarImpact(criteria, null, {
+        scope,
+        assertTaskAccess: (connection, taskId) =>
+          ScopeGuard.ensureAccess(
+            connection,
+            req,
+            'production_task',
+            taskId,
+            '无权排程该生产任务',
+            {
+              lock: true,
+            }
+          ),
+      });
       ResponseHandler.success(res, result, '受影响任务已重排');
     } catch (error) {
       ResponseHandler.error(
@@ -552,11 +585,23 @@ module.exports = {
   batchSchedule: async (req, res) => {
     try {
       const { taskIds, groups, startTime } = req.body;
+      if (
+        groups !== undefined &&
+        (!Array.isArray(groups) ||
+          groups.some(
+            (group) => !group || typeof group !== 'object' || !Array.isArray(group.taskIds)
+          ))
+      ) {
+        throw new BusinessError(
+          'groups 必须为包含 taskIds 数组的排程分组',
+          null,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
       const hasTaskIds = Array.isArray(taskIds) && taskIds.length > 0;
-      const hasGroups =
-        Array.isArray(groups) &&
-        groups.some((group) => Array.isArray(group?.taskIds) && group.taskIds.length > 0);
-      if ((!hasTaskIds && !hasGroups) || !startTime) {
+      const hasGroups = Array.isArray(groups) && groups.length > 0;
+      if ((hasGroups ? !groups.some((group) => group.taskIds.length) : !hasTaskIds) || !startTime) {
         return ResponseHandler.error(
           res,
           '缺少参数: taskIds/groups, startTime',
@@ -564,19 +609,31 @@ module.exports = {
           400
         );
       }
-      const submittedTaskIds = hasTaskIds
-        ? taskIds
-        : groups.flatMap((group) => (Array.isArray(group?.taskIds) ? group.taskIds : []));
-      await assertProductionTaskWriteAccessMany(req, submittedTaskIds);
-      const result = await SchedulingService.batchSchedule({
-        taskIds: hasTaskIds ? taskIds.map((id) => parseInt(id)) : undefined,
-        groups: hasGroups
-          ? groups.map((group) => ({
-              name: group.name,
-              taskIds: group.taskIds.map((id) => parseInt(id)),
-            }))
-          : undefined,
-        startTime,
+      let payload;
+      if (hasGroups) {
+        const normalizedGroups = [];
+        for (const group of groups) {
+          normalizedGroups.push({
+            name: group.name,
+            taskIds: await assertProductionTaskWriteAccessMany(req, group.taskIds),
+          });
+        }
+        payload = { groups: normalizedGroups, startTime };
+      } else {
+        payload = { taskIds: await assertProductionTaskWriteAccessMany(req, taskIds), startTime };
+      }
+      const result = await SchedulingService.batchSchedule(payload, {
+        assertTaskAccess: (connection, taskId) =>
+          ScopeGuard.ensureAccess(
+            connection,
+            req,
+            'production_task',
+            taskId,
+            '无权排程该生产任务',
+            {
+              lock: true,
+            }
+          ),
       });
       ResponseHandler.success(res, result);
     } catch (error) {
@@ -595,7 +652,8 @@ module.exports = {
    */
   getGanttData: async (req, res) => {
     try {
-      const data = await SchedulingService.getGanttData(req.query);
+      const scope = await buildProductionTaskScope(req);
+      const data = await SchedulingService.getGanttData(req.query, scope);
       return ResponseHandler.success(res, data);
     } catch (error) {
       ResponseHandler.error(

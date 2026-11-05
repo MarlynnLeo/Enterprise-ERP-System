@@ -1,3 +1,4 @@
+import { getExposedInstance } from './helpers/componentPublicInstance'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ElTable, ElTableColumn } from 'element-plus/es/components/table/index'
@@ -105,9 +106,9 @@ describe.each(pages)('$name flat main list', page => {
 
     await bodyChecks()[1].setValue(true)
     await bodyChecks()[2].setValue(true)
-    expect(table.vm.getSelectionRows().map(row => row.id)).toEqual([2, 3])
+    expect(getExposedInstance(table).getSelectionRows().map(row => row.id)).toEqual([2, 3])
     await wrapper.get('.el-table__header-wrapper input[type="checkbox"]').setValue(true)
-    await vi.waitFor(() => expect(table.vm.getSelectionRows().map(row => row.id).sort()).toEqual([1, 2, 3, 4]))
+    await vi.waitFor(() => expect(getExposedInstance(table).getSelectionRows().map(row => row.id).sort()).toEqual([1, 2, 3, 4]))
   })
 
   test('paginates child records, clears selections on a new page and counts every record', async () => {
@@ -123,7 +124,7 @@ describe.each(pages)('$name flat main list', page => {
     expect(wrapper.vm[page.list].map(row => row.id)).toEqual([3, 4])
     expect(bodyRows()).toHaveLength(2)
     expect(wrapper.vm[page.current]).toBeNull()
-    expect(table.vm.getSelectionRows()).toEqual([])
+    expect(getExposedInstance(table).getSelectionRows()).toEqual([])
     expect(wrapper.getComponent(financeStubs.ElPagination).props('total')).toBe(4)
   })
 })
@@ -196,7 +197,7 @@ test('material categories show and select child records while retaining the hier
   expect(bodyRows()[2].find('[title]').attributes('title')).toBe('零件 / 紧固件')
   await bodyChecks()[1].setValue(true)
   await bodyChecks()[2].setValue(true)
-  expect(table.vm.getSelectionRows().map(row => row.id)).toEqual([2, 3])
+  expect(getExposedInstance(table).getSelectionRows().map(row => row.id)).toEqual([2, 3])
   wrapper.vm.handleEdit(table.props('data')[2])
   await flushPromises()
   expect(wrapper.vm.formData.parentId).toBe(2)
@@ -212,7 +213,7 @@ test('material category pagination and searches count child records and clear pr
   await flushPromises()
   expect(table.props('data').map(row => row.id)).toEqual([3, 4])
   expect(wrapper.vm.categoryPagination.total).toBe(4)
-  expect(table.vm.getSelectionRows()).toEqual([])
+  expect(getExposedInstance(table).getSelectionRows()).toEqual([])
   expect(mocks.productCategories).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pageSize: 2 }))
   Object.assign(wrapper.vm.searchForm, { name: '紧固', code: 'CAT-3', status: 1 })
   wrapper.vm.handleSearch()
@@ -232,7 +233,7 @@ test('expense categories expose every level and retain reactive status changes a
   expect(bodyRows()[2].find('[title]').attributes('title')).toBe('办公费 / 耗材 / 纸张')
   await bodyChecks()[1].setValue(true)
   await bodyChecks()[2].setValue(true)
-  expect(table.vm.getSelectionRows().map(row => row.id)).toEqual([2, 3])
+  expect(getExposedInstance(table).getSelectionRows().map(row => row.id)).toEqual([2, 3])
   const child = table.props('data')[2]
   await wrapper.vm.handleEdit(child)
   expect(wrapper.vm.categoryForm.parentId).toBe(2)

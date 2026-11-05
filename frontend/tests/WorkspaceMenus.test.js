@@ -32,6 +32,21 @@ const createHarness = ({ loaded = true } = {}) => {
 }
 
 describe('workspace menu lifecycle', () => {
+  test('keeps menus stable for a profile refresh but observes in-place permission changes', async () => {
+    const state = createHarness()
+    state.requests[0].resolve([{ path: '/purchase/orders' }])
+    await flushPromises()
+    state.auth.user = { id: 1, realName: 'Updated name' }
+    state.auth.permissions = ['purchase:orders']
+    await flushPromises()
+    expect(state.loadMenus).toHaveBeenCalledTimes(1)
+    expect(state.permissionStore.menuTree).toEqual([{ path: '/purchase/orders' }])
+    state.auth.permissions.push('inventory:stock')
+    await flushPromises()
+    expect(state.loadMenus).toHaveBeenCalledTimes(2)
+    expect(state.permissionStore.menuTree).toEqual([])
+  })
+
   test('waits for authenticated permissions and clears menus while permissions reload', async () => {
     const state = createHarness({ loaded: false })
     expect(state.permissionStore.menuTree).toEqual([])

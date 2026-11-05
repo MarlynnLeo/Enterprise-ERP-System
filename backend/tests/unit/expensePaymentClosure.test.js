@@ -8,7 +8,7 @@ jest.mock('../../src/config/accountingConfig', () => ({
     getAccountCode: (key) => key,
   },
 }));
-jest.mock('../../src/services/business/DocumentLinkService', () => ({ tryAutoLink: jest.fn() }));
+jest.mock('../../src/services/business/DocumentLinkService', () => ({ createLink: jest.fn() }));
 jest.mock('../../src/services/business/BudgetControlService', () => ({
   executeBudgetControl: jest.fn(),
   checkBudgetAvailability: jest.fn().mockResolvedValue({ available: false, budget: null }),
@@ -26,10 +26,15 @@ jest.mock('../../src/utils/logger', () => ({
     debug: jest.fn(),
   },
 }));
+jest.mock('../../src/authorization/ScopeGuard', () => ({
+  denyUnlessAccess: jest.fn().mockResolvedValue(true),
+  stampOwner: (req) => ({ created_by: req.user.id }),
+}));
 
 const db = require('../../src/config/db');
 const financeModel = require('../../src/models/finance');
 const expenseModel = require('../../src/models/expense');
+const expenseController = require('../../src/controllers/business/finance/expenseController');
 
 function fixture(currency = 'CNY', paymentGate = null) {
   const expense = {
@@ -181,21 +186,69 @@ test('CNY expense payment posts equal expense and bank amounts', async () => {
 test.each([
   [{ cost_center_id: 31 }, 21],
   [{ cost_center_id: 31, department_id: 22 }, 22],
-])('expense GL carries the same resolved department used for budget control', async (dimensions, department) => {
-  fixture();
-  await expenseModel.payExpense(11, { ...paymentData, ...dimensions });
-  const [, lines] = financeModel.createEntry.mock.calls[0];
-  expect(lines[0]).toMatchObject({ cost_center_id: 31, department_id: department, debit_amount: 100 });
-  const BudgetControl = require('../../src/services/business/BudgetControlService');
-  expect(BudgetControl.executeBudgetControl.mock.calls[0][0].departmentId).toBe(department);
-});
+])(
+  'expense GL carries the same resolved department used for budget control',
+  async (dimensions, department) => {
+    fixture();
+    await expenseModel.payExpense(11, { ...paymentData, ...dimensions });
+    const [, lines] = financeModel.createEntry.mock.calls[0];
+    expect(lines[0]).toMatchObject({
+      cost_center_id: 31,
+      department_id: department,
+      debit_amount: 100,
+    });
+    const BudgetControl = require('../../src/services/business/BudgetControlService');
+    expect(BudgetControl.executeBudgetControl.mock.calls[0][0].departmentId).toBe(department);
+  }
+);
 
 test('a department budget prompts for its cost center before generic GL auxiliary validation', async () => {
   const state = fixture();
   const BudgetControl = require('../../src/services/business/BudgetControlService');
-  BudgetControl.checkBudgetAvailability.mockResolvedValueOnce({ available: false, budget: { id: 1 }, reason: '该科目存在部门预算，请选择费用归属成本中心' });
+  BudgetControl.checkBudgetAvailability.mockResolvedValueOnce({
+    available: false,
+    budget: { id: 1 },
+    reason: '该科目存在部门预算，请选择费用归属成本中心',
+  });
   await expect(expenseModel.payExpense(11, paymentData)).rejects.toThrow('成本中心');
   expect(financeModel.createEntry).not.toHaveBeenCalled();
   expect(state.connections[0].rollback).toHaveBeenCalledTimes(1);
   expect(state.connections[0].commit).not.toHaveBeenCalled();
+});
+
+test('budget execution refusal keeps its business type through model and HTTP and uses the caller transaction', async () => {
+  const state = fixture();
+  const actualBudget = jest.requireActual('../../src/services/business/BudgetControlService');
+  const budgetGate = jest.spyOn(actualBudget, 'checkBudgetAvailability').mockResolvedValue({
+    available: false,
+    budget: { budget_id: 5, detail_id: 6 },
+    reason: '预算余额不足',
+  });
+  const BudgetControl = require('../../src/services/business/BudgetControlService');
+  BudgetControl.executeBudgetControl.mockImplementationOnce((params, connection) =>
+    actualBudget.executeBudgetControl(params, connection)
+  );
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() };
+  try {
+    await expenseController.payExpense(
+      {
+        params: { id: '11' },
+        body: { bankAccountId: 7, paymentDate: '2026-10-01', costCenterId: 31 },
+        user: { id: 42 },
+      },
+      res
+    );
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ errorCode: 'BUSINESS_ERROR', message: '预算余额不足' })
+    );
+    expect(financeModel.createEntry).toHaveBeenCalledTimes(1);
+    expect(db.pool.getConnection).toHaveBeenCalledTimes(1);
+    expect(state.connections[0].beginTransaction).toHaveBeenCalledTimes(1);
+    expect(state.connections[0].rollback).toHaveBeenCalledTimes(1);
+    expect(state.connections[0].commit).not.toHaveBeenCalled();
+    expect(state.connections[0].release).toHaveBeenCalledTimes(1);
+  } finally {
+    budgetGate.mockRestore();
+  }
 });

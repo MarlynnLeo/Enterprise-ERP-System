@@ -13,6 +13,7 @@ const ScopeGuard = require('../../../authorization/ScopeGuard');
 const db = require('../../../config/db');
 const { safeParseId } = require('../../../utils/safeParseId');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
+const BusinessError = require('../../../utils/BusinessError');
 
 const expenseController = {
   // ==================== 初始化 ====================
@@ -387,10 +388,7 @@ const expenseController = {
    */
   async payExpense(req, res) {
     try {
-      const id = safeParseId(req.params.id);
-      if (!id) {
-        return ResponseHandler.error(res, '无效的费用ID', 'VALIDATION_ERROR', 400);
-      }
+      const id = safeParseId(req.params.id, '费用ID');
       if (
         !(await ScopeGuard.denyUnlessAccess(res, db.pool, req, 'expense', id, '无权付款该费用记录'))
       ) {
@@ -398,14 +396,17 @@ const expenseController = {
       }
       // HTTP camel → snake
       const body = mapKeysToSnake(req.body || {});
-      const bank_account_id = body.bank_account_id;
-      const transaction_id = body.transaction_id;
       const payment_date = body.payment_date;
       const cost_center_id = body.cost_center_id;
 
-      if (!bank_account_id) {
+      if (
+        body.bank_account_id === undefined ||
+        body.bank_account_id === null ||
+        body.bank_account_id === ''
+      ) {
         return ResponseHandler.error(res, '请选择付款账户', 'VALIDATION_ERROR', 400);
       }
+      const bank_account_id = safeParseId(body.bank_account_id, '付款账户ID');
       if (!payment_date) {
         return ResponseHandler.error(res, '请选择付款日期', 'VALIDATION_ERROR', 400);
       }
@@ -414,7 +415,6 @@ const expenseController = {
       // 此处不再重复生成，避免双重记账
       const result = await expenseModel.payExpense(id, {
         bank_account_id,
-        transaction_id,
         payment_date,
         cost_center_id,
         ...ScopeGuard.stampOwner(req, 'expense'),
@@ -422,7 +422,7 @@ const expenseController = {
       ResponseHandler.success(res, result, '付款成功，已自动生成会计凭证');
     } catch (error) {
       logger.error('付款处理失败:', error);
-      ResponseHandler.error(res, error.message, 'VALIDATION_ERROR', 400);
+      return BusinessError.handleError(res, error, '付款处理失败', ResponseHandler);
     }
   },
 

@@ -5,7 +5,7 @@
  * @version 1.0.0
  */
 
-import { ref, watch } from 'vue'
+import { getCurrentScope, onScopeDispose, ref, watch } from 'vue'
 
 /**
  * 对 ref 值进行防抖处理
@@ -16,14 +16,10 @@ import { ref, watch } from 'vue'
  */
 export function useDebouncedRef(source, delay = 300) {
   const debounced = ref(source.value)
-  let timer = null
-
-  watch(source, (val) => {
-    if (timer) clearTimeout(timer)
-    timer = setTimeout(() => {
-      debounced.value = val
-    }, delay)
-  })
+  const update = useDebounceFn((val) => {
+    debounced.value = val
+  }, delay)
+  watch(source, update)
 
   return debounced
 }
@@ -33,15 +29,32 @@ export function useDebouncedRef(source, delay = 300) {
  *
  * @param {Function} fn 要防抖的函数
  * @param {number} delay 防抖延迟(ms)，默认 300
- * @returns {Function} 防抖后的函数
+ * @returns {Function & { cancel: Function }} 防抖后的函数，可显式取消待执行回调
  */
 export function useDebounceFn(fn, delay = 300) {
   let timer = null
+  let disposed = false
 
-  return (...args) => {
-    if (timer) clearTimeout(timer)
+  const cancel = () => {
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+  }
+
+  const debounced = (...args) => {
+    if (disposed) return
+    cancel()
     timer = setTimeout(() => {
+      timer = null
       fn(...args)
     }, delay)
   }
+
+  debounced.cancel = cancel
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      disposed = true
+      cancel()
+    })
+  }
+  return debounced
 }

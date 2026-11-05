@@ -331,5 +331,13 @@
   "20261023000100_add_gl_reversal_audit_fields.js": "1d2ff7e88b0525135bd412e756638ebad6bbfbb7c0f2dbabe9490aff197f2821",
   "20261023000200_add_cash_voucher_metadata.js": "108b6479125edc4b6b3538f419f4fd25c5a6ffc726638792ebee36ddcba97e4e",
   "20261023000300_add_salary_gl_entry_link.js": "8ea18f7612593f388568cf329c9b92042c652ad702ba3e0b0bcb371d1a1b37b3",
-  "20261030000001_add_purchase_arrival_requests.js": "0e6351d7927ecab7cc42c619cff9721083ef2bc952f7824e5686d3379fed84bf"
+  "20261030000001_add_purchase_arrival_requests.js": "0e6351d7927ecab7cc42c619cff9721083ef2bc952f7824e5686d3379fed84bf",
+  "20261102000100_add_user_custom_nav.js": "72786d853941e12a6030d9a586e29b6c655f9e619075c8c5ed038385ad27f88a",
+  "20261102000200_migrate_avatar_base64_to_disk.js": "2b5cdf7b108afe2984f1204f493f5212db8a846f24fc86f95f654ac92c89c8d9",
+  "20261104000100_register_ai_agent_menus.js": "6a35a81cfca619b47f62166ae522bd8dd098881e104b35d5289dff3dfedffa0b",
+  "20261104000200_restore_invoice_voucher_relations.js": "7e3e3626e1a802e413376bf5b54cea542aafb19cfd2a75a409e3849086b310fb",
+  "20261104000300_reconcile_core_menu_routes.js": "c01de6981475e87ab08227cebe76c9ce2e0c51da83caffc1a175fcbc4d1e3d76",
+  "20261104000400_chat_message_idempotency.js": "8256d09b1efa84b3827676df8e342ef1f73f6a6cde19e05a339240c69db3bd8c",
+  "20261105000100_create_operation_receipts.js": "39e1d5fbfaf340b62fda84568c9ce4ba94f313465a0b12d3f5e577f6d83e7889",
+  "20261105000200_create_ai_chat_history.js": "9083fd04142f689b550d8ea4a17c3149f872175e750a9b6db5cc9939ca31e8dc"
 }

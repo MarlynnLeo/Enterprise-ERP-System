@@ -117,8 +117,7 @@
             class="table-row-click w-full"
             v-loading="taskLoading"
             border
-            @row-click="(row, column, event) => handleTableRowView(row, column, event, () => router.push('/production/task'))">
-            <el-table-column type="selection" width="45" fixed="left" />
+            @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => router.push('/production/task'))">
             <el-table-column label="任务编号" prop="code" min-width="130" show-overflow-tooltip />
             <el-table-column label="产品名称" prop="productName" min-width="130" show-overflow-tooltip />
             <el-table-column label="物料编码" prop="productCode" min-width="120" show-overflow-tooltip />

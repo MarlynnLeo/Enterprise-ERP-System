@@ -1,3 +1,5 @@
+import { SCAN_PERMISSIONS } from '@/constants/systemConstants'
+
 /**
  * 设备管理、人事管理、系统管理、个人中心、扫码搜索等路由
  */
@@ -157,18 +159,7 @@ export const otherRoutes = [
     component: () => import('@/views/Scan.vue'),
     meta: {
       title: '扫码功能',
-      permission: [
-        'inventory:stock:view',
-        'inventory:outbound:view',
-        'inventory:inbound:view',
-        'inventory:check:view',
-        'production:tasks:view',
-        'quality:inspections:view',
-        'quality:incoming:view',
-        'quality:process:view',
-        'quality:final:view',
-        'basedata:materials:view'
-      ]
+      permission: SCAN_PERMISSIONS
     }
   },
 

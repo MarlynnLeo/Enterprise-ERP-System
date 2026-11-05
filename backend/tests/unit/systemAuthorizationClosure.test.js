@@ -45,9 +45,22 @@ const registry = require('../../src/services/PermissionRegistry');
 const revoke = require('../../src/utils/sessionRevocation');
 const controller = require('../../src/controllers/system/systemController');
 const DLQService = require('../../src/services/business/DLQService');
+const { DatabaseSync } = require('node:sqlite');
 let connection;
 let res;
-const req = (body = {}) => ({ params: { id: '3' }, body, user: { id: 7 }, headers: {} });
+const req = (body = {}) => ({
+  params: { id: '3' },
+  body,
+  user: { id: 7, tokenVersion: 2 },
+  headers: {},
+});
+
+function actorRows(sql) {
+  if (sql.includes('SELECT id, status, token_version FROM users')) {
+    return [[{ id: 7, status: 1, token_version: 2 }]];
+  }
+  return null;
+}
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -60,12 +73,31 @@ beforeEach(() => {
     release: jest.fn(),
   };
   pool.getConnection.mockResolvedValue(connection);
+  connection.execute.mockImplementation(async (sql) => actorRows(sql) || [[]]);
   pool.execute.mockResolvedValue([[{ is_super_admin: 0 }]]);
   PermissionService.isAdmin.mockResolvedValue(true);
   model.getRoleById.mockResolvedValue({ id: 3, code: 'finance', is_super_admin: 0 });
   RoleAccessService.applyRole.mockResolvedValue({ role: 'finance' });
   RoleAccessService.applyAllProfiles.mockResolvedValue([{ role: 'finance' }]);
   revoke.revokeRoleSessionsInTransaction.mockResolvedValue([7, 8]);
+});
+
+test('generic settings SQL never returns AI credentials or provider settings', async () => {
+  const fixture = new DatabaseSync(':memory:');
+  try {
+    fixture.exec(`CREATE TABLE system_settings (id INTEGER, key TEXT, value TEXT, description TEXT, created_at TEXT, updated_at TEXT);
+      INSERT INTO system_settings VALUES (1,'ai_api_key','private-key','',NULL,NULL),(2,'AI_MODEL','private-model','',NULL,NULL),(3,'company_name','Factory','',NULL,NULL);`);
+    pool.execute.mockImplementation(async (sql) => [fixture.prepare(sql).all()]);
+    await controller.getSettings(req(), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json.mock.calls[0][0].data).toEqual([expect.objectContaining({ key: 'company_name', value: 'Factory' })]);
+  } finally { fixture.close(); }
+});
+
+test.each(['ai_api_key', 'AI_API_URL', ' ai_model'])('generic settings writes cannot bypass AI validation for %s', async (key) => {
+  await controller.updateSettings(req({ key, value: 'untrusted' }), res);
+  expect(res.status).toHaveBeenCalledWith(400);
+  expect(pool.execute).not.toHaveBeenCalled();
 });
 
 test('system failed-job resolution returns a business conflict for an unfinished domain event', async () => {
@@ -117,7 +149,7 @@ test('ordinary permission managers cannot reset every role including protected a
 });
 
 test('bulk profile reset revokes every affected role before commit', async () => {
-  connection.execute.mockResolvedValue([[{ id: 3 }, { id: 4 }]]);
+  connection.execute.mockImplementation(async (sql) => actorRows(sql) || [[{ id: 3 }, { id: 4 }]]);
   await controller.applyAllRoleAccessProfiles(req(), res);
   expect(revoke.revokeRoleSessionsInTransaction).toHaveBeenCalledWith(connection, [3, 4]);
   expect(res.status).toHaveBeenCalledWith(200);
@@ -153,6 +185,7 @@ test('ordinary permission manager cannot reactivate a protected super-admin role
 
 test('menu import refreshes affected role grants and revokes sessions in the same transaction', async () => {
   connection.execute.mockImplementation(async (sql) => {
+    if (actorRows(sql)) return actorRows(sql);
     if (sql.includes('SELECT id, permission FROM menus'))
       return [[{ id: 10, permission: 'finance:ar:view' }]];
     if (sql.includes('SELECT DISTINCT role_id')) return [[{ role_id: 3 }]];

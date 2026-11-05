@@ -46,7 +46,7 @@
       <el-tabs v-model="activeTab" @tab-change="handleTabChange">
         <!-- 明细列表 -->
         <el-tab-pane label="成本明细" name="detail">
-          <el-table :data="ledgerList" border v-loading="loading" @row-click="showDrilldown">
+          <el-table :data="ledgerList" border v-loading="loading" @row-dblclick="showDrilldown">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="costDate" label="日期" width="150"></el-table-column>
             <el-table-column prop="taskCode" label="任务编号" width="180">

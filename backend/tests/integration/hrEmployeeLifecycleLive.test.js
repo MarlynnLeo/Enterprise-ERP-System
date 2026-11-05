@@ -1,5 +1,4 @@
 const { getApp, clearCache } = require('../testHelper');
-const { pool } = require('../../src/config/db');
 const ExcelJS = require('exceljs');
 const request = require('supertest');
 const { once } = require('node:events');
@@ -11,7 +10,11 @@ live('HR employee and attendance writes against the configured MySQL driver', ()
   let api;
   let employeeId;
   let server;
+  let pool;
   beforeAll(async () => {
+    // A skipped live suite does not run teardown hooks. Acquire resources only
+    // after the suite is enabled so importing this file cannot leave a live pool.
+    ({ pool } = require('../../src/config/db'));
     server = getApp().listen(0, '127.0.0.1');
     await once(server, 'listening');
     const agent = request.agent(server);

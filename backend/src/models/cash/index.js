@@ -52,14 +52,12 @@ const extraMethods = {
   },
 };
 
-// 聚合所有方法
-// 辅助函数：复制类的静态方法
+// Public methods retain their model's lifecycle and are enumerable on the facade.
 const copyStaticMethods = (target, source) => {
   Object.getOwnPropertyNames(source).forEach((prop) => {
-    if (['length', 'prototype', 'name'].includes(prop)) return;
-    const descriptor = Object.getOwnPropertyDescriptor(source, prop);
-    Object.defineProperty(target, prop, descriptor);
-    logger.debug(`[CashModel] Copied property: ${prop}`);
+    const method = Object.getOwnPropertyDescriptor(source, prop)?.value;
+    if (typeof method !== 'function' || prop.startsWith('_')) return;
+    target[prop] = method.bind(source);
   });
 };
 
@@ -69,33 +67,11 @@ const cashModel = {};
 const models = [Account, Transaction, Transfer, Reconciliation, Reports, CashTransaction];
 
 models.forEach((model) => {
-  // logger.info(`[CashModel] Processing model: ${model.name}`);
   copyStaticMethods(cashModel, model);
 });
 Object.assign(cashModel, extraMethods);
 
-// 导出 - 显式添加Account方法以确保它们可用
 module.exports = {
   ...cashModel,
-  // 显式导出Account的方法，确保它们可用
-  getBankAccountById: Account.getBankAccountById,
-  getBankAccounts: Account.getBankAccounts,
-  createBankAccount: Account.createBankAccount,
-  updateBankAccount: Account.updateBankAccount,
-  updateBankAccountStatus: Account.updateBankAccountStatus,
-  updateBankAccountBalance: Account.updateBankAccountBalance,
-  getBankTransactionById: Transaction.getBankTransactionById,
-  getBankTransactions: Transaction.getBankTransactions,
-  createBankTransaction: Transaction.createBankTransaction,
-  updateBankTransaction: Transaction.updateBankTransaction,
-  deleteBankTransaction: Transaction.deleteBankTransaction,
-  transferFunds: Transfer.transferFunds,
-  getFundTransferRequests: Transfer.getTransferRequests,
-  approveTransfer: Transfer.approveTransfer.bind(Transfer),
-  rejectTransfer: Transfer.rejectTransfer,
-  // 显式导出CashTransaction的审核/作废方法
-  submitForAudit: CashTransaction.submitForAudit,
-  approveTransaction: CashTransaction.approveTransaction,
-  rejectTransaction: CashTransaction.rejectTransaction,
-  voidApprovedTransaction: CashTransaction.voidApprovedTransaction,
+  getFundTransferRequests: Transfer.getTransferRequests.bind(Transfer),
 };

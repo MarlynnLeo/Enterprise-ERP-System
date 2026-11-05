@@ -15,6 +15,26 @@ const { logger } = require('../utils/logger');
 const { RATE_LIMIT_CONFIG } = require('../config/security');
 const { getRedisClient } = require('../config/redisClient');
 const { ResponseHandler } = require('../utils/responseHandler');
+const { verifyAccessToken, getTokensFromCookies } = require('../config/jwtEnhanced');
+
+// This limiter runs before authentication. Only a verified token may select a
+// user bucket; arbitrary Bearer strings must remain in the caller's IP bucket.
+function getApiRateLimitKey(req) {
+  if (req.user?.id) return `user_${req.user.id}`;
+  const { accessToken } = getTokensFromCookies(req);
+  const authorization = req.headers?.authorization;
+  const token =
+    accessToken || (authorization?.startsWith('Bearer ') ? authorization.split(' ')[1] : null);
+  if (token) {
+    try {
+      const userId = Number(verifyAccessToken(token).id);
+      if (Number.isSafeInteger(userId) && userId > 0) return `user_${userId}`;
+    } catch {
+      // Invalid/expired credentials do not grant a separate rate limit bucket.
+    }
+  }
+  return req.ip;
+}
 
 const ALLOW_MEMORY_FALLBACK =
   process.env.NODE_ENV !== 'production' || process.env.RATE_LIMIT_ALLOW_MEMORY_FALLBACK === 'true';
@@ -60,6 +80,7 @@ function buildLimiter(config, redisClient, storePrefix, extra = {}) {
 // 限流器引用（延迟初始化）
 let _apiLimiter = null;
 let _authLimiter = null;
+let _aiLimiter = null;
 
 /**
  * 初始化所有限流器（只执行一次）
@@ -87,6 +108,7 @@ async function initLimiters() {
 
   // 通用 API 限流器 — 独立 prefix: rl:api:
   _apiLimiter = buildLimiter(RATE_LIMIT_CONFIG.global, redisClient, 'rl:api:', {
+    keyGenerator: getApiRateLimitKey,
     skip: RATE_LIMIT_CONFIG.global.skip,
     handler: (req, res, _next, options) => {
       logger.warn(`API Rate Limit Exceeded: ${req.ip} -> ${req.originalUrl}`);
@@ -112,50 +134,48 @@ async function initLimiters() {
       );
     },
   });
+
+  _aiLimiter = buildLimiter(RATE_LIMIT_CONFIG.ai, redisClient, 'rl:ai:', {
+    keyGenerator: getApiRateLimitKey,
+    handler: (_req, res, _next, options) =>
+      ResponseHandler.error(res, options.message.message, options.message.code, options.statusCode),
+  });
 }
 
 // 启动时异步初始化
 const storeReady = initLimiters();
 
-// 通用API限流（等待初始化完成后代理到真实 limiter）
-const apiLimiter = (req, res, next) => {
-  if (_apiLimiter) {
-    return _apiLimiter(req, res, next);
-  }
-  // 初始化尚未完成，等待后执行
-  storeReady
-    .then(() => _apiLimiter(req, res, next))
+// All limiter entry points use the same fail-closed initialization lifecycle.
+const delegateLimiter = (getLimiter, code, message) => (req, res, next) => {
+  const limiter = getLimiter();
+  if (limiter) return limiter(req, res, next);
+  return storeReady
+    .then(() => getLimiter()(req, res, next))
     .catch((error) => {
-      logger.error('API rate limiter initialization failed', error);
-      ResponseHandler.error(
-        res,
-        '请求保护服务暂不可用，请稍后重试',
-        'RATE_LIMIT_SERVICE_UNAVAILABLE',
-        503
-      );
+      logger.error('Rate limiter initialization failed', { code, cause: error.message });
+      return ResponseHandler.error(res, message, code, 503);
     });
 };
 
-// 登录/认证接口限流
-const authLimiter = (req, res, next) => {
-  if (_authLimiter) {
-    return _authLimiter(req, res, next);
-  }
-  storeReady
-    .then(() => _authLimiter(req, res, next))
-    .catch((error) => {
-      logger.error('Authentication rate limiter initialization failed', error);
-      ResponseHandler.error(
-        res,
-        '登录保护服务暂不可用，请稍后重试',
-        'AUTH_RATE_LIMIT_SERVICE_UNAVAILABLE',
-        503
-      );
-    });
-};
+const apiLimiter = delegateLimiter(
+  () => _apiLimiter,
+  'RATE_LIMIT_SERVICE_UNAVAILABLE',
+  '请求保护服务暂不可用，请稍后重试'
+);
+const authLimiter = delegateLimiter(
+  () => _authLimiter,
+  'AUTH_RATE_LIMIT_SERVICE_UNAVAILABLE',
+  '登录保护服务暂不可用，请稍后重试'
+);
+const aiLimiter = delegateLimiter(
+  () => _aiLimiter,
+  'AI_RATE_LIMIT_SERVICE_UNAVAILABLE',
+  'AI 请求保护服务暂不可用，请稍后重试'
+);
 
 // 导出限流器
 module.exports = {
   apiLimiter,
   authLimiter,
+  aiLimiter,
 };

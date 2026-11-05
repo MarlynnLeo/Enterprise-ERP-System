@@ -1,15 +1,19 @@
 import { watch } from 'vue'
 
-/** Keep the shell menu tied to the currently authenticated permission set. */
+/** Reload menus when the authenticated principal or its permissions change. */
 export function useWorkspaceMenus({ auth, permissionStore, loadMenus, onError }) {
   return watch(
-    () => [auth.user?.id ?? auth.user?.username, auth.isAuthenticated, auth.permissionsLoaded, auth.permissions],
+    [
+      () => auth.user?.id ?? auth.user?.username,
+      () => auth.isAuthenticated,
+      () => auth.permissionsLoaded,
+      () => JSON.stringify([...(auth.permissions || [])].sort())
+    ],
     async (_current, _previous, onCleanup) => {
       let cancelled = false
       onCleanup(() => { cancelled = true })
 
-      // Never leave a previous account's or permission set's menu on screen
-      // while its replacement is loading.
+      // Old permissions must not remain visible while the replacement loads.
       permissionStore.setMenuTree([])
       if (!auth.isAuthenticated || !auth.permissionsLoaded) return
 
@@ -22,6 +26,6 @@ export function useWorkspaceMenus({ auth, permissionStore, loadMenus, onError })
         if (!cancelled) onError(error)
       }
     },
-    { immediate: true, deep: true }
+    { immediate: true }
   )
 }

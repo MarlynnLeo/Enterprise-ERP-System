@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page production-report-container">
-    <PageHeader title="生产报工管理" subtitle="管理生产报工记录">
+    <PageHeader title="生产报工" subtitle="管理生产报工记录">
       <template #actions>
         <el-button
           v-if="canCreate"

@@ -53,6 +53,7 @@ describe('生产辅助 API', () => {
       .post('/api/production/assist/material-readiness/batch')
       .send({ taskIds: [] });
     expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([]);
   });
 
   test('缺料汇总接口', async () => {

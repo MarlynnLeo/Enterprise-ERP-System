@@ -12,6 +12,7 @@ const { logger } = require('../../../utils/logger');
 const db = require('../../../config/db');
 const CodeGeneratorService = require('../../../services/business/CodeGeneratorService');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
+const { createRecordWriter } = require('../../../utils/recordWriter');
 
 const CONTROL_PLAN_FIELDS = [
   'plan_no',
@@ -41,37 +42,11 @@ function pickFields(data, allowedFields) {
 // 允许的表名白名单（防止动态表名注入）
 const ALLOWED_TABLES = new Set(['spc_control_plans', 'spc_data_points']);
 
-function assertAllowedTable(table) {
-  if (!ALLOWED_TABLES.has(table)) {
-    throw new Error(`不允许的表名: ${table}`);
-  }
-  return table;
-}
-
-async function insertRecord(table, data, allowedFields) {
-  assertAllowedTable(table);
-  const record = pickFields(data, allowedFields);
-  const columns = Object.keys(record);
-  if (columns.length === 0) throw new Error('No fields to insert');
-
-  const placeholders = columns.map(() => '?').join(', ');
-  const values = columns.map((field) => record[field]);
-  return await db.query(
-    `INSERT INTO ${table} (${columns.map((field) => `\`${field}\``).join(', ')}) VALUES (${placeholders})`,
-    values
-  );
-}
-
-async function updateRecord(table, data, id, allowedFields) {
-  assertAllowedTable(table);
-  const record = pickFields(data, allowedFields);
-  const columns = Object.keys(record);
-  if (columns.length === 0) throw new Error('No fields to update');
-
-  const assignments = columns.map((field) => `\`${field}\` = ?`).join(', ');
-  const values = columns.map((field) => record[field]);
-  await db.query(`UPDATE ${table} SET ${assignments} WHERE id = ?`, [...values, id]);
-}
+const { insertRecord, updateRecord } = createRecordWriter({
+  allowedTables: ALLOWED_TABLES,
+  pickFields,
+  db,
+});
 
 /**
  * 计算 CPK 值

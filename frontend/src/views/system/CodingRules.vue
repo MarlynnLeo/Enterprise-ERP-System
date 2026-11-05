@@ -1,7 +1,7 @@
 <template>
   <div class="module-page page-container">
     <!-- 页面头部卡片 -->
-    <PageHeader title="编码规则管理" subtitle="配置各业务单据的自动编号规则，默认采用两位年份和三位递增流水号">
+    <PageHeader title="编码规则" subtitle="配置各业务单据的自动编号规则，默认采用两位年份和三位递增流水号">
       <template #actions>
 <el-button type="primary" :icon="Plus" :disabled="mutationBusy" v-permission="'system:settings:edit'" @click="openForm()">新增规则</el-button>
       </template>

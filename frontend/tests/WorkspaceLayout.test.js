@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { h, reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { createPinia, disposePinia } from 'pinia'
 import Layout from '@/views/Layout.vue'
 import NavigationTabs from '@/components/layout/NavigationTabs.vue'
 import { prepareMenuTree } from '@/utils/menuTree'
@@ -12,7 +13,7 @@ vi.mock('@/stores/theme', () => ({ useThemeStore: () => stores.theme }))
 vi.mock('@/stores/permissionStore', () => ({ usePermissionStore: () => stores.permissions }))
 vi.mock('@/stores/language', () => ({ useLanguageStore: () => ({ supportedLanguages: [], currentLanguage: 'en' }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }))
-vi.mock('@/api/user', () => ({ userApi: { getUserMenus: async () => ({ data: [
+vi.mock('@/api/user', () => ({ userApi: { getCustomNav: async () => ({ data: null }), getUserMenus: async () => ({ data: [
   { id: 1, path: '/', name: 'Home' },
   { id: 2, path: '/purchase', name: 'Purchase', children: [{ id: 3, path: '/purchase/orders', name: 'Orders' }] },
   { id: 4, path: '/inventory', name: 'Inventory', children: [{ id: 5, path: '/inventory/stock', name: 'Stock' }] },
@@ -24,10 +25,12 @@ vi.mock('@/components/layout/Breadcrumb.vue', () => ({ default: { template: '<sp
 vi.mock('@/views/auth/components/DecorativeAvatarFrame.vue', () => ({ default: { template: '<span>Avatar</span>' } }))
 
 let wrapper
+let pinia
 const originalWidth = window.innerWidth
 beforeEach(() => {
   stores.auth = reactive({
     user: { id: 1, realName: 'Tester' }, isAuthenticated: true, permissionsLoaded: true, permissions: ['*'],
+    getSessionGeneration: () => 1,
     hasPermission: () => true, hasChildPermission: () => false,
   })
   stores.theme = reactive({ appearance: { preset: 'workspace' } })
@@ -39,10 +42,12 @@ beforeEach(() => {
 })
 afterEach(() => {
   wrapper?.unmount()
+  if (pinia) disposePinia(pinia)
   window.innerWidth = originalWidth
 })
 
 const createLayout = async (width = 1440) => {
+  pinia = createPinia()
   window.innerWidth = width
   const page = { render: () => h('h1', 'Business page') }
   const router = createRouter({
@@ -59,7 +64,7 @@ const createLayout = async (width = 1440) => {
   wrapper = mount(RouterView, {
     attachTo: document.body,
     global: {
-      plugins: [router],
+      plugins: [pinia, router],
       mocks: { $t: key => key },
       stubs: {
         ElContainer: { template: '<section><slot /></section>' },

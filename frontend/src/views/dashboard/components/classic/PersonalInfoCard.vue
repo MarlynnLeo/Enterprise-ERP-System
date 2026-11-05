@@ -50,7 +50,7 @@
           :frame="avatarFrameConfig"
           :avatar="userProfile?.avatar || ''"
           :name="userProfile?.realName || userProfile?.username || ''"
-          :size="44"
+          :size="72"
           class="dash-avatar-frame"
         />
       </div>
@@ -134,11 +134,11 @@ const avatarFrameConfig = computed(() =>
   container-type: inline-size;
   container-name: personal-info;
   background: linear-gradient(135deg, var(--color-bg-base) 0%, var(--color-bg-light) 100%);
-  padding: 10px 14px;
+  padding: 6px 12px;
   box-sizing: border-box;
   margin-bottom: 0;
-  min-height: 82px;
-  height: 82px;
+  min-height: 86px;
+  height: 86px;
   position: relative;
   overflow: hidden;
   border: 1px solid var(--color-border-base);
@@ -239,9 +239,11 @@ const avatarFrameConfig = computed(() =>
   border: 1px solid var(--color-border-light);
 }
 
-/* 中间：头像 */
+/* 中间：头像（放大并保持居中） */
 .center-avatar {
-  flex: 0 0 46px;
+  flex: 0 0 74px;
+  width: 74px;
+  height: 74px;
   display: flex;
   align-items: center;
   justify-content: center;

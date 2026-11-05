@@ -13,7 +13,7 @@
 -->
 <template>
   <div class="module-page inspection-container">
-    <PageHeader title="来料检验管理" subtitle="来料检验单创建、执行与判定">
+    <PageHeader title="来料检验" subtitle="来料检验单创建、执行与判定">
       <template #actions>
         <el-button type="primary" v-if="canCreate" @click="createDialogVisible = true">
           <el-icon><Plus /></el-icon>新增

@@ -498,12 +498,12 @@ class BomExplosionService {
    * @param {number} materialId - 要添加的物料ID
    * @returns {Promise<{hasCircle: boolean, path: string}>}
    */
-  static async detectCircularReference(productId, materialId) {
+  static async detectCircularReference(productId, materialId, executor = pool) {
     const visited = new Set();
     const path = [];
 
     const detect = async (currentId) => {
-      if (currentId === productId) {
+      if (Number(currentId) === Number(productId)) {
         return true; // 发现循环
       }
 
@@ -512,18 +512,20 @@ class BomExplosionService {
       }
       visited.add(currentId);
       path.push(currentId);
-
-      // 获取该物料作为产品的可用BOM（同时检查已审核和启用状态的草稿BOM）
-      const bom = await this.getAnyActiveBom(currentId);
-      if (!bom) {
-        path.pop();
-        return false;
-      }
-
-      // 拉取本 BOM 下所有的物料（包含各层级内嵌物料）
-      const [details] = await pool.query('SELECT material_id FROM bom_details WHERE bom_id = ?', [
-        bom.id,
-      ]);
+      if (path.length > MAX_DEPTH)
+        throw Object.assign(new Error('BOM层级超过允许的最大深度'), {
+          code: 'VALIDATION_ERROR',
+          statusCode: 400,
+        });
+      // Include both the effective revision and active drafts. Checking only the
+      // preferred approved BOM misses a cycle waiting in its pending revision.
+      const [details] = await executor.query(
+        `SELECT DISTINCT bd.material_id FROM bom_details bd
+         JOIN bom_masters bm ON bm.id = bd.bom_id
+         WHERE bm.product_id = ? AND bm.deleted_at IS NULL
+           AND (bm.status = 1 OR bm.approved_by IS NOT NULL)`,
+        [currentId]
+      );
 
       for (const detail of details) {
         if (await detect(detail.material_id)) {

@@ -52,7 +52,7 @@ const SlotStub = { template: '<div><slot/></div>' }
 const row = (id, kind) => ({ id, code: `DOC-${id}`, reportNo: `DOC-${id}`, title: `报告${id}`, name: `记录${id}`,
   productId: 10 + id, productCode: `MAT-${id}`, productName: `产品${id}`, version: 'V1',
   status: kind === 'process' ? 0 : kind === 'report' ? 'draft' : 'normal', currentPhase: 'draft',
-  details: [], specs: `完整规格${id}`, description: `完整说明${id}`, d2_problem_description: `完整问题${id}` })
+  details: [], specs: `完整规格${id}`, description: `完整说明${id}`, d2ProblemDescription: `完整问题${id}` })
 const deferred = () => {
   let resolve, reject
   const promise = new Promise((done, fail) => { resolve = done; reject = fail })
@@ -161,7 +161,7 @@ describe.each(pages)('$name main list detail navigation', page => {
     expect(wrapper.find(`[data-dialog="${page.title}"]`).exists()).toBe(false)
     const form = page.kind === 'process' ? wrapper.vm.draft : page.kind === 'equipment' ? wrapper.vm.form : wrapper.vm.formData
     expect(form).toMatchObject(page.kind === 'process' ? { id: 1, productId: 11, description: '完整说明1' }
-      : page.kind === 'equipment' ? { id: 1, specs: '完整规格1' } : { title: '报告1', d2_problem_description: '完整问题1' })
+      : page.kind === 'equipment' ? { id: 1, specs: '完整规格1' } : { title: '报告1', d2ProblemDescription: '完整问题1' })
     const formDialog = wrapper.findAll('[data-dialog]').find(dialog => dialog.attributes('data-dialog').startsWith('编辑'))
     expect(formDialog.find('.app-dialog__navigation').exists()).toBe(false)
   })

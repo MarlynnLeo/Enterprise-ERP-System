@@ -560,7 +560,6 @@ exports.createProductionPlan = async (req, res) => {
       connection
     );
 
-    const ScopeGuard = require('../../../authorization/ScopeGuard');
     const TaskRepository = require('../../../repositories/TaskRepository');
     const ownerStamp = ScopeGuard.tryStampOwner(req, 'production_plan');
     const group = await TaskRepository.resolveProductionGroup(connection, { productId });
@@ -893,6 +892,31 @@ exports.updateProductionPlanStatus = async (req, res) => {
           'TASK_NOT_READY',
           400
         );
+      }
+    }
+
+    // Cancelling a shared plan also mutates its tasks. Authorize every locked
+    // child before changing either the plan or any other workshop's task.
+    if (status === PLAN_STATUS.CANCELLED) {
+      const [childTasks] = await connection.query(
+        `SELECT id FROM production_tasks WHERE plan_id = ? AND deleted_at IS NULL
+         AND status NOT IN (?, ?) FOR UPDATE`,
+        [id, PRODUCTION_STATUS_KEYS.COMPLETED, PRODUCTION_STATUS_KEYS.CANCELLED]
+      );
+      if (
+        childTasks.length &&
+        !(await ScopeGuard.denyUnlessAllAccess(
+          res,
+          connection,
+          req,
+          'production_task',
+          childTasks.map((task) => task.id),
+          '生产计划包含无权取消的生产任务',
+          { lock: true }
+        ))
+      ) {
+        await connection.rollback();
+        return;
       }
     }
 

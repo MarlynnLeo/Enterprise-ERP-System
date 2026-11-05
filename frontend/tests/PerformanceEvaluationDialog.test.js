@@ -1,3 +1,4 @@
+import { getExposedInstance } from './helpers/componentPublicInstance'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -111,7 +112,7 @@ test('validates the overall score and grade, then rejects missing item scores', 
   await clickButton('评分')
   await clickButton('保存评分')
   expect(mocks.score).not.toHaveBeenCalled()
-  expect(dialog().findComponent(ElForm).vm.getField('grade').validateMessage).toBe('请选择等级')
+  expect(getExposedInstance(dialog().findComponent(ElForm)).getField('grade').validateMessage).toBe('请选择等级')
   Object.assign(wrapper.vm.evaluationForm, { totalScore: 80, grade: 'B' })
   await clickButton('保存评分')
   expect(mocks.score).not.toHaveBeenCalled()
@@ -232,9 +233,9 @@ test('validates required creation fields and rejects invalid indicator weights',
   await wrapper.vm.createEmployeeEvaluation()
   expect(mocks.create).not.toHaveBeenCalled()
   const form = createDialog().findComponent(ElForm)
-  expect(form.vm.getField('periodId').validateMessage).toBe('请选择考核周期')
-  expect(form.vm.getField('employeeId').validateMessage).toBe('请选择被考核员工')
-  expect(form.vm.getField('indicatorIds').validateMessage).toBe('请至少选择一个考核指标')
+  expect(getExposedInstance(form).getField('periodId').validateMessage).toBe('请选择考核周期')
+  expect(getExposedInstance(form).getField('employeeId').validateMessage).toBe('请选择被考核员工')
+  expect(getExposedInstance(form).getField('indicatorIds').validateMessage).toBe('请至少选择一个考核指标')
   await fillCreate()
   wrapper.vm.newEvaluation.weights[7] = 101
   await wrapper.vm.createEmployeeEvaluation()

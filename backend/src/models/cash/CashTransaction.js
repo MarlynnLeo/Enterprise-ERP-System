@@ -6,12 +6,17 @@
  */
 
 const { logger } = require('../../utils/logger');
+const { requirePositiveMoney: normalizePositiveAmount } = require('../../utils/money');
+const {
+  getOpenPeriodIdByDate: getOpenAccountingPeriodId,
+  getAccountIdByCode: getActiveGlAccountId,
+  linkDocumentToVoucher,
+} = require('../../services/finance/postingContext');
 const db = require('../../config/db');
 const CodeGeneratorService = require('../../services/business/CodeGeneratorService');
 const financeModel = require('../finance');
 const { accountingConfig } = require('../../config/accountingConfig');
 const { DOCUMENT_TYPE_MAPPING } = require('../../constants/financeConstants');
-const DocumentLinkService = require('../../services/business/DocumentLinkService');
 const { DOCUMENT_LINK_TYPES: DocType } = require('../../constants/documentLinkTypes');
 const { parsePagination } = require('../../utils/safePagination');
 const { toLocalDateString } = require('../../utils/dateUtils');
@@ -44,66 +49,12 @@ function ensureAuditableCashTransaction(transaction) {
   }
 }
 
-function normalizePositiveAmount(value, fieldName) {
-  const amount = Number.parseFloat(value);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new Error(`${fieldName} must be greater than 0`);
-  }
-  return Math.round(amount * 100) / 100;
-}
-
 function formatDateOnly(value) {
   const text = toLocalDateString(value);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
     throw new Error('Cash transaction date must use YYYY-MM-DD format');
   }
   return text;
-}
-
-async function getOpenAccountingPeriodId(connection, accountingDate) {
-  const [periods] = await connection.execute(
-    `SELECT id, period_name
-     FROM gl_periods
-     WHERE start_date <= ?
-       AND end_date >= ?
-       AND is_closed = 0
-     ORDER BY start_date DESC
-     LIMIT 1
-     FOR UPDATE`,
-    [accountingDate, accountingDate]
-  );
-
-  if (periods.length === 0) {
-    throw new Error(`No open accounting period found for ${accountingDate}`);
-  }
-
-  return periods[0].id;
-}
-
-async function getActiveGlAccountId(connection, accountCode, accountLabel) {
-  if (!accountCode) {
-    throw new Error(`${accountLabel} account code is not configured`);
-  }
-
-  const [accounts] = await connection.execute(
-    'SELECT id FROM gl_accounts WHERE account_code = ? AND (is_active = 1 OR is_active IS NULL) LIMIT 1',
-    [accountCode]
-  );
-
-  if (accounts.length === 0) {
-    throw new Error(`${accountLabel} account ${accountCode} does not exist or is inactive`);
-  }
-
-  return accounts[0].id;
-}
-
-function resolveProvidedAccountId(glEntry, ...keys) {
-  if (!glEntry || typeof glEntry !== 'object') return null;
-  for (const key of keys) {
-    const value = Number.parseInt(glEntry[key], 10);
-    if (Number.isInteger(value) && value > 0) return value;
-  }
-  return null;
 }
 
 function getCashContraAccountKey(transaction) {
@@ -179,43 +130,31 @@ async function createApprovedCashTransactionGlEntry(connection, transaction, ope
       existingEntries[0].id,
       transaction.id,
     ]);
-    await DocumentLinkService.tryAutoLink(
+    await linkDocumentToVoucher(
+      connection,
       DocType.CASH_TRANSACTION,
       transaction.id,
       transactionNumber,
-      DocType.FINANCE_VOUCHER,
       existingEntries[0].id,
-      existingEntries[0].entry_number,
-      operatorId || transaction.created_by || null,
-      connection
+      operatorId || transaction.created_by || null
     );
     return { entryId: existingEntries[0].id, entryNumber: existingEntries[0].entry_number };
   }
 
   await accountingConfig.loadFromDatabase(db);
-  const providedGlEntry =
-    transaction.gl_entry && typeof transaction.gl_entry === 'object' ? transaction.gl_entry : {};
   const auxiliary = normalizeCashVoucherMetadata(transaction);
-  const periodId =
-    resolveProvidedAccountId(providedGlEntry, 'period_id') ||
-    (await getOpenAccountingPeriodId(connection, transactionDate));
-  const cashAccountId =
-    resolveProvidedAccountId(providedGlEntry, 'cash_gl_account_id', 'cash_account_id') ||
-    (await getActiveGlAccountId(connection, accountingConfig.getAccountCode('CASH'), 'Cash'));
+  const periodId = await getOpenAccountingPeriodId(connection, transactionDate);
+  const cashAccountId = await getActiveGlAccountId(
+    connection,
+    accountingConfig.getAccountCode('CASH'),
+    'Cash'
+  );
   const contraAccountKey = getCashContraAccountKey(transaction);
-  const contraAccountId =
-    resolveProvidedAccountId(
-      providedGlEntry,
-      'contra_account_id',
-      'counterparty_account_id',
-      'income_account_id',
-      'expense_account_id'
-    ) ||
-    (await getActiveGlAccountId(
-      connection,
-      accountingConfig.getAccountCode(contraAccountKey),
-      contraAccountKey
-    ));
+  const contraAccountId = await getActiveGlAccountId(
+    connection,
+    accountingConfig.getAccountCode(contraAccountKey),
+    contraAccountKey
+  );
 
   const isInflow = CASH_INFLOW_TYPES.has(transaction.transaction_type);
   const entryItems = isInflow
@@ -254,14 +193,13 @@ async function createApprovedCashTransactionGlEntry(connection, transaction, ope
 
   const entryId = await financeModel.createEntry(
     {
-      entry_number: providedGlEntry.entry_number,
       entry_date: transactionDate,
       posting_date: transactionDate,
       document_type: documentType,
       document_number: transactionNumber,
       period_id: periodId,
       description: transaction.description || `Cash transaction: ${transaction.transaction_type}`,
-      created_by: providedGlEntry.created_by || operatorId || transaction.created_by,
+      created_by: operatorId || transaction.created_by,
       status: 'posted',
       is_posted: 1,
     },
@@ -269,24 +207,17 @@ async function createApprovedCashTransactionGlEntry(connection, transaction, ope
     connection
   );
 
-  const [entries] = await connection.execute('SELECT entry_number FROM gl_entries WHERE id = ?', [
-    entryId,
-  ]);
-  const entryNumber = entries[0]?.entry_number || providedGlEntry.entry_number || null;
-
   await connection.execute('UPDATE cash_transactions SET gl_entry_id = ? WHERE id = ?', [
     entryId,
     transaction.id,
   ]);
-  await DocumentLinkService.tryAutoLink(
+  const entryNumber = await linkDocumentToVoucher(
+    connection,
     DocType.CASH_TRANSACTION,
     transaction.id,
     transactionNumber,
-    DocType.FINANCE_VOUCHER,
     entryId,
-    entryNumber,
-    operatorId || transaction.created_by || null,
-    connection
+    operatorId || transaction.created_by || null
   );
 
   return { entryId, entryNumber };
@@ -314,7 +245,7 @@ class CashTransactionModel {
         [
           transactionData.transaction_type,
           transactionData.transaction_date,
-          parseFloat(transactionData.amount),
+          normalizePositiveAmount(transactionData.amount, '交易金额'),
           transactionData.category,
           transactionData.counterparty || '',
           transactionData.description,
@@ -644,7 +575,7 @@ class CashTransactionModel {
         [
           transactionData.transaction_type,
           transactionData.transaction_date,
-          parseFloat(transactionData.amount),
+          normalizePositiveAmount(transactionData.amount, '交易金额'),
           transactionData.category,
           transactionData.counterparty || '',
           transactionData.description,
@@ -734,7 +665,7 @@ class CashTransactionModel {
           [
             transactionData.transaction_type,
             transactionData.transaction_date,
-            parseFloat(transactionData.amount),
+            normalizePositiveAmount(transactionData.amount, '交易金额'),
             transactionData.category,
             transactionData.counterparty || '',
             transactionData.description,

@@ -3,6 +3,9 @@
 jest.mock('../../src/utils/httpClient', () => ({
   httpPost: jest.fn(),
 }));
+jest.mock('../../src/services/ai/AiSettingsService', () => ({
+  getRuntimeConfig: jest.fn(async () => require('../../src/config/aiConfig').getAIConfig()),
+}));
 
 const AI_ENV_KEYS = [
   'AI_PROVIDER',
@@ -124,6 +127,45 @@ describe('UnifiedAIClient', () => {
     ).rejects.toMatchObject({
       status: 401,
       message: expect.stringContaining('HTTP 401'),
+    });
+  });
+
+  test('defaults retries to 2 when retries option is omitted', async () => {
+    clearAIEnv();
+    process.env.NVIDIA_API_KEY = 'test-key';
+    process.env.AI_ALLOW_REMOTE = 'true';
+    httpPost.mockResolvedValueOnce({
+      status: 200,
+      data: { choices: [{ message: { content: 'ok' } }] },
+    });
+
+    await UnifiedAIClient.createChatCompletion({
+      messages: [{ role: 'user', content: 'ping' }],
+    });
+
+    expect(httpPost).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(Object),
+      expect.objectContaining({ retries: 2 })
+    );
+  });
+
+  test('transforms network socket reset (ECONNRESET) into 503 error with informative code', async () => {
+    clearAIEnv();
+    process.env.NVIDIA_API_KEY = 'test-key';
+    process.env.AI_ALLOW_REMOTE = 'true';
+    const networkError = new Error('read ECONNRESET');
+    networkError.code = 'ECONNRESET';
+    httpPost.mockRejectedValueOnce(networkError);
+
+    await expect(
+      UnifiedAIClient.createChatCompletion({
+        messages: [{ role: 'user', content: 'ping' }],
+      })
+    ).rejects.toMatchObject({
+      statusCode: 503,
+      code: 'ECONNRESET',
+      message: expect.stringContaining('网络连接异常'),
     });
   });
 });

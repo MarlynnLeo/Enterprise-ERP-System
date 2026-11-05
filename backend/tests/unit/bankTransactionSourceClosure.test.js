@@ -15,7 +15,7 @@ jest.mock('../../src/config/accountingConfig', () => ({
   },
 }));
 jest.mock('../../src/services/business/CodeGeneratorService', () => ({ nextCode: jest.fn() }));
-jest.mock('../../src/services/business/DocumentLinkService', () => ({ tryAutoLink: jest.fn() }));
+jest.mock('../../src/services/business/DocumentLinkService', () => ({ createLink: jest.fn() }));
 jest.mock('../../src/services/finance/VoucherReversalService', () => ({
   reverseBusinessVouchers: jest.fn(),
 }));

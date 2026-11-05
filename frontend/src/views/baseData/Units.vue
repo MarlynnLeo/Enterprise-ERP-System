@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page base-data-list-page">
-    <PageHeader title="产品单位管理" subtitle="管理计量单位配置">
+    <PageHeader title="单位管理" subtitle="管理计量单位配置">
       <template #actions>
         <el-button v-if="canCreate" type="primary" :icon="Plus" @click="handleAdd">新增单位</el-button>
       </template>

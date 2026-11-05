@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="module-page outsourced-receipts-container">
-    <PageHeader title="委外入库管理" subtitle="管理委外入库单据">
+    <PageHeader title="外委入库" subtitle="管理委外入库单据">
       <template #actions>
         <el-button
           type="primary"

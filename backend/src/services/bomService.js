@@ -4,6 +4,11 @@ const { softDelete } = require('../utils/softDelete');
 const DLQService = require('./business/DLQService');
 
 const BOM_TREE_MAX_DEPTH = 20;
+const invalidBom = (message) =>
+  Object.assign(new Error(message), {
+    statusCode: 400,
+    code: 'VALIDATION_ERROR',
+  });
 
 function formatBomDetail(detail = {}) {
   const parentId = Number(detail.parent_id);
@@ -576,16 +581,19 @@ const bomService = {
   // 参数验证和规范化函数
   validateAndNormalizeBomData(bomData) {
     // 验证必填字段
-    if (!bomData.product_id) {
-      throw new Error('请选择产品');
+    if (!Number.isSafeInteger(Number(bomData.product_id)) || Number(bomData.product_id) <= 0) {
+      throw invalidBom('请选择有效产品');
     }
-    if (!bomData.version) {
-      throw new Error('版本号不能为空');
+    if (!bomData.version || !String(bomData.version).trim()) {
+      throw invalidBom('版本号不能为空');
     }
+
+    const status = bomData.status !== undefined ? Number(bomData.status) : 1;
+    if (![0, 1].includes(status)) throw invalidBom('BOM启用状态无效');
 
     // 规范化参数
     return {
-      status: bomData.status !== undefined ? Number(bomData.status) : 1,
+      status,
       product_id: Number(bomData.product_id),
       version: String(bomData.version).trim(),
       remark: bomData.remark || null,
@@ -615,25 +623,28 @@ const bomService = {
   // 验证和规范化明细数据
   validateAndNormalizeDetail(detail, unitMap = null, defaultUnitId = null) {
     if (!detail.material_id) {
-      throw new Error('请选择物料');
+      throw invalidBom('请选择物料');
     }
     const materialId = Number(detail.material_id);
     if (!Number.isInteger(materialId) || materialId <= 0) {
-      throw new Error('所选物料无效，请重新选择');
+      throw invalidBom('所选物料无效，请重新选择');
     }
 
     const unitId = this._resolveUnitId(detail, unitMap, defaultUnitId);
     if (!unitId) {
       const code = detail.material_code || detail.code || materialId;
-      throw new Error(
+      throw invalidBom(
         `BOM明细单位不能为空（物料 ${code}）。请在「基础数据-物料」中为该物料设置计量单位，或先维护至少一个单位档案`
       );
     }
 
-    const rawBaseQty = Number(
-      detail.base_quantity !== undefined ? detail.base_quantity : detail.baseQuantity
-    );
-    const baseQuantity = Number.isFinite(rawBaseQty) && rawBaseQty > 0 ? rawBaseQty : 1;
+    const rawBaseQty = detail.base_quantity ?? detail.baseQuantity ?? 1;
+    const baseQuantity = Number(rawBaseQty);
+    const quantity = Number(detail.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 99999999999)
+      throw invalidBom('BOM明细数量必须为有效的正数');
+    if (!Number.isFinite(baseQuantity) || baseQuantity <= 0)
+      throw invalidBom('BOM基数必须为有效的正数');
 
     const rawIsCritical = detail.is_critical !== undefined ? detail.is_critical : detail.isCritical;
     const isCritical =
@@ -642,7 +653,7 @@ const bomService = {
     return {
       material_id: materialId,
       position: String(detail.position ?? '').trim() || null,
-      quantity: Number(detail.quantity) || 0,
+      quantity,
       base_quantity: baseQuantity,
       is_critical: isCritical,
       unit_id: unitId,
@@ -653,12 +664,18 @@ const bomService = {
   },
 
   // ✅ 公共方法: BOM 明细批量插入（createBom/updateBom 共用）
-  async _insertBomDetails(connection, bomId, details) {
+  async _insertBomDetails(
+    connection,
+    bomId,
+    details,
+    productId,
+    { subBomMap: confirmedSubBomMap } = {}
+  ) {
     if (!Array.isArray(details) || details.length === 0) {
-      throw new Error('BOM明细不能为空');
+      throw invalidBom('BOM明细不能为空');
     }
 
-    const idMapping = {};
+    const idMapping = new Map();
     const sortedDetails = [...details].sort((a, b) => (a.level || 1) - (b.level || 1));
     const materialIds = [
       ...new Set(
@@ -669,7 +686,7 @@ const bomService = {
     ];
 
     if (materialIds.length === 0) {
-      throw new Error('BOM明细缺少有效物料，请重新选择物料');
+      throw invalidBom('BOM明细缺少有效物料，请重新选择物料');
     }
 
     // 批量查询物料默认单位
@@ -677,7 +694,7 @@ const bomService = {
     const placeholders = materialIds.map(() => '?').join(',');
     const [unitRows] = await connection.execute(
       `SELECT id, code, unit_id FROM materials
-       WHERE id IN (${placeholders}) AND (deleted_at IS NULL)`,
+       WHERE id IN (${placeholders}) AND status = 1 AND deleted_at IS NULL`,
       materialIds
     );
     const foundIds = new Set();
@@ -698,7 +715,7 @@ const bomService = {
         .filter((row) => missingMaterials.includes(Number(row.id)))
         .map((row) => row.code)
         .filter(Boolean);
-      throw new Error(
+      throw invalidBom(
         missingCodes.length > 0
           ? `以下物料编码不存在或已删除: ${missingCodes.join(', ')}`
           : '所选物料不存在或已停用，请重新选择有效物料'
@@ -709,7 +726,7 @@ const bomService = {
     let defaultUnitId = null;
     const [defaultUnits] = await connection.execute(
       `SELECT id FROM units
-       WHERE (deleted_at IS NULL)
+       WHERE status = 1 AND deleted_at IS NULL
          AND (name IN ('个', 'PCS', 'pcs', '只', '件') OR code IN ('PCS', 'EA', 'PC'))
        ORDER BY id ASC LIMIT 1`
     );
@@ -717,20 +734,44 @@ const bomService = {
       defaultUnitId = Number(defaultUnits[0].id);
     } else {
       const [anyUnit] = await connection.execute(
-        `SELECT id FROM units WHERE deleted_at IS NULL ORDER BY id ASC LIMIT 1`
+        `SELECT id FROM units WHERE status = 1 AND deleted_at IS NULL ORDER BY id ASC LIMIT 1`
       );
       if (anyUnit.length) defaultUnitId = Number(anyUnit[0].id);
     }
 
     const BomExplosionService = require('./BomExplosionService');
-    const subBomMap = await BomExplosionService.getLatestApprovedBomMap(materialIds, connection);
+    const subBomMap =
+      confirmedSubBomMap instanceof Map
+        ? confirmedSubBomMap
+        : await BomExplosionService.getLatestApprovedBomMap(materialIds, connection);
+    if (productId) {
+      for (const materialId of materialIds) {
+        const circular = await BomExplosionService.detectCircularReference(
+          Number(productId),
+          materialId,
+          connection
+        );
+        if (circular.hasCircle) throw invalidBom(`BOM存在循环引用：${circular.path}`);
+      }
+    }
+    const normalizedDetails = sortedDetails.map((detail) =>
+      this.validateAndNormalizeDetail(detail, unitMap, defaultUnitId)
+    );
+    const unitIds = [...new Set(normalizedDetails.map((detail) => detail.unit_id))];
+    const [activeUnits] = await connection.execute(
+      `SELECT id FROM units WHERE id IN (${unitIds.map(() => '?').join(',')}) AND status = 1 AND deleted_at IS NULL`,
+      unitIds
+    );
+    if (activeUnits.length !== unitIds.length) throw invalidBom('BOM明细计量单位不存在或已停用');
 
-    for (const detail of sortedDetails) {
-      const normalizedDetail = this.validateAndNormalizeDetail(detail, unitMap, defaultUnitId);
+    for (let index = 0; index < sortedDetails.length; index += 1) {
+      const detail = sortedDetails[index];
+      const normalizedDetail = normalizedDetails[index];
 
       let actualParentId = 0;
       if (detail.parent_id && detail.parent_id !== 0 && detail.parent_id !== '0') {
-        actualParentId = idMapping[detail.parent_id] || 0;
+        actualParentId = idMapping.get(String(detail.parent_id));
+        if (!actualParentId) throw invalidBom('BOM明细父级不存在或层级顺序无效');
       }
 
       const refBomId = subBomMap.get(normalizedDetail.material_id)?.id || null;
@@ -757,7 +798,7 @@ const bomService = {
       );
 
       if (detail.id) {
-        idMapping[detail.id] = detailResult.insertId;
+        idMapping.set(String(detail.id), detailResult.insertId);
       }
     }
 
@@ -789,29 +830,49 @@ const bomService = {
     });
   },
 
-  async createBom(bomData, details) {
-    const connection = await pool.getConnection();
+  async afterCreateBom(bom) {
     try {
-      await connection.beginTransaction();
+      const BomExplosionService = require('./BomExplosionService');
+      await BomExplosionService.updateHasSubBomFlag(bom.product_id);
+      await BomExplosionService.invalidateCache(bom.id);
+    } catch (error) {
+      try {
+        await DLQService.recordSideEffectFailure(
+          'BOM:createPostProcess',
+          { productId: bom.product_id, bomId: bom.id },
+          error
+        );
+      } catch (recordError) {
+        logger.error('BOM提交后处理失败，记录重试任务失败:', recordError);
+      }
+    }
+    this._asyncRecalcStandardCost(bom.product_id);
+  },
 
-      // 验证和规范化BOM数据
+  // A caller composing material + BOM creation owns its transaction and invokes
+  // afterCreateBom only after the shared transaction has committed.
+  async createBom(bomData, details, { connection: externalConnection, subBomMap } = {}) {
+    const connection = externalConnection || (await pool.getConnection());
+    const ownsTransaction = !externalConnection;
+    try {
+      if (ownsTransaction) await connection.beginTransaction();
       const normalizedBomData = this.validateAndNormalizeBomData(bomData);
-
-      // 产品+版本唯一约束：先查重，给出可读错误（避免 ER_DUP_ENTRY 500）
-      const [dupRows] = await connection.execute(
-        `SELECT id, version FROM bom_masters
-         WHERE product_id = ? AND deleted_at IS NULL
-           AND LOWER(version) = LOWER(?)
-         LIMIT 1`,
+      const [products] = await connection.execute(
+        'SELECT id, name AS product_name, code AS product_code FROM materials WHERE id = ? AND status = 1 AND deleted_at IS NULL FOR SHARE',
+        [normalizedBomData.product_id]
+      );
+      if (!products.length) throw invalidBom('产品不存在或已停用');
+      const [duplicates] = await connection.execute(
+        `SELECT id, version FROM bom_masters WHERE product_id = ? AND deleted_at IS NULL
+         AND LOWER(version) = LOWER(?) LIMIT 1`,
         [normalizedBomData.product_id, normalizedBomData.version]
       );
-      if (dupRows.length > 0) {
-        const nextVer = await this.getNextVersion(connection, normalizedBomData.product_id);
-        throw new Error(
-          `该产品已存在版本「${dupRows[0].version}」，不能重复创建。建议使用新版本号：${nextVer}（可在表单中修改版本号后重试）`
+      if (duplicates.length) {
+        const nextVersion = await this.getNextVersion(connection, normalizedBomData.product_id);
+        throw invalidBom(
+          `该产品已存在版本「${duplicates[0].version}」，不能重复创建。建议使用新版本号：${nextVersion}`
         );
       }
-
       const [result] = await connection.execute(
         'INSERT INTO bom_masters (product_id, version, status, remark, attachment, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [
@@ -824,63 +885,44 @@ const bomService = {
           normalizedBomData.updated_by,
         ]
       );
-
-      const bomId = result.insertId;
-
-      // ✅ 使用公共方法插入明细
-      await this._insertBomDetails(connection, bomId, details);
-
-      await connection.commit();
-
-      const [productRows] = await connection.execute(
-        'SELECT m.name as product_name, m.code as product_code FROM materials m WHERE m.id = ?',
-        [normalizedBomData.product_id]
+      await this._insertBomDetails(
+        connection,
+        result.insertId,
+        details,
+        normalizedBomData.product_id,
+        { subBomMap }
       );
-
-      const product =
-        productRows.length > 0 ? productRows[0] : { product_name: '', product_code: '' };
-
-      const newBom = {
-        id: bomId,
+      const bom = {
+        id: result.insertId,
         ...normalizedBomData,
-        product_name: product.product_name,
-        product_code: product.product_code,
-        details: details,
+        product_name: products[0].product_name,
+        product_code: products[0].product_code,
+        details,
       };
-
-      // 创建BOM后，更新该产品在其他BOM中的has_sub_bom标记
-      try {
-        const BomExplosionService = require('./BomExplosionService');
-        await BomExplosionService.updateHasSubBomFlag(normalizedBomData.product_id);
-      } catch (e) {
-        await DLQService.recordSideEffectFailure(
-          'BOM:createPostProcess',
-          { productId: normalizedBomData.product_id, bomId },
-          e
-        );
+      if (ownsTransaction) {
+        await connection.commit();
+        await this.afterCreateBom(bom);
       }
-
-      // ✅ 使用公共方法异步重算标准成本
-      this._asyncRecalcStandardCost(normalizedBomData.product_id);
-
-      return newBom;
+      return bom;
     } catch (error) {
-      await connection.rollback();
+      if (ownsTransaction) await connection.rollback();
       logger.error('创建BOM失败:', error);
-      // 保留原始业务文案，便于控制器识别校验类错误
-      if (error.message && !String(error.message).startsWith('创建BOM失败:')) {
-        error.message = `创建BOM失败: ${error.message}`;
-      }
       throw error;
     } finally {
-      connection.release();
+      if (ownsTransaction) connection.release();
     }
   },
 
-  async updateBom(id, bomData, details) {
-    const connection = await pool.getConnection();
+  async updateBom(
+    id,
+    bomData,
+    details,
+    { mutate, connection: externalConnection, subBomMap } = {}
+  ) {
+    const connection = externalConnection || (await pool.getConnection());
+    const ownsTransaction = !externalConnection;
     try {
-      await connection.beginTransaction();
+      if (ownsTransaction) await connection.beginTransaction();
 
       // ① 查询旧 BOM 是否存在
       const [oldBomRows] = await connection.query(
@@ -891,6 +933,19 @@ const bomService = {
         throw new Error('BOM不存在');
       }
       const oldBom = oldBomRows[0];
+      if (mutate) {
+        if (Number(oldBom.status) !== 1) throw invalidBom('只能修改启用状态的BOM');
+        const [storedDetails] = await connection.execute(
+          `SELECT bd.*, m.code AS material_code, m.name AS material_name, m.specs AS material_specs,
+                  u.name AS unit_name FROM bom_details bd
+           LEFT JOIN materials m ON bd.material_id = m.id
+           LEFT JOIN units u ON bd.unit_id = u.id
+           WHERE bd.bom_id = ? ORDER BY bd.level, bd.id`,
+          [id]
+        );
+        details = await mutate(storedDetails, oldBom);
+        bomData = { ...oldBom, ...bomData };
+      }
 
       const isApproved = oldBom.approved_by !== null && oldBom.approved_by !== undefined;
 
@@ -942,27 +997,26 @@ const bomService = {
         const newBomId = result.insertId;
 
         // 5. 插入新版本明细
-        await this._insertBomDetails(connection, newBomId, details);
+        await this._insertBomDetails(connection, newBomId, details, oldBom.product_id, {
+          subBomMap,
+        });
 
-        await connection.commit();
-
-        try {
-          const BomExplosionService = require('./BomExplosionService');
-          await BomExplosionService.invalidateCache(id);
-        } catch (e) {
-          await DLQService.recordSideEffectFailure(
-            'BOM:updateApprovedInvalidateCache',
-            { bomId: id },
-            e
-          );
+        await require('./BomExplosionService').invalidateCache(id, connection);
+        if (ownsTransaction) {
+          await connection.commit();
+          this._asyncRecalcStandardCost(normalizedBomData.product_id);
         }
-
-        this._asyncRecalcStandardCost(normalizedBomData.product_id);
 
         logger.info(
           `[BOM升版] 历史版本 #${id}(${oldBom.version}) → 新版草稿 #${newBomId}(${newVersion})`
         );
-        return { id: newBomId, ...normalizedBomData, version: newVersion, details };
+        return {
+          id: newBomId,
+          ...normalizedBomData,
+          version: newVersion,
+          details,
+          draftDerived: true,
+        };
       } else {
         // ==========================
         // 分支 B: 未审核草稿 BOM -> 原地更新 (In-Place Edit)
@@ -987,33 +1041,32 @@ const bomService = {
 
         // 覆盖更新所有明细
         await connection.execute('DELETE FROM bom_details WHERE bom_id = ?', [id]);
-        await this._insertBomDetails(connection, id, details);
+        await this._insertBomDetails(connection, id, details, oldBom.product_id, { subBomMap });
 
-        await connection.commit();
-
-        try {
-          const BomExplosionService = require('./BomExplosionService');
-          await BomExplosionService.invalidateCache(id);
-        } catch (e) {
-          await DLQService.recordSideEffectFailure(
-            'BOM:updateDraftInvalidateCache',
-            { bomId: id },
-            e
-          );
+        await require('./BomExplosionService').invalidateCache(id, connection);
+        if (ownsTransaction) {
+          await connection.commit();
+          this._asyncRecalcStandardCost(normalizedBomData.product_id);
         }
 
-        this._asyncRecalcStandardCost(normalizedBomData.product_id);
-
         logger.info(`[BOM编辑] 原地更新草稿BOM #${id} (${normalizedBomData.version})`);
-        return { id: Number(id), ...normalizedBomData, details };
+        return { id: Number(id), ...normalizedBomData, details, draftDerived: false };
       }
     } catch (error) {
-      await connection.rollback();
+      if (ownsTransaction) await connection.rollback();
       logger.error('修改BOM失败:', error);
-      throw new Error(`修改BOM失败: ${error.message}`, { cause: error });
+      throw error;
     } finally {
-      connection.release();
+      if (ownsTransaction) connection.release();
     }
+  },
+
+  mutateBom(id, actor, mutate, options = {}) {
+    if (typeof mutate !== 'function') throw invalidBom('BOM修改内容无效');
+    return this.updateBom(id, { updated_by: actor, created_by: actor }, null, {
+      ...options,
+      mutate,
+    });
   },
 
   async deleteBom(id) {

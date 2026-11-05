@@ -69,6 +69,18 @@ export const productionApi = {
     return api.post('/production/tasks', data)
   },
 
+  createMaterialRequest(taskId, data, idempotencyKey, options = {}) {
+    const id = Number(taskId)
+    if (!Number.isSafeInteger(id) || id <= 0 || typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
+      throw new Error('生产任务或申请重试标识无效，请重新核对')
+    }
+    return api.post(`/production/tasks/${id}/material-requests`, data, {
+      ...options,
+      idempotent: true,
+      headers: { ...options.headers, 'Idempotency-Key': idempotencyKey }
+    })
+  },
+
   updateProductionTask(id, data) {
     return api.put(`/production/tasks/${id}`, data)
   },

@@ -18,6 +18,8 @@ const ProductionTaskScope = require('./ProductionTaskScope');
 const { getResourcePolicy } = require('./resourcePolicies');
 const { getAuthenticatedUserId } = require('../utils/authContext');
 const { ResponseHandler } = require('../utils/responseHandler');
+const BusinessError = require('../utils/BusinessError');
+const { normalizeId: normalizeRecordId } = require('../utils/safeParseId');
 const { FINANCE_DATA_SCOPE_POLICY } = require('../constants/financeConstants');
 
 const EMPTY_SCOPE_CLAUSE = Object.freeze({ join: '', where: '', params: [] });
@@ -114,22 +116,30 @@ class ScopeGuard {
    * 单记录访问校验
    */
   static async assertAccess(connection, req, policyKey, recordId, options = {}) {
+    const id = normalizeRecordId(recordId);
+    if (id === null) return false;
     const policy = getResourcePolicy(policyKey);
     if (
       policy.key === 'production_task' &&
-      !(await ProductionTaskScope.assertAccess(connection, req, recordId))
+      !(await ProductionTaskScope.assertAccess(
+        connection,
+        req,
+        id,
+        ...(options.lock === true ? [{ lock: true }] : [])
+      ))
     ) {
       return false;
     }
     if (this.isFinanceSharedAll(policy) || this.isSharedRead(policy, options)) {
-      return DataScopeService.assertRecordExists(connection, policy.table, recordId, {
+      return DataScopeService.assertRecordExists(connection, policy.table, id, {
         idColumn: policy.idColumn || 'id',
         deletedAtColumn:
           policy.deletedAtColumn === false ? false : policy.deletedAtColumn || 'deleted_at',
         extraSoftDelete: policy.extraSoftDelete || null,
+        ...(options.lock === true ? { lock: true } : {}),
       });
     }
-    return DataScopeService.assertRecordAccess(connection, req, policy.table, recordId, {
+    return DataScopeService.assertRecordAccess(connection, req, policy.table, id, {
       idColumn: policy.idColumn || 'id',
       ownerColumn: policy.ownerColumn,
       departmentColumn: policy.departmentColumn || null,
@@ -139,7 +149,20 @@ class ScopeGuard {
       deletedAtColumn:
         policy.deletedAtColumn === false ? false : policy.deletedAtColumn || 'deleted_at',
       extraSoftDelete: policy.extraSoftDelete || null,
+      ...(options.lock === true ? { lock: true } : {}),
     });
+  }
+
+  /** Throw inside a transaction so authorization failures roll back the mutation. */
+  static async ensureAccess(connection, req, policyKey, recordId, message, options = {}) {
+    const id = normalizeRecordId(recordId);
+    if (id === null) {
+      throw new BusinessError('业务单据 ID 参数无效', null, 'VALIDATION_ERROR', 400);
+    }
+    if (!(await this.assertAccess(connection, req, policyKey, id, options))) {
+      throw new BusinessError(message || '无权访问该业务单据', null, 'FORBIDDEN', 403);
+    }
+    return id;
   }
 
   /**
@@ -149,8 +172,8 @@ class ScopeGuard {
    */
   static async assertAllAccess(connection, req, policyKey, recordIds, options = {}) {
     if (!Array.isArray(recordIds) || recordIds.length === 0) return false;
-    const ids = [...new Set(recordIds.map((id) => Number(id)))];
-    if (ids.length !== recordIds.length || ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+    const ids = [...new Set(recordIds.map(normalizeRecordId))];
+    if (ids.length !== recordIds.length || ids.includes(null)) {
       return false;
     }
     for (const id of ids) {

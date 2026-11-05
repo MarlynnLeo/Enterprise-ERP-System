@@ -14,31 +14,31 @@
  * @returns {{ text: string, unit: string }} 格式化后的文本和单位
  */
 const abbreviateNumber = (val, decimals = 2) => {
-    const abs = Math.abs(val);
-    const sign = val < 0 ? '-' : '';
+  const abs = Math.abs(val);
+  const sign = val < 0 ? '-' : '';
 
-    if (abs >= 1e8) {
-        // 亿级
-        return {
-            text: sign + (abs / 1e8).toFixed(decimals),
-            unit: '亿',
-        };
-    }
-    if (abs >= 1e4) {
-        // 万级
-        return {
-            text: sign + (abs / 1e4).toFixed(decimals),
-            unit: '万',
-        };
-    }
-    // 小数值保持千分位
+  if (abs >= 1e8) {
+    // 亿级
     return {
-        text: val.toLocaleString('zh-CN', {
-            minimumFractionDigits: decimals,
-            maximumFractionDigits: decimals,
-        }),
-        unit: '',
+      text: sign + (abs / 1e8).toFixed(decimals),
+      unit: '亿',
     };
+  }
+  if (abs >= 1e4) {
+    // 万级
+    return {
+      text: sign + (abs / 1e4).toFixed(decimals),
+      unit: '万',
+    };
+  }
+  // 小数值保持千分位
+  return {
+    text: val.toLocaleString('zh-CN', {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }),
+    unit: '',
+  };
 };
 
 /**
@@ -50,13 +50,13 @@ const abbreviateNumber = (val, decimals = 2) => {
  * @returns {string} 格式化后的金额字符串
  */
 export const formatCurrency = (amount, currency = '¥', decimals = 2) => {
-    if (amount === '***') return '***';
-    if (amount === undefined || amount === null || amount === '') return '-';
-    const num = parseFloat(amount);
-    if (isNaN(num)) return '-';
+  if (amount === '***') return '***';
+  if (amount === undefined || amount === null || amount === '') return '-';
+  const num = parseFloat(amount);
+  if (isNaN(num)) return '-';
 
-    const { text, unit } = abbreviateNumber(num, decimals);
-    return `${currency}${text}${unit}`;
+  const { text, unit } = abbreviateNumber(num, decimals);
+  return `${currency}${text}${unit}`;
 };
 
 /**
@@ -65,18 +65,35 @@ export const formatCurrency = (amount, currency = '¥', decimals = 2) => {
  * @returns {string} 格式化后的日期字符串
  */
 export const formatDate = (date) => {
-    if (!date) return '';
-    const d = new Date(date);
-    if (isNaN(d.getTime())) return '';
+  if (!date) return '';
+  // A business date is a calendar value; parsing it as UTC can move it to
+  // the previous day for users west of UTC.
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const calendarDate = new Date(`${date}T00:00:00Z`);
+    return !isNaN(calendarDate.getTime()) && calendarDate.toISOString().slice(0, 10) === date
+      ? date
+      : '';
+  }
+  const d = new Date(date);
+  if (isNaN(d.getTime())) return '';
 
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
 
-    return `${year}-${month}-${day}`;
+  return `${year}-${month}-${day}`;
 };
 
 export const formatLocalDate = (date = new Date()) => formatDate(date);
+
+/** Display a date while retaining existing empty/unknown value labels. */
+export const formatDisplayDate = (date) => {
+  try {
+    return formatDate(date) || date || '-';
+  } catch {
+    return date || '-';
+  }
+};
 
 export const formatLocalMonth = (date = new Date()) => formatLocalDate(date).slice(0, 7);
 
@@ -87,16 +104,16 @@ export const formatLocalMonth = (date = new Date()) => formatLocalDate(date).sli
  * @returns {string}
  */
 export const maskBankAccount = (accountNumber) => {
-    if (accountNumber === undefined || accountNumber === null || accountNumber === '') {
-        return '-';
-    }
-    const text = String(accountNumber).replace(/\s+/g, '');
-    if (text.length <= 8) {
-        return text;
-    }
-    const head = text.slice(0, 4);
-    const tail = text.slice(-4);
-    return `${head}${'*'.repeat(Math.min(text.length - 8, 8))}${tail}`;
+  if (accountNumber === undefined || accountNumber === null || accountNumber === '') {
+    return '-';
+  }
+  const text = String(accountNumber).replace(/\s+/g, '');
+  if (text.length <= 8) {
+    return text;
+  }
+  const head = text.slice(0, 4);
+  const tail = text.slice(-4);
+  return `${head}${'*'.repeat(Math.min(text.length - 8, 8))}${tail}`;
 };
 
 /**
@@ -105,18 +122,18 @@ export const maskBankAccount = (accountNumber) => {
  * @returns {string} 格式化后的日期时间字符串
  */
 export const formatDateTime = (date) => {
-    if (!date) return '';
-    const d = new Date(date);
-    if (isNaN(d.getTime())) return '';
+  if (!date) return '';
+  const d = new Date(date);
+  if (isNaN(d.getTime())) return '';
 
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    const hours = String(d.getHours()).padStart(2, '0');
-    const minutes = String(d.getMinutes()).padStart(2, '0');
-    const seconds = String(d.getSeconds()).padStart(2, '0');
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hours = String(d.getHours()).padStart(2, '0');
+  const minutes = String(d.getMinutes()).padStart(2, '0');
+  const seconds = String(d.getSeconds()).padStart(2, '0');
 
-    return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
 };
 
 /**
@@ -127,12 +144,12 @@ export const formatDateTime = (date) => {
  * @returns {string}
  */
 export const formatNumber = (num, decimals = 2) => {
-    if (num === undefined || num === null || num === '') return '-';
-    const val = parseFloat(num);
-    if (isNaN(val)) return '-';
+  if (num === undefined || num === null || num === '') return '-';
+  const val = parseFloat(num);
+  if (isNaN(val)) return '-';
 
-    const { text, unit } = abbreviateNumber(val, decimals);
-    return `${text}${unit}`;
+  const { text, unit } = abbreviateNumber(val, decimals);
+  return `${text}${unit}`;
 };
 
 /**
@@ -150,23 +167,23 @@ export const formatNumber = (num, decimals = 2) => {
  * @returns {string} 格式化后的金额字符串，空值返回 '-'
  */
 export const formatAmount = (amount, decimals = 2) => {
-    if (amount === undefined || amount === null || amount === '') return '-';
-    const num = parseFloat(amount);
-    if (isNaN(num)) return '-';
+  if (amount === undefined || amount === null || amount === '') return '-';
+  const num = parseFloat(amount);
+  if (isNaN(num)) return '-';
 
-    return num.toLocaleString('zh-CN', {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-    });
+  return num.toLocaleString('zh-CN', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
 };
 
 export const formatNumberRaw = (num, decimals = 2) => {
-    if (num === undefined || num === null || num === '') return '0';
-    const val = parseFloat(num);
-    if (isNaN(val)) return '0';
+  if (num === undefined || num === null || num === '') return '0';
+  const val = parseFloat(num);
+  if (isNaN(val)) return '0';
 
-    return val.toLocaleString('zh-CN', {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-    });
+  return val.toLocaleString('zh-CN', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
 };

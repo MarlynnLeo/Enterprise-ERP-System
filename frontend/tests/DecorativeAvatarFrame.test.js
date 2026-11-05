@@ -58,3 +58,51 @@ describe('DecorativeAvatarFrame image fallback', () => {
     expect(wrapper.get('.avatar-stub').attributes('src')).toBe('/uploads/avatars/replacement.png');
   });
 });
+
+describe('DecorativeAvatarFrame effect layer', () => {
+  const frame = {
+    id: 'silver-moon',
+    variant: 'image-frame',
+    image: '/avatar-frames/silver-moon.png',
+    motion: 'slow-spin',
+    avatarRatio: 0.64,
+    glow: '#93C5FD',
+  };
+
+  test('renders motion and glow for normal sizes', () => {
+    const wrapper = mountAvatar({ frame, size: 100, name: '张三' });
+    const root = wrapper.get('.decorative-avatar-frame');
+
+    expect(root.classes()).toContain('frame-motion-slow-spin');
+    expect(wrapper.find('.avatar-frame-glow').exists()).toBe(true);
+    expect(root.attributes('style')).toContain('--frame-glow: #93C5FD');
+    expect(root.attributes('aria-label')).toBe('张三的头像');
+    expect(wrapper.getComponent({ name: 'ElAvatarStub' }).props('size')).toBe(64);
+  });
+
+  test('keeps compact header avatars static without glow', () => {
+    const wrapper = mountAvatar({ frame, size: 30 });
+    const root = wrapper.get('.decorative-avatar-frame');
+
+    expect(root.classes()).toContain('is-compact');
+    expect(root.classes()).not.toContain('frame-motion-slow-spin');
+    expect(wrapper.find('.avatar-frame-glow').exists()).toBe(false);
+  });
+
+  test('lets the avatar fill the frame when the effect image fails', async () => {
+    const wrapper = mountAvatar({ frame, size: 100 });
+
+    await wrapper.get('.avatar-frame-image').trigger('error');
+
+    const root = wrapper.get('.decorative-avatar-frame');
+    expect(root.classes()).toContain('is-none');
+    expect(root.classes()).not.toContain('frame-motion-slow-spin');
+    expect(wrapper.find('.avatar-frame-glow').exists()).toBe(false);
+    expect(wrapper.getComponent({ name: 'ElAvatarStub' }).props('size')).toBe(100);
+  });
+
+  test('lazy-loads effect images only when requested', () => {
+    expect(mountAvatar({ frame }).get('.avatar-frame-image').attributes('loading')).toBe('eager');
+    expect(mountAvatar({ frame, lazy: true }).get('.avatar-frame-image').attributes('loading')).toBe('lazy');
+  });
+});

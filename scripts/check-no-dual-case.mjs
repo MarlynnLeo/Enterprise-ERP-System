@@ -120,7 +120,7 @@ function checkFile(file) {
   return hits;
 }
 
-const allFiles = SCAN_DIRS.flatMap((d) => walk(path.join(root, d)));
+const allFiles = [...new Set(SCAN_DIRS.flatMap((d) => walk(path.join(root, d))))];
 const violations = allFiles.flatMap(checkFile);
 
 if (violations.length) {

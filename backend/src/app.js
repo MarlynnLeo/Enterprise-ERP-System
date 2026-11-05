@@ -90,6 +90,7 @@ const anomalyReportRoutes = require('./routes/business/anomalyReportRoutes');
 const productionAssistRoutes = require('./routes/business/productionAssistRoutes');
 const assemblyRoutes = require('./routes/business/assemblyRoutes');
 const employeeSkillRoutes = require('./routes/business/employeeSkillRoutes');
+const aiAgentRoutes = require('./routes/aiAgentRoutes');
 
 // 表结构由 Knex 迁移文件统一管理
 
@@ -462,6 +463,7 @@ const apiRouteModules = [
   ['/production/assist', productionAssistRoutes],
   ['/production/assembly', assemblyRoutes],
   ['/hr/skills', employeeSkillRoutes],
+  ['/ai-agent', aiAgentRoutes],
 ];
 
 const registerApiRouteModules = (router, prefix = '') => {

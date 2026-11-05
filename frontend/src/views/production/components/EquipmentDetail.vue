@@ -228,13 +228,19 @@ const refreshCurrentData = async () => {
   try {
     loading.value = true
     refreshing.value = true
-    const [detail, health] = await Promise.all([
+    const [detailRes, healthRes] = await Promise.allSettled([
       equipmentMonitoringAPI.getEquipmentDetail(props.equipmentId),
       equipmentMonitoringAPI.getEquipmentHealth(props.equipmentId)
     ])
     if (!isCurrent()) return
-    equipment.value = parseResponseData(detail, {})
-    healthData.value = parseResponseData(health, {})
+    if (detailRes.status === 'fulfilled') {
+      equipment.value = parseResponseData(detailRes.value, {})
+    }
+    if (healthRes.status === 'fulfilled') {
+      healthData.value = parseResponseData(healthRes.value, {})
+    }
+    const failed = [detailRes, healthRes].find(result => result.status === 'rejected')
+    if (failed) ElMessage.error(`设备数据未全部更新：${getApiErrorMessage(failed.reason, '请重试')}`)
   } catch (error) {
     if (isCurrent()) ElMessage.error(`获取设备详情失败：${getApiErrorMessage(error, '请稍后重试')}`)
   } finally {

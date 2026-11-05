@@ -6,6 +6,11 @@
  */
 
 const express = require('express');
+const {
+  getUserCustomNav,
+  saveUserCustomNav,
+  resetUserCustomNav,
+} = require('../controllers/auth/customNavController');
 const router = express.Router();
 const {
   login,
@@ -182,5 +187,10 @@ router.post('/profile/avatar-frame', authenticateToken, updateAvatarFrame);
 router.get('/theme', authenticateToken, getUserTheme);
 router.post('/theme', authenticateToken, saveUserTheme);
 router.delete('/theme', authenticateToken, resetUserTheme);
+
+// 常用导航设置路由（支持多设备云端漫游同步）
+router.get('/custom-nav', authenticateToken, getUserCustomNav);
+router.post('/custom-nav', authenticateToken, saveUserCustomNav);
+router.delete('/custom-nav', authenticateToken, resetUserCustomNav);
 
 module.exports = router;

@@ -7,6 +7,7 @@
 const { pool } = require('../config/db');
 const { getAuthenticatedUserId } = require('../utils/authContext');
 const { isSuperAdminRole } = require('./superAdmin');
+const { normalizeId } = require('../utils/safeParseId');
 
 const requestScopes = new WeakMap();
 const unrestricted = () => ({ restricted: false, departmentId: null });
@@ -80,14 +81,16 @@ async function buildRequestClause(req, { tableAlias = 'pt' } = {}, connection = 
   };
 }
 
-async function assertAccess(connection, req, recordId) {
+async function assertAccess(connection, req, recordId, options = {}) {
+  const id = normalizeId(recordId);
+  if (id === null) return false;
   const clause = await buildRequestClause(req, { tableAlias: 'pt' }, connection);
   if (!clause.where) return true;
-  const id = Number(recordId);
-  if (!Number.isInteger(id) || id <= 0) return false;
+  // Mutation rechecks need a current read: a plain SELECT under MySQL
+  // REPEATABLE READ can retain the assignment seen before acquiring the lock.
   const [rows] = await connection.query(
     `SELECT pt.id FROM production_tasks pt
-      WHERE pt.id = ? AND pt.deleted_at IS NULL${clause.where} LIMIT 1`,
+      WHERE pt.id = ? AND pt.deleted_at IS NULL${clause.where} LIMIT 1${options.lock === true ? ' FOR UPDATE' : ''}`,
     [id, ...clause.params]
   );
   return rows.length > 0;

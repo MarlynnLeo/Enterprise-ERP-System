@@ -11,8 +11,7 @@ const { logger } = require('../../../utils/logger');
 const { parsePagination } = require('../../../utils/safePagination');
 
 const db = require('../../../config/db');
-const { softDelete } = require('../../../utils/softDelete');
-const purchaseModel = require('../../../models/purchase');
+const PurchaseRequisitionService = require('../../../services/business/PurchaseRequisitionService');
 const { getRequestActorLabel } = require('../../../utils/userUtils');
 const { purchaseRequisitionMap } = require('../../../utils/purchase/purchaseFieldMap');
 const {
@@ -48,45 +47,6 @@ const pickMaterialLineFields = (material = {}) => {
     unitId,
     quantity: Number.isFinite(quantity) ? quantity : 0,
   };
-};
-
-const normalizeSourceInfo = (body = {}) => {
-  // HTTP 契约只认 camel；mapKeysToSnake 后读 snake 字段
-  const sourceType = body.sourceType ?? body.source_type ?? null;
-  const sourceId = toNullableInteger(body.sourceId ?? body.source_id);
-  const sourceMaterialId = toNullableInteger(
-    body.sourceMaterialId ?? body.source_material_id ?? body.materialId ?? body.material_id
-  );
-
-  if (!sourceType || !sourceId || !sourceMaterialId) {
-    return null;
-  }
-
-  return {
-    sourceType,
-    sourceId,
-    sourceMaterialId,
-  };
-};
-
-const fetchExistingSourceRequisition = async (connection, sourceInfo, lock = false) => {
-  if (!sourceInfo) return null;
-
-  const lockSql = lock ? ' FOR UPDATE' : '';
-  const [rows] = await connection.execute(
-    `SELECT id
-     FROM purchase_requisitions
-     WHERE source_type = ?
-       AND source_id = ?
-       AND source_material_id = ?
-       AND status NOT IN ('cancelled', 'rejected')
-       AND deleted_at IS NULL
-     ORDER BY id DESC
-     LIMIT 1${lockSql}`,
-    [sourceInfo.sourceType, sourceInfo.sourceId, sourceInfo.sourceMaterialId]
-  );
-
-  return rows[0] || null;
 };
 
 const attachOrderedQuantities = async (connection, items) => {
@@ -448,264 +408,24 @@ const getProductionPlanRequisitionStatus = async (req, res) => {
 
 // 创建采购申请
 const createRequisition = async (req, res) => {
-  let connection;
-  let sourceInfo = null;
-
   try {
-    // 记录请求体
-
-    connection = await db.pool.getConnection();
-    await connection.beginTransaction();
-
-    const {
-      request_date,
-      contract_code,
-      remarks,
-      materials: rawMaterials,
-      requester,
-      real_name,
-    } = mapKeysToSnake(req.body || {});
-    const materials = await normalizeRequisitionMaterials(connection, rawMaterials);
-
-    // 使用请求中提供的requester或者从认证信息中获取
-    const finalRequester = requester || getRequestActorLabel(req);
-
-    // 获取真实姓名：优先使用前端提供的，其次使用当前认证用户的，最后尝试从数据库中查询
-    let finalRealName = real_name || req.user?.real_name || '';
-
-    // 如果没有提供真实姓名但有用户名，尝试从数据库中获取
-    if (!finalRealName && finalRequester) {
-      const [userRows] = await connection.execute(
-        'SELECT real_name FROM users WHERE username = ?',
-        [finalRequester]
-      );
-      if (userRows.length > 0) {
-        finalRealName = userRows[0].real_name || '';
-      }
-    }
-
-    // mapKeysToSnake 后 requestDate → request_date
-    const finalRequestDate = normalizePurchaseDate(request_date || new Date(), '请购日期');
-
-    const finalContractCode = contract_code || null;
-    sourceInfo = normalizeSourceInfo(req.body);
-
-    // 采购相关表由 migrations/20260312000007 管理，无需运行时建表
-
-    const existingSourceRequisition = await fetchExistingSourceRequisition(
-      connection,
-      sourceInfo,
-      true
+    const requisition = await PurchaseRequisitionService.create(req.body, req);
+    return ResponseHandler.success(
+      res,
+      purchaseRequisitionMap.toApi(requisition),
+      requisition.already_exists ? '采购申请已存在' : '创建成功',
+      requisition.already_exists ? 200 : 201
     );
-    if (existingSourceRequisition) {
-      await connection.commit();
-      const requisition = await getRequisitionById(existingSourceRequisition.id);
-      requisition.already_exists = true;
-      return ResponseHandler.success(res, requisition, '采购申请已存在');
-    }
-
-    // 生成申请单号
-    const requisitionNo = await purchaseModel.generateRequisitionNo(connection);
-
-    // 检查并修复备注中的销售订单ID
-    let finalRemarks = remarks !== undefined ? remarks : '';
-    if (finalRemarks && finalRemarks.includes('由销售订单') && finalRemarks.includes('自动生成')) {
-      logger.debug('检测到自动生成的采购申请备注:', remarks);
-
-      // 提取销售订单ID
-      const match = remarks.match(/由销售订单\s*(\d+)\s*自动生成/);
-      if (match) {
-        const salesOrderId = match[1];
-        logger.debug('提取到销售订单ID:', salesOrderId);
-
-        try {
-          // 查询对应的销售订单号
-          const [orderRows] = await connection.execute(
-            'SELECT order_no FROM sales_orders WHERE id = ?',
-            [salesOrderId]
-          );
-          if (orderRows && orderRows.length > 0) {
-            const salesOrderNo = orderRows[0].order_no;
-            logger.info('Sales order number resolved for purchase requisition', { salesOrderNo });
-
-            // 替换备注中的ID为订单号
-            finalRemarks = remarks.replace(
-              /由销售订单\s*\d+\s*自动生成/,
-              `由销售订单 ${salesOrderNo} 自动生成`
-            );
-            logger.info('Purchase requisition remarks normalized', { remarks: finalRemarks });
-          } else {
-            const sourceError = new Error(`销售订单不存在，无法创建来源采购申请: ${salesOrderId}`);
-            sourceError.statusCode = 400;
-            sourceError.code = 'VALIDATION_ERROR';
-            throw sourceError;
-          }
-        } catch (queryError) {
-          logger.error(
-            'Failed to resolve sales order number for purchase requisition:',
-            queryError
-          );
-          throw queryError;
-        }
-      }
-    }
-
-    // 创建采购申请（添加合同编码字段）
-    const createQuery = `
-      INSERT INTO purchase_requisitions
-      (requisition_number, request_date, requester, contract_code, real_name, remarks, status,
-       source_type, source_id, source_material_id, created_by, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    `;
-
-    const ScopeGuard = require('../../../authorization/ScopeGuard');
-    const ownerStamp = ScopeGuard.tryStampOwner(req, 'purchase_requisition');
-    const [result] = await connection.execute(createQuery, [
-      requisitionNo,
-      finalRequestDate,
-      finalRequester,
-      finalContractCode,
-      finalRealName,
-      finalRemarks,
-      sourceInfo?.sourceType || null,
-      sourceInfo?.sourceId || null,
-      sourceInfo?.sourceMaterialId || null,
-      ownerStamp.created_by,
-    ]);
-
-    const requisitionId = result.insertId;
-
-    // 创建采购申请物料项目
-    if (materials && materials.length > 0) {
-      // 记录原始物料数据
-
-      // 处理物料数据并补充缺失信息
-      const processedMaterials = [];
-
-      for (const material of materials) {
-        const line = pickMaterialLineFields(material);
-        let { materialId, materialCode, materialName, specification, unit, unitId } = line;
-        const quantity = line.quantity;
-
-        // 有 materialId 时从主数据补全编码/名称
-        if (materialId && (!materialCode || !materialName || !unitId)) {
-          const [rows] = await connection.query(
-            'SELECT code, name, specs, unit_id FROM materials WHERE id = ? AND deleted_at IS NULL',
-            [materialId]
-          );
-
-          if (rows.length > 0) {
-            const materialData = rows[0];
-            materialCode = materialCode || materialData.code || '';
-            materialName = materialName || materialData.name || '';
-            specification = specification || materialData.specs || '';
-            unitId = unitId || materialData.unit_id || null;
-          }
-        }
-
-        // 无 materialId 但有编码：按编码反查
-        if (!materialId && materialCode) {
-          const [rows] = await connection.query(
-            'SELECT id, code, name, specs, unit_id FROM materials WHERE code = ? AND deleted_at IS NULL LIMIT 1',
-            [materialCode]
-          );
-          if (rows.length > 0) {
-            materialId = rows[0].id;
-            materialCode = materialCode || rows[0].code || '';
-            materialName = materialName || rows[0].name || '';
-            specification = specification || rows[0].specs || '';
-            unitId = unitId || rows[0].unit_id || null;
-          }
-        }
-
-        if (!materialId || !materialCode || !materialName) {
-          throw Object.assign(
-            new Error(
-              `请购物料“${materialCode || materialName || '所选物料'}”资料不完整，请编辑申请单后重新选择有效物料`
-            ),
-            { statusCode: 400, code: 'VALIDATION_ERROR' }
-          );
-        }
-
-        if (!(quantity > 0)) {
-          throw Object.assign(new Error(`物料 ${materialCode} 数量必须大于0`), {
-            statusCode: 400,
-            code: 'VALIDATION_ERROR',
-          });
-        }
-
-        // 如果unit为空但有unitId，从units表查询单位名称
-        if (!unit && unitId) {
-          const [unitRows] = await connection.query(
-            'SELECT name FROM units WHERE id = ? AND deleted_at IS NULL',
-            [unitId]
-          );
-          if (unitRows.length > 0) {
-            unit = unitRows[0].name;
-          }
-        }
-
-        processedMaterials.push({
-          materialId,
-          materialCode,
-          materialName,
-          specification,
-          unit,
-          unitId,
-          quantity,
-        });
-      }
-
-      const insertItemsQuery = `
-        INSERT INTO purchase_requisition_items
-        (requisition_id, material_id, material_code, material_name, specification, unit, unit_id, quantity)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `;
-
-      for (const material of processedMaterials) {
-        const params = [
-          requisitionId,
-          material.materialId,
-          material.materialCode || '',
-          material.materialName || '',
-          material.specification || '',
-          material.unit || '',
-          material.unitId,
-          material.quantity || 0,
-        ];
-
-        if (params.some((param) => param === undefined)) {
-          logger.error('检测到undefined参数值:', params);
-          throw new Error('物料项目参数包含undefined值');
-        }
-
-        await connection.execute(insertItemsQuery, params);
-      }
-    }
-
-    await connection.commit();
-
-    // 获取完整的申请单信息
-    const createdRequisition = await getRequisitionById(requisitionId);
-
-    ResponseHandler.success(res, createdRequisition, '创建成功', 201);
   } catch (error) {
-    if (connection) await connection.rollback();
-    if (sourceInfo && error?.code === 'ER_DUP_ENTRY') {
-      const existing = await fetchExistingSourceRequisition(db.pool, sourceInfo);
-      if (existing) {
-        const requisition = await getRequisitionById(existing.id);
-        requisition.already_exists = true;
-        return ResponseHandler.success(res, requisition, '采购申请已存在');
-      }
-    }
     logger.error('创建采购申请失败:', error);
     const statusCode = error.statusCode || 500;
-    const errorCode = error.code || (statusCode === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR');
-    const message = statusCode < 500 ? error.message : '操作失败';
-    return ResponseHandler.error(res, message, errorCode, statusCode, error);
-  } finally {
-    if (connection) connection.release();
+    return ResponseHandler.error(
+      res,
+      statusCode < 500 ? error.message : '操作失败',
+      error.code || (statusCode === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR'),
+      statusCode,
+      error
+    );
   }
 };
 
@@ -897,53 +617,19 @@ const updateRequisition = async (req, res) => {
 
 // 删除采购申请
 const deleteRequisition = async (req, res) => {
-  {
-    const { id } = req.params;
-    if (id !== null && id !== undefined && id !== '') {
-      const ScopeGuard = require('../../../authorization/ScopeGuard');
-      if (!(await ScopeGuard.assertAccess(db.pool, req, 'purchase_requisition', id))) {
-        return ResponseHandler.forbidden(res, '无权删除该采购申请');
-      }
-    }
-  }
-
-  let connection;
-
   try {
-    connection = await db.pool.getConnection();
-    await connection.beginTransaction();
-
-    const { id } = req.params;
-
-    // 检查申请单是否存在及其状态
-    const checkQuery =
-      'SELECT status FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR UPDATE';
-    const [checkRows] = await connection.execute(checkQuery, [id]);
-
-    if (checkRows.length === 0) {
-      await connection.rollback();
-      return ResponseHandler.notFound(res, '采购申请不存在');
-    }
-
-    const currentStatus = checkRows[0].status;
-    if (currentStatus !== 'draft') {
-      await connection.rollback();
-      return ResponseHandler.error(res, '只能删除草稿状态的采购申请', 'VALIDATION_ERROR', 400);
-    }
-
-    // 删除申请单 (物料项目会通过外键CASCADE自动删除)
-    // ✅ 软删除替代硬删除
-    await softDelete(connection, 'purchase_requisitions', 'id', id);
-
-    await connection.commit();
-
+    await PurchaseRequisitionService.delete(req.params.id, req);
     return ResponseHandler.success(res, null, '采购申请删除成功');
   } catch (error) {
-    if (connection) await connection.rollback();
     logger.error('删除采购申请失败:', error);
-    return ResponseHandler.error(res, '操作失败', 'OPERATION_ERROR', 500, error);
-  } finally {
-    if (connection) connection.release();
+    const statusCode = error.statusCode || 500;
+    return ResponseHandler.error(
+      res,
+      statusCode < 500 ? error.message : '操作失败',
+      error.code || (statusCode === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR'),
+      statusCode,
+      error
+    );
   }
 };
 
@@ -1051,51 +737,7 @@ const updateRequisitionStatus = async (req, res) => {
 };
 
 // 通过ID获取采购申请（内部使用）
-const getRequisitionById = async (id) => {
-  try {
-    // 获取申请单基本信息
-    const query =
-      'SELECT id, requisition_number, request_date, requester, contract_code, real_name, remarks, status, source_type, source_id, source_material_id, created_at, updated_at, deleted_at FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL';
-    const [rows] = await db.pool.execute(query, [id]);
-
-    if (rows.length === 0) {
-      return null;
-    }
-
-    const requisition = rows[0];
-
-    // 获取申请单物料，同时获取物料表中的specs字段和供应商信息
-    const itemsQuery = `
-      SELECT
-        ri.*,
-        m.specs as material_specs,
-        m.supplier_id,
-        s.name as supplier_name
-      FROM
-        purchase_requisition_items ri
-        LEFT JOIN materials m ON ri.material_id = m.id
-        LEFT JOIN suppliers s ON m.supplier_id = s.id
-      WHERE
-        ri.requisition_id = ?
-      ORDER BY
-        ri.id
-    `;
-    const [itemsRows] = await db.pool.execute(itemsQuery, [id]);
-
-    // 处理物料数据，优先使用物料表中的specs字段，并添加供应商信息
-    requisition.materials = itemsRows.map((item) => ({
-      ...item,
-      specification: item.materialSpecs || item.specification || '',
-      supplier_id: item.supplier_id || null,
-      supplier_name: item.supplier_name || '暂无设置供应商',
-    }));
-
-    return requisition;
-  } catch (error) {
-    logger.error('获取采购申请详情失败:', error);
-    throw error;
-  }
-};
+const getRequisitionById = (id) => PurchaseRequisitionService.getById(id);
 
 // 获取采购申请物料项目
 const getRequisitionItems = async (req, res) => {
@@ -1114,7 +756,7 @@ const getRequisitionItems = async (req, res) => {
 
     const items = rows.map((item) => ({
       ...item,
-      specification: item.materialSpecs || item.specification || '',
+      specification: item.material_specs || item.specification || '',
     }));
 
     return ResponseHandler.success(res, items);

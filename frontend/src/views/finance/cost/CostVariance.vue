@@ -26,7 +26,7 @@
 
           <!-- 数据表格 -->
           <el-table :data="varianceList" border v-loading="loading" class="table-row-click w-full mt-15"
-      @row-click="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
+      @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="orderNumber" label="生产订单号" width="160"></el-table-column>
             <el-table-column prop="productName" label="产品名称" min-width="200"></el-table-column>

@@ -1,70 +1,71 @@
 /**
  * useSocket.js
  * @description Socket.IO 连接管理 composable
- * W-26: 添加 auth 参数和认证失败重连策略
+ * 通过 Cookie 认证，按会话隔离连接和认证失败处理。
  */
 
-import { ref, onBeforeUnmount } from 'vue'
+import { ref } from 'vue'
 import { io } from 'socket.io-client'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { useAuthStore } from '@/stores/auth'
 
 let socket = null
+let socketSessionGeneration = null
 const isConnected = ref(false)
 const connectionError = ref(null)
 
 /**
- * 获取当前用户信息用于 Socket 认证
- */
-const getAuthPayload = () => {
-  try {
-    const userStr = localStorage.getItem('user') || sessionStorage.getItem('user')
-    const user = userStr ? JSON.parse(userStr) : null
-    return {
-      userId: user?.id,
-      username: user?.username
-    }
-  } catch {
-    return {}
-  }
-}
-
-/**
  * 初始化 / 获取 Socket 连接（全局单例）
- * W-26: 添加 auth 参数传递用户身份信息，认证由 httpOnly cookie 自动携带
+ * 认证由 HttpOnly cookie 携带，身份由服务端校验。
  */
 export function getSocket() {
-  if (socket && socket.connected) return socket
+  const authStore = useAuthStore()
+  const sessionGeneration = authStore.getSessionGeneration()
+  if (socket && socketSessionGeneration === sessionGeneration) return socket
+  if (socket) disconnectSocket()
 
   // 通过 Vite proxy 或生产环境同域连接
   const baseUrl = import.meta.env.VITE_SOCKET_URL || window.location.origin
+  socketSessionGeneration = sessionGeneration
 
-  socket = io(baseUrl, {
+  connectionError.value = null
+  const client = socket = io(baseUrl, {
     withCredentials: true,
     transports: ['websocket', 'polling'],
     reconnection: true,
     reconnectionAttempts: 5,
-    reconnectionDelay: 2000,
-    // W-26: 携带用户身份信息用于服务端鉴权
-    auth: getAuthPayload()
+    reconnectionDelay: 2000
   })
+  const isCurrentSession = () => socket === client && authStore.getSessionGeneration() === sessionGeneration
 
-  socket.on('connect', () => {
+  client.on('connect', () => {
+    if (!isCurrentSession()) return
     isConnected.value = true
     connectionError.value = null
   })
 
-  socket.on('disconnect', () => {
+  client.on('disconnect', () => {
+    if (!isCurrentSession()) return
     isConnected.value = false
   })
+  client.on('auth:revoked', () => {
+    if (!isCurrentSession()) return
+    authStore.clearClientSession()
+    const revokedGeneration = authStore.getSessionGeneration()
+    disconnectSocket()
+    import('@/router').then(({ default: router }) => {
+      if (authStore.getSessionGeneration() === revokedGeneration && !authStore.isAuthenticated) return router.replace('/login')
+    }).catch(() => {})
+  })
 
-  socket.on('connect_error', (err) => {
+  client.on('connect_error', (err) => {
+    if (!isCurrentSession()) return
     connectionError.value = getApiErrorMessage(err, '实时连接失败，请稍后重试')
     isConnected.value = false
 
-    // W-26: 认证失败时停止自动重连，避免无意义的重试
-    if (err.message === 'authentication_error' || err.message === 'unauthorized') {
+    if (err.data?.code === 'AUTHENTICATION_ERROR') {
       console.warn('[socket] 认证失败，停止重连。请重新登录后再尝试连接。')
-      socket.disconnect()
+      client.disconnect()
     }
   })
 
@@ -76,9 +77,12 @@ export function getSocket() {
  */
 export function disconnectSocket() {
   if (socket) {
+    socket.removeAllListeners()
     socket.disconnect()
     socket = null
+    socketSessionGeneration = null
     isConnected.value = false
+    connectionError.value = null
   }
 }
 
@@ -87,10 +91,6 @@ export function disconnectSocket() {
  */
 export function useSocket() {
   const sock = getSocket()
-
-  onBeforeUnmount(() => {
-    // 组件卸载时不断开全局连接，只清理该组件的监听
-  })
 
   return {
     socket: sock,

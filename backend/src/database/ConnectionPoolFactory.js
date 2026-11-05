@@ -2,11 +2,9 @@
  * ConnectionPoolFactory.js
  * @description 连接池工厂 - 管理所有 mysql2 连接池的创建和生命周期
  *
- * [安全机制] 连接自动回收保护
- * 问题背景: 代码库中存在 364 处 getConnection() 后未在 finally 中 release() 的调用，
- *           导致异常时连接泄漏，最终连接池枯竭，整个服务无法响应。
- * 解决方案: 在连接池层为每个连接设置最大持有时间（默认 30s），超时后自动强制回收。
- *           这是一个安全网（Safety Net），不替代业务代码中正确的 finally { release() }。
+ * Connections have a bounded acquisition and hold time. Business operations
+ * still release their connections in finally; timed out connections are
+ * destroyed so unfinished transactions cannot return to the pool.
  */
 
 const mysql = require('mysql2/promise');
@@ -59,16 +57,18 @@ class PoolManager extends EventEmitter {
 
   async _healthCheck() {
     if (this.closed) return;
+    let conn;
     try {
-      const conn = await this.pool.getConnection();
+      conn = await this.pool.getConnection();
       await conn.ping();
-      conn.release();
       this.failedChecks = 0;
     } catch {
       this.failedChecks++;
       if (this.failedChecks >= 3) {
         this.emit('health:critical', { failedCount: this.failedChecks });
       }
+    } finally {
+      conn?.release();
     }
   }
 
@@ -113,7 +113,10 @@ class PoolManager extends EventEmitter {
     this.started = false;
     for (const conn of this.activeConnections) {
       try {
-        conn.release();
+        // Closing a pool must not return an unfinished transaction to another
+        // queued borrower. Destroy the session so MySQL rolls it back.
+        if (typeof conn.destroy === 'function') conn.destroy();
+        else conn.release();
       } catch {
         try {
           conn.destroy?.();
@@ -123,8 +126,11 @@ class PoolManager extends EventEmitter {
       }
     }
     this.activeConnections.clear();
-    await this.pool.end();
-    this._forceDestroyRemainingConnections();
+    try {
+      await this.pool.end();
+    } finally {
+      this._forceDestroyRemainingConnections();
+    }
     logger.info(
       `[PoolManager] 连接池 "${this.name}" 已关闭 (自动回收连接数: ${this._stats.autoReclaimed})`
     );
@@ -180,6 +186,7 @@ class ConnectionPoolFactory {
     const originalGetConnection = pool.getConnection.bind(pool);
 
     pool.getConnection = async function getConnectionWithSafetyNet() {
+      if (manager.closed) throw new Error(`[连接池] ${name} 已关闭`);
       // Do not use Promise.race here.  A queued mysql2 acquisition can resolve
       // after our timeout; Promise.race would abandon that connection without
       // releasing it, gradually exhausting the pool.
@@ -194,6 +201,19 @@ class ConnectionPoolFactory {
 
         originalGetConnection()
           .then((lateConnection) => {
+            if (manager.closed) {
+              try {
+                lateConnection.destroy();
+              } catch {
+                lateConnection.release();
+              }
+              if (!settled) {
+                settled = true;
+                clearTimeout(acquireTimer);
+                reject(new Error(`[连接池] ${name} 已关闭`));
+              }
+              return;
+            }
             if (settled) {
               // The caller already received a timeout.  Return the late
               // connection immediately so it cannot become an invisible leak.
@@ -228,8 +248,9 @@ class ConnectionPoolFactory {
       const acquireStack = process.env.NODE_ENV !== 'production' ? new Error().stack : null;
 
       // 设置自动回收定时器
-      // 重要：超时后必须 rollback + destroy，不能只 release。
-      // 否则未提交事务会随连接回到池中，变成僵尸锁（gl_periods FOR UPDATE 等会卡死 50s+）。
+      // Destroying the MySQL session rolls back its uncommitted transaction.
+      // Do not await rollback here: it queues behind the hung command that
+      // caused the timeout and could prevent the connection from ever closing.
       let released = false;
       const originalRelease = conn.release.bind(conn);
       const originalDestroy = typeof conn.destroy === 'function' ? conn.destroy.bind(conn) : null;
@@ -241,31 +262,15 @@ class ConnectionPoolFactory {
         manager.activeConnections.delete(conn);
 
         logger.warn(
-          `[连接池] ⚠️ 连接 #${conn.threadId} 持有超过 ${maxHoldTime / 1000}s，强制 rollback+destroy！` +
+          `[连接池] 连接 #${conn.threadId} 持有超过 ${maxHoldTime / 1000}s，销毁连接并由数据库回滚未提交事务` +
             (acquireStack ? `\n获取位置:\n${acquireStack.split('\n').slice(2, 6).join('\n')}` : '')
         );
 
-        // 异步尽力回滚并销毁；不阻塞定时器回调
-        Promise.resolve()
-          .then(async () => {
-            try {
-              if (typeof conn.rollback === 'function') {
-                await conn.rollback();
-              }
-            } catch {
-              /* ignore */
-            }
-            try {
-              if (originalDestroy) {
-                originalDestroy();
-              } else {
-                originalRelease();
-              }
-            } catch {
-              /* ignore */
-            }
-          })
-          .catch(() => {});
+        try {
+          if (originalDestroy) originalDestroy();
+        } catch (error) {
+          logger.error('[连接池] 超时连接销毁失败', { code: error.code });
+        }
       }, maxHoldTime);
       autoReclaimTimer.unref?.();
 
@@ -275,8 +280,27 @@ class ConnectionPoolFactory {
         released = true;
         clearTimeout(autoReclaimTimer);
         manager.activeConnections.delete(conn);
-        return originalRelease();
+        try {
+          return originalRelease();
+        } catch (error) {
+          try {
+            originalDestroy?.();
+          } catch {
+            /* Preserve the release error. */
+          }
+          throw error;
+        }
       };
+
+      if (originalDestroy) {
+        conn.destroy = function safeDestroy() {
+          if (released) return;
+          released = true;
+          clearTimeout(autoReclaimTimer);
+          manager.activeConnections.delete(conn);
+          return originalDestroy();
+        };
+      }
 
       return conn;
     };

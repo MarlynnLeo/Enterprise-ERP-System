@@ -17,7 +17,9 @@ const {
   revokeUserSockets,
 } = require('../utils/sessionRevocation');
 const RefreshTokenService = require('../services/auth/RefreshTokenService');
+const AuthorizationManagement = require('../services/AuthorizationManagementService');
 const { parsePagination, appendPaginationSQL } = require('../utils/safePagination');
+const { normalizeId } = require('../utils/safeParseId');
 
 // 系统管理模块模型
 
@@ -47,11 +49,16 @@ function normalizeBinaryStatus(value, fieldName = 'status') {
 }
 
 function normalizeNullableId(value) {
-  if (value === undefined || value === null || value === '' || Number(value) === 0) {
+  if (
+    value === undefined ||
+    value === null ||
+    value === '' ||
+    (['number', 'string'].includes(typeof value) && Number(value) === 0)
+  ) {
     return null;
   }
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
+  const parsed = normalizeId(value);
+  if (parsed === null) {
     throw new Error('id must be a positive integer');
   }
   return parsed;
@@ -65,8 +72,8 @@ function normalizeIdList(value, fieldName) {
   return [
     ...new Set(
       value.map((id) => {
-        const parsed = Number(id);
-        if (!Number.isInteger(parsed) || parsed <= 0) {
+        const parsed = normalizeId(id);
+        if (parsed === null) {
           throw new Error(`${fieldName} contains invalid id`);
         }
         return parsed;
@@ -447,12 +454,18 @@ const systemModel = {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:users:create'
+      );
       const username = normalizeUsername(userData.username);
       const password = userData.password;
       const roleIds = normalizeIdList(userData.roleIds, 'roleIds');
       const roleRows = await assertAssignableRoleIds(connection, roleIds, {
-        allowAdminRole: options.allowAdminRole === true,
+        allowAdminRole: actor ? actor.isSuperAdmin : options.allowAdminRole === true,
       });
+      await AuthorizationManagement.assertRoleAssignment(connection, actor, roleRows);
 
       if (!username) {
         throw new Error('用户名长度需在2到50个字符之间');
@@ -555,13 +568,16 @@ const systemModel = {
   },
 
   async updateUser(id, userData, options = {}) {
+    const userId = normalizeId(id);
+    if (userId === null) throw new Error('invalid user id');
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      const userId = Number(id);
-      if (!Number.isInteger(userId) || userId <= 0) {
-        throw new Error('invalid user id');
-      }
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:users:update'
+      );
       const [[existingUser]] = await connection.execute(
         'SELECT id, username, real_name, email, phone, role, status, department_id, position, token_version, signature_code FROM users WHERE id = ? FOR UPDATE',
         [userId]
@@ -569,6 +585,7 @@ const systemModel = {
       if (!existingUser) {
         throw new Error('NOT_FOUND: user not found');
       }
+      await AuthorizationManagement.assertTargetUser(connection, actor, userId);
       const roleIds =
         userData.roleIds !== undefined ? normalizeIdList(userData.roleIds, 'roleIds') : null;
       const [existingRoleRows] = await connection.execute(
@@ -578,9 +595,10 @@ const systemModel = {
       const existingRoleIds = existingRoleRows.map((row) => Number(row.role_id));
       const roleRows = roleIds
         ? await assertAssignableRoleIds(connection, roleIds, {
-            allowAdminRole: options.allowAdminRole === true,
+            allowAdminRole: actor ? actor.isSuperAdmin : options.allowAdminRole === true,
           })
         : [];
+      await AuthorizationManagement.assertRoleAssignment(connection, actor, roleRows);
       const status =
         userData.status !== undefined
           ? normalizeBinaryStatus(userData.status)
@@ -746,16 +764,22 @@ const systemModel = {
     }
   },
 
-  async updateUserStatus(id, status) {
+  async updateUserStatus(id, status, options = {}) {
     const normalizedStatus = normalizeBinaryStatus(status);
-    const userId = Number(id);
-    if (!Number.isInteger(userId) || userId <= 0) throw new Error('invalid user id');
+    const userId = normalizeId(id);
+    if (userId === null) throw new Error('invalid user id');
     const connection = await pool.getConnection();
     let result;
     let changed;
     let before;
     try {
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:users:update'
+      );
+      await AuthorizationManagement.assertTargetUser(connection, actor, userId);
       const [[existingUser]] = await connection.execute(
         'SELECT id, username, status, token_version FROM users WHERE id = ? FOR UPDATE',
         [userId]
@@ -797,7 +821,7 @@ const systemModel = {
     };
   },
 
-  async resetUserPassword(id, password) {
+  async resetUserPassword(id, password, options = {}) {
     const passwordValidation = PasswordSecurity.validatePasswordStrength(password);
     if (!passwordValidation.isValid) {
       throw new Error(`密码不符合安全要求: ${passwordValidation.errors.join(', ')}`);
@@ -807,6 +831,12 @@ const systemModel = {
     try {
       connection = await pool.getConnection();
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:users:update'
+      );
+      await AuthorizationManagement.assertTargetUser(connection, actor, id);
       const [[existingUser]] = await connection.execute(
         'SELECT id, username, password FROM users WHERE id = ? FOR UPDATE',
         [id]
@@ -1168,10 +1198,15 @@ const systemModel = {
     return role;
   },
 
-  async createRole(roleData) {
+  async createRole(roleData, options = {}) {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:permissions:manage'
+      );
       const data = await assertRoleIsValid(connection, roleData);
 
       // 校验角色名称唯一性
@@ -1243,6 +1278,7 @@ const systemModel = {
         await syncRolePermissionsFromMenus(connection, roleId, scopedMenuIds);
       }
 
+      await AuthorizationManagement.assertRoleChanges(connection, actor, null, [roleId]);
       await connection.commit();
 
       try {
@@ -1261,11 +1297,22 @@ const systemModel = {
     }
   },
 
-  async updateRole(id, roleData) {
+  async updateRole(id, roleData, options = {}) {
     const connection = await pool.getConnection();
     let revokedUserIds = [];
     try {
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:permissions:manage'
+      );
+      const beforePermissions = await AuthorizationManagement.snapshotRoles(
+        connection,
+        actor,
+        [id],
+        { protectSuperAdmin: true }
+      );
       const [[existing]] = await connection.execute(
         'SELECT id, name, code, description, status, data_scope, is_super_admin FROM roles WHERE id = ?',
         [id]
@@ -1331,6 +1378,7 @@ const systemModel = {
         await syncRolePermissionsFromMenus(connection, id, menuIds);
       }
 
+      await AuthorizationManagement.assertRoleChanges(connection, actor, beforePermissions, [id]);
       if (roleSecurityChanged || data.menuIds !== undefined) {
         revokedUserIds = await revokeRoleSessionsInTransaction(connection, [id]);
       }
@@ -1355,19 +1403,33 @@ const systemModel = {
     }
   },
 
-  async updateRoleStatus(id, status) {
+  async updateRoleStatus(id, status, options = {}) {
     const normalizedStatus = normalizeBinaryStatus(status);
-    const roleId = Number(id);
-    if (!Number.isInteger(roleId) || roleId <= 0) throw new Error('invalid role id');
+    const roleId = normalizeId(id);
+    if (roleId === null) throw new Error('invalid role id');
     const connection = await pool.getConnection();
     let result;
     let revokedUserIds = [];
     try {
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:permissions:manage'
+      );
+      const beforePermissions = await AuthorizationManagement.snapshotRoles(
+        connection,
+        actor,
+        [roleId],
+        { protectSuperAdmin: true }
+      );
       [result] = await connection.execute(
         'UPDATE roles SET status = ?, updated_at = NOW() WHERE id = ?',
         [normalizedStatus, roleId]
       );
+      await AuthorizationManagement.assertRoleChanges(connection, actor, beforePermissions, [
+        roleId,
+      ]);
       if (result.affectedRows > 0) {
         revokedUserIds = await revokeRoleSessionsInTransaction(connection, [roleId]);
       }
@@ -1394,10 +1456,21 @@ const systemModel = {
     return result.affectedRows > 0;
   },
 
-  async deleteRole(id) {
+  async deleteRole(id, options = {}) {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:permissions:manage'
+      );
+      const beforePermissions = await AuthorizationManagement.snapshotRoles(
+        connection,
+        actor,
+        [id],
+        { protectSuperAdmin: true }
+      );
 
       // 检查该角色是否被用户使用
       const [userRoles] = await connection.execute(
@@ -1415,6 +1488,7 @@ const systemModel = {
 
       // 删除角色
       const [result] = await connection.execute('DELETE FROM roles WHERE id = ?', [id]);
+      await AuthorizationManagement.assertRoleChanges(connection, actor, beforePermissions, [id]);
 
       await connection.commit();
       try {
@@ -1487,11 +1561,17 @@ const systemModel = {
     return rows[0];
   },
 
-  async createMenu(menuData) {
+  async createMenu(menuData, options = {}) {
     const connection = await pool.getConnection();
     let revokedUserIds = [];
     try {
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:permissions:manage'
+      );
+      const beforePermissions = await AuthorizationManagement.snapshotRoles(connection, actor);
       const data = await assertMenuIsValid(connection, menuData);
 
       // 1. 插入菜单记录
@@ -1563,6 +1643,7 @@ const systemModel = {
 
       if (grantedRoleIds.length > 0) {
         await grantMenuPermissionToRoles(connection, menuId, grantedRoleIds);
+        await AuthorizationManagement.assertRoleChanges(connection, actor, beforePermissions);
         revokedUserIds = await revokeRoleSessionsInTransaction(connection, grantedRoleIds);
       }
 
@@ -1586,11 +1667,17 @@ const systemModel = {
     }
   },
 
-  async updateMenu(id, menuData) {
+  async updateMenu(id, menuData, options = {}) {
     const connection = await pool.getConnection();
     let revokedUserIds;
     try {
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:permissions:manage'
+      );
+      const beforePermissions = await AuthorizationManagement.snapshotRoles(connection, actor);
       const data = await assertMenuIsValid(connection, menuData, id);
 
       // --- 防死锁/防环路核心检查 ---
@@ -1677,6 +1764,7 @@ const systemModel = {
         );
       }
 
+      await AuthorizationManagement.assertRoleChanges(connection, actor, beforePermissions);
       revokedUserIds = await revokeRoleSessionsInTransaction(
         connection,
         affectedRoles.map((row) => row.role_id)
@@ -1702,15 +1790,21 @@ const systemModel = {
     }
   },
 
-  async updateMenuStatus(id, status) {
+  async updateMenuStatus(id, status, options = {}) {
     const normalizedStatus = normalizeBinaryStatus(status);
-    const menuId = Number(id);
-    if (!Number.isInteger(menuId) || menuId <= 0) throw new Error('invalid menu id');
+    const menuId = normalizeId(id);
+    if (menuId === null) throw new Error('invalid menu id');
     const connection = await pool.getConnection();
     let result;
     let revokedUserIds = [];
     try {
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:permissions:manage'
+      );
+      const beforePermissions = await AuthorizationManagement.snapshotRoles(connection, actor);
       [result] = await connection.execute(
         'UPDATE menus SET status = ?, updated_at = NOW() WHERE id = ?',
         [normalizedStatus, menuId]
@@ -1732,6 +1826,7 @@ const systemModel = {
             menuRows.map((menu) => menu.menu_id)
           );
         }
+        await AuthorizationManagement.assertRoleChanges(connection, actor, beforePermissions);
         revokedUserIds = await revokeRoleSessionsInTransaction(
           connection,
           affectedRoles.map((row) => row.role_id)
@@ -1760,11 +1855,17 @@ const systemModel = {
     return result.affectedRows > 0;
   },
 
-  async deleteMenu(id) {
+  async deleteMenu(id, options = {}) {
     const connection = await pool.getConnection();
     let revokedUserIds;
     try {
       await connection.beginTransaction();
+      const actor = await AuthorizationManagement.loadActor(
+        connection,
+        options.actor,
+        'system:permissions:manage'
+      );
+      const beforePermissions = await AuthorizationManagement.snapshotRoles(connection, actor);
 
       // 检查是否是系统核心根菜单（parent_id 为 NULL/0 且 type 为 0-目录），禁止删除
       const [menuInfo] = await connection.execute(
@@ -1816,6 +1917,7 @@ const systemModel = {
         );
       }
 
+      await AuthorizationManagement.assertRoleChanges(connection, actor, beforePermissions);
       revokedUserIds = await revokeRoleSessionsInTransaction(
         connection,
         affectedRoles.map((row) => row.role_id)

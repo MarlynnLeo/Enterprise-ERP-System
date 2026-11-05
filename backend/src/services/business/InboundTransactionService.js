@@ -18,6 +18,7 @@ const DLQService = require('./DLQService');
 const AsyncTaskService = require('./AsyncTaskService');
 const { resolveActorLabel } = require('../../utils/userUtils');
 const BusinessError = require('../../utils/BusinessError');
+const ScopeGuard = require('../../authorization/ScopeGuard');
 const {
   INBOUND_TYPE_KEYS,
   DOCUMENT_REFERENCE_TYPES,
@@ -26,13 +27,16 @@ const {
 
 class InboundTransactionService {
   static async validateProductionSource(connection, inbound, items, req = null) {
-    if (!['production', 'production_return'].includes(inbound.inbound_type)) return null;
+    const isProduction = ['production', 'production_return'].includes(inbound.inbound_type);
+    const referencesTask = inbound.reference_type === 'production_task';
+    // Every task-linked HTTP operation uses the same authorization, including returns.
+    if (!isProduction && (!req || !referencesTask)) return null;
     let taskId;
     if (inbound.inbound_type === 'production_return') {
       taskId = await ProductionReturnService.resolveTaskId(connection, inbound);
     } else {
-      taskId = inbound.reference_type === 'production_task' ? Number(inbound.reference_id) : null;
-      if (inbound.inspection_id) {
+      taskId = referencesTask ? Number(inbound.reference_id) : null;
+      if (isProduction && inbound.inspection_id) {
         const [inspections] = await connection.execute(
           `SELECT COALESCE(task_id, reference_id) AS task_id FROM quality_inspections
             WHERE id = ? AND inspection_type = 'final' AND deleted_at IS NULL`,
@@ -45,15 +49,22 @@ class InboundTransactionService {
         taskId = inspectionTaskId;
       }
     }
-    if (!Number.isInteger(taskId) || taskId <= 0) {
+    if (!Number.isSafeInteger(taskId) || taskId <= 0) {
       throw new BusinessError('生产入库必须关联有效生产任务', null, 'VALIDATION_ERROR', 400);
     }
     if (req) {
-      const ScopeGuard = require('../../authorization/ScopeGuard');
-      if (!(await ScopeGuard.assertAccess(connection, req, 'production_task', taskId))) {
-        throw new BusinessError('无权操作该生产任务', null, 'FORBIDDEN', 403);
-      }
+      await ScopeGuard.ensureAccess(
+        connection,
+        req,
+        'production_task',
+        taskId,
+        '无权操作该生产任务',
+        {
+          lock: true,
+        }
+      );
     }
+    if (!isProduction) return null;
     const [tasks] = await connection.execute(
       'SELECT id, code, product_id, quantity FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [taskId]

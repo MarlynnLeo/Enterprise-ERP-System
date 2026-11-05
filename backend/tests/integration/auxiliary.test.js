@@ -144,6 +144,7 @@ describe('生产辅助 /api/production/assist', () => {
       .post('/api/production/assist/material-readiness/batch')
       .send({ taskIds: [] });
     expect(readinessRes.status).toBe(200);
+    expect(readinessRes.body.data).toEqual([]);
 
     const logsRes = await api.get('/api/production/assist/verification-logs?page=1&pageSize=5');
     expect(logsRes.status).toBe(200);

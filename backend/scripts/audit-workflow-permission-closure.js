@@ -1,5 +1,6 @@
 const { pool } = require('../src/config/db');
 const WorkflowService = require('../src/services/business/WorkflowService');
+const { findMissingRoleMenuPermissions } = require('../src/authorization/permissionMenuAudit');
 
 const rules = [
   {
@@ -11,12 +12,7 @@ const rules = [
   },
   {
     name: 'permission.role_menu_grants_have_runtime_permission',
-    sql: `SELECT COUNT(*) AS findings
-          FROM role_menus rm
-          JOIN menus m ON m.id = rm.menu_id AND m.permission_id IS NOT NULL
-          LEFT JOIN role_permissions rp
-            ON rp.role_id = rm.role_id AND rp.permission_id = m.permission_id
-          WHERE rp.role_id IS NULL`,
+    count: async (connection) => (await findMissingRoleMenuPermissions(connection)).length,
   },
   {
     name: 'workflow.single_active_template_per_business_type',
@@ -74,8 +70,9 @@ async function main() {
   const findings = [];
   console.log('Permission and workflow closure audit');
   for (const rule of rules) {
-    const [[row]] = await pool.query(rule.sql);
-    const count = Number(row.findings || 0);
+    const count = rule.count
+      ? await rule.count(pool)
+      : Number((await pool.query(rule.sql))[0][0].findings || 0);
     console.log(`${rule.name}: ${count}`);
     if (count) findings.push({ rule: rule.name, count });
   }
@@ -121,7 +118,10 @@ async function main() {
     const activeCount = Number(activeRow.findings || 0);
     console.log(`workflow.${businessType}_active_business_is_pending: ${activeCount}`);
     if (activeCount) {
-      findings.push({ rule: `workflow.${businessType}_active_business_is_pending`, count: activeCount });
+      findings.push({
+        rule: `workflow.${businessType}_active_business_is_pending`,
+        count: activeCount,
+      });
     }
   }
 

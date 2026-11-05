@@ -77,6 +77,7 @@ function createCorsOptions(overrides = {}) {
       'X-Requested-With',
       'X-CSRF-Token',
       'Idempotency-Key',
+      'X-AI-Timeout-Ms',
     ],
     exposedHeaders: ['X-CSRF-Token', 'X-Request-ID'],
     maxAge: 86400,

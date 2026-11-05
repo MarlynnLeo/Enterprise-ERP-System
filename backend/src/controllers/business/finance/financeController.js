@@ -19,7 +19,11 @@ const OpeningBalanceService = require('../../../services/business/OpeningBalance
 const { safeParseId } = require('../../../utils/safeParseId');
 const BusinessError = require('../../../utils/BusinessError');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
-const { normalizeDateInput, normalizeOpeningAmount } = require('../../../models/finance/helpers');
+const {
+  normalizeDateInput,
+  normalizeOpeningAmount,
+  normalizeMysqlFlag,
+} = require('../../../models/finance/helpers');
 const {
   toGlAccountApi,
   fromGlAccountApi,
@@ -28,18 +32,6 @@ const {
   toGlEntryItemApi,
   fromGlEntryListQuery,
 } = require('../../../utils/finance/glFieldMap');
-
-function normalizeMysqlFlag(value) {
-  if (value === true || value === 1 || value === 1n) return true;
-  if (Buffer.isBuffer(value)) {
-    return value.some((byte) => byte !== 0);
-  }
-  if (typeof value === 'string') {
-    const normalized = value.trim().toLowerCase();
-    return normalized === '1' || normalized === 'true' || normalized === 'yes';
-  }
-  return false;
-}
 
 /**
  * 财务总账控制器

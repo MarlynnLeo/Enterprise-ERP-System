@@ -86,6 +86,8 @@ class ProductProcessExecutionService {
       [taskId]
     );
     if (!tasks.length) fail('生产任务不存在', 'PRODUCTION_TASK_NOT_FOUND', 404);
+    // Evaluate request authorization after the task lock and before any state change.
+    if (operator.assertTaskAccess) await operator.assertTaskAccess(connection, taskId);
     const task = tasks[0];
     const [[process]] = await connection.query(
       'SELECT * FROM production_processes WHERE id = ? FOR UPDATE',

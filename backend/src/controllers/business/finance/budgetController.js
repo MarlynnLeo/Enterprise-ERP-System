@@ -13,6 +13,7 @@ const { logger } = require('../../../utils/logger');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const db = require('../../../config/db');
 const BusinessError = require('../../../utils/BusinessError');
+const { AIAnalysisRequestContext } = require('../../../services/business/AIAnalysisRequestContext');
 const {
   toBudgetApi,
   toBudgetDetailApi,
@@ -22,7 +23,24 @@ const {
 
 const { BUDGET_STATUS_CODE } = budgetModel;
 
+function mapBudgetDetails(details, fallback) {
+  if (details === undefined) return fallback;
+  if (!Array.isArray(details)) {
+    throw new BusinessError('预算明细必须为数组', null, 'VALIDATION_ERROR');
+  }
+  return details.map((detail, index) => {
+    if (!detail || typeof detail !== 'object' || Array.isArray(detail)) {
+      throw new BusinessError(`第${index + 1}行预算明细格式无效`, null, 'VALIDATION_ERROR');
+    }
+    return fromBudgetDetailApi(detail);
+  });
+}
+
 function sendBudgetBusinessError(res, error, fallback) {
+  if (res.destroyed || res.writableEnded) return;
+  if (['AI_DEADLINE_EXCEEDED', 'ABORT_ERR'].includes(error.code)) {
+    return ResponseHandler.error(res, error.message, error.errorCode || error.code, error.httpStatus || 504, error);
+  }
   if (BusinessError.is(error)) {
     return ResponseHandler.error(
       res,
@@ -34,6 +52,12 @@ function sendBudgetBusinessError(res, error, fallback) {
   }
 
   return ResponseHandler.error(res, fallback, 'SERVER_ERROR', 500, error);
+}
+
+async function runBudgetAI(req, res, operation) {
+  const context = AIAnalysisRequestContext.forHttp(req, res);
+  try { return await context.run(() => operation(context)); }
+  finally { context.dispose(); }
 }
 
 function isBudgetNotFoundError(error) {
@@ -56,9 +80,7 @@ const budgetController = {
       const { budget, details } = req.body;
       // HTTP camel → DB snake
       const mappedBudget = fromBudgetApi(budget || req.body || {});
-      const mappedDetails = Array.isArray(details)
-        ? details.map((d) => fromBudgetDetailApi(d))
-        : [];
+      const mappedDetails = mapBudgetDetails(details, []);
 
       // 验证必填字段
       if (
@@ -165,9 +187,7 @@ const budgetController = {
         return ResponseHandler.error(res, '该状态的预算不允许修改', 'VALIDATION_ERROR', 400);
       }
 
-      const mappedDetails = Array.isArray(details)
-        ? details.map((d) => fromBudgetDetailApi(d))
-        : null;
+      const mappedDetails = mapBudgetDetails(details, null);
       await budgetModel.updateBudget(id, mainData, mappedDetails);
       return ResponseHandler.success(res, null, '更新预算成功');
     } catch (error) {
@@ -520,16 +540,18 @@ const budgetController = {
       const BudgetAIService = require('../../../services/business/BudgetAIService');
       const { year, departmentId } = req.query;
 
-      const targetYear = parseInt(year) || new Date().getFullYear() + 1;
-      const result = await BudgetAIService.generateBudgetRecommendation(
+      const targetYear = year === undefined || year === '' ? new Date().getFullYear() + 1 : Number(year);
+      const result = await runBudgetAI(req, res, (context) => BudgetAIService.generateBudgetRecommendation(
         targetYear,
-        departmentId ? parseInt(departmentId) : null
-      );
+        departmentId ? Number(departmentId) : null,
+        { permissions: req.userPermissions },
+        context
+      ));
 
       return ResponseHandler.success(res, result);
     } catch (error) {
       logger.error('获取AI预算建议失败:', error);
-      return ResponseHandler.error(res, '获取AI预算建议失败', 'SERVER_ERROR', 500, error);
+      return sendBudgetBusinessError(res, error, '获取AI预算建议失败');
     }
   },
 
@@ -541,12 +563,14 @@ const budgetController = {
       const BudgetAIService = require('../../../services/business/BudgetAIService');
       const { id } = req.params;
 
-      const result = await BudgetAIService.detectAnomalies(parseInt(id));
+      const result = await runBudgetAI(req, res, (context) => BudgetAIService.detectAnomalies(parseInt(id), {
+        permissions: req.userPermissions,
+      }, context));
 
       return ResponseHandler.success(res, result);
     } catch (error) {
       logger.error('获取AI异常检测失败:', error);
-      return ResponseHandler.error(res, '获取AI异常检测失败', 'SERVER_ERROR', 500, error);
+      return sendBudgetBusinessError(res, error, '获取AI异常检测失败');
     }
   },
 
@@ -558,12 +582,14 @@ const budgetController = {
       const BudgetAIService = require('../../../services/business/BudgetAIService');
       const { id } = req.params;
 
-      const result = await BudgetAIService.optimizeBudgetAllocation(parseInt(id));
+      const result = await runBudgetAI(req, res, (context) => BudgetAIService.optimizeBudgetAllocation(parseInt(id), {
+        permissions: req.userPermissions,
+      }, context));
 
       return ResponseHandler.success(res, result);
     } catch (error) {
       logger.error('获取AI预算优化建议失败:', error);
-      return ResponseHandler.error(res, '获取AI预算优化建议失败', 'SERVER_ERROR', 500, error);
+      return sendBudgetBusinessError(res, error, '获取AI预算优化建议失败');
     }
   },
 
@@ -579,12 +605,14 @@ const budgetController = {
         return ResponseHandler.error(res, '缺少年度参数(year1, year2)', 'VALIDATION_ERROR', 400);
       }
 
-      const result = await BudgetAIService.compareYearlyBudgets(parseInt(year1), parseInt(year2));
+      const result = await runBudgetAI(req, res, (context) => BudgetAIService.compareYearlyBudgets(Number(year1), Number(year2), {
+        permissions: req.userPermissions,
+      }, context));
 
       return ResponseHandler.success(res, result);
     } catch (error) {
       logger.error('获取AI年度对比分析失败:', error);
-      return ResponseHandler.error(res, '获取AI年度对比分析失败', 'SERVER_ERROR', 500, error);
+      return sendBudgetBusinessError(res, error, '获取AI年度对比分析失败');
     }
   },
 
@@ -596,12 +624,14 @@ const budgetController = {
       const BudgetAIService = require('../../../services/business/BudgetAIService');
       const { id } = req.params;
 
-      const result = await BudgetAIService.generateComprehensiveReport(parseInt(id));
+      const result = await runBudgetAI(req, res, (context) => BudgetAIService.generateComprehensiveReport(parseInt(id), {
+        permissions: req.userPermissions,
+      }, context));
 
       return ResponseHandler.success(res, result);
     } catch (error) {
       logger.error('获取AI综合报告失败:', error);
-      return ResponseHandler.error(res, '获取AI综合报告失败', 'SERVER_ERROR', 500, error);
+      return sendBudgetBusinessError(res, error, '获取AI综合报告失败');
     }
   },
 
@@ -626,27 +656,49 @@ const budgetController = {
     try {
       const { budget_name, budget_year, recommendations } = mapKeysToSnake(req.body || {});
 
-      if (!budget_year || !recommendations?.length) {
+      if (!budget_year || !Array.isArray(recommendations) || recommendations.length === 0) {
         return ResponseHandler.error(res, '缺少年度或建议数据', 'VALIDATION_ERROR', 400);
+      }
+      for (const [index, recommendation] of recommendations.entries()) {
+        if (
+          !recommendation ||
+          typeof recommendation !== 'object' ||
+          Array.isArray(recommendation) ||
+          typeof recommendation.account_code !== 'string' ||
+          !recommendation.account_code.trim()
+        ) {
+          throw new BusinessError(
+            `第${index + 1}条预算建议未选择有效会计科目`,
+            null,
+            'VALIDATION_ERROR'
+          );
+        }
       }
 
       // 查找科目代码对应的account_id
-      const codes = recommendations.map((r) => r.account_code);
+      const codes = [...new Set(recommendations.map((r) => r.account_code))];
       const placeholders = codes.map(() => '?').join(',');
       const [accounts] = await db.pool.execute(
         `SELECT id, account_code FROM gl_accounts WHERE account_code IN (${placeholders})`,
         codes
       );
-      const codeToId = {};
-      accounts.forEach((a) => {
-        codeToId[a.account_code] = a.id;
+      const codeToId = new Map(accounts.map((account) => [account.account_code, account.id]));
+      const details = recommendations.map((recommendation, index) => {
+        const accountId = codeToId.get(recommendation.account_code);
+        if (!accountId) {
+          throw new BusinessError(
+            `第${index + 1}条预算建议会计科目不存在，请刷新后重新选择`,
+            null,
+            'VALIDATION_ERROR'
+          );
+        }
+        return {
+          account_id: accountId,
+          budget_amount: recommendation.recommended_budget,
+          warning_threshold: 80,
+          description: `${recommendation.account_name || recommendation.account_code} - AI建议 (置信度:${recommendation.confidence || '中'})`,
+        };
       });
-
-      // 计算总预算
-      const totalAmount = recommendations.reduce(
-        (sum, r) => sum + (parseFloat(r.recommended_budget) || 0),
-        0
-      );
 
       // 构建预算数据
       const budgetData = {
@@ -656,21 +708,11 @@ const budgetController = {
         department_id: null,
         start_date: `${budget_year}-01-01`,
         end_date: `${budget_year}-12-31`,
-        total_amount: Math.round(totalAmount * 100) / 100,
+        total_amount: 0,
         status: '草稿',
         description: `由AI智能分析自动生成 (${new Date().toLocaleDateString('zh-CN')})`,
         created_by: getAuthenticatedUserId(req),
       };
-
-      // 构建明细数据
-      const details = recommendations
-        .map((r) => ({
-          account_id: codeToId[r.account_code],
-          budget_amount: parseFloat(r.recommended_budget) || 0,
-          warning_threshold: 80,
-          description: `${r.account_name || r.account_code} - AI建议 (置信度:${r.confidence || '中'})`,
-        }))
-        .filter((d) => d.account_id); // 过滤掉找不到的科目
 
       // 生成预算编号并创建
       const budgetNo = await BudgetControlService.generateBudgetNo(budget_year);
@@ -687,7 +729,7 @@ const budgetController = {
       );
     } catch (error) {
       logger.error('AI预算创建失败:', error);
-      return ResponseHandler.error(res, 'AI预算创建失败', 'SERVER_ERROR', 500, error);
+      return sendBudgetBusinessError(res, error, 'AI预算创建失败');
     }
   },
 };

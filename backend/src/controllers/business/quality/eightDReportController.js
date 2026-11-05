@@ -14,6 +14,7 @@ const { softDelete } = require('../../../utils/softDelete');
 const pool = db.pool;
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const EightDAIService = require('../../../services/business/EightDAIService');
+const { AIAnalysisRequestContext } = require('../../../services/business/AIAnalysisRequestContext');
 const { EightDNcpLinkService } = require('../../../services/business/EightDNcpLinkService');
 const { getCurrentUserName } = require('../../../utils/userHelper');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
@@ -1028,6 +1029,7 @@ const getStatistics = async (req, res) => {
  * AI智能分析 — 根据问题描述自动生成8D报告内容
  */
 const aiAnalyze = async (req, res) => {
+  const context = AIAnalysisRequestContext.forHttp(req, res);
   try {
     const {
       problemDescription,
@@ -1036,43 +1038,48 @@ const aiAnalyze = async (req, res) => {
       defectType,
       quantityAffected,
       priority,
+      occurrenceDate,
     } = req.body;
 
     if (!problemDescription) {
       return ResponseHandler.error(res, '请输入问题描述', 'VALIDATION_ERROR', 400);
     }
 
-    const userName = await getCurrentUserName(req);
+    const userName = await context.run(() => getCurrentUserName(req));
     logger.info(`[8D-AI] 用户 ${userName} 请求AI分析`);
 
     // 获取真实的部门负责人名单作为AI的上下文 (保障关联真实且精确)
-    const [deptManagers] = await pool.query(
+    const [deptManagers] = await context.run(() => pool.query(
       `SELECT d.name as dept_name, u.real_name as manager_name
              FROM departments d
              INNER JOIN users u ON d.manager_id = u.id
              WHERE d.status = 1 AND u.status = 1`
-    );
+    ));
 
     // 整理为准确的部门负责人字符串，例如："品质部负责人：张三 \n 技术部负责人：李四"
     const usersListStr = deptManagers
       .map((d) => `${d.dept_name}负责人：${d.manager_name}`)
       .join('\n');
 
-    const result = await EightDAIService.generateFullReport({
+    const result = await context.run(() => EightDAIService.generateFullReport({
       problemDescription,
       materialName,
       supplierName,
       defectType,
       quantityAffected,
       priority,
+      occurrenceDate,
       usersListStr, // 传递真实花名册
-    });
+    }, context));
 
     return ResponseHandler.success(res, result, 'AI分析完成');
   } catch (error) {
+    if (req.aborted || res.destroyed || res.writableEnded) return;
     logger.error('AI分析8D报告失败:', error);
     const msg = error.message || 'AI分析失败，请稍后重试';
-    return ResponseHandler.error(res, msg, 'OPERATION_ERROR', 500, error);
+    return ResponseHandler.error(res, msg, error.errorCode || 'OPERATION_ERROR', error.httpStatus || 500, error);
+  } finally {
+    context.dispose();
   }
 };
 

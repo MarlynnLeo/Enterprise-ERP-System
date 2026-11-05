@@ -11,12 +11,17 @@
     <!-- 页面标题 -->
     <PageHeader title="费用台账" subtitle="管理日常费用录入与审批">
       <template #actions>
-<el-button v-permission="'finance:expenses:update'" @click="handleSyncDingtalk" :loading="syncing" :disabled="operationBusy || batchBusy">
-            <el-icon><Refresh /></el-icon> 同步钉钉审批
-          </el-button>
-          <el-button v-permission="'finance:expenses:create'" type="primary" @click="handleAdd">
-            <el-icon><Plus /></el-icon> 新增费用
-          </el-button>
+        <el-button
+          v-permission="'finance:expenses:update'"
+          @click="handleSyncDingtalk"
+          :loading="syncing"
+          :disabled="operationBusy || batchBusy"
+        >
+          <el-icon><Refresh /></el-icon> 同步钉钉审批
+        </el-button>
+        <el-button v-permission="'finance:expenses:create'" type="primary" @click="handleAdd">
+          <el-icon><Plus /></el-icon> 新增费用
+        </el-button>
       </template>
     </PageHeader>
 
@@ -56,7 +61,6 @@
             :props="{ value: 'id', label: 'name', checkStrictly: true, emitPath: false }"
             placeholder="全部类型"
             clearable
-
           />
         </el-form-item>
         <el-form-item label="状态">
@@ -79,7 +83,6 @@
             start-placeholder="开始日期"
             end-placeholder="结束日期"
             value-format="YYYY-MM-DD"
-
           />
         </el-form-item>
         <el-form-item label="关键词">
@@ -94,7 +97,9 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>费用报销序时簿</strong>
-          <span class="journal-hint">序时管理日常费用录入与全生命周期审批，单击选中行，双击查看详情并办理业务</span>
+          <span class="journal-hint"
+            >序时管理日常费用录入与全生命周期审批，单击选中行，双击查看详情并办理业务</span
+          >
         </div>
         <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
           <el-button
@@ -106,11 +111,7 @@
           >
             新增费用
           </el-button>
-          <el-button
-            size="small"
-            :disabled="!selectedExpense"
-            @click="handleView(selectedExpense)"
-          >
+          <el-button size="small" :disabled="!selectedExpense" @click="handleView(selectedExpense)">
             查看详情
           </el-button>
           <el-button
@@ -174,7 +175,10 @@
             作废付款
           </el-button>
           <el-button
-            v-if="selectedExpense && ['draft', 'pending', 'approved', 'rejected'].includes(selectedExpense.status)"
+            v-if="
+              selectedExpense &&
+              ['draft', 'pending', 'approved', 'rejected'].includes(selectedExpense.status)
+            "
             v-permission="'finance:expenses:update'"
             size="small"
             type="info"
@@ -186,7 +190,9 @@
             取消
           </el-button>
           <el-button
-            v-if="selectedExpense && ['draft', 'rejected', 'cancelled'].includes(selectedExpense.status)"
+            v-if="
+              selectedExpense && ['draft', 'rejected', 'cancelled'].includes(selectedExpense.status)
+            "
             v-permission="'finance:expenses:delete'"
             size="small"
             type="danger"
@@ -206,12 +212,7 @@
           >
             同步钉钉审批
           </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="fetchExpenses"
-          >
+          <el-button size="small" :icon="Refresh" :disabled="loading" @click="fetchExpenses">
             刷新
           </el-button>
         </div>
@@ -226,7 +227,12 @@
         >
           <template #default="{ busy }">
             <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || operationBusy) || busy" @click="refreshFinanceBatch">刷新</el-button>
+            <el-button
+              size="small"
+              :disabled="loading || operationBusy || busy"
+              @click="refreshFinanceBatch"
+              >刷新</el-button
+            >
           </template>
         </BatchActionBar>
       </div>
@@ -234,10 +240,18 @@
       <!-- 单据选中指示条 -->
       <div class="journal-selection" aria-live="polite">
         <template v-if="selectedExpense">
-          <span>已选单据：<strong>{{ selectedExpense.expenseNumber || `ID:${selectedExpense.id}` }}</strong></span>
+          <span
+            >已选单据：<strong>{{
+              selectedExpense.expenseNumber || `ID:${selectedExpense.id}`
+            }}</strong></span
+          >
           <span>标题：{{ selectedExpense.title }}</span>
           <span>类别：{{ selectedExpense.categoryName || '-' }}</span>
-          <span>金额：<strong class="text-primary">{{ formatMoney(selectedExpense.amount) }}</strong></span>
+          <span
+            >金额：<strong class="text-primary">{{
+              formatMoney(selectedExpense.amount)
+            }}</strong></span
+          >
           <span v-if="selectedExpense.payee">收款方：{{ selectedExpense.payee }}</span>
           <span>
             状态：
@@ -245,8 +259,13 @@
               {{ getStatusText(selectedExpense.status) }}
             </el-tag>
           </span>
-          <span v-if="selectedExpense.voucherDisplayNumber || selectedExpense.voucherEntryNumber" class="journal-hint">
-            关联凭证：{{ selectedExpense.voucherDisplayNumber || selectedExpense.voucherEntryNumber }}
+          <span
+            v-if="selectedExpense.voucherDisplayNumber || selectedExpense.voucherEntryNumber"
+            class="journal-hint"
+          >
+            关联凭证：{{
+              selectedExpense.voucherDisplayNumber || selectedExpense.voucherEntryNumber
+            }}
           </span>
         </template>
         <span v-else class="journal-hint">请从下方表格中选择一笔费用单据</span>
@@ -269,7 +288,12 @@
           @row-dblclick="handleRowDblClick"
           @selection-change="onBatchSelectionChange"
         >
-          <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
+          <el-table-column
+            type="selection"
+            width="45"
+            fixed="left"
+            :selectable="() => !loading && !batchBusy"
+          />
           <template #empty>
             <EmptyState description="暂无费用数据" />
           </template>
@@ -281,7 +305,10 @@
           <el-table-column prop="expenseNumber" label="审批编码" width="180" />
           <el-table-column prop="categoryName" label="费用类型" width="150">
             <template #default="{ row }">
-              <span>{{ row.parentCategoryName ? row.parentCategoryName + ' / ' : '' }}{{ row.categoryName }}</span>
+              <span
+                >{{ row.parentCategoryName ? row.parentCategoryName + ' / ' : ''
+                }}{{ row.categoryName }}</span
+              >
             </template>
           </el-table-column>
           <el-table-column prop="title" label="费用标题" min-width="180" show-overflow-tooltip />
@@ -308,18 +335,24 @@
           </el-table-column>
           <el-table-column prop="status" label="状态" width="100" align="center">
             <template #default="{ row }">
-              <el-tag :type="getStatusType(row.status)" size="small">{{ getStatusText(row.status) }}</el-tag>
+              <el-tag :type="getStatusType(row.status)" size="small">{{
+                getStatusText(row.status)
+              }}</el-tag>
             </template>
           </el-table-column>
-
         </el-table>
       </div>
 
       <!-- 动态合计栏 -->
       <div class="journal-totals">
         <span>本页费用汇总：</span>
-        <span>本页笔数 <strong>{{ expenseList.length }} 笔</strong></span>
-        <span>报销金额合计 <strong class="text-primary">{{ formatMoney(pageTotalAmount) }}</strong></span>
+        <span
+          >本页笔数 <strong>{{ expenseList.length }} 笔</strong></span
+        >
+        <span
+          >报销金额合计
+          <strong class="text-primary">{{ formatMoney(pageTotalAmount) }}</strong></span
+        >
         <span class="journal-pagination-note">单击行选中单据，双击单据查看详情并办理业务</span>
       </div>
 
@@ -443,34 +476,53 @@
           <el-divider content-position="left">审批信息</el-divider>
           <el-descriptions :column="2" border>
             <el-descriptions-item label="状态">
-              <el-tag :type="getStatusType(expenseForm.status)">{{ getStatusText(expenseForm.status) }}</el-tag>
+              <el-tag :type="getStatusType(expenseForm.status)">{{
+                getStatusText(expenseForm.status)
+              }}</el-tag>
             </el-descriptions-item>
-            <el-descriptions-item label="提交人">{{ expenseForm.submittedByName || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="提交时间">{{ expenseForm.submittedAt || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="审批人">{{ expenseForm.approvedByName || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="审批时间">{{ expenseForm.approvedAt || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="审批备注">{{ expenseForm.approvalRemark || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="提交人">{{
+              expenseForm.submittedByName || '-'
+            }}</el-descriptions-item>
+            <el-descriptions-item label="提交时间">{{
+              expenseForm.submittedAt || '-'
+            }}</el-descriptions-item>
+            <el-descriptions-item label="审批人">{{
+              expenseForm.approvedByName || '-'
+            }}</el-descriptions-item>
+            <el-descriptions-item label="审批时间">{{
+              expenseForm.approvedAt || '-'
+            }}</el-descriptions-item>
+            <el-descriptions-item label="审批备注">{{
+              expenseForm.approvalRemark || '-'
+            }}</el-descriptions-item>
           </el-descriptions>
         </template>
 
         <template v-if="dialogMode === 'view' && expenseForm.status === 'paid'">
           <el-divider content-position="left">付款信息</el-divider>
           <el-descriptions :column="2" border>
-            <el-descriptions-item label="付款日期">{{ formatDate(expenseForm.paidAt) }}</el-descriptions-item>
-            <el-descriptions-item label="付款账户">{{ expenseForm.paymentBankAccountName || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="银行流水">{{ expenseForm.paymentTransactionNumber || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="总账凭证">{{ expenseForm.paymentVoucherNumber || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="付款日期">{{
+              formatDate(expenseForm.paidAt)
+            }}</el-descriptions-item>
+            <el-descriptions-item label="付款账户">{{
+              expenseForm.paymentBankAccountName || '-'
+            }}</el-descriptions-item>
+            <el-descriptions-item label="银行流水">{{
+              expenseForm.paymentTransactionNumber || '-'
+            }}</el-descriptions-item>
+            <el-descriptions-item label="总账凭证">{{
+              expenseForm.paymentVoucherNumber || '-'
+            }}</el-descriptions-item>
           </el-descriptions>
         </template>
       </el-form>
       <template #footer>
-        <div v-if="dialogMode === 'view'" class="dialog-footer flex justify-between items-center w-full">
+        <div
+          v-if="dialogMode === 'view'"
+          class="dialog-footer flex justify-between items-center w-full"
+        >
           <div class="footer-left flex items-center gap-2">
-            <el-button
-              size="small"
-              :icon="Printer"
-              @click="handlePrintExpense(expenseForm)"
-            >
+            <el-button size="small" :icon="Printer" @click="handlePrintExpense(expenseForm)">
               打印报销单
             </el-button>
             <el-button
@@ -491,7 +543,7 @@
               type="warning"
               :icon="Edit"
               :disabled="operationBusy"
-            @click="handleEdit(expenseForm)"
+              @click="handleEdit(expenseForm)"
             >
               编辑
             </el-button>
@@ -502,7 +554,7 @@
               type="success"
               :icon="Promotion"
               :disabled="operationBusy"
-            @click="handleSubmit(expenseForm)"
+              @click="handleSubmit(expenseForm)"
             >
               提交
             </el-button>
@@ -513,7 +565,7 @@
               type="success"
               :icon="Check"
               :disabled="operationBusy"
-            @click="handleApprove(expenseForm)"
+              @click="handleApprove(expenseForm)"
             >
               审批
             </el-button>
@@ -524,7 +576,7 @@
               type="primary"
               :icon="Wallet"
               :disabled="operationBusy"
-            @click="handlePay(expenseForm)"
+              @click="handlePay(expenseForm)"
             >
               付款
             </el-button>
@@ -535,7 +587,7 @@
               type="danger"
               :icon="CircleClose"
               :disabled="operationBusy"
-            @click="handleVoidPayment(expenseForm)"
+              @click="handleVoidPayment(expenseForm)"
             >
               作废付款
             </el-button>
@@ -546,7 +598,7 @@
               type="info"
               :icon="Close"
               :disabled="operationBusy"
-            @click="handleCancelExpense(expenseForm)"
+              @click="handleCancelExpense(expenseForm)"
             >
               取消
             </el-button>
@@ -557,7 +609,7 @@
               type="danger"
               :icon="Delete"
               :disabled="operationBusy"
-            @click="handleDelete(expenseForm)"
+              @click="handleDelete(expenseForm)"
             >
               删除
             </el-button>
@@ -566,8 +618,20 @@
         </div>
         <div v-else class="dialog-footer">
           <el-button @click="dialogVisible = false" :disabled="saving">取消</el-button>
-          <el-button v-permission="expenseForm.id ? 'finance:expenses:update' : 'finance:expenses:create'" type="primary" @click="handleSave" :loading="saving">保存</el-button>
-          <el-button v-permission="expenseForm.id ? 'finance:expenses:update' : 'finance:expenses:create'" type="success" @click="handleSaveAndSubmit" :loading="saving">保存并提交</el-button>
+          <el-button
+            v-permission="expenseForm.id ? 'finance:expenses:update' : 'finance:expenses:create'"
+            type="primary"
+            @click="handleSave"
+            :loading="saving"
+            >保存</el-button
+          >
+          <el-button
+            v-permission="expenseForm.id ? 'finance:expenses:update' : 'finance:expenses:create'"
+            type="success"
+            @click="handleSaveAndSubmit"
+            :loading="saving"
+            >保存并提交</el-button
+          >
         </div>
       </template>
     </AppDialog>
@@ -593,15 +657,32 @@
           <el-input :model-value="formatMoney(currentExpense?.amount)" disabled />
         </el-form-item>
         <el-form-item label="审批意见">
-          <el-input v-model="approveForm.remark" type="textarea" :rows="3" placeholder="请输入审批意见（可选）" />
+          <el-input
+            v-model="approveForm.remark"
+            type="textarea"
+            :rows="3"
+            placeholder="请输入审批意见（可选）"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="approveDialogVisible = false" :disabled="approving">取消</el-button>
-        <el-button v-permission="'finance:expenses:approve'" type="danger" @click="handleApproveAction('reject')" :loading="approving">驳回</el-button>
-        <el-button v-permission="'finance:expenses:approve'" type="success" @click="handleApproveAction('approve')" :loading="approving">通过</el-button>
+        <el-button
+          v-permission="'finance:expenses:approve'"
+          type="danger"
+          @click="handleApproveAction('reject')"
+          :loading="approving"
+          >驳回</el-button
+        >
+        <el-button
+          v-permission="'finance:expenses:approve'"
+          type="success"
+          @click="handleApproveAction('approve')"
+          :loading="approving"
+          >通过</el-button
+        >
       </template>
-        </AppDialog>
+    </AppDialog>
 
     <!-- 付款对话框 -->
     <AppDialog
@@ -614,7 +695,13 @@
       mode="form"
       width="500px"
     >
-      <el-form :model="payForm" :rules="payRules" ref="payFormRef" label-width="100px" :disabled="paying">
+      <el-form
+        :model="payForm"
+        :rules="payRules"
+        ref="payFormRef"
+        label-width="100px"
+        :disabled="paying"
+      >
         <el-form-item label="费用编号">
           <el-input :model-value="currentExpense?.expenseNumber" disabled />
         </el-form-item>
@@ -632,8 +719,18 @@
           </el-select>
         </el-form-item>
         <el-form-item label="成本中心" prop="costCenterId">
-          <el-select v-model="payForm.costCenterId" placeholder="选择费用归属成本中心" clearable class="w-full">
-            <el-option v-for="center in costCenters" :key="center.id" :label="center.name" :value="center.id" />
+          <el-select
+            v-model="payForm.costCenterId"
+            placeholder="选择费用归属成本中心"
+            clearable
+            class="w-full"
+          >
+            <el-option
+              v-for="center in costCenters"
+              :key="center.id"
+              :label="center.name"
+              :value="center.id"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="付款日期" prop="paymentDate">
@@ -648,29 +745,32 @@
       </el-form>
       <template #footer>
         <el-button @click="payDialogVisible = false" :disabled="paying">取消</el-button>
-        <el-button v-permission="'finance:expenses:pay'" type="primary" @click="handlePayAction" :loading="paying">确认付款</el-button>
+        <el-button
+          v-permission="'finance:expenses:pay'"
+          type="primary"
+          @click="handlePayAction"
+          :loading="paying"
+          >确认付款</el-button
+        >
       </template>
-        </AppDialog>
+    </AppDialog>
 
     <!-- 穿透查看记账凭证弹窗（对标 A3 财务数据链） -->
-    <VoucherDetailModal
-      v-model="voucherModalVisible"
-      :voucher-id="selectedVoucherId"
-    />
+    <VoucherDetailModal v-model="voucherModalVisible" :voucher-id="selectedVoucherId" />
   </div>
 </template>
 
 <script setup>
-import BatchActionBar from '@/components/common/BatchActionBar.vue'
-import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
-import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
-import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
-import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, computed, onMounted, nextTick, watch } from 'vue'
-import { ElMessage } from 'element-plus/es/components/message/index'
-import { ElMessageBox } from 'element-plus/es/components/message-box/index'
-import { getApiErrorMessage } from '@/utils/errorHandler'
+import BatchActionBar from '@/components/common/BatchActionBar.vue';
+import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection';
+import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions';
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
+import { getThemeDefaultPageSize } from '@/utils/themePageSize';
+import { formatLocalDate, formatDisplayDate as formatDate } from '@/utils/format';
+import { ref, reactive, computed, onMounted, nextTick, watch } from 'vue';
+import { ElMessage } from 'element-plus/es/components/message/index';
+import { ElMessageBox } from 'element-plus/es/components/message-box/index';
+import { getApiErrorMessage } from '@/utils/errorHandler';
 import {
   Plus,
   Refresh,
@@ -682,50 +782,61 @@ import {
   Close,
   Delete,
   Printer,
-} from '@element-plus/icons-vue'
-import { financeApi } from '@/api'
-import VoucherDetailModal from '../gl/entries/VoucherDetailModal.vue'
-import { parseDataObject, parseListData, parsePaginatedData } from '@/utils/responseParser'
-import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
-import { usePageRequestScope } from '@/composables/usePageRequestScope'
-import printService from '@/services/printService'
-import { isActiveBaseCurrencyBank, baseCurrencyBankError } from '../components/baseCurrencyBankAccounts'
-import { loadSettlementBankAccounts } from '../components/loadSettlementBankAccounts'
-
+} from '@element-plus/icons-vue';
+import { financeApi } from '@/api';
+import VoucherDetailModal from '../gl/entries/VoucherDetailModal.vue';
+import { parseDataObject, parseListData, parsePaginatedData } from '@/utils/responseParser';
+import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import printService from '@/services/printService';
+import {
+  isActiveBaseCurrencyBank,
+  baseCurrencyBankError,
+} from '../components/baseCurrencyBankAccounts';
+import { loadSettlementBankAccounts } from '../components/loadSettlementBankAccounts';
 
 // 响应式数据
-const loading = ref(false)
-const saving = ref(false)
-const approving = ref(false)
-const syncing = ref(false)
-const paying = ref(false)
-const actionPending = ref(false)
-const expenseLoading = ref(false)
-const payOptionsLoading = ref(false)
-const operationBusy = computed(() => actionPending.value || saving.value || approving.value || paying.value || expenseLoading.value || payOptionsLoading.value || syncing.value)
+const loading = ref(false);
+const saving = ref(false);
+const approving = ref(false);
+const syncing = ref(false);
+const paying = ref(false);
+const actionPending = ref(false);
+const expenseLoading = ref(false);
+const payOptionsLoading = ref(false);
+const operationBusy = computed(
+  () =>
+    actionPending.value ||
+    saving.value ||
+    approving.value ||
+    paying.value ||
+    expenseLoading.value ||
+    payOptionsLoading.value ||
+    syncing.value
+);
 const updateExpenseStatus = (row, status) => {
-  row.status = status
-  if (selectedExpense.value?.id === row.id) selectedExpense.value.status = status
-  if (expenseForm.id === row.id) expenseForm.status = status
-}
-const expenseList = ref([])
-const expenseTableRef = ref(null)
-const selectedExpense = ref(null)
-const voucherModalVisible = ref(false)
-const selectedVoucherId = ref(null)
+  row.status = status;
+  if (selectedExpense.value?.id === row.id) selectedExpense.value.status = status;
+  if (expenseForm.id === row.id) expenseForm.status = status;
+};
+const expenseList = ref([]);
+const expenseTableRef = ref(null);
+const selectedExpense = ref(null);
+const voucherModalVisible = ref(false);
+const selectedVoucherId = ref(null);
 const openVoucherDetail = (row) => {
-  if (!row) return
-  selectedVoucherId.value = row.glEntryId || null
-  voucherModalVisible.value = true
-}
-const total = ref(0)
-const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(20))
-const showAdvancedSearch = ref(false)
-const categoryTree = ref([])
-const bankAccounts = ref([])
-const costCenters = ref([])
-const stats = ref({})
+  if (!row) return;
+  selectedVoucherId.value = row.glEntryId || null;
+  voucherModalVisible.value = true;
+};
+const total = ref(0);
+const currentPage = ref(1);
+const pageSize = ref(getThemeDefaultPageSize(20));
+const showAdvancedSearch = ref(false);
+const categoryTree = ref([]);
+const bankAccounts = ref([]);
+const costCenters = ref([]);
+const stats = ref({});
 
 const {
   previousItem: previousExpense,
@@ -799,13 +910,13 @@ const searchForm = reactive({
   categoryId: null,
   status: '',
   dateRange: null,
-  keyword: ''
-})
+  keyword: '',
+});
 
 // 对话框
-const dialogVisible = ref(false)
-const dialogMode = ref('add') // add, edit, view
-const expenseFormRef = ref(null)
+const dialogVisible = ref(false);
+const dialogMode = ref('add'); // add, edit, view
+const expenseFormRef = ref(null);
 const expenseForm = reactive({
   id: null,
   expenseNumber: '',
@@ -816,70 +927,75 @@ const expenseForm = reactive({
   payee: '',
   invoiceNumber: '',
   description: '',
-  status: 'draft'
-})
+  status: 'draft',
+});
 
 const expenseRules = {
   categoryId: [{ required: true, message: '请选择费用类型', trigger: 'change' }],
   title: [{ required: true, message: '请输入费用标题', trigger: 'blur' }],
   amount: [
     { required: true, message: '请输入金额', trigger: 'blur' },
-    { type: 'number', min: 0.01, message: '金额必须大于0', trigger: 'change' }
+    { type: 'number', min: 0.01, message: '金额必须大于0', trigger: 'change' },
   ],
-  expenseDate: [{ required: true, message: '请选择费用日期', trigger: 'change' }]
-}
+  expenseDate: [{ required: true, message: '请选择费用日期', trigger: 'change' }],
+};
 
 // 审批对话框
-const approveDialogVisible = ref(false)
-const currentExpense = ref(null)
+const approveDialogVisible = ref(false);
+const currentExpense = ref(null);
 const approveForm = reactive({
-  remark: ''
-})
+  remark: '',
+});
 
 // 付款对话框
-const payDialogVisible = ref(false)
-const dialogRequests = usePageRequestScope({ onLeave: () => { dialogVisible.value = false; payDialogVisible.value = false } })
-watch(dialogVisible, visible => {
-  if (!visible) { dialogRequests.start('expense'); expenseLoading.value = false }
-}, { flush: 'sync' })
-watch(payDialogVisible, visible => {
-  if (!visible) { dialogRequests.start('pay'); payOptionsLoading.value = false }
-}, { flush: 'sync' })
-const payFormRef = ref(null)
+const payDialogVisible = ref(false);
+const dialogRequests = usePageRequestScope({
+  onLeave: () => {
+    dialogVisible.value = false;
+    payDialogVisible.value = false;
+  },
+});
+watch(
+  dialogVisible,
+  (visible) => {
+    if (!visible) {
+      dialogRequests.start('expense');
+      expenseLoading.value = false;
+    }
+  },
+  { flush: 'sync' }
+);
+watch(
+  payDialogVisible,
+  (visible) => {
+    if (!visible) {
+      dialogRequests.start('pay');
+      payOptionsLoading.value = false;
+    }
+  },
+  { flush: 'sync' }
+);
+const payFormRef = ref(null);
 const payForm = reactive({
   bankAccountId: null,
   costCenterId: null,
-  paymentDate: formatLocalDate(new Date())
-})
+  paymentDate: formatLocalDate(new Date()),
+});
 const payRules = {
   bankAccountId: [{ required: true, message: '请选择付款账户', trigger: 'change' }],
-  paymentDate: [{ required: true, message: '请选择付款日期', trigger: 'change' }]
-}
+  paymentDate: [{ required: true, message: '请选择付款日期', trigger: 'change' }],
+};
 
 // 格式化函数
 const formatAmount = (value) => {
-  if (value === null || value === undefined || value === '') return '-'
-  const amount = Number(value)
-  if (Number.isNaN(amount)) return '-'
-  return amount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
+  if (value === null || value === undefined || value === '') return '-';
+  const amount = Number(value);
+  if (Number.isNaN(amount)) return '-';
+  return amount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
 const formatMoney = (value) => {
-  const formatted = formatAmount(value)
-  return formatted === '-' ? '-' : `¥${formatted}`
-}
-
-// formatDate 已统一引用公共实现
-
-// 日期格式化
-const formatDate = (dateStr) => {
-  if (!dateStr) return '-';
-  try {
-    const date = new Date(dateStr);
-    if (isNaN(date.getTime())) return dateStr;
-    return formatLocalDate(date);
-  } catch {
-    return dateStr;
-  }
+  const formatted = formatAmount(value);
+  return formatted === '-' ? '-' : `¥${formatted}`;
 };
 
 const getStatusType = (status) => {
@@ -889,10 +1005,10 @@ const getStatusType = (status) => {
     approved: 'success',
     rejected: 'danger',
     paid: '',
-    cancelled: 'info'
-  }
-  return map[status] || 'info'
-}
+    cancelled: 'info',
+  };
+  return map[status] || 'info';
+};
 
 const getStatusText = (status) => {
   const map = {
@@ -901,31 +1017,31 @@ const getStatusText = (status) => {
     approved: '已审批',
     rejected: '已驳回',
     paid: '已付款',
-    cancelled: '已取消'
-  }
-  return map[status] || status
-}
+    cancelled: '已取消',
+  };
+  return map[status] || status;
+};
 
 // 数据获取
 const fetchExpenses = async () => {
-  loading.value = true
+  loading.value = true;
   try {
     const params = {
       page: currentPage.value,
-      pageSize: pageSize.value
-    }
-    if (searchForm.categoryId) params.categoryId = searchForm.categoryId
-    if (searchForm.status) params.status = searchForm.status
+      pageSize: pageSize.value,
+    };
+    if (searchForm.categoryId) params.categoryId = searchForm.categoryId;
+    if (searchForm.status) params.status = searchForm.status;
     if (searchForm.dateRange?.length === 2) {
-      params.startDate = searchForm.dateRange[0]
-      params.endDate = searchForm.dateRange[1]
+      params.startDate = searchForm.dateRange[0];
+      params.endDate = searchForm.dateRange[1];
     }
-    if (searchForm.keyword) params.keyword = searchForm.keyword
+    if (searchForm.keyword) params.keyword = searchForm.keyword;
 
-    const res = await financeApi.getExpenses(params)
-    const pageData = parsePaginatedData(res, { enableLog: false })
-    expenseList.value = pageData.list
-    total.value = pageData.total
+    const res = await financeApi.getExpenses(params);
+    const pageData = parsePaginatedData(res, { enableLog: false });
+    expenseList.value = pageData.list;
+    total.value = pageData.total;
     if (selectedExpense.value?.id) {
       selectedExpense.value =
         expenseList.value.find((item) => item.id === selectedExpense.value.id) ||
@@ -943,50 +1059,50 @@ const fetchExpenses = async () => {
       }
     }
   } catch (error) {
-    console.error('获取费用列表失败:', error)
+    console.error('获取费用列表失败:', error);
   } finally {
-    loading.value = false
+    loading.value = false;
   }
-}
+};
 
 const fetchCategories = async () => {
   try {
-    const res = await financeApi.getExpenseCategories({ tree: 'true' })
-    categoryTree.value = parseListData(res, { enableLog: false })
+    const res = await financeApi.getExpenseCategories({ tree: 'true' });
+    categoryTree.value = parseListData(res, { enableLog: false });
   } catch (error) {
-    console.error('获取费用类型失败:', error)
+    console.error('获取费用类型失败:', error);
   }
-}
+};
 
 const fetchStats = async () => {
   try {
-    const res = await financeApi.getExpenseStats()
-    const data = parseDataObject(res, { enableLog: false }) || {}
-    stats.value = data.overview || {}
+    const res = await financeApi.getExpenseStats();
+    const data = parseDataObject(res, { enableLog: false }) || {};
+    stats.value = data.overview || {};
   } catch (error) {
-    console.error('获取统计数据失败:', error)
+    console.error('获取统计数据失败:', error);
   }
-}
+};
 
 // 搜索
 const handleSearch = () => {
-  currentPage.value = 1
-  fetchExpenses()
-}
+  currentPage.value = 1;
+  fetchExpenses();
+};
 
 const handleReset = () => {
-  searchForm.categoryId = null
-  searchForm.status = ''
-  searchForm.dateRange = null
-  searchForm.keyword = ''
-  handleSearch()
-}
+  searchForm.categoryId = null;
+  searchForm.status = '';
+  searchForm.dateRange = null;
+  searchForm.keyword = '';
+  handleSearch();
+};
 
 // 新增费用
 const handleAdd = async () => {
-  dialogRequests.start('expense')
-  expenseLoading.value = false
-  dialogMode.value = 'add'
+  dialogRequests.start('expense');
+  expenseLoading.value = false;
+  dialogMode.value = 'add';
   Object.assign(expenseForm, {
     id: null,
     expenseNumber: '',
@@ -997,57 +1113,59 @@ const handleAdd = async () => {
     payee: '',
     invoiceNumber: '',
     description: '',
-    status: 'draft'
-  })
-  dialogVisible.value = true
-  await nextTick()
-  expenseFormRef.value?.clearValidate()
-}
+    status: 'draft',
+  });
+  dialogVisible.value = true;
+  await nextTick();
+  expenseFormRef.value?.clearValidate();
+};
 
 // 查看
 const handleView = async (row) => {
-  return loadExpenseDialog(row, 'view')
-}
+  return loadExpenseDialog(row, 'view');
+};
 
 // 编辑
 const handleEdit = async (row) => {
-  return loadExpenseDialog(row, 'edit')
-}
+  return loadExpenseDialog(row, 'edit');
+};
 
 const loadExpenseDialog = async (row, mode) => {
-  if (!row?.id || operationBusy.value) return
-  const isCurrent = dialogRequests.start('expense')
-  const wasOpen = dialogVisible.value
-  expenseLoading.value = true
-  if (!wasOpen) dialogMode.value = mode
-  dialogVisible.value = true
+  if (!row?.id || operationBusy.value) return;
+  const isCurrent = dialogRequests.start('expense');
+  const wasOpen = dialogVisible.value;
+  expenseLoading.value = true;
+  if (!wasOpen) dialogMode.value = mode;
+  dialogVisible.value = true;
   try {
-    const res = await financeApi.getExpense(row.id)
-    if (!isCurrent()) return
-    const data = { ...(parseDataObject(res, { enableLog: false }) || {}) }
-    if (data.amount) data.amount = parseFloat(data.amount)
-    Object.keys(expenseForm).forEach(key => { delete expenseForm[key] })
-    Object.assign(expenseForm, data)
-    dialogMode.value = mode
-    setCurrentExpenseItem(row)
-    selectedExpense.value = row
-    await nextTick()
-    if (isCurrent()) expenseFormRef.value?.clearValidate()
+    const res = await financeApi.getExpense(row.id);
+    if (!isCurrent()) return;
+    const data = { ...(parseDataObject(res, { enableLog: false }) || {}) };
+    if (data.amount) data.amount = parseFloat(data.amount);
+    Object.keys(expenseForm).forEach((key) => {
+      delete expenseForm[key];
+    });
+    Object.assign(expenseForm, data);
+    dialogMode.value = mode;
+    setCurrentExpenseItem(row);
+    selectedExpense.value = row;
+    await nextTick();
+    if (isCurrent()) expenseFormRef.value?.clearValidate();
   } catch (error) {
-    if (!isCurrent()) return
-    ElMessage.error(getApiErrorMessage(error, '获取费用详情失败'))
-    if (!wasOpen) dialogVisible.value = false
+    if (!isCurrent()) return;
+    ElMessage.error(getApiErrorMessage(error, '获取费用详情失败'));
+    if (!wasOpen) dialogVisible.value = false;
   } finally {
-    if (isCurrent()) expenseLoading.value = false
+    if (isCurrent()) expenseLoading.value = false;
   }
-}
+};
 
 // 保存
 const handleSave = async () => {
-  if (saving.value || !expenseFormRef.value) return
-  saving.value = true
+  if (saving.value || !expenseFormRef.value) return;
+  saving.value = true;
   try {
-    if (!(await expenseFormRef.value.validate().catch(() => false))) return
+    if (!(await expenseFormRef.value.validate().catch(() => false))) return;
 
     const data = {
       categoryId: expenseForm.categoryId,
@@ -1056,34 +1174,34 @@ const handleSave = async () => {
       expenseDate: expenseForm.expenseDate,
       payee: expenseForm.payee,
       invoiceNumber: expenseForm.invoiceNumber,
-      description: expenseForm.description
-    }
+      description: expenseForm.description,
+    };
 
     if (dialogMode.value === 'add') {
-      await financeApi.createExpense(data)
+      await financeApi.createExpense(data);
     } else {
-      await financeApi.updateExpense(expenseForm.id, data)
+      await financeApi.updateExpense(expenseForm.id, data);
     }
 
-    ElMessage.success(dialogMode.value === 'add' ? '创建成功' : '更新成功')
-    dialogVisible.value = false
-    fetchExpenses()
-    fetchStats()
+    ElMessage.success(dialogMode.value === 'add' ? '创建成功' : '更新成功');
+    dialogVisible.value = false;
+    fetchExpenses();
+    fetchStats();
   } catch (error) {
     if (error !== 'cancel') {
-      ElMessage.error(`保存失败：${getApiErrorMessage(error, '请稍后重试')}`)
+      ElMessage.error(`保存失败：${getApiErrorMessage(error, '请稍后重试')}`);
     }
   } finally {
-    saving.value = false
+    saving.value = false;
   }
-}
+};
 
 // 保存并提交
 const handleSaveAndSubmit = async () => {
-  if (saving.value || !expenseFormRef.value) return
-  saving.value = true
+  if (saving.value || !expenseFormRef.value) return;
+  saving.value = true;
   try {
-    if (!(await expenseFormRef.value.validate().catch(() => false))) return
+    if (!(await expenseFormRef.value.validate().catch(() => false))) return;
 
     const data = {
       categoryId: expenseForm.categoryId,
@@ -1092,160 +1210,167 @@ const handleSaveAndSubmit = async () => {
       expenseDate: expenseForm.expenseDate,
       payee: expenseForm.payee,
       invoiceNumber: expenseForm.invoiceNumber,
-      description: expenseForm.description
-    }
+      description: expenseForm.description,
+    };
 
-    let expenseId = expenseForm.id
+    let expenseId = expenseForm.id;
     if (dialogMode.value === 'add') {
-      const res = await financeApi.createExpense(data)
-      const createdExpense = parseDataObject(res, { enableLog: false }) || {}
-      expenseId = createdExpense.id
+      const res = await financeApi.createExpense(data);
+      const createdExpense = parseDataObject(res, { enableLog: false }) || {};
+      expenseId = createdExpense.id;
       if (expenseId) {
-        expenseForm.id = expenseId
-        expenseForm.expenseNumber = createdExpense.expenseNumber || expenseForm.expenseNumber
-        dialogMode.value = 'edit'
+        expenseForm.id = expenseId;
+        expenseForm.expenseNumber = createdExpense.expenseNumber || expenseForm.expenseNumber;
+        dialogMode.value = 'edit';
       }
     } else {
-      await financeApi.updateExpense(expenseForm.id, data)
+      await financeApi.updateExpense(expenseForm.id, data);
     }
 
     if (!expenseId) {
-      throw new Error('保存成功但未返回费用ID，无法提交审批')
+      throw new Error('保存成功但未返回费用ID，无法提交审批');
     }
 
     // 提交审批
-    await financeApi.submitExpense(expenseId)
-    ElMessage.success('已保存并提交审批')
-    dialogVisible.value = false
-    fetchExpenses()
-    fetchStats()
+    await financeApi.submitExpense(expenseId);
+    ElMessage.success('已保存并提交审批');
+    dialogVisible.value = false;
+    fetchExpenses();
+    fetchStats();
   } catch (error) {
     if (error !== 'cancel') {
-      ElMessage.error(`操作失败：${getApiErrorMessage(error, '请稍后重试')}`)
+      ElMessage.error(`操作失败：${getApiErrorMessage(error, '请稍后重试')}`);
     }
   } finally {
-    saving.value = false
+    saving.value = false;
   }
-}
+};
 
 // 提交审批
 const handleSubmit = async (row) => {
-  if (!row?.id || operationBusy.value || !['draft', 'rejected'].includes(row.status)) return
-  actionPending.value = true
+  if (!row?.id || operationBusy.value || !['draft', 'rejected'].includes(row.status)) return;
+  actionPending.value = true;
   try {
     await ElMessageBox.confirm('确定要提交该费用进行审批吗？', '提交确认', {
       confirmButtonText: '确定',
       cancelButtonText: '取消',
-      type: 'info'
-    })
+      type: 'info',
+    });
 
-    await financeApi.submitExpense(row.id)
-    updateExpenseStatus(row, 'pending')
-    ElMessage.success('已提交审批')
-    fetchExpenses()
-    fetchStats()
+    await financeApi.submitExpense(row.id);
+    updateExpenseStatus(row, 'pending');
+    ElMessage.success('已提交审批');
+    fetchExpenses();
+    fetchStats();
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error(`提交失败：${getApiErrorMessage(error, '请稍后重试')}`)
+      ElMessage.error(`提交失败：${getApiErrorMessage(error, '请稍后重试')}`);
     }
   } finally {
-    actionPending.value = false
+    actionPending.value = false;
   }
-}
+};
 
 // 审批
 const handleApprove = (row) => {
-  currentExpense.value = row
-  approveForm.remark = ''
-  approveDialogVisible.value = true
-}
+  currentExpense.value = row;
+  approveForm.remark = '';
+  approveDialogVisible.value = true;
+};
 
 const handleApproveAction = async (action) => {
-  if (operationBusy.value || !currentExpense.value?.id) return
-  const expense = currentExpense.value
-  approving.value = true
+  if (operationBusy.value || !currentExpense.value?.id) return;
+  const expense = currentExpense.value;
+  approving.value = true;
   try {
     await financeApi.approveExpense(expense.id, {
       action,
-      remark: approveForm.remark
-    })
-    updateExpenseStatus(expense, action === 'approve' ? 'approved' : 'rejected')
-    ElMessage.success(action === 'approve' ? '审批通过' : '已驳回')
-    approveDialogVisible.value = false
-    fetchExpenses()
-    fetchStats()
+      remark: approveForm.remark,
+    });
+    updateExpenseStatus(expense, action === 'approve' ? 'approved' : 'rejected');
+    ElMessage.success(action === 'approve' ? '审批通过' : '已驳回');
+    approveDialogVisible.value = false;
+    fetchExpenses();
+    fetchStats();
   } catch (error) {
-    ElMessage.error(`操作失败：${getApiErrorMessage(error, '请稍后重试')}`)
+    ElMessage.error(`操作失败：${getApiErrorMessage(error, '请稍后重试')}`);
   } finally {
-    approving.value = false
+    approving.value = false;
   }
-}
+};
 
 // 付款
 const handlePay = async (row) => {
-  if (operationBusy.value || !row?.id || row.status !== 'approved') return
-  const isCurrent = dialogRequests.start('pay')
-  const wasOpen = payDialogVisible.value
-  payOptionsLoading.value = true
-  payDialogVisible.value = true
+  if (operationBusy.value || !row?.id || row.status !== 'approved') return;
+  const isCurrent = dialogRequests.start('pay');
+  const wasOpen = payDialogVisible.value;
+  payOptionsLoading.value = true;
+  payDialogVisible.value = true;
   try {
     const [response, accounts] = await Promise.all([
       financeApi.cost.getCostCenterOptions(),
-      loadSettlementBankAccounts({ getBankAccounts: financeApi.getExpensePaymentAccounts }, isCurrent),
-    ])
-    if (!isCurrent()) return
-    costCenters.value = parseListData(response, { enableLog: false })
-    bankAccounts.value = accounts.filter(isActiveBaseCurrencyBank)
-    currentExpense.value = row
-    payForm.bankAccountId = null
-    payForm.costCenterId = null
-    payForm.paymentDate = formatLocalDate(new Date())
-    await nextTick()
-    if (isCurrent()) payFormRef.value?.clearValidate()
+      loadSettlementBankAccounts(
+        { getBankAccounts: financeApi.getExpensePaymentAccounts },
+        isCurrent
+      ),
+    ]);
+    if (!isCurrent()) return;
+    costCenters.value = parseListData(response, { enableLog: false });
+    bankAccounts.value = accounts.filter(isActiveBaseCurrencyBank);
+    currentExpense.value = row;
+    payForm.bankAccountId = null;
+    payForm.costCenterId = null;
+    payForm.paymentDate = formatLocalDate(new Date());
+    await nextTick();
+    if (isCurrent()) payFormRef.value?.clearValidate();
   } catch (error) {
-    if (!isCurrent()) return
-    ElMessage.error(getApiErrorMessage(error, '获取付款选项失败'))
-    if (!wasOpen) payDialogVisible.value = false
+    if (!isCurrent()) return;
+    ElMessage.error(getApiErrorMessage(error, '获取付款选项失败'));
+    if (!wasOpen) payDialogVisible.value = false;
   } finally {
-    if (isCurrent()) payOptionsLoading.value = false
+    if (isCurrent()) payOptionsLoading.value = false;
   }
-}
+};
 
 const handlePayAction = async () => {
-  if (operationBusy.value || !payFormRef.value || !currentExpense.value?.id) return
-  const expense = currentExpense.value
-  paying.value = true
+  if (operationBusy.value || !payFormRef.value || !currentExpense.value?.id) return;
+  const expense = currentExpense.value;
+  paying.value = true;
   try {
-    if (!(await payFormRef.value.validate().catch(() => false))) return
+    if (!(await payFormRef.value.validate().catch(() => false))) return;
     if (baseCurrencyBankError(bankAccounts.value, payForm.bankAccountId)) {
-      ElMessage.warning('请选择可用的人民币银行账户')
-      return
+      ElMessage.warning('请选择可用的人民币银行账户');
+      return;
     }
-    const paymentData = { bankAccountId: payForm.bankAccountId, costCenterId: payForm.costCenterId, paymentDate: payForm.paymentDate }
+    const paymentData = {
+      bankAccountId: payForm.bankAccountId,
+      costCenterId: payForm.costCenterId,
+      paymentDate: payForm.paymentDate,
+    };
     await ElMessageBox.confirm(
       `确认支付费用「${expense.title || expense.expenseNumber}」吗？`,
       '确认付款',
       { type: 'warning', confirmButtonText: '确认付款', cancelButtonText: '取消' }
-    )
-    await financeApi.payExpense(expense.id, paymentData)
-    updateExpenseStatus(expense, 'paid')
-    ElMessage.success('付款成功')
-    payDialogVisible.value = false
-    fetchExpenses()
-    fetchStats()
+    );
+    await financeApi.payExpense(expense.id, paymentData);
+    updateExpenseStatus(expense, 'paid');
+    ElMessage.success('付款成功');
+    payDialogVisible.value = false;
+    fetchExpenses();
+    fetchStats();
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error(`付款失败：${getApiErrorMessage(error, '请稍后重试')}`)
+      ElMessage.error(`付款失败：${getApiErrorMessage(error, '请稍后重试')}`);
     }
   } finally {
-    paying.value = false
+    paying.value = false;
   }
-}
+};
 
 // 作废已付款
 const handleVoidPayment = async (row) => {
-  if (!row?.id || operationBusy.value || row.status !== 'paid') return
-  actionPending.value = true
+  if (!row?.id || operationBusy.value || row.status !== 'paid') return;
+  actionPending.value = true;
   try {
     const { value } = await ElMessageBox.prompt('请填写作废原因', '作废费用付款', {
       confirmButtonText: '确认作废',
@@ -1253,106 +1378,115 @@ const handleVoidPayment = async (row) => {
       inputPattern: /\S+/,
       inputErrorMessage: '作废原因不能为空',
       type: 'warning',
-    })
-    await financeApi.voidExpensePayment(row.id, { voidReason: value })
-    updateExpenseStatus(row, 'approved')
-    ElMessage.success('费用付款已作废')
+    });
+    await financeApi.voidExpensePayment(row.id, { voidReason: value });
+    updateExpenseStatus(row, 'approved');
+    ElMessage.success('费用付款已作废');
     if (dialogVisible.value && expenseForm.id === row.id) {
-      expenseForm.status = 'approved'
+      expenseForm.status = 'approved';
     }
-    fetchExpenses()
-    fetchStats()
+    fetchExpenses();
+    fetchStats();
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error(`作废失败：${getApiErrorMessage(error, '请稍后重试')}`)
+      ElMessage.error(`作废失败：${getApiErrorMessage(error, '请稍后重试')}`);
     }
   } finally {
-    actionPending.value = false
+    actionPending.value = false;
   }
-}
+};
 
 // 取消费用
 const handleCancelExpense = async (row) => {
-  if (!row?.id || operationBusy.value || !['draft', 'pending', 'approved', 'rejected'].includes(row.status)) return
-  actionPending.value = true
+  if (
+    !row?.id ||
+    operationBusy.value ||
+    !['draft', 'pending', 'approved', 'rejected'].includes(row.status)
+  )
+    return;
+  actionPending.value = true;
   try {
     await ElMessageBox.confirm('确定要取消该费用记录吗？', '取消确认', {
       confirmButtonText: '确定',
       cancelButtonText: '取消',
-      type: 'warning'
-    })
+      type: 'warning',
+    });
 
-    await financeApi.cancelExpense(row.id)
-    updateExpenseStatus(row, 'cancelled')
-    ElMessage.success('费用已取消')
+    await financeApi.cancelExpense(row.id);
+    updateExpenseStatus(row, 'cancelled');
+    ElMessage.success('费用已取消');
     if (dialogVisible.value && expenseForm.id === row.id) {
-      expenseForm.status = 'cancelled'
+      expenseForm.status = 'cancelled';
     }
-    fetchExpenses()
-    fetchStats()
+    fetchExpenses();
+    fetchStats();
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error(`取消失败：${getApiErrorMessage(error, '请稍后重试')}`)
+      ElMessage.error(`取消失败：${getApiErrorMessage(error, '请稍后重试')}`);
     }
   } finally {
-    actionPending.value = false
+    actionPending.value = false;
   }
-}
+};
 
 // 删除
 const handleDelete = async (row) => {
-  if (!row?.id || operationBusy.value || !['draft', 'rejected', 'cancelled'].includes(row.status)) return
-  actionPending.value = true
+  if (!row?.id || operationBusy.value || !['draft', 'rejected', 'cancelled'].includes(row.status))
+    return;
+  actionPending.value = true;
   try {
     await ElMessageBox.confirm('确定要删除该费用记录吗？', '删除确认', {
       confirmButtonText: '确定',
       cancelButtonText: '取消',
-      type: 'warning'
-    })
+      type: 'warning',
+    });
 
-    await financeApi.deleteExpense(row.id)
-    ElMessage.success('删除成功')
+    await financeApi.deleteExpense(row.id);
+    ElMessage.success('删除成功');
     if (dialogVisible.value && expenseForm.id === row.id) {
-      dialogVisible.value = false
+      dialogVisible.value = false;
     }
-    fetchExpenses()
-    fetchStats()
+    fetchExpenses();
+    fetchStats();
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error(`删除失败：${getApiErrorMessage(error, '请稍后重试')}`)
+      ElMessage.error(`删除失败：${getApiErrorMessage(error, '请稍后重试')}`);
     }
   } finally {
-    actionPending.value = false
+    actionPending.value = false;
   }
-}
+};
 
 // 同步钉钉审批
 const handleSyncDingtalk = async () => {
-  if (operationBusy.value || batchBusy.value) return
-  syncing.value = true
+  if (operationBusy.value || batchBusy.value) return;
+  syncing.value = true;
   try {
-    const res = await financeApi.importDingtalkExpenses({ days: 3 })
-    const data = parseDataObject(res, { enableLog: false }) || {}
-    ElMessage.success(`同步完成：新增${data.imported || 0}条，更新${data.updated || 0}条，跳过${data.skipped || 0}条`)
-    fetchExpenses()
-    fetchStats()
+    const res = await financeApi.importDingtalkExpenses({ days: 3 });
+    const data = parseDataObject(res, { enableLog: false }) || {};
+    ElMessage.success(
+      `同步完成：新增${data.imported || 0}条，更新${data.updated || 0}条，跳过${data.skipped || 0}条`
+    );
+    fetchExpenses();
+    fetchStats();
   } catch (error) {
-    ElMessage.error(`同步失败：${getApiErrorMessage(error, '请稍后重试')}`)
+    ElMessage.error(`同步失败：${getApiErrorMessage(error, '请稍后重试')}`);
   } finally {
-    syncing.value = false
+    syncing.value = false;
   }
-}
+};
 
 // 初始化
 onMounted(() => {
-  fetchCategories()
-  fetchExpenses()
-  fetchStats()
-})
+  fetchCategories();
+  fetchExpenses();
+  fetchStats();
+});
 
-const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(expenseList, expenseTableRef)
-const batchActions = createFinanceBatchActions('expenses', financeApi)
-const refreshFinanceBatch = () => Promise.all([fetchExpenses(), fetchStats()])
+const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } =
+  useFinanceBatchSelection(expenseList, expenseTableRef);
+const batchActions = createFinanceBatchActions('expenses', financeApi);
+const refreshFinanceBatch = () => Promise.all([fetchExpenses(), fetchStats()]);
 </script>
 
 <style scoped>

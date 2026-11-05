@@ -116,6 +116,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { DocumentRemove, ArrowRight } from '@element-plus/icons-vue'
+import { getTodoPriorityClass as getEventTypeClass, getTodoStatusClass as getStatusClass } from '../../composables/todoPresentation'
 import NativeTableSelectionCell from '@/components/common/NativeTableSelectionCell.vue'
 import NativeTableSelectionSummary from '@/components/common/NativeTableSelectionSummary.vue'
 import { useNativeTableSelection } from '@/composables/useNativeTableSelection'
@@ -172,32 +173,6 @@ const emptyTitle = computed(() =>
 const emptyDescription = computed(() =>
   isPending.value ? '太棒了！所有任务已处理完毕' : '还没有完成任何任务'
 )
-
-const EVENT_TYPE_MAP = {
-  '高优先级': 'badge-danger',
-  '中优先级': 'badge-warning',
-  '低优先级': 'badge-info',
-  '英语变更': 'badge-danger',
-  '新生指导': 'badge-primary',
-  '报到注册': 'badge-success',
-  '护照变更': 'badge-warning',
-  '活动报名': 'badge-danger',
-  '活动': 'badge-danger'
-}
-
-const TODO_STATUS_MAP = {
-  '待确认': 'is-warning',
-  '未读': 'is-danger',
-  '已读': 'is-info',
-  '进行中': 'is-primary',
-  '关闭': 'is-info',
-  '待处理': 'is-warning',
-  '即将到期': 'is-warning',
-  '已逾期': 'is-danger'
-}
-
-const getEventTypeClass = (type) => EVENT_TYPE_MAP[type] || 'badge-default'
-const getStatusClass = (status) => TODO_STATUS_MAP[status] || 'is-info'
 
 const handleAction = (task) => {
   if (isPending.value) {
@@ -398,8 +373,6 @@ const handleAction = (task) => {
   white-space: nowrap;
 }
 
-.badge-primary { background: var(--color-primary-light-9); color: var(--color-primary-dark-2); border: 1px solid var(--color-primary-light-7); }
-.badge-success { background: var(--color-success-light); color: var(--color-success-dark); border: 1px solid color-mix(in srgb, var(--color-success) 25%, transparent); }
 .badge-warning { background: var(--color-warning-light); color: var(--color-warning-dark); border: 1px solid color-mix(in srgb, var(--color-warning) 25%, transparent); }
 .badge-danger { background: var(--color-danger-light); color: var(--color-danger-dark); border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent); }
 .badge-info { background: var(--color-info-light); color: var(--color-info-dark); border: 1px solid var(--color-border-base); }
@@ -421,7 +394,6 @@ const handleAction = (task) => {
   background: currentColor;
 }
 
-.status-pill.is-primary { color: var(--color-primary); }
 .status-pill.is-warning { color: var(--color-warning); }
 .status-pill.is-danger { color: var(--color-danger); }
 .status-pill.is-info { color: var(--color-text-secondary); }

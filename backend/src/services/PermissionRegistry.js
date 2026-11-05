@@ -328,6 +328,7 @@ module.exports = {
   ensurePermission,
   ensurePermissions,
   supplementalPermissionCodesForRole,
+  filterMenuPermissionCodesForRole,
   syncRolePermissionsFromMenus,
   bindMenuPermission,
   grantMenuPermissionToRoles,

@@ -1,3 +1,4 @@
+import { getExposedInstance } from './helpers/componentPublicInstance'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Fragment, h, nextTick, ref, toRaw } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -420,11 +421,11 @@ describe('BusinessTable current-data selection', () => {
     await wrapper.setProps({ data: [refreshed] })
     expect(toRaw(wrapper.vm.selectedRow)).toBe(refreshed)
     expect(wrapper.get('.selected-version').text()).toBe('new')
-    expect(toRaw(nativeTable(wrapper).vm.store.states.currentRow.value)).toBe(refreshed)
+    expect(toRaw(getExposedInstance(nativeTable(wrapper)).store.states.currentRow.value)).toBe(refreshed)
 
     await wrapper.setProps({ data: [{ id: 9, version: 'other-page' }] })
     expect(wrapper.vm.selectedRow).toBeNull()
-    expect(nativeTable(wrapper).vm.store.states.currentRow.value).toBeNull()
+    expect(getExposedInstance(nativeTable(wrapper)).store.states.currentRow.value).toBeNull()
     await wrapper.setProps({ data: [refreshed] })
     expect(wrapper.vm.selectedRow).toBeNull()
     expect(wrapper.find('.selected-version').exists()).toBe(false)
@@ -466,13 +467,13 @@ describe('BusinessTable current-data selection', () => {
   test('supports loaded lazy tree descendants without retaining children of removed roots', async () => {
     const child = { id: 2, name: '已加载子项' }
     const wrapper = mountTable({ props: { data: [{ id: 1 }], rowKey: 'id' } })
-    nativeTable(wrapper).vm.store.states.lazyTreeNodeMap.value = { 1: [child] }
+    getExposedInstance(nativeTable(wrapper)).store.states.lazyTreeNodeMap.value = { 1: [child] }
     nativeTable(wrapper).vm.$emit('row-click', child, null, new MouseEvent('click'))
     await nextTick()
     expect(wrapper.vm.selectedRow).toBe(child)
     await wrapper.setProps({ data: [] })
     expect(wrapper.vm.selectedRow).toBeNull()
-    expect(nativeTable(wrapper).vm.store.states.currentRow.value).toBeNull()
+    expect(getExposedInstance(nativeTable(wrapper)).store.states.currentRow.value).toBeNull()
   })
 })
 
@@ -516,21 +517,21 @@ describe('BusinessTable native table compatibility', () => {
     expect(wrapper.vm.clearSelection()).toBe('cleared')
     const record = wrapper.props('data')[1]
     wrapper.vm.toggleRowSelection(record, true, false)
-    expect(table.vm.toggleRowSelection).toHaveBeenCalledExactlyOnceWith(record, true, false)
+    expect(getExposedInstance(table).toggleRowSelection).toHaveBeenCalledExactlyOnceWith(record, true, false)
     expect(wrapper.vm.getSelectionRows()).toEqual(['checked-record'])
     expect(wrapper.vm.doLayout()).toBe(true)
-    expect(wrapper.vm.store).toBe(table.vm.store)
-    expect(wrapper.vm.columns).toBe(table.vm.columns)
+    expect(wrapper.vm.store).toBe(getExposedInstance(table).store)
+    expect(wrapper.vm.columns).toBe(getExposedInstance(table).columns)
     expect(wrapper.vm.$el).toBe(table.element)
 
     wrapper.vm.setCurrentRow(record)
     await nextTick()
     expect(wrapper.vm.selectedRow).toBe(record)
-    expect(table.vm.setCurrentRow).toHaveBeenCalledExactlyOnceWith(record)
+    expect(getExposedInstance(table).setCurrentRow).toHaveBeenCalledExactlyOnceWith(record)
     wrapper.vm.setCurrentRow()
     await nextTick()
     expect(wrapper.vm.selectedRow).toBeNull()
-    expect(table.vm.store.states.currentRow.value).toBeNull()
+    expect(getExposedInstance(table).store.states.currentRow.value).toBeNull()
   })
 
   test('supports arrow selection and Enter viewing while leaving interactive controls and modified keys alone', async () => {

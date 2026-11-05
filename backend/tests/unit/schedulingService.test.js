@@ -83,7 +83,7 @@ describe('SchedulingService calendar handling', () => {
 
   test('normalizes calendar impact criteria and blockers', () => {
     const criteria = SchedulingService._normalizeCalendarImpactCriteria({
-      dates: ['2026-06-10', 'invalid', '2026-06-09', '2026-06-09'],
+      dates: ['2026-06-10', '2026-06-09', '2026-06-09'],
     });
 
     expect(criteria).toEqual({
@@ -97,5 +97,60 @@ describe('SchedulingService calendar handling', () => {
       report_count: 0,
       inspection_count: 2,
     })).toEqual(['状态为 in_progress', '已有发料单', '已有检验单']);
+  });
+
+  test('a long task consumes all 500 working days without truncating its duration', () => {
+    const start = new Date(2026, 5, 9, 8);
+    const expected = new Date(start);
+    expected.setDate(expected.getDate() + 499);
+    expected.setHours(17, 0, 0, 0);
+    const end = SchedulingService._advanceWorkMinutes(start, 500 * 480, { ...calendar, exclude_weekends: 0 });
+    expect(end).toEqual(expected);
+  });
+
+  test('a task exceeding the loaded calendar horizon is rejected instead of given a partial end time', () => {
+    expect(() => SchedulingService._advanceWorkMinutes(new Date(2026, 5, 9, 8), 1000 * 480, { ...calendar, exclude_weekends: 0 }))
+      .toThrow(expect.objectContaining({ errorCode: 'SCHEDULE_HORIZON_EXCEEDED', httpStatus: 400 }));
+  });
+
+  test('a shift without a lunch break remains continuously available', () => {
+    const end = SchedulingService._advanceWorkMinutes(new Date(2026, 5, 9, 11, 30), 120, { ...calendar, break_start: null, break_end: null });
+    expect(formatLocalMinute(end)).toBe('2026-06-09 13:30');
+  });
+
+  test('work seconds at the lunch boundary do not consume the break', () => {
+    const end = SchedulingService._advanceWorkMinutes(new Date(2026, 5, 9, 11, 59, 30), 1, calendar);
+    expect(end).toEqual(new Date(2026, 5, 9, 13, 0, 30));
+  });
+
+  test.each(['2026-06-09 08:90:00', '2026-06-09 08:00:60', '2026-06-09 24:00:00'])(
+    'invalid SQL schedule time cannot roll over silently: %s', (value) => {
+      expect(SchedulingService._parseScheduleDateTime(value)).toBeNull();
+    }
+  );
+
+  test.each([{ dates: ['invalid'] }, { dates: '2026-06-09' }, { startDate: '2026-02-30' }, { endDate: 'invalid' }])(
+    'invalid calendar filters cannot broaden a recalculation: %j', (criteria) => {
+      expect(() => SchedulingService._normalizeCalendarImpactCriteria(criteria))
+        .toThrow(expect.objectContaining({ errorCode: 'VALIDATION_ERROR', httpStatus: 400 }));
+    }
+  );
+
+  test('preview and stored process windows share fractional-hour rounding and workday alignment', async () => {
+    jest.spyOn(SchedulingService, 'getProductStandardHours').mockResolvedValue({
+      totalMinutesPerUnit: 0.96,
+      processes: [{ name: 'A', standardHours: 0.48, sequence: 1 }, { name: 'B', standardHours: 0.48, sequence: 2 }],
+      templateId: 1,
+    });
+    jest.spyOn(SchedulingService, 'getDefaultCalendar').mockResolvedValue(calendar);
+    const overrides = new Map([['2026-06-09', { is_workday: 1, work_start: '10:00:00' }]]);
+    jest.spyOn(SchedulingService, 'getOverridesMap').mockResolvedValue(overrides);
+    const preview = await SchedulingService.calculateSchedule({ productId: 1, quantity: 1, startTime: '2026-06-09 08:00:00' });
+    const stored = SchedulingService._buildProcessSchedule([{ id: 1, standard_hours: 0.008 }, { id: 2, standard_hours: 0.008 }], new Date(2026, 5, 9, 8), 1, calendar, overrides);
+    expect(preview.totalMinutes).toBe(2);
+    expect(preview.estimatedEndTime).toBe(stored.estimatedEnd);
+    expect(preview.processSchedule.map(({ plannedStartTime, plannedEndTime }) => [plannedStartTime, plannedEndTime]))
+      .toEqual(stored.schedule.map(({ plannedStartTime, plannedEndTime }) => [plannedStartTime, plannedEndTime]));
+    expect(preview.processSchedule[0].plannedStartTime).toBe('2026-06-09 10:00:00');
   });
 });

@@ -35,7 +35,7 @@ function controller(file, replacements) {
     if (name.endsWith('/BusinessError')) return BusinessError;
     if (name.endsWith('/fieldMap')) return fieldMap;
     if (name.endsWith('/TaskLifecycleService')) return lifecycle;
-    if (name.endsWith('/ScopeGuard')) return { denyUnlessAccess: async () => true };
+    if (name.endsWith('/ScopeGuard')) return { denyUnlessAccess: async () => true, ensureAccess: async () => 1 };
     if (name.endsWith('/businessConfig')) return require('../../src/config/businessConfig');
     if (name.endsWith('/systemConstants')) return require('../../src/constants/systemConstants');
     if (name.endsWith('/statusMapper')) return require('../../src/utils/statusMapper');

@@ -9,7 +9,7 @@
 <template>
   <div class="module-page outbound-container">
     <!-- 页面标题 -->
-    <PageHeader title="销售退货管理" subtitle="管理销售退货与处理">
+    <PageHeader title="销售退货" subtitle="管理销售退货与处理">
       <template #actions>
 <el-button type="primary" :icon="Plus" @click="openCreateDialog" v-permission="'sales:returns:create'">增加退货单</el-button>
       </template>

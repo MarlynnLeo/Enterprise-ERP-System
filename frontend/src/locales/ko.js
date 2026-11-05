@@ -75,6 +75,7 @@ export default {
     review: '검토',
     archive: '보관',
     avatarEffect: '아바타 효과',
+    desktopPet: '데스크톱 펫',
     expandCollapseSidebar: '사이드바 토글',
     themeSettings: '테마 설정',
     notificationCenter: '알림 센터',

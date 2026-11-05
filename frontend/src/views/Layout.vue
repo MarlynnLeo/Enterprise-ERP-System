@@ -133,6 +133,35 @@
                 </el-dropdown-item>
                 <el-dropdown-item>
                   <el-dropdown placement="left-start" trigger="hover" :persistent="false">
+                    <span class="language-trigger pet-selector-trigger">
+                      <el-icon><icon-magic-stick /></el-icon>
+                      {{ $t('common.desktopPet') }}
+                      <el-icon class="el-icon--right"><icon-arrow-right /></el-icon>
+                    </span>
+                    <template #dropdown>
+                      <el-dropdown-menu class="language-dropdown pet-selector-dropdown">
+                        <el-dropdown-item
+                          v-for="pet in petCatalog"
+                          :key="pet.id"
+                          @click="handleSwitchPet(pet.id)"
+                          :class="{ 'is-active': currentPetId === pet.id }"
+                        >
+                          <span class="language-item pet-selector-item">
+                            <span class="pet-selector-label">
+                              <CutePetAvatar :pet-id="pet.id" :size="22" :animated="true" class="pet-menu-avatar" />
+                              <span>{{ pet.shortName }}</span>
+                            </span>
+                            <el-icon v-if="currentPetId === pet.id" class="check-icon">
+                              <icon-check />
+                            </el-icon>
+                          </span>
+                        </el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </el-dropdown-item>
+                <el-dropdown-item>
+                  <el-dropdown placement="left-start" trigger="hover" :persistent="false">
                     <span class="language-trigger">
                       <el-icon><icon-globe /></el-icon>
                       {{ $t('language.title') }}
@@ -169,6 +198,8 @@
 
       <!-- 内容区 -->
       <LayoutContent :tabbed="isWorkspace" />
+      <!-- 全站 AI 智能体浮动助手 (OpenMuse Copilot) -->
+      <GlobalAIAgentDrawer />
     </el-container>
   </el-container>
 </template>
@@ -188,6 +219,8 @@ import MenuSearch from '../components/common/MenuSearch.vue'
 import SidebarMenu from '../components/layout/SidebarMenu.vue'
 import Breadcrumb from '../components/layout/Breadcrumb.vue'
 import LayoutContent from '../components/layout/LayoutContent.vue'
+import GlobalAIAgentDrawer from '../components/common/GlobalAIAgentDrawer.vue'
+import CutePetAvatar from '../components/common/CutePetAvatar.vue'
 import WorkspaceNavigation from '../components/layout/WorkspaceNavigation.vue'
 import NavigationTabs from '../components/layout/NavigationTabs.vue'
 import DecorativeAvatarFrame from './auth/components/DecorativeAvatarFrame.vue'
@@ -196,6 +229,12 @@ import { userApi } from '../api/user'
 import { useWorkspaceMenus } from '../composables/useWorkspaceMenus'
 import { resolveMenuNavigationState } from '../utils/menuTree'
 import { DEFAULT_AVATAR_FRAME, getAvatarFrameConfig } from '../utils/avatarFrames'
+import {
+  PET_CATALOG,
+  PET_CHANGE_EVENT,
+  getStoredPetId,
+  setStoredPetId
+} from '../utils/cutePets'
 import './layout.css'
 import './workspace-layout.css'
 // 图标组件
@@ -203,6 +242,7 @@ import {
   Menu as IconMenu,
   User as IconUser,
   PictureRounded as IconPictureRounded,
+  MagicStick as IconMagicStick,
   Location as IconGlobe,
   ArrowRight as IconArrowRight,
   Check as IconCheck,
@@ -307,6 +347,20 @@ const handleProfile = () => {
 const handleAvatarFrame = () => {
   router.push('/profile?tab=avatar-frame')
 }
+// 桌面萌宠切换
+const petCatalog = PET_CATALOG
+const currentPetId = ref(getStoredPetId())
+const syncPetFromEvent = (event) => {
+  const nextId = event?.detail?.petId
+  if (nextId) {
+    currentPetId.value = nextId
+  }
+}
+const handleSwitchPet = (petId) => {
+  const target = setStoredPetId(petId)
+  currentPetId.value = target.id
+  ElMessage.success(`已切换桌面萌宠为：${target.shortName}`)
+}
 // 语言切换
 const switchLanguage = async (langCode) => {
   const changed = await languageStore.setLanguage(langCode)
@@ -333,10 +387,13 @@ const handleLogout = () => {
 }
 onMounted(() => {
   syncMobileLayout()
+  currentPetId.value = getStoredPetId()
   window.addEventListener('resize', syncMobileLayout, { passive: true })
+  window.addEventListener(PET_CHANGE_EVENT, syncPetFromEvent)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', syncMobileLayout)
+  window.removeEventListener(PET_CHANGE_EVENT, syncPetFromEvent)
 })
 </script>
 <style scoped>

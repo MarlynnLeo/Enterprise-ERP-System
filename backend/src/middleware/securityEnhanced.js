@@ -9,7 +9,12 @@
 const { logger } = require('../utils/logger');
 const { ResponseHandler } = require('../utils/responseHandler');
 const { UnifiedAppError } = require('./unifiedErrorHandler');
-const { SQL_FIELD_MODES, containsSQLInjection, getSQLFieldMode } = require('./inputSecurityPolicy');
+const {
+  SQL_FIELD_MODES,
+  containsSQLInjection,
+  getSQLFieldMode,
+  isOpaqueAIField,
+} = require('./inputSecurityPolicy');
 const path = require('path');
 const {
   ATTACHMENT_MIME_TYPES,
@@ -19,15 +24,15 @@ const {
 
 // XSS 检测模式
 const XSS_PATTERNS = [
-  /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi,
-  /javascript:/gi,
-  /on\w+\s*=/gi,
-  /<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi,
-  /<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi,
+  /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/i,
+  /javascript:/i,
+  /on\w+\s*=/i,
+  /<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/i,
+  /<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/i,
 ];
 
 // 路径遍历检测模式
-const PATH_TRAVERSAL_PATTERNS = [/\.\.\//g, /\.\.\\/g, /%2e%2e%2f/gi, /%2e%2e%5c/gi];
+const PATH_TRAVERSAL_PATTERNS = [/\.\.\//, /\.\.\\/, /%2e%2e%2f/i, /%2e%2e%5c/i];
 
 // SQL 注入检测中间件
 const sqlInjectionDetection = (req, res, next) => {
@@ -81,6 +86,7 @@ const sqlInjectionDetection = (req, res, next) => {
 const xssDetection = (req, res, next) => {
   const checkValue = (value, path = '') => {
     if (typeof value === 'string') {
+      if (isOpaqueAIField(req.path || req.originalUrl, path)) return;
       for (const pattern of XSS_PATTERNS) {
         if (pattern.test(value)) {
           logger.security('Security event: XSS attempt detected', {

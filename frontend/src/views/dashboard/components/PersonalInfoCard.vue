@@ -42,7 +42,7 @@
           :frame="avatarFrameConfig"
           :avatar="userProfile?.avatar || ''"
           :name="userProfile?.realName || userProfile?.username || ''"
-          :size="88"
+          :size="92"
           class="dash-avatar-frame"
         />
       </div>
@@ -127,7 +127,8 @@ const avatarFrameConfig = computed(() =>
   padding: 0 15px;
   box-shadow: var(--theme-feature-card-shadow);
   margin-bottom: var(--spacing-lg);
-  height: 90px;
+  height: 94px;
+  min-height: 94px;
   position: relative;
   overflow: hidden;
   transition: border-color var(--transition-base) ease, box-shadow var(--transition-base) ease, background-color var(--transition-base) ease;
@@ -202,8 +203,8 @@ const avatarFrameConfig = computed(() =>
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 88px;
-  height: 88px;
+  width: 92px;
+  height: 92px;
   align-self: center;
   z-index: 2;
   overflow: visible;
@@ -298,10 +299,10 @@ const avatarFrameConfig = computed(() =>
     gap: 4px;
   }
   .center-avatar {
-    width: 76px;
+    width: 82px;
   }
   .dash-avatar-frame {
-    transform: scale(0.864);
+    transform: scale(0.92);
   }
   .left-info .name {
     font-size: 14px;

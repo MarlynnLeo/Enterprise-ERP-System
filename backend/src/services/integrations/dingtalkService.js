@@ -613,40 +613,36 @@ class DingtalkService {
     }
   }
 
-  /**
-   * 处理审批回调
-   * 钉钉推送审批状态变更时调用
-   * @param {Object} callbackData 回调数据
-   */
-  async handleApprovalCallback(callbackData) {
-    try {
-      const { EventType, processInstanceId } = callbackData;
-
-      logger.info(
-        `[Dingtalk] 收到审批回调: EventType=${EventType}, instanceId=${processInstanceId}`
-      );
-
-      // 事件类型说明:
-      // bpms_instance_change - 审批实例状态变化
-      // bpms_task_change - 审批任务状态变化
-
-      if (EventType === 'bpms_instance_change') {
-        // 查询审批实例最新状态
-        const detail = await this.getApprovalDetail(processInstanceId);
-
-        return {
-          instanceId: processInstanceId,
-          status: detail.status,
-          result: detail.result,
-          needSync: detail.status === 'COMPLETED' || detail.status === 'TERMINATED',
-        };
-      }
-
-      return { instanceId: processInstanceId, needSync: false };
-    } catch (error) {
-      logger.error('[Dingtalk] 处理审批回调失败:', error.message);
-      throw error;
+  /** DingTalk expects an encrypted, independently signed "success" acknowledgement. */
+  createCallbackAcknowledgement() {
+    const { token, aesKey } = this.config.callback;
+    if (!token || !aesKey || !this.config.corpId) {
+      throw new Error('钉钉回调凭据未配置');
     }
+    const key = Buffer.from(aesKey + '=', 'base64');
+    const message = Buffer.from('success');
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(message.length);
+    const plaintext = Buffer.concat([
+      crypto.randomBytes(16),
+      length,
+      message,
+      Buffer.from(this.config.corpId),
+    ]);
+    const padding = 32 - (plaintext.length % 32);
+    const cipher = crypto.createCipheriv('aes-256-cbc', key, key.subarray(0, 16));
+    cipher.setAutoPadding(false);
+    const encrypt = Buffer.concat([
+      cipher.update(Buffer.concat([plaintext, Buffer.alloc(padding, padding)])),
+      cipher.final(),
+    ]).toString('base64');
+    const timeStamp = String(Math.floor(Date.now() / 1000));
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const msg_signature = crypto
+      .createHash('sha1')
+      .update([token, timeStamp, nonce, encrypt].sort().join(''))
+      .digest('hex');
+    return { msg_signature, timeStamp, nonce, encrypt };
   }
 
   /**
@@ -660,19 +656,18 @@ class DingtalkService {
     const { token } = this.config.callback;
 
     if (!token) {
-      if (process.env.NODE_ENV === 'production') {
-        logger.error(
-          '[Dingtalk] Callback token is not configured; rejecting callback in production'
-        );
-        return false;
-      }
-      logger.warn(
-        '[Dingtalk] Callback token is not configured; skipping signature verification outside production'
-      );
-      return true;
+      // This public endpoint changes approval state, so a missing credential
+      // must never turn an environment into an unauthenticated approval API.
+      logger.error('[Dingtalk] Callback token is not configured; rejecting callback');
+      return false;
     }
 
-    if (!signature || !timestamp || !nonce || !encrypt) {
+    if (
+      ![signature, timestamp, nonce, encrypt].every(
+        (value) => typeof value === 'string' && value.length > 0
+      ) ||
+      !/^[a-f0-9]{40}$/i.test(signature)
+    ) {
       logger.warn('[Dingtalk] Callback signature parameters are incomplete');
       return false;
     }
@@ -681,7 +676,7 @@ class DingtalkService {
     const str = arr.join('');
     const hash = crypto.createHash('sha1').update(str).digest('hex');
 
-    return hash === signature;
+    return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(signature, 'hex'));
   }
 
   /**
@@ -691,8 +686,8 @@ class DingtalkService {
   decryptCallback(encrypt) {
     const { aesKey } = this.config.callback;
 
-    if (!aesKey) {
-      logger.warn('[Dingtalk] 回调AESKey未配置，无法解密');
+    if (!aesKey || !this.config.corpId || typeof encrypt !== 'string') {
+      logger.warn('[Dingtalk] 回调AESKey或接收企业未配置，无法验证回调');
       return null;
     }
 
@@ -702,18 +697,27 @@ class DingtalkService {
       const iv = key.slice(0, 16);
 
       const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
-      decipher.setAutoPadding(true);
-
-      let decrypted = decipher.update(encrypt, 'base64', 'utf8');
-      decrypted += decipher.final('utf8');
-
-      // 去除前16字节随机数和4字节长度
-      const content = decrypted.slice(20);
-      // 去除末尾的corpid
-      const corpIdLen = this.config.corpId.length;
-      const plainText = content.slice(0, -corpIdLen);
-
-      return JSON.parse(plainText);
+      // DingTalk uses a binary envelope and PKCS#7 with a 32-byte padding
+      // boundary. Parse byte lengths before UTF-8 conversion and bind the
+      // verified ciphertext to this enterprise rather than truncating it.
+      decipher.setAutoPadding(false);
+      const padded = Buffer.concat([decipher.update(encrypt, 'base64'), decipher.final()]);
+      const padding = padded[padded.length - 1];
+      if (!padding || padding > 32 || padding > padded.length) return null;
+      if (!padded.subarray(-padding).every((value) => value === padding)) return null;
+      const decrypted = padded.subarray(0, padded.length - padding);
+      if (decrypted.length < 20) return null;
+      const messageLength = decrypted.readUInt32BE(16);
+      if (!messageLength || messageLength > decrypted.length - 20) return null;
+      const receiver = decrypted.subarray(20 + messageLength);
+      const expectedReceiver = Buffer.from(this.config.corpId);
+      if (
+        receiver.length !== expectedReceiver.length ||
+        !crypto.timingSafeEqual(receiver, expectedReceiver)
+      )
+        return null;
+      const payload = JSON.parse(decrypted.subarray(20, 20 + messageLength).toString('utf8'));
+      return payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null;
     } catch (error) {
       logger.error('[Dingtalk] 解密回调数据失败:', error.message);
       return null;

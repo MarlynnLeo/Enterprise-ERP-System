@@ -27,20 +27,27 @@
         <Cell title="关联单号" :value="inspection.referenceNo || '--'" />
         <Cell title="产品名称" :value="inspection.itemName || inspection.productName || '--'" />
         <Cell title="检验标准" :value="inspectionBasisLabel(inspection)" />
-        <Cell
-          title="检验日期"
-          :value="formatDate(inspection.actualDate || inspection.createdAt)"
-        />
+        <Cell title="检验日期" :value="formatDate(inspection.actualDate || inspection.createdAt)" />
       </CellGroup>
 
       <!-- 数量信息 -->
       <CellGroup inset title="数量信息">
         <Cell title="入仓总数" :value="`${inspection.quantity || 0} ${inspection.unit || '件'}`" />
-        <Cell :title="inspection.isFullInspection ? '全检数量' : '抽检数量'" :value="`${inspectionSampleCount(inspection)}`" />
+        <Cell
+          :title="inspection.isFullInspection ? '全检数量' : '抽检数量'"
+          :value="`${inspectionSampleCount(inspection)}`"
+        />
       </CellGroup>
 
-      <SamplingConfig v-model:inspection="inspection" :editable="inspection.status === 'in_progress'" />
-      <InspectionItems v-model="inspectItems" :editable="inspection.status === 'in_progress'" />
+      <SamplingConfig
+        :inspection="inspection"
+        :editable="!submitting && !loading && inspection.status === 'in_progress'"
+        @update:inspection="updateSampling"
+      />
+      <InspectionItems
+        v-model="inspectItems"
+        :editable="!submitting && !loading && inspection.status === 'in_progress'"
+      />
       <!-- 检验结果 -->
       <CellGroup v-if="inspection.status !== 'pending'" inset title="成品检验结论记录入口">
         <Field
@@ -48,14 +55,14 @@
           type="digit"
           label="合格数量"
           placeholder="请输入有效合格数"
-          :readonly="inspection.status !== 'in_progress'"
+          :readonly="submitting || loading || inspection.status !== 'in_progress'"
         />
         <Field
           v-model="inspectForm.unqualifiedQuantity"
           type="digit"
           label="不合格数量"
           placeholder="请输入不合格数"
-          :readonly="inspection.status !== 'in_progress'"
+          :readonly="submitting || loading || inspection.status !== 'in_progress'"
         />
         <Field
           v-model="inspectForm.result"
@@ -63,7 +70,10 @@
           readonly
           label="综合判定"
           placeholder="请选择"
-          @click="showResultPicker = inspection.status === 'in_progress'"
+          @click="
+            showResultPicker =
+              isPageActive() && !submitting && !loading && inspection.status === 'in_progress'
+          "
         />
         <Popup v-model:show="showResultPicker" round position="bottom">
           <Picker
@@ -84,19 +94,59 @@
           autosize
           label="质检说明"
           placeholder="请输入包装、外观等出厂补充说明"
-          :readonly="inspection.status !== 'in_progress' && inspection.status !== 'pending'"
+          :readonly="
+            submitting ||
+            loading ||
+            (inspection.status !== 'in_progress' && inspection.status !== 'pending')
+          "
         />
       </CellGroup>
 
-      <div v-if="['partial','failed'].includes(inspection.status)" class="followup-section" v-permission="'quality:nonconforming:view'">
-        <Button block @click="router.push({ path: '/quality/nonconformance', query: { inspectionId: inspection.id } })">查看不合格品处置</Button>
+      <div
+        v-if="['partial', 'failed'].includes(inspection.status)"
+        class="followup-section"
+        v-permission="'quality:nonconforming:view'"
+      >
+        <Button
+          block
+          @click="
+            router.push({ path: '/quality/nonconformance', query: { inspectionId: inspection.id } })
+          "
+          >查看不合格品处置</Button
+        >
       </div>
       <!-- 操作按钮 -->
-      <div class="action-section" v-if="inspection.status === 'pending'" v-permission="'quality:final:update'">
-        <Button round block type="primary" @click="handleStart"> 开始检测(FQC) </Button>
+      <div
+        class="action-section"
+        v-if="inspection.status === 'pending'"
+        v-permission="'quality:final:update'"
+      >
+        <Button
+          round
+          block
+          type="primary"
+          :loading="submitting"
+          :disabled="submitting || loading"
+          @click="handleStart"
+        >
+          开始检测(FQC)
+        </Button>
       </div>
-      <div class="action-section" v-else-if="inspection.status === 'in_progress'" v-permission="'quality:final:update'">
-        <Button round block type="success" @click="handleComplete"> 提交入库评估并归档 </Button>
+      <div
+        class="action-section"
+        v-else-if="inspection.status === 'in_progress'"
+        v-permission="'quality:final:update'"
+      >
+        <Button
+          round
+          block
+          type="success"
+          :loading="submitting"
+          :disabled="submitting || loading"
+          @click="handleComplete"
+        >
+          提交入库评估并归档
+        </Button>
       </div>
     </div>
 
@@ -116,8 +166,8 @@
 </template>
 
 <script setup>
-  import { ref, onMounted, reactive, watch } from 'vue'
-  import { useRouter, useRoute } from 'vue-router'
+  import { ref, reactive, watch } from 'vue'
+  import { useRouter } from 'vue-router'
   import {
     NavBar,
     CellGroup,
@@ -128,24 +178,16 @@
     Empty,
     Popup,
     Picker,
-    showToast,
-    showConfirmDialog
+    showToast
   } from 'vant'
   import { qualityApi } from '@/api'
-  import { extractApiData } from '@/utils/apiHelper'
   import SamplingConfig from '@/components/quality/SamplingConfig.vue'
   import InspectionItems from '@/components/quality/InspectionItems.vue'
-  import { buildInspectionItemPayload } from '@/utils/inspectionItemPayload'
-  import { normalizeQualityItems, validateQualityItems, samplingPayload, validateSampling, inspectionBasisLabel, inspectionSampleCount } from '@/utils/qualityForm'
-  import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { inspectionBasisLabel, inspectionSampleCount } from '@/utils/qualityForm'
+  import { useQualityInspectionDetailActions } from '@/composables/useQualityInspectionDetailActions'
 
   const router = useRouter()
-  const route = useRoute()
-  const inspection = ref(null)
-  const loading = ref(true)
-  const errorMessage = ref('')
   const inspectItems = ref([])
-  const submitting = ref(false)
 
   const showResultPicker = ref(false)
   const resultOptions = [
@@ -162,12 +204,15 @@
     note: ''
   })
 
-  watch(() => [inspectForm.qualifiedQuantity, inspectForm.unqualifiedQuantity], ([good, bad]) => {
-    const value = Number(bad) > 0 ? (Number(good) > 0 ? 'partial' : 'failed') : 'passed'
-    const option = resultOptions.find(item => item.value === value)
-    inspectForm.result = option.text
-    inspectForm.resultValue = value
-  })
+  watch(
+    () => [inspectForm.qualifiedQuantity, inspectForm.unqualifiedQuantity],
+    ([good, bad]) => {
+      const value = Number(bad) > 0 ? (Number(good) > 0 ? 'partial' : 'failed') : 'passed'
+      const option = resultOptions.find((item) => item.value === value)
+      inspectForm.result = option.text
+      inspectForm.resultValue = value
+    }
+  )
 
   const getStatusLabel = (status) => {
     const map = {
@@ -198,6 +243,7 @@
   }
 
   const onResultConfirm = ({ selectedOptions }) => {
+    if (!isPageActive() || submitting.value || loading.value || !selectedOptions?.[0]) return
     if (selectedOptions[0].value !== inspectForm.resultValue) {
       showToast('综合判定按合格与不合格数量确定，请先核实数量')
       showResultPicker.value = false
@@ -216,110 +262,39 @@
     return Math.round((q / total) * 100)
   }
 
-  const applyInspectionData = (data) => {
-    inspection.value = data
-    inspectItems.value = normalizeQualityItems(data.items || [])
-    inspectForm.qualifiedQuantity = data.qualifiedQuantity ?? data.quantity ?? 0
-    inspectForm.unqualifiedQuantity = data.unqualifiedQuantity || 0
-    inspectForm.note = data.note || ''
-
-    const rVal = data.status || data.result || 'passed'
-    const option = resultOptions.find((o) => o.value === rVal)
-    if (option) {
-      inspectForm.result = option.text
-      inspectForm.resultValue = option.value
+  const {
+    inspection,
+    loading,
+    errorMessage,
+    submitting,
+    loadDetail,
+    handleStart,
+    handleComplete,
+    updateSampling,
+    isPageActive
+  } = useQualityInspectionDetailActions({
+    inspectionType: 'final',
+    fetchInspection: (id) => qualityApi.getFinalInspection(id),
+    inspectForm,
+    inspectItems,
+    confirmationMessage: '确定执行成品出厂品质归档吗？',
+    completionMessage: '成品检验已记录',
+    completionError: '提交失败',
+    onLoaded: (data) => {
+      const option = resultOptions.find(
+        (item) => item.value === (data.status || data.result || 'passed')
+      )
+      if (option) {
+        inspectForm.result = option.text
+        inspectForm.resultValue = option.value
+      }
+    },
+    onLeave: () => {
+      showResultPicker.value = false
     }
-  }
-
-  const loadDetail = async () => {
-    loading.value = true
-    errorMessage.value = ''
-    try {
-      await loadFromApi()
-    } catch (error) {
-      console.error('加载成品检验详情失败:', error)
-      inspection.value = null
-      const fallback = error?.response?.status === 403
-        ? '没有权限查看此成品检验记录'
-        : error?.response?.status === 404 || error?.code === 'NOT_FOUND'
-          ? '成品检验记录不存在或已被删除'
-          : '加载失败，请重试'
-      errorMessage.value = error?.response?.status === 403 || error?.response?.status === 404 || error?.code === 'NOT_FOUND'
-        ? fallback
-        : getApiErrorMessage(error, fallback)
-      showToast(errorMessage.value)
-    } finally {
-      loading.value = false
-    }
-  }
-
-  const loadFromApi = async () => {
-    const response = await qualityApi.getFinalInspection(route.params.id)
-    const data = extractApiData(response, null)
-    if (!data?.id) {
-      const error = new Error('inspection not found')
-      error.code = 'NOT_FOUND'
-      throw error
-    }
-    applyInspectionData(data)
-  }
+  })
 
   const goBack = () => router.back()
-
-  const handleStart = async () => {
-    try {
-      await qualityApi.startInspection(inspection.value.id)
-      showToast('检验已开始')
-      inspection.value.status = 'in_progress'
-    } catch (error) {
-      console.error('开始检验失败:', error)
-      showToast(getApiErrorMessage(error, '操作失败'))
-    }
-  }
-
-  const handleComplete = async () => {
-    const q = Number(inspectForm.qualifiedQuantity) || 0
-    const uq = Number(inspectForm.unqualifiedQuantity) || 0
-    if (submitting.value) return
-    if (!Number.isFinite(q) || !Number.isFinite(uq) || q < 0 || uq < 0 || q + uq <= 0 || Math.abs(q + uq - Number(inspection.value.quantity)) > 0.0001) {
-      showToast('合格与不合格数量必须非负且合计等于检验数量')
-      return
-    }
-
-    const samplingError = validateSampling(inspection.value)
-    if (samplingError) { showToast(samplingError); return }
-    const itemError = validateQualityItems(inspectItems.value)
-    if (itemError) { showToast(itemError); return }
-    if (uq === 0 && inspectItems.value.some(item => item.result === 'failed')) { showToast('存在不合格检验项目，请核实不合格数量'); return }
-    try {
-      await showConfirmDialog({ title: '确认完成', message: '确定执行成品出厂品质归档吗？' })
-      submitting.value = true
-      const status = uq > 0 ? (q > 0 ? 'partial' : 'failed') : 'passed'
-      // 纯 camel，后端 qualityInspectionMap.fromApi
-      await qualityApi.completeInspection(inspection.value.id, {
-        ...samplingPayload(inspection.value),
-        qualifiedQuantity: q,
-        unqualifiedQuantity: uq,
-        status,
-        items: inspectItems.value.map(buildInspectionItemPayload),
-        note: inspectForm.note
-      })
-      showToast('成品检验已记录')
-      inspection.value.status = status
-      await loadDetail()
-      setTimeout(() => {
-        router.go(-1)
-      }, 1000)
-    } catch (error) {
-      if (error === 'cancel') return
-      console.error('完成检验失败:', error)
-      showToast(getApiErrorMessage(error, '提交失败'))
-    } finally { submitting.value = false }
-  }
-
-  onMounted(() => {
-    loadDetail()
-  })
 </script>
 
 <style lang="scss" scoped>
@@ -348,10 +323,23 @@
     font-size: 0.875rem;
     font-weight: 500;
     margin-bottom: 8px;
-    &.pending { background: rgba(255, 170, 0, 0.15); color: #ffaa00; }
-    &.in-progress { background: rgba(94, 123, 246, 0.15); color: #5E7BF6; }
-    &.completed, &.received { background: color-mix(in srgb, var(--color-success) 15%, transparent); color: var(--color-success-text); }
-    &.failed { background: rgba(239, 68, 68, 0.15); color: var(--color-error-text); }
+    &.pending {
+      background: rgba(255, 170, 0, 0.15);
+      color: #ffaa00;
+    }
+    &.in-progress {
+      background: rgba(94, 123, 246, 0.15);
+      color: #5e7bf6;
+    }
+    &.completed,
+    &.received {
+      background: color-mix(in srgb, var(--color-success) 15%, transparent);
+      color: var(--color-success-text);
+    }
+    &.failed {
+      background: rgba(239, 68, 68, 0.15);
+      color: var(--color-error-text);
+    }
   }
 
   .inspection-no {
