@@ -690,6 +690,49 @@
   font-variant-numeric: tabular-nums lining-nums;
 }
 
+/* 业务表格保留紧凑字阶，单元格与工具栏随用户字号一起缩放。 */
+:root[data-theme="workspace"] .journal-table.el-table .el-table__header th.el-table__cell {
+  font-size: var(--font-size-xs) !important;
+}
+
+:root[data-theme="workspace"] .journal-table.el-table .el-table__body td.el-table__cell {
+  font-size: var(--font-size-sm) !important;
+}
+
+:root[data-theme="workspace"] .journal-table.el-table .cell {
+  line-height: max(22px, 1.5em);
+}
+
+:root[data-theme="workspace"] .module-page .journal-heading strong {
+  font-size: var(--font-size-base);
+}
+
+:root[data-theme="workspace"] .module-page .journal-heading strong::before {
+  height: 1em;
+}
+
+:root[data-theme="workspace"] .module-page .journal-heading .journal-hint,
+:root[data-theme="workspace"] .module-page :is(.journal-hint, .journal-selection, .journal-pagination-note) {
+  font-size: var(--font-size-xs);
+}
+
+:root[data-theme="workspace"] .module-page .journal-selection {
+  height: auto;
+  min-height: max(28px, calc(var(--font-size-xs) * 1.5 + 8px));
+}
+
+:root[data-theme="workspace"] .module-page .journal-toolbar .journal-actions .el-button:not(.is-link) {
+  height: max(26px, calc(var(--font-size-xs) * 1.5 + 8px)) !important;
+  font-size: var(--font-size-xs) !important;
+}
+
+:root[data-theme="workspace"] .module-page .journal-toolbar > .journal-actions {
+  box-sizing: border-box;
+  height: max(34px, calc(var(--font-size-xs) * 1.5 + 16px));
+  min-height: max(34px, calc(var(--font-size-xs) * 1.5 + 16px));
+  padding: 4px;
+}
+
 /* 财务序时簿工具栏与合计栏经典主题精修 */
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .journal-toolbar {
   padding: 5px 12px !important;
