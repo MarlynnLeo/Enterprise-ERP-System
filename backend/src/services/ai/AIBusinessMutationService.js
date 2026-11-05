@@ -1,5 +1,6 @@
 const { pool } = require('../../config/db');
 const materialService = require('../materialService');
+const materialCodeService = require('../materialCodeService');
 const bomService = require('../bomService');
 const CodeGeneratorService = require('../business/CodeGeneratorService');
 const PurchaseRequisitionService = require('../business/PurchaseRequisitionService');
@@ -163,7 +164,16 @@ const mutations = {
       [args.name, args.specs]
     );
     if (duplicates.length) invalid(`同名同规格物料【${duplicates[0].code}】已存在`);
-    const code = args.code || (await CodeGeneratorService.nextCode('material', connection));
+    const definition = context.materialDefinition;
+    const code =
+      args.code ||
+      (definition?.codePrefix
+        ? await materialCodeService.nextCategoryCode(
+            definition.categoryId,
+            definition.codePrefix,
+            connection
+          )
+        : await CodeGeneratorService.nextCode('material', connection));
     const material = await materialService.createMaterial(
       {
         code,
@@ -173,6 +183,14 @@ const mutations = {
         safety_stock: args.safetyStock ?? 0,
         status: 1,
         remark: 'AI助手建档',
+        ...(definition
+          ? {
+              category_id: definition.categoryId,
+              product_category_id: definition.productCategoryId,
+              material_source_id: definition.materialSourceId,
+              location_id: definition.locationId,
+            }
+          : {}),
       },
       { connection }
     );
@@ -187,6 +205,16 @@ const mutations = {
         unit: units[0].name,
         safetyStock: material.safety_stock,
         status: 1,
+        ...(definition?.presentation
+          ? {
+              ...definition.presentation,
+              codeRule: args.code
+                ? '使用指定物料编码'
+                : definition.codePrefix
+                  ? `分类前缀 ${definition.codePrefix} + 三位序号`
+                  : '系统物料编码规则自动分配',
+            }
+          : {}),
       },
       targetRoute: '/basedata/materials',
       targetName: '物料管理',

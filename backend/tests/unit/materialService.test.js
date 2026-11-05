@@ -39,7 +39,10 @@ describe('materialService', () => {
       pool.query.mockResolvedValueOnce([[{ total: 230 }]]).mockResolvedValueOnce([rows]);
 
       const result = await materialService.getAllMaterials(2, 20, {
-        search: ' bolt ', category_id: '7', material_type: 'steel', status: '1',
+        search: ' bolt ',
+        category_id: '7',
+        material_type: 'steel',
+        status: '1',
       });
       const [countSql, countParams] = pool.query.mock.calls[0];
       const [listSql, listParams] = pool.query.mock.calls[1];
@@ -47,16 +50,23 @@ describe('materialService', () => {
       expect(listParams).toEqual(countParams);
       expect(countSql).not.toContain('JOIN');
       expect(listSql).toMatch(/SELECT m\.id FROM materials m\s+WHERE m\.deleted_at IS NULL/);
-      expect(listSql.indexOf('LIMIT 20 OFFSET 20')).toBeLessThan(listSql.indexOf('LEFT JOIN categories'));
+      expect(listSql.indexOf('LIMIT 20 OFFSET 20')).toBeLessThan(
+        listSql.indexOf('LEFT JOIN categories')
+      );
       expect(listSql).toContain('JOIN materials m ON m.id = page_material.id');
       expect(listSql).toContain('m.location_id IS NULL OR il.location_id = m.location_id');
       expect(listSql).toContain('m.code ASC, m.id ASC');
-      expect(result).toEqual({ data: rows, pagination: { total: 230, page: 2, pageSize: 20, totalPages: 12 } });
+      expect(result).toEqual({
+        data: rows,
+        pagination: { total: 230, page: 2, pageSize: 20, totalPages: 12 },
+      });
       expect(pool.query).toHaveBeenCalledTimes(2);
     });
 
     test('export still reads the entire filtered set without a page limit', async () => {
-      pool.query.mockResolvedValueOnce([[{ total: 101 }]]).mockResolvedValueOnce([Array(101).fill({ id: 1 })]);
+      pool.query
+        .mockResolvedValueOnce([[{ total: 101 }]])
+        .mockResolvedValueOnce([Array(101).fill({ id: 1 })]);
       const result = await materialService.getAllMaterials(1, null, { status: 0, code: 'M' });
       const [sql, params] = pool.query.mock.calls[1];
       expect(sql).not.toContain('LIMIT');
@@ -70,7 +80,10 @@ describe('materialService', () => {
     test('out-of-range pages preserve the count and return an empty page', async () => {
       pool.query.mockResolvedValueOnce([[{ total: 12 }]]).mockResolvedValueOnce([[]]);
       const result = await materialService.getAllMaterials(10, 20);
-      expect(result).toEqual({ data: [], pagination: { total: 12, page: 10, pageSize: 20, totalPages: 1 } });
+      expect(result).toEqual({
+        data: [],
+        pagination: { total: 12, page: 10, pageSize: 20, totalPages: 1 },
+      });
       expect(pool.query.mock.calls[1][0]).toContain('LIMIT 20 OFFSET 180');
     });
 
@@ -89,10 +102,7 @@ describe('materialService', () => {
 
       const result = await materialService.getMaterialById(1);
       expect(result).toEqual(mockMaterial);
-      expect(pool.execute).toHaveBeenCalledWith(
-        expect.stringContaining('WHERE m.id = ?'),
-        [1]
-      );
+      expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('WHERE m.id = ?'), [1]);
     });
 
     test('物料不存在时应返回 null', async () => {
@@ -130,6 +140,7 @@ describe('materialService', () => {
       });
 
       // remark 为空字符串应转 null
+      expect(result.remark).toBeNull();
       const args = pool.execute.mock.calls[0][1];
       expect(args).toContain(null);
     });
@@ -147,7 +158,20 @@ describe('materialService', () => {
   describe('deleteMaterial', () => {
     let connection;
     beforeEach(() => {
-      connection = { query: jest.fn().mockImplementation(sql => Promise.resolve(sql.startsWith('SELECT id FROM materials') ? [[{ id: 1 }]] : [[{ count: 0 }]])), execute: jest.fn().mockResolvedValue([{ affectedRows: 1 }]), beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn() };
+      connection = {
+        query: jest
+          .fn()
+          .mockImplementation((sql) =>
+            Promise.resolve(
+              sql.startsWith('SELECT id FROM materials') ? [[{ id: 1 }]] : [[{ count: 0 }]]
+            )
+          ),
+        execute: jest.fn().mockResolvedValue([{ affectedRows: 1 }]),
+        beginTransaction: jest.fn(),
+        commit: jest.fn(),
+        rollback: jest.fn(),
+        release: jest.fn(),
+      };
       pool.getConnection.mockResolvedValue(connection);
     });
     test('无引用时应成功软删除', async () => {
@@ -168,8 +192,7 @@ describe('materialService', () => {
     test('被 BOM 引用时应拒绝删除', async () => {
       connection.query.mockResolvedValueOnce([[{ id: 1 }]]).mockResolvedValueOnce([[{ count: 3 }]]);
 
-      await expect(materialService.deleteMaterial(1))
-        .rejects.toThrow('该物料被BOM引用，不能删除');
+      await expect(materialService.deleteMaterial(1)).rejects.toThrow('该物料被BOM引用，不能删除');
       expect(connection.rollback).toHaveBeenCalledTimes(1);
       expect(softDelete).not.toHaveBeenCalled();
     });
@@ -181,8 +204,7 @@ describe('materialService', () => {
         .mockResolvedValueOnce([[{ count: 0 }]])
         .mockResolvedValueOnce([[{ count: 5 }]]);
 
-      await expect(materialService.deleteMaterial(1))
-        .rejects.toThrow('该物料有库存记录，不能删除');
+      await expect(materialService.deleteMaterial(1)).rejects.toThrow('该物料有库存记录，不能删除');
     });
   });
 
@@ -213,7 +235,7 @@ describe('materialService', () => {
       const result = await materialService.getNextMaterialSequence('M');
       expect(result).toBe(6);
       expect(pool.query).toHaveBeenCalledWith(
-        expect.stringContaining('deleted_at IS NULL'),
+        expect.not.stringContaining('deleted_at IS NULL'),
         expect.any(Array)
       );
     });

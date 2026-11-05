@@ -229,7 +229,11 @@ beforeEach(() => {
   database.exec(`
     CREATE TABLE units (id INTEGER PRIMARY KEY, name TEXT, code TEXT, status INTEGER, deleted_at TEXT);
     CREATE TABLE materials (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, name TEXT, specs TEXT,
-      unit_id INTEGER, supplier_id INTEGER, status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, deleted_at TEXT);
+      unit_id INTEGER, supplier_id INTEGER, category_id INTEGER, product_category_id INTEGER,
+      material_source_id INTEGER, location_id INTEGER, status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, deleted_at TEXT);
+    CREATE TABLE categories (id INTEGER PRIMARY KEY, parent_id INTEGER, name TEXT, code TEXT, level INTEGER, status INTEGER, deleted_at TEXT);
+    CREATE TABLE material_sources (id INTEGER PRIMARY KEY, name TEXT, code TEXT, type TEXT, status INTEGER, deleted_at TEXT);
+    CREATE TABLE locations (id INTEGER PRIMARY KEY, name TEXT, code TEXT, status INTEGER, deleted_at TEXT);
     CREATE TABLE bom_masters (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, version TEXT,
       status INTEGER, remark TEXT, attachment TEXT, created_by TEXT, updated_by TEXT, approved_by TEXT,
       approved_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -310,6 +314,350 @@ beforeEach(() => {
   jest.spyOn(bomService, '_asyncRecalcStandardCost').mockImplementation(() => {});
 });
 afterEach(() => database.close());
+
+function seedMaterialReference() {
+  database.exec(`
+    INSERT INTO categories VALUES (13,NULL,'温控产品','1003',1,1,NULL),(126,13,'KTC-50','100302',2,1,NULL);
+    INSERT INTO material_sources VALUES (2,'自制','SELF','internal',1,NULL);
+    INSERT INTO locations VALUES (3,'成品库','FINISHED',1,NULL);
+    INSERT INTO materials (id,code,name,specs,unit_id,category_id,product_category_id,material_source_id,location_id,status)
+      VALUES (19,'100302001','温度控制器','KTC-50',1,126,13,2,3,1),
+             (20,'100302002','温度控制器','KTC-50(HQ)',1,126,13,2,3,1),
+             (21,'100302003','温度控制器','KTC-50 BSD',1,126,13,2,3,1),
+             (22,'100302004','温度控制器','KTC-50 MZ',1,126,13,2,3,1);
+    INSERT INTO bom_masters (id,product_id,version,status,approved_by) VALUES (89,19,'V1.0',1,'审核员');
+    INSERT INTO bom_details (id,bom_id,material_id,quantity,base_quantity,unit_id,level,parent_id)
+      VALUES (504,89,301,1,1,1,1,0);
+  `);
+}
+
+const prepareModel = (args = { specs: 'KTC-50 BF01' }) =>
+  Operations.prepare('create_material', args, actor);
+
+describe('model-only material creation and classification numbering', () => {
+  beforeEach(seedMaterialReference);
+
+  test('the actual reported prompt directly prepares a complete archive without consulting a model or writing business data', async () => {
+    const before = businessSnapshot();
+    const response = await Agent.run({
+      userPrompt: '帮我加个编码 型号是KTC-50 BF01',
+      request: actor,
+    });
+    expect(response.toolUsed).toBe('create_material');
+    expect(response.toolResult).toMatchObject({
+      type: 'mutation_preview',
+      executed: false,
+      requiresUserAction: true,
+      data: {
+        code: '确认后自动生成',
+        name: '温度控制器',
+        specs: 'KTC-50 BF01',
+        unit: '个',
+        category: 'KTC-50',
+        productCategory: '温控产品',
+        materialSource: '自制',
+        location: '成品库',
+        referenceMaterial: { code: '100302001', name: '温度控制器', specs: 'KTC-50', unit: '个' },
+      },
+    });
+    expect(response.toolResult.data.codeRule).toContain('100302 + 三位序号');
+    expect(response.reply).toContain('确认执行');
+    expect(response.reply).not.toContain(response.toolResult.confirmationToken);
+    expect(client.createChatCompletion).not.toHaveBeenCalled();
+    expect(CodeGeneratorService.nextCode).not.toHaveBeenCalled();
+    expect(businessSnapshot()).toEqual(before);
+    expect(businessWrites()).toHaveLength(0);
+    expect(JSON.parse(storedOperation(response.toolResult.operationId).args_json)).toEqual({
+      specs: 'KTC-50 BF01',
+      name: '温度控制器',
+      unitName: '个',
+      referenceMaterialKeyword: '100302001',
+    });
+    expect(PermissionService.getUserPermissions).toHaveBeenCalledWith(7, true);
+  });
+
+  test('confirmation creates one correctly classified material, returns its allocated code and never creates a BOM', async () => {
+    const preview = await prepareModel();
+    const beforeBoms = businessSnapshot().bom_masters;
+    const beforeDetails = businessSnapshot().bom_details;
+    const receipt = await confirm(preview);
+    expect(receipt.toolResult).toMatchObject({
+      type: 'material_created',
+      executed: true,
+      data: { code: '100302005', name: '温度控制器', specs: 'KTC-50 BF01', unit: '个' },
+    });
+    const material = database.prepare("SELECT * FROM materials WHERE code='100302005'").get();
+    expect(material).toMatchObject({
+      name: '温度控制器',
+      specs: 'KTC-50 BF01',
+      unit_id: 1,
+      category_id: 126,
+      product_category_id: 13,
+      material_source_id: 2,
+      location_id: 3,
+      status: 1,
+    });
+    expect(businessSnapshot().bom_masters).toEqual(beforeBoms);
+    expect(businessSnapshot().bom_details).toEqual(beforeDetails);
+    expect(CodeGeneratorService.nextCode).not.toHaveBeenCalled();
+    const after = businessSnapshot();
+    expect(await confirm(preview)).toEqual(receipt);
+    expect(businessSnapshot()).toEqual(after);
+    expect(businessWrites().filter(({ sql }) => /INSERT INTO materials/i.test(sql))).toHaveLength(
+      1
+    );
+  });
+
+  test('different variants confirmed concurrently receive different next classification codes', async () => {
+    const first = await prepareModel();
+    const second = await prepareModel({ specs: 'KTC-50 BF02' });
+    const receipts = await Promise.all([confirm(first), confirm(second)]);
+    expect(receipts.map((receipt) => receipt.toolResult.data.code)).toEqual([
+      '100302005',
+      '100302006',
+    ]);
+    const numberReads = sqlExecutions.filter(({ sql }) =>
+      /SELECT code FROM materials WHERE code LIKE/i.test(sql)
+    );
+    expect(numberReads).toHaveLength(2);
+    expect(numberReads.every(({ connectionId }) => connectionId !== null)).toBe(true);
+    expect(
+      connections
+        .slice(2)
+        .every((connection) =>
+          connection.query.mock.calls.some(
+            ([sql]) => /FROM categories.*WHERE id = \?/s.test(sql) && sql.includes('FOR UPDATE')
+          )
+        )
+    ).toBe(true);
+  });
+
+  test('concurrent confirmation of the same model rejects the second archive even when each preview was initially valid', async () => {
+    const first = await prepareModel();
+    const second = await prepareModel();
+    const results = await Promise.allSettled([confirm(first), confirm(second)]);
+    expect(results[0].status).toBe('fulfilled');
+    expect(results[1]).toMatchObject({
+      status: 'rejected',
+      reason: { code: 'OPERATION_TARGET_CHANGED', transactionCommitted: false },
+    });
+    expect(
+      database.prepare("SELECT COUNT(*) AS total FROM materials WHERE specs='KTC-50 BF01'").get()
+        .total
+    ).toBe(1);
+  });
+
+  test('deleted materials still reserve their codes for both the form and an AI confirmation', async () => {
+    database.exec(
+      "INSERT INTO materials (code,name,specs,status,deleted_at) VALUES ('100302005','旧记录','OLD',0,'2026-11-01')"
+    );
+    const formSequence =
+      await require('../../src/services/materialService').getNextMaterialSequence('100302');
+    expect(formSequence).toBe(6);
+    const receipt = await confirm(await prepareModel());
+    expect(receipt.toolResult.data.code).toBe('100302006');
+  });
+
+  test('a failed receipt commit rolls back the material without consuming a classification number', async () => {
+    const preview = await prepareModel();
+    faults.query = (sql) =>
+      /UPDATE ai_operations SET status/i.test(sql)
+        ? Object.assign(new Error('write failed'), { code: 'RECEIPT_WRITE_FAILED' })
+        : null;
+    await expect(confirm(preview)).rejects.toMatchObject({ transactionCommitted: false });
+    expect(
+      database.prepare("SELECT code FROM materials WHERE specs='KTC-50 BF01'").get()
+    ).toBeUndefined();
+    faults.query = null;
+    expect((await confirm(preview)).toolResult.data.code).toBe('100302005');
+  });
+
+  test.each([
+    "UPDATE materials SET name='改名' WHERE id=19",
+    "UPDATE materials SET specs='KTC-51' WHERE id=19",
+    'UPDATE materials SET category_id=13 WHERE id=19',
+    "UPDATE categories SET code='100303' WHERE id=126",
+    'UPDATE categories SET status=0 WHERE id=126',
+    "UPDATE categories SET name='产品新大类' WHERE id=13",
+    'UPDATE units SET status=0 WHERE id=1',
+    "UPDATE material_sources SET type='external' WHERE id=2",
+    'UPDATE material_sources SET status=0 WHERE id=2',
+    "UPDATE locations SET name='新的仓库' WHERE id=3",
+    'UPDATE locations SET deleted_at=CURRENT_TIMESTAMP WHERE id=3',
+  ])('changes to reference data require a fresh preview: %s', async (sql) => {
+    const preview = await prepareModel();
+    database.exec(sql);
+    const before = businessSnapshot();
+    await expect(confirm(preview)).rejects.toMatchObject({
+      code: 'OPERATION_TARGET_CHANGED',
+      transactionCommitted: false,
+    });
+    expect(businessSnapshot()).toEqual(before);
+    expect(storedOperation(preview.operationId).status).toBe('pending');
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('a new model without an exact base asks only for a name or reference', async () => {
+    database.exec('DELETE FROM materials WHERE id=19');
+    const result = await Agent.run({
+      userPrompt: '帮我加个编码 型号是KTC-50 BF01',
+      request: actor,
+    });
+    expect(result.toolResult).toMatchObject({ success: false, code: 'MATERIAL_NAME_REQUIRED' });
+    expect(result.reply).toContain('物料名称');
+    expect(result.reply).not.toMatch(/税率|生产组|负责人/);
+    expect(client.createChatCompletion).not.toHaveBeenCalled();
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('ambiguous exact bases do not select a preferred material, but an explicit unique reference is allowed', async () => {
+    database.exec(
+      "INSERT INTO materials (code,name,specs,unit_id,status) VALUES ('OTHER-KTC','另一个物料','KTC-50',1,1)"
+    );
+    await expect(prepareModel()).rejects.toMatchObject({
+      code: 'AMBIGUOUS_MATERIAL',
+      extra: { candidates: expect.any(Array) },
+    });
+    expect(businessWrites()).toHaveLength(0);
+    expect(
+      (await prepareModel({ specs: 'KTC-50 BF01', referenceMaterialKeyword: '100302001' })).data
+        .name
+    ).toBe('温度控制器');
+  });
+
+  test('an existing complete model is returned as a duplicate instead of creating another code', async () => {
+    const result = await Agent.run({ userPrompt: '帮我加个编码 型号是KTC-50 BSD', request: actor });
+    expect(result.toolResult).toMatchObject({
+      success: false,
+      code: 'MATERIAL_ALREADY_EXISTS',
+      candidates: [{ code: '100302003' }],
+    });
+    expect(result.reply).toContain('100302003');
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('explicit fields override reference defaults and category data remains server-derived', async () => {
+    const preview = await prepareModel({
+      specs: 'KTC-50 BF01',
+      referenceMaterialKeyword: '100302001',
+      name: '客户温度控制器',
+      unitName: '米',
+      code: 'BF-CUSTOM',
+      safetyStock: 3,
+    });
+    const receipt = await confirm(preview);
+    expect(receipt.toolResult.data).toMatchObject({
+      code: 'BF-CUSTOM',
+      name: '客户温度控制器',
+      unit: '米',
+      safetyStock: 3,
+    });
+    expect(
+      database.prepare("SELECT unit_id,category_id FROM materials WHERE code='BF-CUSTOM'").get()
+    ).toMatchObject({ unit_id: 2, category_id: 126 });
+    await expect(
+      prepareModel({ specs: 'NEW', name: '新物料', categoryId: 126 })
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
+
+  test('the shortcut uses fresh permissions and rejects a real denial before any business lookup', async () => {
+    permissions.set(7, ['basedata:materials:view']);
+    const result = await Agent.run({
+      userPrompt: '帮我加个编码 型号是KTC-50 BF01',
+      request: actor,
+    });
+    expect(result.toolResult).toMatchObject({ success: false, code: 'FORBIDDEN' });
+    expect(pool.getConnection).not.toHaveBeenCalled();
+    expect(client.createChatCompletion).not.toHaveBeenCalled();
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test.each([true, false])(
+    'model text cannot claim creation without a creation tool: permission %s',
+    async (canCreate) => {
+      if (!canCreate) permissions.set(7, ['basedata:materials:view']);
+      client.createChatCompletion.mockResolvedValue({
+        content: '已创建物料 KTC-50 BF01，编码100302005。',
+        toolCalls: [],
+      });
+      const response = await Agent.run({
+        userPrompt: '新增物料 型号 KTC-50 BF01 负责人张三',
+        request: actor,
+      });
+      expect(response.reply).not.toMatch(/已创建|100302005/);
+      expect(response.reply).toContain(canCreate ? '尚未生成物料建档预览' : '没有物料新增权限');
+      expect(response.toolUsed).toBeNull();
+      expect(pool.getConnection).not.toHaveBeenCalled();
+      expect(businessWrites()).toHaveLength(0);
+    }
+  );
+
+  test.each([
+    [
+      {
+        id: 'create',
+        type: 'function',
+        function: { name: 'create_material', arguments: '{"specs":"KTC-50 BF01"}' },
+      },
+      true,
+    ],
+    [null, false],
+  ])(
+    'a read-first model plan preserves real creation state and never summarizes a preview credential: %p',
+    async (write, hasPreview) => {
+      const lookup = {
+        id: 'read',
+        type: 'function',
+        function: { name: 'query_materials', arguments: '{"keyword":"KTC-50"}' },
+      };
+      client.createChatCompletion
+        .mockResolvedValueOnce({ content: '', toolCalls: [lookup] })
+        .mockResolvedValueOnce({
+          content: '已创建物料 KTC-50 BF01，编码100302005。当前账号只能查询。',
+          toolCalls: write ? [write] : [],
+        });
+      const realExecute = Agent.executeTool.bind(Agent);
+      const adapter = jest.spyOn(Agent, 'executeTool').mockImplementation((name, args, request) =>
+        name === 'query_materials'
+          ? Promise.resolve({
+              success: true,
+              data: [{ code: '100302001', name: '温度控制器', specs: 'KTC-50' }],
+            })
+          : realExecute(name, args, request)
+      );
+      try {
+        const response = await Agent.run({
+          userPrompt: '创建物料，帮我核对KTC-50的基础资料，再为KTC-50 BF01生成编码',
+          request: actor,
+        });
+        if (hasPreview) {
+          expect(response.toolUsed).toBe('query_materials, create_material');
+          expect(response.toolResult[1].result).toMatchObject({
+            type: 'mutation_preview',
+            executed: false,
+          });
+          expect(JSON.stringify(client.createChatCompletion.mock.calls)).not.toContain(
+            response.toolResult[1].result.confirmationToken
+          );
+        } else {
+          expect(response.toolUsed).toBe('query_materials');
+          expect(response.reply).toContain('尚未生成建档预览');
+          expect(response.reply).not.toMatch(/已创建|100302005|只能查询/);
+        }
+        expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+        const [initial, continuation] = client.createChatCompletion.mock.calls.map(
+          ([options]) => options
+        );
+        expect(continuation.tools.map((tool) => tool.function.name)).toEqual(['create_material']);
+        expect(continuation.deadline).toBe(initial.deadline);
+        expect(continuation.signal).toBe(initial.signal);
+        expect(businessWrites()).toHaveLength(0);
+      } finally {
+        adapter.mockRestore();
+      }
+    }
+  );
+});
 
 describe('AI operation previews and atomic confirmation', () => {
   test.each([

@@ -404,6 +404,7 @@ class AIMutationOperationService {
             ...context,
             afterCommit,
             bomReferenceMap: targets.subBomMap,
+            materialDefinition: targets.materialDefinition,
             operationId: id,
           })
         );

@@ -234,6 +234,12 @@ const labels = {
   materialSpecs: '物料规格',
   specs: '规格',
   specification: '规格',
+  category: '物料分类',
+  productCategory: '产品分类',
+  materialSource: '物料来源',
+  location: '仓库',
+  codeRule: '编码规则',
+  bomAction: 'BOM处理',
   unit: '单位',
   unitName: '单位',
   quantity: '用量/数量',
@@ -282,6 +288,7 @@ const labels = {
   removedMaterial: '移除物料',
   addedMaterial: '新增物料',
   sourceMaterial: '来源物料',
+  referenceMaterial: '参考物料（仅供建档参考）',
   referenceMother: '参考母件',
   referenceProduct: '参考产品',
   autoMatched: '自动匹配',
@@ -627,7 +634,10 @@ function normalize(result, tool = '', title = '', args = {}) {
   const actions = path
     ? [
         {
-          route: destination(path, Array.isArray(data) ? {} : data),
+          route: destination(
+            path,
+            Array.isArray(data) || (preview && tool === 'create_material') ? {} : data
+          ),
           label: `前往${result.targetName || (path === '/basedata/boms' ? 'BOM管理' : '业务页面')}${result.type === 'mutation_preview' ? '查看' : result.requiresUserAction ? '核对并提交' : ''}`,
         },
       ]

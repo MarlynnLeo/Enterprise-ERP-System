@@ -1,0 +1,181 @@
+const { operationError } = require('../../utils/operationIdentity');
+const { validatePrefix } = require('../materialCodeService');
+
+const REFERENCE_COLUMNS =
+  'id, code, name, specs, unit_id, category_id, product_category_id, material_source_id, location_id, status, deleted_at';
+
+function invalid(message, code = 'VALIDATION_ERROR', extra = {}) {
+  const error = operationError(message, 400, code);
+  error.extra = extra;
+  throw error;
+}
+
+function candidatesError(keyword, rows) {
+  invalid(`参考型号【${keyword}】对应多个物料，请提供唯一参考物料编码`, 'AMBIGUOUS_MATERIAL', {
+    candidates: rows.map(({ id, code, name, specs }) => ({ id, code, name, specs })),
+  });
+}
+
+async function resolveReference(args, connection, lock) {
+  const suffix = lock ? ' FOR UPDATE' : '';
+  const exactModels = async (specs) => {
+    const [rows] = await connection.query(
+      `SELECT ${REFERENCE_COLUMNS} FROM materials WHERE specs = ? AND status = 1
+       AND deleted_at IS NULL ORDER BY id LIMIT 16${suffix}`,
+      [specs]
+    );
+    if (rows.length > 1) candidatesError(specs, rows);
+    return rows[0] || null;
+  };
+  if (args.referenceMaterialKeyword) {
+    const [rows] = await connection.query(
+      `SELECT ${REFERENCE_COLUMNS} FROM materials WHERE code = ? AND status = 1
+       AND deleted_at IS NULL${suffix}`,
+      [args.referenceMaterialKeyword]
+    );
+    const reference = rows[0] || (await exactModels(args.referenceMaterialKeyword));
+    if (!reference) invalid('参考物料不存在或已停用，请提供有效参考编码或完整型号');
+    return reference;
+  }
+  // A name supplied by the user is sufficient for an independent new archive.
+  // Only model-only requests infer a base, using the longest exact prefix model.
+  if (args.name) return null;
+  const parts = args.specs.split(/\s+/);
+  for (let length = parts.length - 1; length > 0; length -= 1) {
+    const reference = await exactModels(parts.slice(0, length).join(' '));
+    if (reference) return reference;
+  }
+  invalid(
+    '请补充物料名称，或提供一个参考物料编码/完整型号，即可生成新增编码预览',
+    'MATERIAL_NAME_REQUIRED'
+  );
+}
+
+async function resolveMaterialCreation(input, connection, { lock = false } = {}) {
+  const args = { ...input };
+  for (const field of ['name', 'specs', 'code', 'unitName', 'referenceMaterialKeyword']) {
+    if (typeof args[field] === 'string') {
+      args[field] = args[field].trim();
+      if (!args[field] && field !== 'specs') delete args[field];
+    }
+  }
+  args.specs = args.specs.replace(/\s+/g, ' ');
+  if (!args.specs) invalid('请提供完整的新规格型号');
+  if (args.name?.length > 100 || args.code?.length > 50) invalid('物料名称或编码超过业务字段长度');
+  const snapshot = {};
+  const suffix = lock ? ' FOR UPDATE' : '';
+  if (!args.name || args.referenceMaterialKeyword) {
+    const [existing] = await connection.query(
+      `SELECT id, code, name, specs FROM materials WHERE specs = ?
+       AND deleted_at IS NULL ORDER BY id LIMIT 16${suffix}`,
+      [args.specs]
+    );
+    if (existing.length) {
+      invalid(
+        `型号【${args.specs}】已存在，对应物料编码【${existing[0].code}】，无需重复建档`,
+        'MATERIAL_ALREADY_EXISTS',
+        {
+          candidates: existing,
+        }
+      );
+    }
+    snapshot.existingModels = existing;
+  }
+  const reference = await resolveReference(args, connection, lock);
+  const presentation = {};
+  const materialDefinition = {};
+  if (reference) {
+    args.referenceMaterialKeyword = reference.code;
+    args.name ||= reference.name;
+    snapshot.referenceMaterial = reference;
+    presentation.referenceMaterial = {
+      code: reference.code,
+      name: reference.name,
+      specs: reference.specs || '',
+      unit: '',
+    };
+    const dependencies = [
+      ['category_id', 'categories', '物料分类', 'category', 'categoryId'],
+      ['product_category_id', 'categories', '产品大类', 'productCategory', 'productCategoryId'],
+      ['material_source_id', 'material_sources', '物料来源', 'materialSource', 'materialSourceId'],
+      ['location_id', 'locations', '仓库', 'location', 'locationId'],
+    ];
+    for (const [field, table, label, display, target] of dependencies) {
+      if (!reference[field]) continue;
+      // Tables and field names are from the fixed list above, never tool input.
+      const [rows] = await connection.query(
+        `SELECT * FROM ${table} WHERE id = ? AND status = 1 AND deleted_at IS NULL${suffix}`,
+        [reference[field]]
+      );
+      if (rows.length !== 1) invalid(`参考物料的${label}不存在或已停用，请先维护基础资料`);
+      snapshot[display] = rows[0];
+      materialDefinition[target] = rows[0].id;
+      presentation[display] = rows[0].name;
+      if (field === 'category_id') {
+        if (Number(rows[0].level) < 2 || !rows[0].parent_id) {
+          invalid('参考物料须归属具体的二级或下级分类，请先维护物料分类');
+        }
+        validatePrefix(rows[0].code);
+        materialDefinition.codePrefix = rows[0].code;
+      }
+    }
+    const [referenceUnits] = await connection.query(
+      `SELECT * FROM units WHERE id = ? AND status = 1 AND deleted_at IS NULL${suffix}`,
+      [reference.unit_id]
+    );
+    if (referenceUnits.length !== 1) invalid('参考物料的计量单位不存在或已停用，请先维护单位档案');
+    snapshot.referenceUnit = referenceUnits[0];
+    presentation.referenceMaterial.unit = referenceUnits[0].name;
+    args.unitName ||= referenceUnits[0].name;
+  }
+  if (!args.name || args.name.length > 100)
+    invalid('请提供不超过100字的物料名称', 'MATERIAL_NAME_REQUIRED');
+  args.unitName ||= '个';
+  const [units] = await connection.query(
+    `SELECT * FROM units WHERE name = ? AND status = 1 AND deleted_at IS NULL
+     ORDER BY id${suffix}`,
+    [args.unitName]
+  );
+  if (units.length !== 1) invalid('计量单位不存在、已停用或不唯一，请维护单位档案');
+  snapshot.unit = units[0];
+  materialDefinition.unitId = units[0].id;
+  const [duplicates] = await connection.query(
+    `SELECT id, code FROM materials WHERE name = ? AND COALESCE(specs, '') = ?
+     AND deleted_at IS NULL ORDER BY id${suffix}`,
+    [args.name, args.specs]
+  );
+  if (duplicates.length)
+    invalid(`同名同规格物料【${duplicates[0].code}】已存在`, 'MATERIAL_ALREADY_EXISTS');
+  snapshot.duplicates = duplicates;
+  if (args.code) {
+    const [codes] = await connection.query(`SELECT id FROM materials WHERE code = ?${suffix}`, [
+      args.code,
+    ]);
+    if (codes.length) invalid('目标物料编码已存在');
+    snapshot.codes = codes;
+  }
+  const codeRule = args.code
+    ? '使用指定物料编码'
+    : materialDefinition.codePrefix
+      ? `分类前缀 ${materialDefinition.codePrefix} + 三位序号，确认时自动分配`
+      : '按系统物料编码规则，确认时自动分配';
+  presentation.codeRule = codeRule;
+  presentation.bomAction = '创建物料档案';
+  materialDefinition.presentation = presentation;
+  return {
+    args,
+    snapshot,
+    materialDefinition,
+    data: {
+      code: args.code || '确认后自动生成',
+      name: args.name,
+      specs: args.specs,
+      unit: units[0].name,
+      safetyStock: args.safetyStock ?? 0,
+      status: 1,
+      ...presentation,
+    },
+  };
+}
+
+module.exports = { resolveMaterialCreation };

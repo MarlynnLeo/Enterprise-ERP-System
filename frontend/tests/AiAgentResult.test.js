@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import AiAgentResult from '@/components/common/AiAgentResult.vue';
+import { buildMutationDetail } from '@/utils/aiAgentPresentation';
 
 test('renders the current BOM comparison contract without inventing missing values', () => {
   const wrapper = mount(AiAgentResult, {
@@ -262,6 +263,56 @@ test('presents a preview and emits only its identifier for explicit confirmation
   expect(wrapper.get('.ai-operation-confirm').element.disabled).toBe(true);
   expect(wrapper.get('.ai-operation-recover').element.disabled).toBe(true);
   wrapper.unmount();
+});
+
+test('shows material creation defaults and reference fields without treating the preview code as an existing record', async () => {
+  const result = {
+    ...previewResult(),
+    message: '请核对 KTC-50 BF01 的物料建档预览，确认后生成编码并保存。',
+    targetName: '物料管理',
+    data: {
+      code: '105205 + 三位顺序号（确认后生成）',
+      name: '脚踏开关', specs: 'KTC-50 BF01', unit: '只', safetyStock: 0, status: 'active',
+      category: '脚踏开关', productCategory: '成品', materialSource: '自产', location: '成品仓',
+      referenceMaterial: { code: '105205049', name: '脚踏开关', specs: 'KTC-50 BF00', unit: '只' },
+      codeRule: '按分类前缀 105205 加三位顺序号生成编码，确认后分配。',
+      bomAction: '本次仅建物料档案，BOM后续维护。',
+    },
+  };
+  const wrapper = mount(AiAgentResult, {
+    props: { tool: 'create_material', result, canOperate: true },
+  });
+  try {
+    const facts = Object.fromEntries(wrapper.findAll('.ai-result-metrics > div').map((item) => [
+      item.get('dt').text(), item.get('dd').text(),
+    ]));
+    expect(facts).toMatchObject({
+      规格: 'KTC-50 BF01', 单位: '只', 安全库存: '0', 状态: '启用',
+      物料分类: '脚踏开关', 产品分类: '成品', 物料来源: '自产', 仓库: '成品仓',
+      编码规则: result.data.codeRule, BOM处理: result.data.bomAction,
+      '参考物料（仅供建档参考） · 编码': '105205049',
+      '参考物料（仅供建档参考） · 规格': 'KTC-50 BF00',
+      '参考物料（仅供建档参考） · 单位': '只',
+    });
+    expect(wrapper.get('.ai-result-status').text()).toBe('待确认，尚未执行');
+    expect(wrapper.text()).not.toContain('物料建档结果');
+    expect(buildMutationDetail({ toolUsed: 'create_material', toolResult: result })).toBeNull();
+    expect(wrapper.emitted('confirm')).toBeUndefined();
+    expect(wrapper.html()).not.toContain(CREDENTIAL);
+    await wrapper.get('.ai-result-actions button').trigger('click');
+    expect(wrapper.emitted('navigate')).toEqual([['/basedata/materials']]);
+
+    await wrapper.setProps({ result: {
+      success: true, executed: true, type: 'material_created', data: { code: '105205050', specs: 'KTC-50 BF01' },
+    } });
+    expect(wrapper.get('.ai-result-status').text()).toBe('已完成');
+    await wrapper.get('.ai-result-actions button').trigger('click');
+    expect(wrapper.emitted('navigate').at(-1)).toEqual([
+      { path: '/basedata/materials', query: { keyword: '105205050' } },
+    ]);
+  } finally {
+    wrapper.unmount();
+  }
 });
 
 test('hides credential metadata in nested facts, tables and detail arrays', () => {

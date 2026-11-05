@@ -3,6 +3,7 @@ const ScopeGuard = require('../../authorization/ScopeGuard');
 const { findMaterial } = require('./AIMaterialResolver');
 const { operationError } = require('../../utils/operationIdentity');
 const { loadWriteDependencies } = require('./AIMutationBomDependencies');
+const { resolveMaterialCreation } = require('./AIMaterialCreationResolver');
 
 const materialView = (material) => ({
   id: material.id,
@@ -166,6 +167,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
   let targetRoute;
   let targetName;
   let subBomMap;
+  let materialDefinition;
   const material = async (field) => {
     const row = await requireMaterial(args[field], connection, lock);
     args[field] = row.code;
@@ -202,16 +204,12 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
   };
 
   if (tool === 'create_material') {
-    args.unitName ||= '个';
-    const unit = await validateNewMaterial(args.name, args.specs, args.code, args.unitName);
-    data = {
-      code: args.code || '确认后按编码规则分配',
-      name: args.name,
-      specs: args.specs,
-      unit: unit.name,
-      safetyStock: args.safetyStock ?? 0,
-      status: 1,
-    };
+    const creation = await resolveMaterialCreation(args, connection, { lock });
+    for (const key of Object.keys(args)) delete args[key];
+    Object.assign(args, creation.args);
+    Object.assign(snapshot, creation.snapshot);
+    data = creation.data;
+    materialDefinition = creation.materialDefinition;
     message = `待确认：创建物料【${args.name} · ${args.specs}】`;
     targetTable = 'materials';
     targetRoute = '/basedata/materials';
@@ -496,6 +494,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
     targetRoute,
     targetName,
     subBomMap,
+    materialDefinition,
   };
 }
 

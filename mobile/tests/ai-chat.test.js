@@ -821,6 +821,42 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
   })
 
+  it('shows new material defaults and the reference archive before any confirmation', async () => {
+    const payload = preview()
+    payload.reply = '请核对 KTC-50 BF01 的物料建档预览，确认后生成编码并保存。'
+    payload.toolUsed = 'create_material'
+    payload.toolArgs = { name: '脚踏开关', specs: 'KTC-50 BF01' }
+    payload.toolResult.message = payload.reply
+    payload.toolResult.targetRoute = '/basedata/materials'
+    payload.toolResult.targetName = '物料管理'
+    payload.toolResult.data = {
+      code: '105205 + 三位顺序号（确认后生成）',
+      name: '脚踏开关', specs: 'KTC-50 BF01', unit: '只', safetyStock: 0, status: 'active',
+      category: '脚踏开关', productCategory: '成品', materialSource: '自产', location: '成品仓',
+      referenceMaterial: { code: '105205049', name: '脚踏开关', specs: 'KTC-50 BF00', unit: '只' },
+      codeRule: '按分类前缀 105205 加三位顺序号生成编码，确认后分配。',
+      bomAction: '本次仅建物料档案，BOM后续维护。'
+    }
+    aiAgentApi.chat.mockResolvedValueOnce({ data: payload })
+    mountDialog()
+    await send('帮我加个编码 型号是 KTC-50 BF01')
+    const facts = Object.fromEntries(wrapper.get('.tool-preview-facts').findAll('div').map(item => [
+      item.get('dt').text(), item.get('dd').text()
+    ]))
+    expect(facts).toMatchObject({
+      物料编码: payload.toolResult.data.code, 规格: 'KTC-50 BF01', 单位: '只', 安全库存: '0', 状态: '启用',
+      物料分类: '脚踏开关', 产品分类: '成品', 物料来源: '自产', 仓库: '成品仓',
+      编码规则: payload.toolResult.data.codeRule, BOM处理: payload.toolResult.data.bomAction,
+      '参考物料（仅供建档参考）': '105205049 · 脚踏开关 · KTC-50 BF00 · 只'
+    })
+    expect(wrapper.get('.tool-state').text()).toBe('待确认，尚未执行')
+    expect(wrapper.get('.tool-confirm-btn').element.disabled).toBe(false)
+    expect(wrapper.find('.tool-record-id').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('已执行')
+    expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
+    expect(wrapper.html()).not.toContain(CONFIRMATION_TOKEN)
+  })
+
   it('shows failed tools as unfinished and preserves every tool receipt and navigation in an array', async () => {
     aiAgentApi.chat.mockResolvedValueOnce({ data: {
       reply: '物料未创建，生产任务页面已就绪。', toolUsed: 'create_material, system_navigation',

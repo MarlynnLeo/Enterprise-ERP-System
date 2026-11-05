@@ -190,7 +190,13 @@ const AI_PREVIEW_FIELDS = Object.freeze({
   materialCode: '物料编码', materialName: '物料名称', unitName: '单位', customQuantity: '定制用量',
   specs: '规格', newSpecs: '新规格', quantity: '数量', oldQuantity: '原用量',
   newQuantity: '新用量', finalQuantity: '最终用量', unit: '单位', detailsCount: 'BOM明细数',
+  safetyStock: '安全库存', status: '状态', category: '物料分类', productCategory: '产品分类',
+  materialSource: '物料来源', location: '仓库', codeRule: '编码规则', bomAction: 'BOM处理',
   requisitionNumber: '采购申请单号', remarks: '说明', remark: '说明'
+})
+
+const AI_PREVIEW_STATUSES = Object.freeze({
+  active: '启用', inactive: '停用', draft: '草稿', unapproved: '未审核', approved: '已审核', pending: '待处理'
 })
 
 function previewFacts(result, args) {
@@ -198,13 +204,20 @@ function previewFacts(result, args) {
   const data = { ...args, ...result.data }
   const facts = Object.entries(AI_PREVIEW_FIELDS).filter(([key]) =>
     ['string', 'number'].includes(typeof data[key]) && String(data[key]).trim()
-  ).map(([key, label]) => ({ label, value: String(data[key]) }))
+  ).map(([key, label]) => ({
+    label,
+    value: key === 'status' ? AI_PREVIEW_STATUSES[data[key]] || String(data[key]) : String(data[key])
+  }))
   for (const [key, label] of [['product', '成品'], ['material', '物料'], ['oldMaterial', '原物料'],
     ['newMaterial', '新物料'], ['sourceMaterial', '来源物料'], ['addedMaterial', '添加物料'],
     ['removedMaterial', '移除物料'], ['referenceProduct', '参考成品']]) {
     const text = [data[key]?.code, data[key]?.name, data[key]?.specs].filter(Boolean).join(' · ')
     if (text) facts.push({ label, value: text })
   }
+  const referenceMaterial = data.referenceMaterial
+  const referenceText = [referenceMaterial?.code, referenceMaterial?.name, referenceMaterial?.specs,
+    referenceMaterial?.unit].filter(value => ['string', 'number'].includes(typeof value) && String(value).trim()).join(' · ')
+  if (referenceText) facts.push({ label: '参考物料（仅供建档参考）', value: referenceText })
   for (const [count, label] of [
     [data.removedCount, '移除子级明细数'],
     [data.removedMaterial?.removedCount, '移除明细数（含本行及子级）']

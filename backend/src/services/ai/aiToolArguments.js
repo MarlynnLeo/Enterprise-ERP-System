@@ -16,6 +16,7 @@ const aliases = Object.freeze({
     specs: ['model', 'specification', 'newSpecs'],
     unitName: ['unit_name', 'unit'],
     safetyStock: ['safety_stock'],
+    referenceMaterialKeyword: ['referenceMaterialCode', 'referenceModel', 'referenceCode'],
   },
   replace_bom_material: {
     productKeyword: ['product_code', 'productCode', 'model'],

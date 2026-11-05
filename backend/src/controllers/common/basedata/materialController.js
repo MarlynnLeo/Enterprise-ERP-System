@@ -325,7 +325,13 @@ const materialController = {
       ResponseHandler.success(res, { nextSequence }, '获取下一个编码成功');
     } catch (error) {
       logger.error('获取下一个物料编码失败', error);
-      ResponseHandler.error(res, error.message, 'SERVER_ERROR', 500, error);
+      ResponseHandler.error(
+        res,
+        error.message,
+        error.code || 'SERVER_ERROR',
+        error.statusCode || 500,
+        error
+      );
     }
   },
 

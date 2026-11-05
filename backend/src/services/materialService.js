@@ -1,6 +1,7 @@
 const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
 const deleteMaterialRecord = require('./materialRecordDeletion');
+const materialCodeService = require('./materialCodeService');
 const { materialInput, invalid, status: enabledStatus } = require('./masterDataInput');
 
 // 合法 SQL 标识符（列名）白名单校验，防止物料字段被用作列名注入
@@ -359,37 +360,7 @@ const materialService = {
   },
 
   async getNextMaterialSequence(prefix) {
-    try {
-      const query = `
-        SELECT code
-        FROM materials
-        WHERE code LIKE ? AND LENGTH(code) = ? AND deleted_at IS NULL
-        ORDER BY code DESC
-        LIMIT 1
-      `;
-
-      // 物料编码格式：前缀(可变长度) + 3位序号      // 例如：001 + 001 = 1001001
-      const expectedLength = prefix.length + 3;
-      const [rows] = await pool.query(query, [`${prefix}%`, expectedLength]);
-
-      if (!rows || rows.length === 0) {
-        return 1;
-      }
-
-      const lastCode = rows[0].code;
-      // 提取序列号
-      const sequencePart = lastCode.substring(prefix.length);
-      const sequence = parseInt(sequencePart);
-
-      if (!isNaN(sequence)) {
-        return sequence + 1;
-      }
-
-      return 1;
-    } catch (error) {
-      logger.error('getNextMaterialSequence error:', error);
-      throw error;
-    }
+    return materialCodeService.getNextSequence(prefix);
   },
 
   async importMaterials(materials) {

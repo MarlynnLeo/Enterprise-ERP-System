@@ -16,6 +16,7 @@ const {
   productCost,
 } = require('./AIBomAnalysisService');
 const { normalizeToolArguments } = require('./aiToolArguments');
+const { parseMaterialCreateIntent, isMaterialCreateCommand } = require('./aiMaterialCreateIntent');
 const { mapKeysToCamel } = require('../../utils/fieldMap');
 const { normalizeId } = require('../../utils/safeParseId');
 
@@ -383,16 +384,28 @@ const TOOLS = Object.freeze({
   },
   create_material: {
     mutation: true,
-    description: '快速创建新物料主数据档案',
+    description:
+      '新增物料、加编码或建料号：生成建档预览，用户确认后自动编码并创建物料档案。仅给新型号时可核验唯一基础型号继承名称和分类',
     permissions: ['basedata:materials:create'],
     fields: {
-      name: textField('物料名称，例如 脚踏开关 或 螺丝'),
+      name: {
+        ...textField('可选物料名称；未提供时从唯一精确基础型号或指定参考物料继承'),
+        maxLength: 100,
+      },
       specs: textField('规格型号，例如 HRF-M5B-5M HD01'),
-      code: textField('可选的物料编码；未提供时系统自动分配流水编码'),
+      code: {
+        ...textField(
+          '可选指定物料编码；参考物料有分类时按分类前缀加三位序号，否则使用系统编码规则'
+        ),
+        maxLength: 50,
+      },
+      referenceMaterialKeyword: textField(
+        '可选参考物料的唯一编码或完整型号；只用于名称、分类、单位、来源及仓库的建档参考'
+      ),
       unitName: textField('可选计量单位，如 个、台、米、张、套'),
-      safetyStock: { type: 'number', minimum: 0 },
+      safetyStock: { type: 'number', minimum: 0, maximum: 99999999999 },
     },
-    required: ['name', 'specs'],
+    required: ['specs'],
     execute: mutations.createMaterial,
   },
   add_bom_material: {
@@ -544,6 +557,11 @@ function renderBusinessResultFallback(results) {
     }
     if (MUTATION_TOOLS.has(tool)) {
       let markdown = `### ${MUTATION_LABELS[tool]}\n\n${result.message}\n\n`;
+      if (tool === 'create_material' && result.type === 'mutation_preview') {
+        if (data.referenceMaterial)
+          markdown += `建档参考：${data.referenceMaterial.code} · ${data.referenceMaterial.name}（${data.referenceMaterial.specs}）。\n\n`;
+        markdown += `新型号：${data.specs}；单位：${data.unit}。${data.codeRule}\n\n核对下方预览后点击“确认执行”，系统将创建物料并返回编码。\n\n`;
+      }
       if (data.newMaterial)
         markdown += `物料：${data.newMaterial.code} · ${data.newMaterial.name}（${data.newMaterial.specs || '-'}）\n\n`;
       if (data.requisitionNumber) markdown += `申请单号：${data.requisitionNumber}\n\n`;
@@ -1080,7 +1098,28 @@ class AIAgentService {
       history.reduce((sum, entry) => sum + entry.content.length, 0) > 64000
     )
       throw validationError('对话历史格式或长度无效');
-    const permissions = await PermissionService.getUserPermissions(user.id);
+    const permissions = await PermissionService.getUserPermissions(user.id, true);
+    if (signal.aborted) throw signal.reason;
+    const directCreation = parseMaterialCreateIntent(userPrompt.trim());
+    if (directCreation) {
+      const call = {
+        id: 'material-create-intent',
+        type: 'function',
+        function: {
+          name: 'create_material',
+          arguments: JSON.stringify(directCreation),
+        },
+      };
+      if (progress) progress.calls = [call];
+      const result = await this.executeTool('create_material', directCreation, {
+        ...activeReq,
+        user,
+        signal,
+      });
+      const results = progress?.results || [];
+      results.push({ tool: 'create_material', args: directCreation, result });
+      return { ...executionEnvelope(results), reply: renderBusinessResultFallback(results) };
+    }
     const tools = Object.entries(TOOLS)
       .filter(([, tool]) => PermissionUtils.hasAllPermissions(permissions, tool.permissions))
       .map(([name, tool]) => ({
@@ -1102,6 +1141,7 @@ class AIAgentService {
         content:
           '你是ERP业务助手。业务事实通过当前账号授权的查询工具获取，用户明确要求变更时使用对应写工具生成预览，等待用户通过确认按钮提交。预览尚未执行，禁止把预览描述为已写入。\n' +
           '物料和BOM写入必须指定唯一目标编码或完整型号；缺少目标或存在候选歧义时说明所缺信息，禁止猜测或选择全库最近记录。\n' +
+          '用户说“加编码/新增物料/建料号”时使用create_material，不得只查询已有型号后宣称不能新增。只给完整新型号也可直接生成预览，由工具核验唯一基础型号；无需用户补充税率、负责人、生产组或BOM等非必填信息。建档在确认后创建主档，不是待审核BOM草稿。\n' +
           '克隆必须有明确的sourceProductKeyword，新规格填newSpecs；定制用量需同时指定customMaterialKeyword和customQuantity。\n' +
           'BOM写操作和克隆只保存待审核草稿，审核后生效；请购单创建为草稿，删除仅适用于草稿。不得将保存草稿描述为已审核或已投产。\n' +
           '查询失败、无权限或数据为空时如实告知。区分局部列表与全量统计，禁止假造单号、业务事实和操作成功。\n' +
@@ -1122,7 +1162,23 @@ class AIAgentService {
       signal,
     });
     const calls = Array.isArray(initial.toolCalls) ? initial.toolCalls : [];
-    if (!calls.length) return { reply: cleanAgentReply(initial.content, false), toolUsed: null };
+    if (!calls.length) {
+      const creationRequested = isMaterialCreateCommand(userPrompt);
+      const canCreate =
+        !creationRequested ||
+        PermissionUtils.hasAllPermissions(
+          await PermissionService.getUserPermissions(user.id, true),
+          TOOLS.create_material.permissions
+        );
+      return {
+        reply: creationRequested
+          ? canCreate
+            ? '尚未生成物料建档预览。请提供完整新型号，以及物料名称或一个参考物料编码。'
+            : '当前账号没有物料新增权限，无法生成建档预览。'
+          : cleanAgentReply(initial.content, false),
+        toolUsed: null,
+      };
+    }
     if (calls.length > MAX_TOOL_CALLS)
       return { reply: '本次查询涉及过多操作，请拆分为最多四项业务查询。', toolUsed: null };
     if (progress) progress.calls = calls;
@@ -1159,8 +1215,133 @@ class AIAgentService {
     }
     // Confirmation credentials are returned only to the requesting client.
     // A preview is rendered deterministically and never sent to another model call.
-    if (results.some(({ result }) => result.type === 'mutation_preview' || result.operationId)) {
+    if (
+      results.some(
+        ({ tool, result }) =>
+          MUTATION_TOOLS.has(tool) || result.type === 'mutation_preview' || result.operationId
+      )
+    ) {
       return { ...execution, reply: renderBusinessResultFallback(results) };
+    }
+    // A direct creation request may need a read before its write arguments are
+    // known. Permit one bounded creation-planning phase; ordinary read requests
+    // retain the tool-free summary, and credentials never reach another model.
+    if (
+      isMaterialCreateCommand(userPrompt) &&
+      calls.some((call) => call.function.name === 'query_materials') &&
+      !/BOM|复制|複製|克隆/iu.test(userPrompt)
+    ) {
+      if (results.some(({ result }) => !result.success) || results.length >= MAX_TOOL_CALLS) {
+        return { ...execution, reply: renderBusinessResultFallback(results) };
+      }
+      const currentPermissions = await PermissionService.getUserPermissions(user.id, true);
+      if (signal.aborted) throw signal.reason;
+      const creation = TOOLS.create_material;
+      const creationTools = PermissionUtils.hasAllPermissions(
+        currentPermissions,
+        creation.permissions
+      )
+        ? [
+            {
+              type: 'function',
+              function: {
+                name: 'create_material',
+                description: creation.description,
+                parameters: {
+                  type: 'object',
+                  properties: creation.fields,
+                  required: creation.required,
+                  additionalProperties: false,
+                },
+              },
+            },
+          ]
+        : [];
+      if (!creationTools.length) {
+        results.push({
+          tool: 'create_material',
+          args: null,
+          result: failure('当前账号没有物料新增权限', 'FORBIDDEN'),
+        });
+        return { ...executionEnvelope(results), reply: renderBusinessResultFallback(results) };
+      }
+      if (deadline - Date.now() <= 500 || signal.aborted) {
+        return { ...execution, reply: renderBusinessResultFallback(results) };
+      }
+      let continuation;
+      try {
+        continuation = await UnifiedAIClient.createChatCompletion({
+          serviceName: 'ERP Agent material creation',
+          messages: [
+            ...messages,
+            {
+              role: 'assistant',
+              content: cleanAgentReply(initial.content) || null,
+              tool_calls: calls,
+            },
+            ...results.map((item, index) => ({
+              role: 'tool',
+              tool_call_id: calls[index].id,
+              content: JSON.stringify(item.result),
+            })),
+            {
+              role: 'system',
+              content:
+                '当前用户明确要求新增物料编码，查询只是建档前的资料核验。请调用create_material生成预览，完整新型号必须保留所有后缀。只给型号时name可省略，由工具核验基础型号；有明确参考时传唯一编码。此工具已按账号权限提供，不能宣称只能查询。若确实缺少用户要求的业务信息，只询问所缺字段，禁止编造新增成功。',
+            },
+          ],
+          tools: creationTools,
+          temperature: 0.1,
+          timeoutMs: Math.min(45000, deadline - Date.now()),
+          retries: 2,
+          deadline,
+          signal,
+        });
+      } catch (error) {
+        if (signal.aborted && signal.reason?.code !== 'AI_DEADLINE_EXCEEDED') throw signal.reason;
+        logger.warn('AI物料建档规划未完成', { code: error.code });
+        return {
+          ...execution,
+          reply: `${renderBusinessResultFallback(results)}\n\n建档预览尚未生成，请重试新增请求。`,
+        };
+      }
+      const nextCalls = Array.isArray(continuation.toolCalls) ? continuation.toolCalls : [];
+      if (
+        nextCalls.length > MAX_TOOL_CALLS - results.length ||
+        nextCalls.some((call) => call.function.name !== 'create_material')
+      ) {
+        return {
+          ...execution,
+          reply: `${renderBusinessResultFallback(results)}\n\n本次建档规划超出操作范围，请拆分新增请求。`,
+        };
+      }
+      if (!nextCalls.length) {
+        return {
+          ...execution,
+          reply:
+            '物料查询已完成，尚未生成建档预览。请重新发送新增请求，包含完整新型号，以及物料名称或一个参考物料编码。',
+        };
+      }
+      if (progress) progress.calls = [...calls, ...nextCalls];
+      for (const call of nextCalls) {
+        if (signal.aborted || Date.now() >= deadline)
+          throw (
+            signal.reason ||
+            Object.assign(new Error('AI处理已达到时间上限'), {
+              code: 'AI_DEADLINE_EXCEEDED',
+              statusCode: 503,
+            })
+          );
+        let args;
+        try {
+          args = normalizeToolArguments(call.function.name, JSON.parse(call.function.arguments));
+        } catch {
+          args = null;
+        }
+        const result = await this.executeTool(call.function.name, args, executionReq);
+        results.push({ tool: call.function.name, args, result });
+      }
+      return { ...executionEnvelope(results), reply: renderBusinessResultFallback(results) };
     }
     const cleanedInitialContent = cleanAgentReply(initial.content) || null;
     const summaryMessages = [
@@ -1169,6 +1350,7 @@ class AIAgentService {
         role: 'system',
         content:
           '工具调用已经结束，请根据每项工具的success、status、approvalStatus和draftDerived如实总结。\n' +
+          '当前总结阶段不再调用工具，并不表示账号只有查询权限；只有工具返回FORBIDDEN才能声称缺少对应业务权限。\n' +
           '请根据上述返回的真实数据，用专业、严谨、清晰的自然中文向用户陈述建档或查询结果。\n' +
           '【销售订单格式特别要求】：若包含客户销售订单或交付跟踪数据（query_sales_orders），严禁输出大段原始未排版的 JSON，必须使用和 BOM 多级展开一样清晰美观的 Markdown 表格呈现订单信息及订单内部的产品/物料明细（表头包含：序号、物料编码、物料名称、规格型号、订货数量、单位、实时库存、单价、金额）！\n' +
           '【严厉禁令】：\n' +
