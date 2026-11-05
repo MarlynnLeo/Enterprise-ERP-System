@@ -8,6 +8,16 @@ import { applyAccessibleThemeColors } from '@/utils/themeContrast'
 const STORAGE_KEY = 'theme_settings'
 const DEFAULT_FONT_SIZE = 14
 const isThemeName = (name) => themes.some((theme) => theme.name === name)
+const semanticColors = ['primary', 'accent', 'success', 'warning', 'error', 'info']
+const paletteFamilies = ['module', 'ds']
+const paletteFamilyColors = ['blue', 'indigo', 'cyan', 'purple', 'green', 'red', 'yellow',
+  'teal', 'orange', 'pink', 'gray', 'slate']
+const correctedColorProperties = ['--color-primary-active', '--text-secondary', '--text-tertiary',
+  ...semanticColors.flatMap(name => [`--color-${name}-text`, `--color-on-${name}`]),
+  ...paletteFamilies.flatMap(family => paletteFamilyColors.map(name => `--${family}-${name}-text`))]
+const paletteInputProperties = ['--bg-primary', '--bg-secondary', '--bg-tertiary',
+  ...semanticColors.flatMap(name => [`--color-${name}`, `--color-${name}-bg`]),
+  ...paletteFamilies.flatMap(family => paletteFamilyColors.map(name => `--${family}-${name}`))]
 
 const readStoredSettings = () => {
   try {
@@ -52,18 +62,72 @@ let saveQueue = Promise.resolve()
 let sessionRequests = new AbortController()
 let loadedForUser = null
 let pendingUserLoad = null
+let appliedPalette = null
+
+const syncStyleProperty = (style, name, value) => {
+  if (style.getPropertyValue(name) === value && !style.getPropertyPriority(name)) return
+  if (value) style.setProperty(name, value)
+  else style.removeProperty(name)
+}
+
+const readPaletteSources = (root) => ({
+  inline: JSON.stringify(paletteInputProperties.map(name => [
+    root.style.getPropertyValue(name), root.style.getPropertyPriority(name)
+  ])),
+  className: root.className,
+  // Sheet identity changes when a link finishes loading; style text catches Vite/CSS updates.
+  sheets: [...root.ownerDocument.querySelectorAll('style, link[rel~="stylesheet"]')].map(node => ({
+    node,
+    sheet: node.sheet,
+    disabled: node.sheet?.disabled,
+    media: node.getAttribute('media'),
+    content: node.tagName === 'STYLE' ? node.textContent : node.getAttribute('href')
+  }))
+})
+
+const paletteSourcesMatch = (first, second) => first.inline === second.inline
+  && first.className === second.className && first.sheets.length === second.sheets.length
+  && first.sheets.every((sheet, index) => {
+    const next = second.sheets[index]
+    return sheet.node === next.node && sheet.sheet === next.sheet && sheet.disabled === next.disabled
+      && sheet.media === next.media && sheet.content === next.content
+  })
 
 const applyThemeToDOM = (settings) => {
   if (typeof document === 'undefined') return
   const root = document.documentElement
-  root.setAttribute('data-theme', settings.preset)
-  root.classList.remove('light', 'dark', 'van-theme-light', 'van-theme-dark')
-  root.classList.add('light', 'van-theme-light')
-  root.style.colorScheme = 'light'
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', settings.primaryColor)
-  root.style.setProperty('--font-size-base', `${settings.fontSize}px`)
-  root.style.setProperty('--color-primary', settings.primaryColor)
-  applyAccessibleThemeColors(root, settings.primaryColor, getTheme(settings.preset).preview.bg)
+  const paletteKey = `${settings.preset}:${settings.primaryColor}`
+  const paletteChanged = root !== appliedPalette?.root || paletteKey !== appliedPalette?.key
+    || root.getAttribute('data-theme') !== settings.preset
+    || root.classList.contains('dark') || root.classList.contains('van-theme-dark')
+
+  if (root.getAttribute('data-theme') !== settings.preset) root.setAttribute('data-theme', settings.preset)
+  for (const name of ['dark', 'van-theme-dark']) {
+    if (root.classList.contains(name)) root.classList.remove(name)
+  }
+  for (const name of ['light', 'van-theme-light']) {
+    if (!root.classList.contains(name)) root.classList.add(name)
+  }
+  syncStyleProperty(root.style, 'color-scheme', 'light')
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]')
+  if (themeColorMeta && themeColorMeta.getAttribute('content') !== settings.primaryColor) {
+    themeColorMeta.setAttribute('content', settings.primaryColor)
+  }
+  syncStyleProperty(root.style, '--font-size-base', `${settings.fontSize}px`)
+  syncStyleProperty(root.style, '--color-primary', settings.primaryColor)
+  const sources = readPaletteSources(root)
+  // Reuse the palette for matching preferences, while repairing every derived token.
+  if (paletteChanged || !paletteSourcesMatch(appliedPalette.sources, sources)) {
+    for (const name of correctedColorProperties) syncStyleProperty(root.style, name, '')
+    applyAccessibleThemeColors(root, settings.primaryColor, getTheme(settings.preset).preview.bg)
+    appliedPalette = {
+      root, key: paletteKey, sources,
+      corrections: correctedColorProperties.map(name => [name, root.style.getPropertyValue(name)])
+    }
+  }
+  for (const [name, value] of appliedPalette.corrections) {
+    syncStyleProperty(root.style, name, value)
+  }
 }
 
 export const useTheme = () => {

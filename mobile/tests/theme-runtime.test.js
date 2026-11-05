@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import api from '@/api'
 
@@ -8,6 +8,40 @@ const deferred = () => {
   let resolve, reject
   const promise = new Promise((accept, decline) => { resolve = accept; reject = decline })
   return { promise, resolve, reject }
+}
+
+const addPaletteStyles = () => {
+  const style = document.createElement('style')
+  style.dataset.testThemeCss = ''
+  style.textContent = `:root[data-theme="workspace"] {
+    --bg-primary: #F4F7FB; --bg-secondary: #FFFFFF; --bg-tertiary: #F1F5F9;
+    --text-secondary: #475569; --text-tertiary: #64748B;
+    --color-accent: #2563EB; --color-primary-bg: #E9EFFD;
+    --color-success: #059669; --color-success-bg: #ECFDF5;
+    --color-warning: #D97706; --color-warning-bg: #FFFBEB;
+    --color-error: #DC2626; --color-error-bg: #FEF2F2;
+    --color-info: #475569; --color-info-bg: #F1F5F9;
+    --module-green: #059669; --ds-gray: #64748B;
+  }`
+  document.head.append(style)
+  return style
+}
+
+const supportCustomPropertyPriorities = (style) => {
+  // jsdom 26 drops custom-property priorities; retain the browser's CSSOM behavior here.
+  const priorities = new Map()
+  const setProperty = style.setProperty.bind(style)
+  const removeProperty = style.removeProperty.bind(style)
+  const getPriority = style.getPropertyPriority.bind(style)
+  vi.spyOn(style, 'setProperty').mockImplementation((name, value, priority = '') => {
+    if (name.startsWith('--')) priorities.set(name, priority)
+    setProperty(name, value, priority)
+  })
+  vi.spyOn(style, 'removeProperty').mockImplementation((name) => {
+    priorities.delete(name)
+    return removeProperty(name)
+  })
+  vi.spyOn(style, 'getPropertyPriority').mockImplementation((name) => priorities.get(name) ?? getPriority(name))
 }
 
 describe('mobile theme runtime', () => {
@@ -22,6 +56,10 @@ describe('mobile theme runtime', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     themeModule = await import('@/composables/useTheme')
     themeModule.initTheme()
+  })
+
+  afterEach(() => {
+    document.querySelectorAll('style[data-test-theme-css]').forEach(style => style.remove())
   })
 
   test('uses the workspace palette color for state, DOM, cache and server settings', async () => {
@@ -185,5 +223,108 @@ describe('mobile theme runtime', () => {
     await themeModule.useTheme().setTheme('workspace', { settings: { primaryColor: '#fff' } })
     expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#2563EB')
     expect(document.documentElement.style.getPropertyValue('--color-on-primary')).toBe('#FFFFFF')
+  })
+
+  test('leaves the DOM unchanged when cached and server settings already match', async () => {
+    const mutations = []
+    const observer = new MutationObserver(records => mutations.push(...records))
+    observer.observe(document.documentElement, { attributes: true })
+    const computedStyle = vi.spyOn(globalThis, 'getComputedStyle')
+    api.get.mockResolvedValueOnce({ data: { preset: 'workspace', fontSize: 14 } })
+
+    try {
+      themeModule.initTheme()
+      await themeModule.useTheme().setTheme('workspace', { syncServer: false })
+      expect(await themeModule.loadThemeFromServer()).toBe(true)
+      await flushPromises()
+      expect(mutations).toHaveLength(0)
+      expect(computedStyle).not.toHaveBeenCalled()
+    } finally {
+      observer.disconnect()
+    }
+  })
+
+  test('updates a font preference without recalculating the unchanged palette', async () => {
+    const computedStyle = vi.spyOn(globalThis, 'getComputedStyle')
+    const onPrimary = document.documentElement.style.getPropertyValue('--color-on-primary')
+
+    await themeModule.useTheme().setTheme('workspace', { syncServer: false, settings: { fontSize: 18 } })
+
+    expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('18px')
+    expect(document.documentElement.style.getPropertyValue('--color-on-primary')).toBe(onPrimary)
+    expect(computedStyle).not.toHaveBeenCalled()
+  })
+
+  test('restores deleted and externally overridden contrast corrections without another palette read', async () => {
+    addPaletteStyles()
+    vi.resetModules()
+    themeModule = await import('@/composables/useTheme')
+    themeModule.initTheme()
+    const style = document.documentElement.style
+    const properties = ['--color-on-success', '--color-success-text', '--color-warning-text',
+      '--text-secondary', '--text-tertiary', '--module-green-text', '--ds-gray-text']
+    const expected = properties.map(name => [name, style.getPropertyValue(name)])
+    expect(expected.every(([, value]) => value)).toBe(true)
+    supportCustomPropertyPriorities(style)
+    const computedStyle = vi.spyOn(globalThis, 'getComputedStyle')
+
+    for (const [index, name] of properties.entries()) {
+      if (index % 2) style.removeProperty(name)
+      else style.setProperty(name, '#FF00FF', 'important')
+    }
+    await themeModule.useTheme().setTheme('workspace', { syncServer: false })
+
+    for (const [name, value] of expected) {
+      expect(style.getPropertyValue(name)).toBe(value)
+      expect(style.getPropertyPriority(name)).toBe('')
+    }
+    expect(computedStyle).not.toHaveBeenCalled()
+  })
+
+  test('clears external important priorities even when font and primary values match', async () => {
+    const style = document.documentElement.style
+    supportCustomPropertyPriorities(style)
+    style.setProperty('--font-size-base', '14px', 'important')
+    style.setProperty('--color-primary', '#2563EB', 'important')
+    style.setProperty('--color-on-primary', style.getPropertyValue('--color-on-primary'), 'important')
+    style.setProperty('color-scheme', 'light', 'important')
+    expect(style.getPropertyPriority('--font-size-base')).toBe('important')
+    const computedStyle = vi.spyOn(globalThis, 'getComputedStyle')
+
+    await themeModule.useTheme().setTheme('workspace', { syncServer: false })
+
+    for (const name of ['--font-size-base', '--color-primary', '--color-on-primary', 'color-scheme']) {
+      expect(style.getPropertyPriority(name)).toBe('')
+    }
+    expect(computedStyle).not.toHaveBeenCalled()
+  })
+
+  test('recalculates corrections when theme CSS becomes available after initial fallback rendering', async () => {
+    expect(document.documentElement.style.getPropertyValue('--color-success-text')).toBe('')
+    addPaletteStyles()
+    const computedStyle = vi.spyOn(globalThis, 'getComputedStyle')
+
+    await themeModule.useTheme().setTheme('workspace', { syncServer: false })
+
+    expect(document.documentElement.style.getPropertyValue('--color-success-text')).not.toBe('')
+    expect(document.documentElement.style.getPropertyValue('--text-secondary')).toBe('#475569')
+    expect(computedStyle).toHaveBeenCalledTimes(1)
+  })
+
+  test('refreshes the cached palette after an inline background or stylesheet change', async () => {
+    const themeCss = addPaletteStyles()
+    vi.resetModules()
+    themeModule = await import('@/composables/useTheme')
+    themeModule.initTheme()
+    const computedStyle = vi.spyOn(globalThis, 'getComputedStyle')
+
+    document.documentElement.style.setProperty('--bg-primary', '#FFFFFF')
+    await themeModule.useTheme().setTheme('workspace', { syncServer: false })
+    expect(computedStyle).toHaveBeenCalledTimes(1)
+    themeCss.textContent = themeCss.textContent.replace('#059669', '#166534')
+    await themeModule.useTheme().setTheme('workspace', { syncServer: false })
+    expect(computedStyle).toHaveBeenCalledTimes(2)
+    await themeModule.useTheme().setTheme('workspace', { syncServer: false, settings: { fontSize: 18 } })
+    expect(computedStyle).toHaveBeenCalledTimes(2)
   })
 })

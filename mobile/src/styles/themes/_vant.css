@@ -1,6 +1,26 @@
 /* Cross-theme Vant compatibility tokens. */
 :root,
 :root[data-theme] {
+  /* The default root is 16px; rem preserves Vant's sizes and follows font preferences. */
+  /* Preserve the readable minimum in CSS pixels on narrow screens. */
+  /* px-to-viewport-ignore-next */
+  --van-font-size-xs: max(12px, 0.625rem);
+  /* px-to-viewport-ignore-next */
+  --van-font-size-sm: max(12px, 0.75rem);
+  --van-font-size-md: 0.875rem;
+  --van-font-size-lg: 1rem;
+  /* px-to-viewport-ignore-next */
+  --van-line-height-xs: max(14px, 0.875rem);
+  --van-line-height-sm: 1.125rem;
+  --van-line-height-md: 1.25rem;
+  --van-line-height-lg: 1.375rem;
+  --van-cell-line-height: 1.5rem;
+  --van-dialog-header-line-height: 1.5rem;
+  --van-notice-bar-line-height: 1.5rem;
+  --van-field-error-message-font-size: var(--van-font-size-sm);
+  --van-field-word-limit-line-height: 1rem;
+  --van-tag-line-height: 1rem;
+
   --van-nav-bar-icon-color: var(--color-primary-text);
   --van-tabbar-item-active-color: var(--color-primary-text);
   --van-tag-plain-background: var(--bg-secondary);

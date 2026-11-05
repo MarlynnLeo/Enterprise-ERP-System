@@ -3,9 +3,18 @@ import { resolve } from 'node:path'
 import postcss from 'postcss'
 import { describe, expect, test } from 'vitest'
 import { getAccessibleTextColor } from '@/config/themePresets'
-import { collectRootTokens } from '../../scripts/check-theme-tokens.mjs'
+import { collectRootTokens, hasRuleDeclarations } from '../../scripts/check-theme-tokens.mjs'
 
 const readStyles = (name) => postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/assets/themes/pc', `${name}.css`), 'utf8'))
+const hexChannels = (color) => color.slice(1).match(/../g).map((channel) => parseInt(channel, 16))
+const luminance = (channels) => channels.map((channel) => {
+  const value = channel / 255
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+}).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0)
+const contrastRatio = (foreground, background) => {
+  const values = [luminance(foreground), luminance(background)].sort((left, right) => right - left)
+  return (values[0] + 0.05) / (values[1] + 0.05)
+}
 
 describe('classic theme component contracts', () => {
   test('input appearance does not bypass native disabled and validation states', () => {
@@ -60,6 +69,100 @@ describe('classic theme component contracts', () => {
         expect(getAccessibleTextColor(tokens.get(`--color-${type}${suffix}`))).toBe(text)
       }
     }
+  })
+
+  test('primary button white text remains readable across normal and hover gradient stops', () => {
+    const tokens = collectRootTokens([readStyles('workspace')], 'workspace')
+    const foreground = hexChannels(tokens.get('--color-on-primary'))
+    const background = hexChannels(tokens.get('--color-primary'))
+    for (const token of ['--theme-button-primary-image', '--theme-button-primary-hover-image']) {
+      for (const stop of tokens.get(token).matchAll(/rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/g)) {
+        const alpha = Number(stop[4])
+        const surface = background.map((channel, index) => channel * (1 - alpha) + Number(stop[index + 1]) * alpha)
+        expect(contrastRatio(foreground, surface), `${token}: ${stop[0]}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+
+  test('shared labels and navigation text do not bypass configured font sizes', () => {
+    const shared = readStyles('theme-components')
+    const dialog = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/assets/dialog-system.css'), 'utf8'))
+    const navigation = fs.readFileSync(resolve(process.cwd(), 'src/components/layout/WorkspaceNavigation.vue'), 'utf8')
+    const navigationStyles = postcss.parse(navigation.match(/<style[^>]*>([\s\S]*?)<\/style>/)[1])
+    const violations = []
+    for (const styles of [shared, dialog, navigationStyles]) {
+      styles.walkRules((rule) => {
+        if (!/\.(?:el-form-item__label|el-dropdown-menu__item|el-divider__text|stat-label|stat-title|stat-card__label|favorite-label|favorite-add-btn|workspace-panel__count-badge)\b/.test(rule.selector)) return
+        if (/icon/.test(rule.selector)) return
+        rule.walkDecls('font-size', (decl) => {
+          if (/^\d+px$/.test(decl.value)) violations.push(`${rule.selector}: ${decl.value}`)
+        })
+      })
+    }
+    expect(violations).toEqual([])
+  })
+
+  test('selected rail modules retain visible keyboard focus on their light surface', () => {
+    const tokens = collectRootTokens([readStyles('workspace')], 'workspace')
+    const layout = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/views/workspace-layout.css'), 'utf8'))
+    let focusToken
+    layout.walkRules((rule) => {
+      if (rule.selector !== '.workspace-layout .workspace-module:focus-visible') return
+      rule.walkDecls('outline', (decl) => { focusToken = decl.value.match(/var\((--[\w-]+)\)/)[1] })
+    })
+    readStyles('workspace').walkRules((rule) => {
+      if (!rule.selector.includes('.workspace-module.is-selected:focus-visible')) return
+      rule.walkDecls('outline-color', (decl) => { focusToken = decl.value.match(/var\((--[\w-]+)\)/)[1] })
+    })
+    expect(contrastRatio(hexChannels(tokens.get(focusToken)), hexChannels(tokens.get('--color-bg-base')))).toBeGreaterThanOrEqual(3)
+  })
+
+  test('selected dropdown and tab colors preserve disabled options', () => {
+    const violations = []
+    for (const name of ['theme-compat', 'theme-components', 'workspace']) {
+      readStyles(name).walkRules((rule) => {
+        for (const selector of rule.selectors) {
+          if (!/\.el-(?:select-dropdown__item|dropdown-menu__item|tabs__item)/.test(selector) || !/is-(?:selected|active)/.test(selector)) continue
+          if (!selector.includes(':not(.is-disabled)')) violations.push(`${name}: ${selector}`)
+        }
+      })
+    }
+    expect(violations).toEqual([])
+  })
+
+  test('Element Plus typography resolves through the configured theme scale', () => {
+    const tokens = collectRootTokens([readStyles('theme-compat'), readStyles('workspace')], 'workspace')
+    for (const [native, theme] of [
+      ['--el-font-size-extra-small', '--font-size-xs'],
+      ['--el-font-size-small', '--font-size-sm'],
+      ['--el-font-size-base', '--font-size-base'],
+      ['--el-font-size-medium', '--font-size-lg'],
+      ['--el-font-size-large', '--font-size-xl'],
+      ['--el-font-size-extra-large', '--font-size-xxl']
+    ]) expect(tokens.get(native), native).toBe(`var(${theme})`)
+
+    const compat = readStyles('theme-compat')
+    expect(hasRuleDeclarations(compat, '[data-theme] .el-dialog', {
+      '--el-dialog-content-font-size': 'var(--el-font-size-base)'
+    })).toBe(true)
+    expect(hasRuleDeclarations(compat, '[data-theme] .el-form-item', {
+      '--font-size': 'var(--el-font-size-base)'
+    })).toBe(true)
+    expect(hasRuleDeclarations(compat, '[data-theme] .el-form-item--small', {
+      '--font-size': 'var(--el-font-size-extra-small)'
+    })).toBe(true)
+    expect(hasRuleDeclarations(compat, '[data-theme] .el-form-item__error', {
+      'font-size': 'var(--el-font-size-extra-small)'
+    })).toBe(true)
+  })
+
+  test('scaled and wrapped dialog validation messages reserve their own layout space', () => {
+    expect(hasRuleDeclarations(readStyles('workspace'), ':root[data-theme="workspace"] .el-dialog .el-form-item__error:not(.el-form-item__error--inline)', {
+      position: 'static',
+      'flex-basis': '100%',
+      'line-height': 'var(--line-height-base)',
+      'overflow-wrap': 'anywhere'
+    })).toBe(true)
   })
 
   test('control borders remain owned by Element Plus validation and focus states', () => {

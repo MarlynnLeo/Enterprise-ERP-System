@@ -336,7 +336,9 @@ const selectModule = (menu) => {
   display: flex;
   align-items: center;
   border-radius: 6px;
-  transition: all var(--transition-fast, 0.15s) ease;
+  transition: background-color var(--transition-fast, 0.15s) ease,
+    border-color var(--transition-fast, 0.15s) ease,
+    color var(--transition-fast, 0.15s) ease;
 }
 
 .favorite-item-link {
@@ -409,7 +411,7 @@ const selectModule = (menu) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--font-size-sm, 13px);
   line-height: 1.4;
   text-align: left;
 }
@@ -431,7 +433,9 @@ const selectModule = (menu) => {
   font-size: 12px;
   cursor: pointer;
   opacity: 0;
-  transition: all var(--transition-fast, 0.15s) ease;
+  transition: opacity var(--transition-fast, 0.15s) ease,
+    background-color var(--transition-fast, 0.15s) ease,
+    color var(--transition-fast, 0.15s) ease;
 }
 
 .favorite-node:hover .favorite-remove-btn,
@@ -457,9 +461,12 @@ const selectModule = (menu) => {
   border-radius: 6px;
   cursor: pointer;
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--font-size-xs, 12px);
   padding: 0 12px;
-  transition: all var(--transition-fast, 0.15s) ease;
+  transition: background-color var(--transition-fast, 0.15s) ease,
+    border-color var(--transition-fast, 0.15s) ease,
+    color var(--transition-fast, 0.15s) ease,
+    transform var(--transition-fast, 0.15s) ease;
 }
 
 .favorite-add-btn:hover {
@@ -484,7 +491,7 @@ const selectModule = (menu) => {
 }
 
 .workspace-panel__count-badge {
-  font-size: 11px;
+  font-size: var(--font-size-xs, 12px);
   color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 12%, transparent);
   padding: 1px 6px;
@@ -504,7 +511,8 @@ const selectModule = (menu) => {
   justify-content: center;
   font-size: 13px;
   cursor: pointer;
-  transition: all var(--transition-fast, 0.15s) ease;
+  transition: background-color var(--transition-fast, 0.15s) ease,
+    color var(--transition-fast, 0.15s) ease;
 }
 
 .workspace-panel__config-btn:hover {

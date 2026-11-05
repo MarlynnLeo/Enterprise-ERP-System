@@ -198,8 +198,9 @@
   --theme-status-info-color: var(--color-info-dark);
   --workspace-rail-bg: linear-gradient(180deg, #1E3A8A 0%, #1E40AF 52%, #1D4ED8 100%);
   --workspace-rail-text: #FFFFFF;
-  --theme-button-primary-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0) 100%);
-  --theme-button-primary-hover-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 100%);
+  /* 白色叠层保持克制，最浅渐变端的白字仍满足 4.5:1 对比度。 */
+  --theme-button-primary-image: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0) 100%);
+  --theme-button-primary-hover-image: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 100%);
   --theme-button-success-image: none;
   --theme-button-success-hover-image: none;
   --theme-button-warning-image: none;
@@ -789,6 +790,11 @@
   outline-offset: 2px;
 }
 
+/* 已选模块使用浅色表面，内描边改用主色以免白色焦点环消失。 */
+:root[data-theme="workspace"] .workspace-layout .workspace-module.is-selected:focus-visible {
+  outline-color: var(--color-primary);
+}
+
 :root[data-theme="workspace"] .el-tag {
   height: max(22px, calc(var(--font-size-base) + 8px));
   padding: 0 8px;
@@ -813,8 +819,8 @@
 :root[data-theme="workspace"] .el-progress-bar__outer,
 :root[data-theme="workspace"] .el-progress-bar__inner { border-radius: 4px !important; }
 :root[data-theme="workspace"] .el-popper.is-light { box-shadow: var(--workspace-floating-shadow); border-radius: var(--radius-md) !important; }
-:root[data-theme="workspace"] .el-select-dropdown__item.is-selected,
-:root[data-theme="workspace"] .el-dropdown-menu__item.is-active { color: var(--color-primary-dark-2) !important; font-weight: 600; }
+:root[data-theme="workspace"] .el-select-dropdown__item.is-selected:not(.is-disabled),
+:root[data-theme="workspace"] .el-dropdown-menu__item.is-active:not(.is-disabled) { color: var(--color-primary-dark-2) !important; font-weight: 600; }
 
 /* 表格脚部、工具条和分页器 */
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) :is(.table-header, .table-toolbar, .data-toolbar) {
@@ -919,7 +925,7 @@
 }
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) :is(.ai-tabs, .settings-tabs, .el-tabs--border-card) > .el-tabs__content { padding: 10px 12px !important; }
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .el-tabs__header { margin-bottom: 8px; }
-:root[data-theme="workspace"] .module-page:not(.dashboard-page) .el-tabs__item.is-active { color: var(--color-primary-dark-2) !important; font-weight: 600; }
+:root[data-theme="workspace"] .module-page:not(.dashboard-page) .el-tabs__item.is-active:not(.is-disabled) { color: var(--color-primary-dark-2) !important; font-weight: 600; }
 
 /* 弹窗 */
 :root[data-theme="workspace"] .el-dialog .el-dialog__header {
@@ -946,6 +952,13 @@
   background: var(--color-bg-page);
 }
 :root[data-theme="workspace"] .el-dialog .el-form-item { margin-bottom: 16px; }
+/* 提示参与字段布局，放大字号或换行时会自动留出空间，不覆盖下一字段。 */
+:root[data-theme="workspace"] .el-dialog .el-form-item__error:not(.el-form-item__error--inline) {
+  position: static;
+  flex-basis: 100%;
+  line-height: var(--line-height-base);
+  overflow-wrap: anywhere;
+}
 :root[data-theme="workspace"] .el-dialog .el-descriptions__cell { padding: 6px 10px !important; }
 :root[data-theme="workspace"] .data-card .erp-empty-state { padding: 16px 8px; }
 :root[data-theme="workspace"] .data-card .el-empty { padding: 16px 0; }

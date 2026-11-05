@@ -16,6 +16,8 @@
 
 /* Platform sizing only. Page/card/button UI is defined inside each page. */
 :root[data-theme] {
+  /* A navigation bar keeps its touch height in portrait and landscape. */
+  /* px-to-viewport-ignore-next */
   --van-nav-bar-height: 48px;
   --app-nav-bar-height: calc(var(--van-nav-bar-height) + var(--safe-area-top, 0px));
 }

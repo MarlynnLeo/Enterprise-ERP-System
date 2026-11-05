@@ -717,7 +717,7 @@
 
 [data-theme] .el-dropdown-menu__item {
   border-radius: var(--radius-md, 8px) !important;
-  font-size: 13px !important;
+  font-size: var(--font-size-sm, 13px) !important;
   transition:
     background-color var(--transition-fast, 0.15s) var(--transition-timing, ease),
     color var(--transition-fast, 0.15s) var(--transition-timing, ease);
@@ -734,8 +734,8 @@
   transform: none !important;
 }
 
-[data-theme] .language-dropdown .el-dropdown-menu__item.is-active,
-[data-theme] .el-dropdown-menu__item.is-active {
+[data-theme] .language-dropdown .el-dropdown-menu__item.is-active:not(.is-disabled),
+[data-theme] .el-dropdown-menu__item.is-active:not(.is-disabled) {
   background: var(
     --color-primary-light-9,
     color-mix(in srgb, var(--color-primary) 12%, transparent)
@@ -789,7 +789,7 @@
 [data-theme] .el-form-item__label {
   color: var(--color-text-secondary) !important;
   font-weight: 600 !important;
-  font-size: 13px !important;
+  font-size: var(--font-size-sm, 13px) !important;
 }
 
 [data-theme] .el-date-picker .el-picker-panel__link-btn {
@@ -938,7 +938,7 @@
 [data-theme] .stat-card .stat-title,
 [data-theme] .stat-card .stat-card__label {
   font-weight: 600 !important;
-  font-size: 12px !important;
+  font-size: var(--font-size-xs, 12px) !important;
 }
 
 /* ==================================================================
@@ -1001,7 +1001,7 @@
   background: transparent !important;
   background-color: transparent !important;
   padding: 0 14px !important;
-  font-size: 13px !important;
+  font-size: var(--font-size-sm, 13px) !important;
   font-weight: 600 !important;
   color: var(--color-text-primary, var(--el-text-color-primary, #334155)) !important;
   white-space: nowrap !important;

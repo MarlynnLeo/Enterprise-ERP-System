@@ -138,6 +138,9 @@ export default defineConfig(({ mode }) => {
       }
     },
     optimizeDeps: {
+      // Audit captures under output/ are artifacts, not application entries.
+      // Scanning them can fail on imports from pages that no longer exist.
+      entries: ['index.html'],
       include: [
         'dompurify',
         'dayjs',

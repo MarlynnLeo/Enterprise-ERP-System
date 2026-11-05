@@ -54,9 +54,9 @@
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { loadThemeFromServer, useTheme } from '@/composables/useTheme'
+import { useTheme } from '@/composables/useTheme'
 import { getTheme } from '@/config/themes'
 
 const router = useRouter()
@@ -92,11 +92,7 @@ const colorPalette = computed(() => {
   ]
 })
 
-// 返回
-onMounted(() => {
-  loadThemeFromServer().catch(() => {})
-})
-
+// Preferences are loaded once per account by the navigation guard.
 const goBack = () => {
   router.back()
 }
@@ -115,7 +111,7 @@ const goBack = () => {
   align-items: center;
   justify-content: space-between;
   flex: 0 0 auto;
-  min-height: calc(48px + var(--safe-area-top, 0px));
+  min-height: var(--app-nav-bar-height);
   margin: 0;
   padding: var(--safe-area-top, 0px) 12px 0;
   background: var(--bg-secondary);

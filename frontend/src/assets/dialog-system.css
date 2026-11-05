@@ -54,10 +54,11 @@
   margin: 0 !important;
 }
 
-/* ---------- view / form 限高可滚动 ---------- */
+/* ---------- view / form / preview 限高可滚动 ---------- */
 .el-dialog.app-dialog--modal:not(.is-fullscreen),
 .el-dialog.app-dialog--form:not(.is-fullscreen),
-.el-dialog.app-dialog--view:not(.is-fullscreen) {
+.el-dialog.app-dialog--view:not(.is-fullscreen),
+.el-dialog.app-dialog--preview:not(.is-fullscreen) {
   display: flex;
   flex-direction: column;
   max-height: var(--app-dialog-modal-max-height);
@@ -69,13 +70,16 @@
 .el-dialog.app-dialog--form:not(.is-fullscreen) .el-dialog__header,
 .el-dialog.app-dialog--form:not(.is-fullscreen) .el-dialog__footer,
 .el-dialog.app-dialog--view:not(.is-fullscreen) .el-dialog__header,
-.el-dialog.app-dialog--view:not(.is-fullscreen) .el-dialog__footer {
+.el-dialog.app-dialog--view:not(.is-fullscreen) .el-dialog__footer,
+.el-dialog.app-dialog--preview:not(.is-fullscreen) .el-dialog__header,
+.el-dialog.app-dialog--preview:not(.is-fullscreen) .el-dialog__footer {
   flex-shrink: 0;
 }
 
 .el-dialog.app-dialog--modal:not(.is-fullscreen) .el-dialog__body,
 .el-dialog.app-dialog--form:not(.is-fullscreen) .el-dialog__body,
-.el-dialog.app-dialog--view:not(.is-fullscreen) .el-dialog__body {
+.el-dialog.app-dialog--view:not(.is-fullscreen) .el-dialog__body,
+.el-dialog.app-dialog--preview:not(.is-fullscreen) .el-dialog__body {
   flex: 1 1 auto;
   min-height: var(--app-dialog-content-min-height, 180px);
   max-height: var(--app-dialog-modal-body-max-height);
@@ -303,7 +307,8 @@
 }
 
 @media (max-height: 600px) {
-  .el-dialog.app-dialog--modal:not(.is-fullscreen) .el-dialog__body {
+  .el-dialog.app-dialog--modal:not(.is-fullscreen) .el-dialog__body,
+  .el-dialog.app-dialog--preview:not(.is-fullscreen) .el-dialog__body {
     min-height: 0;
   }
 }
@@ -328,6 +333,6 @@
   border: none !important;
   color: var(--color-text-primary, var(--el-text-color-primary, #334155)) !important;
   font-weight: 600 !important;
-  font-size: 13px !important;
+  font-size: var(--font-size-sm, 13px) !important;
   padding: 0 12px !important;
 }

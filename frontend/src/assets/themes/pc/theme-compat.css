@@ -184,6 +184,16 @@
   --shadow-glow-danger: none;
 }
 
+/* 原生组件按主题字阶缩放；提高根选择器优先级以保留异步组件 CSS 加载后的映射。 */
+:root[data-theme] {
+  --el-font-size-extra-small: var(--font-size-xs);
+  --el-font-size-small: var(--font-size-sm);
+  --el-font-size-base: var(--font-size-base);
+  --el-font-size-medium: var(--font-size-lg);
+  --el-font-size-large: var(--font-size-xl);
+  --el-font-size-extra-large: var(--font-size-xxl);
+}
+
 /* 浅主色：主按钮用深字；深主色：主按钮用白字 */
 :root,
 :root[data-theme="default"],
@@ -894,6 +904,7 @@
 
 /* 对话框视觉 token：不写 max-height/width/margin（布局由 dialog-system.css 负责） */
 [data-theme] .el-dialog {
+  --el-dialog-content-font-size: var(--el-font-size-base);
   background: var(--theme-dialog-bg);
   border: 1px solid var(--theme-dialog-border);
   box-shadow: var(--theme-dialog-shadow);
@@ -996,6 +1007,18 @@
 /* ======================================================
    el-form - 暗色主题兜底
    ====================================================== */
+[data-theme] .el-form-item {
+  --font-size: var(--el-font-size-base);
+}
+
+[data-theme] .el-form-item--small {
+  --font-size: var(--el-font-size-extra-small);
+}
+
+[data-theme] .el-form-item__error {
+  font-size: var(--el-font-size-extra-small);
+}
+
 [data-theme] .el-form-item__label {
   color: var(--color-text-regular);
 }
