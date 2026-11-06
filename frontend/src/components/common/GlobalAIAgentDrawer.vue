@@ -1,7 +1,12 @@
 <template>
   <div class="global-ai-agent-container">
     <!-- 1. 全局右下角常驻动态卡通可爱宠物 (Kopi Cat AI 伴随萌宠) -->
-    <CutePetCopilotTrigger :is-open="drawerVisible" :is-thinking="loading" @click="toggleDrawer" />
+    <CutePetCopilotTrigger
+      v-if="!isAiWorkspace"
+      :is-open="drawerVisible"
+      :is-thinking="loading"
+      @click="toggleDrawer"
+    />
 
     <!-- 2. 全站伴随抽屉 (OpenMuse 工业级 Copilot Side Drawer) -->
     <el-drawer
@@ -219,8 +224,8 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { Close, Delete, Promotion, FullScreen } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useAiChatSurface } from '@/composables/useAiChatSurface';
@@ -234,7 +239,12 @@ import { AI_QUICK_PROMPTS, resolveWebAiRoute } from '@/utils/aiAgentPresentation
 import { isAiSessionRevoked } from '@/utils/aiOperationSession';
 
 const router = useRouter();
+const route = useRoute();
+const isAiWorkspace = computed(() => route.name === 'aiAgentAssistant');
 const drawerVisible = ref(false);
+watch(isAiWorkspace, (active) => {
+  if (active) drawerVisible.value = false;
+}, { flush: 'sync' });
 const {
   aiAgent,
   maxMessageLength,

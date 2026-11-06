@@ -9,6 +9,7 @@ import { useAiAgentStore } from '@/stores/aiAgent';
 
 const mocks = vi.hoisted(() => ({
   auth: null,
+  route: null,
   generation: 1,
   chat: vi.fn(),
   operationConfirm: vi.fn(),
@@ -32,7 +33,10 @@ vi.mock('@/api/aiAgent', () => ({
     clearHistory: mocks.historyClear,
   },
 }));
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }));
+vi.mock('vue-router', () => ({
+  useRoute: () => mocks.route,
+  useRouter: () => ({ push: mocks.push }),
+}));
 vi.mock('element-plus', () => ({
   ElMessage: { error: mocks.error, success: mocks.success },
   ElMessageBox: { confirm: mocks.confirm },
@@ -135,6 +139,7 @@ beforeEach(() => {
   pinia = createPinia();
   setActivePinia(pinia);
   mocks.generation = 1;
+  mocks.route = reactive({ name: 'inventory-stock', path: '/inventory/stock' });
   mocks.auth = reactive({
     user: { id: 1, realName: '操作员' },
     realName: '操作员',
