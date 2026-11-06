@@ -5,6 +5,7 @@ const { mapKeysToSnake } = require('../../utils/fieldMap');
 const { softDelete } = require('../../utils/softDelete');
 const { getRequestActorLabel } = require('../../utils/userUtils');
 const { normalizeId } = require('../../utils/safeParseId');
+const { buildWorkbenchRevision } = require('../../utils/workbenchRevision');
 const {
   normalizePurchaseDate,
   normalizeRequisitionMaterials,
@@ -46,31 +47,57 @@ async function findSourceRequisition(connection, source, lock = false) {
 
 const PurchaseRequisitionService = {
   async getById(id, connection = pool) {
-    const [rows] = await connection.execute(
-      `SELECT id, requisition_number, request_date, requester, contract_code, real_name,
-              remarks, status, source_type, source_id, source_material_id, created_at,
-              updated_at, deleted_at
-       FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL`,
-      [id]
-    );
-    if (!rows.length) return null;
-    const [items] = await connection.execute(
-      `SELECT ri.*, m.specs AS material_specs, m.supplier_id, s.name AS supplier_name
+    const ownsConnection = connection === pool;
+    const readConnection = ownsConnection ? await pool.getConnection() : connection;
+    let transactionStarted = false;
+    try {
+      if (ownsConnection) {
+        await readConnection.beginTransaction();
+        transactionStarted = true;
+      }
+      const [rows] = await readConnection.execute(
+        'SELECT * FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR SHARE',
+        [id]
+      );
+      let record = null;
+      if (rows.length) {
+        const [items] = await readConnection.execute(
+          `SELECT ri.*, m.specs AS material_specs,
+              m.supplier_id AS resolved_supplier_id, s.name AS resolved_supplier_name
        FROM purchase_requisition_items ri
        LEFT JOIN materials m ON ri.material_id = m.id
        LEFT JOIN suppliers s ON m.supplier_id = s.id
-       WHERE ri.requisition_id = ? ORDER BY ri.id`,
-      [id]
-    );
-    return {
-      ...rows[0],
-      materials: items.map((item) => ({
-        ...item,
-        specification: item.material_specs || item.specification || '',
-        supplier_id: item.supplier_id || null,
-        supplier_name: item.supplier_name || '暂无设置供应商',
-      })),
-    };
+       WHERE ri.requisition_id = ? ORDER BY ri.id FOR SHARE`,
+          [id]
+        );
+        record = {
+          ...rows[0],
+          workbenchRevision: buildWorkbenchRevision('purchase-requisition', rows[0], items),
+          materials: items.map((item) => ({
+            ...item,
+            specification: item.material_specs || item.specification || '',
+            supplier_id:
+              (Object.hasOwn(item, 'resolved_supplier_id')
+                ? item.resolved_supplier_id
+                : item.supplier_id) || null,
+            supplier_name:
+              (Object.hasOwn(item, 'resolved_supplier_name')
+                ? item.resolved_supplier_name
+                : item.supplier_name) || '暂无设置供应商',
+          })),
+        };
+      }
+      if (ownsConnection) {
+        await readConnection.commit();
+        transactionStarted = false;
+      }
+      return record;
+    } catch (error) {
+      if (transactionStarted) await readConnection.rollback();
+      throw error;
+    } finally {
+      if (ownsConnection) readConnection.release();
+    }
   },
 
   async create(input, request, { connection: externalConnection } = {}) {
@@ -234,7 +261,7 @@ const PurchaseRequisitionService = {
       if (requisition.status !== 'draft')
         throw purchaseValidationError('只能删除草稿状态的采购申请');
       const [orders] = await connection.execute(
-        "SELECT id FROM purchase_orders WHERE requisition_id = ? AND deleted_at IS NULL AND status <> 'cancelled' LIMIT 1 FOR UPDATE",
+        "SELECT id FROM purchase_orders WHERE requisition_id = ? AND deleted_at IS NULL AND (status IS NULL OR status <> 'cancelled') LIMIT 1 FOR UPDATE",
         [requisition.id]
       );
       if (orders.length) throw purchaseValidationError('采购申请已关联采购订单，不能删除');

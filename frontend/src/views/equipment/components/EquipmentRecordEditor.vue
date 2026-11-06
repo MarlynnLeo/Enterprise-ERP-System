@@ -209,6 +209,17 @@ const submit = async () => {
     ElMessage.error('请填写执行人和处理结果')
     return
   }
+  if (isMaintenance.value && form.nextMaintenanceDate) {
+    const maintenanceDate = props.record.maintenanceDate?.slice(0, 10)
+    if (maintenanceDate && form.nextMaintenanceDate < maintenanceDate) {
+      ElMessage.error('下次保养日期不能早于本次保养日期')
+      return
+    }
+    if (form.status === 'completed' && form.completedDate && form.nextMaintenanceDate < form.completedDate) {
+      ElMessage.error('下次保养日期不能早于完成日期')
+      return
+    }
+  }
   submitting.value = true
   try {
     if ((await formRef.value?.validate()) === false) return

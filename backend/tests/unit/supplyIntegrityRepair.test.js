@@ -26,6 +26,7 @@ const fieldMap = {
   toNumber: (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback,
 };
 const inventoryMaps = load('src/utils/inventory/inventoryFieldMap.js', { '../fieldMap': fieldMap });
+const bomQuantity = load('src/utils/bomQuantity.js', {});
 const { INVENTORY_CHECK_TRANSITIONS } = load('src/constants/statusRegistry.js', {
   './purchaseConstants': load('src/constants/purchaseConstants.js', {}),
   './systemConstants': load('src/constants/systemConstants.js', {}),
@@ -288,6 +289,9 @@ function ecnFixture(items = [change()], options = {}) {
   const bomService = load('src/services/bomService.js', {
     '../config/db': { pool }, '../utils/logger': { logger }, './business/DLQService': {},
     './BomExplosionService': service,
+    '../utils/bomQuantity': bomQuantity,
+    '../utils/safeParseId': require('../../src/utils/safeParseId'),
+    '../utils/workbenchRevision': require('../../src/utils/workbenchRevision'),
     '../utils/softDelete': { softDelete: async (executor, _table, _key, id) => {
       if (executor !== conn) throw new Error('BOM delete escaped its transaction');
       if (options.failSoftDelete) throw new Error('soft delete unavailable');

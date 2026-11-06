@@ -4,27 +4,10 @@
  */
 const { logger } = require('../../utils/logger');
 const Decimal = require('decimal.js');
-
-const INCOME_TYPES = [
-  '存款',
-  '转入',
-  '利息',
-  '收入',
-  'income',
-  'deposit',
-  'transfer_in',
-  'interest',
-];
-const EXPENSE_TYPES = [
-  '取款',
-  '转出',
-  '费用',
-  '支出',
-  'expense',
-  'withdrawal',
-  'transfer_out',
-  'fee',
-];
+const {
+  BANK_INFLOW_TYPES: INCOME_TYPES,
+  BANK_OUTFLOW_TYPES: EXPENSE_TYPES,
+} = require('../../utils/finance/bankTransactionTypes');
 
 class BankBalanceService {
   /**

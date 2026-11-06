@@ -1,5 +1,47 @@
 <template>
   <div class="ai-receipt-details">
+    <section v-if="receipt.mutationDetails?.title" class="tool-mutation-summary" aria-label="已保存业务结果">
+      <h4>{{ receipt.mutationDetails.title }}</h4>
+      <ol v-if="receipt.mutationDetails.materials.length" class="result-rows mutation-materials">
+        <li v-for="material in receipt.mutationDetails.materials.slice(0, 1)" :key="material.key">
+          <strong class="material-role">{{ material.label }}</strong>
+          <dl class="result-fields"><div v-for="(field, index) in material.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+          <div v-if="material.code" class="code-actions">
+            <button type="button" class="tool-copy-code" :aria-label="`复制${material.codeLabel || '编码'} ${material.code}`" @click.stop="$emit('copy-code', material.code)">复制{{ material.codeLabel || '编码' }}</button>
+            <button type="button" class="tool-select-code" :aria-label="`填入下一问 ${material.code}`" @click.stop="$emit('select-code', material.code)">填入下一问</button>
+          </div>
+        </li>
+      </ol>
+      <p v-for="(warning, index) in receipt.mutationDetails.warnings" :key="index" class="detail-scope mutation-warning">{{ warning }}</p>
+      <details v-if="receipt.mutationDetails.materials.length > 1 || receipt.mutationDetails.facts.length || receipt.mutationDetails.sections.length" class="tool-mutation-details" :class="{ 'tool-mutation-items': receipt.mutationDetails.sections.length }">
+        <summary>查看已保存的业务明细</summary>
+        <ol v-if="receipt.mutationDetails.materials.length > 1" class="result-rows mutation-materials">
+          <li v-for="material in receipt.mutationDetails.materials.slice(1)" :key="material.key">
+            <strong class="material-role">{{ material.label }}</strong>
+            <dl class="result-fields"><div v-for="(field, index) in material.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+            <div v-if="material.code" class="code-actions">
+              <button type="button" class="tool-copy-code" :aria-label="`复制${material.codeLabel || '编码'} ${material.code}`" @click.stop="$emit('copy-code', material.code)">复制{{ material.codeLabel || '编码' }}</button>
+              <button type="button" class="tool-select-code" :aria-label="`填入下一问 ${material.code}`" @click.stop="$emit('select-code', material.code)">填入下一问</button>
+            </div>
+          </li>
+        </ol>
+        <dl v-if="receipt.mutationDetails.facts.length" class="result-fields mutation-facts"><div v-for="(field, index) in receipt.mutationDetails.facts" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+        <p v-if="receipt.mutationDetails.scope" class="detail-scope">{{ receipt.mutationDetails.scope }}</p>
+        <section v-for="section in receipt.mutationDetails.sections" :key="section.key" class="query-section">
+          <h4>{{ section.title }}（{{ section.rows.length }} 条）</h4>
+          <ol class="result-rows">
+            <li v-for="row in section.rows" :key="row.key" class="tool-mutation-row">
+              <dl class="result-fields"><div v-for="(field, index) in row.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+              <div v-if="row.code" class="code-actions">
+                <button type="button" class="tool-copy-code" :aria-label="`复制编码 ${row.code}`" @click.stop="$emit('copy-code', row.code)">复制编码</button>
+                <button type="button" class="tool-select-code" :aria-label="`填入下一问 ${row.code}`" @click.stop="$emit('select-code', row.code)">填入下一问</button>
+              </div>
+            </li>
+          </ol>
+        </section>
+      </details>
+    </section>
+
     <div v-if="receipt.previewItems?.length" class="tool-preview-items">
       <table>
         <caption>提交前明细（{{ receipt.previewItems.length }} 项）</caption>
@@ -38,7 +80,7 @@
           <li v-for="row in section.rows" :key="row.key" class="tool-query-row">
             <dl class="result-fields"><div v-for="(field, index) in row.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
             <div v-if="row.code" class="code-actions">
-              <button type="button" class="tool-copy-code" :aria-label="`复制编码 ${row.code}`" @click.stop="$emit('copy-code', row.code)">复制编码</button>
+              <button type="button" class="tool-copy-code" :aria-label="`复制${row.codeLabel || '编码'} ${row.code}`" @click.stop="$emit('copy-code', row.code)">复制{{ row.codeLabel || '编码' }}</button>
               <button type="button" class="tool-select-code" :aria-label="`填入下一问 ${row.code}`" @click.stop="$emit('select-code', row.code)">填入下一问</button>
             </div>
           </li>
@@ -61,6 +103,8 @@
   th, td { padding: 6px; border: 1px solid var(--border-subtle, #e2e8f0); overflow-wrap: anywhere; }
   th { background: var(--bg-tertiary, #f1f5f9); }
   .tool-query-results, .tool-candidates { margin: 8px 0; font-size: 12px; }
+  .tool-mutation-summary { margin: 8px 0; font-size: 12px; }
+  .material-role { color: var(--text-secondary, #64748b); }
   summary { cursor: pointer; color: var(--primary-color, #2563eb); font-weight: 600; padding: 6px 0; }
   h4 { font-size: 12px; margin: 8px 0 4px; }
   .detail-scope { color: var(--text-secondary, #64748b); margin: 4px 0 8px; line-height: 1.5; }

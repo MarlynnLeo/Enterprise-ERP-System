@@ -1,103 +1,116 @@
 <template>
-  <AppDialog
+  <component
+    :is="embedded ? AiWorkbenchFormFrame : AppDialog"
     :model-value="modelValue"
     @update:model-value="handleVisibilityChange"
-    :title="title"
+    :title="embedded ? '编辑BOM明细' : title"
     mode="form"
     :width="BOM_DIALOG_WIDTH"
-    :show-close="!submitting"
+    :show-close="!embedded && !submitting"
     :close-on-click-modal="!submitting"
     :close-on-press-escape="!submitting"
     @close="handleClose"
     @closed="!modelValue && resetForm()"
   >
-    <el-form :model="form" :disabled="submitting" :rules="rules" ref="formRef" label-width="100px">
-      <el-row :gutter="20">
-        <el-col :span="12">
-          <el-form-item label="产品" prop="productId">
-            <el-select
-              v-model="form.productId"
-              placeholder="请选择产品或输入关键词搜索"
-              class="w-full"
-              filterable
-              remote
-              reserve-keyword
-              :remote-method="searchProducts"
-              :loading="loadingProducts"
-              no-data-text="没有找到匹配的产品"
-              loading-text="搜索中..."
-              :disabled="isEditMode"
-              @change="handleProductChange"
-            >
-              <el-option
-                v-for="item in productOptions"
-                :key="item.id"
-                :label="`${item.code} - ${item.name}${item.specs || item.specification ? ' (' + (item.specs || item.specification) + ')' : ''}`"
-                :value="item.id"
+    <el-form
+      :model="form"
+      :disabled="editingLocked"
+      :rules="rules"
+      ref="formRef"
+      label-width="100px"
+    >
+      <template v-if="!embedded">
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="产品" prop="productId">
+              <el-select
+                v-model="form.productId"
+                placeholder="请选择产品或输入关键词搜索"
+                class="w-full"
+                filterable
+                remote
+                reserve-keyword
+                :remote-method="searchProducts"
+                :loading="loadingProducts"
+                no-data-text="没有找到匹配的产品"
+                loading-text="搜索中..."
+                :disabled="isEditMode"
+                @change="handleProductChange"
               >
-                <div class="flex items-center justify-between gap-8">
-                  <span class="font-weight-700">{{ item.code }}</span>
-                  <span class="text-muted text-sm">{{ item.name }}</span>
-                  <span class="text-muted text-xs" v-if="item.specs || item.specification">{{
-                    item.specs || item.specification
-                  }}</span>
+                <el-option
+                  v-for="item in productOptions"
+                  :key="item.id"
+                  :label="`${item.code} - ${item.name}${item.specs || item.specification ? ' (' + (item.specs || item.specification) + ')' : ''}`"
+                  :value="item.id"
+                >
+                  <div class="flex items-center justify-between gap-8">
+                    <span class="font-weight-700">{{ item.code }}</span>
+                    <span class="text-muted text-sm">{{ item.name }}</span>
+                    <span class="text-muted text-xs" v-if="item.specs || item.specification">{{
+                      item.specs || item.specification
+                    }}</span>
+                  </div>
+                </el-option>
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="BOM版本" prop="version">
+              <template v-if="isEditMode">
+                <el-input v-model="form.version" disabled />
+                <div class="text-sm text-warning mt-4">
+                  <el-icon class="icon-inline"><InfoFilled /></el-icon>
+                  {{
+                    isApprovedBom
+                      ? '保存后生成新版本草稿，需要重新审核'
+                      : '保存后更新当前未审核草稿'
+                  }}
                 </div>
-              </el-option>
-            </el-select>
-          </el-form-item>
-        </el-col>
-        <el-col :span="12">
-          <el-form-item label="BOM版本" prop="version">
-            <template v-if="isEditMode">
-              <el-input v-model="form.version" disabled />
-              <div class="text-sm text-warning mt-4">
-                <el-icon class="icon-inline"><InfoFilled /></el-icon>
-                保存时版本号将自动升级
-              </div>
+              </template>
+              <template v-else>
+                <el-input v-model="form.version" placeholder="请输入版本号，如：V1.1" clearable />
+              </template>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="附件">
+          <el-upload
+            :disabled="editingLocked"
+            class="attachment-upload"
+            action="#"
+            :auto-upload="false"
+            :on-change="handleAttachmentChange"
+            :on-remove="handleAttachmentRemove"
+            :on-preview="handlePreview"
+            :file-list="fileList"
+            multiple
+            :limit="5"
+            accept=".jpg,.jpeg,.png,.pdf"
+          >
+            <template #trigger>
+              <el-button type="primary">选择文件</el-button>
             </template>
-            <template v-else>
-              <el-input v-model="form.version" placeholder="请输入版本号，如：V1.1" clearable />
+            <template #tip>
+              <div class="el-upload__tip">支持上传图片(jpg/jpeg/png)或PDF文件，大小不超过10MB</div>
             </template>
-          </el-form-item>
-        </el-col>
-      </el-row>
-      <el-form-item label="附件">
-        <el-upload
-          :disabled="submitting"
-          class="attachment-upload"
-          action="#"
-          :auto-upload="false"
-          :on-change="handleAttachmentChange"
-          :on-remove="handleAttachmentRemove"
-          :on-preview="handlePreview"
-          :file-list="fileList"
-          multiple
-          :limit="5"
-          accept=".jpg,.jpeg,.png,.pdf"
-        >
-          <template #trigger>
-            <el-button type="primary">选择文件</el-button>
-          </template>
-          <template #tip>
-            <div class="el-upload__tip">支持上传图片(jpg/jpeg/png)或PDF文件，大小不超过10MB</div>
-          </template>
-        </el-upload>
-      </el-form-item>
+          </el-upload>
+        </el-form-item>
 
-      <!-- 图片预览器 -->
-      <el-image-viewer
-        v-if="showImageViewer"
-        :url-list="previewList"
-        @close="showImageViewer = false"
-      />
-      <el-form-item label="备注">
-        <el-input
-          v-model="form.remark"
-          type="textarea"
-          :rows="2"
-          placeholder="请输入备注"
-        ></el-input>
-      </el-form-item>
+        <!-- 图片预览器 -->
+        <el-image-viewer
+          v-if="showImageViewer"
+          :url-list="previewList"
+          @close="showImageViewer = false"
+        />
+        <el-form-item label="备注">
+          <el-input
+            v-model="form.remark"
+            type="textarea"
+            :rows="2"
+            placeholder="请输入备注"
+          ></el-input>
+        </el-form-item>
+      </template>
       <!-- BOM明细 -->
       <el-divider content-position="center">BOM明细</el-divider>
       <div class="bom-details">
@@ -184,12 +197,12 @@
               <el-input v-model="scope.row.position" placeholder="如 E2-02-02" clearable />
             </template>
           </el-table-column>
-          <el-table-column label="用量" width="70">
+          <el-table-column label="用量" width="100">
             <template #default="scope">
               <el-input-number
                 v-model="scope.row.quantity"
-                :min="0.1"
-                :precision="1"
+                :min="0"
+                :precision="4"
                 :step="1"
                 :controls="false"
                 placeholder="用量"
@@ -197,7 +210,7 @@
               />
             </template>
           </el-table-column>
-          <el-table-column label="基数" width="70">
+          <el-table-column label="基数" width="100">
             <template #header>
               <div class="flex items-center gap-4">
                 <span>基数</span>
@@ -212,8 +225,8 @@
             <template #default="scope">
               <el-input-number
                 v-model="scope.row.baseQuantity"
-                :min="0.1"
-                :precision="1"
+                :min="0"
+                :precision="4"
                 :step="1"
                 :controls="false"
                 placeholder="基数"
@@ -236,28 +249,35 @@
     </el-form>
     <template #footer>
       <span class="dialog-footer">
-        <el-button type="primary" plain :disabled="submitting" @click="addDetail">
-          <el-icon><Plus /></el-icon> 添加
+        <el-button type="primary" plain :disabled="editingLocked" @click="addDetail">
+          <el-icon><Plus /></el-icon> {{ embedded ? '添加明细' : '添加' }}
         </el-button>
         <el-button
           type="danger"
-          :disabled="submitting || selectedDetailRows.length === 0"
+          :disabled="editingLocked || selectedDetailRows.length === 0"
           @click="removeSelectedDetails"
         >
-          <el-icon><Delete /></el-icon> 删除
+          <el-icon><Delete /></el-icon> {{ embedded ? '删除选中行' : '删除' }}
         </el-button>
         <el-button
           type="success"
-          :disabled="submitting || selectedDetailRows.length !== 1"
+          :disabled="editingLocked || selectedDetailRows.length !== 1"
           @click="addSubDetailForRow(selectedDetailRows[0])"
         >
           <el-icon><Plus /></el-icon> 子件
         </el-button>
         <el-button :disabled="submitting" @click="handleClose">取消</el-button>
-        <el-button type="primary" @click="submitForm" :loading="submitting">确定</el-button>
+        <el-button
+          type="primary"
+          :disabled="isArchivedBom"
+          @click="submitForm"
+          :loading="submitting"
+        >
+          确定
+        </el-button>
       </span>
     </template>
-  </AppDialog>
+  </component>
 
   <!-- 选择物料对话框（支持模糊搜索与上下相邻编码定位浏览） -->
   <AppDialog
@@ -385,8 +405,15 @@ import { BOM_DIALOG_WIDTH } from '@/constants/bom';
 import { assignBomWbs } from '@/utils/bomStructure';
 import { getApiErrorMessage } from '@/utils/errorHandler';
 import { useDialogFormSession } from '@/composables/useDialogFormSession';
+import AppDialog from '@/components/ui/AppDialog.vue';
+import AiWorkbenchFormFrame from '@/components/common/AiWorkbenchFormFrame.vue';
+import { getWorkbenchRevision, requireWorkbenchRevision } from '@/utils/workbenchRevision';
 const props = defineProps({
   modelValue: Boolean,
+  embedded: {
+    type: Boolean,
+    default: false,
+  },
   editData: {
     type: Object,
     default: null,
@@ -401,6 +428,12 @@ let versionRequest = 0;
 let productRequest = 0;
 let pickerRequest = 0;
 const isEditMode = computed(() => !!props.editData);
+const isApprovedBom = computed(() => {
+  const approvedBy = props.editData?.approvedBy ?? props.editData?.approved_by;
+  return approvedBy != null || Number(props.editData?.approved) === 1;
+});
+const isArchivedBom = computed(() => !!props.editData && Number(props.editData.status) === 2);
+const editingLocked = computed(() => submitting.value || isArchivedBom.value);
 const selectedDetailRows = ref([]);
 const loadingProducts = ref(false);
 const productOptions = ref([]);
@@ -428,11 +461,35 @@ const form = reactive({
   remark: '',
   details: [], // 扁平数组，包含 parent_id
   attachment: null,
+  workbenchRevision: undefined,
 });
 const rules = {
   productId: [{ required: true, message: '请选择产品', trigger: 'change' }],
   version: [{ required: true, message: '请输入版本号', trigger: 'blur' }],
 };
+const parseBomInputNumber = (value) => {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+};
+const originalZeroDetailIds = computed(() => {
+  const details = props.editData?.details;
+  if (!props.editData?.id || !Array.isArray(details)) return new Set();
+  return new Set(
+    details
+      .filter(
+        (detail) =>
+          Number.isSafeInteger(Number(detail.id)) &&
+          Number(detail.id) > 0 &&
+          parseBomInputNumber(detail.quantity) === 0
+      )
+      .map((detail) => Number(detail.id))
+  );
+});
+const canPreserveZeroQuantity = (detail) =>
+  Number(form.id) === Number(props.editData?.id) &&
+  originalZeroDetailIds.value.has(Number(detail.id));
 const handleClose = () => {
   if (submitting.value || !props.modelValue) return;
   invalidate();
@@ -454,6 +511,7 @@ const resetForm = () => {
   form.remark = '';
   form.details = [];
   form.attachment = null;
+  form.workbenchRevision = undefined;
   fileList.value = [];
   productOptions.value = [];
   loadingProducts.value = false;
@@ -471,6 +529,12 @@ const initForm = (data) => {
   form.version = data.version || '';
   form.remark = data.remark || '';
   form.attachment = data.attachment || null;
+  const revision = Object.hasOwn(data, 'workbenchRevision')
+    ? data.workbenchRevision
+    : data.workbench_revision;
+  // Preserve invalid supplied metadata so it cannot become a legacy save
+  // without concurrency protection.
+  form.workbenchRevision = getWorkbenchRevision({ workbenchRevision: revision }) || revision;
 
   if (data.attachment) {
     fileList.value = [
@@ -494,11 +558,8 @@ const initForm = (data) => {
       position: d.position ?? '',
       unitId: d.unitId ?? d.unit_id ?? null,
       unitName: d.unitName ?? d.unit_name ?? '',
-      quantity: d.quantity != null ? d.quantity : 1,
-      baseQuantity:
-        Number(d.baseQuantity ?? d.base_quantity) > 0
-          ? Number(d.baseQuantity ?? d.base_quantity)
-          : 1,
+      quantity: parseBomInputNumber(d.quantity ?? 1),
+      baseQuantity: parseBomInputNumber(d.baseQuantity ?? d.base_quantity ?? 1),
       isCritical: Boolean(d.isCritical || Number(d.isCritical) === 1),
       remark: d.remark || '',
       parentId: d.parentId ?? d.parent_id ?? 0,
@@ -603,12 +664,12 @@ const handleProductChange = async (productId) => {
 };
 // 附件处理
 const handleAttachmentChange = (uploadFile, _uploadFiles) => {
-  if (submitting.value) return;
+  if (editingLocked.value) return;
   form.attachment = uploadFile.raw;
   fileList.value = [uploadFile];
 };
 const handleAttachmentRemove = (_file, _uploadFiles) => {
-  if (submitting.value) return;
+  if (editingLocked.value) return;
   form.attachment = null;
   fileList.value = [];
 };
@@ -714,7 +775,7 @@ const bomDetailsTree = computed(() => {
   return tree;
 });
 const addDetail = () => {
-  if (submitting.value || !props.modelValue) return;
+  if (editingLocked.value || !props.modelValue) return;
   const newId = `temp_${globalThis.crypto?.randomUUID?.() || `${Date.now()}_${performance.now()}`}`;
   form.details.push({
     id: newId,
@@ -749,7 +810,7 @@ const addDetail = () => {
   clearDetailSelection();
 };
 const addSubDetailForRow = (row) => {
-  if (!row || submitting.value || !props.modelValue) return;
+  if (!row || editingLocked.value || !props.modelValue) return;
   const newId = `temp_${globalThis.crypto?.randomUUID?.() || `${Date.now()}_${performance.now()}`}`;
   form.details.push({
     id: newId,
@@ -775,7 +836,7 @@ const handleDetailSelectionChange = (selection) => {
   selectedDetailRows.value = selection;
 };
 const removeSelectedDetails = () => {
-  if (submitting.value || selectedDetailRows.value.length === 0) return;
+  if (editingLocked.value || selectedDetailRows.value.length === 0) return;
 
   const idsToRemove = new Set(selectedDetailRows.value.map((row) => String(row.id)));
   let changed = true;
@@ -794,6 +855,7 @@ const removeSelectedDetails = () => {
   clearDetailSelection();
 };
 const searchMaterialsForRow = async (query, row) => {
+  if (editingLocked.value || !props.modelValue || !form.details.includes(row)) return;
   if (query) {
     row.loading = true;
     try {
@@ -823,14 +885,14 @@ const clearMaterialRow = (row) => {
 };
 
 const handleMaterialCodeChangeByRow = async (val, row) => {
-  if (submitting.value || !props.modelValue) return;
+  if (editingLocked.value || !props.modelValue) return;
   const isCurrent = captureSession();
   const material = row.materialOptions?.find((m) => m.code === val);
   if (material) {
     const productId = form.productId;
     const canApply = () =>
       isCurrent() &&
-      !submitting.value &&
+      !editingLocked.value &&
       form.details.includes(row) &&
       row.materialId === material.id &&
       form.productId === productId;
@@ -872,7 +934,7 @@ const handleMaterialCodeChangeByRow = async (val, row) => {
 
 // 打开选择物料对话框（支持根据当前输入模糊定位或查看上下相邻编码）
 const openMaterialPicker = (row) => {
-  if (submitting.value || !props.modelValue || !row || !form.details.includes(row)) return;
+  if (editingLocked.value || !props.modelValue || !row || !form.details.includes(row)) return;
   pickerTargetRow.value = row;
   pickerSearchKeyword.value = row?.materialCode || '';
   pickerPage.value = 1;
@@ -888,11 +950,11 @@ const onMaterialPickerOpened = () => {
 };
 
 const fetchPickerMaterials = async () => {
-  if (submitting.value || !props.modelValue || !materialPickerVisible.value) return;
+  if (editingLocked.value || !props.modelValue || !materialPickerVisible.value) return;
   const request = ++pickerRequest;
   const isCurrent = captureSession();
   const canApply = () =>
-    isCurrent() && request === pickerRequest && materialPickerVisible.value && !submitting.value;
+    isCurrent() && request === pickerRequest && materialPickerVisible.value && !editingLocked.value;
   pickerLoading.value = true;
   try {
     const res = await materialApi.getMaterials({
@@ -953,13 +1015,13 @@ const handlePickerCurrentRowChange = (row) => {
 };
 
 const handlePickerConfirmRow = async (row) => {
-  if (!row || !pickerTargetRow.value || submitting.value || !materialPickerVisible.value) return;
+  if (!row || !pickerTargetRow.value || editingLocked.value || !materialPickerVisible.value) return;
   const isCurrent = captureSession();
   const target = pickerTargetRow.value;
   const productId = form.productId;
   const canApply = () =>
     isCurrent() &&
-    !submitting.value &&
+    !editingLocked.value &&
     materialPickerVisible.value &&
     pickerTargetRow.value === target &&
     form.details.includes(target) &&
@@ -1021,6 +1083,10 @@ const handlePickerConfirmSelected = () => {
 // 提交表单 (根源解决核心: 在提交业务数据之前上传物理文件)
 const submitForm = async () => {
   if (!formRef.value) return;
+  if (isArchivedBom.value) {
+    ElMessage.warning('历史BOM不能编辑，请编辑当前版本。');
+    return;
+  }
   const submission = beginSubmission();
   if (!submission) return;
   loadingProducts.value = false;
@@ -1028,15 +1094,49 @@ const submitForm = async () => {
     const valid = await formRef.value.validate().catch(() => false);
     if (!valid || !submission.isCurrent()) return;
     const draft = { ...form, details: form.details.map((detail) => ({ ...detail })) };
+    const workbenchRevision =
+      props.embedded || draft.workbenchRevision !== undefined
+        ? requireWorkbenchRevision(draft)
+        : '';
+    if (props.embedded && !draft.id) {
+      throw new Error('请重新读取需要编辑的BOM明细。');
+    }
     if (draft.details.length === 0) {
       ElMessage.warning('请至少添加一条BOM明细');
       return;
     }
 
-    if (
-      draft.details.some((detail) => !detail.materialId || !detail.materialCode || !detail.quantity)
-    ) {
+    if (draft.details.some((detail) => !detail.materialId || !detail.materialCode)) {
       ElMessage.warning('请补全物料编码和用量信息');
+      return;
+    }
+    const detailIds = draft.details.flatMap(({ id }) => {
+      if (id === null || id === undefined || id === '') return [];
+      const numericId = Number(id);
+      return [Number.isSafeInteger(numericId) && numericId > 0 ? numericId : String(id)];
+    });
+    if (new Set(detailIds).size !== detailIds.length) {
+      ElMessage.warning('BOM明细重复，请刷新后重试');
+      return;
+    }
+    if (
+      draft.details.some((detail) => {
+        const quantity = parseBomInputNumber(detail.quantity);
+        return (
+          quantity === null || quantity < 0 || (quantity === 0 && !canPreserveZeroQuantity(detail))
+        );
+      })
+    ) {
+      ElMessage.warning('BOM明细用量必须为有效的正数');
+      return;
+    }
+    if (
+      draft.details.some((detail) => {
+        const baseQuantity = parseBomInputNumber(detail.baseQuantity);
+        return baseQuantity === null || baseQuantity <= 0;
+      })
+    ) {
+      ElMessage.warning('BOM基数必须为有效的正数');
       return;
     }
 
@@ -1084,6 +1184,7 @@ const submitForm = async () => {
       remark: draft.remark || null,
       status: draft.status !== undefined && draft.status !== '' ? Number(draft.status) : 1,
       attachment: draft.attachment,
+      ...(workbenchRevision ? { workbenchRevision } : {}),
       details: draft.details.map((detail) => ({
         id: detail.id,
         parent_id: detail.parentId ?? 0,
@@ -1091,9 +1192,9 @@ const submitForm = async () => {
         material_id: Number(detail.materialId),
         material_code: detail.materialCode,
         position: detail.position || null,
-        quantity: Number(detail.quantity) || 0,
-        base_quantity: Number(detail.baseQuantity) > 0 ? Number(detail.baseQuantity) : 1,
-        baseQuantity: Number(detail.baseQuantity) > 0 ? Number(detail.baseQuantity) : 1,
+        quantity: parseBomInputNumber(detail.quantity),
+        base_quantity: parseBomInputNumber(detail.baseQuantity),
+        baseQuantity: parseBomInputNumber(detail.baseQuantity),
         is_critical: detail.isCritical ? 1 : 0,
         isCritical: detail.isCritical ? 1 : 0,
         unit_id: detail.unitId != null && Number(detail.unitId) > 0 ? Number(detail.unitId) : null,
@@ -1101,25 +1202,31 @@ const submitForm = async () => {
       })),
     });
 
+    let response;
     if (draft.id) {
-      await bomApi.updateBom(draft.id, buildPayload());
+      response = await bomApi.updateBom(draft.id, buildPayload());
     } else {
       try {
-        await bomApi.createBom(buildPayload());
+        response = await bomApi.createBom(buildPayload());
       } catch (error) {
         const message = error?.response?.data?.message || error?.message || '';
         if (!/已存在版本|Duplicate entry|不能重复|uk_product_version/i.test(message)) throw error;
         await refreshVersion();
         if (!submission.isCurrent()) return;
         ElMessage.warning(`版本号冲突，已自动改为 ${draft.version} 并重试`);
-        await bomApi.createBom(buildPayload());
+        response = await bomApi.createBom(buildPayload());
       }
     }
     if (!submission.isCurrent()) return;
     ElMessage.success(draft.id ? '更新成功' : `创建成功（版本 ${draft.version}）`);
     submitting.value = false;
     handleClose();
-    emit('success');
+    const savedBom = parseResponseData(response, {}) || {};
+    emit('success', {
+      ...savedBom,
+      id: savedBom.id ?? draft.id,
+      version: savedBom.version ?? draft.version,
+    });
   } catch (error) {
     if (!submission.isCurrent()) return;
     console.error('提交失败:', error);

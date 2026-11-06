@@ -222,6 +222,106 @@ describe('采购收货不可绕过检验流转至通用库存入库', () => {
     await createInbound(request({ ...createBody(), inboundType: 'other' }), res);
     expect(res.status).toHaveBeenCalledWith(201);
     expect(connection.commit).toHaveBeenCalledTimes(1);
+    expect(InventoryService.updateStock).not.toHaveBeenCalled();
+  });
+
+  test.each(['other', undefined])(
+    '没有财务来源的 %s 入库不能直接创建已确认单据',
+    async (inboundType) => {
+      const connection = mockConnection();
+      const res = response();
+      await createInbound(request({ ...createBody(), inboundType, status: 'confirmed' }), res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'INBOUND_FINANCE_SOURCE_REQUIRED' })
+      );
+      expect(connection.commit).not.toHaveBeenCalled();
+      expect(connection.rollback).toHaveBeenCalled();
+      expect(
+        connection.execute.mock.calls.some(([sql]) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql))
+      ).toBe(false);
+      expect(InventoryService.updateStock).not.toHaveBeenCalled();
+    }
+  );
+
+  test.each(['confirmed', 'completed'])(
+    '其他入库不能变更为 %s，且不更新库存或状态',
+    async (status) => {
+      const connection = mockConnection(async () => [
+        [
+          {
+            ...legacyPurchase(),
+            inbound_type: 'other',
+            reference_type: null,
+            reference_id: null,
+            status: status === 'confirmed' ? 'draft' : 'confirmed',
+          },
+        ],
+      ]);
+      const res = response();
+      await updateInboundStatus(request({ newStatus: status, inboundType: 'production' }), res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'INBOUND_FINANCE_SOURCE_REQUIRED' })
+      );
+      expect(connection.commit).not.toHaveBeenCalled();
+      expect(connection.rollback).toHaveBeenCalled();
+      expect(connection.execute).toHaveBeenCalledTimes(1);
+      expect(InventoryService.updateStock).not.toHaveBeenCalled();
+    }
+  );
+
+  test('核心确认入口锁定数据库来源，不信任调用方伪造的生产类型', async () => {
+    const connection = mockConnection(async () => [
+      [
+        {
+          ...legacyPurchase(),
+          inbound_type: 'other',
+          reference_type: null,
+          reference_id: null,
+        },
+      ],
+    ]);
+    await expect(
+      InboundTransactionService.confirmInbound(
+        connection,
+        10,
+        '仓管',
+        { inbound_type: 'production' },
+        1
+      )
+    ).rejects.toMatchObject({
+      errorCode: 'INBOUND_FINANCE_SOURCE_REQUIRED',
+      httpStatus: 400,
+      action: { route: '/inventory/manual-transaction', buttonText: '前往手工库存事务' },
+    });
+    expect(connection.execute).toHaveBeenCalledTimes(1);
+    expect(connection.execute.mock.calls[0][0]).toContain('FOR UPDATE');
+    expect(InventoryService.updateStock).not.toHaveBeenCalled();
+  });
+
+  test('其他入库草稿仍允许取消', async () => {
+    const connection = mockConnection(async (sql) => {
+      if (/FROM inventory_inbound\b/.test(sql))
+        return [
+          [
+            {
+              ...legacyPurchase(),
+              inbound_type: 'other',
+              reference_type: null,
+              reference_id: null,
+              status: 'draft',
+            },
+          ],
+        ];
+      if (/UPDATE inventory_inbound SET status/.test(sql)) return [{ affectedRows: 1 }];
+      throw new Error(`Unexpected SQL: ${sql}`);
+    });
+    const res = response();
+    await updateInboundStatus(request({ newStatus: 'cancelled' }), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(connection.commit).toHaveBeenCalledTimes(1);
+    expect(InventoryService.updateStock).not.toHaveBeenCalled();
   });
 });
 

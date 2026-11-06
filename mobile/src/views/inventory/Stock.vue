@@ -176,28 +176,31 @@
 </template>
 
 <script setup>
-  import { ref, reactive, onMounted } from 'vue'
+  import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Search, Icon, Empty, PullRefresh, List, Popup, Picker, showToast } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { inventoryApi } from '@/api'
   import { extractApiList, extractApiPaginated } from '@/utils/apiHelper'
+  import { getAiBusinessHandoff, getAiBusinessFilterParams, watchAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 
   const router = useRouter()
-  const searchValue = ref('')
+  let handoff = getAiBusinessHandoff(router.currentRoute?.value?.query)
+  let handoffFilters = getAiBusinessFilterParams(handoff)
+  const searchValue = ref(handoff.keyword || handoff.search || '')
   const refreshing = ref(false)
   const loading = ref(false)
   const finished = ref(false)
   const stockList = ref([])
-  const stockStatus = ref('')
+  const stockStatus = ref(handoff.stockStatus || '')
   const showDetail = ref(false)
   const currentStock = ref(null)
   const selectedWarehouse = ref('')
-  const selectedWarehouseId = ref('')
+  const selectedWarehouseId = ref(handoff.locationId || '')
   const showWarehousePicker = ref(false)
   const warehouseColumns = ref([{ text: '全部仓库', value: '' }])
 
-  const pagination = reactive({ page: 1, pageSize: 20, total: 0 })
+  const pagination = reactive({ page: handoff.page, pageSize: handoff.pageSize, total: 0 })
 
   const onSearch = () => {
     resetAndLoad()
@@ -240,10 +243,14 @@
     }
   }
 
+  let listRequest = 0
+  onBeforeUnmount(() => { listRequest++ })
   const loadStockList = async () => {
+    const request = ++listRequest
     loading.value = true
     try {
       const params = {
+        ...handoffFilters,
         page: pagination.page,
         limit: pagination.pageSize,
         search: searchValue.value || undefined,
@@ -251,23 +258,25 @@
       }
       if (stockStatus.value === 'inStock') params.in_stock = true
       else if (stockStatus.value === 'outOfStock') params.in_stock = false
+      else if (['normal', 'low', 'zero'].includes(stockStatus.value)) params.stock_status = stockStatus.value
 
       const response = await inventoryApi.getInventoryStock(params)
+      if (request !== listRequest) return
       const { list: items, total } = extractApiPaginated(response)
 
       if (pagination.page === 1) stockList.value = items
       else stockList.value.push(...items)
 
       pagination.total = total || stockList.value.length
-      finished.value = stockList.value.length >= pagination.total || items.length === 0
+      finished.value = (pagination.page - 1) * pagination.pageSize + items.length >= pagination.total || items.length === 0
       pagination.page++
     } catch (e) {
+      if (request !== listRequest) return
       console.error('获取库存列表失败:', e)
       showToast('获取库存列表失败')
       finished.value = true
     } finally {
-      loading.value = false
-      refreshing.value = false
+      if (request === listRequest) { loading.value = false; refreshing.value = false }
     }
   }
 
@@ -286,6 +295,19 @@
 
   onMounted(() => {
     getWarehouses()
+  })
+  watchAiBusinessHandoff(router, next => {
+    handoff = next
+    handoffFilters = getAiBusinessFilterParams(next)
+    searchValue.value = next.keyword || next.search || ''
+    stockStatus.value = next.stockStatus || ''
+    selectedWarehouseId.value = next.locationId || ''
+    selectedWarehouse.value = warehouseColumns.value.find(item => item.value === selectedWarehouseId.value)?.text || ''
+    stockList.value = []
+    pagination.page = next.page
+    pagination.pageSize = next.pageSize
+    finished.value = false
+    void loadStockList()
   })
 </script>
 

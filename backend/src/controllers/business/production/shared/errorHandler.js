@@ -8,6 +8,7 @@
 const { ResponseHandler } = require('../../../../utils/responseHandler');
 const { logger } = require('../../../../utils/logger');
 const { SystemErrors, mapDatabaseError, createError } = require('../../../../constants/errorCodes');
+const BusinessError = require('../../../../utils/BusinessError');
 
 /**
  * 统一错误处理函数
@@ -23,10 +24,10 @@ const handleError = (res, error, context = {}) => {
   });
 
   // 数据库错误映射
-  if (error.code && error.code.startsWith('ER_')) {
+  if (typeof error.code === 'string' && error.code.startsWith('ER_')) {
     const dbError = mapDatabaseError(error);
     const errorObj = createError(dbError, {
-      details: context,
+      details: { ...context, ...(dbError.retryable ? { retryable: true } : {}) },
     });
     return ResponseHandler.error(
       res,
@@ -46,6 +47,10 @@ const handleError = (res, error, context = {}) => {
       error.httpStatus || 400,
       error
     );
+  }
+
+  if (BusinessError.is(error)) {
+    return BusinessError.handleError(res, error, '操作失败', ResponseHandler);
   }
 
   // 默认服务器错误

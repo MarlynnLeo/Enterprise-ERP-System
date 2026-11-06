@@ -83,6 +83,7 @@ beforeEach(() => {
   transaction = false;
   database.exec(`
     CREATE TABLE units (id INTEGER PRIMARY KEY, name TEXT, code TEXT, status INTEGER, deleted_at TEXT);
+    CREATE TABLE coding_rules (id INTEGER PRIMARY KEY, business_type TEXT);
     CREATE TABLE materials (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, name TEXT, specs TEXT,
       unit_id INTEGER, supplier_id INTEGER, status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, deleted_at TEXT);
     CREATE TABLE bom_masters (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, version TEXT,
@@ -105,6 +106,7 @@ beforeEach(() => {
       specification TEXT, unit TEXT, unit_id INTEGER, quantity REAL);
     CREATE TABLE purchase_orders (id INTEGER PRIMARY KEY, requisition_id INTEGER, status TEXT, deleted_at TEXT);
     CREATE TABLE sales_orders (id INTEGER PRIMARY KEY, order_no TEXT, deleted_at TEXT);
+    INSERT INTO coding_rules VALUES (1,'material');
     INSERT INTO units VALUES (1,'个','PCS',1,NULL),(2,'米','M',1,NULL);
     INSERT INTO materials (id,code,name,specs,unit_id,status) VALUES
       (10,'PRODUCT','产品','MODEL',1,1),(301,'PART','零件','S1',1,1),

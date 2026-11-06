@@ -32,6 +32,8 @@
       <div class="picker-panel">
         <Search v-model="departmentKeyword" placeholder="搜索部门" />
         <div class="picker-list">
+          <Cell v-if="departmentLoading" title="正在加载部门..." />
+          <Cell v-else-if="departmentError" title="部门读取失败，点击重试" clickable @click="fetchDepartments" />
           <Cell title="不选择部门" clickable @click="pickDepartment(null)" />
           <Cell v-for="item in filteredDepartments" :key="item.id" :title="item.name" :label="item.code" clickable @click="pickDepartment(item)" />
         </div>
@@ -52,6 +54,8 @@ import { getBusinessDate } from '@/utils/format'
   import { Button, Cell, CellGroup, Field, Form, NavBar, Picker, Popup, Search } from 'vant'
   import { hrApi, systemApi } from '@/api'
   import { extractApiList } from '@/utils/apiHelper'
+  import { flattenTree } from '@/utils/treeData'
+  import { usePageRequestScope } from '@/composables/usePageRequestScope'
   import { useHrSubmission } from './useHrSubmission'
 
   const router = useRouter()
@@ -60,6 +64,9 @@ import { getBusinessDate } from '@/utils/format'
   const showInsurancePicker = ref(false)
   const departmentKeyword = ref('')
   const departments = ref([])
+  const departmentLoading = ref(false)
+  const departmentError = ref(false)
+  const scope = usePageRequestScope()
 
   const form = reactive({
     employeeNo: '',
@@ -93,24 +100,34 @@ import { getBusinessDate } from '@/utils/format'
   })
 
   const fetchDepartments = async () => {
-    const response = await systemApi.getDepartments()
-    departments.value = extractApiList(response)
+    const isCurrent = scope.start('departments')
+    if (!isCurrent()) return
+    departmentLoading.value = true
+    departmentError.value = false
+    try {
+      const response = await systemApi.getDepartments()
+      if (isCurrent()) departments.value = flattenTree(extractApiList(response))
+    } catch { if (isCurrent()) departmentError.value = true }
+    finally { if (isCurrent()) departmentLoading.value = false }
   }
 
   const pickDepartment = (item) => {
+    if (submitting.value || completed.value) return
     form.departmentId = item?.id || ''
     showDepartmentPicker.value = false
   }
 
   const onInsuranceConfirm = ({ selectedOptions }) => {
+    if (submitting.value || completed.value) return
     form.insuranceType = selectedOptions[0]?.value || insuranceOptions[0].value
     showInsurancePicker.value = false
   }
 
   const handleSubmit = async () => {
     if (submitting.value || completed.value) return
-    await submit(async snapshot => {
+    await submit(async (snapshot, isCurrent) => {
       await formRef.value?.validate()
+      if (!isCurrent()) return
       if (!snapshot.employeeNo.trim() || !snapshot.name.trim()) throw new Error('请填写工号和姓名')
       const baseSalary = Number(snapshot.baseSalary || 0)
       const splitBaseSalary = Number(snapshot.splitBaseSalary || 0)

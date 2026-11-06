@@ -9,17 +9,17 @@ const Precision = require('../../../utils/precision');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const { currentDateString } = require('../../../utils/dateUtils');
 const { validateBusinessDate } = require('../../../utils/finance/businessDate');
+const { normalizeId } = require('../../../utils/safeParseId');
+const BusinessError = require('../../../utils/BusinessError');
+const BomExplosionService = require('../../../services/BomExplosionService');
+const {
+  calculateMaterialCosts,
+  MATERIAL_UNIT_COST_SQL,
+} = require('../../../services/business/BomCostValuationService');
+const { parseBomQuantity } = require('../../../utils/bomQuantity');
 
 // One valuation source for list, calculation and BOM preview. A material's
 // selling price is only a fallback when neither standard nor purchase cost exists.
-const MATERIAL_UNIT_COST_SQL = `COALESCE(
-  (SELECT sc.standard_price FROM standard_costs sc
-   WHERE sc.material_id = m.id AND sc.is_active = 1
-     AND sc.effective_date <= CURDATE()
-     AND (sc.expiry_date IS NULL OR sc.expiry_date > CURDATE())
-   ORDER BY sc.effective_date DESC LIMIT 1),
-  m.cost_price, m.price, 0
-)`;
 
 function parseRequiredAmount(value, fieldName) {
   const parsed = Number(value);
@@ -291,7 +291,9 @@ exports.getPricingDetail = async (req, res) => {
       strategies,
       latestBomCost: costResult.cost,
       costType: costResult.costType, // 'bom' 或 'purchase'
-      costTypeText: costResult.costType === 'bom' ? 'BOM成本' : '采购成本',
+      costTypeText: costResult.source,
+      complete: costResult.complete,
+      missingMaterials: costResult.missingMaterials,
     });
   } catch (error) {
     logger.error('获取产品定价详情失败:', error);
@@ -303,111 +305,13 @@ exports.getPricingDetail = async (req, res) => {
 
 // 批量计算BOM成本（优化的批量查询）
 async function calculateBomCostsInBatch(connection, productIds) {
-  const costMap = new Map();
-
-  if (!productIds || productIds.length === 0) {
-    return costMap;
-  }
-
-  // 获取所有产品的有效BOM（优先已审核的）
-  const placeholders = productIds.map(() => '?').join(',');
-  const [boms] = await connection.query(
-    `
-        SELECT bm.id, bm.product_id
-        FROM bom_masters bm
-        INNER JOIN (
-            SELECT product_id, MAX(CASE WHEN approved_by IS NOT NULL THEN 1 ELSE 0 END) as has_approved,
-                   MAX(version) as max_version
-            FROM bom_masters
-            WHERE product_id IN (${placeholders}) AND status IN (0, 1) AND deleted_at IS NULL
-            GROUP BY product_id
-        ) latest ON bm.product_id = latest.product_id
-        WHERE bm.product_id IN (${placeholders}) AND bm.status IN (0, 1) AND bm.deleted_at IS NULL
-        ORDER BY bm.product_id, CASE WHEN bm.approved_by IS NOT NULL THEN 0 ELSE 1 END, bm.version DESC
-    `,
-    [...productIds, ...productIds]
+  if (!productIds?.length) return new Map();
+  const values = await calculateMaterialCosts(connection, productIds, { preferFrozen: true });
+  return new Map(
+    [...values]
+      .filter(([, value]) => value.hasBom || value.sourceType === 'frozen_standard')
+      .map(([id, value]) => [id, value.cost])
   );
-
-  // 取每个产品的第一个BOM（已按优先级排序）
-  const bomMap = new Map();
-  for (const bom of boms) {
-    if (!bomMap.has(bom.product_id)) {
-      bomMap.set(bom.product_id, bom.id);
-    }
-  }
-
-  if (bomMap.size === 0) {
-    return costMap;
-  }
-
-  // 批量获取所有BOM的明细和成本
-  const bomIds = Array.from(bomMap.values());
-  const bomPlaceholders = bomIds.map(() => '?').join(',');
-  const [details] = await connection.query(
-    `
-        SELECT
-            bd.bom_id,
-            SUM(COALESCE(bd.quantity, 0) * ${MATERIAL_UNIT_COST_SQL}) as total_cost
-        FROM bom_details bd
-        JOIN materials m ON bd.material_id = m.id
-        WHERE bd.bom_id IN (${bomPlaceholders})
-        GROUP BY bd.bom_id
-    `,
-    bomIds
-  );
-
-  // 构建bom_id到成本的映射
-  const bomCostMap = new Map();
-  for (const detail of details) {
-    bomCostMap.set(detail.bom_id, parseFloat(detail.total_cost) || 0);
-  }
-
-  // 映射回产品ID
-  for (const [productId, bomId] of bomMap) {
-    const cost = bomCostMap.get(bomId) || 0;
-    costMap.set(productId, parseFloat(cost.toFixed(2)));
-  }
-
-  return costMap;
-}
-
-// 计算单个BOM成本（内部函数）
-// 优化：接收bomId参数避免重复查询，材料价格优先使用冻结标准成本
-async function calculateBomCostInternal(connection, productId, bomId = null) {
-  // 如果没传bomId，则查询
-  if (!bomId) {
-    const [boms] = await connection.query(
-      'SELECT id FROM bom_masters WHERE product_id = ? AND status IN (0, 1) AND deleted_at IS NULL ORDER BY CASE WHEN approved_by IS NOT NULL THEN 0 ELSE 1 END ASC, version DESC LIMIT 1',
-      [productId]
-    );
-    if (boms.length === 0) return 0;
-    bomId = boms[0].id;
-  }
-
-  // 获取BOM明细及物料价格（优先使用冻结的标准成本）
-  // 优化：增加生效日期检查 effective_date <= CURDATE()
-  const [details] = await connection.query(
-    `
-        SELECT
-            bd.quantity,
-            ${MATERIAL_UNIT_COST_SQL} as unit_price
-        FROM bom_details bd
-        JOIN materials m ON bd.material_id = m.id
-        WHERE bd.bom_id = ?
-    `,
-    [bomId]
-  );
-
-  // 计算总成本
-  let totalCost = 0;
-  for (const item of details) {
-    totalCost = Precision.add(
-      totalCost,
-      Precision.mul(parseFloat(item.quantity) || 0, parseFloat(item.unit_price) || 0)
-    );
-  }
-
-  return Precision.round2(totalCost);
 }
 
 // 计算产品成本（BOM成本或采购成本）
@@ -432,42 +336,18 @@ async function calculateProductCost(connection, productId) {
       costType: 'frozen_standard',
       hasBom: true,
       source: '冻结标准成本',
+      complete: true,
+      missingMaterials: [],
     };
   }
 
-  // 2. 检查是否有BOM（优化：查询一次后传递bomId）
-  const [boms] = await connection.query(
-    'SELECT id FROM bom_masters WHERE product_id = ? AND status IN (0, 1) AND deleted_at IS NULL ORDER BY CASE WHEN approved_by IS NOT NULL THEN 0 ELSE 1 END ASC, version DESC LIMIT 1',
-    [productId]
-  );
-
-  // 有BOM的产品，传递bomId避免重复查询
-  if (boms.length > 0) {
-    const bomCost = await calculateBomCostInternal(connection, productId, boms[0].id);
-    return { cost: bomCost, costType: 'bom', hasBom: true, source: 'BOM计算' };
-  }
-
-  // 3. 无BOM时，优化：也读取standard_costs表的冻结价格
-  const [materials] = await connection.query(
-    `
-        SELECT
-            ${MATERIAL_UNIT_COST_SQL} as final_cost
-        FROM materials m
-        WHERE m.id = ?
-    `,
-    [productId]
-  );
-
-  if (materials.length > 0 && materials[0].final_cost) {
-    return {
-      cost: parseFloat(parseFloat(materials[0].final_cost).toFixed(2)),
-      costType: 'purchase',
-      hasBom: false,
-      source: '采购/冻结成本',
-    };
-  }
-
-  return { cost: 0, costType: 'none', hasBom: false, source: '无成本数据' };
+  const values = await calculateMaterialCosts(connection, [productId], { preferFrozen: true });
+  const value = values.get(Number(productId));
+  return {
+    ...value,
+    costType: value.hasBom ? 'bom' : value.cost > 0 ? 'purchase' : 'none',
+    source: value.hasBom ? '已审核BOM计算' : value.cost > 0 ? '采购成本' : '无成本数据',
+  };
 }
 
 // 计算成本API (供前端随时调用查看最新成本)
@@ -481,7 +361,9 @@ exports.calculateBomCost = async (req, res) => {
     ResponseHandler.success(res, {
       cost: costResult.cost,
       costType: costResult.costType,
-      costTypeText: costResult.costType === 'bom' ? 'BOM成本' : '采购成本',
+      costTypeText: costResult.source,
+      complete: costResult.complete,
+      missingMaterials: costResult.missingMaterials,
     });
   } catch (error) {
     logger.error('计算成本失败:', error);
@@ -514,11 +396,11 @@ const validatePricing = (cost, price, margin, settings = {}) => {
   }
 
   if (marginNum < -100 || marginNum > 1000) {
-    throw new Error('利润率超出合理范围（-100% ~ 1000%）');
+    throw new Error('成本加成率超出合理范围（-100% ~ 1000%）');
   }
 
   if (Number.isFinite(minProfitMargin) && marginNum < minProfitMargin) {
-    throw new Error(`利润率不能低于 ${minProfitMargin}%`);
+    throw new Error(`成本加成率不能低于 ${minProfitMargin}%`);
   }
 
   if (
@@ -528,7 +410,7 @@ const validatePricing = (cost, price, margin, settings = {}) => {
   ) {
     return {
       valid: true,
-      warning: `低利润率预警：当前利润率低于${lowMarginThreshold}%，请确认`,
+      warning: `低成本加成率预警：当前成本加成率低于${lowMarginThreshold}%，请确认`,
     };
   }
 
@@ -546,6 +428,58 @@ async function loadUserPricingSettings(connection, userId) {
   return typeof raw === 'string' ? JSON.parse(raw || '{}') : raw || {};
 }
 
+async function normalizePricingStrategies(connection, productId, input) {
+  let rows = input;
+  if (rows === undefined) {
+    [rows] = await connection.query(
+      `SELECT pps.field_id, pps.field_value FROM product_pricing_strategies pps
+       JOIN product_pricing pp ON pp.id = pps.pricing_id
+       WHERE pp.product_id = ? AND pp.is_active = 1 FOR UPDATE`,
+      [productId]
+    );
+  }
+  if (!Array.isArray(rows))
+    throw new BusinessError('定价策略必须为有效明细数组', null, 'VALIDATION_ERROR');
+  const seen = new Set();
+  const normalized = rows.map((row) => {
+    const fieldId = normalizeId(row?.field_id);
+    const rawValue = row?.field_value;
+    const fieldValue = Number(rawValue);
+    if (
+      !fieldId ||
+      seen.has(fieldId) ||
+      !['string', 'number'].includes(typeof rawValue) ||
+      String(rawValue).trim() === '' ||
+      !Number.isFinite(fieldValue) ||
+      fieldValue < 0 ||
+      fieldValue >= 1e13
+    ) {
+      throw new BusinessError('定价策略字段与数值必须有效且不能重复', null, 'VALIDATION_ERROR');
+    }
+    seen.add(fieldId);
+    return { field_id: fieldId, field_value: fieldValue };
+  });
+  if (!normalized.length) return normalized;
+  const [fields] = await connection.query(
+    'SELECT id, field_type, is_additive FROM pricing_strategy_fields WHERE id IN (?) AND is_active = 1 FOR SHARE',
+    [normalized.map((row) => row.field_id)]
+  );
+  return normalized.map((row) => {
+    const field = fields.find((item) => Number(item.id) === row.field_id);
+    if (!field || !['amount', 'percentage'].includes(field.field_type))
+      throw new BusinessError(
+        '定价策略不存在或已停用，请重新加载策略目录',
+        null,
+        'VALIDATION_ERROR'
+      );
+    return {
+      ...row,
+      field_type: field.field_type,
+      is_additive: Number(field.is_additive ?? 1) === 1,
+    };
+  });
+}
+
 // 创建/更新产品定价
 exports.createPricing = async (req, res) => {
   let connection;
@@ -560,7 +494,8 @@ exports.createPricing = async (req, res) => {
       strategies,
     } = mapKeysToSnake(req.body || {});
 
-    if (!product_id) {
+    const productId = normalizeId(product_id);
+    if (!productId) {
       return ResponseHandler.error(res, '产品ID不能为空', 'VALIDATION_ERROR', 400);
     }
 
@@ -576,7 +511,11 @@ exports.createPricing = async (req, res) => {
       costPrice = parseRequiredAmount(cost_price, 'cost_price');
       suggestedPrice = parseRequiredAmount(suggested_price, 'suggested_price');
       profitMargin = Number(profit_margin);
-      if (!Number.isFinite(profitMargin)) {
+      if (
+        !['string', 'number'].includes(typeof profit_margin) ||
+        String(profit_margin).trim() === '' ||
+        !Number.isFinite(profitMargin)
+      ) {
         throw new Error('profit_margin must be a number');
       }
     } catch (validationError) {
@@ -585,38 +524,66 @@ exports.createPricing = async (req, res) => {
 
     connection = await getConnection();
 
-    // 价格验证（读取用户定价策略设置）
-    try {
-      const userSettings = await loadUserPricingSettings(connection, getAuthenticatedUserId(req));
-      const validation = validatePricing(costPrice, suggestedPrice, profitMargin, userSettings);
-      if (validation.warning) {
-        logger.warn(validation.warning);
-      }
-    } catch (validationError) {
-      return ResponseHandler.error(res, validationError.message, 'VALIDATION_ERROR', 400);
-    }
-
     await connection.beginTransaction();
 
     const [products] = await connection.query(
       'SELECT id FROM materials WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
-      [product_id]
+      [productId]
     );
     if (products.length === 0) {
       await connection.rollback();
       return ResponseHandler.error(res, '产品不存在', 'NOT_FOUND', 404);
     }
 
+    const normalizedStrategies = await normalizePricingStrategies(
+      connection,
+      productId,
+      strategies
+    );
+    const adjustedCost = Precision.round2(
+      normalizedStrategies.reduce((cost, row) => {
+        if (!row.is_additive) return cost;
+        return Precision.add(
+          cost,
+          row.field_type === 'percentage'
+            ? Precision.mul(costPrice, row.field_value / 100)
+            : row.field_value
+        );
+      }, costPrice)
+    );
+    const actualMargin =
+      adjustedCost > 0
+        ? Precision.round2(((suggestedPrice - adjustedCost) / adjustedCost) * 100)
+        : 0;
+    if (
+      (adjustedCost <= 0 && suggestedPrice > 0) ||
+      Math.abs(actualMargin - profitMargin) > 0.010001
+    ) {
+      throw new BusinessError(
+        '成本、策略、售价与成本加成率不一致，请重新计算后保存',
+        null,
+        'VALIDATION_ERROR'
+      );
+    }
+    profitMargin = actualMargin;
+    const userSettings = await loadUserPricingSettings(connection, getAuthenticatedUserId(req));
+    try {
+      const validation = validatePricing(adjustedCost, suggestedPrice, profitMargin, userSettings);
+      if (validation.warning) logger.warn(validation.warning);
+    } catch (error) {
+      throw new BusinessError(error.message, null, 'VALIDATION_ERROR');
+    }
+
     // 1. 将旧的定价标记为inactive
     await connection.query(
       'UPDATE product_pricing SET is_active = 0 WHERE product_id = ? AND is_active = 1',
-      [product_id]
+      [productId]
     );
 
     // 2. 获取当前版本号
     const [versions] = await connection.query(
       'SELECT MAX(version) as max_ver FROM product_pricing WHERE product_id = ?',
-      [product_id]
+      [productId]
     );
     const newVersion = (versions[0].max_ver || 0) + 1;
 
@@ -626,7 +593,7 @@ exports.createPricing = async (req, res) => {
        (product_id, cost_price, suggested_price, profit_margin, version, is_active, effective_date, remarks, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        product_id,
+        productId,
         costPrice,
         suggestedPrice,
         profitMargin,
@@ -641,8 +608,12 @@ exports.createPricing = async (req, res) => {
     const newPricingId = pricingResult.insertId;
 
     // 4. 保存策略字段值(如果有)
-    if (strategies && Array.isArray(strategies) && strategies.length > 0) {
-      const strategyValues = strategies.map((s) => [newPricingId, s.field_id, s.field_value]);
+    if (normalizedStrategies.length > 0) {
+      const strategyValues = normalizedStrategies.map((s) => [
+        newPricingId,
+        s.field_id,
+        s.field_value,
+      ]);
       await connection.query(
         'INSERT INTO product_pricing_strategies (pricing_id, field_id, field_value) VALUES ?',
         [strategyValues]
@@ -652,33 +623,42 @@ exports.createPricing = async (req, res) => {
     // 5. 同步更新物料基础表中的价格
     await connection.query('UPDATE materials SET price = ? WHERE id = ? AND deleted_at IS NULL', [
       suggestedPrice,
-      product_id,
+      productId,
     ]);
 
-    await connection.commit();
-
-    // 6. 记录审计日志
-    await AuditService.logFromRequest(
-      req,
-      AuditModule.PRICING,
-      AuditAction.UPDATE,
-      'product_pricing',
-      String(product_id),
-      null,
+    // 必要审计与定价写入同一事务，审计失败时价格、版本和策略一起回滚。
+    await AuditService.log(
       {
-        cost_price: costPrice,
-        suggested_price: suggestedPrice,
-        profit_margin: profitMargin,
-        effective_date: effectiveDate,
-        strategies_count: strategies ? strategies.length : 0,
-      }
+        userId: getAuthenticatedUserId(req),
+        username: req.user?.username || req.user?.real_name,
+        module: AuditModule.PRICING,
+        action: AuditAction.UPDATE,
+        entityType: 'product_pricing',
+        entityId: String(productId),
+        oldValue: null,
+        newValue: {
+          cost_price: costPrice,
+          suggested_price: suggestedPrice,
+          profit_margin: profitMargin,
+          effective_date: effectiveDate,
+          adjusted_cost: adjustedCost,
+          strategies_count: normalizedStrategies.length,
+        },
+        ipAddress: req.ip || req.socket?.remoteAddress,
+        userAgent: req.headers?.['user-agent'],
+        requestId: req.requestId || req.id || req.headers?.['x-request-id'],
+        method: req.method,
+        path: req.originalUrl || req.url,
+      },
+      connection
     );
+    await connection.commit();
 
     ResponseHandler.success(res, null, '定价更新成功');
   } catch (error) {
     if (connection) await connection.rollback();
     logger.error('更新产品定价失败:', error);
-    ResponseHandler.error(res, '更新产品定价失败');
+    BusinessError.handleError(res, error, '更新产品定价失败', ResponseHandler);
   } finally {
     if (connection) connection.release();
   }
@@ -755,10 +735,8 @@ exports.getBomDetails = async (req, res) => {
     connection = await getConnection();
 
     // 1. 查找产品的有效BOM（优先使用已审核的）
-    const [boms] = await connection.query(
-      'SELECT id, version, status, approved_by FROM bom_masters WHERE product_id = ? AND status IN (0, 1) AND deleted_at IS NULL ORDER BY CASE WHEN approved_by IS NOT NULL THEN 0 ELSE 1 END ASC, version DESC LIMIT 1',
-      [productId]
-    );
+    const approvedBom = await BomExplosionService.getLatestApprovedBom(productId, connection);
+    const boms = approvedBom ? [approvedBom] : [];
 
     if (boms.length === 0) {
       return ResponseHandler.success(res, {
@@ -778,6 +756,10 @@ exports.getBomDetails = async (req, res) => {
                 bd.id,
                 bd.material_id,
                 bd.quantity,
+                bd.base_quantity,
+                bd.parent_id,
+                bd.has_sub_bom,
+                bd.ref_bom_id,
                 m.code as material_code,
                 m.name as material_name,
                 m.specs as material_specs,
@@ -785,7 +767,7 @@ exports.getBomDetails = async (req, res) => {
                 m.price as sale_price,
                 m.cost_price as purchase_price
             FROM bom_details bd
-            JOIN materials m ON bd.material_id = m.id
+            LEFT JOIN materials m ON bd.material_id = m.id
             WHERE bd.bom_id = ?
             ORDER BY bd.id ASC
         `,
@@ -819,12 +801,28 @@ exports.getBomDetails = async (req, res) => {
     );
     const lastSavedCost = lastPricing[0]?.cost_price || 0;
     const lastPricingDate = lastPricing[0]?.created_at;
+    const valuation = (
+      await calculateMaterialCosts(connection, [productId], {
+        preferFrozen: true,
+        skipRootFrozen: true,
+      })
+    ).get(productId);
+    const valuedLines = new Map((valuation.lineValues || []).map((line) => [line.id, line]));
 
     // 5. 计算当前总成本并标记价格变动,包含价格调整
     let totalCost = 0;
     const enrichedDetails = details.map((item) => {
-      const qty = parseFloat(item.quantity) || 0;
-      const originalPrice = parseFloat(item.current_price) || 0;
+      const quantity = parseBomQuantity(item.quantity, { allowZero: true });
+      const baseQuantity = parseBomQuantity(item.base_quantity ?? 1);
+      if (quantity === null || baseQuantity === null)
+        throw new BusinessError(
+          'BOM用量或用量基数无效，请维护后重新计算',
+          null,
+          'VALIDATION_ERROR'
+        );
+      const valued = valuedLines.get(Number(item.id));
+      const qty = valued?.quantityPer ?? quantity / baseQuantity;
+      const originalPrice = valued?.unitCost ?? (parseFloat(item.current_price) || 0);
 
       // 检查是否有价格调整
       const adjustment = adjustmentsMap.get(item.material_id);
@@ -833,11 +831,14 @@ exports.getBomDetails = async (req, res) => {
 
       // 使用调整后的价格计算,如果没有调整则使用原价
       const effectivePrice = hasAdjustment ? adjustedPrice : originalPrice;
-      const subtotal = Precision.round2(Precision.mul(qty, effectivePrice));
-      totalCost = Precision.add(totalCost, subtotal);
+      const subtotal = hasAdjustment
+        ? Precision.round2(Precision.mul(qty, effectivePrice))
+        : (valued?.subtotal ?? Precision.round2(Precision.mul(qty, effectivePrice)));
 
       return {
         ...item,
+        source_quantity: item.quantity,
+        quantity: qty,
         bom_id: bom.id,
         original_price: originalPrice,
         adjusted_price: adjustedPrice,
@@ -851,6 +852,35 @@ exports.getBomDetails = async (req, res) => {
           item.purchase_price && Math.abs(originalPrice - parseFloat(item.purchase_price)) > 0.01,
       };
     });
+    const byId = new Map(enrichedDetails.map((item) => [Number(item.id), item]));
+    const childRows = new Map();
+    enrichedDetails.forEach((item) => {
+      const parentId = Number(item.parent_id);
+      if (!childRows.has(parentId)) childRows.set(parentId, []);
+      childRows.get(parentId).push(item);
+    });
+    function adjustedSubtotal(item, visited = []) {
+      if (visited.includes(Number(item.id)))
+        throw new BusinessError('BOM明细存在循环层级', null, 'VALIDATION_ERROR');
+      const children = childRows.get(Number(item.id)) || [];
+      if (!children.length || item.has_adjustment) return item.subtotal;
+      const baselineChildren = children.reduce(
+        (sum, child) => Precision.add(sum, valuedLines.get(Number(child.id))?.subtotal || 0),
+        0
+      );
+      const externalCost = Precision.sub(
+        valuedLines.get(Number(item.id))?.subtotal || 0,
+        baselineChildren
+      );
+      item.subtotal = children.reduce(
+        (sum, child) => Precision.add(sum, adjustedSubtotal(child, [...visited, Number(item.id)])),
+        externalCost
+      );
+      return item.subtotal;
+    }
+    totalCost = enrichedDetails
+      .filter((item) => !Number(item.parent_id) || !byId.has(Number(item.parent_id)))
+      .reduce((sum, item) => Precision.add(sum, adjustedSubtotal(item)), 0);
 
     // 6. 计算成本变动
     const roundedTotalCost = Precision.round2(totalCost);
@@ -871,10 +901,12 @@ exports.getBomDetails = async (req, res) => {
       lastSavedCost: roundedLastSavedCost,
       costVariance,
       lastPricingDate,
+      complete: valuation.complete,
+      missingMaterials: valuation.missingMaterials,
     });
   } catch (error) {
     logger.error('获取BOM明细失败:', error);
-    ResponseHandler.error(res, '获取BOM明细失败');
+    BusinessError.handleError(res, error, '获取BOM明细失败', ResponseHandler);
   } finally {
     if (connection) connection.release();
   }

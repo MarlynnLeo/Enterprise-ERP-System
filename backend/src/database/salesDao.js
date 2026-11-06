@@ -8,7 +8,8 @@ const { logger } = require('../utils/logger');
 const { calculateLines, normalizeTaxRate } = require('../utils/money');
 const { financeConfig } = require('../config/financeConfig');
 const customerService = require('../services/customerService');
-const { mapKeysToSnake } = require('../utils/fieldMap');
+const { mapKeysToSnake, formatDate } = require('../utils/fieldMap');
+const { buildWorkbenchRevision } = require('../utils/workbenchRevision');
 
 function customerInput(customer) {
   const data = mapKeysToSnake(customer || {});
@@ -321,8 +322,40 @@ class SalesDao {
         );
       }
 
+      // The submitted line IDs were replaced by INSERTs. Return the actual
+      // persisted IDs/content so the revision and editable response agree.
+      const [savedOrders] = await connection.execute(
+        'SELECT * FROM sales_orders WHERE id = ? FOR UPDATE',
+        [id]
+      );
+      const [savedItems] = await connection.execute(
+        'SELECT * FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE',
+        [id]
+      );
+      const savedOrder = savedOrders[0];
+      if (!savedOrder) throw new Error('已保存销售订单的持久内容读取失败');
+      const responseItems = savedItems.map((item, index) => ({
+        ...orderAmounts.items[index],
+        ...item,
+        quantity: Number(item.quantity),
+        unitPrice: Number(item.unit_price),
+        price: Number(item.unit_price),
+        remarks: item.remarks ?? item.remark ?? null,
+      }));
+
       if (ownsConnection) await connection.commit();
-      return { id, ...order, total_amount: totalAmount, items: orderAmounts.items };
+      const response = {
+        ...order,
+        ...savedOrder,
+        id: savedOrder.id,
+        order_date: savedOrder.order_date ?? formatDate(savedOrder.created_at),
+        items: responseItems,
+        workbenchRevision: buildWorkbenchRevision('sales-order', savedOrder, savedItems),
+      };
+      Object.defineProperty(response, 'workbenchRevisionSnapshot', {
+        value: { record: savedOrder, rows: savedItems },
+      });
+      return response;
     } catch (error) {
       if (ownsConnection) await connection.rollback();
       throw error;

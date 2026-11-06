@@ -77,3 +77,26 @@ export const extractApiPaginated = (res, options = {}) => {
     payload: data
   }
 }
+
+/** Load lookup pages without dropping records after the first server page. */
+export async function collectApiPages(fetchPage, params = {}, isCurrent = () => true) {
+  const pageSize = Number(params.pageSize) || 100
+  const rows = []
+  const seen = new Set()
+  for (let page = 1; isCurrent(); page++) {
+    const response = await fetchPage({ ...params, page, pageSize, limit: pageSize })
+    if (!isCurrent()) return []
+    const parsed = extractApiPaginated(response, { totalFallback: -1 })
+    const additions = parsed.list.filter(item => {
+      const key = item?.id == null ? JSON.stringify(item) : String(item.id)
+      if (seen.has(key)) return false
+      seen.add(key); return true
+    })
+    rows.push(...additions)
+    if (!parsed.list.length || !additions.length ||
+      (Number.isFinite(parsed.total) && parsed.total >= 0
+        ? rows.length >= parsed.total
+        : parsed.list.length < (Number(parsed.pageSize) || pageSize))) return rows
+  }
+  return []
+}

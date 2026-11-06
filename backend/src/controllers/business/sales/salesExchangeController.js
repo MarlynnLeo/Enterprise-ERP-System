@@ -23,6 +23,8 @@ const SalesReturnEligibilityService = require('../../../services/business/SalesR
 const SalesOutboundValuationService = require('../../../services/business/SalesOutboundValuationService');
 const { validationError } = SalesReturnEligibilityService;
 const { normalizeSalesDate } = require('../../../utils/sales/salesValidation');
+const { assertWorkbenchRevision } = require('../../../utils/workbenchRevision');
+const Precision = require('../../../utils/precision');
 
 async function prepareExchange(connection, body, exchangeId = null) {
   const [[order]] = await connection.query(
@@ -718,8 +720,171 @@ async function processExchangeInventory(connection, exchangeId, operator) {
   }
 }
 
+async function readLockedFollowUpSnapshot(connection, salesOrderId) {
+  const [records] = await connection.execute(
+    'SELECT * FROM sales_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+    [salesOrderId]
+  );
+  const [rows] = await connection.execute(
+    'SELECT * FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE',
+    [salesOrderId]
+  );
+  return { record: records[0] || null, rows };
+}
+
+function attachFollowUpSnapshot(outcome, snapshot) {
+  Object.defineProperty(outcome, 'workbenchRevisionSnapshot', {
+    value: snapshot,
+    configurable: true,
+  });
+}
+
+function failedFollowUp(outcome, error) {
+  Object.assign(outcome, {
+    status: 'failed',
+    code: 'FOLLOW_UP_GENERATION_FAILED',
+    message: `订单已保存，但备货处理失败：${error.message || '请检查生产/采购配置后重试'}`,
+  });
+}
+
+function aggregateFollowUpMaterials(rows) {
+  const byMaterial = new Map();
+  for (const row of rows) {
+    const materialId = Number(row.material_id);
+    const quantity = Number(row.quantity);
+    if (
+      !Number.isSafeInteger(materialId) ||
+      materialId <= 0 ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0
+    ) {
+      throw new Error('备货明细必须使用有效物料和大于0的数量');
+    }
+    const existing = byMaterial.get(materialId);
+    if (existing) existing.quantity = Precision.add(existing.quantity, quantity);
+    else byMaterial.set(materialId, { ...row, material_id: materialId, quantity });
+  }
+  return [...byMaterial.values()];
+}
+
+async function guardedSalesOrderFollowUp(salesOrderId, userInfo, outcome, expectedRevision) {
+  let connection;
+  let transactionStarted = false;
+  outcome.status = 'completed';
+  delete outcome.code;
+  delete outcome.message;
+  delete outcome.workbenchRevisionSnapshot;
+  try {
+    connection = await db.pool.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const initial = await readLockedFollowUpSnapshot(connection, salesOrderId);
+    try {
+      assertWorkbenchRevision('sales-order', expectedRevision, initial.record, initial.rows);
+    } catch (error) {
+      if (error.code !== 'WORKBENCH_EDIT_CONFLICT') throw error;
+      // A later legitimate edit supersedes this saved request. Do not reserve
+      // its old items, create their plans, or overwrite the newer order status.
+      await connection.commit();
+      transactionStarted = false;
+      Object.assign(outcome, {
+        status: 'superseded',
+        code: 'FOLLOW_UP_SUPERSEDED',
+        message: '订单已保存，后续明细已更新，本次未按旧明细生成备货单据。',
+      });
+      attachFollowUpSnapshot(outcome, initial);
+      logger.info('销售订单备货已被后续编辑替代', { salesOrderId });
+      return initial.record?.status || null;
+    }
+
+    // The head/details locks were acquired before this savepoint. A business
+    // failure can discard every follow-up side effect while retaining them.
+    await connection.query('SAVEPOINT sales_workbench_follow_up');
+    let suggestedStatus;
+    let followUpError = null;
+    try {
+      if (!initial.rows.length) throw new Error('订单明细为空，无法生成备货单据');
+      // Repeated order lines share the same stock and must be compared as one
+      // requirement; otherwise a second plan may be skipped as a duplicate.
+      const requirements = aggregateFollowUpMaterials(initial.rows);
+      const materialsBySource = await getMaterialsBySourceWithInventoryCheck(
+        requirements,
+        connection
+      );
+      const insufficientItems = [...materialsBySource.internal, ...materialsBySource.external];
+      if (!insufficientItems.length) {
+        const reservationResult = await InventoryReservationService.reserveInventoryForOrder(
+          salesOrderId,
+          initial.record.order_no || String(salesOrderId),
+          initial.rows,
+          userInfo.id || userInfo.userId || initial.record.created_by || null,
+          connection
+        );
+        suggestedStatus = reservationResult.fullSuccess ? 'ready_to_ship' : 'shortage';
+      } else {
+        await generateProductionAndPurchasePlans(
+          connection,
+          salesOrderId,
+          insufficientItems,
+          userInfo
+        );
+        suggestedStatus = materialsBySource.internal.length ? 'in_production' : 'in_procurement';
+      }
+    } catch (error) {
+      followUpError = error;
+      // A lost connection/deadlock can remove the transaction and its locks.
+      // If rollback-to-savepoint fails, abort; never attempt an unlocked status.
+      await connection.query('ROLLBACK TO SAVEPOINT sales_workbench_follow_up');
+      suggestedStatus = 'shortage';
+    }
+
+    await connection.execute(
+      'UPDATE sales_orders SET status = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL',
+      [suggestedStatus, salesOrderId]
+    );
+    const saved = await readLockedFollowUpSnapshot(connection, salesOrderId);
+    if (!saved.record || saved.record.status !== suggestedStatus) {
+      throw new Error('备货后的销售订单状态读取失败，请重新读取订单');
+    }
+    await connection.query('RELEASE SAVEPOINT sales_workbench_follow_up');
+    await connection.commit();
+    transactionStarted = false;
+    attachFollowUpSnapshot(outcome, saved);
+    if (followUpError) {
+      failedFollowUp(outcome, followUpError);
+      logger.error('销售订单备货失败，已保留订单并回滚备货单据', followUpError);
+    }
+    return saved.record.status;
+  } catch (error) {
+    if (connection && transactionStarted) {
+      await connection.rollback().catch((rollbackError) => {
+        logger.error('销售订单备货事务回滚失败', rollbackError);
+      });
+    }
+    // The initial order save already committed. An infrastructure failure in
+    // this transaction must not trigger a later unconditional status update.
+    failedFollowUp(outcome, error);
+    logger.error('销售订单受保护备货事务失败', error);
+    return null;
+  } finally {
+    if (connection) connection.release();
+  }
+}
+
 // 根据物料来源自动生成后续单据（使用统一的新函数）
-async function autoGenerateFollowUpDocuments(salesOrderId, items, userInfo = {}, outcome = {}) {
+async function autoGenerateFollowUpDocuments(
+  salesOrderId,
+  items,
+  userInfo = {},
+  outcome = {},
+  options = {}
+) {
+  if (
+    Object.hasOwn(options || {}, 'workbenchRevision') &&
+    options.workbenchRevision !== undefined
+  ) {
+    return guardedSalesOrderFollowUp(salesOrderId, userInfo, outcome, options.workbenchRevision);
+  }
   // Keep the status-string return contract used by existing callers. HTTP
   // callers can pass an outcome object to distinguish a real shortage from a
   // failed attempt to create its downstream documents.
@@ -823,7 +988,7 @@ async function autoGenerateFollowUpDocuments(salesOrderId, items, userInfo = {},
 }
 
 // 获取物料信息并按来源分类（带库存检查）
-async function getMaterialsBySourceWithInventoryCheck(items) {
+async function getMaterialsBySourceWithInventoryCheck(items, connection = null) {
   const materialsBySource = {
     internal: [], // 库存不足的自产物料
     external: [], // 库存不足的外购物料
@@ -840,7 +1005,9 @@ async function getMaterialsBySourceWithInventoryCheck(items) {
         WHERE m.id = ?
         `;
 
-      const result = await db.query(materialQuery, [item.material_id]);
+      const result = connection
+        ? { rows: (await connection.query(materialQuery, [item.material_id]))[0] }
+        : await db.query(materialQuery, [item.material_id]);
 
       if (result.rows && result.rows.length > 0) {
         const material = result.rows[0];
@@ -852,14 +1019,20 @@ async function getMaterialsBySourceWithInventoryCheck(items) {
           WHERE material_id = ? AND location_id = ?
         `;
 
-        const stockResult = await db.query(stockQuery, [item.material_id, material.location_id]);
+        const stockResult = connection
+          ? {
+              rows: (
+                await connection.query(stockQuery, [item.material_id, material.location_id])
+              )[0],
+            }
+          : await db.query(stockQuery, [item.material_id, material.location_id]);
         const currentStock = parseFloat(stockResult.rows[0].current_stock || 0);
 
         // 获取可用库存（考虑已预留的库存）
         const availableStock = await InventoryReservationService.getAvailableStock(
           item.material_id,
           material.location_id,
-          db.pool
+          connection || db.pool
         );
 
         const requiredQuantity = parseFloat(item.quantity || 0);
@@ -870,7 +1043,12 @@ async function getMaterialsBySourceWithInventoryCheck(items) {
           currentStock: currentStock,
           availableStock: availableStock,
           requiredQuantity: requiredQuantity,
-          shortage: Math.max(0, requiredQuantity - availableStock),
+          shortage: Math.max(
+            0,
+            connection
+              ? Precision.sub(requiredQuantity, availableStock)
+              : requiredQuantity - availableStock
+          ),
         };
 
         // 检查可用库存是否充足（考虑预留）

@@ -1,5 +1,5 @@
 import './helpers/registerBusinessTable'
-import { defineComponent, h, inject, provide, toRef } from 'vue'
+import { defineComponent, h, inject, provide, reactive, toRef } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import DeliveryStats from '@/views/sales/DeliveryStats.vue'
@@ -8,6 +8,11 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), confirm: vi.fn(),
   success: vi.fn(), warning: vi.fn(), error: vi.fn(),
 }))
+const authorization = reactive({ canCreateOutbound: true })
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
+  permissionsLoaded: true,
+  hasPermission: permission => permission !== 'sales:outbound:create' || authorization.canCreateOutbound,
+}) }))
 vi.mock('@/services/axiosInstance', () => ({ api: { get: mocks.get, post: mocks.post }, fastApi: {} }))
 vi.mock('@/api', async () => ({ salesApi: (await import('@/api/sales')).salesApi }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
@@ -54,6 +59,7 @@ const rows = [
 let wrapper
 
 beforeEach(() => {
+  authorization.canCreateOutbound = true
   Object.values(mocks).forEach(mock => mock.mockReset())
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(2026, 8, 14, 12))
@@ -102,6 +108,62 @@ const selectRecord = async (index = 0) => {
 }
 
 describe('delivery statistics shipping', () => {
+  test('read-only users can view statistics without single or batch shipping controls', async () => {
+    authorization.canCreateOutbound = false
+    await openPage()
+    await selectRecord()
+    expect(wrapper.findAll('button').some(button => button.text() === '发货')).toBe(false)
+    expect(wrapper.findAll('button').some(button => button.text() === '查看明细')).toBe(true)
+    wrapper.findComponent(Table).vm.$emit('selection-change', rows)
+    await flushPromises()
+    expect(wrapper.findAll('button').some(button => button.text() === '批量发货')).toBe(false)
+    expect(mocks.get).toHaveBeenCalled()
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  test('read-only users cannot open shipping or create an outbound by invoking the handlers', async () => {
+    authorization.canCreateOutbound = false
+    await openPage()
+    wrapper.vm.handleSingleShipping(rows[0])
+    wrapper.vm.selectedRows = rows
+    wrapper.vm.handleBatchShipping()
+    expect(wrapper.vm.shippingDialogVisible).toBe(false)
+    wrapper.vm.shippingItems = [{ ...rows[0], shippingQuantity: 5 }]
+    await wrapper.vm.confirmShipping()
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  test('revoking creation permission after opening the form blocks confirmation and keeps the entered quantities', async () => {
+    await openPage()
+    await selectRecord()
+    await click('发货')
+    authorization.canCreateOutbound = false
+    await flushPromises()
+    expect(wrapper.findAll('button').some(button => button.text() === '确认生成出库单')).toBe(false)
+    await wrapper.vm.confirmShipping()
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(wrapper.get('input[type="number"]').element.value).toBe('2000')
+  })
+
+  test('revoking creation permission while confirmation is pending prevents the outbound request', async () => {
+    let acceptConfirmation
+    mocks.confirm.mockReturnValueOnce(new Promise(resolve => { acceptConfirmation = resolve }))
+    await openPage()
+    await selectRecord()
+    await click('发货')
+    const pending = wrapper.vm.confirmShipping()
+    await flushPromises()
+    expect(mocks.confirm).toHaveBeenCalledOnce()
+    authorization.canCreateOutbound = false
+    acceptConfirmation('confirm')
+    await pending
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(wrapper.vm.shippingLoading).toBe(false)
+    expect(wrapper.vm.shippingDialogVisible).toBe(true)
+  })
+
   test('partial delivery status is shown in Chinese', async () => {
     mocks.get.mockResolvedValue({ data: { list: [{ ...rows[0], deliveryStatus: 'partial', orderedQuantity: 12, shippedQuantity: 7 }], total: 1 } })
     await openPage()

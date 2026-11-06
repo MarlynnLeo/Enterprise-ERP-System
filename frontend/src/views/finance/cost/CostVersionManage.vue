@@ -25,15 +25,15 @@
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value text-success">{{ versionStats.activeCount }}</div>
-        <div class="stat-label">当前生效版本</div>
+        <div class="stat-label">本页生效版本</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value text-primary">{{ versionStats.pendingCount }}</div>
-        <div class="stat-label">待审核版本</div>
+        <div class="stat-label">本页待审核版本</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value">{{ versionStats.draftCount }}</div>
-        <div class="stat-label">草稿版本</div>
+        <div class="stat-label">本页草稿版本</div>
       </el-card>
     </div>
 
@@ -83,7 +83,7 @@
             plain
             :icon="Check"
             :loading="operatingId === selectedVersion.id"
-            :disabled="loading || operatingId !== null || saving"
+            :disabled="loading || operatingId !== null || saving || hasIncompleteCosts(selectedVersion)"
             @click="handleSubmit(selectedVersion)"
           >
             提交审核
@@ -96,7 +96,7 @@
             plain
             :icon="DocumentChecked"
             :loading="operatingId === selectedVersion.id"
-            :disabled="loading || operatingId !== null || saving"
+            :disabled="loading || operatingId !== null || saving || hasIncompleteCosts(selectedVersion)"
             @click="handleApprove(selectedVersion)"
           >
             审核生效
@@ -186,6 +186,18 @@
               </el-tag>
             </template>
           </el-table-column>
+          <el-table-column label="成本核对" width="130" align="center">
+            <template #default="scope">
+              <el-tag
+                v-if="['draft', 'pending'].includes(scope.row.status)"
+                :type="hasIncompleteCosts(scope.row) ? 'warning' : 'info'"
+                size="small"
+              >
+                {{ getCostLabel(scope.row) }}
+              </el-tag>
+              <span v-else>-</span>
+            </template>
+          </el-table-column>
 
         </el-table>
       </div>
@@ -210,6 +222,40 @@
           @current-change="fetchVersions"
         />
       </div>
+    </el-card>
+
+    <el-card v-if="selectedCostSummary" class="cost-draft-detail" shadow="never">
+      <template #header>
+        <strong>{{ selectedVersion.versionNo }} · 成本草稿核对明细</strong>
+      </template>
+      <el-alert
+        :type="selectedCostSummary.generated ? (selectedCostSummary.incomplete ? 'warning' : 'success') : 'info'"
+        :title="selectedCostSummary.message"
+        show-icon
+        :closable="false"
+      />
+      <p class="cost-draft-counts">
+        <span>有效物料 {{ selectedCostSummary.materialCount }} 项</span>
+        <span>已取价 {{ selectedCostSummary.pricedCount }} 项</span>
+        <span>缺价或不完整 {{ selectedCostSummary.missingCount }} 项</span>
+      </p>
+      <el-table
+        v-if="selectedCostSummary.generated && selectedCostSummary.missingMaterials.length"
+        :data="selectedCostSummary.missingMaterials"
+        border
+        max-height="320"
+      >
+        <el-table-column prop="code" label="物料编码" min-width="160" />
+        <el-table-column prop="name" label="物料名称" min-width="160" />
+        <el-table-column prop="specs" label="规格型号" min-width="160" />
+        <el-table-column prop="reason" label="待补齐原因" min-width="280" />
+      </el-table>
+      <p
+        v-if="selectedCostSummary.generated && selectedCostSummary.missingCount > selectedCostSummary.missingMaterials.length"
+        class="journal-hint"
+      >
+        当前展示前 {{ selectedCostSummary.missingMaterials.length }} 项，完整性检查覆盖全部有效物料。
+      </p>
     </el-card>
 
     <AppDialog
@@ -334,6 +380,55 @@ const pageTotals = computed(() => {
   }
 })
 
+const hasIncompleteCosts = (data) =>
+  [false, 0, '0'].includes(data?.complete) ||
+  (Array.isArray(data?.missingMaterials) && data.missingMaterials.length > 0)
+const hasGeneratedCosts = (data) =>
+  ![false, 0, '0'].includes(data?.costGenerated) &&
+  (Boolean(data?.costGenerated) || Number(data?.insertedCount) > 0 ||
+    [true, false, 0, 1, '0', '1'].includes(data?.complete))
+const getCostLabel = (row) => {
+  if (!hasGeneratedCosts(row)) return '未取价'
+  return hasIncompleteCosts(row) ? '取价未完成' : '取价完整'
+}
+const getIncompleteMessage = (data) => {
+  const count = Number(data?.missingCount) || data?.missingMaterials?.length || 0
+  return `已保存成本草稿，取价未完成${count ? `（${count}项缺价或不完整）` : ''}，请补齐后重新取价`
+}
+const selectedCostSummary = computed(() => {
+  const row = selectedVersion.value
+  if (!row || !['draft', 'pending'].includes(row.status)) return null
+  const generated = hasGeneratedCosts(row)
+  const incomplete = hasIncompleteCosts(row)
+  return {
+    generated,
+    incomplete,
+    materialCount: Number(row.materialCount ?? row.insertedCount) || 0,
+    pricedCount: Number(row.pricedCount) || 0,
+    missingCount: Number(row.missingCount) || row.missingMaterials?.length || 0,
+    missingMaterials: Array.isArray(row.missingMaterials) ? row.missingMaterials.slice(0, 100) : [],
+    message: !generated
+      ? '尚未生成成本明细，请先智能取价。'
+      : incomplete ? getIncompleteMessage(row) : '取价完整，请核对成本后按原流程提交审核。'
+  }
+})
+const applyGenerationResult = (row, data) => {
+  const target = versionList.value.find(version => version.id === row.id) || row
+  const missingMaterials = Array.isArray(data.incompleteMaterials)
+    ? data.incompleteMaterials
+    : Array.isArray(data.missingMaterials) ? data.missingMaterials : []
+  Object.assign(target, {
+    complete: !hasIncompleteCosts(data),
+    costGenerated: true,
+    insertedCount: Number(data.insertedCount) || 0,
+    materialCount: Number(data.materialCount ?? data.insertedCount) || 0,
+    pricedCount: Number(data.pricedCount) || 0,
+    missingCount: Number(data.missingCount) || missingMaterials.length,
+    missingMaterials: missingMaterials.slice(0, 100)
+  })
+  if (selectedVersion.value?.id === row.id) selectedVersion.value = target
+}
+
 function handleRowSelect(row) {
   selectedVersion.value = row || null
 }
@@ -405,7 +500,10 @@ const handleGenerate = async (row) => {
       { type: 'warning' }
     )
     const res = await financeApi.cost.generateCostVersion(row.id)
-    ElMessage.success(parseResponseData(res, {})?.message || '测算成功')
+    const data = parseResponseData(res, {})
+    applyGenerationResult(row, data)
+    if (hasIncompleteCosts(data)) ElMessage.warning(getIncompleteMessage(data))
+    else ElMessage.success(data.message || '测算成功')
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '测算异常'))
   } finally {
@@ -414,7 +512,7 @@ const handleGenerate = async (row) => {
 }
 
 const handleSubmit = async (row) => {
-  if (!row?.id || row.status !== 'draft' || loading.value || operatingId.value !== null || saving.value) return
+  if (!row?.id || row.status !== 'draft' || hasIncompleteCosts(row) || loading.value || operatingId.value !== null || saving.value) return
   operatingId.value = row.id
   try {
     await ElMessageBox.confirm('确认已完成各项价格核算并提交审核？', '提交审核', { type: 'info' })
@@ -431,7 +529,7 @@ const handleSubmit = async (row) => {
 }
 
 const handleApprove = async (row) => {
-  if (!row?.id || row.status !== 'pending' || loading.value || operatingId.value !== null || saving.value) return
+  if (!row?.id || row.status !== 'pending' || hasIncompleteCosts(row) || loading.value || operatingId.value !== null || saving.value) return
   operatingId.value = row.id
   try {
     await ElMessageBox.confirm(
@@ -456,7 +554,28 @@ onMounted(() => {
 })
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(versionList, versionTableRef)
-const batchActions = createFinanceBatchActions('costVersions', financeApi)
+const batchActions = createFinanceBatchActions('costVersions', financeApi).map(action => {
+  if (action.key === 'generate') return {
+    ...action,
+    description: '智能取价会保存草稿；缺价或不完整的版本将在结果中标记为未完成，补齐后可重新取价。',
+    execute: async row => {
+      const res = await financeApi.cost.generateCostVersion(row.id)
+      const data = parseResponseData(res, {})
+      applyGenerationResult(row, data)
+      if (hasIncompleteCosts(data)) throw new Error(getIncompleteMessage(data))
+      return res
+    },
+    successMessage: res => parseResponseData(res, {}).message || '取价完整'
+  }
+  if (action.key === 'submit') return {
+    ...action,
+    canRun: row => action.canRun(row) && !hasIncompleteCosts(row),
+    skipReason: row => hasIncompleteCosts(row)
+      ? '请补齐缺价或不完整成本并重新取价后提交审核'
+      : action.skipReason(row)
+  }
+  return action
+})
 </script>
 
 <style scoped>
@@ -466,6 +585,18 @@ const batchActions = createFinanceBatchActions('costVersions', financeApi)
 
 .version-alert {
   margin-bottom: 12px;
+}
+
+.cost-draft-detail {
+  margin-top: 16px;
+}
+
+.cost-draft-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
 }
 
 .mb-20 {

@@ -9,6 +9,7 @@ const { logger } = require('../utils/logger');
 const { lineAmount, normalizeTaxRate, roundMoney, taxAmount } = require('../utils/money');
 const { resolveUnitPrice } = require('../utils/unitPriceFields');
 const { purchaseQuantity } = require('../utils/purchase/purchaseValidation');
+const { assertWorkbenchRevision } = require('../utils/workbenchRevision');
 
 function createBusinessError(message, statusCode = 400) {
   const error = new Error(message);
@@ -527,11 +528,23 @@ class PurchaseOrderService {
    * @returns {Object} 订单信息
    * @throws {Error} 订单不存在或状态不可编辑时抛出错误
    */
-  static async validateOrderEditable(connection, orderId) {
+  static async validateOrderEditable(connection, orderId, expectedRevision) {
     const [checkRows] = await connection.query(
       'SELECT status, requisition_id FROM purchase_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [orderId]
     );
+
+    if (expectedRevision !== undefined) {
+      const [orders] = await connection.query(
+        'SELECT * FROM purchase_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        [orderId]
+      );
+      const [items] = await connection.query(
+        'SELECT * FROM purchase_order_items WHERE order_id = ? ORDER BY id FOR UPDATE',
+        [orderId]
+      );
+      assertWorkbenchRevision('purchase-order', expectedRevision, orders[0] ?? null, items);
+    }
 
     if (checkRows.length === 0) {
       throw createBusinessError('采购订单不存在或已被删除', 404);

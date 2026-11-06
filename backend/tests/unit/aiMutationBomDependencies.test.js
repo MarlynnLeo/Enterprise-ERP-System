@@ -26,17 +26,15 @@ const rootLine = (changes = {}) => ({
 async function query(sql, parameters = []) {
   const values = [];
   let index = 0;
-  const adapted = sql
-    .replace(/\s+FOR\s+(UPDATE|SHARE)\b/gi, '')
-    .replace(/\?/g, () => {
-      const value = parameters[index++];
-      if (Array.isArray(value)) {
-        values.push(...value);
-        return value.map(() => '?').join(',');
-      }
-      values.push(value);
-      return '?';
-    });
+  const adapted = sql.replace(/\s+FOR\s+(UPDATE|SHARE)\b/gi, '').replace(/\?/g, () => {
+    const value = parameters[index++];
+    if (Array.isArray(value)) {
+      values.push(...value);
+      return value.map(() => '?').join(',');
+    }
+    values.push(value);
+    return '?';
+  });
   return [database.prepare(adapted).all(...values)];
 }
 
@@ -91,7 +89,12 @@ test('root selection invokes the approved-version SSOT with locking reads and ig
   const ssot = jest.spyOn(BomExplosionService, 'getLatestApprovedBomMap');
   const result = await loadWriteDependencies([rootLine()], connection, { lock: true });
   expect(ssot).toHaveBeenCalledTimes(1);
-  expect(result.subBomMap.get(20)).toMatchObject({ id: 3, version: 'V3', status: 2, approved_by: 'reviewer' });
+  expect(result.subBomMap.get(20)).toMatchObject({
+    id: 3,
+    version: 'V3',
+    status: 2,
+    approved_by: 'reviewer',
+  });
   expect(result.snapshot.selections).toEqual([
     expect.objectContaining({
       materialId: 20,
@@ -103,7 +106,12 @@ test('root selection invokes the approved-version SSOT with locking reads and ig
     }),
   ]);
   expect(result.referenceChanges).toEqual([
-    expect.objectContaining({ materialCode: 'SUB', previousBomId: 2, nextBomId: 3, nextVersion: 'V3' }),
+    expect.objectContaining({
+      materialCode: 'SUB',
+      previousBomId: 2,
+      nextBomId: 3,
+      nextVersion: 'V3',
+    }),
   ]);
   expect(result.referenceChanges[0].message).toContain('V2（#2） → V3（#3，已审核）');
   expect(connection.query.mock.calls.every(([sql]) => /FOR UPDATE\s*$/.test(sql))).toBe(true);
@@ -135,7 +143,9 @@ test('implicit descendants select the latest approved version and record their s
 });
 
 test('unchanged fixed references have no preview change while implicit and new references are explained', async () => {
-  expect((await loadWriteDependencies([rootLine({ ref_bom_id: 3 })], connection)).referenceChanges).toEqual([]);
+  expect(
+    (await loadWriteDependencies([rootLine({ ref_bom_id: 3 })], connection)).referenceChanges
+  ).toEqual([]);
   for (const hasSubBom of [0, 1]) {
     const result = await loadWriteDependencies(
       [rootLine({ ref_bom_id: null, has_sub_bom: hasSubBom })],
@@ -183,19 +193,62 @@ test.each([
   ['UPDATE bom_masters SET product_id=40 WHERE id=5', '不一致'],
 ])('invalid write dependencies fail closed: %s', async (sql, message) => {
   database.exec(sql);
-  await expect(loadWriteDependencies([rootLine()], connection, { lock: true })).rejects.toMatchObject({
+  await expect(
+    loadWriteDependencies([rootLine()], connection, { lock: true })
+  ).rejects.toMatchObject({
     statusCode: 400,
     code: 'VALIDATION_ERROR',
     message: expect.stringContaining(message),
   });
 });
 
+test('new root zero quantities are rejected while existing referenced zero rows remain readable', async () => {
+  await expect(
+    loadWriteDependencies([rootLine({ quantity: 0 })], connection)
+  ).rejects.toMatchObject({
+    code: 'VALIDATION_ERROR',
+    message: expect.stringContaining('正数'),
+  });
+  database.exec('UPDATE bom_details SET quantity=0 WHERE id=500');
+  const result = await loadWriteDependencies([rootLine()], connection);
+  expect(
+    result.snapshot.structures.find((structure) => structure.bom.id === 5).details[0].quantity
+  ).toBe(0);
+  expect(result.zeroQuantityCount).toBe(1);
+});
+
+test('only trusted original zero detail IDs may retain a root zero quantity', async () => {
+  const options = { zeroQuantityDetailIds: new Set([100]) };
+  expect(
+    (await loadWriteDependencies([rootLine({ quantity: 0 })], connection, options))
+      .zeroQuantityCount
+  ).toBe(1);
+  await expect(
+    loadWriteDependencies([rootLine({ id: 101, quantity: 0 })], connection, options)
+  ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringContaining('正数') });
+});
+
+test.each([null, '', 'bad-quantity', -1, 100000000000])(
+  'clone compatibility still rejects malformed recursive quantities %p',
+  async (quantity) => {
+    database.prepare('UPDATE bom_details SET quantity=? WHERE id=500').run(quantity);
+    await expect(
+      loadWriteDependencies([rootLine()], connection, { allowZeroQuantity: true })
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: expect.stringContaining('EXTERNAL'),
+    });
+  }
+);
+
 test('recursive references and inline parent cycles are rejected', async () => {
   database.exec('INSERT INTO bom_details VALUES(501,5,20,1,1,1,1,0,1,3)');
   await expect(loadWriteDependencies([rootLine()], connection)).rejects.toMatchObject({
     message: '参考BOM存在循环引用',
   });
-  database.exec('DELETE FROM bom_details WHERE id=501; UPDATE bom_details SET parent_id=301 WHERE id=300');
+  database.exec(
+    'DELETE FROM bom_details WHERE id=501; UPDATE bom_details SET parent_id=301 WHERE id=300'
+  );
   await expect(loadWriteDependencies([rootLine()], connection)).rejects.toMatchObject({
     message: '参考BOM存在循环引用',
   });
@@ -203,7 +256,13 @@ test('recursive references and inline parent cycles are rejected', async () => {
 
 test('the 20-level limit includes both inline nesting and external child structures', async () => {
   const chain = Array.from({ length: 20 }, (_, index) =>
-    rootLine({ id: index + 1, material_id: 304, parent_id: index, has_sub_bom: 0, ref_bom_id: null })
+    rootLine({
+      id: index + 1,
+      material_id: 304,
+      parent_id: index,
+      has_sub_bom: 0,
+      ref_bom_id: null,
+    })
   );
   expect((await loadWriteDependencies(chain, connection)).subBomMap.size).toBe(0);
   await expect(

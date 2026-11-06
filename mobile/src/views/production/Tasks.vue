@@ -201,7 +201,7 @@
 </template>
 
 <script setup>
-  import { ref, computed, reactive } from 'vue'
+  import { ref, computed, reactive, onMounted } from 'vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,
@@ -223,13 +223,16 @@
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import ReportProcessSelector from './components/ReportProcessSelector.vue'
   import { useAuthStore } from '@/stores/auth'
+  import { getAiBusinessHandoff, getAiBusinessFilterParams, watchAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 
   const router = useRouter()
+  let handoff = getAiBusinessHandoff(router.currentRoute?.value?.query)
+  let handoffFilters = getAiBusinessFilterParams(handoff)
   const authStore = useAuthStore()
 
   // 响应式数据
-  const searchValue = ref('')
-  const activeStatus = ref('all')
+  const searchValue = ref(handoff.keyword || handoff.search || '')
+  const activeStatus = ref(handoff.status || 'all')
   const showReportDialog = ref(false)
   const currentTask = ref(null)
   const submitting = ref(false)
@@ -257,8 +260,8 @@
 
   const {
     list: rawTasks, payload, total, loading, finished, refreshing, error,
-    onLoad: loadPage, onRefresh: refreshPages
-  } = usePagination(productionApi.getProductionTasks)
+    onLoad: loadPage, onRefresh: refreshPages, pageSize: queryPageSize
+  } = usePagination(productionApi.getProductionTasks, { immediate: false, initialPage: handoff.page, initPageSize: handoff.pageSize })
   const taskList = computed(() => rawTasks.value.map(task => ({
     ...task,
     code: task.code || task.taskCode || '未命名任务',
@@ -278,6 +281,8 @@
     return Number(statistics.value[key] || 0)
   }
   const queryParams = () => ({
+    ...handoffFilters,
+    keyword: searchValue.value.trim() || undefined,
     search: searchValue.value.trim() || undefined,
     status: activeStatus.value === 'all' ? undefined : activeStatus.value
   })
@@ -293,6 +298,15 @@
     searchValue.value = ''
     onRefresh()
   }
+  onMounted(onLoad)
+  watchAiBusinessHandoff(router, next => {
+    handoff = next
+    handoffFilters = getAiBusinessFilterParams(next)
+    searchValue.value = next.keyword || next.search || ''
+    activeStatus.value = next.status || 'all'
+    queryPageSize.value = next.pageSize
+    void refreshPages(queryParams(), next.page)
+  })
 
   // 获取状态色条类
   const getStatusAccent = (status) => {

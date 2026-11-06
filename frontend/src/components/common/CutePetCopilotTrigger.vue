@@ -7,6 +7,7 @@
 -->
 <template>
   <div
+    v-show="!modalOpen"
     class="cute-pet-copilot-trigger"
     :class="{
       'is-open': isOpen,
@@ -98,9 +99,14 @@ const isJumping = ref(false)
 const userDismissed = ref(false)
 const bubbleVisible = ref(true)
 const greetingIndex = ref(0)
+const modalOpen = ref(false)
 
 let greetingTimer = null
 let jumpTimer = null
+let modalObserver = null
+const syncModalVisibility = () => {
+  modalOpen.value = document.body.classList.contains('el-popup-parent--hidden')
+}
 
 const currentPet = computed(() => getPetConfig(activePetId.value))
 
@@ -159,6 +165,7 @@ const onMouseLeave = () => {
 }
 
 const handleClick = () => {
+  if (modalOpen.value) return
   triggerJumpReaction()
   emit('click')
 }
@@ -171,6 +178,9 @@ const dismissBubble = () => {
 onMounted(() => {
   activePetId.value = getStoredPetId()
   window.addEventListener(PET_CHANGE_EVENT, handleExternalPetChange)
+  syncModalVisibility()
+  modalObserver = new MutationObserver(syncModalVisibility)
+  modalObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] })
 
   greetingTimer = setInterval(() => {
     greetingIndex.value = (greetingIndex.value + 1) % 4
@@ -178,6 +188,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  modalObserver?.disconnect()
+  modalObserver = null
   window.removeEventListener(PET_CHANGE_EVENT, handleExternalPetChange)
   if (greetingTimer) {
     clearInterval(greetingTimer)
@@ -196,7 +208,7 @@ onBeforeUnmount(() => {
   position: fixed;
   right: 26px;
   bottom: 24px;
-  z-index: 2999;
+  z-index: 1900;
   display: flex;
   flex-direction: column;
   align-items: center;

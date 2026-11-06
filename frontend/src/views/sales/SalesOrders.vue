@@ -634,6 +634,7 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
+import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -727,8 +728,17 @@ const {
     const orders = normalizeOrdersData(rawOrders)
     return { ...response, data: { items: orders, total: response.data.total || orders.length } }
   },
-  { pageSize: getThemeDefaultPageSize(10), immediate: true }
+  { pageSize: getThemeDefaultPageSize(10), immediate: false }
 )
+useAiBusinessHandoff((query, reload) => {
+  searchQuery.value = query.keyword
+  statusFilter.value = query.status
+  operatorFilter.value = query.operator
+  dateRange.value = query.dateRange
+  updateParams({ page: query.page, pageSize: query.pageSize || pagination.pageSize,
+    search: query.keyword, status: query.status, operator: query.operator })
+  if (reload) void fetchData()
+}, route)
 const tableData = computed(() => ordersData.value)
 const currentPage = computed(() => pagination.current)
 const pageSize = computed(() => pagination.pageSize)
@@ -1016,6 +1026,7 @@ onMounted(async () => {
       updateParams({ search: searchQuery.value })
     }
     await applyRouteParams()
+    await fetchData()
     fetchStats()
     financeStore.loadSettings()
     setTimeout(() => { fetchCustomers() }, 500)

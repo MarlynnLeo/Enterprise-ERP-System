@@ -16,7 +16,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { realName: 'ç‚¹æ
 
 const field = (wrapper, label) => wrapper.findAllComponents(Field).find(component => component.props('label') === label)
 const mount = component => shallowMount(component, {
-  global: { renderStubDefaultSlot: true, stubs: { 'van-form': false, 'van-cell': false } }
+  global: { renderStubDefaultSlot: true, stubs: { 'van-form': false, 'van-cell': false }, directives: { permission: () => {} } }
 })
 
 describe('equipment form and response contracts', () => {

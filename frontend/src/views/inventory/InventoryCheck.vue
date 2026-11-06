@@ -53,26 +53,27 @@
       </template>
     </FinanceQueryCard>
 
+    <el-alert v-if="statisticsError" :title="statisticsError" type="warning" :closable="false" show-icon class="mb-md" />
     <!-- 统计信息 -->
     <div class="statistics-row">
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ checkStats.total || 0 }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : checkStats.total ?? 0 }}</div>
         <div class="stat-label">盘点单总数</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ checkStats.pendingCount || 0 }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : checkStats.inProgressCount ?? 0 }}</div>
         <div class="stat-label">进行中盘点</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ checkStats.completeCount || 0 }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : checkStats.completedCount ?? 0 }}</div>
         <div class="stat-label">已完成盘点</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatPercent(checkStats.accuracyRate) }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : formatReportedMetric(checkStats.accuracyRate, formatPercent) }}</div>
         <div class="stat-label">库存准确率</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ checkStats.profitLossAmount || 0 }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : formatReportedMetric(checkStats.profitLossAmount) }}</div>
         <div class="stat-label">盘盈盘亏金额</div>
       </el-card>
     </div>
@@ -559,11 +560,18 @@ watch(() => checkForm.checkType, type => {
 // 盘点单统计数据
 const checkStats = ref({
   total: 0,
-  pendingCount: 0,
-  completeCount: 0,
-  accuracyRate: 0,
-  profitLossAmount: 0
+  inProgressCount: 0,
+  completedCount: 0,
+  accuracyRate: null,
+  profitLossAmount: null
 });
+const statisticsError = ref('');
+const formatReportedMetric = (value, formatter = number => number) => {
+  if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '')
+    return '—';
+  const number = Number(value);
+  return Number.isFinite(number) ? formatter(number) : '—';
+};
 // 获取状态文本
 const getStatusText = (status) => {
   return getInventoryCheckStatusText(status) || status || '未知';
@@ -1188,58 +1196,17 @@ const loadCheckList = async () => {
 const loadCheckStats = async () => {
   const isCurrent = pageRequests.start('statistics');
   if (!isCurrent()) return;
+  statisticsError.value = '';
   try {
-    // 检查inventoryApi是否存在且包含getCheckStatistics方法
-    if (inventoryApi && typeof inventoryApi.getCheckStatistics === 'function') {
-      // 尝试调用API获取统计数据
-      try {
-        const response = await inventoryApi.getCheckStatistics();
-        if (!isCurrent()) return;
-        if (response && response.data) {
-          checkStats.value = response.data;
-          return;
-        }
-      } catch (apiError) {
-        if (!isCurrent()) return;
-        console.error('获取盘点单统计数据API错误:', apiError);
-        // API错误，继续使用本地计算的统计数据
-      }
-    } else {
-      console.error('inventoryApi.getCheckStatistics函数未定义');
-    }
-
-    // 如果API调用失败或返回数据不完整，使用列表数据计算统计信息
-    const total = checkList.value.length;
-    const pendingCount = checkList.value.filter(item => item.status === 'in_progress').length;
-    const completeCount = checkList.value.filter(item => item.status === 'completed').length;
-
-    // 计算盈亏金额总和
-    const profitLossAmount = checkList.value
-      .filter(item => item.status === 'completed')
-      .reduce((sum, item) => sum + (item.profitLoss || 0), 0);
-
-    // 计算准确率（假设）
-    const accuracyRate = completeCount > 0 ? 0.95 : 0;
-
-    checkStats.value = {
-      total,
-      pendingCount,
-      completeCount,
-      accuracyRate,
-      profitLossAmount
-    };
+    const response = await inventoryApi.getCheckStatistics();
+    if (!isCurrent()) return;
+    if (!response?.data || typeof response.data !== 'object' || Array.isArray(response.data))
+      throw new Error('统计数据未返回');
+    checkStats.value = response.data;
   } catch (error) {
     if (!isCurrent()) return;
     console.error('获取盘点单统计数据失败:', error);
-
-    // 设置默认值确保UI不会崩溃
-    checkStats.value = {
-      total: checkList.value.length || 0,
-      pendingCount: 0,
-      completeCount: 0,
-      accuracyRate: 0,
-      profitLossAmount: 0
-    };
+    statisticsError.value = getApiErrorMessage(error, '盘点统计加载失败，请重新查询');
   }
 };
 // 页面加载完成后执行

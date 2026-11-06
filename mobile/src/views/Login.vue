@@ -92,7 +92,7 @@
           </div>
 
           <!-- 登录按钮 -->
-          <button type="submit" class="submit-btn" :disabled="loading || lockoutRemaining > 0" :aria-label="loading ? '正在登录' : '登录'" :aria-busy="loading">
+          <button type="submit" class="submit-btn" :disabled="loading || loginCompleted || lockoutRemaining > 0" :aria-label="loading ? '正在登录' : '登录'" :aria-busy="loading">
             <span v-if="!loading">登 录</span>
             <span v-else class="loading-dots">
               <i></i><i></i><i></i>
@@ -124,7 +124,9 @@
   const username = ref('')
   const password = ref('')
   const loading = ref(false)
+  const loginCompleted = ref(false)
   const showPassword = ref(false)
+  let disposed = false
 
   const errors = reactive({ username: false, password: false })
   const focusState = reactive({ username: false, password: false })
@@ -160,6 +162,7 @@
   })
 
   onBeforeUnmount(() => {
+    disposed = true
     document.body.classList.remove('login-page-active')
     if (lockoutTimer) {
       clearInterval(lockoutTimer)
@@ -169,7 +172,7 @@
 
   const onSubmit = async () => {
     // B-17: 如果处于锁定状态，不允许提交
-    if (lockoutRemaining.value > 0) return
+    if (loading.value || loginCompleted.value || disposed || lockoutRemaining.value > 0) return
 
     errors.username = !username.value
     errors.password = !password.value
@@ -186,8 +189,11 @@
     loading.value = true
     try {
       await authStore.login({ username: username.value, password: password.value })
+      if (disposed) return
+      loginCompleted.value = true
       await completeLogin()
     } catch (error) {
+      if (disposed) return
       console.error('登录失败:', error)
       showToast(getApiErrorMessage(error, '登录失败，请重试'))
       // B-17: 记录失败次数，第 5 次起才启用客户端延迟
@@ -202,28 +208,31 @@
   }
 
   const completeLogin = async () => {
-    localStorage.setItem('isLoggedIn', 'true')
     failCount.value = 0
     lockoutRemaining.value = 0
+    const generation = authStore.getSessionGeneration?.()
     showToast({
       type: 'success',
       message: '登录成功',
       duration: 800,
       onClose: () => {
+        if (disposed || generation !== authStore.getSessionGeneration?.()) return
         const raw = route.query.redirect
         const redirect = Array.isArray(raw) ? raw[0] : raw
         if (authStore.mustChangePassword) {
-          router.replace('/profile/password?forced=1')
+          Promise.resolve(router.replace('/profile/password?forced=1')).catch(() => { loginCompleted.value = false })
           return
         }
         const safe =
           typeof redirect === 'string' &&
           redirect.startsWith('/') &&
           !redirect.startsWith('//') &&
+          !redirect.includes('\\') &&
+          !/^\/login(?:[/?#]|$)/.test(redirect) &&
           !redirect.includes('://')
             ? redirect
             : '/'
-        router.replace(safe)
+        Promise.resolve(router.replace(safe)).catch(() => { loginCompleted.value = false })
       }
     })
   }

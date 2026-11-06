@@ -32,6 +32,12 @@ const SystemErrors = {
     message: '事务处理失败',
     httpStatus: 500,
   },
+  TRANSACTION_CONFLICT: {
+    code: 'TRANSACTION_CONFLICT',
+    message: '数据正在被其他操作处理，请稍后重试本次操作',
+    httpStatus: 409,
+    retryable: true,
+  },
   VALIDATION_ERROR: {
     code: 'SYS004',
     message: '数据验证失败',
@@ -240,6 +246,10 @@ function mapDatabaseError(error) {
   }
 
   switch (error.code) {
+    case 'ER_LOCK_DEADLOCK':
+    case 'ER_LOCK_WAIT_TIMEOUT':
+      return SystemErrors.TRANSACTION_CONFLICT;
+
     case 'ER_DUP_ENTRY':
       return SystemErrors.DUPLICATE_ENTRY;
 

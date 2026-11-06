@@ -53,6 +53,8 @@ async function writeInbound(connection, context, input) {
       null,
       'VALIDATION_ERROR'
     );
+  if (status === businessConfig.status.inbound.CONFIRMED)
+    InboundTransactionService.assertStandaloneInboundAccountingSource(mapped);
 
   const inventoryCheck = await PeriodValidationService.validateInventoryTransaction(
     inboundDate,

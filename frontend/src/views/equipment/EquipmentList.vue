@@ -21,10 +21,13 @@
     <FinanceQueryCard
       :model="searchForm"
       :loading="loading"
-      @search="fetchEquipmentList"
+      @search="searchEquipment"
       @reset="resetSearch"
     >
       <template #basic>
+        <el-form-item label="关键字">
+          <el-input v-model="searchForm.keyword" placeholder="设备编号或名称" clearable />
+        </el-form-item>
         <el-form-item label="设备名称">
           <el-input  v-model="searchForm.name" placeholder="请输入设备名称" clearable ></el-input>
         </el-form-item>
@@ -459,6 +462,8 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
+import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
 import { formatDate } from '@/utils/helpers/dateUtils'
@@ -479,6 +484,7 @@ const canDelete = computed(() => authStore.hasPermission('production:equipment:d
 
 // 数据加载状态
 const loading = ref(false)
+const equipmentListRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
 const mutationBusy = ref(false)
 
 // 表格数据
@@ -498,9 +504,19 @@ const stats = reactive({
 
 // 搜索表单
 const searchForm = reactive({
+  keyword: '',
   code: '',
   name: '',
   status: ''
+})
+useAiBusinessHandoff((query, reload) => {
+  searchForm.keyword = query.keyword
+  searchForm.code = ''
+  searchForm.name = ''
+  searchForm.status = query.status
+  currentPage.value = query.page
+  if (query.pageSize) pageSize.value = query.pageSize
+  if (reload) void fetchEquipmentList()
 })
 
 // 新增/编辑表单
@@ -574,6 +590,8 @@ onMounted(() => {
 
 // 获取设备列表
 const fetchEquipmentList = async () => {
+  const isCurrent = equipmentListRequests.start('list')
+  if (!isCurrent()) return
   loading.value = true
   try {
     const params = {
@@ -582,15 +600,17 @@ const fetchEquipmentList = async () => {
       ...searchForm
     }
     const res = await equipmentApi.getEquipmentList(params)
+    if (!isCurrent()) return
     // axios 拦截器已解包，res.data 就是业务数据
     const data = res.data || res
     tableData.value = data.list || data.data?.list || []
     total.value = data.total || data.data?.total || 0
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取设备列表失败', error)
     ElMessage.error('获取设备列表失败')
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -611,8 +631,10 @@ const resetSearch = () => {
   Object.keys(searchForm).forEach(key => {
     searchForm[key] = ''
   })
+  currentPage.value = 1
   fetchEquipmentList()
 }
+const searchEquipment = () => { currentPage.value = 1; return fetchEquipmentList() }
 
 // 打开添加/编辑对话框
 const openDialog = (edit, row) => {

@@ -100,6 +100,25 @@ export const financeRoutes = [
     meta: { title: '付款详情', permission: 'finance' }
   },
   {
+    path: '/finance/ap/payment-approvals',
+    name: 'APPaymentApprovals',
+    component: () => import('@/views/finance/APPaymentApprovals.vue'),
+    meta: { title: '付款审批', permission: 'finance' }
+  },
+  {
+    path: '/finance/ap/payment-approvals/create',
+    name: 'APPaymentApprovalCreate',
+    component: () => import('@/views/finance/CreateAPPayment.vue'),
+    props: { approvalMode: true },
+    meta: { title: '申请付款审批', permission: 'finance' }
+  },
+  {
+    path: '/finance/ap/payment-approvals/:id',
+    name: 'APPaymentApprovalDetail',
+    component: () => import('@/views/finance/APPaymentApprovalDetail.vue'),
+    meta: { title: '付款审批详情', permission: 'finance' }
+  },
+  {
     path: '/finance/ap/aging',
     name: 'APAging',
     component: () => import('@/views/finance/APAging.vue'),

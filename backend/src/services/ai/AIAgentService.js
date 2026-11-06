@@ -1,4 +1,5 @@
 const { logger } = require('../../utils/logger');
+const { randomUUID } = require('node:crypto');
 const { PermissionUtils } = require('../../utils/authUtils');
 const { desensitizeDataForUser } = require('../../utils/desensitizer');
 const PermissionService = require('../PermissionService');
@@ -10,20 +11,58 @@ const AuditLogService = require('../system/AuditLogService');
 const { getRequestActorLabel } = require('../../utils/userUtils');
 const {
   queryBom,
+  queryBomDetails,
   whereUsed,
   compareBoms,
   checkBomStock,
   productCost,
 } = require('./AIBomAnalysisService');
 const { normalizeToolArguments } = require('./aiToolArguments');
-const { parseMaterialCreateIntent, isMaterialCreateCommand } = require('./aiMaterialCreateIntent');
+const { requestAbortError } = require('./aiRequestAbort');
+const {
+  getMaterialCreationConstraints,
+  preserveMaterialCreationArguments,
+  isMaterialCreateCommand,
+  isStandaloneMaterialRequest,
+  isExplicitMutationRequest,
+} = require('./aiMaterialCreateIntent');
 const { mapKeysToCamel } = require('../../utils/fieldMap');
 const { normalizeId } = require('../../utils/safeParseId');
+const {
+  isBusinessMutationCommand,
+  hasUnverifiedBusinessWrite,
+  hasBusinessToolProtocol,
+  hasConflictingBusinessSummary,
+} = require('./aiBusinessExecutionFacts');
+const { derivePurchaseShortageFacts } = require('./aiPurchaseShortageFacts');
+const { buildBomConversationContext } = require('./aiBomConversationContext');
 
 const MAX_TOOL_CALLS = 4;
+const MAX_BOM_TOOL_CALLS = 10;
+const BOM_EDIT_TOOLS = new Set([
+  'replace_bom_material',
+  'delete_bom_material',
+  'update_bom_material_quantity',
+  'add_bom_material',
+]);
 const MAX_RESULT_CHARS = 48000;
 const textField = (description) => ({ type: 'string', description, maxLength: 200 });
-const keywordFields = { keyword: textField('单号、编码或名称；空字符串表示第一页') };
+const paginationFields = {
+  page: { type: 'integer', minimum: 1, maximum: 1000000, description: '页码，默认第一页' },
+  pageSize: { type: 'integer', minimum: 1, maximum: 100, description: '每页条数，默认8条' },
+};
+const keywordFields = {
+  keyword: textField('单号、编码或名称；空字符串表示当前页'),
+  ...paginationFields,
+};
+const dateFields = {
+  startDate: { type: 'string', format: 'date', maxLength: 10, description: '开始日期 YYYY-MM-DD' },
+  endDate: { type: 'string', format: 'date', maxLength: 10, description: '结束日期 YYYY-MM-DD' },
+};
+const listFilterFields = {
+  status: textField('业务状态代码，以业务数据实际状态为准'),
+  ...dateFields,
+};
 const failure = (message, code = 'VALIDATION_ERROR', extra = {}) => ({
   success: false,
   code,
@@ -32,6 +71,14 @@ const failure = (message, code = 'VALIDATION_ERROR', extra = {}) => ({
 });
 const validationError = (message) =>
   Object.assign(new Error(message), { code: 'VALIDATION_ERROR', statusCode: 400 });
+
+const plannedToolArguments = (name, args, request) =>
+  preserveMaterialCreationArguments(
+    name,
+    normalizeToolArguments(name, args),
+    request?.userPrompt,
+    request?.history
+  );
 
 function getAuthenticatedUser(req) {
   const rawUser = req?.user || (req?.id || req?.userId ? req : null);
@@ -51,7 +98,14 @@ async function readController(modulePath, method, args, request, query = {}) {
     headers: {},
     params: {},
     body: {},
-    query: { page: 1, pageSize: 8, limit: 8, keyword: args.keyword || '', ...query },
+    query: {
+      page: args.page ?? 1,
+      pageSize: args.pageSize ?? 8,
+      limit: args.pageSize ?? 8,
+      keyword: args.keyword || '',
+      ...args,
+      ...query,
+    },
   };
   let statusCode = 200;
   let body;
@@ -81,11 +135,27 @@ async function readController(modulePath, method, args, request, query = {}) {
     'view',
     request.userPermissions
   );
+  const pageData = body.pagination || body.data?.pagination || body.data;
+  const pagination =
+    pageData &&
+    Number.isSafeInteger(Number(pageData.total)) &&
+    Number(pageData.total) >= 0 &&
+    Number.isSafeInteger(Number(pageData.page)) &&
+    Number(pageData.page) > 0 &&
+    Number.isSafeInteger(Number(pageData.pageSize)) &&
+    Number(pageData.pageSize) > 0
+      ? {
+          total: Number(pageData.total),
+          page: Number(pageData.page),
+          pageSize: Number(pageData.pageSize),
+          totalPages: Math.ceil(Number(pageData.total) / Number(pageData.pageSize)),
+        }
+      : body.pagination;
   return {
     success: true,
     data,
-    pagination: body.pagination,
-    note: '仅展示当前筛选下第一页，汇总范围以返回数据为准',
+    pagination,
+    note: `仅展示当前筛选下第${pagination?.page ?? req.query.page}页，汇总范围以返回数据为准`,
   };
 }
 
@@ -136,10 +206,10 @@ function navigation(pageName, req, requiresUserAction = false) {
   };
 }
 
-const readTool = (description, permission, modulePath, method, query, toolType) => ({
+const readTool = (description, permission, modulePath, method, query, toolType, filters = {}) => ({
   description,
   permissions: [permission],
-  fields: keywordFields,
+  fields: { ...keywordFields, ...filters },
   execute: async (args, req) => {
     const res = await readController(modulePath, method, args, req, query?.(args));
     if (res && res.success && toolType) {
@@ -151,8 +221,28 @@ const readTool = (description, permission, modulePath, method, query, toolType) 
 const productFields = { productKeyword: textField('准确产品编码') };
 
 const TOOLS = Object.freeze({
+  query_product_bom_details: {
+    description:
+      '读取成品当前启用的BOM明细，包含未审核草稿；默认最新版本，也可按BOM编号读取。修改刚创建的BOM或更换子件时使用，返回真实行编码、原数量和基数，不展开或累计子BOM',
+    permissions: ['basedata:boms:view'],
+    fields: {
+      productKeyword: textField('准确成品物料编码或唯一完整型号，后续修改沿用当前会话中的目标成品'),
+      bomId: { type: 'integer', minimum: 1, description: '可选BOM编号，必须属于该成品且启用' },
+      targetMaterialKeyword: textField(
+        '可选子物料编码、名称或规格过滤词；省略则读取当前页全部明细'
+      ),
+      ...paginationFields,
+      pageSize: {
+        ...paginationFields.pageSize,
+        default: 100,
+        description: '每页条数，默认100条，上限100条；有后续页时可继续查询',
+      },
+    },
+    required: ['productKeyword'],
+    execute: queryBomDetails,
+  },
   query_product_bom_material: {
-    description: '查询已审核 BOM 单台累计用量',
+    description: '查询已审核 BOM 单台累计用量；查看或修改未审核草稿请使用query_product_bom_details',
     permissions: ['basedata:boms:view'],
     fields: { ...productFields, targetMaterialKeyword: textField('可选子物料过滤词') },
     required: ['productKeyword'],
@@ -201,32 +291,49 @@ const TOOLS = Object.freeze({
     'materials_list'
   ),
   query_inventory_stock: readTool(
-    '查询库存第一页',
+    '查询库存，支持页码和库存状态；默认第一页',
     'inventory:stock:view',
     'inventory/inventoryStockController',
     'getStockList',
-    (args) => ({ search: args.keyword || '' })
+    (args) => ({ search: args.keyword || '' }),
+    undefined,
+    {
+      ...dateFields,
+      stockStatus: { type: 'string', enum: ['normal', 'low', 'zero', 'negative'] },
+      locationId: { type: 'integer', minimum: 1 },
+    }
   ),
   query_production_tasks: readTool(
     '查询当前权限内生产任务',
     'production:tasks:view',
     'production/taskController',
-    'getProductionTasks'
+    'getProductionTasks',
+    undefined,
+    undefined,
+    listFilterFields
   ),
   query_production_plans: readTool(
     '查询当前权限内生产计划',
     'production:plans:view',
     'production/planController',
-    'getProductionPlans'
+    'getProductionPlans',
+    undefined,
+    undefined,
+    listFilterFields
   ),
   query_production_reporting: {
     ...readTool(
-      '按操作工或任务 ID 查询报工第一页',
+      '按单号、操作工或任务 ID 和日期查询报工，支持页码；默认第一页',
       'production:reports:view',
       'production/reportController',
       'getReportDetail'
     ),
-    fields: { operator: textField('操作工姓名'), taskId: { type: 'integer', minimum: 1 } },
+    fields: {
+      ...keywordFields,
+      ...dateFields,
+      operator: textField('操作工姓名'),
+      taskId: { type: 'integer', minimum: 1 },
+    },
     execute: async (args, req) => ({
       ...(await readController('production/reportController', 'getReportDetail', {}, req, args)),
       targetRoute: '/production/report',
@@ -239,50 +346,62 @@ const TOOLS = Object.freeze({
     'production/equipmentController',
     'getEquipmentList',
     (args) => ({ search: args.keyword || '' }),
-    'equipment_list'
+    'equipment_list',
+    { status: textField('设备运行状态') }
   ),
   query_sales_orders: readTool(
-    '查询销售订单第一页',
+    '查询销售订单，支持页码、状态和日期；默认第一页',
     'sales:orders:view',
     'sales/salesOrderController',
     'getSalesOrders',
     (args) => ({ search: args.keyword || '' }),
-    'sales_orders'
+    'sales_orders',
+    listFilterFields
   ),
   query_purchase_orders: readTool(
-    '查询采购订单第一页',
+    '查询采购订单，支持页码、状态和日期；默认第一页',
     'purchase:orders:view',
     'purchase/purchaseOrderController',
     'getOrders',
     undefined,
-    'purchase_orders'
+    'purchase_orders',
+    listFilterFields
   ),
   query_purchase_requisitions: readTool(
-    '查询采购申请第一页',
+    '查询采购申请，支持页码、状态和日期；默认第一页',
     'purchase:requisitions:view',
     'purchase/purchaseRequisitionController',
     'getRequisitions',
     undefined,
-    'purchase_requisitions'
+    'purchase_requisitions',
+    listFilterFields
   ),
   query_purchase_receipts: readTool(
-    '按收料单号查询第一页',
+    '按收料单号、状态和日期查询，支持页码；默认第一页',
     'purchase:receipts:view',
     'purchase/purchaseReceiptController',
     'getReceipts',
     (args) => ({ receiptNo: args.keyword || '' }),
-    'purchase_receipts'
+    'purchase_receipts',
+    listFilterFields
   ),
   query_quality_records: readTool(
     '查询当前权限内来料检验',
     'quality:inspections:view',
     'quality/inspectionController',
-    'getIncomingInspections'
+    'getIncomingInspections',
+    undefined,
+    undefined,
+    listFilterFields
   ),
   query_quality_inspections: {
     description: '查询来料、过程或最终检验',
     permissions: ['quality:inspections:view'],
-    fields: { ...keywordFields, type: { type: 'string', enum: ['incoming', 'process', 'final'] } },
+    fields: {
+      ...keywordFields,
+      ...listFilterFields,
+      type: { type: 'string', enum: ['incoming', 'process', 'final'] },
+    },
     execute: async (args, req) => {
       const type = args.type || 'incoming';
       const result = await readController(
@@ -299,21 +418,29 @@ const TOOLS = Object.freeze({
     },
   },
   query_nonconforming_actions: readTool(
-    '查询不合格品处置第一页',
+    '查询不合格品处置，支持页码、状态和日期；默认第一页',
     'quality:nonconforming:view',
     'quality/nonconformingProductController',
-    'getList'
+    'getList',
+    undefined,
+    undefined,
+    listFilterFields
   ),
   query_finance_overview: {
-    description: '查询应收应付第一页；不得将局部结果称为全公司总额',
+    description: '查询应收应付当前页，支持页码、状态和日期；不得将局部结果称为全公司总额',
     permissions: ['finance:ar:view', 'finance:ap:view'],
-    fields: keywordFields,
+    fields: { ...keywordFields, ...listFilterFields },
     execute: async (args, req) => {
       const receivables = await readController('finance/arController', 'getInvoices', args, req);
       if (!receivables.success) return receivables;
       const payables = await readController('finance/apController', 'getInvoices', args, req);
       if (!payables.success) return payables;
-      return { success: true, type: 'finance_overview', data: { receivables, payables } };
+      return {
+        success: true,
+        type: 'finance_overview',
+        data: { receivables, payables },
+        note: `应收和应付分别展示当前筛选下第${args.page ?? 1}页，汇总范围以返回数据为准`,
+      };
     },
   },
   system_navigation: {
@@ -321,42 +448,80 @@ const TOOLS = Object.freeze({
     permissions: [],
     fields: { pageName: { type: 'string', enum: Object.keys(PAGES) } },
     required: ['pageName'],
-    execute: (args, req) => navigation(args.pageName, req),
+    execute: (args, req) =>
+      navigation(args.pageName, req, isBusinessMutationCommand(req.req?.userPrompt)),
   },
   clone_material_and_bom: {
     mutation: true,
-    description: '根据明确的参考物料及其BOM，在同一事务中创建新物料和待审核BOM草稿',
+    description:
+      '新增型号、增加物料编码：自动匹配母件或使用指定参考，同一事务创建新物料并复制完整BOM草稿，保留业务审核；纯型号米数按参考BOM与同系列可信资料推导，省略customQuantity',
     permissions: ['basedata:boms:create', 'basedata:materials:create'],
     fields: {
       newSpecs: textField('新型号规格，如 HRF-M5B-5M HD01 或 HRF-HD6P2LYBH26 YA'),
-      sourceProductKeyword: textField('明确参考源物料编码或唯一完整规格型号'),
-      newCode: textField('可选目标物料编码；未提供时使用物料编码规则'),
+      sourceProductKeyword: textField(
+        '可选参考母件编码或完整型号；未指定时按新型号自动匹配同系列已审核BOM母件'
+      ),
+      newCode: textField('仅用户明确指定时填写目标物料编码；否则省略，由数据库沿母件编码前缀顺延'),
       newName: textField('可选的新物料名称；未提供时继承源物料名称'),
-      customMaterialKeyword: textField('可选需定制用量的子物料关键字，如 电缆、线 或 电缆线'),
-      customQuantity: { type: 'number', minimum: 0.0001, maximum: 100000 },
+      customMaterialKeyword: textField(
+        '可选明确指定绝对单台用量的子物料关键字，如 电缆、线 或 电缆线'
+      ),
+      customQuantity: {
+        type: 'number',
+        description:
+          '仅用户明确要求子物料的绝对单台用量时填写；型号中的米数由后台按参考BOM和同系列可信资料推导，纯型号请求省略此字段',
+        minimum: 0.0001,
+        maximum: 100000,
+      },
     },
-    required: ['newSpecs', 'sourceProductKeyword'],
+    required: ['newSpecs'],
     execute: mutations.cloneMaterialAndBom,
   },
   replace_bom_material: {
     mutation: true,
     description:
-      '替换已有成品 BOM 中的某个零部件/子物料（如把踏板嫩蓝替换为踏板嫩黄，或换成和HRF-M5Y里面一样的微动，支持跨产品穿透参考）',
+      '替换成品当前BOM（可为未审核草稿）中的零部件。多个原子件换为同一新子件时用oldMaterialKeywords一次原子替换，如嫩黄和嫩蓝踏板都换为灰色；支持跨产品穿透参考，保留用量和工程行信息',
     permissions: ['basedata:boms:update'],
     fields: {
       productKeyword: textField('待修改的准确成品物料编码或唯一完整规格型号'),
+      bomId: {
+        type: 'integer',
+        minimum: 1,
+        description: '可选目标BOM编号；已查明细时填写返回的bomId，确保修改同一版本',
+      },
       oldMaterialKeyword: textField(
-        '需替换的原零部件编码、名称或规格关键词，例如 微动、微动开关 或 踏板嫩蓝'
+        '单个原零部件编码、名称或规格关键词；多个原子件时改用oldMaterialKeywords'
       ),
+      oldMaterialKeywords: {
+        type: 'array',
+        description:
+          '需一起替换的多个原子件编码或唯一名称，例如["踏板嫩黄","踏板嫩蓝"]；优先使用BOM查询返回的真实编码',
+        items: { ...textField('一个原子件编码或唯一名称'), minLength: 1 },
+        minItems: 1,
+        maxItems: 20,
+        uniqueItems: true,
+      },
+      allOccurrences: {
+        type: 'boolean',
+        description:
+          '用户要求所列原编码在当前BOM的全部位置都替换时设为true；仅支持精确物料编码，分别保留各位置、备注和用量。默认要求唯一原明细',
+      },
       newMaterialKeyword: textField(
         '替换后的新零部件编码、名称或规格（若已提供 referenceProductKeyword 则填所需零部件类型，如 微动）'
       ),
       referenceProductKeyword: textField(
         '可选参考来源成品型号或物料编码（如“HRF-M5Y”，当用户说“换成和XXX里面一样”时填入该型号，系统将穿透其全阶BOM提取该零件）'
       ),
-      quantity: { type: 'number', minimum: 0.0001, maximum: 100000 },
+      quantity: {
+        type: 'number',
+        description:
+          '可选指定每个原子件替换后的单台用量；用户未要求改用量时省略，保留各原用量和基数，总用量不变',
+        minimum: 0.0001,
+        maximum: 100000,
+      },
     },
-    required: ['productKeyword', 'oldMaterialKeyword', 'newMaterialKeyword'],
+    required: ['productKeyword', 'newMaterialKeyword'],
+    requiredOneOf: ['oldMaterialKeyword', 'oldMaterialKeywords'],
     execute: mutations.replaceBomMaterial,
   },
   delete_bom_material: {
@@ -365,6 +530,11 @@ const TOOLS = Object.freeze({
     permissions: ['basedata:boms:update'],
     fields: {
       productKeyword: textField('准确成品物料编码或唯一完整规格型号'),
+      bomId: {
+        type: 'integer',
+        minimum: 1,
+        description: '可选目标BOM编号，必须属于该成品且启用；省略选择最新启用版本',
+      },
       materialKeyword: textField('需从 BOM 中删除移除的子物料编码、名称或规格，例如 踏板嫩蓝'),
     },
     required: ['productKeyword', 'materialKeyword'],
@@ -376,8 +546,18 @@ const TOOLS = Object.freeze({
     permissions: ['basedata:boms:update'],
     fields: {
       productKeyword: textField('准确成品物料编码或唯一完整规格型号'),
+      bomId: {
+        type: 'integer',
+        minimum: 1,
+        description: '可选目标BOM编号，必须属于该成品且启用；省略选择最新启用版本',
+      },
       materialKeyword: textField('需修改的子物料编码、名称或规格'),
-      newQuantity: { type: 'number', minimum: 0, maximum: 100000 },
+      newQuantity: {
+        type: 'number',
+        description: '目标单台用量，由业务工具保持原基数并换算保存；0表示移除该子件',
+        minimum: 0,
+        maximum: 100000,
+      },
     },
     required: ['productKeyword', 'materialKeyword', 'newQuantity'],
     execute: mutations.updateBomMaterialQuantity,
@@ -385,7 +565,7 @@ const TOOLS = Object.freeze({
   create_material: {
     mutation: true,
     description:
-      '新增物料、加编码或建料号：生成建档预览，用户确认后自动编码并创建物料档案。仅给新型号时可核验唯一基础型号继承名称和分类',
+      '创建物料档案并继承参考属性；用户明确新增零部件、原材料编码或只建档、不需要BOM时使用。新成品型号加编码并继承BOM使用clone_material_and_bom，向已有BOM添加零件使用add_bom_material',
     permissions: ['basedata:materials:create'],
     fields: {
       name: {
@@ -395,12 +575,12 @@ const TOOLS = Object.freeze({
       specs: textField('规格型号，例如 HRF-M5B-5M HD01'),
       code: {
         ...textField(
-          '可选指定物料编码；参考物料有分类时按分类前缀加三位序号，否则使用系统编码规则'
+          '仅用户明确指定时填写物料编码；否则省略，由数据库按分类前缀加三位序号或系统编码规则生成'
         ),
         maxLength: 50,
       },
       referenceMaterialKeyword: textField(
-        '可选参考物料的唯一编码或完整型号；只用于名称、分类、单位、来源及仓库的建档参考'
+        '可选参考物料的唯一编码或完整型号；继承名称、分类、单位、来源、仓库及已维护的档案属性，不复制库存余额和BOM'
       ),
       unitName: textField('可选计量单位，如 个、台、米、张、套'),
       safetyStock: { type: 'number', minimum: 0, maximum: 99999999999 },
@@ -414,8 +594,18 @@ const TOOLS = Object.freeze({
     permissions: ['basedata:boms:update'],
     fields: {
       productKeyword: textField('准确目标成品物料编码或唯一完整规格型号'),
+      bomId: {
+        type: 'integer',
+        minimum: 1,
+        description: '可选目标BOM编号，必须属于该成品且启用；省略选择最新启用版本',
+      },
       materialKeyword: textField('需添加的新零部件编码、名称或规格，例如 标示条 或 3002018010'),
-      quantity: { type: 'number', minimum: 0.0001, maximum: 100000 },
+      quantity: {
+        type: 'number',
+        description: '本次新增的单台用量；该子件已存在时累加，缺省为1',
+        minimum: 0.0001,
+        maximum: 100000,
+      },
     },
     required: ['productKeyword', 'materialKeyword'],
     execute: mutations.addBomMaterial,
@@ -426,7 +616,7 @@ const TOOLS = Object.freeze({
     permissions: ['purchase:requisitions:create'],
     fields: {
       materialKeyword: textField('需申购的物料编码、品名或规格，例如 踏板嫩黄 或 3001023022'),
-      quantity: { type: 'number', minimum: 0.0001, maximum: 1000000 },
+      quantity: { type: 'number', minimum: 0.01, maximum: 1000000, multipleOf: 0.01 },
       remarks: textField('可选申购原因或备注说明'),
     },
     required: ['materialKeyword', 'quantity'],
@@ -452,16 +642,49 @@ function validateArguments(tool, args) {
     )
   )
     return false;
+  if (
+    tool.requiredOneOf &&
+    (tool.requiredOneOf.filter((key) => Object.hasOwn(args, key)).length !== 1 ||
+      !tool.requiredOneOf.some((key) =>
+        Array.isArray(args[key])
+          ? args[key].length > 0
+          : typeof args[key] === 'string' && args[key].trim()
+      ))
+  )
+    return false;
+  if (args.startDate && args.endDate && args.startDate > args.endDate) return false;
   return Object.entries(args).every(([key, value]) => {
     const field = tool.fields[key];
     if (!field) return false;
     if (field.enum) return field.enum.includes(value);
-    if (field.type === 'string')
-      return typeof value === 'string' && value.length <= field.maxLength;
+    if (field.type === 'boolean') return typeof value === 'boolean';
+    if (field.type === 'array') {
+      return (
+        Array.isArray(value) &&
+        (field.minItems === undefined || value.length >= field.minItems) &&
+        (field.maxItems === undefined || value.length <= field.maxItems) &&
+        (!field.uniqueItems || new Set(value).size === value.length) &&
+        field.items?.type === 'string' &&
+        value.every(
+          (item) => typeof item === 'string' && item.trim() && item.length <= field.items.maxLength
+        )
+      );
+    }
+    if (field.type === 'string') {
+      if (typeof value !== 'string' || value.length > field.maxLength) return false;
+      if (field.format === 'date') {
+        if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+        const date = new Date(`${value}T00:00:00.000Z`);
+        return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+      }
+      return true;
+    }
     return (
       typeof value === 'number' &&
       Number.isFinite(value) &&
       (field.type !== 'integer' || Number.isSafeInteger(value)) &&
+      (field.multipleOf === undefined ||
+        Math.abs(value / field.multipleOf - Math.round(value / field.multipleOf)) < 0.000001) &&
       (field.minimum === undefined || value >= field.minimum) &&
       (field.maximum === undefined || value <= field.maximum)
     );
@@ -500,6 +723,38 @@ const MUTATION_TOOLS = new Set(
     .filter(([, tool]) => tool.mutation === true)
     .map(([name]) => name)
 );
+
+function requestedMutations(prompt, history, creationTool) {
+  return [...MUTATION_TOOLS].filter((name) => {
+    if (!isExplicitMutationRequest(prompt, name, history)) return false;
+    if (
+      isMaterialCreateCommand(prompt) &&
+      ['clone_material_and_bom', 'create_material'].includes(name)
+    )
+      return name === creationTool;
+    return true;
+  });
+}
+
+function toolDefinition(name) {
+  const tool = TOOLS[name];
+  return {
+    type: 'function',
+    function: {
+      name,
+      description: tool.description,
+      parameters: {
+        type: 'object',
+        properties: tool.fields,
+        required: tool.required || [],
+        ...(tool.requiredOneOf
+          ? { oneOf: tool.requiredOneOf.map((key) => ({ required: [key] })) }
+          : {}),
+        additionalProperties: false,
+      },
+    },
+  };
+}
 
 function formatMoney(value, digits = 2, missing = '-', grouping = false) {
   if (typeof value === 'string' && value.includes('*')) return value;
@@ -568,7 +823,9 @@ function renderBusinessResultFallback(results) {
       if (data.status === 'draft') markdown += '状态：草稿待审核。\n\n';
       if (data.oldQuantity !== undefined)
         markdown += `子物料：${data.materialCode} · ${data.materialName}，单台用量 ${data.oldQuantity} → ${data.newQuantity} ${data.unit || ''}。\n\n`;
-      if (data.oldMaterial && data.newMaterial)
+      if (Array.isArray(data.oldMaterials) && data.oldMaterials.length > 1 && data.newMaterial)
+        markdown += `替换：${data.oldMaterials.map((material) => `${material.code} · ${material.name}`).join('、')} → ${data.newMaterial.code} · ${data.newMaterial.name}，替换后总单台用量 ${data.finalQuantity} ${data.newMaterial.unit || ''}。\n\n`;
+      else if (data.oldMaterial && data.newMaterial)
         markdown += `替换：${data.oldMaterial.code} · ${data.oldMaterial.name} → ${data.newMaterial.code} · ${data.newMaterial.name}。\n\n`;
       if (data.addedMaterial)
         markdown += `子物料：${data.addedMaterial.code} · ${data.addedMaterial.name}，单台用量 ${data.finalQuantity} ${data.addedMaterial.unit || ''}。\n\n`;
@@ -594,12 +851,29 @@ function renderBusinessResultFallback(results) {
         parts.push('### 原料库存查询结果\n\n暂无相关库存记录。');
         continue;
       }
-      let md = `### 原料实时库存汇总\n\n共检索到 **${items.length}** 种物料库存：\n\n`;
+      let md = `### 原料实时库存汇总\n\n本页返回 **${items.length}** 条库存记录：\n\n`;
       md += `| 物料编码 | 物料名称 | 规格型号 | 当前库存 | 单位 |\n`;
       md += `| :--- | :--- | :--- | :--- | :--- |\n`;
       for (const m of items.slice(0, 12)) {
         md += `| ${m.materialCode || m.code || '-'} | ${m.materialName || m.name || '-'} | ${m.specification || m.specs || '-'} | ${m.quantity ?? m.stockQuantity ?? m.stockQty ?? 0} | ${m.unitName || m.unit || '件'} |\n`;
       }
+      parts.push(md);
+    } else if (tool === 'query_product_bom_details') {
+      const d = result?.data || {};
+      const bomItems = d.items || [];
+      const approval = d.approvalStatus === 'approved' ? '已审核' : '草稿待审核';
+      let md = `### BOM 明细查询\n\n`;
+      md += `**成品**：${d.product?.code || '-'} · ${d.product?.name || '-'}（${d.product?.specs || '-'}）\n\n`;
+      md += `BOM **${d.bomId || '-'}** · ${d.version || '-'} · **${approval}**。共 ${d.totalItems ?? bomItems.length} 项，本页 ${bomItems.length} 项。\n\n`;
+      if (bomItems.length) {
+        md +=
+          '| 子件编码 | 物料名称 | 规格型号 | 单台用量 | 单位 |\n| :--- | :--- | :--- | :---: | :---: |\n';
+        for (const item of bomItems.slice(0, 12)) {
+          md += `| ${item.materialCode || '-'} | ${item.materialName || '-'} | ${item.specs || '-'} | ${item.unitQuantity ?? '-'} | ${item.unit || '-'} |\n`;
+        }
+        if (bomItems.length > 12) md += '\n完整本页明细见查询回执。\n';
+      }
+      if (d.hasMore) md += `\n当前第 ${d.page} / ${d.totalPages} 页，还有后续明细。\n`;
       parts.push(md);
     } else if (tool === 'query_product_bom_material') {
       const d = result?.data || {};
@@ -815,6 +1089,7 @@ function renderBusinessResultFallback(results) {
           row.orderNumber ||
           row.requisitionNumber ||
           row.receiptNo ||
+          row.ncpNo ||
           row.inspectionNo ||
           row.reportNo ||
           row.planCode ||
@@ -851,10 +1126,16 @@ function renderBusinessResultFallback(results) {
     }
   }
 
-  return parts.join('\n\n');
+  const notes = [
+    ...new Set(
+      results.filter(({ result }) => result.success && result.note).map(({ result }) => result.note)
+    ),
+  ];
+  return [...parts, ...notes.map((note) => `> ${note}`)].join('\n\n');
 }
 
 const READ_AUDIT_TABLES = Object.freeze({
+  query_product_bom_details: 'bom_masters',
   query_product_bom_material: 'materials',
   compare_product_boms: 'materials',
   check_bom_stock_feasibility: 'materials',
@@ -893,15 +1174,17 @@ async function auditReadTool(name, args, result, request) {
         data.receipts,
       ].find(Array.isArray) || [];
   const targetIds =
-    name === 'query_material_where_used'
-      ? (data.directParents || []).map((item) => item.bomId)
-      : [
-          data.product?.id,
-          data.productA?.id,
-          data.productB?.id,
-          data.id,
-          ...rows.map((item) => item.id),
-        ];
+    name === 'query_product_bom_details'
+      ? [data.bomId]
+      : name === 'query_material_where_used'
+        ? (data.directParents || []).map((item) => item.bomId)
+        : [
+            data.product?.id,
+            data.productA?.id,
+            data.productB?.id,
+            data.id,
+            ...rows.map((item) => item.id),
+          ];
   try {
     await AuditLogService.log({
       request_id: request.req?.requestId || request.requestId,
@@ -946,7 +1229,7 @@ function untilAborted(work, signal) {
       signal.removeEventListener('abort', aborted);
       callback(value);
     };
-    const aborted = () => finish(reject, signal.reason);
+    const aborted = () => finish(reject, requestAbortError(signal.reason));
     // Always consume a late result/rejection after the caller has disconnected.
     work.then(
       (value) => finish(resolve, value),
@@ -958,35 +1241,587 @@ function untilAborted(work, signal) {
 }
 
 class AIAgentService {
+  static async summarizeCommittedBusinessResults({
+    messages,
+    calls,
+    results,
+    requestId,
+    deadline,
+    signal,
+  }) {
+    const fallback = renderBusinessResultFallback(results);
+    const writes = results.filter(({ tool }) => MUTATION_TOOLS.has(tool));
+    if (
+      !writes.length ||
+      calls.length !== results.length ||
+      results.some(({ result }) => result?.success !== true) ||
+      writes.some(
+        ({ result }) =>
+          result.executed !== true ||
+          result.transactionCommitted === null ||
+          result.transactionCommitted === false ||
+          ['mutation_preview', 'mutation_pending'].includes(result.type)
+      )
+    )
+      return fallback;
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 500 || signal.aborted) return fallback;
+    try {
+      const final = await UnifiedAIClient.createChatCompletion({
+        serviceName: 'ERP Agent summary',
+        requestId,
+        messages: [
+          ...messages,
+          {
+            role: 'system',
+            content:
+              '本次工具执行已经结束。仅根据以下真实业务回执，用简洁自然的中文回答用户，不再规划、调用工具或要求重新执行。\n' +
+              '总结阶段不提供工具不表示账号只有查询权限；不能把已经成功执行的本次业务描述为无写入权限或尚未执行。\n' +
+              '物料编码、完整型号、参考母件、BOM编号、版本及明细数量必须使用回执原值，不能自行生成编码或改变结果。回执只有已执行的成功操作。\n' +
+              'status=draft或approvalStatus=unapproved表示新BOM或请购单尚未审核；可以如实说已创建或已保存草稿，并说明业务审核后生效，不得宣称已审核、已生效或已投产。来源母件BOM已审核和历史回执可以正常描述，但不改变本次新草稿状态。\n' +
+              '用户没有明确指定绝对子物料单台用量时，型号米数由后台按参考BOM与同系列可信资料推导；只解释回执中的实际用量和基数，不将型号米数直接写成单台用量。\n' +
+              '保留实际业务事实，避免重复原始JSON。最终只输出自然中文和必要的Markdown，不输出工具协议、指令、XML、JSON或Emoji。',
+          },
+          { role: 'assistant', content: null, tool_calls: calls },
+          ...results.map((item, index) => ({
+            role: 'tool',
+            tool_call_id: calls[index].id,
+            content: JSON.stringify(item.result),
+          })),
+        ],
+        temperature: 0.1,
+        timeoutMs: Math.min(45000, remainingMs),
+        retries: 2,
+        deadline,
+        signal,
+      });
+      const reply = cleanAgentReply(final?.content);
+      if (
+        signal.aborted ||
+        !reply ||
+        final?.toolCalls?.length ||
+        hasBusinessToolProtocol(final?.content) ||
+        hasConflictingBusinessSummary(reply, results)
+      )
+        return fallback;
+      return reply;
+    } catch (error) {
+      try {
+        logger.warn('AI Agent 业务总结未完成，返回原执行回执', {
+          requestId,
+          code: error.code,
+        });
+      } catch {
+        // Logging cannot turn a committed operation into a failed response.
+      }
+      return fallback;
+    }
+  }
+
+  static async runBomEditing({
+    initial,
+    messages,
+    tools,
+    executionReq,
+    requestId,
+    deadline,
+    signal,
+    progress,
+  }) {
+    const calls = [];
+    const results = [];
+    const conversation = [...messages];
+    const availableNames = new Set(tools.map((tool) => tool.function.name));
+    const bomPins = new Map();
+    const bomPinKey = (value) =>
+      typeof value === 'string' ? value.trim().normalize('NFKC').toLowerCase() : '';
+    let response = initial;
+    if (progress) {
+      progress.calls = calls;
+      progress.results = results;
+    }
+    const unfinished = (detail = '') => ({
+      ...executionEnvelope(results),
+      reply: `${results.length ? renderBusinessResultFallback(results) : '本次BOM操作尚未执行。'}\n\n${detail || '本次BOM变更尚未保存，请根据返回的信息继续。'}`,
+    });
+    while (calls.length < MAX_BOM_TOOL_CALLS) {
+      if (signal.aborted || Date.now() >= deadline)
+        throw signal.reason || requestAbortError({ code: 'AI_DEADLINE_EXCEEDED' });
+      const rawCalls = Array.isArray(response?.toolCalls) ? response.toolCalls : [];
+      if (!rawCalls.length) {
+        const reply = cleanAgentReply(response?.content, false);
+        if (
+          reply &&
+          !hasUnverifiedBusinessWrite(reply) &&
+          !hasBusinessToolProtocol(response?.content)
+        )
+          return { ...executionEnvelope(results), reply: `本次BOM变更尚未保存。${reply}` };
+        return unfinished();
+      }
+      if (
+        rawCalls.length > MAX_BOM_TOOL_CALLS - calls.length ||
+        rawCalls.some(
+          (call) =>
+            typeof call?.function?.name !== 'string' || typeof call.function.arguments !== 'string'
+        )
+      )
+        return unfinished('本次BOM操作规划未完成，请根据已有查询结果继续。');
+      const batch = rawCalls.map((call, index) => ({
+        id: `bom-step-${calls.length + index + 1}`,
+        type: 'function',
+        function: { name: call.function.name, arguments: call.function.arguments },
+      }));
+      if (progress) progress.calls = [...calls, ...batch];
+      conversation.push({
+        role: 'assistant',
+        content: cleanAgentReply(response?.content) || null,
+        tool_calls: batch,
+      });
+      const batchEntries = [];
+      for (const call of batch) {
+        if (signal.aborted || Date.now() >= deadline)
+          throw signal.reason || requestAbortError({ code: 'AI_DEADLINE_EXCEEDED' });
+        let args = null;
+        let result;
+        try {
+          args = plannedToolArguments(
+            call.function.name,
+            JSON.parse(call.function.arguments),
+            executionReq
+          );
+          if (
+            BOM_EDIT_TOOLS.has(call.function.name) &&
+            args &&
+            typeof args === 'object' &&
+            !Array.isArray(args) &&
+            !Object.hasOwn(args, 'bomId')
+          ) {
+            const bomId = bomPins.get(bomPinKey(args.productKeyword));
+            if (bomId !== undefined) args = { ...args, bomId };
+          }
+        } catch (error) {
+          result = failure(
+            error.message || '工具参数不符合要求',
+            error.code || 'VALIDATION_ERROR',
+            { executed: false }
+          );
+        }
+        if (!result) {
+          try {
+            result = availableNames.has(call.function.name)
+              ? await this.executeTool(call.function.name, args, executionReq)
+              : failure('本次提问未提供这项业务工具，未执行操作', 'TOOL_NOT_AVAILABLE', {
+                  executed: false,
+                });
+          } catch (error) {
+            if (signal.aborted || ['ABORT_ERR', 'AI_DEADLINE_EXCEEDED'].includes(error?.code))
+              throw error;
+            const active = progress?.activeMutation;
+            result = failure(
+              error?.statusCode < 500 ? error.message : '业务工具暂时无法执行，请稍后继续',
+              error?.code || 'TOOL_EXECUTION_FAILED',
+              {
+                executed: false,
+                ...(error?.operationId || active?.operationId
+                  ? {
+                      operationId: error?.operationId || active.operationId,
+                      transactionCommitted: null,
+                    }
+                  : {}),
+              }
+            );
+          }
+        }
+        const entry = { tool: call.function.name, args, result };
+        calls.push(call);
+        results.push(entry);
+        batchEntries.push(entry);
+        if (call.function.name === 'query_product_bom_details') {
+          const target = buildBomConversationContext([
+            { role: 'assistant', toolUsed: call.function.name, toolResult: result },
+          ]);
+          if (target) {
+            for (const keyword of [target.product.code, args?.productKeyword]) {
+              const key = bomPinKey(keyword);
+              if (key) bomPins.set(key, target.bomId);
+            }
+          }
+        }
+        conversation.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
+        if (progress) progress.activeMutation = null;
+        if (
+          MUTATION_TOOLS.has(call.function.name) &&
+          (result.transactionCommitted === null ||
+            ['mutation_pending', 'operation_recovery'].includes(result.type))
+        ) {
+          for (const pending of batch.slice(batchEntries.length)) {
+            const skipped = {
+              tool: pending.function.name,
+              args: null,
+              result: failure(
+                '前一操作结果尚未确认，未执行后续操作',
+                'PREVIOUS_OPERATION_UNKNOWN',
+                { executed: false }
+              ),
+            };
+            calls.push(pending);
+            results.push(skipped);
+            batchEntries.push(skipped);
+          }
+          break;
+        }
+      }
+      // A committed batch is summarized from its actual writes. Earlier lookups
+      // and rejected plans did not change the BOM and are not failed business receipts.
+      const committed = batchEntries.some(
+        ({ tool, result }) =>
+          MUTATION_TOOLS.has(tool) &&
+          (result.executed === true ||
+            result.transactionCommitted === null ||
+            ['mutation_pending', 'operation_recovery'].includes(result.type))
+      );
+      if (committed) {
+        const summaryIndices = batchEntries
+          .map((entry, index) =>
+            MUTATION_TOOLS.has(entry.tool) || entry.result.success !== true ? index : -1
+          )
+          .filter((index) => index >= 0);
+        const writes = summaryIndices.map((index) => batchEntries[index]);
+        const writeCalls = summaryIndices.map((index) => batch[index]);
+        return {
+          ...executionEnvelope(writes),
+          reply: await this.summarizeCommittedBusinessResults({
+            messages,
+            calls: writeCalls,
+            results: writes,
+            requestId,
+            deadline,
+            signal,
+          }),
+        };
+      }
+      if (calls.length >= MAX_BOM_TOOL_CALLS || deadline - Date.now() <= 500) return unfinished();
+      try {
+        response = await UnifiedAIClient.createChatCompletion({
+          serviceName: 'ERP Agent BOM planning',
+          requestId,
+          messages: [
+            ...conversation,
+            {
+              role: 'system',
+              content:
+                '继续根据工具的真实结果理解用户当前的BOM变更，允许继续查询、筛选候选，再执行写工具。\n' +
+                '刚创建或修改的BOM可能是未审核草稿，请用query_product_bom_details读取；NO_APPROVED_BOM只表示没有已审核版本，不表示不能编辑现有草稿。\n' +
+                '已读取具体BOM明细时，把返回的bomId填入写工具以修改同一版本。\n' +
+                '选用与原子件适用系列及单位一致的替换物料，候选不唯一时只询问所缺信息。多个原子件换为同一新子件时，在replace_bom_material的oldMaterialKeywords中列出所有原编码，一次执行；需要替换某编码全部工程位置时设allOccurrences=true；未要求改用量时省略quantity。\n' +
+                '已经失败且未执行的工具计划可以根据返回原因修正；不得声称尚未执行的变更已完成，不增加额外确认步骤。',
+            },
+          ],
+          tools,
+          temperature: 0.1,
+          timeoutMs: Math.min(45000, deadline - Date.now()),
+          retries: 2,
+          deadline,
+          signal,
+        });
+      } catch (error) {
+        if (signal.aborted && signal.reason?.code !== 'AI_DEADLINE_EXCEEDED') throw signal.reason;
+        logger.warn('AI BOM后续规划未完成', { requestId, code: error.code });
+        return unfinished();
+      }
+    }
+    return unfinished();
+  }
+
+  static async preparePurchaseShortage({
+    userPrompt,
+    calls,
+    results,
+    executionReq,
+    deadline,
+    signal,
+    progress,
+    reservedWrites,
+  }) {
+    const ensureActive = () => {
+      if (signal.aborted || Date.now() >= deadline)
+        throw (
+          signal.reason ||
+          Object.assign(new Error('AI处理已达到时间上限'), {
+            code: 'AI_DEADLINE_EXCEEDED',
+            statusCode: 503,
+          })
+        );
+    };
+    const rows = (result) => {
+      const data = result?.data;
+      const list = Array.isArray(data) ? data : data?.list || data?.items;
+      return Array.isArray(list) ? list : [];
+    };
+    const read = async (name, args) => {
+      ensureActive();
+      // Reserve the requested writes within the same four-tool budget.
+      if (results.length + reservedWrites >= MAX_TOOL_CALLS) return null;
+      calls.push({
+        id: `purchase-stock-verification-${calls.length}`,
+        type: 'function',
+        function: { name, arguments: JSON.stringify(args) },
+      });
+      if (progress) progress.calls = calls;
+      const result = await this.executeTool(name, args, executionReq);
+      const entry = { tool: name, args, result };
+      results.push(entry);
+      ensureActive();
+      return entry;
+    };
+    const stockEntries = results.filter(({ tool }) => tool === 'query_inventory_stock');
+    if (!stockEntries.length)
+      return failure('尚未核实库存，未创建采购申请', 'INVENTORY_READ_REQUIRED');
+    if (stockEntries.length !== 1)
+      return failure(
+        '按缺口请购需要唯一物料的完整库存，请分别提供完整编码及本次需求数量',
+        'INVENTORY_TARGET_AMBIGUOUS'
+      );
+    let entry = stockEntries[0];
+    const normalizedPrompt = userPrompt.normalize('NFKC');
+    const mentions = (term) => {
+      if (typeof term !== 'string' || !term.trim()) return false;
+      const escaped = term
+        .trim()
+        .normalize('NFKC')
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(?<![A-Za-z0-9_./-])${escaped}(?![A-Za-z0-9_./-])`, 'u').test(
+        normalizedPrompt
+      );
+    };
+    if (
+      !mentions(entry.args?.keyword) &&
+      !rows(entry.result).some((row) => mentions(row.materialCode ?? row.code))
+    )
+      return failure(
+        '库存查询对象没有对应原请求中的物料编码或型号，未创建采购申请，请指定唯一物料',
+        'INVENTORY_TARGET_MISMATCH'
+      );
+    let facts = derivePurchaseShortageFacts(userPrompt, entry.result);
+    const allLocations =
+      /(?:全部|所有|整体|整體|全)(?:的)?(?:仓库|倉庫|库位|庫位|仓|倉|库存|庫存)|总库存|總庫存|跨仓|跨倉/u.test(
+        normalizedPrompt
+      );
+    const requestedLocations = [
+      ...normalizedPrompt.matchAll(
+        /(?:仓库|倉庫|库位|庫位)\s*(?:ID|id|编号|編號|号|號)?\s*(?:为|為|是|[:：=])?\s*(\d+)(?!\d)/gu
+      ),
+    ].map((match) => Number(match[1]));
+    const locationId = entry.args?.locationId;
+    const explicitLocation =
+      locationId &&
+      !allLocations &&
+      (requestedLocations.includes(locationId) ||
+        rows(entry.result).some((row) => {
+          if (Number(row.locationId) !== locationId || !mentions(row.locationName)) return false;
+          const escaped = row.locationName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return !new RegExp(
+            `(?:不要|别|別|不|无需|無需|排除|除了)[^，,。;；\\n]{0,12}${escaped}`,
+            'u'
+          ).test(normalizedPrompt);
+        }));
+    const hasStockFilter =
+      ['stockStatus', 'startDate', 'endDate'].some((key) => entry.args?.[key] !== undefined) ||
+      Boolean(locationId && !explicitLocation);
+    if (facts.code === 'STOCK_PAGE_INCOMPLETE' || hasStockFilter) {
+      const explicitCodes = [
+        ...new Set(
+          [
+            ...userPrompt
+              .normalize('NFKC')
+              .matchAll(
+                /(?:物料编码|物料編碼|编码|編碼|料号|料號)\s*(?:为|為|是|[:=])?\s*[“「『"']?([A-Za-z0-9][A-Za-z0-9_./-]*)/gu
+              ),
+          ].map((match) => match[1])
+        ),
+      ];
+      const keyword = entry.args?.keyword?.trim();
+      const code =
+        explicitCodes.length === 1
+          ? explicitCodes[0]
+          : rows(entry.result).some((row) => (row.materialCode ?? row.code) === keyword)
+            ? keyword
+            : null;
+      if (!code)
+        return failure(
+          '库存结果尚不完整或带有库存状态/日期筛选，无法唯一核实物料，未创建采购申请',
+          'INVENTORY_RESULT_INCOMPLETE'
+        );
+      // Status and update-date filters cannot establish all current balances.
+      const refreshed = await read('query_inventory_stock', {
+        keyword: code,
+        page: 1,
+        pageSize: 100,
+        ...(explicitLocation ? { locationId } : {}),
+      });
+      if (!refreshed)
+        return failure(
+          '库存补查将超过本次四项操作上限，未创建采购申请，请拆分请求',
+          'INVENTORY_RESULT_INCOMPLETE'
+        );
+      entry = refreshed;
+      if (!entry.result.success) return entry.result;
+      facts = derivePurchaseShortageFacts(userPrompt, entry.result);
+    }
+    if (facts.code === 'INVENTORY_REFERENCE_REQUIRED') {
+      const keyword = entry.args?.keyword?.trim();
+      if (!keyword) return facts;
+      const referenceEntry = await read('query_materials', {
+        keyword,
+        page: 1,
+        pageSize: 100,
+      });
+      if (!referenceEntry)
+        return failure(
+          '零库存物料核验将超过本次四项操作上限，未创建采购申请，请拆分请求',
+          'INVENTORY_REFERENCE_REQUIRED'
+        );
+      if (!referenceEntry.result.success) return referenceEntry.result;
+      const referenceRows = rows(referenceEntry.result);
+      const page = referenceEntry.result.pagination;
+      if (
+        page?.page !== 1 ||
+        page.total !== referenceRows.length ||
+        page.pageSize < referenceRows.length ||
+        page.totalPages > 1
+      )
+        return failure(
+          '物料主数据结果不完整，无法核实零库存对象，未创建采购申请',
+          'INVENTORY_RESULT_INCOMPLETE'
+        );
+      const references = referenceRows.filter((row) => (row.materialCode ?? row.code) === keyword);
+      if (references.length !== 1)
+        return failure(
+          '未找到唯一且完全匹配的物料编码，不能将任意型号或前缀当作零库存请购',
+          'INVENTORY_TARGET_MISMATCH'
+        );
+      facts = derivePurchaseShortageFacts(userPrompt, entry.result, {
+        queryKeyword: keyword,
+        referenceMaterial: references[0],
+      });
+    }
+    if (!facts.success)
+      return failure(
+        facts.message,
+        ['STOCK_PAGE_INCOMPLETE', 'STOCK_PAGINATION_INVALID'].includes(facts.code)
+          ? 'INVENTORY_RESULT_INCOMPLETE'
+          : facts.code
+      );
+    if (!mentions(facts.materialCode)) {
+      const keyword = entry.args?.keyword?.trim().normalize('NFKC');
+      const exactIdentity = rows(entry.result).some(
+        (row) =>
+          (row.materialCode ?? row.code) === facts.materialCode &&
+          [row.specification, row.specs, row.materialName, row.name].some(
+            (value) => typeof value === 'string' && value.trim().normalize('NFKC') === keyword
+          )
+      );
+      if (!keyword || !mentions(keyword) || !exactIdentity)
+        return failure(
+          '查询结果与原请求中的完整编码、型号或名称不一致，未创建采购申请',
+          'INVENTORY_TARGET_MISMATCH'
+        );
+    }
+    const calculation = `物料${facts.materialCode}：需求${facts.requiredQuantity}${facts.unit}，查询库存${facts.stockQuantity}${facts.unit}，请购缺口${facts.shortageQuantity}${facts.unit}。`;
+    facts.note = `${calculation}${facts.note}`;
+    if (facts.shortageQuantity === 0) facts.note += '无需创建采购申请，未创建请购草稿。';
+    entry.result = {
+      ...entry.result,
+      note: `${entry.result.note || ''} ${facts.note}`.trim(),
+      inventoryShortage: facts,
+    };
+    return facts;
+  }
+
   static async executeTool(name, args, req) {
     const user = getAuthenticatedUser(req);
     if (!user) return failure('请先登录', 'UNAUTHORIZED');
     if (!Object.hasOwn(TOOLS, name)) return failure('不支持的工具', 'UNKNOWN_TOOL');
     const tool = TOOLS[name];
-    args = normalizeToolArguments(name, args);
+    try {
+      args = plannedToolArguments(name, args, req);
+    } catch (error) {
+      return failure(error.message, error.code || 'VALIDATION_ERROR', { executed: false });
+    }
     if (!validateArguments(tool, args)) return failure('工具参数不符合要求');
     const permissions = await PermissionService.getUserPermissions(user.id, true);
     if (!PermissionUtils.hasAllPermissions(permissions, tool.permissions))
       return failure('当前账号没有该业务权限', 'FORBIDDEN');
+    if (
+      name === 'create_material' &&
+      typeof req?.userPrompt === 'string' &&
+      !isStandaloneMaterialRequest(req.userPrompt) &&
+      isExplicitMutationRequest(req.userPrompt, 'clone_material_and_bom', req.history)
+    ) {
+      return failure(
+        '此新增请求需要同时生成编码和BOM草稿，请使用物料与BOM克隆工具',
+        'MATERIAL_BOM_REQUIRED',
+        { executed: false }
+      );
+    }
+    if (
+      MUTATION_TOOLS.has(name) &&
+      typeof req?.userPrompt === 'string' &&
+      !isExplicitMutationRequest(req.userPrompt, name, req.history)
+    )
+      return failure('当前提问未要求这项变更，未执行操作', 'MUTATION_INTENT_REQUIRED', {
+        executed: false,
+      });
     const context = { req, user, userPermissions: permissions, history: req?.history || [] };
     await DataScopeService.attachRequestScope(context);
     try {
-      if (req?.signal?.aborted) throw req.signal.reason;
+      if (req?.signal?.aborted) throw requestAbortError(req.signal.reason);
       const result = mapKeysToCamel(
         MUTATION_TOOLS.has(name)
-          ? await mutationOperations.prepare(name, args, context)
+          ? await mutationOperations.execute(name, args, context)
           : await tool.execute(args, context)
       );
-      if (JSON.stringify(result).length > MAX_RESULT_CHARS)
+      if (MUTATION_TOOLS.has(name)) {
+        try {
+          logger.info('AI 业务工具执行完成', {
+            requestId: req?.requestId,
+            tool: name,
+            userId: user.id,
+            success: result.success,
+            executed: result.executed === true,
+            operationId: result.operationId,
+            code: result.code,
+            materialCode: result.data?.newMaterial?.code,
+            newSpecs: result.data?.newMaterial?.specs,
+            sourceMaterialCode: result.data?.sourceMaterial?.code,
+            bomId: result.data?.bomId,
+            approvalStatus: result.data?.approvalStatus,
+          });
+        } catch {
+          // A logging failure must not hide a committed receipt or invite a
+          // second creation for a business operation that already succeeded.
+        }
+      }
+      if (!MUTATION_TOOLS.has(name) && JSON.stringify(result).length > MAX_RESULT_CHARS)
         return failure('结果过多，请缩小查询条件', 'RESULT_TOO_LARGE');
       if (!MUTATION_TOOLS.has(name)) await auditReadTool(name, args, result, context);
       return result;
     } catch (error) {
-      if (req?.signal?.aborted) throw req.signal.reason;
+      if (req?.signal?.aborted)
+        throw requestAbortError(req.signal.reason, {
+          ...(error.operationId ? { operationId: error.operationId } : {}),
+          ...(error.transactionCommitted !== undefined
+            ? { transactionCommitted: error.transactionCommitted }
+            : {}),
+        });
       logger.error('AI 业务工具执行失败', {
         tool: name,
         userId: user.id,
         code: error.code || 'QUERY_FAILED',
+        reason: error.message,
+        ...(name === 'clone_material_and_bom' ? { newSpecs: args.newSpecs } : {}),
+        ...(req.requestId ? { requestId: req.requestId } : {}),
+        ...(error.operationId ? { operationId: error.operationId } : {}),
       });
       const recovery = {
         operationId: error.operationId,
@@ -1024,7 +1859,7 @@ class AIAgentService {
     const responseClosed = () => {
       if (!activeReq?.res?.writableEnded) ended();
     };
-    const externallyAborted = () => controller.abort(input.signal.reason);
+    const externallyAborted = () => controller.abort(requestAbortError(input.signal.reason));
     const timer = setTimeout(
       () =>
         controller.abort(
@@ -1047,15 +1882,41 @@ class AIAgentService {
         controller.signal
       );
     } catch (error) {
-      if (error?.code === 'AI_DEADLINE_EXCEEDED' && progress.results.length) {
+      if (
+        (error?.code === 'AI_DEADLINE_EXCEEDED' || error?.code === 'ABORT_ERR') &&
+        (progress.results.length || progress.activeMutation)
+      ) {
+        const pendingCalls = progress.calls.slice(progress.results.length);
+        const active = progress.activeMutation;
         const results = [
           ...progress.results,
-          ...progress.calls.slice(progress.results.length).map((call) => ({
+          ...(active
+            ? [
+                {
+                  tool: active.tool,
+                  args: active.args,
+                  result: failure('操作结果暂未返回，请核对原操作结果', error.code, {
+                    executed: false,
+                    operationId: active.operationId,
+                    transactionCommitted: null,
+                    targetRoute: active.targetRoute,
+                    targetName: active.targetName,
+                  }),
+                },
+              ]
+            : []),
+          ...pendingCalls.slice(active ? 1 : 0).map((call) => ({
             tool: call.function.name,
             args: null,
-            result: failure('本项处理已超时，请重新查询', 'AI_DEADLINE_EXCEEDED', {
-              executed: false,
-            }),
+            result: failure(
+              error.code === 'ABORT_ERR'
+                ? '本项处理已取消，未执行后续操作'
+                : '本项处理已超时，请重新查询',
+              error.code,
+              {
+                executed: false,
+              }
+            ),
           })),
         ];
         return { ...executionEnvelope(results), reply: renderBusinessResultFallback(results) };
@@ -1072,13 +1933,16 @@ class AIAgentService {
   static async runWithinDeadline({
     userPrompt,
     history = [],
+    bomConversationContext = null,
     req,
     request,
     deadline,
     signal,
     progress,
+    requestId: callerRequestId,
   }) {
     const activeReq = req || request;
+    const requestId = callerRequestId || activeReq?.requestId || randomUUID();
     const user = getAuthenticatedUser(activeReq);
     if (!user) {
       throw Object.assign(new Error('请先登录'), { statusCode: 401, code: 'UNAUTHORIZED' });
@@ -1100,59 +1964,86 @@ class AIAgentService {
       throw validationError('对话历史格式或长度无效');
     const permissions = await PermissionService.getUserPermissions(user.id, true);
     if (signal.aborted) throw signal.reason;
-    const directCreation = parseMaterialCreateIntent(userPrompt.trim());
-    if (directCreation) {
-      const call = {
-        id: 'material-create-intent',
-        type: 'function',
-        function: {
-          name: 'create_material',
-          arguments: JSON.stringify(directCreation),
-        },
-      };
-      if (progress) progress.calls = [call];
-      const result = await this.executeTool('create_material', directCreation, {
-        ...activeReq,
-        user,
-        signal,
-      });
-      const results = progress?.results || [];
-      results.push({ tool: 'create_material', args: directCreation, result });
-      return { ...executionEnvelope(results), reply: renderBusinessResultFallback(results) };
-    }
+    const requestedCreationTool = isStandaloneMaterialRequest(userPrompt)
+      ? 'create_material'
+      : 'clone_material_and_bom';
+    const requestedMutationNames = requestedMutations(userPrompt, history, requestedCreationTool);
+    const directPurchaseQuantity =
+      /(?:不要|无需|無需|别|別|不)\s*(?:再)?\s*(?:按|计算|計算)\s*(?:库存|庫存)?\s*(?:缺口|缺料|不足|安全库存|安全庫存|最低库存|最低庫存)/u.test(
+        userPrompt
+      );
+    const needsShortageCalculation =
+      requestedMutationNames.includes('create_purchase_requisition') &&
+      !directPurchaseQuantity &&
+      /缺口|缺料|不足|不够|不夠|补足|補足|补齐|補齊|(?:补到|補到|补至|補至).{0,8}(?:安全库存|安全庫存|最低库存|最低庫存)/u.test(
+        userPrompt
+      );
+    const needsInventoryRead =
+      requestedMutationNames.includes('create_purchase_requisition') &&
+      (needsShortageCalculation ||
+        (/库存|庫存/u.test(userPrompt) && /先.{0,20}(?:查|看)/u.test(userPrompt)));
+    const executionReq = {
+      ...activeReq,
+      user,
+      signal,
+      history,
+      userPrompt: userPrompt.trim(),
+      requestId,
+      onMutationPrepared: (operation) => {
+        if (progress) progress.activeMutation = operation;
+      },
+    };
+    const creationConstraints = getMaterialCreationConstraints(userPrompt, history);
     const tools = Object.entries(TOOLS)
-      .filter(([, tool]) => PermissionUtils.hasAllPermissions(permissions, tool.permissions))
-      .map(([name, tool]) => ({
-        type: 'function',
-        function: {
-          name,
-          description: tool.description,
-          parameters: {
-            type: 'object',
-            properties: tool.fields,
-            required: tool.required || [],
-            additionalProperties: false,
-          },
-        },
-      }));
+      .filter(
+        ([name, tool]) =>
+          PermissionUtils.hasAllPermissions(permissions, tool.permissions) &&
+          (!tool.mutation ||
+            (requestedMutationNames.includes(name) &&
+              !(needsInventoryRead && name === 'create_purchase_requisition')))
+      )
+      .map(([name]) => toolDefinition(name));
     const messages = [
       {
         role: 'system',
         content:
-          '你是ERP业务助手。业务事实通过当前账号授权的查询工具获取，用户明确要求变更时使用对应写工具生成预览，等待用户通过确认按钮提交。预览尚未执行，禁止把预览描述为已写入。\n' +
+          '你是ERP智能业务助手。业务事实通过当前账号授权的查询工具获取；用户明确要求变更时直接调用对应写工具完成操作，不增加额外确认步骤。以工具返回的真实执行结果回答，禁止编造成功。\n' +
+          '普通问候、感谢、自我介绍和业务流程解释使用简洁自然回复；历史已创建的编码或BOM不代表当前用户要求再次写入。\n' +
           '物料和BOM写入必须指定唯一目标编码或完整型号；缺少目标或存在候选歧义时说明所缺信息，禁止猜测或选择全库最近记录。\n' +
-          '用户说“加编码/新增物料/建料号”时使用create_material，不得只查询已有型号后宣称不能新增。只给完整新型号也可直接生成预览，由工具核验唯一基础型号；无需用户补充税率、负责人、生产组或BOM等非必填信息。建档在确认后创建主档，不是待审核BOM草稿。\n' +
-          '克隆必须有明确的sourceProductKeyword，新规格填newSpecs；定制用量需同时指定customMaterialKeyword和customQuantity。\n' +
+          '用户说“加编码/增加物料编码/新建型号”时使用clone_material_and_bom同时建档并复制完整BOM。新规格填newSpecs并保留全部后缀；未提供参考时sourceProductKeyword可省略，由后台自动匹配同系列有效BOM母件。用户明确新增零部件、原材料编码或只建物料档案、不需要BOM时使用create_material，继承参考档案属性；向已有成品BOM加零件时使用add_bom_material。明确要求复制BOM时使用clone_material_and_bom。无需用户补税率、负责人、生产组等非必填信息，不能只查询后宣称无法新增。\n' +
+          '指定参考时使用原参考编码或完整型号；不得改用其它母件。新型号包含5M、3M、10M或米数时，后台按参考BOM的用量和基数、同系列可信资料推导线材用量。用户没有明确要求子件的绝对单台用量时省略customQuantity，不能把型号米数直接当作单台用量；明确指定子件绝对单台用量时才填写customMaterialKeyword和customQuantity。向用户解释实际参考母件、生成的编码和复制的BOM。\n' +
+          '编码由数据库发号。用户没有明确指定目标编码时，必须省略newCode/code，不能自行推算、编造或把参考编码当成新增编码。紧凑型号末尾2W等字母后缀不表示米数，未明确要求时不设置customQuantity。\n' +
+          '后续修改BOM时从同一会话上下文定位当前成品，将其编码或完整型号填productKeyword；没有上下文时只询问缺少的目标，不选全库最近物料。\n' +
+          '查看或编辑刚创建的BOM草稿，用query_product_bom_details读取当前启用BOM的真实行；query_product_bom_material只用于已审核累计用量，不能用来判断草稿能否编辑。先查看原子件的编码、适用系列和单位，再查询相匹配的新子件；可继续调用查询工具缩小候选。已读明细时把返回bomId填入写工具以修改同一版本。多个原子件都换为同一种新子件时，用replace_bom_material的oldMaterialKeywords一次替换所有原编码，不遗漏任一原子件；没有要求改用量时省略quantity。\n' +
           'BOM写操作和克隆只保存待审核草稿，审核后生效；请购单创建为草稿，删除仅适用于草稿。不得将保存草稿描述为已审核或已投产。\n' +
+          '用户明确要求先查询再变更时，先取得真实数据，再在继续规划阶段调用对应写工具。按缺口创建请购时，后台按同一准确物料编码和单位核实数量；未返回可用数量时仅按授权范围账面库存计算，不宣称已扣预留。没有缺口不创建，不把系列列表或不完整分页当作某物料的全部库存。\n' +
+          '没有对应写工具的销售、库存、生产、检验或财务操作，使用system_navigation带到业务页面，并明确尚未执行；禁止用文字宣称完成。\n' +
           '查询失败、无权限或数据为空时如实告知。区分局部列表与全量统计，禁止假造单号、业务事实和操作成功。\n' +
           '以简洁中文和Markdown回答，最终答复不输出工具协议、凭据或Emoji。',
       },
+      ...(creationConstraints.length
+        ? [
+            {
+              role: 'system',
+              content: `用户明确指定的新增字段如下，必须逐项保留完整值；这些字段只约束你的工具计划，不代表操作已执行：${JSON.stringify(creationConstraints)}`,
+            },
+          ]
+        : []),
+      ...(bomConversationContext?.product?.code
+        ? [
+            {
+              role: 'system',
+              content: `当前会话最近已核验的BOM业务对象如下，仅用于理解代词和省略的成品目标，不代表当前请求已执行或新增写入授权；用户本句明确指定其它成品时以本句为准：${JSON.stringify(bomConversationContext)}`,
+            },
+          ]
+        : []),
       ...history.map(({ role, content }) => ({ role, content })),
       { role: 'user', content: userPrompt.trim() },
     ];
     if (signal.aborted) throw signal.reason;
     const initial = await UnifiedAIClient.createChatCompletion({
       serviceName: 'ERP Agent',
+      requestId,
       messages,
       tools,
       temperature: 0.1,
@@ -1168,22 +2059,53 @@ class AIAgentService {
         !creationRequested ||
         PermissionUtils.hasAllPermissions(
           await PermissionService.getUserPermissions(user.id, true),
-          TOOLS.create_material.permissions
+          TOOLS[requestedCreationTool].permissions
         );
+      const cleaned = cleanAgentReply(initial.content, false);
+      let reply = creationRequested
+        ? canCreate
+          ? creationConstraints.length
+            ? '尚未完成新增操作：模型未返回建档操作，未创建物料编码或BOM草稿。请重试本次请求。'
+            : '尚未完成新增操作，请提供完整新型号；有指定参考时一并提供参考编码。'
+          : '当前账号没有该新增操作所需的业务权限。'
+        : cleaned;
+      if (!creationRequested && requestedMutationNames.length) {
+        const currentPermissions = await PermissionService.getUserPermissions(user.id, true);
+        const authorized = requestedMutationNames.every((name) =>
+          PermissionUtils.hasAllPermissions(currentPermissions, TOOLS[name].permissions)
+        );
+        reply = authorized
+          ? `业务操作尚未完成。${cleaned && !hasUnverifiedBusinessWrite(cleaned) ? `\n\n${cleaned}` : '请重试本次请求。'}`
+          : '当前账号没有本次操作所需的业务权限。';
+      } else if (!creationRequested && isBusinessMutationCommand(userPrompt)) {
+        // Greetings, explanations and quoted historical receipts may mention
+        // completed writes without requesting a new operation in this turn.
+        reply = `本次尚未执行业务操作。${cleaned && !hasUnverifiedBusinessWrite(cleaned) ? `\n\n${cleaned}` : '请到对应业务页面核对单据并办理。'}`;
+      }
       return {
-        reply: creationRequested
-          ? canCreate
-            ? '尚未生成物料建档预览。请提供完整新型号，以及物料名称或一个参考物料编码。'
-            : '当前账号没有物料新增权限，无法生成建档预览。'
-          : cleanAgentReply(initial.content, false),
+        reply,
         toolUsed: null,
       };
+    }
+    if (
+      requestedMutationNames.length &&
+      requestedMutationNames.every((name) => BOM_EDIT_TOOLS.has(name))
+    ) {
+      return this.runBomEditing({
+        initial,
+        messages,
+        tools,
+        executionReq,
+        requestId,
+        deadline,
+        signal,
+        progress,
+      });
     }
     if (calls.length > MAX_TOOL_CALLS)
       return { reply: '本次查询涉及过多操作，请拆分为最多四项业务查询。', toolUsed: null };
     if (progress) progress.calls = calls;
     const results = progress?.results || [];
-    const executionReq = { ...activeReq, user, signal };
     for (const call of calls) {
       if (signal.aborted || Date.now() >= deadline)
         throw (
@@ -1194,15 +2116,31 @@ class AIAgentService {
           })
         );
       let args;
+      let argumentFailure;
       try {
-        args = normalizeToolArguments(call.function.name, JSON.parse(call.function.arguments));
-      } catch {
+        args = plannedToolArguments(
+          call.function.name,
+          JSON.parse(call.function.arguments),
+          executionReq
+        );
+      } catch (error) {
         args = null;
+        if (error.code === 'MATERIAL_REQUEST_MISMATCH')
+          argumentFailure = failure(error.message, error.code, { executed: false });
       }
-      const result = await this.executeTool(call.function.name, args, executionReq);
+      const result =
+        argumentFailure ||
+        (needsInventoryRead && call.function.name === 'create_purchase_requisition'
+          ? failure(
+              '库存核验尚未完成，未创建采购申请；请重试查询后按缺口创建的请求',
+              'INVENTORY_READ_REQUIRED',
+              { executed: false }
+            )
+          : await this.executeTool(call.function.name, args, executionReq));
       results.push({ tool: call.function.name, args, result });
+      if (progress) progress.activeMutation = null;
     }
-    const execution = executionEnvelope(results);
+    let execution = executionEnvelope(results);
     if (results.every(({ result }) => result.type === 'navigation')) {
       return {
         ...execution,
@@ -1213,65 +2151,101 @@ class AIAgentService {
           .join('\n\n'),
       };
     }
-    // Confirmation credentials are returned only to the requesting client.
-    // A preview is rendered deterministically and never sent to another model call.
+    // Summaries explain successful writes while the execution envelope keeps
+    // their committed facts available when the model cannot finish.
     if (
       results.some(
         ({ tool, result }) =>
           MUTATION_TOOLS.has(tool) || result.type === 'mutation_preview' || result.operationId
       )
     ) {
-      return { ...execution, reply: renderBusinessResultFallback(results) };
+      return {
+        ...execution,
+        reply: await this.summarizeCommittedBusinessResults({
+          messages,
+          calls,
+          results,
+          requestId,
+          deadline,
+          signal,
+        }),
+      };
     }
-    // A direct creation request may need a read before its write arguments are
-    // known. Permit one bounded creation-planning phase; ordinary read requests
-    // retain the tool-free summary, and credentials never reach another model.
+    // Explicit read-then-write requests get one bounded planning phase. Only
+    // requested mutations are offered, and every execution rechecks permissions.
     if (
-      isMaterialCreateCommand(userPrompt) &&
-      calls.some((call) => call.function.name === 'query_materials') &&
-      !/BOM|复制|複製|克隆/iu.test(userPrompt)
+      requestedMutationNames.length &&
+      calls.some(
+        (call) =>
+          !MUTATION_TOOLS.has(call.function.name) && call.function.name !== 'system_navigation'
+      )
     ) {
+      const incomplete = isMaterialCreateCommand(userPrompt)
+        ? '尚未完成新增操作，请重试新增请求。'
+        : '后续业务操作尚未完成，请重试本次请求。';
       if (results.some(({ result }) => !result.success) || results.length >= MAX_TOOL_CALLS) {
-        return { ...execution, reply: renderBusinessResultFallback(results) };
+        return { ...execution, reply: `${renderBusinessResultFallback(results)}\n\n${incomplete}` };
       }
       const currentPermissions = await PermissionService.getUserPermissions(user.id, true);
       if (signal.aborted) throw signal.reason;
-      const creation = TOOLS.create_material;
-      const creationTools = PermissionUtils.hasAllPermissions(
-        currentPermissions,
-        creation.permissions
-      )
-        ? [
-            {
-              type: 'function',
-              function: {
-                name: 'create_material',
-                description: creation.description,
-                parameters: {
-                  type: 'object',
-                  properties: creation.fields,
-                  required: creation.required,
-                  additionalProperties: false,
-                },
-              },
-            },
-          ]
-        : [];
-      if (!creationTools.length) {
-        results.push({
-          tool: 'create_material',
-          args: null,
-          result: failure('当前账号没有物料新增权限', 'FORBIDDEN'),
-        });
+      const denied = requestedMutationNames.filter(
+        (name) => !PermissionUtils.hasAllPermissions(currentPermissions, TOOLS[name].permissions)
+      );
+      if (denied.length) {
+        results.push(
+          ...denied.map((name) => ({
+            tool: name,
+            args: null,
+            result: failure('当前账号没有该业务操作所需的权限', 'FORBIDDEN', { executed: false }),
+          }))
+        );
         return { ...executionEnvelope(results), reply: renderBusinessResultFallback(results) };
       }
+      let phaseMutationNames = requestedMutationNames;
+      let shortageFacts;
+      if (needsShortageCalculation) {
+        shortageFacts = await this.preparePurchaseShortage({
+          userPrompt,
+          calls,
+          results,
+          executionReq,
+          deadline,
+          signal,
+          progress,
+          reservedWrites: requestedMutationNames.length,
+        });
+        if (!shortageFacts.success || shortageFacts.shortageQuantity === 0) {
+          phaseMutationNames = requestedMutationNames.filter(
+            (name) => name !== 'create_purchase_requisition'
+          );
+          if (!shortageFacts.success) {
+            calls.push({
+              id: `purchase-stock-validation-${calls.length}`,
+              type: 'function',
+              function: { name: 'create_purchase_requisition', arguments: '{}' },
+            });
+            if (progress) progress.calls = calls;
+            results.push({
+              tool: 'create_purchase_requisition',
+              args: null,
+              result: { ...shortageFacts, executed: false },
+            });
+          }
+        }
+        execution = executionEnvelope(results);
+        if (!phaseMutationNames.length)
+          return { ...execution, reply: renderBusinessResultFallback(results) };
+      }
       if (deadline - Date.now() <= 500 || signal.aborted) {
-        return { ...execution, reply: renderBusinessResultFallback(results) };
+        return { ...execution, reply: `${renderBusinessResultFallback(results)}\n\n${incomplete}` };
       }
       let continuation;
       try {
         continuation = await UnifiedAIClient.createChatCompletion({
-          serviceName: 'ERP Agent material creation',
+          serviceName: isMaterialCreateCommand(userPrompt)
+            ? 'ERP Agent material creation'
+            : 'ERP Agent business planning',
+          requestId,
           messages: [
             ...messages,
             {
@@ -1287,10 +2261,15 @@ class AIAgentService {
             {
               role: 'system',
               content:
-                '当前用户明确要求新增物料编码，查询只是建档前的资料核验。请调用create_material生成预览，完整新型号必须保留所有后缀。只给型号时name可省略，由工具核验基础型号；有明确参考时传唯一编码。此工具已按账号权限提供，不能宣称只能查询。若确实缺少用户要求的业务信息，只询问所缺字段，禁止编造新增成功。',
+                isMaterialCreateCommand(userPrompt) &&
+                requestedCreationTool === 'clone_material_and_bom'
+                  ? '当前用户明确要求新增型号及物料编码，查询只是资料核验。请调用clone_material_and_bom完成物料建档和完整BOM复制，保留新型号全部后缀。未指定来源时省略sourceProductKeyword，由工具自动匹配母件；有明确参考时保留原参考。此工具已按账号权限提供，不能宣称只能查询或要求额外确认。只有实际缺失或歧义的业务信息才询问，禁止编造新增成功。'
+                  : isMaterialCreateCommand(userPrompt)
+                    ? '用户明确新增零部件、原材料编码或只创建物料档案。请调用create_material完成建档并继承参考属性，保留完整规格和用户提供的字段，不增加额外确认。'
+                    : '用户明确要求查询后继续办理业务。根据以上真实结果和原请求的条件，调用本阶段提供的写工具。用准确物料编码和同一计量单位计算缺口；无缺口不创建，目标歧义或分页不完整不得猜测。保存请购草稿、删除指定草稿或修改BOM仍按原业务审核规则执行，无须额外确认。若不满足条件，说明原因和未执行的操作，禁止编造成功。',
             },
           ],
-          tools: creationTools,
+          tools: phaseMutationNames.map(toolDefinition),
           temperature: 0.1,
           timeoutMs: Math.min(45000, deadline - Date.now()),
           retries: 2,
@@ -1299,27 +2278,35 @@ class AIAgentService {
         });
       } catch (error) {
         if (signal.aborted && signal.reason?.code !== 'AI_DEADLINE_EXCEEDED') throw signal.reason;
-        logger.warn('AI物料建档规划未完成', { code: error.code });
+        logger.warn('AI后续业务规划未完成', { requestId, code: error.code });
         return {
           ...execution,
-          reply: `${renderBusinessResultFallback(results)}\n\n建档预览尚未生成，请重试新增请求。`,
+          reply: `${renderBusinessResultFallback(results)}\n\n${incomplete}`,
         };
       }
       const nextCalls = Array.isArray(continuation.toolCalls) ? continuation.toolCalls : [];
       if (
         nextCalls.length > MAX_TOOL_CALLS - results.length ||
-        nextCalls.some((call) => call.function.name !== 'create_material')
+        nextCalls.some((call) => !phaseMutationNames.includes(call?.function?.name)) ||
+        (needsShortageCalculation &&
+          nextCalls.filter((call) => call?.function?.name === 'create_purchase_requisition')
+            .length > 1)
       ) {
         return {
           ...execution,
-          reply: `${renderBusinessResultFallback(results)}\n\n本次建档规划超出操作范围，请拆分新增请求。`,
+          reply: `${renderBusinessResultFallback(results)}\n\n本次规划超出操作范围，后续操作未完成，请拆分请求。`,
         };
       }
       if (!nextCalls.length) {
         return {
           ...execution,
-          reply:
-            '物料查询已完成，尚未生成建档预览。请重新发送新增请求，包含完整新型号，以及物料名称或一个参考物料编码。',
+          reply: `${renderBusinessResultFallback(results)}\n\n${
+            isMaterialCreateCommand(userPrompt)
+              ? creationConstraints.length
+                ? '物料查询已完成，尚未完成新增操作：模型未返回建档操作，未创建物料编码或BOM草稿。请重试本次请求。'
+                : '物料查询已完成，尚未完成新增操作。请提供完整新型号；有指定参考时一并提供参考编码。'
+              : `本次未执行后续业务操作。${hasUnverifiedBusinessWrite(continuation.content) ? '' : cleanAgentReply(continuation.content)}`
+          }`,
         };
       }
       if (progress) progress.calls = [...calls, ...nextCalls];
@@ -1333,15 +2320,79 @@ class AIAgentService {
             })
           );
         let args;
+        let argumentFailure;
         try {
-          args = normalizeToolArguments(call.function.name, JSON.parse(call.function.arguments));
-        } catch {
+          args = plannedToolArguments(
+            call.function.name,
+            JSON.parse(call.function.arguments),
+            executionReq
+          );
+        } catch (error) {
           args = null;
+          if (error.code === 'MATERIAL_REQUEST_MISMATCH')
+            argumentFailure = failure(error.message, error.code, { executed: false });
         }
-        const result = await this.executeTool(call.function.name, args, executionReq);
+        let result;
+        if (argumentFailure) {
+          result = argumentFailure;
+        } else if (
+          needsShortageCalculation &&
+          call.function.name === 'create_purchase_requisition'
+        ) {
+          if (
+            typeof args?.materialKeyword !== 'string' ||
+            args.materialKeyword.trim() !== shortageFacts.materialCode
+          ) {
+            result = failure(
+              '请购对象与已核实库存的完整物料编码不一致，未创建采购申请',
+              'INVENTORY_TARGET_MISMATCH',
+              { executed: false }
+            );
+          } else {
+            const explicitRemark =
+              /(?:备注|備註)\s*(?:为|為|是|[:：=])?\s*[“「『"]([^”」』"\n]{1,200})[”」』"]/u.exec(
+                userPrompt
+              )?.[1] ||
+              /(?:备注|備註)\s*(?:为|為|是|[:：=])\s*([^，,。;；\n]{1,200})/u
+                .exec(userPrompt)?.[1]
+                ?.trim();
+            args = {
+              ...args,
+              materialKeyword: shortageFacts.materialCode,
+              quantity: shortageFacts.shortageQuantity,
+              ...(args.remarks !== undefined || explicitRemark
+                ? {
+                    remarks:
+                      explicitRemark ||
+                      (typeof args.remarks === 'string' &&
+                      args.remarks.trim() &&
+                      userPrompt.includes(args.remarks.trim())
+                        ? args.remarks
+                        : `按核实需求${shortageFacts.requiredQuantity}${shortageFacts.unit}减查询库存${shortageFacts.stockQuantity}${shortageFacts.unit}，请购缺口${shortageFacts.shortageQuantity}${shortageFacts.unit}。`),
+                  }
+                : {}),
+            };
+            result = await this.executeTool(call.function.name, args, executionReq);
+            if (result.success)
+              result = { ...result, note: shortageFacts.note, inventoryShortage: shortageFacts };
+          }
+        } else {
+          result = await this.executeTool(call.function.name, args, executionReq);
+        }
         results.push({ tool: call.function.name, args, result });
+        if (progress) progress.activeMutation = null;
       }
-      return { ...executionEnvelope(results), reply: renderBusinessResultFallback(results) };
+      return {
+        ...executionEnvelope(results),
+        reply: await this.summarizeCommittedBusinessResults({
+          messages,
+          calls: [...calls, ...nextCalls],
+          results,
+          requestId,
+          deadline,
+          signal,
+        }),
+      };
     }
     const cleanedInitialContent = cleanAgentReply(initial.content) || null;
     const summaryMessages = [
@@ -1375,6 +2426,7 @@ class AIAgentService {
     try {
       final = await UnifiedAIClient.createChatCompletion({
         serviceName: 'ERP Agent summary',
+        requestId,
         messages: summaryMessages,
         temperature: 0.1,
         timeoutMs: Math.min(45000, remainingMs),
@@ -1385,13 +2437,17 @@ class AIAgentService {
     } catch (summaryErr) {
       if (signal.aborted && signal.reason?.code !== 'AI_DEADLINE_EXCEEDED') throw signal.reason;
       logger.warn('AI Agent 总结回复生成失败，降级为业务结果直出模板', {
-        error: summaryErr.message,
+        requestId,
         code: summaryErr.code,
       });
     }
 
     let finalReply = cleanAgentReply(final?.content);
-    if (!finalReply) {
+    if (
+      !finalReply ||
+      hasUnverifiedBusinessWrite(finalReply) ||
+      results.some(({ result }) => !result.success)
+    ) {
       finalReply = renderBusinessResultFallback(results);
     }
 

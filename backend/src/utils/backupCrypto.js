@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const { once } = require('events');
+const { finished } = require('stream/promises');
 
 const MAGIC = Buffer.from('ERP-BACKUP-ENC-1\n', 'ascii');
 const IV_LENGTH = 12;
@@ -42,14 +43,8 @@ function getEncryptionKey() {
 
 async function writeChunk(stream, chunk) {
   if (!chunk || chunk.length === 0) return;
+  if (stream.errored) throw stream.errored;
   if (!stream.write(chunk)) await once(stream, 'drain');
-}
-
-async function finishWrite(stream) {
-  await new Promise((resolve, reject) => {
-    stream.once('error', reject);
-    stream.end((error) => (error ? reject(error) : resolve()));
-  });
 }
 
 async function readExactly(filePath, length) {
@@ -74,16 +69,20 @@ async function encryptFile(inputPath, outputPath) {
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const input = fs.createReadStream(inputPath);
   const output = fs.createWriteStream(outputPath, { mode: 0o600 });
+  const outputFinished = finished(output);
+  outputFinished.catch(() => {});
   try {
     await writeChunk(output, MAGIC);
     await writeChunk(output, iv);
     for await (const chunk of input) await writeChunk(output, cipher.update(chunk));
     await writeChunk(output, cipher.final());
     await writeChunk(output, cipher.getAuthTag());
-    await finishWrite(output);
+    output.end();
+    await outputFinished;
   } catch (error) {
     input.destroy();
     output.destroy();
+    await outputFinished.catch(() => {});
     throw error;
   }
 }
@@ -113,13 +112,17 @@ async function decryptFile(inputPath, outputPath) {
     end: stat.size - TAG_LENGTH - 1,
   });
   const output = fs.createWriteStream(outputPath, { mode: 0o600 });
+  const outputFinished = finished(output);
+  outputFinished.catch(() => {});
   try {
     for await (const chunk of input) await writeChunk(output, decipher.update(chunk));
     await writeChunk(output, decipher.final());
-    await finishWrite(output);
+    output.end();
+    await outputFinished;
   } catch (error) {
     input.destroy();
     output.destroy();
+    await outputFinished.catch(() => {});
     throw new Error(`Encrypted backup authentication failed: ${error.message}`, { cause: error });
   }
 }

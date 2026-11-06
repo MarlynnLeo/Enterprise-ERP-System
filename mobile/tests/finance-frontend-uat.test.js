@@ -34,6 +34,7 @@ import BalanceSheet from '@/views/finance/BalanceSheet.vue'
 import IncomeStatement from '@/views/finance/IncomeStatement.vue'
 import Entries from '@/views/finance/Entries.vue'
 import EntryDetail from '@/views/finance/EntryDetail.vue'
+import { apApprovalContextResponse } from './helpers/apPaymentApprovalFixture'
 
 // All Vue/Vant children, fields, pickers and permission directives are real.
 // Boundaries mocked: transport, the current session/router, toast/confirmation.
@@ -46,7 +47,7 @@ const state = vi.hoisted(() => ({ route: null, auth: null, leave: vi.fn(), updat
     'getARUnpaidInvoices', 'getAPUnpaidInvoices', 'getARReceiptAccounts', 'getAPPaymentAccounts', 'createARReceipt', 'createAPPayment',
     'getARAging', 'getAPAging', 'getAssets', 'getAssetById', 'getCashAccounts', 'getCashAccountById', 'getCashTransaction', 'getCashTransactions',
     'getBankTransaction', 'getBankTransactions', 'getReconciliation', 'getCashTransactionOptions', 'createCashTransaction',
-    'getBalanceSheet', 'getIncomeStatement', 'getCashFlowStatement'
+    'getBalanceSheet', 'getIncomeStatement', 'getCashFlowStatement', 'getAPPaymentApprovals'
   ].map(name => [name, vi.fn()]))
 }))
 vi.mock('@/api', () => ({ financeApi: state.api, default: { get: state.rawGet } }))
@@ -99,6 +100,7 @@ beforeEach(() => {
   state.api.getAPPaymentById.mockImplementation(async id => ({ data: settlement(id) }))
   state.api.getARReceipts.mockResolvedValue(page([settlement()]))
   state.api.getAPPayments.mockResolvedValue(page([settlement()]))
+  state.api.getAPPaymentApprovals.mockImplementation(async input => apApprovalContextResponse(input))
   for (const method of ['getARReceiptAccounts', 'getAPPaymentAccounts']) state.api[method].mockResolvedValue(page([{ id: 7, accountName: 'CNY银行', isActive: true, currency: 'CNY' }]))
   state.api.getCashTransactionOptions.mockResolvedValue({ data: cashOptions() })
   for (const method of ['createCashTransaction', 'createARReceipt', 'createAPPayment']) state.api[method].mockResolvedValue({ data: { id: 9 } })

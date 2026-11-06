@@ -79,6 +79,11 @@
         <div class="notes-text">{{ payment.notes || payment.memo }}</div>
       </div>
 
+      <div class="info-section" v-if="payment.approvalId">
+        <div class="section-title">付款审批</div>
+        <VanButton plain block v-permission="apApprovalReadPermissions" @click="openApproval">查看关联审批</VanButton>
+      </div>
+
       <!-- 操作按钮 -->
       <div class="action-section" v-if="canAct || actionLoading" v-permission="'finance:ap:pay'">
         <VanButton round block type="danger" @click="openVoidDialog" :loading="actionLoading" :disabled="actionLoading">
@@ -117,7 +122,7 @@
 
 <script setup>
   import { ref, watch } from 'vue'
-  import { useRoute } from 'vue-router'
+  import { useRoute, useRouter } from 'vue-router'
   import { NavBar, Loading, Empty, Button as VanButton, Popup, Field, showToast } from 'vant'
   import Icon from '@/components/icons/index.vue'
   import { financeApi } from '@/api'
@@ -125,8 +130,12 @@
   import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
   import { useFinanceDetail } from './useFinanceDetail'
   import { useFinanceAction } from './useFinanceAction'
+  import { useAuthStore } from '@/stores/auth'
+  import { apApprovalReadPermissions, positiveApprovalId } from '@/utils/apPaymentApproval'
 
   const route = useRoute()
+  const router = useRouter()
+  const auth = useAuthStore()
   const detail = useFinanceDetail(route, id => financeApi.getAPPaymentById(id), { scope: path => /^\/finance\/ap\/payments\/\d+$/.test(path) })
   const { record: payment, loading, errorMessage, reload: loadDetail } = detail
   const { busy: actionLoading, canAct, run } = useFinanceAction(route, detail, 'finance:ap:pay', record => ['normal', '正常'].includes(record?.status))
@@ -135,6 +144,10 @@
 
   const fd = (d) => (d ? dayjs(d).format('YYYY-MM-DD') : '—')
   const fm = value => formatFinanceMoney(value, financeCurrency(payment.value))
+  const openApproval = () => {
+    if (positiveApprovalId(payment.value?.approvalId) && detail.isCurrent(payment.value.id)
+      && apApprovalReadPermissions.some(permission => auth.hasPermission(permission))) router.push(`/finance/ap/payment-approvals/${payment.value.approvalId}`)
+  }
 
   watch(() => [route.path, route.params.id], () => { showVoidDialog.value = false; voidReason.value = '' })
   const openVoidDialog = () => {

@@ -29,6 +29,7 @@ const { getUserIdentifierFromRequest } = require('../utils/userUtils');
 const { FileUploadMiddlewares } = require('../middleware/unifiedFileUpload');
 const inventoryDashboardController = require('../controllers/business/inventory/inventoryDashboardController');
 const { ResponseHandler } = require('../utils/responseHandler');
+const BusinessError = require('../utils/BusinessError');
 
 router.use(authenticateToken);
 router.use(desensitizeSensitiveResponse('view'));
@@ -673,13 +674,7 @@ router.get(
       ResponseHandler.success(res, result, '获取年度库存结存预览成功');
     } catch (error) {
       logger.error('获取年度库存结存预览失败:', error);
-      ResponseHandler.error(
-        res,
-        error.message || '获取年度库存结存预览失败',
-        'SERVER_ERROR',
-        500,
-        error
-      );
+      BusinessError.handleError(res, error, '获取年度库存结存预览失败', ResponseHandler);
     }
   }
 );
@@ -696,7 +691,7 @@ router.post(
       ResponseHandler.success(res, result, '年度库存结存执行成功');
     } catch (error) {
       logger.error('年度库存结存失败:', error);
-      ResponseHandler.error(res, error.message || '年度库存结存失败', 'SERVER_ERROR', 500, error);
+      BusinessError.handleError(res, error, '年度库存结存失败', ResponseHandler);
     }
   }
 );
@@ -714,7 +709,7 @@ router.post(
       ResponseHandler.success(res, result, '年度库存结存冻结成功');
     } catch (error) {
       logger.error('冻结年度结存失败:', error);
-      ResponseHandler.error(res, error.message || '冻结年度结存失败', 'SERVER_ERROR', 500, error);
+      BusinessError.handleError(res, error, '冻结年度结存失败', ResponseHandler);
     }
   }
 );

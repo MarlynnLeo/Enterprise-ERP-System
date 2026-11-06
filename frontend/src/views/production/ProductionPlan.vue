@@ -29,6 +29,7 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { isBatchOutcomeUnknown } from '@/utils/batchOperations'
 import { useFormKeyboardNav } from '@/composables/useFormKeyboardNav'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
+import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 // ✅ 键盘导航：Enter 跳转下一字段，最后一个字段按 Enter 自动提交
 const { onFormKeydown: planFormKeydown } = useFormKeyboardNav(() => handleModalOk())
 const authStore = useAuthStore()
@@ -60,6 +61,14 @@ const pagination = reactive({
   pageSize: getThemeDefaultPageSize(10),
   total: 0
 })
+useAiBusinessHandoff((query, reload) => {
+  searchForm.value.keyword = query.keyword
+  searchForm.value.status = query.status
+  searchForm.value.dateRange = query.dateRange
+  pagination.currentPage = query.page
+  if (query.pageSize) pagination.pageSize = query.pageSize
+  if (reload) void fetchPlanList()
+}, route)
 // 表单相关
 const modalVisible = ref(false)
 const modalTitle = ref('新建生产计划')

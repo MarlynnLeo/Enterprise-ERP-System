@@ -8,6 +8,7 @@ const { logger } = require('../../../utils/logger');
 const { getCurrentUserName } = require('../../../utils/userHelper');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const { safeParseId } = require('../../../utils/safeParseId');
+const { assertWorkbenchRevision } = require('../../../utils/workbenchRevision');
 const DLQService = require('../../../services/business/DLQService');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const FileAccessService = require('../../../services/FileAccessService');
@@ -124,7 +125,7 @@ const bomController = {
 
   async getBomById(req, res) {
     try {
-      const bom = await bomService.getBomById(req.params.id);
+      const bom = await bomService.getBomById(req.params.id, { includeWorkbenchRevision: true });
       if (bom) {
         ResponseHandler.success(res, bom, '获取BOM详情成功');
       } else {
@@ -204,7 +205,16 @@ const bomController = {
       const msg = String(raw).replace(/^创建BOM失败:\s*/, '');
       const isDup =
         error.code === 'ER_DUP_ENTRY' || /Duplicate entry|已存在版本|不能重复/.test(msg);
-      const isValidation = isDup || /不能为空|必填|无效|未维护|循环|不存在|已删除/.test(msg);
+      const hasServerStatus =
+        Number.isInteger(error.statusCode) && error.statusCode >= 500 && error.statusCode <= 599;
+      const isValidation =
+        !hasServerStatus &&
+        (error.code === 'VALIDATION_ERROR' ||
+          error.statusCode === 400 ||
+          error.cause?.code === 'VALIDATION_ERROR' ||
+          error.cause?.statusCode === 400 ||
+          isDup ||
+          /不能为空|必填|无效|未维护|循环|不存在|已删除/.test(msg));
       ResponseHandler.error(
         res,
         isDup && !/已存在版本/.test(msg) ? '该产品下版本号已存在，请更换版本号后重试' : msg,
@@ -233,6 +243,22 @@ const bomController = {
           : detailsArray;
       }
 
+      // Accept the revision beside a nested bomData envelope as well as in
+      // bomData. Property presence preserves explicit null/empty values.
+      const revisionSources =
+        req.body.bomData && req.body.details ? [req.body.bomData, req.body] : [req.body];
+      for (const source of revisionSources) {
+        const revisionKey = Object.hasOwn(source, 'workbenchRevision')
+          ? 'workbenchRevision'
+          : Object.hasOwn(source, 'workbench_revision')
+            ? 'workbench_revision'
+            : null;
+        if (revisionKey) {
+          bomData.workbench_revision = source[revisionKey];
+          break;
+        }
+      }
+
       // 控制器级输入校验
       if (!details || !Array.isArray(details) || details.length === 0) {
         return ResponseHandler.error(res, 'BOM明细不能为空', 'VALIDATION_ERROR', 400);
@@ -250,11 +276,16 @@ const bomController = {
         'SELECT attachment FROM bom_masters WHERE id = ? AND deleted_at IS NULL',
         [bomId]
       );
-      if (!existingBom) return ResponseHandler.notFound(res, 'BOM不存在');
+      if (!existingBom) {
+        assertWorkbenchRevision('bom', bomData.workbench_revision, null, []);
+        return ResponseHandler.notFound(res, 'BOM不存在');
+      }
       const preparedAttachment = await prepareBomAttachment(req, bomData.attachment, bomId);
       bomData.attachment = preparedAttachment.normalized;
 
-      const updatedBom = await bomService.updateBom(req.params.id, bomData, details);
+      const updatedBom = await bomService.updateBom(req.params.id, bomData, details, {
+        includeWorkbenchRevision: true,
+      });
       updatedBomId = updatedBom.id;
       if (preparedAttachment.needsClaim) {
         try {
@@ -288,12 +319,24 @@ const bomController = {
       ResponseHandler.success(res, updatedBom, '更新BOM成功');
     } catch (error) {
       logger.error('更新BOM失败:', { bomId: updatedBomId || req.params.id, error: error.message });
-      const isValidation = /附件|无权|无效|不存在|绑定/.test(error.message || '');
+      const hasServerStatus =
+        Number.isInteger(error.statusCode) && error.statusCode >= 500 && error.statusCode <= 599;
+      const isWorkbenchConflict = !hasServerStatus && error.code === 'WORKBENCH_EDIT_CONFLICT';
+      const isValidation =
+        !hasServerStatus &&
+        !isWorkbenchConflict &&
+        (error.code === 'VALIDATION_ERROR' ||
+          error.statusCode === 400 ||
+          /附件|无权|无效|不存在|绑定/.test(error.message || ''));
       ResponseHandler.error(
         res,
         error.message,
-        isValidation ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
-        isValidation ? 400 : 500,
+        isWorkbenchConflict
+          ? 'WORKBENCH_EDIT_CONFLICT'
+          : isValidation
+            ? 'VALIDATION_ERROR'
+            : 'SERVER_ERROR',
+        isWorkbenchConflict ? 409 : isValidation ? 400 : 500,
         error
       );
     }
@@ -715,7 +758,7 @@ const bomController = {
       }
 
       // 获取BOM详情
-      const bom = await bomService.getBomById(results[0].id);
+      const bom = await bomService.getBomById(results[0].id, { includeWorkbenchRevision: true });
 
       ResponseHandler.success(res, bom, '获取产品BOM成功');
     } catch (error) {

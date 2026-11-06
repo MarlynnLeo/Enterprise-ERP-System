@@ -22,6 +22,23 @@ export function useKeyboardScroll(options = {}) {
   let focusHandler = null
   let resizeHandler = null
   let activeElement = null
+  let scrollTimer = null
+
+  const cancelScroll = () => {
+    if (scrollTimer !== null) clearTimeout(scrollTimer)
+    scrollTimer = null
+  }
+
+  const scheduleScroll = (wait) => {
+    cancelScroll()
+    const element = activeElement
+    if (!element) return
+    scrollTimer = setTimeout(() => {
+      scrollTimer = null
+      if (activeElement !== element || document.activeElement !== element || !element.isConnected) return
+      element.scrollIntoView?.({ behavior, block, inline: 'nearest' })
+    }, wait)
+  }
 
   // 输入框获得焦点时记录元素
   const handleFocus = (e) => {
@@ -29,34 +46,21 @@ export function useKeyboardScroll(options = {}) {
     if (tag === 'input' || tag === 'textarea') {
       activeElement = e.target
       // 延迟等待键盘弹出后再滚动
-      setTimeout(() => {
-        if (activeElement && document.activeElement === activeElement) {
-          activeElement.scrollIntoView({
-            behavior,
-            block,
-            inline: 'nearest'
-          })
-        }
-      }, delay)
+      scheduleScroll(delay)
     }
   }
 
   // 窗口大小变化时（键盘弹出/收起）重新定位
   const handleResize = () => {
     if (activeElement && document.activeElement === activeElement) {
-      setTimeout(() => {
-        activeElement.scrollIntoView({
-          behavior,
-          block,
-          inline: 'nearest'
-        })
-      }, 100)
+      scheduleScroll(100)
     }
   }
 
   // 失焦时清除记录
   const handleBlur = () => {
     activeElement = null
+    cancelScroll()
   }
 
   onMounted(() => {
@@ -82,5 +86,6 @@ export function useKeyboardScroll(options = {}) {
       window.removeEventListener('resize', resizeHandler)
     }
     activeElement = null
+    cancelScroll()
   })
 }

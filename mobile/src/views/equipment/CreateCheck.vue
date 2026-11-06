@@ -46,7 +46,7 @@
   import { NavBar, CellGroup, Cell, Field, Button, RadioGroup, Radio, Popup, Search, Empty, showToast } from 'vant'
   import { useRouter } from 'vue-router'
   import { equipmentApi } from '@/api'
-  import { extractApiData } from '@/utils/apiHelper'
+  import { collectApiPages } from '@/utils/apiHelper'
   import { useAuthStore } from '@/stores/auth'
   import dayjs from 'dayjs'
 
@@ -58,6 +58,7 @@
   const equipmentLoading = ref(false)
   const equipmentError = ref('')
   let equipmentRequest = 0
+  let active = true
   const eqKeyword = ref('')
   const equipments = ref([])
   const selectedEquipment = ref(null)
@@ -67,16 +68,16 @@
   const openPicker = () => { if (!submitting.value && !submitted.value) showPicker.value = true }
 
   const fetchEquipments = async () => {
+    if (!active || submitting.value || submitted.value) return
     const request = ++equipmentRequest
     equipmentLoading.value = true
     equipmentError.value = ''
     try {
-      const res = await equipmentApi.getList({ keyword: eqKeyword.value, pageSize: 50 })
-      const d = extractApiData(res)
-      if (request !== equipmentRequest) return
-      equipments.value = Array.isArray(d) ? d : (d.list || d.items || [])
+      const rows = await collectApiPages(params => equipmentApi.getList(params), { keyword: eqKeyword.value, pageSize: 50 }, () => active && request === equipmentRequest)
+      if (!active || request !== equipmentRequest) return
+      equipments.value = rows
     } catch {
-      if (request !== equipmentRequest) return
+      if (!active || request !== equipmentRequest) return
       equipments.value = []
       equipmentError.value = '设备加载失败，请重新加载'
     } finally { if (request === equipmentRequest) equipmentLoading.value = false }
@@ -88,7 +89,7 @@
   }
 
   const handleSubmit = async () => {
-    if (submitting.value || submitted.value || !authStore.hasPermission('production:equipment:update')) return
+    if (!active || submitting.value || submitted.value || !authStore.hasPermission('production:equipment:update')) return
     if (!selectedEquipment.value) return showToast('请选择设备')
     if (form.value.result === 'fail' && !form.value.abnormalItems.trim()) return showToast('请描述异常情况')
     if (!['pass', 'fail'].includes(form.value.result)) return showToast('请选择有效的检查结果')
@@ -108,15 +109,16 @@
     try {
       await equipmentApi.addInspection(id, payload)
       submitted.value = true
+      if (!active) return
       showToast('点检提交成功')
       router.go(-1)
     } catch (error) {
-      showToast(submitted.value ? '点检已提交，请返回查看记录' : (error?.response?.data?.message || error?.message || '提交失败，请重试'))
+      if (active) showToast(submitted.value ? '点检已提交，请返回查看记录' : (error?.response?.data?.message || error?.message || '提交失败，请重试'))
     } finally { submitting.value = false }
   }
 
   onMounted(fetchEquipments)
-  onBeforeUnmount(() => { equipmentRequest += 1 })
+  onBeforeUnmount(() => { active = false; equipmentRequest += 1 })
 </script>
 
 <style lang="scss" scoped>

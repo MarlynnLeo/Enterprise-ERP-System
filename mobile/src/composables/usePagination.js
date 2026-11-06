@@ -4,30 +4,33 @@ import { extractApiPaginated } from '@/utils/apiHelper'
 
 /** One active query owns its pages, refresh, errors and completion state. */
 export function usePagination(fetchDataFn, options = {}) {
-  const { immediate = true, initPageSize = 20, getItemKey = item => item?.id ?? item?._id } = options
+  const { immediate = true, initPageSize = 20, initialPage = 1, getItemKey = item => item?.id ?? item?._id } = options
   const list = ref([])
   const loading = ref(false)
   const finished = ref(false)
   const refreshing = ref(false)
   const error = ref(false)
   const initialized = ref(false)
-  const page = ref(1)
+  const validPage = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1
+  const page = ref(validPage(initialPage))
   const pageSize = ref(initPageSize)
   const total = ref(-1)
   const payload = ref({})
   let params = {}
   let activeRequest = null
   let disposed = false
+  let startOffset = null
 
   if (getCurrentScope()) onScopeDispose(() => { disposed = true; activeRequest = null })
 
-  const load = (extraParams, reset) => {
+  const load = (extraParams, reset, startPage = 1) => {
     if (disposed) return Promise.resolve()
     if (!reset && activeRequest) return activeRequest.promise
     if (!reset && finished.value) { loading.value = false; return Promise.resolve() }
     if (extraParams !== undefined) params = reset ? { ...extraParams } : { ...params, ...extraParams }
     if (reset) {
-      page.value = 1
+      page.value = validPage(startPage)
+      startOffset = null
       list.value = []
       total.value = -1
       payload.value = {}
@@ -56,11 +59,12 @@ export function usePagination(fetchDataFn, options = {}) {
           return true
         })
         list.value = [...previous, ...additions]
+        startOffset ??= (request.page - 1) * (Number(parsed.pageSize) || pageSize.value)
         total.value = Number.isFinite(parsed.total) ? parsed.total : -1
         payload.value = parsed.payload
         const exhausted = parsed.list.length === 0 || (request.page > 1 && additions.length === 0)
         finished.value = exhausted || (total.value >= 0
-          ? list.value.length >= total.value
+          ? startOffset + list.value.length >= total.value
           : parsed.list.length < (Number(parsed.pageSize) || pageSize.value))
         page.value = request.page + 1
       } catch {
@@ -81,7 +85,7 @@ export function usePagination(fetchDataFn, options = {}) {
   }
 
   const onLoad = extraParams => load(extraParams, false)
-  const onRefresh = extraParams => load(extraParams, true)
+  const onRefresh = (extraParams, startPage = 1) => load(extraParams, true, startPage)
   if (immediate) void onLoad()
   return { list, loading, finished, refreshing, error, initialized, page, pageSize, total, payload, onLoad, onRefresh }
 }

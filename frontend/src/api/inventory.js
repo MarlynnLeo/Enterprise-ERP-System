@@ -98,7 +98,7 @@ export const inventoryApi = {
 
     // 获取库位列表 - 与 baseDataApi.getLocations 保持一致
     getLocations: (params) => baseDataApi.getLocations(params),
-    getWarehouseLocations: () => api.get('/inventory/locations'),
+    getWarehouseLocations: (params = {}) => api.get('/inventory/locations', { params }),
 
     // 新增出库单
     createOutbound: (data) => api.post('/inventory/outbound', data),

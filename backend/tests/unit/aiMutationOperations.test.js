@@ -24,6 +24,7 @@ const DataScopeService = require('../../src/services/DataScopeService');
 const ScopeGuard = require('../../src/authorization/ScopeGuard');
 const AuditLogService = require('../../src/services/system/AuditLogService');
 const CodeGeneratorService = require('../../src/services/business/CodeGeneratorService');
+const PurchaseRequisitionService = require('../../src/services/business/PurchaseRequisitionService');
 const bomService = require('../../src/services/bomService');
 const BomExplosionService = require('../../src/services/BomExplosionService');
 const client = require('../../src/services/ai/UnifiedAIClient');
@@ -208,6 +209,18 @@ function seedSubBomReferences(previousBomId = 90) {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  client.createChatCompletion.mockImplementation(async ({ serviceName, messages }) => {
+    if (serviceName !== 'ERP Agent summary') return undefined;
+    return {
+      content: messages
+        .filter(({ role }) => role === 'tool')
+        .map(({ content }) => JSON.parse(content))
+        .filter((result) => result.success && result.executed)
+        .map((result) => result.message)
+        .join('\n\n'),
+      toolCalls: [],
+    };
+  });
   database = new DatabaseSync(':memory:');
   database.function('FROM_UNIXTIME', (seconds) => new Date(Number(seconds) * 1000).toISOString());
   database.function('UNIX_TIMESTAMP', (value) => {
@@ -232,6 +245,7 @@ beforeEach(() => {
       unit_id INTEGER, supplier_id INTEGER, category_id INTEGER, product_category_id INTEGER,
       material_source_id INTEGER, location_id INTEGER, status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, deleted_at TEXT);
     CREATE TABLE categories (id INTEGER PRIMARY KEY, parent_id INTEGER, name TEXT, code TEXT, level INTEGER, status INTEGER, deleted_at TEXT);
+    CREATE TABLE coding_rules (id INTEGER PRIMARY KEY, business_type TEXT);
     CREATE TABLE material_sources (id INTEGER PRIMARY KEY, name TEXT, code TEXT, type TEXT, status INTEGER, deleted_at TEXT);
     CREATE TABLE locations (id INTEGER PRIMARY KEY, name TEXT, code TEXT, status INTEGER, deleted_at TEXT);
     CREATE TABLE bom_masters (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, version TEXT,
@@ -261,6 +275,7 @@ beforeEach(() => {
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, completed_at TEXT);
     CREATE TABLE test_ai_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT, outcome TEXT,
       connection_id INTEGER, body TEXT);
+    INSERT INTO coding_rules VALUES (1,'material');
     INSERT INTO users VALUES (7,'operator','张三',NULL,1,0,10),(8,'other','李四',NULL,1,0,20);
     INSERT INTO units VALUES (1,'个','PCS',1,NULL),(2,'米','M',1,NULL);
     INSERT INTO materials (id,code,name,specs,unit_id,status) VALUES
@@ -327,52 +342,115 @@ function seedMaterialReference() {
              (22,'100302004','温度控制器','KTC-50 MZ',1,126,13,2,3,1);
     INSERT INTO bom_masters (id,product_id,version,status,approved_by) VALUES (89,19,'V1.0',1,'审核员');
     INSERT INTO bom_details (id,bom_id,material_id,quantity,base_quantity,unit_id,level,parent_id)
-      VALUES (504,89,301,1,1,1,1,0);
+      VALUES (504,89,301,6,2,1,1,0),(505,89,302,6,2,2,2,504),(506,89,303,1,1,1,1,0);
   `);
 }
 
 const prepareModel = (args = { specs: 'KTC-50 BF01' }) =>
   Operations.prepare('create_material', args, actor);
 
+// These plans are provider fixtures, not outputs of the application's intent
+// parser. Business services below still run their real SQL and transactions.
+function planMaterialClone(args) {
+  client.createChatCompletion.mockImplementationOnce(async () => {
+    expect(pool.getConnection).not.toHaveBeenCalled();
+    expect(sqlExecutions).toHaveLength(0);
+    expect(businessWrites()).toHaveLength(0);
+    return {
+      content: '',
+      model: 'configured-test-model',
+      provider: 'openai',
+      toolCalls: [
+        {
+          id: 'model-material-clone',
+          type: 'function',
+          function: { name: 'clone_material_and_bom', arguments: JSON.stringify(args) },
+        },
+      ],
+    };
+  });
+}
+
 describe('model-only material creation and classification numbering', () => {
   beforeEach(seedMaterialReference);
 
-  test('the actual reported prompt directly prepares a complete archive without consulting a model or writing business data', async () => {
+  test('the reported prompt automatically creates the next code and complete BOM draft in one business transaction', async () => {
     const before = businessSnapshot();
+    planMaterialClone({ newSpecs: 'KTC-50 BF01' });
     const response = await Agent.run({
       userPrompt: '帮我加个编码 型号是KTC-50 BF01',
       request: actor,
     });
-    expect(response.toolUsed).toBe('create_material');
+    expect(response.toolUsed).toBe('clone_material_and_bom');
     expect(response.toolResult).toMatchObject({
-      type: 'mutation_preview',
-      executed: false,
+      success: true,
+      type: 'material_cloned',
+      executed: true,
       requiresUserAction: true,
       data: {
-        code: '确认后自动生成',
-        name: '温度控制器',
-        specs: 'KTC-50 BF01',
-        unit: '个',
-        category: 'KTC-50',
-        productCategory: '温控产品',
-        materialSource: '自制',
-        location: '成品库',
-        referenceMaterial: { code: '100302001', name: '温度控制器', specs: 'KTC-50', unit: '个' },
+        newMaterial: { code: '100302005', name: '温度控制器', specs: 'KTC-50 BF01', unit: '个' },
+        referenceMother: { code: '100302001', specs: 'KTC-50', autoMatched: true },
+        bomCloned: true,
+        detailsCount: 3,
+        status: 'draft',
+        approvalStatus: 'unapproved',
       },
     });
-    expect(response.toolResult.data.codeRule).toContain('100302 + 三位序号');
-    expect(response.reply).toContain('确认执行');
-    expect(response.reply).not.toContain(response.toolResult.confirmationToken);
-    expect(client.createChatCompletion).not.toHaveBeenCalled();
+    expect(response.reply).toContain('100302005');
+    expect(response.reply).toContain('审核后生效');
+    expect(response.reply).not.toContain('确认执行');
+    expect(response.toolResult).not.toHaveProperty('confirmationToken');
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
     expect(CodeGeneratorService.nextCode).not.toHaveBeenCalled();
-    expect(businessSnapshot()).toEqual(before);
-    expect(businessWrites()).toHaveLength(0);
     expect(JSON.parse(storedOperation(response.toolResult.operationId).args_json)).toEqual({
-      specs: 'KTC-50 BF01',
-      name: '温度控制器',
-      unitName: '个',
-      referenceMaterialKeyword: '100302001',
+      newSpecs: 'KTC-50 BF01',
+      sourceProductKeyword: '100302001',
     });
+    const material = database.prepare("SELECT * FROM materials WHERE code='100302005'").get();
+    expect(material).toMatchObject({
+      category_id: 126,
+      product_category_id: 13,
+      material_source_id: 2,
+      location_id: 3,
+    });
+    const bom = database
+      .prepare('SELECT * FROM bom_masters WHERE id=?')
+      .get(response.toolResult.data.bomId);
+    expect(bom).toMatchObject({
+      product_id: material.id,
+      version: 'V1.0',
+      approved_by: null,
+      approved_at: null,
+    });
+    const lines = database
+      .prepare('SELECT * FROM bom_details WHERE bom_id=? ORDER BY id')
+      .all(bom.id);
+    expect(lines).toHaveLength(3);
+    const parent = lines.find((line) => line.material_id === 301);
+    expect(lines.find((line) => line.material_id === 302)).toMatchObject({
+      quantity: 6,
+      base_quantity: 2,
+      parent_id: parent.id,
+      level: 2,
+    });
+    expect(database.prepare('SELECT * FROM bom_details WHERE bom_id=89 ORDER BY id').all()).toEqual(
+      before.bom_details.filter((line) => line.bom_id === 89)
+    );
+    const creationWrites = businessWrites().filter(({ sql }) =>
+      /^\s*INSERT INTO (?:materials|bom_masters|bom_details)\b/i.test(sql)
+    );
+    expect([...new Set(creationWrites.map((query) => query.connectionId))]).toEqual([
+      connections[1].id,
+    ]);
+    expect(auditRows(response.toolResult.operationId)).toMatchObject([
+      { outcome: 'prepared_automatic', connection_id: connections[0].id },
+      { outcome: 'committed', connection_id: connections[1].id },
+    ]);
+    const after = businessSnapshot();
+    expect((await Operations.get(response.toolResult.operationId, actor)).toolResult).toEqual(
+      response.toolResult
+    );
+    expect(businessSnapshot()).toEqual(after);
     expect(PermissionService.getUserPermissions).toHaveBeenCalledWith(7, true);
   });
 
@@ -497,16 +575,17 @@ describe('model-only material creation and classification numbering', () => {
     expect(businessWrites()).toHaveLength(0);
   });
 
-  test('a new model without an exact base asks only for a name or reference', async () => {
+  test('a new model without a valid family BOM asks for a reference without guessing a mother', async () => {
     database.exec('DELETE FROM materials WHERE id=19');
+    planMaterialClone({ newSpecs: 'KTC-50 BF01' });
     const result = await Agent.run({
       userPrompt: '帮我加个编码 型号是KTC-50 BF01',
       request: actor,
     });
-    expect(result.toolResult).toMatchObject({ success: false, code: 'MATERIAL_NAME_REQUIRED' });
-    expect(result.reply).toContain('物料名称');
+    expect(result.toolResult).toMatchObject({ success: false, code: 'CLONE_REFERENCE_REQUIRED' });
+    expect(result.reply).toContain('参考型号');
     expect(result.reply).not.toMatch(/税率|生产组|负责人/);
-    expect(client.createChatCompletion).not.toHaveBeenCalled();
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
     expect(businessWrites()).toHaveLength(0);
   });
 
@@ -526,6 +605,7 @@ describe('model-only material creation and classification numbering', () => {
   });
 
   test('an existing complete model is returned as a duplicate instead of creating another code', async () => {
+    planMaterialClone({ newSpecs: 'KTC-50 BSD' });
     const result = await Agent.run({ userPrompt: '帮我加个编码 型号是KTC-50 BSD', request: actor });
     expect(result.toolResult).toMatchObject({
       success: false,
@@ -533,6 +613,7 @@ describe('model-only material creation and classification numbering', () => {
       candidates: [{ code: '100302003' }],
     });
     expect(result.reply).toContain('100302003');
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
     expect(businessWrites()).toHaveLength(0);
   });
 
@@ -560,16 +641,86 @@ describe('model-only material creation and classification numbering', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
   });
 
-  test('the shortcut uses fresh permissions and rejects a real denial before any business lookup', async () => {
+  test('a model plan still requires fresh permissions and rejects a real denial before any business lookup', async () => {
     permissions.set(7, ['basedata:materials:view']);
+    planMaterialClone({ newSpecs: 'KTC-50 BF01' });
     const result = await Agent.run({
       userPrompt: '帮我加个编码 型号是KTC-50 BF01',
       request: actor,
     });
     expect(result.toolResult).toMatchObject({ success: false, code: 'FORBIDDEN' });
     expect(pool.getConnection).not.toHaveBeenCalled();
-    expect(client.createChatCompletion).not.toHaveBeenCalled();
+    expect(pool.query).not.toHaveBeenCalled();
+    expect(pool.execute).not.toHaveBeenCalled();
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+    expect(
+      client.createChatCompletion.mock.calls[0][0].tools.map((tool) => tool.function.name)
+    ).not.toContain('clone_material_and_bom');
     expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('an initial model choice cannot replace a requested code and BOM with a standalone archive', async () => {
+    client.createChatCompletion.mockResolvedValueOnce({
+      content: '已创建编码',
+      toolCalls: [
+        {
+          id: 'wrong-create',
+          type: 'function',
+          function: {
+            name: 'create_material',
+            arguments: JSON.stringify({ specs: 'KTC-50 BF01' }),
+          },
+        },
+      ],
+    });
+    const result = await Agent.run({
+      userPrompt: '新增物料 型号 KTC-50 BF01 负责人张三',
+      request: actor,
+    });
+    expect(result.toolResult).toMatchObject({
+      success: false,
+      code: 'MATERIAL_BOM_REQUIRED',
+      executed: false,
+    });
+    expect(
+      client.createChatCompletion.mock.calls[0][0].tools.map((tool) => tool.function.name)
+    ).not.toContain('create_material');
+    expect(pool.getConnection).not.toHaveBeenCalled();
+    expect(businessWrites()).toHaveLength(0);
+    expect(result.reply).not.toContain('已创建编码');
+  });
+
+  test('an explicit standalone archive request executes automatically without copying a BOM', async () => {
+    const before = businessSnapshot();
+    client.createChatCompletion.mockResolvedValueOnce({
+      content: '',
+      toolCalls: [
+        {
+          id: 'standalone-create',
+          type: 'function',
+          function: {
+            name: 'create_material',
+            arguments: JSON.stringify({ specs: 'KTC-50 BF01' }),
+          },
+        },
+      ],
+    });
+    const result = await Agent.run({
+      userPrompt: '帮我只创建物料档案，型号是KTC-50 BF01，不复制BOM',
+      request: actor,
+    });
+    expect(result.toolUsed).toBe('create_material');
+    expect(result.toolResult).toMatchObject({
+      success: true,
+      type: 'material_created',
+      executed: true,
+      data: { code: '100302005', specs: 'KTC-50 BF01' },
+    });
+    expect(result.toolResult).not.toHaveProperty('confirmationToken');
+    expect(businessSnapshot().bom_masters).toEqual(before.bom_masters);
+    expect(businessSnapshot().bom_details).toEqual(before.bom_details);
+    expect(result.reply).not.toContain('确认执行');
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
   });
 
   test.each([true, false])(
@@ -585,8 +736,11 @@ describe('model-only material creation and classification numbering', () => {
         request: actor,
       });
       expect(response.reply).not.toMatch(/已创建|100302005/);
-      expect(response.reply).toContain(canCreate ? '尚未生成物料建档预览' : '没有物料新增权限');
+      expect(response.reply).toContain(
+        canCreate ? '尚未完成新增操作' : '没有该新增操作所需的业务权限'
+      );
       expect(response.toolUsed).toBeNull();
+      expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
       expect(pool.getConnection).not.toHaveBeenCalled();
       expect(businessWrites()).toHaveLength(0);
     }
@@ -597,14 +751,14 @@ describe('model-only material creation and classification numbering', () => {
       {
         id: 'create',
         type: 'function',
-        function: { name: 'create_material', arguments: '{"specs":"KTC-50 BF01"}' },
+        function: { name: 'clone_material_and_bom', arguments: '{"newSpecs":"KTC-50 BF01"}' },
       },
       true,
     ],
     [null, false],
   ])(
-    'a read-first model plan preserves real creation state and never summarizes a preview credential: %p',
-    async (write, hasPreview) => {
+    'a read-first model plan creates a real BOM draft and reports only the durable execution state: %p',
+    async (write, hasWrite) => {
       const lookup = {
         id: 'read',
         type: 'function',
@@ -630,33 +784,775 @@ describe('model-only material creation and classification numbering', () => {
           userPrompt: '创建物料，帮我核对KTC-50的基础资料，再为KTC-50 BF01生成编码',
           request: actor,
         });
-        if (hasPreview) {
-          expect(response.toolUsed).toBe('query_materials, create_material');
+        if (hasWrite) {
+          expect(response.toolUsed).toBe('query_materials, clone_material_and_bom');
           expect(response.toolResult[1].result).toMatchObject({
-            type: 'mutation_preview',
-            executed: false,
+            type: 'material_cloned',
+            executed: true,
+            data: { bomCloned: true, approvalStatus: 'unapproved' },
           });
-          expect(JSON.stringify(client.createChatCompletion.mock.calls)).not.toContain(
-            response.toolResult[1].result.confirmationToken
+          expect(response.toolResult[1].result).not.toHaveProperty('confirmationToken');
+          expect(response.reply).not.toContain('确认执行');
+          expect(businessWrites().some(({ sql }) => /INSERT INTO bom_details/i.test(sql))).toBe(
+            true
           );
         } else {
           expect(response.toolUsed).toBe('query_materials');
-          expect(response.reply).toContain('尚未生成建档预览');
+          expect(response.reply).toContain('尚未完成新增操作');
           expect(response.reply).not.toMatch(/已创建|100302005|只能查询/);
+          expect(businessWrites()).toHaveLength(0);
         }
-        expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+        expect(client.createChatCompletion).toHaveBeenCalledTimes(hasWrite ? 3 : 2);
         const [initial, continuation] = client.createChatCompletion.mock.calls.map(
           ([options]) => options
         );
-        expect(continuation.tools.map((tool) => tool.function.name)).toEqual(['create_material']);
+        expect(continuation.tools.map((tool) => tool.function.name)).toEqual([
+          'clone_material_and_bom',
+        ]);
         expect(continuation.deadline).toBe(initial.deadline);
         expect(continuation.signal).toBe(initial.signal);
-        expect(businessWrites()).toHaveLength(0);
       } finally {
         adapter.mockRestore();
       }
     }
   );
+});
+
+describe('automatic Agent execution with durable operation recovery', () => {
+  beforeEach(seedMaterialReference);
+
+  test.each(Object.keys(argsByTool))(
+    '%s executes once without returning a confirmation credential',
+    async (tool) => {
+      const result = await Operations.execute(tool, argsByTool[tool], actor);
+      expect(result).toMatchObject({
+        success: true,
+        executed: true,
+        operationId: expect.any(String),
+      });
+      expect(result).not.toHaveProperty('confirmationToken');
+      expect(result).not.toHaveProperty('expiresAt');
+      const record = storedOperation(result.operationId);
+      expect(record.status).toBe('completed');
+      expect(JSON.parse(record.preview_json).executionMode).toBe('automatic');
+      expect(auditRows(result.operationId).map((row) => row.outcome)).toEqual([
+        'prepared_automatic',
+        'committed',
+      ]);
+      const after = businessSnapshot();
+      expect((await Operations.get(result.operationId, actor)).toolResult).toEqual(result);
+      expect(
+        (await Operations.confirm(result.operationId, record.confirmation_token, actor)).toolResult
+      ).toEqual(result);
+      expect(businessSnapshot()).toEqual(after);
+    }
+  );
+
+  test('different new models execute concurrently with distinct codes and complete draft BOMs', async () => {
+    const results = await Promise.all([
+      Operations.execute('clone_material_and_bom', { newSpecs: 'KTC-50 BF01' }, actor),
+      Operations.execute('clone_material_and_bom', { newSpecs: 'KTC-50 BF02' }, actor),
+    ]);
+    expect(results.map((result) => result.data.newMaterial.code)).toEqual([
+      '100302005',
+      '100302006',
+    ]);
+    for (const result of results) {
+      expect(result.data).toMatchObject({ detailsCount: 3, approvalStatus: 'unapproved' });
+      expect(
+        database.prepare('SELECT approved_by FROM bom_masters WHERE id=?').get(result.data.bomId)
+          .approved_by
+      ).toBeNull();
+    }
+  });
+
+  test('concurrent automatic requests for the same model create only one material and BOM', async () => {
+    const results = await Promise.allSettled([
+      Operations.execute('clone_material_and_bom', { newSpecs: 'KTC-50 BF01' }, actor),
+      Operations.execute('clone_material_and_bom', { newSpecs: 'KTC-50 BF01' }, actor),
+    ]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((result) => result.status === 'rejected').reason).toMatchObject({
+      code: 'OPERATION_TARGET_CHANGED',
+      transactionCommitted: false,
+    });
+    const rows = database.prepare("SELECT id FROM materials WHERE specs='KTC-50 BF01'").all();
+    expect(rows).toHaveLength(1);
+    expect(
+      database
+        .prepare('SELECT COUNT(*) AS count FROM bom_masters WHERE product_id=?')
+        .get(rows[0].id).count
+    ).toBe(1);
+  });
+
+  test('BF06 preserves inherited zero-quantity rows and tree links in an unapproved BOM draft', async () => {
+    database.exec('UPDATE bom_details SET quantity=0 WHERE id IN (504,505)');
+    const sourceLines = database
+      .prepare('SELECT * FROM bom_details WHERE bom_id=89 ORDER BY id')
+      .all();
+    planMaterialClone({ newSpecs: 'KTC-50 BF06' });
+    const response = await Agent.run({
+      userPrompt: '帮我加个编码 型号是KTC-50 BF06',
+      request: actor,
+    });
+    expect(response.toolResult).toMatchObject({
+      success: true,
+      executed: true,
+      data: {
+        newMaterial: { code: '100302005', specs: 'KTC-50 BF06' },
+        bomCloned: true,
+        detailsCount: 3,
+        approvalStatus: 'unapproved',
+      },
+    });
+    const bom = database
+      .prepare('SELECT * FROM bom_masters WHERE id=?')
+      .get(response.toolResult.data.bomId);
+    expect(bom).toMatchObject({ approved_by: null, approved_at: null });
+    const lines = database
+      .prepare('SELECT * FROM bom_details WHERE bom_id=? ORDER BY id')
+      .all(bom.id);
+    expect(lines).toHaveLength(3);
+    const parent = lines.find((line) => line.material_id === 301);
+    expect(parent).toMatchObject({ quantity: 0, base_quantity: 2 });
+    expect(lines.find((line) => line.material_id === 302)).toMatchObject({
+      quantity: 0,
+      base_quantity: 2,
+      parent_id: parent.id,
+      level: 2,
+    });
+    expect(database.prepare('SELECT * FROM bom_details WHERE bom_id=89 ORDER BY id').all()).toEqual(
+      sourceLines
+    );
+    expect(response.reply).toContain('2 条零用量明细');
+    expect(response.reply).not.toContain('确认执行');
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+  });
+
+  test('BF06 preserves a referenced BOM with inherited zero-quantity components', async () => {
+    database.exec(`
+      INSERT INTO bom_masters (id,product_id,version,status,approved_by) VALUES (94,301,'SUB-V1',1,'审核员');
+      INSERT INTO bom_details (id,bom_id,material_id,quantity,base_quantity,unit_id,level,parent_id)
+        VALUES (508,94,303,0,1,1,1,0);
+      UPDATE bom_details SET has_sub_bom=1,ref_bom_id=94 WHERE id=504;
+    `);
+    const result = await Operations.execute(
+      'clone_material_and_bom',
+      { newSpecs: 'KTC-50 BF06' },
+      actor
+    );
+    expect(result).toMatchObject({
+      success: true,
+      data: { detailsCount: 3, approvalStatus: 'unapproved' },
+    });
+    expect(
+      database
+        .prepare(
+          'SELECT has_sub_bom,ref_bom_id FROM bom_details WHERE bom_id=? AND material_id=301'
+        )
+        .get(result.data.bomId)
+    ).toMatchObject({ has_sub_bom: 1, ref_bom_id: 94 });
+    expect(database.prepare('SELECT quantity FROM bom_details WHERE id=508').get().quantity).toBe(
+      0
+    );
+    expect(result.message).toContain('1 条零用量明细');
+  });
+
+  test.each([null, '', 'bad-quantity', -1, 100000000000])(
+    'BF06 rejects malformed inherited quantities %p without creating a material or BOM',
+    async (quantity) => {
+      database.prepare('UPDATE bom_details SET quantity=? WHERE id=504').run(quantity);
+      const before = businessSnapshot();
+      planMaterialClone({ newSpecs: 'KTC-50 BF06' });
+      const response = await Agent.run({
+        userPrompt: '帮我加个编码 型号是KTC-50 BF06',
+        request: actor,
+      });
+      expect(response.toolResult).toMatchObject({ success: false, code: 'VALIDATION_ERROR' });
+      expect(response.reply).toContain('PART');
+      expect(businessSnapshot()).toEqual(before);
+      expect(businessWrites()).toHaveLength(0);
+      expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+      expect(logger.error).toHaveBeenCalledWith(
+        'AI 业务工具执行失败',
+        expect.objectContaining({
+          tool: 'clone_material_and_bom',
+          reason: expect.stringContaining('PART'),
+          newSpecs: 'KTC-50 BF06',
+        })
+      );
+    }
+  );
+
+  test('a legacy zero wire quantity can be replaced with an explicitly requested positive quantity', async () => {
+    database.exec('UPDATE bom_details SET quantity=0 WHERE id=505');
+    const result = await Operations.execute(
+      'clone_material_and_bom',
+      {
+        newSpecs: 'KTC-50 BF06',
+        sourceProductKeyword: '100302001',
+        customMaterialKeyword: 'WIRE',
+        customQuantity: 4,
+      },
+      actor
+    );
+    expect(result).toMatchObject({
+      success: true,
+      data: { adjustments: [{ oldQty: 0, newQty: 4, unit: '米' }] },
+    });
+    expect(
+      database
+        .prepare(
+          'SELECT quantity,base_quantity FROM bom_details WHERE bom_id=? AND material_id=302'
+        )
+        .get(result.data.bomId)
+    ).toMatchObject({ quantity: 8, base_quantity: 2 });
+    expect(database.prepare('SELECT quantity FROM bom_details WHERE id=505').get().quantity).toBe(
+      0
+    );
+  });
+
+  test('clients cannot enable inherited-zero compatibility through tool arguments', async () => {
+    const response = await Agent.executeTool(
+      'clone_material_and_bom',
+      {
+        newSpecs: 'KTC-50 BF06',
+        allowZeroQuantity: true,
+      },
+      actor
+    );
+    expect(response).toMatchObject({ success: false, code: 'VALIDATION_ERROR' });
+    expect(pool.getConnection).not.toHaveBeenCalled();
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test.each([
+    [
+      'replace_bom_material',
+      { oldMaterialKeyword: 'SPRING', newMaterialKeyword: 'EXTRA' },
+      '把 KTC-50 BF06 的BOM里 SPRING 换成 EXTRA',
+      3,
+    ],
+    [
+      'add_bom_material',
+      { materialKeyword: 'EXTRA', quantity: 2 },
+      '给 KTC-50 BF06 的BOM加两个 EXTRA',
+      4,
+    ],
+    [
+      'update_bom_material_quantity',
+      { materialKeyword: 'SPRING', newQuantity: 2 },
+      '把 KTC-50 BF06 的BOM里 SPRING 用量改为2',
+      3,
+    ],
+    ['delete_bom_material', { materialKeyword: 'SPRING' }, '删除 KTC-50 BF06 的BOM里 SPRING', 2],
+    [
+      'update_bom_material_quantity',
+      { materialKeyword: 'SPRING', newQuantity: 0 },
+      '把 KTC-50 BF06 的BOM里 SPRING 用量改为0',
+      2,
+    ],
+    [
+      'replace_bom_material',
+      { oldMaterialKeyword: 'PART', newMaterialKeyword: 'EXTRA' },
+      '把 KTC-50 BF06 的BOM里 PART 换成 EXTRA',
+      2,
+    ],
+  ])(
+    'clone BF06 then use language to execute %s while retaining inherited zero rows',
+    async (tool, change, prompt, count) => {
+      database.exec('UPDATE bom_details SET quantity=0 WHERE id IN (504,505)');
+      planMaterialClone({ newSpecs: 'KTC-50 BF06' });
+      const cloned = await Agent.run({
+        userPrompt: '帮我加个编码 型号是KTC-50 BF06',
+        request: actor,
+      });
+      expect(cloned.toolResult.success).toBe(true);
+      expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+      const code = cloned.toolResult.data.newMaterial.code;
+      expect(code).toBe('100302005');
+      client.createChatCompletion.mockResolvedValueOnce({
+        content: '',
+        toolCalls: [
+          {
+            id: 'bom-language-edit',
+            type: 'function',
+            function: {
+              name: tool,
+              arguments: JSON.stringify({ productKeyword: code, ...change }),
+            },
+          },
+        ],
+      });
+      const response = await Agent.run({
+        userPrompt: prompt,
+        history: [
+          { role: 'user', content: '帮我加个编码 型号是KTC-50 BF06' },
+          { role: 'assistant', content: cloned.reply },
+        ],
+        request: actor,
+      });
+      expect(response.toolResult).toMatchObject({
+        success: true,
+        executed: true,
+        data: { approvalStatus: 'unapproved' },
+      });
+      const bomId = response.toolResult.data.bomId;
+      const lines = database
+        .prepare('SELECT * FROM bom_details WHERE bom_id=? ORDER BY id')
+        .all(bomId);
+      expect(lines).toHaveLength(count);
+      expect(lines.filter((line) => line.quantity === 0)).toHaveLength(
+        change.oldMaterialKeyword === 'PART' ? 1 : 2
+      );
+      expect(
+        database.prepare('SELECT approved_by,approved_at FROM bom_masters WHERE id=?').get(bomId)
+      ).toMatchObject({ approved_by: null, approved_at: null });
+      expect(database.prepare('SELECT quantity FROM bom_details WHERE id=504').get().quantity).toBe(
+        0
+      );
+      expect(client.createChatCompletion).toHaveBeenCalledTimes(4);
+      expect(response.reply).not.toContain('确认执行');
+    }
+  );
+
+  test('editing an approved BOM retains old zero rows only in the new unapproved revision', async () => {
+    database.exec('UPDATE bom_details SET quantity=0 WHERE id IN (504,505)');
+    const result = await Operations.execute(
+      'replace_bom_material',
+      {
+        productKeyword: '100302001',
+        oldMaterialKeyword: 'SPRING',
+        newMaterialKeyword: 'EXTRA',
+      },
+      actor
+    );
+    expect(result).toMatchObject({
+      success: true,
+      data: { approvalStatus: 'unapproved', draftDerived: true },
+    });
+    expect(
+      database.prepare('SELECT status,approved_by FROM bom_masters WHERE id=89').get()
+    ).toMatchObject({ status: 2, approved_by: '审核员' });
+    expect(
+      database
+        .prepare('SELECT approved_by,approved_at FROM bom_masters WHERE id=?')
+        .get(result.data.bomId)
+    ).toMatchObject({ approved_by: null, approved_at: null });
+    expect(
+      database
+        .prepare('SELECT * FROM bom_details WHERE bom_id=?')
+        .all(result.data.bomId)
+        .filter((line) => line.quantity === 0)
+    ).toHaveLength(2);
+  });
+
+  test('the internal BOM mutation callback cannot turn a positive row into a new zero row', async () => {
+    database.exec('UPDATE bom_details SET quantity=0 WHERE id=504');
+    const cloned = await Operations.execute(
+      'clone_material_and_bom',
+      { newSpecs: 'KTC-50 BF06' },
+      actor
+    );
+    const before = businessSnapshot();
+    await expect(
+      bomService.mutateBom(cloned.data.bomId, '张三', (details) => {
+        details.find((line) => line.material_id === 303).quantity = 0;
+        return details;
+      })
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringContaining('正数') });
+    expect(businessSnapshot()).toEqual(before);
+  });
+
+  test('ordinary BOM creation still rejects zero quantities and rolls back the whole draft', async () => {
+    const before = businessSnapshot();
+    await expect(
+      bomService.createBom(
+        {
+          product_id: 19,
+          version: 'V9.9',
+          status: 1,
+          created_by: '张三',
+          updated_by: '张三',
+        },
+        [{ material_id: 303, quantity: 0, base_quantity: 1, unit_id: 1 }]
+      )
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringContaining('正数') });
+    expect(businessSnapshot()).toEqual(before);
+  });
+
+  test('automatic clone respects explicit mother, code, name and per-unit wire quantity', async () => {
+    const result = await Operations.execute(
+      'clone_material_and_bom',
+      {
+        newSpecs: 'KTC-50 BF01 5M',
+        sourceProductKeyword: '100302001',
+        newCode: 'BF01-CUSTOM',
+        newName: '客户温度控制器',
+        customMaterialKeyword: 'WIRE',
+        customQuantity: 4,
+      },
+      actor
+    );
+    expect(result.data).toMatchObject({
+      newMaterial: { code: 'BF01-CUSTOM', name: '客户温度控制器', specs: 'KTC-50 BF01 5M' },
+      referenceMother: { code: '100302001', autoMatched: false },
+      adjustments: [{ oldQty: 3, newQty: 4, unit: '米' }],
+    });
+    expect(
+      database
+        .prepare(
+          'SELECT quantity,base_quantity FROM bom_details WHERE bom_id=? AND material_id=302'
+        )
+        .get(result.data.bomId)
+    ).toMatchObject({ quantity: 8, base_quantity: 2 });
+  });
+
+  test('automatic line-length inference preserves BOM base quantities and tree links', async () => {
+    const result = await Operations.execute(
+      'clone_material_and_bom',
+      { newSpecs: 'KTC-50 BF01 5M' },
+      actor
+    );
+    const parent = database
+      .prepare('SELECT id FROM bom_details WHERE bom_id=? AND material_id=301')
+      .get(result.data.bomId);
+    expect(
+      database
+        .prepare(
+          'SELECT quantity,base_quantity,parent_id FROM bom_details WHERE bom_id=? AND material_id=302'
+        )
+        .get(result.data.bomId)
+    ).toMatchObject({ quantity: 10, base_quantity: 2, parent_id: parent.id });
+    expect(result.data.adjustments).toMatchObject([{ oldQty: 3, newQty: 5 }]);
+  });
+
+  test('a newer draft never replaces the approved mother BOM between automatic preparation and execution', async () => {
+    database.exec(`
+      INSERT INTO bom_masters (id,product_id,version,status) VALUES (92,19,'V1.1',1);
+      INSERT INTO bom_details (id,bom_id,material_id,quantity,base_quantity,unit_id,level,parent_id)
+        VALUES (507,92,303,99,1,1,1,0);
+    `);
+    const result = await Operations.execute(
+      'clone_material_and_bom',
+      { newSpecs: 'KTC-50 BF01' },
+      actor
+    );
+    const record = storedOperation(result.operationId);
+    expect(JSON.parse(record.snapshot_json).bom.id).toBe(89);
+    expect(result.data).toMatchObject({ version: 'V1.0', detailsCount: 3 });
+    expect(
+      database
+        .prepare('SELECT quantity FROM bom_details WHERE bom_id=? AND material_id=303')
+        .get(result.data.bomId).quantity
+    ).toBe(1);
+  });
+
+  test('soft-deleted codes remain reserved in automatic clones', async () => {
+    database.exec(
+      "INSERT INTO materials (code,name,specs,status,deleted_at) VALUES ('100302005','旧记录','OLD',0,'2026-11-01')"
+    );
+    const result = await Operations.execute(
+      'clone_material_and_bom',
+      { newSpecs: 'KTC-50 BF01' },
+      actor
+    );
+    expect(result.data.newMaterial.code).toBe('100302006');
+  });
+
+  test('automatic mother ambiguity never writes business data', async () => {
+    database.exec(`
+      INSERT INTO materials (id,code,name,specs,unit_id,status) VALUES (25,'OTHER-KTC','温控仪','KTC-50',1,1);
+      INSERT INTO bom_masters (id,product_id,version,status,approved_by) VALUES (93,25,'V1.0',1,'审核员');
+    `);
+    const before = businessSnapshot();
+    await expect(
+      Operations.execute('clone_material_and_bom', { newSpecs: 'KTC-50 BF01' }, actor)
+    ).rejects.toMatchObject({ code: 'AMBIGUOUS_MATERIAL', transactionCommitted: false });
+    expect(businessSnapshot()).toEqual(before);
+  });
+
+  test('an unavailable warehouse reference is not used by automatic mother selection', async () => {
+    scopes.set(7, { ...selfScope(7), type: 5, locationIds: [999] });
+    await expect(
+      Operations.execute('clone_material_and_bom', { newSpecs: 'KTC-50 BF01' }, actor)
+    ).rejects.toMatchObject({ code: 'CLONE_REFERENCE_REQUIRED', transactionCommitted: false });
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('recovery which acquires the lock first terminalizes an unexecuted automatic operation before its worker can run', async () => {
+    let operationId, resume, notifyPrepared;
+    const gate = new Promise((resolve) => {
+      resume = resolve;
+    });
+    const prepared = new Promise((resolve) => {
+      notifyPrepared = resolve;
+    });
+    const realConfirm = Operations.confirm.bind(Operations);
+    const delayedConfirm = jest
+      .spyOn(Operations, 'confirm')
+      .mockImplementationOnce(async (...args) => {
+        await gate;
+        return realConfirm(...args);
+      });
+    const work = Operations.execute(
+      'update_bom_material_quantity',
+      argsByTool.update_bom_material_quantity,
+      {
+        ...actor,
+        onMutationPrepared: (operation) => {
+          operationId = operation.operationId;
+          notifyPrepared();
+        },
+      }
+    );
+    try {
+      await prepared;
+      const recovery = await Operations.get(operationId, actor);
+      expect(recovery.toolResult).toMatchObject({
+        type: 'operation_not_executed',
+        code: 'OPERATION_NOT_EXECUTED',
+        operationId,
+        executed: false,
+        transactionCommitted: false,
+        requiresUserAction: false,
+      });
+      expect(storedOperation(operationId).status).toBe('completed');
+      resume();
+      expect(await work).toEqual(recovery.toolResult);
+      expect(await Operations.get(operationId, actor)).toEqual(recovery);
+      expect(businessWrites()).toHaveLength(0);
+      expect(auditRows(operationId).map((row) => row.outcome)).toEqual([
+        'prepared_automatic',
+        'not_executed',
+      ]);
+    } finally {
+      resume();
+      await work;
+      delayedConfirm.mockRestore();
+    }
+  });
+
+  test('recovery waits for an in-flight writer and receives its committed receipt', async () => {
+    let operationId, resume, notifyWriter;
+    const gate = new Promise((resolve) => {
+      resume = resolve;
+    });
+    const writing = new Promise((resolve) => {
+      notifyWriter = resolve;
+    });
+    pool.getConnection.mockImplementation(async () => {
+      const connection = newConnection();
+      connection.execute.mockImplementation(async (sql, parameters) => {
+        if (/UPDATE ai_operations SET status/i.test(sql)) {
+          notifyWriter();
+          await gate;
+        }
+        return executeSql(sql, parameters, connection.id);
+      });
+      return connection;
+    });
+    const work = Operations.execute(
+      'create_purchase_requisition',
+      argsByTool.create_purchase_requisition,
+      {
+        ...actor,
+        onMutationPrepared: (operation) => {
+          operationId = operation.operationId;
+        },
+      }
+    );
+    await writing;
+    let returned = false;
+    const recovery = Operations.get(operationId, actor).then((result) => {
+      returned = true;
+      return result;
+    });
+    await Promise.resolve();
+    expect(returned).toBe(false);
+    resume();
+    const result = await work;
+    expect((await recovery).toolResult).toEqual(result);
+    expect(result).toMatchObject({ success: true, executed: true });
+    expect(
+      businessWrites().filter(({ sql }) => /INSERT INTO purchase_requisitions\b/i.test(sql))
+    ).toHaveLength(1);
+  });
+
+  test('a cancelled prepared automatic operation keeps its ID and writes no business data', async () => {
+    const controller = new AbortController();
+    const cancellation = Object.assign(new Error('已取消'), { code: 'ABORT_ERR' });
+    let operationId;
+    await expect(
+      Operations.execute(
+        'clone_material_and_bom',
+        { newSpecs: 'KTC-50 BF01' },
+        {
+          ...actor,
+          signal: controller.signal,
+          onMutationPrepared: (operation) => {
+            operationId = operation.operationId;
+            controller.abort(cancellation);
+          },
+        }
+      )
+    ).rejects.toMatchObject({
+      code: 'ABORT_ERR',
+      transactionCommitted: false,
+      operationId: expect.any(String),
+    });
+    expect((await Operations.get(operationId, actor)).toolResult).toMatchObject({
+      executed: false,
+      transactionCommitted: false,
+    });
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('the automatic operation ID is available while its preparation commit acknowledgement is stalled', async () => {
+    const controller = new AbortController();
+    let operationId, resume, notifyPrepared;
+    const gate = new Promise((resolve) => {
+      resume = resolve;
+    });
+    const prepared = new Promise((resolve) => {
+      notifyPrepared = resolve;
+    });
+    pool.getConnection.mockImplementation(async () => {
+      const connection = newConnection();
+      if (connection.id === 1) {
+        const realCommit = connection.commit.getMockImplementation();
+        connection.commit.mockImplementation(async () => {
+          await gate;
+          return realCommit();
+        });
+      }
+      return connection;
+    });
+    const observed = Operations.execute(
+      'clone_material_and_bom',
+      { newSpecs: 'KTC-50 BF01' },
+      {
+        ...actor,
+        signal: controller.signal,
+        onMutationPrepared: (operation) => {
+          operationId = operation.operationId;
+          notifyPrepared();
+        },
+      }
+    ).catch((error) => error);
+    await prepared;
+    expect(operationId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(connections[0].active).toBe(true);
+    controller.abort(Object.freeze(new Error('cancelled')));
+    resume();
+    expect(await observed).toMatchObject({
+      code: 'ABORT_ERR',
+      operationId,
+      transactionCommitted: false,
+    });
+    expect((await Operations.get(operationId, actor)).toolResult.code).toBe(
+      'OPERATION_NOT_EXECUTED'
+    );
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('cancellation before commit rolls back the material, full BOM and success receipt together', async () => {
+    const controller = new AbortController();
+    const cancellation = Object.assign(new Error('已取消'), { code: 'ABORT_ERR' });
+    const before = businessSnapshot();
+    let operationId;
+    faults.query = (sql) => {
+      if (/UPDATE ai_operations SET status/i.test(sql)) controller.abort(cancellation);
+      return null;
+    };
+    await expect(
+      Operations.execute(
+        'clone_material_and_bom',
+        { newSpecs: 'KTC-50 BF01' },
+        {
+          ...actor,
+          signal: controller.signal,
+          onMutationPrepared: (operation) => {
+            operationId = operation.operationId;
+          },
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ABORT_ERR', transactionCommitted: false });
+    expect(businessSnapshot()).toEqual(before);
+    expect(storedOperation(operationId).response_json).toBeNull();
+    faults.query = null;
+    expect((await Operations.get(operationId, actor)).toolResult.code).toBe(
+      'OPERATION_NOT_EXECUTED'
+    );
+  });
+
+  test('lost automatic business commit acknowledgement recovers success under the original ID', async () => {
+    faults.query = (sql) => {
+      if (/UPDATE ai_operations SET status/i.test(sql)) faults.commitResponseLost = true;
+      return null;
+    };
+    let failure;
+    try {
+      await Operations.execute('clone_material_and_bom', { newSpecs: 'KTC-50 BF01' }, actor);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({
+      code: 'ECONNRESET',
+      transactionCommitted: null,
+      operationId: expect.any(String),
+    });
+    faults.query = null;
+    const recovery = await Operations.get(failure.operationId, actor);
+    expect(recovery.toolResult).toMatchObject({
+      success: true,
+      executed: true,
+      data: { newMaterial: { code: '100302005' }, detailsCount: 3 },
+    });
+    const after = businessSnapshot();
+    const token = storedOperation(failure.operationId).confirmation_token;
+    expect(await Operations.confirm(failure.operationId, token, actor)).toEqual(recovery);
+    expect(businessSnapshot()).toEqual(after);
+  });
+
+  test('a lost acknowledgement while finalizing an unexecuted operation stays recoverable', async () => {
+    const prepared = await Operations.prepare(
+      'clone_material_and_bom',
+      { newSpecs: 'KTC-50 BF01' },
+      actor,
+      { automatic: true }
+    );
+    faults.commitResponseLost = true;
+    await expect(Operations.get(prepared.operationId, actor)).rejects.toMatchObject({
+      code: 'ECONNRESET',
+      operationId: prepared.operationId,
+      transactionCommitted: null,
+    });
+    const recovered = await Operations.get(prepared.operationId, actor);
+    expect(recovered.toolResult).toMatchObject({
+      code: 'OPERATION_NOT_EXECUTED',
+      executed: false,
+      transactionCommitted: false,
+    });
+    expect(
+      await Operations.confirm(prepared.operationId, prepared.confirmationToken, actor)
+    ).toEqual(recovered);
+    expect(businessWrites()).toHaveLength(0);
+  });
+
+  test('clone and standalone creation both acquire the shared namespace before locking references', async () => {
+    await Operations.prepare('clone_material_and_bom', { newSpecs: 'KTC-50 BF01' }, actor);
+    await prepareModel({ specs: 'KTC-50 BF02' });
+    for (const connection of connections) {
+      const queries = connection.query.mock.calls.map(([sql]) => sql);
+      const namespace = queries.findIndex((sql) => /FROM coding_rules/.test(sql));
+      const reference = queries.findIndex(
+        (sql) => /FROM materials/.test(sql) && /FOR UPDATE/.test(sql)
+      );
+      expect(namespace).toBeGreaterThanOrEqual(0);
+      expect(namespace).toBeLessThan(reference);
+    }
+  });
 });
 
 describe('AI operation previews and atomic confirmation', () => {
@@ -728,7 +1624,7 @@ describe('AI operation previews and atomic confirmation', () => {
     }
   );
 
-  test('an erroneous model write choice still returns a preview and never sends its token to a summary model', async () => {
+  test('an erroneous model write choice for a read request is blocked before preparing or changing data', async () => {
     const before = businessSnapshot();
     client.createChatCompletion.mockResolvedValue({
       content: '已创建采购申请',
@@ -744,13 +1640,15 @@ describe('AI operation previews and atomic confirmation', () => {
       ],
     });
     const result = await Agent.run({ userPrompt: '查看零件的库存', request: actor });
-    expect(result.toolResult).toMatchObject({ type: 'mutation_preview', executed: false });
-    expect(result.reply).toContain('待确认');
+    expect(result.toolResult).toMatchObject({
+      success: false,
+      code: 'MUTATION_INTENT_REQUIRED',
+      executed: false,
+    });
+    expect(result.reply).toContain('未执行操作');
     expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(client.createChatCompletion.mock.calls)).not.toContain(
-      result.toolResult.confirmationToken
-    );
-    expect(result.reply).not.toContain(result.toolResult.confirmationToken);
+    expect(pool.getConnection).not.toHaveBeenCalled();
+    expect(database.prepare('SELECT COUNT(*) AS total FROM ai_operations').get().total).toBe(0);
     expect(businessSnapshot()).toEqual(before);
     expect(businessWrites()).toHaveLength(0);
   });
@@ -1200,7 +2098,7 @@ describe('AI operation changes, rollback and recovery', () => {
     ).toBe(true);
   });
 
-  test('the chat envelope preserves an uncertain preview ID without asking another model to summarize it', async () => {
+  test('the chat envelope preserves an uncertain automatic operation ID without returning a new confirmation step', async () => {
     faults.commitResponseLost = true;
     client.createChatCompletion.mockResolvedValue({
       content: '',
@@ -1215,7 +2113,10 @@ describe('AI operation changes, rollback and recovery', () => {
         },
       ],
     });
-    const result = await Agent.run({ userPrompt: '创建新物料', request: actor });
+    const result = await Agent.run({
+      userPrompt: '只创建新物料档案，不复制BOM，名称是新物料，型号是N-1，单位是个，指定编码是NEW',
+      request: actor,
+    });
     expect(result.toolResult).toMatchObject({
       success: false,
       code: 'ECONNRESET',
@@ -1225,8 +2126,16 @@ describe('AI operation changes, rollback and recovery', () => {
     expect(result.reply).toContain('核对结果');
     expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
     const recovered = await Operations.get(result.toolResult.operationId, actor);
-    expect(recovered.toolResult.type).toBe('mutation_preview');
-    expect(result.reply).not.toContain(recovered.toolResult.confirmationToken);
+    expect(recovered.toolResult).toMatchObject({
+      success: false,
+      executed: false,
+      code: 'OPERATION_NOT_EXECUTED',
+      transactionCommitted: false,
+      requiresUserAction: false,
+      operationId: result.toolResult.operationId,
+    });
+    expect(recovered.toolResult).not.toHaveProperty('confirmationToken');
+    expect(result.reply).not.toContain('确认执行');
     expect(businessWrites()).toHaveLength(0);
   });
 
@@ -1273,21 +2182,23 @@ describe('AI operation changes, rollback and recovery', () => {
   test('receipt loading failure rolls back the inserted requisition and its items and permits a clean retry', async () => {
     const preview = await prepare();
     const before = businessSnapshot();
-    faults.query = (sql) =>
-      /SELECT\s+id,\s*requisition_number,\s*request_date,/i.test(sql)
-        ? Object.assign(new Error('Receipt read failed'), { code: 'RECEIPT_READ_FAILED' })
-        : null;
+    const receiptRead = jest
+      .spyOn(PurchaseRequisitionService, 'getById')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Receipt read failed'), { code: 'RECEIPT_READ_FAILED' })
+      );
     await expect(confirm(preview)).rejects.toMatchObject({
       code: 'RECEIPT_READ_FAILED',
       transactionCommitted: false,
     });
     expect(businessSnapshot()).toEqual(before);
+    expect(receiptRead).toHaveBeenCalledTimes(1);
     expect(storedOperation(preview.operationId)).toMatchObject({
       status: 'pending',
       response_json: null,
     });
     expect(auditRows(preview.operationId).some((row) => row.outcome === 'committed')).toBe(false);
-    faults.query = null;
+    receiptRead.mockRestore();
     const result = await confirm(preview);
     expect(result.toolResult.executed).toBe(true);
     expect(

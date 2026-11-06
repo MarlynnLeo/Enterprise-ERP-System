@@ -129,9 +129,13 @@ function formatBankAccountForClient(account) {
 function normalizeBankTransactionTypeFilter(value) {
   if (!value || String(value).trim() === '') return undefined;
   const type = String(value).trim();
+  const {
+    BANK_INFLOW_TYPES,
+    BANK_OUTFLOW_TYPES,
+  } = require('../../../../utils/finance/bankTransactionTypes');
   const groups = {
-    income: ['存款', '转入', '利息', '收入', 'income', 'deposit', 'transfer_in', 'interest'],
-    expense: ['取款', '转出', '费用', '支出', 'expense', 'withdrawal', 'transfer_out', 'fee'],
+    income: BANK_INFLOW_TYPES,
+    expense: BANK_OUTFLOW_TYPES,
     transfer: ['转账', '转入', '转出', 'transfer', 'transfer_in', 'transfer_out'],
   };
   return groups[type] || type;

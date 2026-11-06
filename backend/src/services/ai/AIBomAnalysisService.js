@@ -3,6 +3,10 @@ const { logger } = require('../../utils/logger');
 const { mapKeysToCamel } = require('../../utils/fieldMap');
 const Precision = require('../../utils/precision');
 const { roundQuantity } = require('../../utils/quantity');
+const { parseBomQuantity } = require('../../utils/bomQuantity');
+const { normalizeId } = require('../../utils/safeParseId');
+const { parsePagination } = require('../../utils/safePagination');
+const { releaseTransactionConnection } = require('../../utils/transactionConnection');
 const BomExplosionService = require('../BomExplosionService');
 const { findMaterial } = require('./AIMaterialResolver');
 
@@ -24,6 +28,147 @@ async function loadBom(keyword) {
   if (items.length > MAX_BOM_ITEMS)
     return failure('BOM 规模较大，请在 BOM 页面按层级查看', 'RESULT_TOO_LARGE');
   return { ...found, items };
+}
+
+function editableBomDetail(row) {
+  const quantity = parseBomQuantity(row.quantity, { allowZero: true });
+  const baseQuantity = parseBomQuantity(row.base_quantity);
+  return {
+    ...row,
+    id: normalizeId(row.id),
+    bomId: normalizeId(row.bom_id),
+    materialId: normalizeId(row.material_id),
+    materialCode: row.material_code ?? null,
+    materialName: row.material_name ?? null,
+    specs: row.material_specs ?? '',
+    quantity: quantity ?? row.quantity ?? null,
+    baseQuantity: baseQuantity ?? row.base_quantity ?? null,
+    unitId: normalizeId(row.unit_id),
+    unit: row.unit_name ?? '',
+    parentId: normalizeId(row.parent_id) ?? 0,
+    level: normalizeId(row.level) ?? 1,
+    hasSubBom: Number(row.has_sub_bom || 0) ? 1 : 0,
+    refBomId: normalizeId(row.ref_bom_id),
+    unitQuantity:
+      quantity !== null && baseQuantity !== null ? Precision.div(quantity, baseQuantity) : null,
+  };
+}
+
+// Editable details belong to one actual BOM, including its draft rows. Keep
+// this read separate from the approved cumulative-demand/stock/cost analysis.
+async function queryBomDetails(args = {}) {
+  if (typeof args.productKeyword !== 'string' || !args.productKeyword.trim())
+    return failure('请输入准确的成品编码或完整型号');
+  if (args.targetMaterialKeyword !== undefined && typeof args.targetMaterialKeyword !== 'string')
+    return failure('子物料筛选条件必须为编码、名称或规格');
+  const requestedBomId = args.bomId === undefined ? undefined : normalizeId(args.bomId);
+  if (requestedBomId === null) return failure('BOM编号必须为有效的正整数');
+  const pagination = parsePagination(args.page, args.pageSize, { defaultPageSize: 100 });
+  const target = String(args.targetMaterialKeyword || '')
+    .trim()
+    .toLowerCase();
+  let connection;
+  let transactionStarted = false;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const found = await findMaterial(args.productKeyword, { strict: true, connection });
+    if (!found.success) return found;
+    const [products] = await connection.query(
+      `SELECT m.id, m.code, m.name, m.specs, m.unit_id, u.name AS unit_name
+       FROM materials m LEFT JOIN units u ON u.id = m.unit_id
+       WHERE m.id = ? AND m.status = 1 AND m.deleted_at IS NULL FOR SHARE`,
+      [found.material.id]
+    );
+    const product = products[0];
+    if (!product) return failure('成品不存在或已停用', 'MATERIAL_NOT_FOUND');
+    const [boms] = await connection.query(
+      `SELECT bm.*, CAST(bm.status AS SIGNED) AS status
+       FROM bom_masters bm
+       WHERE bm.product_id = ? AND bm.status = 1 AND bm.deleted_at IS NULL
+         ${requestedBomId === undefined ? '' : 'AND bm.id = ?'}
+       ORDER BY bm.id DESC LIMIT 1 FOR SHARE`,
+      requestedBomId === undefined ? [product.id] : [product.id, requestedBomId]
+    );
+    const bom = boms[0];
+    if (
+      !bom ||
+      normalizeId(bom.status) !== 1 ||
+      normalizeId(bom.product_id) !== normalizeId(product.id) ||
+      (requestedBomId !== undefined && normalizeId(bom.id) !== requestedBomId)
+    )
+      return failure(
+        requestedBomId === undefined
+          ? `成品【${product.code}】未维护启用状态的BOM`
+          : `未找到属于成品【${product.code}】的启用BOM【${requestedBomId}】`,
+        'BOM_NOT_FOUND'
+      );
+    const [rows] = await connection.query(
+      `SELECT bd.*, m.code AS material_code, m.name AS material_name,
+              m.specs AS material_specs, u.name AS unit_name
+       FROM bom_details bd LEFT JOIN materials m ON m.id = bd.material_id
+       LEFT JOIN units u ON u.id = bd.unit_id
+       WHERE bd.bom_id = ? ORDER BY bd.level ASC, bd.id ASC FOR SHARE`,
+      [bom.id]
+    );
+    await connection.commit();
+    transactionStarted = false;
+
+    const details = rows.map(editableBomDetail).filter((item) => matchesTarget(item, target));
+    const totalItems = details.length;
+    const totalPages = Math.ceil(totalItems / pagination.pageSize);
+    const isDraft = bom.approved_by === null || bom.approved_by === undefined;
+    const bomStatus = isDraft ? 'draft' : 'approved';
+    const hasMore = pagination.page < totalPages;
+    return {
+      success: true,
+      type: 'bom_details',
+      data: {
+        product,
+        bomId: Number(bom.id),
+        version: bom.version,
+        status: 1,
+        bomStatus,
+        approvalStatus: isDraft ? 'unapproved' : 'approved',
+        isDraft,
+        totalItems,
+        items: details.slice(pagination.offset, pagination.offset + pagination.limit),
+        page: pagination.page,
+        pageSize: pagination.pageSize,
+        totalPages,
+        hasMore,
+        pagination: {
+          total: totalItems,
+          page: pagination.page,
+          pageSize: pagination.pageSize,
+          totalPages,
+          hasMore,
+        },
+      },
+      targetRoute: '/basedata/boms',
+      message: `已只读查询成品【${product.code}】的${isDraft ? '待审核BOM草稿' : '已审核BOM'}明细（BOM ${bom.id}，版本 ${bom.version}），当前筛选共 ${totalItems} 项。`,
+      note: isDraft
+        ? '草稿尚未审核，明细用于后续修改核对；生产、采购、库存和成本计算仍采用有效已审核BOM。'
+        : '仅列出本BOM持久保存的直属及内部层级明细；累计用量请使用已审核BOM分析。',
+    };
+  } finally {
+    let discard = false;
+    if (transactionStarted && connection) {
+      try {
+        await connection.rollback();
+      } catch (error) {
+        discard = true;
+        try {
+          logger.warn('AI BOM明细查询回滚失败', { code: error.code || 'ROLLBACK_FAILED' });
+        } catch {
+          // Logging cannot return an unfinished transaction to the pool.
+        }
+      }
+    }
+    if (connection)
+      await releaseTransactionConnection(connection, { discard, logContext: 'AI BOM明细查询' });
+  }
 }
 
 function unitKey(item) {
@@ -394,6 +539,7 @@ function safeRead(operation) {
 
 module.exports = {
   queryBom: safeRead(queryBom),
+  queryBomDetails: safeRead(queryBomDetails),
   whereUsed: safeRead(whereUsed),
   compareBoms: safeRead(compareBoms),
   checkBomStock: safeRead(checkBomStock),

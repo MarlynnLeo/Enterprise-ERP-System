@@ -50,16 +50,16 @@
     <!-- 统计信息 -->
     <div class="statistics-row">
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ stats.total || 0 }}</div>
-        <div class="stat-label">{{ $t('page.baseData.suppliers.totalSuppliers') }}</div>
+        <div class="stat-value" :title="statsAvailable ? '' : $t('common.statisticsUnavailable')">{{ statsAvailable ? stats.total : '—' }}</div>
+        <div class="stat-label">{{ $t('page.baseData.suppliers.totalSuppliers') }}（{{ $t('common.currentFilterScope') }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ stats.active || 0 }}</div>
-        <div class="stat-label">{{ $t('page.baseData.suppliers.activeSuppliers') }}</div>
+        <div class="stat-value" :title="statsAvailable ? '' : $t('common.statisticsUnavailable')">{{ statsAvailable ? stats.active : '—' }}</div>
+        <div class="stat-label">{{ $t('page.baseData.suppliers.activeSuppliers') }}（{{ $t('common.currentPageScope') }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ stats.inactive || 0 }}</div>
-        <div class="stat-label">{{ $t('page.baseData.suppliers.inactiveSuppliers') }}</div>
+        <div class="stat-value" :title="statsAvailable ? '' : $t('common.statisticsUnavailable')">{{ statsAvailable ? stats.inactive : '—' }}</div>
+        <div class="stat-label">{{ $t('page.baseData.suppliers.inactiveSuppliers') }}（{{ $t('common.currentPageScope') }}）</div>
       </el-card>
     </div>
 
@@ -278,6 +278,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { supplierApi } from '@/api/supplier';
 import { Plus, Edit, Delete, Download, Upload, Switch } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/stores/auth';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 // 权限store
 const authStore = useAuthStore();
 const canCreate = computed(() => authStore.hasPermission('basedata:suppliers:create'));
@@ -297,6 +298,8 @@ const openMetalPriceDialog = (row) => {
 
 // 数据加载状态
 const loading = ref(false);
+const pageRequests = usePageRequestScope({ onResume: () => fetchData() });
+const statsAvailable = ref(false);
 const detailTableRef = ref(null);
 const detailActionLoading = ref(false);
 
@@ -368,7 +371,10 @@ const handleExport = async () => {
 
 // 获取供应商列表（服务端分页+搜索）
 const fetchData = async () => {
+  const isCurrent = pageRequests.start('list');
+  if (!isCurrent()) return;
   loading.value = true;
+  statsAvailable.value = false;
   try {
     // 构建请求参数，支持服务端分页和搜索
     const params = {
@@ -382,6 +388,7 @@ const fetchData = async () => {
     if (searchForm.status !== '') params.status = searchForm.status;
 
     const response = await supplierApi.getSuppliers(params);
+    if (!isCurrent()) return;
 
     // 使用统一解析器
     const { list: sourceList, total: totalCount } = parsePaginatedData(response, { enableLog: false });
@@ -400,13 +407,14 @@ const fetchData = async () => {
       remark: item.remark || item.remarks || ''
     }));
 
-    // 更新统计数据（从total中获取，精确统计可后端增加stats接口）
+    // 总数覆盖当前筛选，启停数量仅覆盖服务器返回的本页。
     stats.total = totalCount;
-    // 简化统计：活跃/禁用基于当前页数据的比例估算，或直接显示总数
     stats.active = tableData.value.filter(item => Number(item.status) === 1).length;
     stats.inactive = tableData.value.filter(item => Number(item.status) === 0).length;
+    statsAvailable.value = true;
 
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取供应商列表失败:', error);
     if (error.response) {
       console.error('错误响应:', error.response.status, error.response.data);
@@ -415,7 +423,7 @@ const fetchData = async () => {
     tableData.value = [];
     total.value = 0;
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 };
 

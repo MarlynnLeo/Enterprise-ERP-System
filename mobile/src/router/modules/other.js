@@ -172,14 +172,16 @@ export const otherRoutes = [
       title: '全局搜索',
       permission: [
         'basedata:materials:view',
+        'basedata:customers:view',
+        'basedata:suppliers:view',
+        'basedata:locations:view',
+        'basedata:boms:view',
         'sales:orders:view',
         'purchase:orders:view',
+        'purchase:receipts:view',
         'inventory:stock:view',
-        'production:tasks:view',
-        'quality:inspections:view',
-        'quality:incoming:view',
-        'quality:process:view',
-        'quality:final:view'
+        'inventory:report:view',
+        'production:tasks:view'
       ]
     }
   },

@@ -9,19 +9,19 @@
         <div class="stat-label">全部不合格品</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ statistics.pending_count || 0 }}</div>
+        <div class="stat-value">{{ statistics.pendingCount || 0 }}</div>
         <div class="stat-label">待处理</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ statistics.processing_count || 0 }}</div>
+        <div class="stat-value">{{ statistics.processingCount || 0 }}</div>
         <div class="stat-label">处理中</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ statistics.completed_count || 0 }}</div>
+        <div class="stat-value">{{ statistics.completedCount || 0 }}</div>
         <div class="stat-label">已完成</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ statistics.closed_count || 0 }}</div>
+        <div class="stat-value">{{ statistics.closedCount || 0 }}</div>
         <div class="stat-label">已关闭</div>
       </el-card>
     </div>

@@ -1,4 +1,4 @@
-import { isAiOperationId } from './aiOperationProtocol';
+import { isAiOperationId, isAiOperationNotExecuted } from './aiOperationProtocol';
 
 const LEGACY_SESSION_KEY = 'erp-ai-operation:session';
 const LEGACY_OPERATIONS_PREFIX = 'erp-ai-operation:records:';
@@ -65,7 +65,13 @@ export function readLegacyAiHistory(userId) {
       const raw = storage.getItem(key);
       if (raw === null) continue;
       try {
-        records.push({ storage, key, raw, sourceKey: `pc:${key}`, ...legacyMessages(raw, receiptOwner === owner) });
+        records.push({
+          storage,
+          key,
+          raw,
+          sourceKey: `pc:${key}`,
+          ...legacyMessages(raw, receiptOwner === owner),
+        });
       } catch (error) {
         records.push({ storage, key, raw, error });
       }
@@ -114,27 +120,39 @@ export function removeImportedLegacyAiHistory(record) {
 export function normalizeAiHistoryMessages(rows) {
   if (!Array.isArray(rows)) throw new Error('AI 历史响应格式无效，请重试');
   return rows.map((row) => {
-    if (!row || row.id == null || !['user', 'assistant'].includes(row.role) || typeof row.content !== 'string') {
+    if (
+      !row ||
+      row.id == null ||
+      !['user', 'assistant'].includes(row.role) ||
+      typeof row.content !== 'string'
+    ) {
       throw new Error('AI 历史响应格式无效，请重试');
     }
     const date = row.createdAt ? new Date(row.createdAt) : null;
     return {
       ...row,
       id: String(row.id),
-      time: row.time || (date && !Number.isNaN(date.getTime())
-        ? date.toLocaleString('zh-CN', { hour12: false }) : ''),
+      time:
+        row.time ||
+        (date && !Number.isNaN(date.getTime())
+          ? date.toLocaleString('zh-CN', { hour12: false })
+          : ''),
     };
   });
 }
 
 export function mergeAiHistoryMessages(existing, incoming) {
-  const identity = (message) => message.clientMessageId
-    ? `${message.clientMessageId}:${message.role}` : String(message.id);
+  const identity = (message) =>
+    message.clientMessageId ? `${message.clientMessageId}:${message.role}` : String(message.id);
   const rows = new Map(existing.map((message) => [identity(message), message]));
   const completedOperations = (message) => {
     const result = message?.toolResult;
     const items = Array.isArray(result) ? result.map((item) => item?.result) : [result];
-    return new Set(items.filter((item) => item?.executed === true).map((item) => item.operationId));
+    return new Set(
+      items
+        .filter((item) => item?.executed === true || isAiOperationNotExecuted(item))
+        .map((item) => item.operationId)
+    );
   };
   incoming.forEach((message) => {
     const key = identity(message);
@@ -143,10 +161,14 @@ export function mergeAiHistoryMessages(existing, incoming) {
       const oldTime = Date.parse(previous.updatedAt || '') || 0;
       const newTime = Date.parse(message.updatedAt || '') || 0;
       const completed = completedOperations(previous);
-      const regressesOperation = operationIds(message).some((id) => completed.has(id) &&
-        !completedOperations(message).has(id));
-      if ((oldTime && newTime && newTime < oldTime) || regressesOperation ||
-        (previous.pending === false && !previous.failed && message.pending === true)) return;
+      const incomingCompleted = completedOperations(message);
+      const regressesOperation = [...completed].some((id) => !incomingCompleted.has(id));
+      if (
+        (oldTime && newTime && newTime < oldTime) ||
+        regressesOperation ||
+        (previous.pending === false && !previous.failed && message.pending === true)
+      )
+        return;
     }
     rows.set(key, message);
   });
@@ -157,7 +179,9 @@ export function mergeAiHistoryMessages(existing, incoming) {
     if (/^\d+$/.test(left.id) && /^\d+$/.test(right.id)) {
       const firstId = left.id.replace(/^0+/, '') || '0';
       const secondId = right.id.replace(/^0+/, '') || '0';
-      return firstId.length - secondId.length || (firstId < secondId ? -1 : firstId > secondId ? 1 : 0);
+      return (
+        firstId.length - secondId.length || (firstId < secondId ? -1 : firstId > secondId ? 1 : 0)
+      );
     }
     return 0;
   });

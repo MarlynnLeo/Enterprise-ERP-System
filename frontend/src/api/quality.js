@@ -154,7 +154,7 @@ export const qualityStatisticsApi = {
 
 export const eightDReportApi = {
   getReports: (params) => api.get('/quality/eight-d-reports', { params }),
-  getReportById: (id) => api.get(`/quality/eight-d-reports/${id}`),
+  getReportById: (id, config = {}) => api.get(`/quality/eight-d-reports/${id}`, config),
   getReportLogs: (id) => api.get(`/quality/eight-d-reports/${id}/logs`),
   createReport: (data) => api.post('/quality/eight-d-reports', data),
   updateReport: (id, data) => api.put(`/quality/eight-d-reports/${id}`, data),

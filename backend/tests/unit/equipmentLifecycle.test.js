@@ -198,6 +198,27 @@ describe('equipment record lifecycle without a database', () => {
     expect(connection.commit).toHaveBeenCalledTimes(1);
   });
 
+  test('starting maintenance rejects a next date before its scheduled date without changing status', async () => {
+    await controller.updateMaintenanceRecord(req({
+      status: 'in_progress', expectedStatus: 'pending', maintenancePerson: '张工',
+      nextMaintenanceDate: '2026-09-30',
+    }), {});
+    expect(ResponseHandler.error.mock.calls[0].slice(2, 4)).toEqual(['VALIDATION_ERROR', 400]);
+    expect(maintenance.status).toBe('pending');
+    expect(connection.query.mock.calls.some(([sql]) => /^UPDATE|^INSERT INTO audit_logs/.test(sql))).toBe(false);
+    expect(connection.commit).not.toHaveBeenCalled();
+  });
+
+  test('new pending maintenance uses the same date-order rule as lifecycle updates', () => {
+    const service = require('../../src/services/business/EquipmentRecordLifecycleService');
+    expect(() => service.prepareCreation('maintenance', {
+      status: 'pending', maintenance_date: '2026-10-01', next_maintenance_date: '2026-09-30',
+    })).toThrow('下次保养日期不能早于保养日期');
+    expect(service.prepareCreation('maintenance', {
+      status: 'pending', maintenance_date: '2026-10-01', next_maintenance_date: '2026-10-01',
+    }).next_maintenance_date).toBe('2026-10-01');
+  });
+
   test('failure diagnosing, repairing, unresolved retry and resolution keep one record and all repair facts', async () => {
     for (const status of ['diagnosing', 'repairing', 'unresolved', 'repairing']) {
       await controller.updateFailureRecord(

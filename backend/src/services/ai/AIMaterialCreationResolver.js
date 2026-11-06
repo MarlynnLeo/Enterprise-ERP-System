@@ -1,8 +1,33 @@
 const { operationError } = require('../../utils/operationIdentity');
 const { validatePrefix } = require('../materialCodeService');
+const { materialInput } = require('../masterDataInput');
+const { scoreMotherProduct } = require('./AIMaterialCloneResolver');
 
-const REFERENCE_COLUMNS =
-  'id, code, name, specs, unit_id, category_id, product_category_id, material_source_id, location_id, status, deleted_at';
+const REFERENCE_ATTRIBUTES = [
+  'remark',
+  'category_id',
+  'product_category_id',
+  'unit_id',
+  'material_source_id',
+  'inspection_method_id',
+  'supplier_id',
+  'location_id',
+  'production_group_id',
+  'manager_id',
+  'safety_stock',
+  'min_stock',
+  'max_stock',
+  'material_type',
+  'material',
+  'drawing_no',
+  'color_code',
+  'location_detail',
+  'price',
+  'cost_price',
+  'tax_rate',
+  'location_name',
+  'status',
+];
 
 function invalid(message, code = 'VALIDATION_ERROR', extra = {}) {
   const error = operationError(message, 400, code);
@@ -20,7 +45,7 @@ async function resolveReference(args, connection, lock) {
   const suffix = lock ? ' FOR UPDATE' : '';
   const exactModels = async (specs) => {
     const [rows] = await connection.query(
-      `SELECT ${REFERENCE_COLUMNS} FROM materials WHERE specs = ? AND status = 1
+      `SELECT * FROM materials WHERE specs = ? AND status = 1
        AND deleted_at IS NULL ORDER BY id LIMIT 16${suffix}`,
       [specs]
     );
@@ -29,7 +54,7 @@ async function resolveReference(args, connection, lock) {
   };
   if (args.referenceMaterialKeyword) {
     const [rows] = await connection.query(
-      `SELECT ${REFERENCE_COLUMNS} FROM materials WHERE code = ? AND status = 1
+      `SELECT * FROM materials WHERE code = ? AND status = 1
        AND deleted_at IS NULL${suffix}`,
       [args.referenceMaterialKeyword]
     );
@@ -38,15 +63,36 @@ async function resolveReference(args, connection, lock) {
     return reference;
   }
   // A name supplied by the user is sufficient for an independent new archive.
-  // Only model-only requests infer a base, using the longest exact prefix model.
+  // Model-only requests first use the longest exact space-separated base.
   if (args.name) return null;
   const parts = args.specs.split(/\s+/);
   for (let length = parts.length - 1; length > 0; length -= 1) {
     const reference = await exactModels(parts.slice(0, length).join(' '));
     if (reference) return reference;
   }
+  // Components can share a model family without having their own BOM. Do not
+  // lock the catalogue scan; acquire only the unique selected reference row.
+  const [rows] = await connection.query(
+    'SELECT * FROM materials WHERE status = 1 AND deleted_at IS NULL ORDER BY id'
+  );
+  const scored = rows
+    .map((row) => ({ row, score: scoreMotherProduct(args.specs, row) }))
+    .filter(({ score }) => score >= 0)
+    .sort((left, right) => right.score - left.score || Number(left.row.id) - Number(right.row.id));
+  if (scored.length) {
+    const best = scored.filter(({ score }) => score === scored[0].score).map(({ row }) => row);
+    if (best.length > 1) candidatesError(args.specs, best);
+    if (!lock) return best[0];
+    const [references] = await connection.query(
+      'SELECT * FROM materials WHERE id = ? AND status = 1 AND deleted_at IS NULL FOR UPDATE',
+      [best[0].id]
+    );
+    if (!references.length || scoreMotherProduct(args.specs, references[0]) < 0)
+      invalid('参考物料已发生变化，请重新处理', 'OPERATION_TARGET_CHANGED');
+    return references[0];
+  }
   invalid(
-    '请补充物料名称，或提供一个参考物料编码/完整型号，即可生成新增编码预览',
+    '请补充物料名称，或提供一个参考物料编码/完整型号，即可自动新增物料编码',
     'MATERIAL_NAME_REQUIRED'
   );
 }
@@ -59,11 +105,19 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
       if (!args[field] && field !== 'specs') delete args[field];
     }
   }
+  if (typeof args.specs !== 'string') invalid('请提供完整的新规格型号');
   args.specs = args.specs.replace(/\s+/g, ' ');
   if (!args.specs) invalid('请提供完整的新规格型号');
   if (args.name?.length > 100 || args.code?.length > 50) invalid('物料名称或编码超过业务字段长度');
   const snapshot = {};
   const suffix = lock ? ' FOR UPDATE' : '';
+  if (lock) {
+    // Clone and standalone archive creation share the namespace lock before
+    // taking reference material/category locks in either operation.
+    await connection.query(
+      "SELECT id FROM coding_rules WHERE business_type = 'material' FOR UPDATE"
+    );
+  }
   if (!args.name || args.referenceMaterialKeyword) {
     const [existing] = await connection.query(
       `SELECT id, code, name, specs FROM materials WHERE specs = ?
@@ -88,6 +142,18 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
     args.referenceMaterialKeyword = reference.code;
     args.name ||= reference.name;
     snapshot.referenceMaterial = reference;
+    try {
+      materialDefinition.referenceAttributes = materialInput(
+        Object.fromEntries(
+          REFERENCE_ATTRIBUTES.filter((field) => reference[field] !== undefined).map((field) => [
+            field,
+            reference[field],
+          ])
+        )
+      );
+    } catch (error) {
+      invalid(`参考物料属性无效：${error.message}`);
+    }
     presentation.referenceMaterial = {
       code: reference.code,
       name: reference.name,
@@ -99,15 +165,25 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
       ['product_category_id', 'categories', '产品大类', 'productCategory', 'productCategoryId'],
       ['material_source_id', 'material_sources', '物料来源', 'materialSource', 'materialSourceId'],
       ['location_id', 'locations', '仓库', 'location', 'locationId'],
+      [
+        'inspection_method_id',
+        'inspection_methods',
+        '检验方式',
+        'inspectionMethod',
+        'inspectionMethodId',
+      ],
+      ['supplier_id', 'suppliers', '供应商', 'supplier', 'supplierId'],
+      ['production_group_id', 'departments', '生产组', 'productionGroup', 'productionGroupId'],
     ];
     for (const [field, table, label, display, target] of dependencies) {
       if (!reference[field]) continue;
       // Tables and field names are from the fixed list above, never tool input.
       const [rows] = await connection.query(
-        `SELECT * FROM ${table} WHERE id = ? AND status = 1 AND deleted_at IS NULL${suffix}`,
+        `SELECT * FROM ${table} WHERE id = ? AND status = 1${suffix}`,
         [reference[field]]
       );
-      if (rows.length !== 1) invalid(`参考物料的${label}不存在或已停用，请先维护基础资料`);
+      if (rows.length !== 1 || rows[0].deleted_at != null)
+        invalid(`参考物料的${label}不存在或已停用，请先维护基础资料`);
       snapshot[display] = rows[0];
       materialDefinition[target] = rows[0].id;
       presentation[display] = rows[0].name;
@@ -118,6 +194,16 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
         validatePrefix(rows[0].code);
         materialDefinition.codePrefix = rows[0].code;
       }
+    }
+    if (reference.manager_id) {
+      const [managers] = await connection.query(
+        `SELECT id, username, real_name, status FROM users WHERE id = ? AND status = 1${suffix}`,
+        [reference.manager_id]
+      );
+      if (managers.length !== 1) invalid('参考物料的负责人不存在或已停用，请先维护用户资料');
+      snapshot.manager = managers[0];
+      materialDefinition.managerId = managers[0].id;
+      presentation.manager = managers[0].real_name || managers[0].username;
     }
     const [referenceUnits] = await connection.query(
       `SELECT * FROM units WHERE id = ? AND status = 1 AND deleted_at IS NULL${suffix}`,
@@ -157,8 +243,8 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
   const codeRule = args.code
     ? '使用指定物料编码'
     : materialDefinition.codePrefix
-      ? `分类前缀 ${materialDefinition.codePrefix} + 三位序号，确认时自动分配`
-      : '按系统物料编码规则，确认时自动分配';
+      ? `分类前缀 ${materialDefinition.codePrefix} + 三位序号，自动分配`
+      : '按系统物料编码规则自动分配';
   presentation.codeRule = codeRule;
   presentation.bomAction = '创建物料档案';
   materialDefinition.presentation = presentation;
@@ -167,11 +253,11 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
     snapshot,
     materialDefinition,
     data: {
-      code: args.code || '确认后自动生成',
+      code: args.code || '自动生成',
       name: args.name,
       specs: args.specs,
       unit: units[0].name,
-      safetyStock: args.safetyStock ?? 0,
+      safetyStock: args.safetyStock ?? materialDefinition.referenceAttributes?.safety_stock ?? 0,
       status: 1,
       ...presentation,
     },

@@ -1,5 +1,5 @@
-import { mount } from '@vue/test-utils';
-import { describe, expect, test } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, describe, expect, test } from 'vitest';
 import CutePetCopilotTrigger from '@/components/common/CutePetCopilotTrigger.vue';
 import CutePetAvatar from '@/components/common/CutePetAvatar.vue';
 import { setStoredPetId } from '@/utils/cutePets';
@@ -103,5 +103,36 @@ describe('CutePetCopilotTrigger Component', () => {
     const closeBtn = wrapper.find('.bubble-close-btn');
     await closeBtn.trigger('click');
     expect(wrapper.find('.pet-speech-bubble').exists()).toBe(false);
+  });
+});
+
+describe('desktop pet modal interaction', () => {
+  afterEach(() => document.body.classList.remove('el-popup-parent--hidden'));
+
+  test('hides for business modals and resumes the same pet after the last modal closes', async () => {
+    const wrapper = mount(CutePetCopilotTrigger, { attachTo: document.body });
+    const identity = wrapper.vm.$.uid;
+    document.body.classList.add('el-popup-parent--hidden');
+    await flushPromises();
+    expect(wrapper.isVisible()).toBe(false);
+    await wrapper.trigger('click');
+    expect(wrapper.emitted('click')).toBeUndefined();
+    await wrapper.setProps({ isThinking: true });
+    document.body.classList.remove('el-popup-parent--hidden');
+    await flushPromises();
+    expect(wrapper.isVisible()).toBe(true);
+    expect(wrapper.vm.$.uid).toBe(identity);
+    expect(wrapper.find('.pet-sprite-stage').classes()).toContain('state-working');
+    await wrapper.trigger('click');
+    expect(wrapper.emitted('click')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  test('starts hidden when the global assistant mounts during an existing modal', async () => {
+    document.body.classList.add('el-popup-parent--hidden');
+    const wrapper = mount(CutePetCopilotTrigger, { attachTo: document.body });
+    await flushPromises();
+    expect(wrapper.isVisible()).toBe(false);
+    wrapper.unmount();
   });
 });

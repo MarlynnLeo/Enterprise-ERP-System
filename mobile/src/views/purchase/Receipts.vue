@@ -143,7 +143,7 @@
 </template>
 
 <script setup>
-  import { computed, ref, reactive, onMounted } from 'vue'
+  import { computed, ref, reactive, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,
@@ -168,13 +168,16 @@
     canCancelPurchaseReceipt,
   } from '@/constants/purchaseReceiptStatus'
   import dayjs from 'dayjs'
+  import { getAiBusinessHandoff, getAiBusinessFilterParams, watchAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 
   const formatDate = (d) => (d ? dayjs(d).format('YYYY-MM-DD') : '—')
 
   const router = useRouter()
+  let handoff = getAiBusinessHandoff(router.currentRoute?.value?.query)
+  let handoffFilters = getAiBusinessFilterParams(handoff)
   const authStore = useAuthStore()
   const canViewPrice = computed(() => canViewMaterialPrices(authStore.hasPermission))
-  const searchValue = ref('')
+  const searchValue = ref(handoff.keyword || handoff.receiptNo || '')
   const refreshing = ref(false)
   const loading = ref(false)
   const finished = ref(false)
@@ -191,11 +194,12 @@
       PURCHASE_RECEIPT_STATUS.CANCELLED,
     ].map((value) => ({ label: getPurchaseReceiptStatusText(value), value })),
   ]
+  activeTab.value = Math.max(0, statusTabs.findIndex(tab => tab.value === handoff.status))
 
   // 分页参数
   const pagination = reactive({
-    page: 1,
-    limit: 20,
+    page: handoff.page,
+    limit: handoff.pageSize,
     total: 0
   })
 
@@ -245,11 +249,15 @@
   }
 
   // 加载入库单列表
+  let listRequest = 0
+  onBeforeUnmount(() => { listRequest++ })
   const loadReceiptList = async () => {
+    const request = ++listRequest
 
     loading.value = true
     try {
       const params = {
+        ...handoffFilters,
         page: pagination.page,
         pageSize: pagination.limit,
         receiptNo: searchValue.value || undefined,
@@ -257,23 +265,25 @@
       }
 
       const response = await purchaseApi.getReceipts(params)
+      if (request !== listRequest) return
 
       if (response.data && (response.data.list || response.data.items || response.data.rows)) {
         const dataItems = response.data.list || response.data.items || response.data.rows
         receiptList.value = [...receiptList.value, ...dataItems]
         pagination.total = response.data.total || 0
-        finished.value = receiptList.value.length >= pagination.total
+        finished.value = (pagination.page - 1) * pagination.limit + dataItems.length >= pagination.total || dataItems.length === 0
       } else {
         finished.value = true
       }
 
       pagination.page++
     } catch (error) {
+      if (request !== listRequest) return
       console.error('获取采购入库单列表失败:', error)
       showToast('获取采购入库单列表失败')
       finished.value = true
     } finally {
-      loading.value = false
+      if (request === listRequest) loading.value = false
     }
   }
 
@@ -335,6 +345,17 @@
 
   onMounted(() => {
     loadReceiptList()
+  })
+  watchAiBusinessHandoff(router, next => {
+    handoff = next
+    handoffFilters = getAiBusinessFilterParams(next)
+    searchValue.value = next.keyword || next.receiptNo || ''
+    activeTab.value = Math.max(0, statusTabs.findIndex(tab => tab.value === next.status))
+    receiptList.value = []
+    pagination.page = next.page
+    pagination.limit = next.pageSize
+    finished.value = false
+    void loadReceiptList()
   })
 </script>
 

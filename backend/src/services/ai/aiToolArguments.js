@@ -1,4 +1,9 @@
 const aliases = Object.freeze({
+  query_product_bom_details: {
+    productKeyword: ['product_code', 'productCode', 'model'],
+    bomId: ['bom_id'],
+    targetMaterialKeyword: ['materialKeyword', 'material_code', 'materialCode'],
+  },
   clone_material_and_bom: {
     sourceProductKeyword: [
       'sourceModel',
@@ -20,7 +25,10 @@ const aliases = Object.freeze({
   },
   replace_bom_material: {
     productKeyword: ['product_code', 'productCode', 'model'],
+    bomId: ['bom_id'],
     oldMaterialKeyword: ['oldMaterial', 'old_material', 'sourceMaterial', 'from'],
+    oldMaterialKeywords: ['oldMaterials', 'old_materials', 'sourceMaterials'],
+    allOccurrences: ['all_occurrences'],
     newMaterialKeyword: ['newMaterial', 'new_material', 'targetMaterial', 'to'],
     referenceProductKeyword: [
       'referenceProduct',
@@ -32,15 +40,18 @@ const aliases = Object.freeze({
   },
   delete_bom_material: {
     productKeyword: ['product_code', 'productCode', 'model'],
+    bomId: ['bom_id'],
     materialKeyword: ['material_code', 'materialCode', 'material', 'target', 'deleteMaterial'],
   },
   update_bom_material_quantity: {
     productKeyword: ['product_code', 'productCode', 'model'],
+    bomId: ['bom_id'],
     materialKeyword: ['material_code', 'materialCode', 'material', 'target'],
     newQuantity: ['quantity'],
   },
   add_bom_material: {
     productKeyword: ['product_code', 'productCode', 'model'],
+    bomId: ['bom_id'],
     materialKeyword: ['material_code', 'materialCode', 'material', 'target'],
   },
   create_purchase_requisition: {

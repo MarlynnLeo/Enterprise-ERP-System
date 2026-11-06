@@ -827,6 +827,8 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import BusinessApprovalDialog from '@/components/workflow/BusinessApprovalDialog.vue'
 import { useBusinessApproval } from '@/composables/useBusinessApproval'
@@ -852,7 +854,18 @@ const searchForm = reactive({
   date_range: [],
 })
 const pagination = reactive({ current: 1, size: 10, total: 0 })
+useAiBusinessHandoff((query, reload) => {
+  searchForm.keyword = query.keyword
+  searchForm.status = query.status
+  searchForm.supplierId = query.supplierId
+  searchForm.operator = query.operator
+  searchForm.date_range = query.dateRange
+  pagination.current = query.page
+  if (query.pageSize) pagination.size = query.pageSize
+  if (reload) void loadOrders()
+}, route)
 const loading = ref(false)
+const listRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
 const orderList = ref([])
 const operators = ref([])
 // 状态选项
@@ -940,6 +953,8 @@ const formatOrderLineAmount = (row) => {
 
 // 加载订单列表
 async function loadOrders() {
+  const isCurrent = listRequests.start('list')
+  if (!isCurrent()) return
   loading.value = true
   try {
     const params = {
@@ -952,6 +967,7 @@ async function loadOrders() {
       params.endDate = searchForm.date_range[1]
     }
     const res = await purchaseApi.getOrders(params)
+    if (!isCurrent()) return
     if (res.data) {
       const orderItems = parseListData(res, { enableLog: false })
       const formattedOrders = orderItems.map(order => {
@@ -968,13 +984,14 @@ async function loadOrders() {
       orderStats.value = res.data.statistics || {}
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取采购订单列表失败:', error)
     ElMessage.error('获取采购订单列表失败')
     orderList.value = []
     pagination.total = 0
     orderStats.value = {}
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 // 加载操作人列表
@@ -1003,7 +1020,7 @@ const resetSearch = () => {
   searchForm.keyword = ''; searchForm.status = ''; searchForm.supplierId = ''; searchForm.operator = ''; searchForm.date_range = []
   pagination.current = 1; loadOrders()
 }
-const handleSizeChange = (val) => { pagination.size = val; loadOrders() }
+const handleSizeChange = (val) => { pagination.size = val; pagination.current = 1; loadOrders() }
 const handleCurrentChange = (val) => { pagination.current = val; loadOrders() }
 // 到货数量相关
 const _checkItemSelectable = (row) => parseFloat(row.pendingQuantity || 0) > 0

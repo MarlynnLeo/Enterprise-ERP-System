@@ -22,6 +22,8 @@
       <div class="picker-panel">
         <Cell title="无上级部门" clickable @click="pickParent(null)" />
         <div class="picker-list">
+          <Cell v-if="departmentLoading" title="正在加载部门..." />
+          <Cell v-else-if="departmentError" title="部门读取失败，点击重试" clickable @click="fetchDepartments" />
           <Cell v-for="item in departments" :key="item.id" :title="item.name" :label="item.code" clickable @click="pickParent(item)" />
         </div>
       </div>
@@ -36,12 +38,16 @@
   import { systemApi } from '@/api'
   import { extractApiList } from '@/utils/apiHelper'
   import { flattenTree } from '@/utils/treeData'
+  import { usePageRequestScope } from '@/composables/usePageRequestScope'
   import { useHrSubmission } from './useHrSubmission'
 
   const router = useRouter()
   const formRef = ref()
   const showParentPicker = ref(false)
   const departments = ref([])
+  const departmentLoading = ref(false)
+  const departmentError = ref(false)
+  const scope = usePageRequestScope()
 
   const form = reactive({
     code: '',
@@ -59,8 +65,15 @@
   })
 
   const fetchDepartments = async () => {
-    const response = await systemApi.getDepartments()
-    departments.value = flattenTree(extractApiList(response))
+    const isCurrent = scope.start('departments')
+    if (!isCurrent()) return
+    departmentLoading.value = true
+    departmentError.value = false
+    try {
+      const response = await systemApi.getDepartments()
+      if (isCurrent()) departments.value = flattenTree(extractApiList(response))
+    } catch { if (isCurrent()) departmentError.value = true }
+    finally { if (isCurrent()) departmentLoading.value = false }
   }
 
   const pickParent = (item) => {
@@ -71,8 +84,9 @@
 
   const handleSubmit = async () => {
     if (submitting.value || completed.value) return
-    await submit(async snapshot => {
+    await submit(async (snapshot, isCurrent) => {
       await formRef.value?.validate()
+      if (!isCurrent()) return
       if (!snapshot.code.trim() || !snapshot.name.trim()) throw new Error('请填写部门编码和名称')
       return systemApi.createDepartment({
         ...snapshot,

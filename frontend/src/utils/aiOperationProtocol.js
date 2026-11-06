@@ -29,9 +29,25 @@ export function isAiOperationPreview(result) {
   );
 }
 
+export function isAiOperationNotExecuted(result, operationId = result?.operationId) {
+  return (
+    isAiOperationId(operationId) &&
+    result?.operationId === operationId &&
+    result.type === 'operation_not_executed' &&
+    result.code === 'OPERATION_NOT_EXECUTED' &&
+    result.success === false &&
+    result.executed === false &&
+    result.requiresUserAction === false &&
+    result.transactionCommitted === false &&
+    !Object.hasOwn(result, 'confirmationToken') &&
+    !Object.hasOwn(result, 'expiresAt')
+  );
+}
+
 export function isAiOperationReceipt(result, operationId) {
   if (!isAiOperationId(operationId) || result?.operationId !== operationId) return false;
   if (isAiOperationPreview(result)) return true;
+  if (isAiOperationNotExecuted(result, operationId)) return true;
   return (
     result?.success === true &&
     result.executed === true &&

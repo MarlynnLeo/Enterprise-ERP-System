@@ -1,7 +1,7 @@
 /* global afterEach, beforeEach, describe, expect, jest, test */
 
 jest.mock('../../src/config/db', () => ({
-  pool: { query: jest.fn() },
+  pool: { query: jest.fn(), getConnection: jest.fn() },
 }));
 jest.mock('../../src/models/purchase', () => ({}));
 jest.mock('../../src/utils/logger', () => ({
@@ -26,6 +26,13 @@ describe('purchase order details for printing', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     db.pool.query.mockReset();
+    db.pool.getConnection.mockResolvedValue({
+      query: db.pool.query,
+      beginTransaction: jest.fn(),
+      commit: jest.fn(),
+      rollback: jest.fn(),
+      release: jest.fn(),
+    });
     ScopeGuard.assertAccess.mockResolvedValue(true);
   });
 
@@ -126,7 +133,11 @@ describe('purchase order details for printing', () => {
           (1001, 10, 'complete', 42, '最终审核人', 'approved', '2026-10-07 00:00:01');
       `);
       db.pool.query.mockImplementation(async (sql, params) => {
-        if (sql.includes('FROM purchase_orders o')) return [fixture.prepare(sql).all(...params)];
+        if (sql.includes('FROM purchase_orders o')) {
+          // SQLite supplies the data fixture; the original MySQL query remains
+          // observable to the assertions, including its shared read lock.
+          return [fixture.prepare(sql.replace(/\s+FOR SHARE\b/g, '')).all(...params)];
+        }
         if (sql.includes('purchase_order_items poi')) return [[]];
         throw new Error(`Unexpected query: ${sql}`);
       });

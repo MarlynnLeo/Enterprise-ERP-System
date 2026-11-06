@@ -16,6 +16,8 @@ const db = require('../../../config/db');
 const BankAccountModel = require('../../../models/cash/Account');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const { safeParseId } = require('../../../utils/safeParseId');
+const BusinessError = require('../../../utils/BusinessError');
+const { parsePagination } = require('../../../utils/safePagination');
 const CodeGeneratorService = require('../../../services/business/CodeGeneratorService');
 const { currentDateString, toLocalDateString } = require('../../../utils/dateUtils');
 const {
@@ -23,7 +25,6 @@ const {
   BANK_BACKED_PAYMENT_METHODS,
 } = require('../../../constants/financeConstants');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
-const PermissionService = require('../../../services/PermissionService');
 const PaymentApprovalService = require('../../../services/finance/PaymentApprovalService');
 const {
   parseSettlementLine,
@@ -604,9 +605,6 @@ const apController = {
         notes: paymentData.notes || '',
         approval_id: paymentData.approvalId || null,
         approval_no: paymentData.approvalNo || null,
-        server_admin_override:
-          paymentData.skipApproval === true &&
-          (await PermissionService.isAdmin(getAuthenticatedUserId(req))),
         ...ScopeGuard.stampOwner(req, 'ap_payment'),
         ...(settlementRequest?.fields || {}),
       };
@@ -683,16 +681,10 @@ const apController = {
   createPaymentApproval: async (req, res) => {
     try {
       const actorId = getAuthenticatedUserId(req);
-      const result = await PaymentApprovalService.create(req.body || {}, actorId);
+      const result = await PaymentApprovalService.create(req.body || {}, actorId, null, req);
       return ResponseHandler.success(res, result, '付款审批申请已创建', 201);
     } catch (error) {
-      return ResponseHandler.error(
-        res,
-        error.message || '创建付款审批申请失败',
-        error.code || 'VALIDATION_ERROR',
-        error.statusCode || 400,
-        error
-      );
+      return BusinessError.handleError(res, error, '创建付款审批申请失败', ResponseHandler);
     }
   },
 
@@ -701,17 +693,12 @@ const apController = {
       const result = await PaymentApprovalService.approve(
         safeParseId(req.params.id),
         getAuthenticatedUserId(req),
-        req.body?.remark || ''
+        req.body?.remark || '',
+        req
       );
       return ResponseHandler.success(res, result, '付款审批已通过');
     } catch (error) {
-      return ResponseHandler.error(
-        res,
-        error.message || '付款审批失败',
-        error.code || 'VALIDATION_ERROR',
-        error.statusCode || 400,
-        error
-      );
+      return BusinessError.handleError(res, error, '付款审批失败', ResponseHandler);
     }
   },
 
@@ -720,17 +707,75 @@ const apController = {
       const result = await PaymentApprovalService.reject(
         safeParseId(req.params.id),
         getAuthenticatedUserId(req),
-        req.body?.remark || ''
+        req.body?.remark || '',
+        req
       );
       return ResponseHandler.success(res, result, '付款审批已驳回');
     } catch (error) {
-      return ResponseHandler.error(
-        res,
-        error.message || '驳回付款审批失败',
-        error.code || 'VALIDATION_ERROR',
-        error.statusCode || 400,
-        error
+      return BusinessError.handleError(res, error, '驳回付款审批失败', ResponseHandler);
+    }
+  },
+
+  getPaymentApprovals: async (req, res) => {
+    try {
+      const scopeClause = await ScopeGuard.applyListScope(req, 'ap_payment_approval', {
+        tableAlias: 'a',
+        ownerAlias: 'payment_approval_owner_scope',
+      });
+      const invoiceScopeClause = await ScopeGuard.applyListScope(req, 'ap_invoice', {
+        tableAlias: 'i',
+        ownerAlias: 'payment_approval_invoice_scope',
+      });
+      const pagination = parsePagination(req.query.page, req.query.pageSize || req.query.limit);
+      const result = await PaymentApprovalService.list(
+        { ...req.query, ...pagination },
+        {
+          scopeClause,
+          invoiceScopeClause,
+          request: req,
+        }
       );
+      return ResponseHandler.paginated(
+        res,
+        result.list,
+        result.total,
+        result.page,
+        result.pageSize,
+        '获取付款审批成功',
+        { context: result.context }
+      );
+    } catch (error) {
+      return BusinessError.handleError(res, error, '获取付款审批失败', ResponseHandler);
+    }
+  },
+
+  getPaymentApprovalById: async (req, res) => {
+    try {
+      const id = safeParseId(req.params.id, '付款审批ID');
+      if (
+        !(await ScopeGuard.denyUnlessAccess(
+          res,
+          db.pool,
+          req,
+          'ap_payment_approval',
+          id,
+          '无权访问该付款审批'
+        ))
+      )
+        return;
+      const scopeClause = await ScopeGuard.applyListScope(req, 'ap_payment_approval', {
+        tableAlias: 'a',
+        ownerAlias: 'payment_approval_owner_scope',
+      });
+      const invoiceScopeClause = await ScopeGuard.applyListScope(req, 'ap_invoice', {
+        tableAlias: 'i',
+        ownerAlias: 'payment_approval_invoice_scope',
+      });
+      const result = await PaymentApprovalService.getById(id, { scopeClause, invoiceScopeClause });
+      if (!result) return ResponseHandler.notFound(res, '付款审批记录不存在');
+      return ResponseHandler.success(res, result, '获取付款审批详情成功');
+    } catch (error) {
+      return BusinessError.handleError(res, error, '获取付款审批详情失败', ResponseHandler);
     }
   },
 
@@ -739,14 +784,10 @@ const apController = {
    */
   voidPayment: async (req, res) => {
     try {
-      const paymentId = safeParseId(req.params.id);
+      const paymentId = safeParseId(req.params.id, '付款记录ID');
       const { void_reason } = mapKeysToSnake(req.body || {});
 
-      if (!paymentId) {
-        return ResponseHandler.error(res, '无效的付款记录ID', 'VALIDATION_ERROR', 400);
-      }
-
-      if (!void_reason || void_reason.trim() === '') {
+      if (typeof void_reason !== 'string' || void_reason.trim() === '') {
         return ResponseHandler.error(res, '请填写作废原因', 'VALIDATION_ERROR', 400);
       }
 
@@ -761,6 +802,9 @@ const apController = {
       return ResponseHandler.success(res, null, '付款记录已成功作废');
     } catch (error) {
       logger.error('作废付款记录失败:', error);
+      if (BusinessError.is(error)) {
+        return BusinessError.handleError(res, error, '作废付款记录失败', ResponseHandler);
+      }
       const businessError = isPaymentBusinessError(error);
       return ResponseHandler.error(
         res,

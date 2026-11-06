@@ -18,7 +18,7 @@
       <h1 class="header-title">智能扫码</h1>
       <div class="header-actions">
         <!-- 切换摄像头按钮 -->
-        <button v-if="cameras.length > 1" class="header-btn" @click="switchCamera" :title="currentFacingLabel">
+        <button v-if="cameras.length > 1" class="header-btn" :disabled="cameraBusy" @click="switchCamera" :title="currentFacingLabel">
           <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" width="24" height="24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -28,7 +28,7 @@
           </svg>
         </button>
         <!-- 闪光灯按钮 -->
-        <button class="header-btn" @click="toggleFlashlight">
+        <button v-if="hasFlash" class="header-btn" :disabled="cameraBusy || torchBusy" :aria-pressed="flashlightOn" aria-label="闪光灯" @click="toggleFlashlight">
           <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" width="24" height="24">
             <path
               stroke-linecap="round"
@@ -53,6 +53,7 @@
             :class="['type-tab', { active: selectedType === type.value }]"
             :aria-label="type.label"
             :aria-pressed="selectedType === type.value"
+            :disabled="checkSaving || (selectedType === 'assembly' && loading)"
             @click="selectType(type.value)"
           >
             <Icon :name="type.icon" size="1.25rem" aria-hidden="true" />
@@ -64,7 +65,7 @@
       <div class="scan-area-section">
         <div v-if="selectedType === 'assembly'" class="assembly-task-selector">
           <label for="assembly-task">生产任务</label>
-          <select id="assembly-task" v-model="assemblyTaskId" class="assembly-task-select" :disabled="assemblyTaskLoading">
+          <select id="assembly-task" v-model="assemblyTaskId" class="assembly-task-select" :disabled="assemblyTaskLoading || loading || checkSaving">
             <option value="" disabled>{{ assemblyTaskLoading ? '加载任务中...' : '请选择生产任务' }}</option>
             <option v-for="task in assemblyTasks" :key="task.id" :value="String(task.id)">
               {{ task.code || task.taskCode }} · {{ task.productName }}
@@ -127,23 +128,26 @@
           <!-- 盘点模式：选择盘点单 -->
           <div v-if="selectedType === 'check' && resultData" class="check-select-section">
             <div class="check-section-title">选择盘点单添加物料</div>
-            <div v-if="activeCheckList.length === 0" class="check-empty">
-              <p>暂无进行中的盘点单</p>
-              <van-button size="small" type="primary" plain @click="router.push('/inventory/check/new')">新建盘点单</van-button>
+            <div v-if="checkListLoading" class="check-empty"><van-loading>加载盘点单中...</van-loading></div>
+            <div v-else-if="checkListError" class="check-empty"><van-button size="small" @click="loadActiveChecks()">盘点单读取失败，点击重试</van-button></div>
+            <div v-else-if="activeCheckList.length === 0" class="check-empty">
+              <p>暂无草稿或进行中的盘点单</p>
+              <van-button v-if="canAccess('inventory:check:create')" size="small" type="primary" plain @click="router.push('/inventory/check/new')">新建盘点单</van-button>
             </div>
             <div v-else class="check-list">
               <div
                 v-for="ck in activeCheckList"
                 :key="ck.id"
                 class="check-item"
+                :aria-disabled="checkSaving || checkSaved"
                 @click="addToCheck(ck)"
               >
                 <div class="check-item-info">
                   <span class="check-no">{{ ck.checkNo }}</span>
-                  <span class="check-meta">{{ ck.warehouse || '' }} · {{ ck.check_date || '' }}</span>
+                  <span class="check-meta">{{ ck.warehouseName || ck.locationName || ck.warehouse || '' }} · {{ ck.checkDate?.slice(0, 10) || '' }}</span>
                 </div>
                 <div class="check-item-action">
-                  <span class="add-hint">添加</span>
+                  <span class="add-hint">{{ checkSaving ? '添加中...' : checkSaved && String(ck.id) === String(savedCheckId) ? '已添加' : '添加' }}</span>
                   <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
                 </div>
               </div>
@@ -198,7 +202,7 @@
           </div>
           <div class="result-actions">
             <van-button v-if="!['check', 'assembly'].includes(selectedType)" type="primary" block @click="handleViewDetail"> 查看详情 </van-button>
-            <van-button plain block @click="resetScan" style="margin-top: 0.75rem">
+            <van-button plain block :disabled="checkSaving || (selectedType === 'assembly' && loading)" @click="resetScan" style="margin-top: 0.75rem">
               重新扫码
             </van-button>
           </div>
@@ -212,7 +216,7 @@
 
       <!-- 手动输入 -->
       <div class="manual-input-section">
-        <div class="input-card" @click="showManualInput = true">
+        <div class="input-card" @click="!checkSaving && (showManualInput = true)">
           <Icon name="pencil" size="1.25rem" class-name="input-icon" />
           <span class="input-text">手动输入编码</span>
           <Icon name="chevron-right" size="1rem" class-name="text-secondary" />
@@ -264,7 +268,7 @@
           />
         </div>
         <div class="popup-actions">
-          <van-button type="primary" block @click="confirmManualInput"> 确认 </van-button>
+          <van-button type="primary" block :disabled="checkSaving || (selectedType === 'assembly' && loading)" @click="confirmManualInput"> 确认 </van-button>
         </div>
       </div>
     </van-popup>
@@ -272,13 +276,15 @@
 </template>
 
 <script setup>
-  import { ref, computed, onMounted, onUnmounted } from 'vue'
+  import { ref, computed, watch, onMounted } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
   import Icon from '@/components/icons/index.vue'
   import { showToast, showLoadingToast, closeToast } from 'vant'
   import { baseDataApi, inventoryApi, salesApi, productionApi, qualityApi } from '@/api'
   import { findExactScanMatch } from '@/utils/scanLookup'
-  import { extractApiList } from '@/utils/apiHelper'
+  import { collectApiPages } from '@/utils/apiHelper'
+  import { usePageRequestScope } from '@/composables/usePageRequestScope'
+  import { usePermission } from '@/composables/usePermission'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode'
 
@@ -300,18 +306,36 @@
 
   const router = useRouter()
   const route = useRoute()
+  const { authStore, canAccess } = usePermission()
+  const requestScope = usePageRequestScope({ onLeave: () => {
+    clearTimeout(resetTimer)
+    resetTimer = null
+    loading.value = false
+    pendingProgressClose?.()
+    void stopScanning()
+  } })
+  let resetTimer = null
+  let scanCurrent = () => false
+  let pendingProgressClose = null
 
   // 状态
   const scanMode = ref('')  // URL 参数传入的模式（如 'check'）
   const selectedType = ref('material')
   const scanResult = ref('')
   const activeCheckList = ref([])  // 进行中的盘点单列表
+  const checkListLoading = ref(false)
+  const checkListError = ref(false)
+  const checkSaving = ref(false)
+  const checkSaved = ref(false)
+  const savedCheckId = ref(null)
   const resultData = ref(null)
   const showManualInput = ref(false)
   const manualCode = ref('')
   const loading = ref(false)
   const flashlightOn = ref(false)
   const html5QrCode = ref(null)
+  const cameraBusy = ref(false)
+  const torchBusy = ref(false)
   const cameraId = ref('')
   const hasFlash = ref(false)
   const cameras = ref([])         // 所有可用摄像头列表
@@ -321,6 +345,17 @@
   const assemblyTasks = ref([])
   const assemblyTaskLoading = ref(false)
   const inspectionKind = ref('incoming')
+  const locationPermissions = ['inventory:stock:view', 'inventory:report:view', 'purchase:receipts:view', 'purchase:orders:view']
+  const assemblyPermissions = ['production:assembly', 'production:assembly:execute', 'production:tasks:update', 'production:process:update']
+  const canScanType = type => ({
+    material: canAccess('basedata:materials:view'),
+    product: canAccess('basedata:materials:view'),
+    location: canAccess(['basedata:locations:view', ...locationPermissions]),
+    order: canAccess('sales:orders:view'),
+    check: canAccess('inventory:check:view') && canAccess('inventory:check:update') && canAccess('basedata:materials:view'),
+    assembly: canAccess('production:tasks:view') && canAccess(assemblyPermissions),
+    inspection: canAccess(`quality:${inspectionKind.value}:view`)
+  })[type] === true
   const inspectionLabel = computed(() => ({
     incoming: '来料检验', process: '过程检验', final: '成品检验'
   })[inspectionKind.value])
@@ -330,7 +365,7 @@
     if (cameras.value.length === 0) return ''
     const cam = cameras.value[currentCameraIndex.value]
     if (!cam) return ''
-    const label = cam.label.toLowerCase()
+    const label = String(cam.label || '').toLowerCase()
     if (isBackCamera(label)) return '后置摄像头'
     if (label.includes('front') || label.includes('前')) return '前置摄像头'
     return `摄像头 ${currentCameraIndex.value + 1}`
@@ -357,11 +392,11 @@
       { value: 'inspection', label: inspectionLabel.value, icon: 'beaker' },
       { value: 'assembly', label: '装配防错', icon: 'shield-check' }
     ]
-    return types
+    return types.filter(type => canScanType(type.value))
   })
 
   // 快捷功能
-  const quickActions = [
+  const quickActions = computed(() => [
     {
       value: 'inbound',
       label: '入库扫码',
@@ -386,7 +421,7 @@
       icon: 'refresh',
       gradient: 'linear-gradient(135deg, var(--ds-purple) 0%, var(--ds-pink) 100%)'
     }
-  ]
+  ].filter(action => action.value === 'check' ? canScanType('check') : canAccess(`inventory:${action.value}:view`)))
 
   // 扫码提示
   const scanTip = computed(() => {
@@ -408,48 +443,70 @@
   }
 
   const selectType = (type) => {
-    selectedType.value = type
+    if (checkSaving.value || (selectedType.value === 'assembly' && loading.value)) return
+    if (!canScanType(type)) return showToast('没有该扫码业务权限')
     resetScan()
+    selectedType.value = type
     if (type === 'assembly') loadAssemblyTasks()
   }
 
   const loadAssemblyTasks = async () => {
-    if (assemblyTaskLoading.value) return
+    if (!canScanType('assembly') || assemblyTaskLoading.value) return
+    const isCurrent = requestScope.start('assembly-tasks')
+    if (!isCurrent()) return
     assemblyTaskLoading.value = true
     try {
-      const response = await productionApi.getProductionTasks({ status: 'in_progress', page: 1, pageSize: 100 })
-      assemblyTasks.value = extractApiList(response)
+      const rows = await collectApiPages(params => productionApi.getProductionTasks(params), { status: 'in_progress', pageSize: 100 }, isCurrent)
+      if (isCurrent()) assemblyTasks.value = rows
     } catch (error) {
-      showToast(getApiErrorMessage(error, '生产任务加载失败'))
+      if (isCurrent()) showToast(getApiErrorMessage(error, '生产任务加载失败'))
     } finally {
-      assemblyTaskLoading.value = false
+      if (isCurrent()) assemblyTaskLoading.value = false
     }
   }
 
   // 处理扫码结果
   const handleScanCode = async (code) => {
+    code = String(code || '').trim()
+    if (!code || checkSaving.value || (selectedType.value === 'assembly' && loading.value)) return
+    if (!canScanType(selectedType.value)) return showToast('没有该扫码业务权限')
+    if (loading.value && scanResult.value === code) return
+    const pageCurrent = requestScope.start('scan')
+    const generation = authStore.getSessionGeneration?.()
+    const type = selectedType.value
+    const taskId = assemblyTaskId.value
+    const kind = inspectionKind.value
+    const isCurrent = () => pageCurrent() && generation === authStore.getSessionGeneration?.() && selectedType.value === type &&
+      (type !== 'assembly' || assemblyTaskId.value === taskId) && (type !== 'inspection' || inspectionKind.value === kind)
+    scanCurrent = isCurrent
+    clearTimeout(resetTimer)
+    resetTimer = null
     scanResult.value = code
+    resultData.value = null
+    assemblyResult.value = null
+    activeCheckList.value = []
+    checkSaved.value = false
+    savedCheckId.value = null
     loading.value = true
 
     try {
-      if (selectedType.value === 'check') {
+      if (type === 'check') {
         // 盘点模式：查询物料 + 加载可用盘点单
-        await queryMaterial(code)
-        await loadActiveChecks()
-      } else if (selectedType.value === 'material') {
-        await queryMaterial(code)
-      } else if (selectedType.value === 'location') {
-        await queryLocation(code)
-      } else if (selectedType.value === 'order') {
-        await queryOrder(code)
-      } else if (selectedType.value === 'product') {
-        await queryMaterial(code)
-      } else if (selectedType.value === 'assembly') {
-        await verifyAssembly(code)
-      } else if (selectedType.value === 'inspection') {
-        await queryInspection(code)
+        await queryMaterial(code, isCurrent)
+        if (isCurrent()) await loadActiveChecks(isCurrent)
+      } else if (type === 'material' || type === 'product') {
+        await queryMaterial(code, isCurrent)
+      } else if (type === 'location') {
+        await queryLocation(code, isCurrent)
+      } else if (type === 'order') {
+        await queryOrder(code, isCurrent)
+      } else if (type === 'assembly') {
+        await verifyAssembly(code, isCurrent)
+      } else if (type === 'inspection') {
+        await queryInspection(code, isCurrent)
       }
     } catch (error) {
+      if (!isCurrent()) return
       console.error('查询失败:', error)
       showToast({
         type: 'fail',
@@ -457,65 +514,90 @@
       })
       scanResult.value = ''
       resultData.value = null
+      safeResumeCamera()
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
   }
 
   // 加载进行中和草稿状态的盘点单列表
-  const loadActiveChecks = async () => {
+  const loadActiveChecks = async (isCurrent = scanCurrent) => {
+    if (!isCurrent() || !canScanType('check')) return
+    checkListLoading.value = true
+    checkListError.value = false
     try {
-      const res = await inventoryApi.getCheckList({ status: 'in_progress', limit: 50 })
-      let items = []
-      if (res.data && Array.isArray(res.data)) {
-        items = res.data
-      } else {
-        items = res.data?.list || res.data?.items || res.data?.rows || []
-      }
-      // 如果没有进行中的，也查草稿状态的
-      if (items.length === 0) {
-        const res2 = await inventoryApi.getCheckList({ status: 'draft', limit: 50 })
-        if (res2.data && Array.isArray(res2.data)) {
-          items = res2.data
-        } else {
-          items = res2.data?.list || res2.data?.items || res2.data?.rows || []
-        }
-      }
-      activeCheckList.value = items
+      const lists = await Promise.allSettled(['in_progress', 'draft'].map(status =>
+        collectApiPages(params => inventoryApi.getCheckList(params), { status, pageSize: 50 }, isCurrent)))
+      if (!isCurrent()) return
+      const items = lists.flatMap(result => result.status === 'fulfilled' ? result.value : [])
+      const seen = new Set()
+      activeCheckList.value = items.filter(item => {
+        if (item.status && !['draft', 'in_progress'].includes(item.status)) return false
+        const key = String(item.id)
+        if (seen.has(key)) return false
+        seen.add(key); return true
+      })
+      checkListError.value = lists.some(result => result.status === 'rejected')
     } catch (err) {
-      console.error('加载盘点单失败:', err)
+      if (!isCurrent()) return
+      showToast(getApiErrorMessage(err, '盘点单加载失败'))
       activeCheckList.value = []
+      checkListError.value = true
+    } finally {
+      if (isCurrent()) checkListLoading.value = false
     }
   }
 
   // 将扫描到的物料添加到选中的盘点单
   const addToCheck = async (checkOrder) => {
-    if (!resultData.value) return
+    if (!scanCurrent() || checkSaving.value || checkSaved.value || !canScanType('check') || selectedType.value !== 'check' || !resultData.value?.id) return
+    if (!activeCheckList.value.some(item => String(item.id) === String(checkOrder?.id))) return
+    checkSaving.value = true
+    const materialId = resultData.value.id
+    const checkId = checkOrder.id
+    const currentScan = scanCurrent
+    const isCurrent = requestScope.start('check-save')
+    const progress = showLoadingToast({ message: '添加中...', forbidClick: true })
+    let progressClosed = false
+    const closeProgress = () => {
+      if (progressClosed) return
+      progressClosed = true
+      progress?.close?.()
+      if (!progress?.close && isCurrent()) closeToast()
+      if (pendingProgressClose === closeProgress) pendingProgressClose = null
+    }
+    pendingProgressClose = closeProgress
 
     try {
-      showLoadingToast({ message: '添加中...', forbidClick: true })
-
       // Use the backend atomic endpoint to avoid client-side overwrite races.
-      await inventoryApi.addCheckItem(checkOrder.id, {
-        materialId: resultData.value.id
+      await inventoryApi.addCheckItem(checkId, {
+        materialId
       })
-
-      closeToast()
-      showToast({ type: 'success', message: `已添加到 ${checkOrder.checkNo || checkOrder.checkNo}` })
+      closeProgress()
+      checkSaved.value = true
+      savedCheckId.value = checkId
+      if (!isCurrent() || !currentScan()) return
+      showToast({ type: 'success', message: `已添加到 ${checkOrder.checkNo || '盘点单'}` })
 
       // 继续扫码
-      setTimeout(() => resetScan(), 1500)
+      resetTimer = setTimeout(() => {
+        resetTimer = null
+        if (isCurrent() && currentScan() && resultData.value?.id === materialId) resetScan()
+      }, 1500)
     } catch (err) {
-      closeToast()
-      console.error('添加到盘点单失败:', err)
-      showToast({ type: 'fail', message: getApiErrorMessage(err, '添加失败') })
+      closeProgress()
+      if (isCurrent() && currentScan()) showToast({ type: 'fail', message: getApiErrorMessage(err, '添加失败') })
+    } finally {
+      closeProgress()
+      checkSaving.value = false
     }
   }
 
   // 查询物料信息
-  const queryMaterial = async (code) => {
+  const queryMaterial = async (code, isCurrent) => {
     try {
-      const material = await findExactScanMatch(baseDataApi.getMaterials, code)
+      const material = await findExactScanMatch(params => baseDataApi.getMaterials(params), code, { isCurrent })
+      if (!isCurrent()) return
       if (material) {
         resultData.value = {
           code: material.code,
@@ -537,9 +619,10 @@
   }
 
   // 查询库位信息
-  const queryLocation = async (code) => {
+  const queryLocation = async (code, isCurrent) => {
     try {
-      const location = await findExactScanMatch(inventoryApi.getLocations, code)
+      const location = await findExactScanMatch(params => canAccess(locationPermissions) ? inventoryApi.getLocations(params) : baseDataApi.getLocations(params), code, { isCurrent })
+      if (!isCurrent()) return
       if (location) {
         resultData.value = {
           code: location.code,
@@ -560,12 +643,13 @@
   }
 
   // 查询订单信息
-  const queryOrder = async (orderNo) => {
+  const queryOrder = async (orderNo, isCurrent) => {
     try {
-      const order = await findExactScanMatch(salesApi.getSalesOrders, orderNo, {
+      const order = await findExactScanMatch(params => salesApi.getSalesOrders(params), orderNo, {
         field: 'orderNo',
-        filter: 'search'
+        filter: 'search', isCurrent
       })
+      if (!isCurrent()) return
 
       if (order) {
         const statusMap = {
@@ -594,7 +678,7 @@
   }
 
   // 装配防错验证
-  const queryInspection = async (code) => {
+  const queryInspection = async (code, isCurrent) => {
     const fetchInspections = {
       incoming: qualityApi.getIncomingInspections,
       process: qualityApi.getProcessInspections,
@@ -602,14 +686,15 @@
     }[inspectionKind.value]
     const inspection = await findExactScanMatch(fetchInspections, code, {
       field: 'inspectionNo',
-      filter: 'keyword'
+      filter: 'keyword', isCurrent
     })
+    if (!isCurrent()) return
     if (!inspection) throw new Error('未找到该检验单')
     resultData.value = inspection
     showToast({ type: 'success', message: '查询成功' })
   }
 
-  const verifyAssembly = async (code) => {
+  const verifyAssembly = async (code, isCurrent) => {
     if (!assemblyTaskId.value) {
       assemblyResult.value = { success: false, message: '请先选择生产任务' }
       resultData.value = { type: 'assembly' }
@@ -621,6 +706,7 @@
         taskId: Number(assemblyTaskId.value),
         scannedBarcode: code,
       })
+      if (!isCurrent()) return
       const data = response.data || response
       if (data.result === 'pass') {
         assemblyResult.value = { success: true, message: `${data.material?.name || '物料'} 匹配 BOM` }
@@ -687,6 +773,15 @@
 
   // 重置扫码状态
   const resetScan = () => {
+    if (checkSaving.value || (selectedType.value === 'assembly' && loading.value)) return
+    requestScope.invalidate('scan')
+    scanCurrent = () => false
+    clearTimeout(resetTimer)
+    resetTimer = null
+    checkSaved.value = false
+    savedCheckId.value = null
+    checkListLoading.value = false
+    checkListError.value = false
     try {
       scanResult.value = ''
       resultData.value = null
@@ -700,6 +795,7 @@
 
   // 确认手动输入
   const confirmManualInput = () => {
+    if (checkSaving.value || (selectedType.value === 'assembly' && loading.value)) return
     if (!manualCode.value.trim()) {
       showToast('请输入编码')
       return
@@ -712,11 +808,11 @@
 
   // 处理快捷功能
   const handleQuickAction = (action) => {
+    if (checkSaving.value || !quickActions.value.some(item => item.value === action?.value)) return
     // 盘点扫码：直接在当前页面切换到盘点模式
     if (action.value === 'check') {
       scanMode.value = 'check'
-      selectedType.value = 'check'
-      resetScan()
+      selectType('check')
       showToast('已切换到盘点扫码模式')
       return
     }
@@ -749,6 +845,8 @@
 
   // 检查相机权限并启动
   const checkCameraPermissionAndStart = async () => {
+    const isCurrent = requestScope.start('camera')
+    if (!isCurrent()) return
     try {
       // HTTP 环境下 navigator.mediaDevices 不存在（需要 HTTPS 或 localhost）
       if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
@@ -758,6 +856,7 @@
 
       // 获取设备列表
       const devices = await Html5Qrcode.getCameras()
+      if (!isCurrent()) return
       if (devices && devices.length) {
         cameras.value = devices
 
@@ -767,32 +866,46 @@
         if (backIdx >= 0) {
           currentCameraIndex.value = backIdx
           cameraId.value = devices[backIdx].id
-          startScanning(cameraId.value)
+          await startScanning(cameraId.value, isCurrent)
         } else {
           // 无法通过标签识别后置摄像头，使用 facingMode 回退
           currentCameraIndex.value = devices.length > 1 ? devices.length - 1 : 0
           cameraId.value = ''
-          startScanning({ facingMode: 'environment' })
+          await startScanning({ facingMode: 'environment' }, isCurrent)
         }
       } else {
         showToast('未检测到摄像头')
       }
     } catch (err) {
-      showToast(`${getCameraAccessMessage(err)}，请使用手动输入`)
+      if (isCurrent()) showToast(`${getCameraAccessMessage(err)}，请使用手动输入`)
     }
   }
 
   // 启动扫描
   // cameraIdOrConstraints 可以是摄像头ID字符串，或 { facingMode: 'environment' } 约束对象
-  const startScanning = async (cameraIdOrConstraints) => {
+  const startScanning = async (cameraIdOrConstraints, isCurrent = requestScope.start('camera')) => {
+    if (!isCurrent() || cameraBusy.value) return
+    cameraBusy.value = true
+    try {
     // 如果之前有扫描实例在运行，先停止
     await stopScanning()
+    if (!isCurrent()) return
 
     const qrCodeScanner = new Html5Qrcode('reader', {
       formatsToSupport: SUPPORTED_FORMATS,
       verbose: false
     })
     html5QrCode.value = qrCodeScanner
+    const disposeScanner = async () => {
+      try { if (qrCodeScanner.isScanning) await qrCodeScanner.stop() } catch { /* Camera may already be stopped. */ }
+      try { qrCodeScanner.clear() } catch { /* Pending startup can defer cleanup. */ }
+      if (html5QrCode.value === qrCodeScanner) html5QrCode.value = null
+    }
+    const onDecoded = decodedText => {
+      if (!isCurrent() || html5QrCode.value !== qrCodeScanner || loading.value || checkSaving.value) return
+      void handleScanCode(decodedText)
+      safePauseCamera(qrCodeScanner)
+    }
 
     // 扫描区域配置：使用宽矩形适配一维条码
     // 根据预览容器宽度动态计算
@@ -815,18 +928,16 @@
       await qrCodeScanner.start(
         cameraIdOrConstraints,
         config,
-        (decodedText) => {
-          handleScanCode(decodedText)
-          safePauseCamera(qrCodeScanner)
-        },
+        onDecoded,
         () => {
           // 扫码失败/识别中回调，通常忽略
         }
       )
+      if (!isCurrent()) { await disposeScanner(); return }
 
-      // 后置摄像头可能有闪光灯
-      hasFlash.value = true
+      hasFlash.value = supportsTorch(qrCodeScanner)
     } catch {
+      if (!isCurrent()) { await disposeScanner(); return }
       // 如果 facingMode 方式失败，回退到最后一个摄像头（通常是后置）
       if (typeof cameraIdOrConstraints === 'object' && cameras.value.length > 0) {
         // facingMode 方式失败，回退到最后一个摄像头
@@ -835,27 +946,37 @@
           await qrCodeScanner.start(
             lastDevice.id,
             config,
-            (decodedText) => {
-              handleScanCode(decodedText)
-              safePauseCamera(qrCodeScanner)
-            },
+            onDecoded,
             () => {}
           )
+          if (!isCurrent()) { await disposeScanner(); return }
           currentCameraIndex.value = cameras.value.length - 1
           cameraId.value = lastDevice.id
-          hasFlash.value = true
+          hasFlash.value = supportsTorch(qrCodeScanner)
           return
         } catch {
           // 由下方统一给出用户提示。
         }
       }
 
-      showToast('启动相机失败')
+      await disposeScanner()
+      if (isCurrent()) showToast('启动相机失败')
     }
+    } finally {
+      cameraBusy.value = false
+    }
+  }
+
+  const supportsTorch = scanner => {
+    try {
+      return scanner.getRunningTrackCameraCapabilities?.().torchFeature?.().isSupported?.() === true ||
+        scanner.getRunningTrackCapabilities?.().torch === true
+    } catch { return false }
   }
 
   // 切换摄像头（前后切换）
   const switchCamera = async () => {
+    if (cameraBusy.value) return
     if (cameras.value.length < 2) {
       showToast('只有一个摄像头，无法切换')
       return
@@ -874,12 +995,16 @@
 
   // 停止扫描
   const stopScanning = async () => {
-    if (html5QrCode.value) {
+    const scanner = html5QrCode.value
+    html5QrCode.value = null
+    flashlightOn.value = false
+    hasFlash.value = false
+    if (scanner) {
       try {
-        if (html5QrCode.value.isScanning) {
-          await html5QrCode.value.stop()
+        if (scanner.isScanning) {
+          await scanner.stop()
         }
-        html5QrCode.value.clear()
+        scanner.clear()
       } catch (err) {
         console.error('停止扫描失败:', err)
       }
@@ -888,7 +1013,12 @@
 
   // 切换闪光灯
   const toggleFlashlight = async () => {
-    if (!html5QrCode.value) return
+    if (!html5QrCode.value || !hasFlash.value || cameraBusy.value || torchBusy.value) return
+    const scanner = html5QrCode.value
+    const pageCurrent = requestScope.start('torch')
+    const isCurrent = () => pageCurrent() && html5QrCode.value === scanner
+    const nextState = !flashlightOn.value
+    torchBusy.value = true
 
     try {
       // Html5Qrcode 的 applyVideoConstraints 方法可以用来控制手电筒
@@ -896,21 +1026,22 @@
        // 获取视频轨道
       // 使用 html5-qrcode 暴露的 applyVideoConstraints 尝试应用 torch 约束
 
-      flashlightOn.value = !flashlightOn.value
-      await html5QrCode.value.applyVideoConstraints({
-        advanced: [{ torch: flashlightOn.value }]
+      await scanner.applyVideoConstraints({
+        advanced: [{ torch: nextState }]
       })
+      if (isCurrent()) flashlightOn.value = nextState
     } catch (error) {
-      console.error('切换闪光灯失败:', error)
-      showToast('该设备不支持闪光灯控制')
-      flashlightOn.value = false
+      if (isCurrent()) {
+        console.error('切换闪光灯失败:', error)
+        showToast('该设备不支持闪光灯控制')
+        flashlightOn.value = false
+      }
+    } finally {
+      torchBusy.value = false
     }
   }
 
-  // 组件卸载时停止扫描
-  onUnmounted(() => {
-    stopScanning()
-  })
+  watch(assemblyTaskId, () => { if (selectedType.value === 'assembly' && !loading.value) resetScan() })
 
   onMounted(() => {
     try {
@@ -928,6 +1059,11 @@
           inspectionKind.value = kind
           selectedType.value = 'inspection'
         }
+      }
+      if (!canScanType(selectedType.value)) {
+        const kind = ['incoming', 'process', 'final'].find(kind => canAccess(`quality:${kind}:view`))
+        if (kind) inspectionKind.value = kind
+        selectedType.value = scanTypes.value[0]?.value || ''
       }
       // 检查相机权限并启动扫描
       checkCameraPermissionAndStart()

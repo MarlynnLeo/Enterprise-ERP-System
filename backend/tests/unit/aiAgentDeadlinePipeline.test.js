@@ -18,6 +18,7 @@ const client = require('../../src/services/ai/UnifiedAIClient');
 const permissions = require('../../src/services/PermissionService');
 const materialController = require('../../src/controllers/common/basedata/materialController');
 const { pool } = require('../../src/config/db');
+const Operations = require('../../src/services/ai/AIMutationOperationService');
 const actor = { user: { id: 7, tokenVersion: 0 } };
 const call = (id, keyword = '') => ({
   id,
@@ -26,6 +27,22 @@ const call = (id, keyword = '') => ({
     name: 'query_materials',
     arguments: JSON.stringify({ keyword }),
   },
+});
+const clonePlan = () => ({
+  content: '',
+  model: 'configured-test-model',
+  provider: 'openai',
+  usage: { prompt_tokens: 100, completion_tokens: 30, total_tokens: 130 },
+  toolCalls: [
+    {
+      id: 'model-material-clone',
+      type: 'function',
+      function: {
+        name: 'clone_material_and_bom',
+        arguments: JSON.stringify({ newSpecs: 'KTC-50 BF01' }),
+      },
+    },
+  ],
 });
 const drain = async () => {
   for (let index = 0; index < 20; index++) await Promise.resolve();
@@ -140,4 +157,108 @@ test('disconnect aborts the model request and removes request and response event
   expect(request.listenerCount('aborted')).toBe(0);
   expect(request.res.listenerCount('close')).toBe(0);
   expect(jest.getTimerCount()).toBe(0);
+});
+
+test('deadline expiry retains a prepared automatic operation ID even before its receipt arrives', async () => {
+  const operationId = '11111111-1111-4111-8111-111111111111';
+  jest.spyOn(Operations, 'execute').mockImplementation(async (tool, args, context) => {
+    context.req.onMutationPrepared({ operationId, tool, args });
+    return new Promise(() => {});
+  });
+  client.createChatCompletion.mockResolvedValueOnce(clonePlan());
+  const observed = Agent.run({ userPrompt: '帮我加个编码 型号是KTC-50 BF01', request: actor });
+  await drain();
+  expect(Operations.execute).toHaveBeenCalledTimes(1);
+  expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+  const planning = client.createChatCompletion.mock.calls[0][0];
+  expect(planning.deadline).toBe(100000);
+  expect(Operations.execute.mock.calls[0][2].req.signal).toBe(planning.signal);
+  await jest.advanceTimersByTimeAsync(100000);
+  expect((await observed).toolResult).toMatchObject({
+    success: false,
+    executed: false,
+    code: 'AI_DEADLINE_EXCEEDED',
+    operationId,
+    transactionCommitted: null,
+  });
+  expect(jest.getTimerCount()).toBe(0);
+  expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['default', () => undefined],
+  ['plain Error', () => new Error('cancelled')],
+  ['string', () => 'cancelled'],
+  ['null', () => null],
+  ['frozen Error', () => Object.freeze(new Error('cancelled'))],
+])(
+  'external cancellation with %s retains the original automatic operation ID',
+  async (_label, reason) => {
+    const operationId = '11111111-1111-4111-8111-111111111111';
+    let finish;
+    const late = new Promise((resolve) => {
+      finish = resolve;
+    });
+    jest.spyOn(Operations, 'execute').mockImplementation((tool, args, context) => {
+      context.req.onMutationPrepared({ operationId, tool, args });
+      return late;
+    });
+    client.createChatCompletion.mockResolvedValueOnce(clonePlan());
+    const controller = new AbortController();
+    const observed = Agent.run({
+      userPrompt: '帮我加个编码 型号是KTC-50 BF01',
+      request: actor,
+      signal: controller.signal,
+    });
+    await drain();
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+    expect(Operations.execute).toHaveBeenCalledTimes(1);
+    const planning = client.createChatCompletion.mock.calls[0][0];
+    expect(planning.deadline).toBe(100000);
+    expect(Operations.execute.mock.calls[0][2].req.signal).toBe(planning.signal);
+    controller.abort(reason());
+    const response = await observed;
+    expect(response.toolResult).toMatchObject({
+      success: false,
+      executed: false,
+      code: 'ABORT_ERR',
+      operationId,
+      transactionCommitted: null,
+    });
+    expect(response.reply).toContain('核对原操作结果');
+    const snapshot = JSON.stringify(response);
+    finish({
+      success: true,
+      executed: true,
+      type: 'material_cloned',
+      operationId,
+      message: '已保存BOM草稿',
+    });
+    await drain();
+    expect(JSON.stringify(response)).toBe(snapshot);
+    expect(jest.getTimerCount()).toBe(0);
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+  }
+);
+
+test('a committed receipt larger than the read limit is preserved as success', async () => {
+  const receipt = {
+    success: true,
+    type: 'material_cloned',
+    executed: true,
+    message: '已保存BOM草稿',
+    operationId: '11111111-1111-4111-8111-111111111111',
+    data: { detail: 'fixture'.repeat(10000) },
+  };
+  jest.spyOn(Operations, 'execute').mockResolvedValueOnce(receipt);
+  const result = await Agent.executeTool(
+    'clone_material_and_bom',
+    { newSpecs: 'KTC-50 BF01' },
+    {
+      ...actor,
+      userPrompt: '帮我加个编码 型号是KTC-50 BF01',
+    }
+  );
+  expect(JSON.stringify(result).length).toBeGreaterThan(48000);
+  expect(result).toEqual(receipt);
 });

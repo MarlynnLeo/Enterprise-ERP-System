@@ -528,6 +528,8 @@ import { formatCurrency } from '@/utils/helpers/formatters';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { useRoute } from 'vue-router';
+import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { useAuthStore } from '@/stores/auth';
 import { Plus, Close } from '@element-plus/icons-vue'
 import printService from '@/services/printService'
@@ -577,6 +579,7 @@ const {
   setCurrentItem: setCurrentViewReceipt
 } = useListDetailNavigation(receipts);
 const loading = ref(false);
+const receiptListRequests = usePageRequestScope({ onLeave: () => { loading.value = false; } });
 const approvalTableRef = ref(null);
 const selectedApprovalRows = ref([]);
 const canBatchApprove = computed(() => authStore.canViewInventoryApproval && authStore.canApproveInventoryApproval);
@@ -697,6 +700,18 @@ const receiptStats = ref({
 });
 // 获取路由对象
 const route = useRoute();
+useAiBusinessHandoff((query, reload) => {
+  const pageChanged = pagination.value.current !== query.page || (query.pageSize && pagination.value.size !== query.pageSize);
+  searchForm.receiptNo = query.keyword;
+  searchForm.orderNo = '';
+  searchForm.status = query.status;
+  searchForm.dateRange = query.dateRange;
+  searchForm.startDate = query.startDate;
+  searchForm.endDate = query.endDate;
+  pagination.value.current = query.page;
+  if (query.pageSize) pagination.value.size = query.pageSize;
+  if (reload && !pageChanged) void loadReceipts();
+}, route);
 watch(searchForm, clearApprovalSelection, { deep: true, flush: 'sync' });
 watch(receipts, clearApprovalSelection, { flush: 'sync' });
 watch(canBatchApprove, allowed => { if (!allowed) clearApprovalSelection(); }, { flush: 'sync' });
@@ -785,6 +800,8 @@ const loadInspections = async () => {
 };
 // 方法：加载收货单列表
 async function loadReceipts() {
+  const isCurrent = receiptListRequests.start('list');
+  if (!isCurrent()) return;
   clearApprovalSelection();
   loading.value = true;
   try {
@@ -799,6 +816,7 @@ async function loadReceipts() {
     };
 
     const response = await purchaseApi.getReceipts(params);
+    if (!isCurrent()) return;
     const paginated = parsePaginatedData(response);
 
     // 分页赋值
@@ -810,13 +828,14 @@ async function loadReceipts() {
 
     receiptStats.value = paginated.statistics || {};
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('加载收货单失败:', error);
     ElMessage.error('加载收货单失败: ' + (getApiErrorMessage(error, '未知错误')));
     receipts.value = []; // 确保在出错时receipts是一个数组
     pagination.value.total = 0;
     receiptStats.value = {};
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 }
 async function handleBatchApprovalChanged() {

@@ -510,6 +510,7 @@ import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
+import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff';
 import { handleTableRowView } from '@/utils/tableRowView';
 import { formatLocalDate } from '@/utils/format';
 import { ref, reactive, onMounted, nextTick, computed, watch } from 'vue';
@@ -561,6 +562,14 @@ const pagination = reactive({
   pageSize: getThemeDefaultPageSize(10),
   total: 0,
 });
+useAiBusinessHandoff((query, reload) => {
+  searchForm.keyword = query.keyword;
+  searchForm.status = query.status;
+  searchForm.dateRange = query.dateRange;
+  pagination.page = query.page;
+  if (query.pageSize) pagination.pageSize = query.pageSize;
+  if (reload) void loadRequisitions(query.page);
+}, route);
 // 申请单列表
 
 const requisitions = ref([]);
@@ -1205,6 +1214,9 @@ const viewRequisition = async (row) => {
 const handleViewPrevious = () => {
   if (previousViewRequisition.value) viewRequisition(previousViewRequisition.value);
 };
+const refreshOpenRequisition = async (id) => {
+  if (viewDialog.visible && Number(viewData.id) === Number(id)) await viewRequisition({ id });
+};
 
 const handleViewNext = () => {
   if (nextViewRequisition.value) viewRequisition(nextViewRequisition.value);
@@ -1254,11 +1266,13 @@ const handleBatchSubmit = async () => {
       }
     );
     let successCount = 0;
+    const submittedIds = [];
     let failCount = 0;
     let firstFailureMessage = '';
     for (const req of selectedRequisitions.value) {
       try {
         await purchaseApi.submitRequisition(req.id);
+        submittedIds.push(Number(req.id));
         successCount++;
       } catch (error) {
         console.error(`申请单 ${req.requisitionNumber} 提交失败:`, error);
@@ -1278,6 +1292,7 @@ const handleBatchSubmit = async () => {
       }
       clearSelection();
       await loadRequisitions();
+      if (submittedIds.includes(Number(viewData.id))) await refreshOpenRequisition(viewData.id);
     } else {
       ElMessage.error(`批量提交失败：${firstFailureMessage || '请检查申请内容后重试'}`);
     }
@@ -1302,6 +1317,7 @@ const submitRequisition = async (row) => {
     const response = await purchaseApi.submitRequisition(row.id);
     notifyOrdersGenerated(response);
     await loadRequisitions();
+    await refreshOpenRequisition(row.id);
   } catch (error) {
     ElMessage.error(`提交失败：${getRequisitionErrorMessage(error, '请检查申请内容后重试')}`);
   } finally {
@@ -1378,7 +1394,7 @@ watch([() => route.path, () => route.query], () => applyRouteParams(), { flush: 
 async function initializePage() {
   const isCurrent = pageRequests.start('initialize');
   await Promise.allSettled([
-    loadRequisitions(1),
+    loadRequisitions(pagination.page),
     loadOperators(),
     authStore.fetchUserProfile(false),
   ]);

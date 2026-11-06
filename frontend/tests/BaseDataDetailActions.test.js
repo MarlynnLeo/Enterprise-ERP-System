@@ -77,7 +77,7 @@ vi.mock('@/api/baseData', () => ({
     updateLocation: mocks.location.update,
     deleteLocation: mocks.location.remove,
     getUnits: mocks.unit.list,
-    getUnitStats: async () => ({ data: {} }),
+    getUnitStats: mocks.unit.stats,
     updateUnit: mocks.unit.update,
     deleteUnit: mocks.unit.remove,
     getMaterialSources: async () => ({ data: [] }),
@@ -261,6 +261,7 @@ beforeEach(() => {
       ),
     },
   }));
+  mocks.unit.stats.mockReset().mockResolvedValue({ data: { total: 2, active: 1, inactive: 1 } });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => wrapper?.unmount());
@@ -495,4 +496,58 @@ test('customer save, status and delete actions keep global statistics current', 
   await button(detail(page), '删除').trigger('click');
   await flushPromises();
   expect(wrapper.vm.stats).toMatchObject({ total: 2, active: 2, inactive: 0, totalCredit: '0.00' });
+});
+
+describe('base data statistic scope and failure', () => {
+  test('supplier status counts state their page scope while the total states its filter scope', async () => {
+    mocks.supplier.list.mockResolvedValue({ data: { list: [row(1, 1), row(2, 0)], total: 475 } });
+    await mountPage(pages.find((page) => page.kind === 'supplier'));
+    expect(wrapper.vm.stats).toMatchObject({ total: 475, active: 1, inactive: 1 });
+    const labels = wrapper.findAll('.statistics-row .stat-label').map((item) => item.text());
+    expect(labels[0]).toContain('common.currentFilterScope');
+    expect(labels[1]).toContain('common.currentPageScope');
+    expect(labels[2]).toContain('common.currentPageScope');
+  });
+
+  test('supplier list failure does not leave old page statistics visible under a new request', async () => {
+    await mountPage(pages.find((page) => page.kind === 'supplier'));
+    mocks.supplier.list.mockRejectedValueOnce(new Error('offline'));
+    await wrapper.vm.fetchData();
+    expect(wrapper.findAll('.statistics-row .stat-value').map((item) => item.text())).toEqual(['—', '—', '—']);
+  });
+
+  test.each(['customer', 'unit'])('%s independent aggregates keep their global scope despite a smaller list page', async (kind) => {
+    mocks[kind].stats.mockResolvedValue({ data: { total: 80, active: 70, inactive: 10, totalCredit: 100 } });
+    await mountPage(pages.find((page) => page.kind === kind));
+    expect(wrapper.vm.tableData).toHaveLength(2);
+    expect(wrapper.vm.stats).toMatchObject({ total: 80, active: 70, inactive: 10 });
+    for (const label of wrapper.findAll('.statistics-row .stat-label')) {
+      expect(label.text()).toContain('common.allDataScope');
+    }
+  });
+
+  test.each(['customer', 'unit'])('%s failed aggregates show unavailable and a successful retry can display genuine zeros', async (kind) => {
+    mocks[kind].stats.mockRejectedValueOnce(new Error('offline'));
+    await mountPage(pages.find((page) => page.kind === kind));
+    for (const value of wrapper.findAll('.statistics-row .stat-value')) {
+      expect(value.text()).toContain('—');
+    }
+    mocks[kind].stats.mockResolvedValueOnce({ data: { total: 0, active: 0, inactive: 0, totalCredit: 0 } });
+    await wrapper.vm.fetchStats();
+    expect(wrapper.findAll('.statistics-row .stat-value').slice(0, 3).map((item) => item.text())).toEqual(['0', '0', '0']);
+  });
+
+  test('a late supplier page cannot replace the most recent page and its statistics', async () => {
+    await mountPage(pages.find((page) => page.kind === 'supplier'));
+    const old = deferred();
+    mocks.supplier.list.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ data: { list: [row(3, 0)], total: 60 } });
+    const oldRequest = wrapper.vm.fetchData();
+    await wrapper.vm.handleCurrentChange(2);
+    await flushPromises();
+    old.resolve({ data: { list: [row(4, 1)], total: 90 } });
+    await oldRequest;
+    await flushPromises();
+    expect(wrapper.vm.tableData.map((item) => item.id)).toEqual([3]);
+    expect(wrapper.vm.stats).toMatchObject({ total: 60, active: 0, inactive: 1 });
+  });
 });

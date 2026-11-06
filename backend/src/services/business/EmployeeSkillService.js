@@ -6,6 +6,11 @@
 const { pool } = require('../../config/db');
 const { parsePagination } = require('../../utils/safePagination');
 const { dateIsValid } = require('./hr/hrInput');
+const {
+  currentDateString,
+  toLocalDateString,
+  addDaysToDateString,
+} = require('../../utils/dateUtils');
 
 function validateSkill(data, create = false) {
   const fail = (message) => {
@@ -241,6 +246,7 @@ class EmployeeSkillService {
     // 按员工分组
     const matrix = {};
     const allSkills = new Set();
+    const today = currentDateString();
     for (const row of rows) {
       if (!matrix[row.user_id]) {
         matrix[row.user_id] = {
@@ -253,7 +259,7 @@ class EmployeeSkillService {
       matrix[row.user_id].skills[row.skill_name] = {
         level: row.level,
         expiry_date: row.expiry_date,
-        expired: row.expiry_date && new Date(row.expiry_date) < new Date(),
+        expired: Boolean(row.expiry_date && toLocalDateString(row.expiry_date) < today),
       };
       allSkills.add(row.skill_name);
     }
@@ -274,6 +280,26 @@ class EmployeeSkillService {
 
   /** 获取即将到期的技能证书（30天内） */
   static async getExpiringSkills(days = 30, req = null) {
+    const windowDays = Number(days);
+    if (
+      !['number', 'string'].includes(typeof days) ||
+      String(days).trim() === '' ||
+      !Number.isSafeInteger(windowDays) ||
+      windowDays < 0
+    ) {
+      throw Object.assign(new Error('到期提醒天数必须为非负整数'), {
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    const today = currentDateString();
+    const endDate = addDaysToDateString(today, windowDays);
+    if (!dateIsValid(endDate)) {
+      throw Object.assign(new Error('到期提醒日期范围无效'), {
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+      });
+    }
     const scopeClause = await buildEmployeeScopeClause(req, 'u');
     const [rows] = await pool.query(
       `SELECT es.*, u.real_name AS employee_name
@@ -281,9 +307,9 @@ class EmployeeSkillService {
        LEFT JOIN users u ON es.user_id = u.id
        WHERE es.deleted_at IS NULL${scopeClause.sql}
          AND es.expiry_date IS NOT NULL
-         AND es.expiry_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL ? DAY)
+         AND es.expiry_date BETWEEN ? AND ?
        ORDER BY es.expiry_date`,
-      [...scopeClause.params, days]
+      [...scopeClause.params, today, endDate]
     );
     return rows;
   }

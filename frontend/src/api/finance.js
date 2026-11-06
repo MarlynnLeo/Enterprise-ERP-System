@@ -255,6 +255,13 @@ export const financeApi = {
   getPayment: (id) => api.get(`/finance/ap/payments/${id}`),
   createPayment: (data, config) => api.post('/finance/ap/payments', data, config),
   voidPayment: (id, data) => api.post(`/finance/ap/payments/${id}/void`, data),
+  paymentApprovals: {
+    getList: (params) => api.get('/finance/ap/payment-approvals', { params }),
+    getDetail: (id) => api.get(`/finance/ap/payment-approvals/${id}`),
+    create: (data) => api.post('/finance/ap/payment-approvals', data),
+    approve: (id, data) => api.post(`/finance/ap/payment-approvals/${id}/approve`, data),
+    reject: (id, data) => api.post(`/finance/ap/payment-approvals/${id}/reject`, data),
+  },
 
   tax: {
     getPartyOptions: (params) => api.get('/finance/tax/party-options', { params }),

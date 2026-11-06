@@ -47,7 +47,7 @@
 
       <!-- 热门搜索 -->
       <div class="hot-search" v-if="!searchKeyword">
-        <div class="section-title">热门搜索</div>
+        <div class="section-title">常用搜索</div>
         <div class="hot-tags">
           <Tag
             v-for="(item, index) in hotSearches"
@@ -65,7 +65,7 @@
       <div class="search-results" v-if="searchKeyword && hasSearched">
         <!-- 结果统计 -->
         <div class="result-stats" v-if="totalResults > 0">
-          找到 <span class="stats-number">{{ totalResults }}</span> 条相关结果
+          已展示 <span class="stats-number">{{ totalResults }}</span> 条相关结果
         </div>
 
         <!-- 结果分类标签 -->
@@ -83,11 +83,14 @@
         </div>
 
         <!-- 搜索结果列表 -->
-        <div class="result-list" v-if="currentResults.length > 0">
+        <div class="result-list" v-if="currentResults.length > 0 || loading || loadError || !finished">
           <PullRefresh v-model="refreshing" @refresh="onRefresh">
             <List
               v-model:loading="loading"
+              v-model:error="loadError"
               :finished="finished"
+              :immediate-check="false"
+              error-text="加载失败，点击重试"
               finished-text="没有更多了"
               @load="onLoad"
             >
@@ -151,7 +154,7 @@
         </div>
 
         <!-- 无结果提示 -->
-        <div class="no-results" v-if="hasSearched && totalResults === 0">
+        <div class="no-results" v-if="hasSearched && !loading && !loadError && finished && totalResults === 0">
           <Empty description="未找到相关结果">
             <div class="empty-actions">
               <Button type="primary" size="small" @click="handleClear">
@@ -198,18 +201,26 @@ import {
 } from 'vant';
 import { baseDataApi, salesApi, inventoryApi, productionApi, purchaseApi } from '@/api';
 import { navigateMobileDeepLink } from '@/utils/deepLink';
+import { extractApiPaginated } from '@/utils/apiHelper';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { usePermission } from '@/composables/usePermission';
 
 const router = useRouter();
+const { authStore, canAccess } = usePermission();
+const requestScope = usePageRequestScope({ onLeave: () => clearQuery() });
 
 // 响应式数据
 const searchKeyword = ref('');
 const searchHistory = ref([]);
 const hasSearched = ref(false);
 const loading = ref(false);
-const finished = ref(false);
+const finished = ref(true);
+const loadError = ref(false);
 const refreshing = ref(false);
 const activeCategory = ref('all');
 const suggestions = ref([]);
+const pageSize = 10;
+let activeQuery = null;
 
 // 搜索结果
 const searchResults = reactive({
@@ -308,6 +319,9 @@ const getStatusClass = (status) => {
     'active': 'active',
     'inactive': 'inactive',
     'pending': 'pending',
+    'draft': 'pending',
+    'approved': 'completed',
+    'history': 'inactive',
     'completed': 'completed',
     'cancelled': 'cancelled'
   };
@@ -320,6 +334,9 @@ const getStatusLabel = (status) => {
     'active': '启用',
     'inactive': '停用',
     'pending': '待处理',
+    'draft': '草稿',
+    'approved': '已审核',
+    'history': '历史版本',
     'completed': '已完成',
     'cancelled': '已取消'
   };
@@ -360,116 +377,132 @@ const highlightSegments = (text) => {
   return segments.length ? segments : [{ text: source, highlight: false }];
 };
 
-// 执行搜索（并行调用多个后端 API，聚合结果）
-const performSearch = async (keyword) => {
-  if (!keyword.trim()) return;
+const masterStatus = status => status === 0 || status === '0' ? 'inactive'
+  : status === 1 || status === '1' ? 'active' : status ?? 'active';
+const locationPermissions = ['inventory:stock:view', 'inventory:report:view', 'purchase:receipts:view', 'purchase:orders:view'];
+const sources = [
+  { key: 'materials', permission: 'basedata:materials:view', fetch: params => baseDataApi.getMaterials(params), map: m => ({
+    type: 'material', id: m.id, title: m.name, subtitle: m.code,
+    description: m.specs || m.specification || '', status: masterStatus(m.status)
+  }) },
+  { key: 'customers', permission: 'basedata:customers:view', fetch: params => salesApi.getCustomers(params), map: c => ({
+    type: 'customer', id: c.id, title: c.name, subtitle: c.code,
+    description: c.contactPerson || '', status: masterStatus(c.status)
+  }) },
+  { key: 'suppliers', permission: 'basedata:suppliers:view', fetch: params => baseDataApi.getSuppliersList(params), map: s => ({
+    type: 'supplier', id: s.id, title: s.name, subtitle: s.code,
+    description: s.contactPerson || '', status: masterStatus(s.status)
+  }) },
+  { key: 'orders', permission: 'sales:orders:view', fetch: params => salesApi.getSalesOrders(params), map: o => ({
+    type: 'sales_order', id: o.id, title: o.orderNo || '未命名销售订单', subtitle: o.customerName || '',
+    description: o.remarks || '', status: o.status ?? 'pending'
+  }) },
+  { key: 'purchase_orders', permission: 'purchase:orders:view', fetch: params => purchaseApi.getOrders(params), map: o => ({
+    type: 'purchase_order', id: o.id, title: o.orderNo || '未命名采购订单', subtitle: o.supplierName || '',
+    description: o.remarks || '', status: o.status ?? 'pending'
+  }) },
+  { key: 'tasks', permission: 'production:tasks:view', fetch: params => productionApi.getTasks(params), map: t => ({
+    type: 'task', id: t.id, title: t.code || t.taskNo || '未命名任务', subtitle: t.productName || '',
+    description: t.remarks || '', status: t.status ?? 'pending'
+  }) },
+  { key: 'locations', permission: ['basedata:locations:view', 'basedata:materials:view', ...locationPermissions],
+    fetch: params => canAccess(locationPermissions) ? inventoryApi.getLocations(params) : baseDataApi.getLocations(params),
+    map: l => ({ type: 'location', id: l.id, title: l.name, subtitle: l.code,
+      description: l.warehouseName || '', status: masterStatus(l.status) }) },
+  { key: 'boms', permission: 'basedata:boms:view', fetch: params => baseDataApi.getBoms(params), map: b => ({
+    type: 'bom', id: b.id, title: b.productName || b.name || b.bomNo || '未命名BOM',
+    subtitle: b.productCode || b.materialCode || '', description: b.productSpecs || b.version || b.remarks || '',
+    status: b.status === 2 || b.status === '2' ? 'history' : b.approvedBy || b.approved === 1 || b.approved === true ? 'approved' : 'draft'
+  }) }
+];
 
-  hasSearched.value = true;
-  loading.value = true;
+const selectedSources = query => query?.sources.filter(source => activeCategory.value === 'all' || source.key === activeCategory.value) || [];
+const updateListState = () => {
+  const selected = selectedSources(activeQuery);
+  finished.value = selected.every(source => source.finished);
+  loadError.value = selected.some(source => source.error);
+  resultCategories.value.forEach(category => { category.count = category.key === 'all' ? totalResults.value : searchResults[category.key]?.length || 0; });
+};
 
-  // 先清空旧结果
+const clearQuery = () => {
+  activeQuery = null;
+  requestScope.invalidate();
+  loading.value = false;
+  refreshing.value = false;
+  finished.value = true;
+  loadError.value = false;
+  hasSearched.value = false;
   Object.keys(searchResults).forEach(key => { searchResults[key] = []; });
+  resultCategories.value.forEach(category => { category.count = 0; });
+};
 
-  const searchParam = { keyword, page: 1, pageSize: 10 };
-
-  try {
-    // 并行发起多个搜索请求，任一失败不影响其他
-    const [matRes, custRes, suppRes, orderRes, poRes, taskRes, locRes, bomRes] = await Promise.allSettled([
-      baseDataApi.getMaterials(searchParam),
-      salesApi.getCustomers(searchParam),
-      baseDataApi.getSuppliersList(searchParam),
-      salesApi.getSalesOrders(searchParam),
-      purchaseApi.getOrders(searchParam),
-      productionApi.getTasks(searchParam),
-      inventoryApi.getLocations(searchParam),
-      baseDataApi.getBoms(searchParam)
-    ]);
-
-    // 解析结果并统一转换格式
-    const extract = (res) => {
-      if (res.status !== 'fulfilled') return [];
-      const d = res.value?.data;
-      return d?.list || d?.rows || (Array.isArray(d) ? d : []);
-    };
-
-    searchResults.materials = extract(matRes).map(m => ({
-      type: 'material', id: m.id,
-      title: m.name, subtitle: m.code,
-      description: m.specs || m.specification || '',
-      status: m.status || 'active'
-    }));
-
-    searchResults.customers = extract(custRes).map(c => ({
-      type: 'customer', id: c.id,
-      title: c.name, subtitle: c.code,
-      description: c.contactPerson || '',
-      status: c.status || 'active'
-    }));
-
-    searchResults.suppliers = extract(suppRes).map(s => ({
-      type: 'supplier', id: s.id,
-      title: s.name, subtitle: s.code,
-      description: s.contactPerson || '',
-      status: s.status || 'active'
-    }));
-
-    searchResults.orders = extract(orderRes).map(o => ({
-      type: 'sales_order', id: o.id,
-      title: o.orderNo || '未命名销售订单',
-      subtitle: o.customerName || '',
-      description: o.remarks || '',
-      status: o.status || 'pending'
-    }));
-
-    searchResults.purchase_orders = extract(poRes).map(o => ({
-      type: 'purchase_order', id: o.id,
-      title: o.orderNo || '未命名采购订单',
-      subtitle: o.supplierName || '',
-      description: o.remarks || '',
-      status: o.status || 'pending'
-    }));
-
-    searchResults.tasks = extract(taskRes).map(t => ({
-      type: 'task', id: t.id,
-      title: t.taskNo || '未命名任务',
-      subtitle: t.productName || '',
-      description: t.remarks || '',
-      status: t.status || 'pending'
-    }));
-
-    searchResults.locations = extract(locRes).map(l => ({
-      type: 'location', id: l.id,
-      title: l.name, subtitle: l.code,
-      description: l.warehouseName || '',
-      status: l.status || 'active'
-    }));
-
-    searchResults.boms = extract(bomRes).map(b => ({
-      type: 'bom', id: b.id,
-      title: b.name || b.bomNo || '未命名BOM',
-      subtitle: b.materialCode || b.productCode || '',
-      description: b.version || b.remarks || '',
-      status: b.status || 'active'
-    }));
-    // 更新分类计数
-    resultCategories.value.forEach(category => {
-      if (category.key === 'all') {
-        category.count = totalResults.value;
-      } else {
-        category.count = searchResults[category.key]?.length || 0;
-      }
+const loadSearchPages = (query) => {
+  if (!query?.isCurrent()) return Promise.resolve();
+  if (query.pending) return query.pending;
+  const requested = selectedSources(query).filter(source => !source.finished && canAccess(source.permission));
+  if (!requested.length) { loading.value = false; refreshing.value = false; updateListState(); return Promise.resolve(); }
+  loading.value = true;
+  loadError.value = false;
+  query.pending = (async () => {
+    const results = await Promise.allSettled(requested.map(source => source.fetch({
+      keyword: query.keyword, search: query.keyword, page: source.page, pageSize, limit: pageSize
+    })));
+    if (!query.isCurrent()) return;
+    results.forEach((result, index) => {
+      const source = requested[index];
+      source.error = result.status !== 'fulfilled';
+      if (source.error) return;
+      const parsed = extractApiPaginated(result.value, { totalFallback: -1 });
+      const previous = searchResults[source.key];
+      const seen = new Set(previous.map(item => String(item.id)));
+      const additions = parsed.list.map(source.map).filter(item => {
+        if (item.id == null) return true;
+        const key = String(item.id);
+        if (seen.has(key)) return false;
+        seen.add(key); return true;
+      });
+      searchResults[source.key] = previous.concat(additions);
+      source.received += parsed.list.length;
+      source.finished = parsed.list.length === 0 || (source.page > 1 && additions.length === 0) ||
+        (Number.isFinite(parsed.total) && parsed.total >= 0
+          ? source.received >= parsed.total
+          : parsed.list.length < (Number(parsed.pageSize) || pageSize));
+      source.page++;
     });
+    if (results.some(result => result.status === 'fulfilled')) addToHistory(query.keyword);
+  })().catch(() => {
+    if (query.isCurrent()) {
+      requested.forEach(source => { source.error = true; });
+      showToast('搜索失败，请重试');
+    }
+  }).finally(() => {
+    query.pending = null;
+    if (query.isCurrent()) {
+      loading.value = false;
+      refreshing.value = false;
+      updateListState();
+    }
+  });
+  return query.pending;
+};
 
-    // 添加到搜索历史
-    addToHistory(keyword);
-
-  } catch (error) {
-    console.error('搜索失败:', error);
-    showToast('搜索失败，请重试');
-  } finally {
-    loading.value = false;
-    finished.value = true;
-  }
+// Every result and continuation page belongs to one keyword and login session.
+const performSearch = (keyword) => {
+  const normalized = String(keyword || '').trim();
+  if (!normalized) return Promise.resolve();
+  if (activeQuery?.keyword === normalized && activeQuery.pending) return activeQuery.pending;
+  clearQuery();
+  hasSearched.value = true;
+  activeCategory.value = 'all';
+  const pageCurrent = requestScope.start('search');
+  const generation = authStore.getSessionGeneration?.();
+  const query = { keyword: normalized, pending: null,
+    sources: sources.filter(source => canAccess(source.permission)).map(source => ({ ...source, page: 1, received: 0, finished: false, error: false })),
+    isCurrent: () => pageCurrent() && activeQuery === query && generation === authStore.getSessionGeneration?.()
+  };
+  activeQuery = query;
+  if (!query.sources.length) showToast('当前账号没有可搜索的业务权限');
+  return loadSearchPages(query);
 };
 
 // 事件处理
@@ -483,7 +516,7 @@ const handleSearch = () => {
 
 const handleClear = () => {
   searchKeyword.value = '';
-  hasSearched.value = false;
+  clearQuery();
   activeCategory.value = 'all';
   Object.keys(searchResults).forEach(key => {
     searchResults[key] = [];
@@ -514,6 +547,7 @@ const selectSuggestion = (suggestion) => {
 
 const selectCategory = (category) => {
   activeCategory.value = category;
+  updateListState();
 };
 
 const viewDetail = (item) => {
@@ -527,24 +561,17 @@ const viewDetail = (item) => {
 };
 
 const onRefresh = () => {
-  refreshing.value = true;
-  performSearch(searchKeyword.value).finally(() => {
-    refreshing.value = false;
-  });
+  clearQuery();
+  const pending = performSearch(searchKeyword.value);
+  refreshing.value = !!activeQuery?.pending;
+  return pending;
 };
 
-const onLoad = () => {
-  // 加载更多结果
-  loading.value = true;
-  setTimeout(() => {
-    loading.value = false;
-    finished.value = true;
-  }, 1000);
-};
+const onLoad = () => loadSearchPages(activeQuery);
 
 // 搜索建议（基于搜索历史 + 热门搜索关键词）
 const getSuggestions = (keyword) => {
-  const history = getSearchHistory();
+  const history = searchHistory.value;
   const combined = [...history, ...hotSearches.value];
   const unique = [...new Set(combined)];
   suggestions.value = unique.filter(item =>
@@ -554,36 +581,39 @@ const getSuggestions = (keyword) => {
 
 // 历史记录管理
 const addToHistory = (keyword) => {
-  const history = getSearchHistory();
+  const history = searchHistory.value;
   const filtered = history.filter(item => item !== keyword);
   filtered.unshift(keyword);
   const limited = filtered.slice(0, 10);
 
-  localStorage.setItem('global_search_history', JSON.stringify(limited));
+  try { localStorage.setItem(historyKey(), JSON.stringify(limited)); } catch { /* Memory history remains usable. */ }
   searchHistory.value = limited;
 };
 
 const getSearchHistory = () => {
   try {
-    const history = localStorage.getItem('global_search_history');
-    return history ? JSON.parse(history) : [];
+    const history = JSON.parse(localStorage.getItem(historyKey()));
+    return Array.isArray(history) ? history.filter(item => typeof item === 'string').slice(0, 10) : [];
   } catch {
     return [];
   }
 };
 
+const historyKey = () => `global_search_history:${authStore.userId ?? authStore.user?.id ?? authStore.username ?? 'session'}`;
+
 const clearHistory = async () => {
+  const isCurrent = requestScope.start('history-clear');
+  const key = historyKey();
   try {
-    const result = await showConfirmDialog({
+    await showConfirmDialog({
       title: '确认清空',
       message: '确定要清空搜索历史吗？'
     });
 
-    if (result === 'confirm') {
-      localStorage.removeItem('global_search_history');
-      searchHistory.value = [];
-      showToast('已清空搜索历史');
-    }
+    if (!isCurrent() || key !== historyKey()) return;
+    try { localStorage.removeItem(key); } catch { /* Memory history still clears. */ }
+    searchHistory.value = [];
+    showToast('已清空搜索历史');
   } catch {
     // 用户取消
   }
@@ -591,16 +621,18 @@ const clearHistory = async () => {
 
 // 监听搜索关键词变化
 watch(searchKeyword, (newVal) => {
+  clearQuery();
   if (newVal) {
     getSuggestions(newVal);
   } else {
     suggestions.value = [];
     hasSearched.value = false;
   }
-});
+}, { flush: 'sync' });
 
 // 初始化
 onMounted(() => {
+  try { localStorage.removeItem('global_search_history'); } catch { /* Legacy history is no longer read. */ }
   searchHistory.value = getSearchHistory();
 });
 </script>

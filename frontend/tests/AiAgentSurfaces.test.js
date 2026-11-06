@@ -293,12 +293,12 @@ describe('desktop AI entry points', () => {
     expect(drawer.text()).not.toContain('已执行完毕');
     expect(useAiAgentStore().receiptLogs).toHaveLength(1);
     expect(useAiAgentStore().receiptLogs[0].mutationDetail.target).toBe('PR-42');
-    const action = drawer.findAll('.ai-result-actions button')[0];
-    await action.trigger('click');
-    expect(mocks.push).toHaveBeenCalledWith({
-      path: '/purchase/requisitions',
-      query: { requisitionId: 42, keyword: 'PR-42' },
-    });
+    expect(
+      drawer.findAll('.ai-result-actions button').some((button) => button.text().includes('前往'))
+    ).toBe(false);
+    await drawer.get('.ai-workbench-action').trigger('click');
+    expect(mocks.push).toHaveBeenCalledWith('/basedata/ai-agent');
+    expect(useAiAgentStore().currentWorkbenchData.result.data.requisitionId).toBe(42);
   });
 
   test('clearing from either surface removes the shared conversation and cancels its late result', async () => {

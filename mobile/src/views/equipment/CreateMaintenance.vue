@@ -48,7 +48,7 @@
   import { Button, Cell, CellGroup, Empty, Field, Form, NavBar, Picker, Popup, Search, showToast } from 'vant'
   import dayjs from 'dayjs'
   import { equipmentApi } from '@/api'
-  import { extractApiList } from '@/utils/apiHelper'
+  import { collectApiPages } from '@/utils/apiHelper'
   import { useAuthStore } from '@/stores/auth'
 
   const router = useRouter()
@@ -106,9 +106,9 @@
     equipmentLoading.value = true
     equipmentError.value = ''
     try {
-      const response = await equipmentApi.getList({ keyword: keyword.value || undefined, pageSize: 50 })
+      const rows = await collectApiPages(params => equipmentApi.getList(params), { keyword: keyword.value || undefined, pageSize: 50 }, () => active && request === equipmentRequest)
       if (!active || request !== equipmentRequest) return
-      equipments.value = extractApiList(response)
+      equipments.value = rows
     } catch {
       if (!active || request !== equipmentRequest) return
       equipments.value = []

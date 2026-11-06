@@ -29,6 +29,8 @@ const reconciliationController = require('../../src/controllers/business/finance
 const expenseController = require('../../src/controllers/business/finance/expenseController');
 const { ResponseHandler } = require('../../src/utils/responseHandler');
 const ScopeGuard = require('../../src/authorization/ScopeGuard');
+const SalaryService = require('../../src/services/business/hr/salaryService');
+const EquipmentLifecycle = require('../../src/services/business/EquipmentRecordLifecycleService');
 
 const nativePool = mysql.createPool({
   ...config.connection,
@@ -56,6 +58,11 @@ const tables = [
   'budget_details',
   'budget_execution',
   'cost_centers',
+  'hr_employees',
+  'hr_salary_records',
+  'equipment',
+  'equipment_maintenance',
+  'audit_logs',
 ];
 const prefix = `audit_cash_${process.pid}_${Date.now()}_`;
 const names = Object.fromEntries(tables.map((table) => [table, prefix + table]));
@@ -113,7 +120,7 @@ const body = {
   bankAccountId: 2,
   fromAccountId: 2,
   toAccountId: 3,
-  transactionType: 'income',
+  transactionType: '存款',
   transactionDate: '2026-11-04',
   amount: '10.01',
   description: '现金边界审计',
@@ -188,7 +195,7 @@ beforeEach(async () => {
     [names.gl_accounts]
   );
   await nativePool.query(
-    "INSERT INTO ?? (id, transaction_number, bank_account_id, transaction_date, transaction_type, amount, status, created_by, is_reconciled) VALUES (11, 'BANK-11', 2, '2026-11-04', 'income', 1.01, 'draft', 7, 0)",
+    "INSERT INTO ?? (id, transaction_number, bank_account_id, transaction_date, transaction_type, amount, status, created_by, is_reconciled) VALUES (11, 'BANK-11', 2, '2026-11-04', '存款', 1.01, 'draft', 7, 0)",
     [names.bank_transactions]
   );
   await nativePool.query(
@@ -217,6 +224,105 @@ afterAll(async () => {
   } finally {
     await nativePool.end();
   }
+});
+
+describe.each([endpoints[0], endpoints[1]])('$label stores accepted aliases in the real bank ENUM', (endpoint) => {
+  test.each([
+    ['income', '存款'], ['deposit', '存款'], ['收入', '存款'],
+    ['expense', '取款'], ['withdrawal', '取款'], ['支出', '取款'],
+    ['transfer_in', '转入'], ['transfer_out', '转出'], ['interest', '利息'], ['fee', '费用'],
+  ])('%s is saved and returned as %s', async (input, expected) => {
+    const response = await write(endpoint, { transactionType: input });
+    expect(response.status).toBe(endpoint.method === 'put' ? 200 : 201);
+    const [[journal]] = await nativePool.query(
+      `SELECT transaction_type, status FROM ?? WHERE ${endpoint.method === 'put' ? 'id=?' : 'transaction_number=?'}`,
+      [names.bank_transactions, endpoint.method === 'put' ? 11 : 'INPUT-1']
+    );
+    expect(journal).toEqual({ transaction_type: expected, status: 'draft' });
+    const savedResponse = response.body.data.data || response.body.data;
+    expect(savedResponse.transactionType).toBe(expected);
+  });
+
+  test.each(['unknown', 'transfer', 'other', true, { type: 'income' }])(
+    'unsupported or directionless type %p is a business 400 without writes', async (transactionType) => {
+      const before = await snapshot();
+      const response = await write(endpoint, { transactionType });
+      expect(response.status).toBe(400);
+      expect(await snapshot()).toEqual(before);
+    }
+  );
+});
+
+test('a second salary segregation failure rolls back the first real posted voucher and the whole batch can then commit once', async () => {
+  await nativePool.query(
+    "INSERT INTO ?? (id, account_code, account_name, account_type, is_debit, is_active, currency_code, has_customer, has_supplier, has_employee, has_department, has_project) VALUES (105, 'EMPLOYEE_PAYABLE', '应付薪酬', '负债', 0, 1, 'CNY', 0, 0, 1, 0, 0)",
+    [names.gl_accounts]
+  );
+  await nativePool.query(
+    "INSERT INTO ?? (id,employee_no,name,employment_status) VALUES (51,'AUD-SAL-51','测试员工甲','active'),(52,'AUD-SAL-52','测试员工乙','active')",
+    [names.hr_employees]
+  );
+  await nativePool.query(
+    "INSERT INTO ?? (id,employee_id,period,gross_salary,status,calculated_by) VALUES (71,51,'2026-11',1.01,'draft',7),(72,52,'2026-11',2.02,'draft',8)",
+    [names.hr_salary_records]
+  );
+  const salarySnapshot = async () => (await nativePool.query(
+    'SELECT id,status,gl_entry_id,approved_by,approved_at FROM ?? ORDER BY id', [names.hr_salary_records]
+  ))[0];
+  const before = await salarySnapshot();
+  await expect(SalaryService.batchConfirmAndPost('2026-11', 8)).rejects.toThrow('核算人与财务确认人必须分离');
+  expect(await salarySnapshot()).toEqual(before);
+  const [[rolledBack]] = await nativePool.query('SELECT COUNT(*) AS count FROM ??', [names.gl_entries]);
+  expect(Number(rolledBack.count)).toBe(0);
+  expect(acquired.some(connection => [...connection.query.mock.calls, ...connection.execute.mock.calls]
+    .some(([sql]) => /INSERT\s+INTO\s+gl_entries\b/i.test(sql)))).toBe(true);
+  expect(acquired[0].rollback).toHaveBeenCalledTimes(1);
+  expect(acquired[0].commit).not.toHaveBeenCalled();
+  await nativePool.query('UPDATE ?? SET calculated_by=7 WHERE id=72', [names.hr_salary_records]);
+  const result = await SalaryService.batchConfirmAndPost('2026-11', 8);
+  expect(result.results.map(row => row.salaryId)).toEqual([71, 72]);
+  expect(result.count).toBe(2);
+  expect((await salarySnapshot()).every(row => row.status === 'approved' && row.approved_by === 8 && row.gl_entry_id)).toBe(true);
+  const [entries] = await nativePool.query('SELECT document_number,is_posted,status,created_by FROM ?? ORDER BY document_number', [names.gl_entries]);
+  expect(entries).toEqual([
+    { document_number: 'SAL-71', is_posted: 1, status: 'posted', created_by: 8 },
+    { document_number: 'SAL-72', is_posted: 1, status: 'posted', created_by: 8 },
+  ]);
+  expect(await SalaryService.batchConfirmAndPost('2026-11',8)).toEqual({ count: 0, results: [] });
+  const [[replayed]] = await nativePool.query('SELECT COUNT(*) AS count FROM ??', [names.gl_entries]);
+  expect(Number(replayed.count)).toBe(2);
+});
+
+test('equipment start rejects an earlier next maintenance day and a valid transition commits with an audit in real MySQL', async () => {
+  await nativePool.query("INSERT INTO ?? (id,code,name,status) VALUES (61,'AUD-EQ-61','测试设备','normal')", [names.equipment]);
+  await nativePool.query(
+    "INSERT INTO ?? (id,equipment_id,maintenance_type,maintenance_date,status) VALUES (81,61,'routine','2026-11-04','pending')",
+    [names.equipment_maintenance]
+  );
+  const req = { user: { id: 8, username: 'cash_reviewer' }, method: 'PUT', originalUrl: '/api/equipment/maintenance/81', headers: {} };
+  const execute = async body => {
+    const connection = await openConnection();
+    try {
+      await connection.beginTransaction();
+      const result = await EquipmentLifecycle.updateRecord(connection, 'maintenance', 81, body, req);
+      await connection.commit();
+      return result;
+    } catch (error) { await connection.rollback(); throw error; }
+    finally { connection.release(); }
+  };
+  const start = { status: 'in_progress', expected_status: 'pending', maintenance_staff: '测试维修员', next_maintenance_date: '2026-11-03' };
+  await expect(execute(start)).rejects.toMatchObject({ httpStatus: 400, errorCode: 'VALIDATION_ERROR' });
+  const [[unchanged]] = await nativePool.query('SELECT status,next_maintenance_date FROM ?? WHERE id=81', [names.equipment_maintenance]);
+  expect(unchanged).toEqual({ status: 'pending', next_maintenance_date: null });
+  const [[noAudit]] = await nativePool.query('SELECT COUNT(*) AS count FROM ??', [names.audit_logs]);
+  expect(Number(noAudit.count)).toBe(0);
+  const result = await execute({ ...start, next_maintenance_date: '2026-11-05' });
+  expect(result.status).toBe('in_progress');
+  const [[record]] = await nativePool.query('SELECT status,next_maintenance_date FROM ?? WHERE id=81', [names.equipment_maintenance]);
+  expect(record).toEqual({ status: 'in_progress', next_maintenance_date: '2026-11-05' });
+  const [[audit]] = await nativePool.query('SELECT user_id,entity_type,entity_id FROM ??', [names.audit_logs]);
+  expect(audit).toEqual({ user_id: 8, entity_type: 'equipment_maintenance', entity_id: '81' });
+  await expect(execute({ ...start, next_maintenance_date: '2026-11-05' })).rejects.toMatchObject({ httpStatus: 409, errorCode: 'CONFLICT' });
 });
 
 describe.each(endpoints)('$label validates raw HTTP values through its real model', (endpoint) => {

@@ -67,7 +67,8 @@ async function normalizeRequisitionMaterials(connection, items) {
     const code = item.material_code ?? item.materialCode ?? item.code;
     const [materials] = await connection.query(
       `SELECT m.id, m.code, m.name, m.specs, m.unit_id, u.name AS unit
-         FROM materials m LEFT JOIN units u ON u.id = m.unit_id AND u.deleted_at IS NULL
+         FROM materials m
+         LEFT JOIN units u ON u.id = m.unit_id AND u.status = 1 AND u.deleted_at IS NULL
         WHERE ${id ? 'm.id = ?' : 'm.code = ?'} AND m.deleted_at IS NULL AND m.status = 1 LIMIT 1`,
       [id || code || null]
     );
@@ -86,6 +87,11 @@ async function normalizeRequisitionMaterials(connection, items) {
       const safeDisplayCode = displayCode || '未知';
       throw purchaseValidationError(
         `申请单中的物料编码“${safeDisplayCode}”已不存在或已停用，请编辑申请单后重新选择有效物料。`
+      );
+    }
+    if (typeof material.unit !== 'string' || !material.unit.trim()) {
+      throw purchaseValidationError(
+        `申请单中的物料编码“${material.code}”的计量单位未设置、不存在或已停用，请维护物料与计量单位档案后重新选择。`
       );
     }
     result.push({

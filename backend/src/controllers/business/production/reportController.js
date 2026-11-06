@@ -145,7 +145,7 @@ exports.getReportSummary = async (req, res) => {
  */
 exports.getReportDetail = async (req, res) => {
   try {
-    const { page = 1, pageSize = 10, taskId, operator, startDate, endDate } = req.query;
+    const { page = 1, pageSize = 10, taskId, operator, startDate, endDate, keyword } = req.query;
     const pagination = parsePagination(page, pageSize, {
       defaultPageSize: 10,
       maxPageSize: 100,
@@ -171,6 +171,16 @@ exports.getReportDetail = async (req, res) => {
       params.push(`%${operator}%`);
     }
 
+    const search = String(keyword || '')
+      .trim()
+      .slice(0, 200);
+    if (search) {
+      conditions.push(
+        '(pr.report_no LIKE ? OR pt.code LIKE ? OR m.code LIKE ? OR m.name LIKE ? OR pr.operator_name LIKE ?)'
+      );
+      params.push(...Array(5).fill(`%${search}%`));
+    }
+
     if (startDate) {
       conditions.push('DATE(pr.report_time) >= ?');
       params.push(startDate);
@@ -193,16 +203,18 @@ exports.getReportDetail = async (req, res) => {
       `SELECT COUNT(*) as count
        FROM production_reports pr
        JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
+       LEFT JOIN materials m ON pt.product_id = m.id
        ${scope.join || ''}
        ${whereClause}`,
       params
     );
 
     const query = `
-      SELECT pr.*, pt.code as task_code, m.name as product_name
+      SELECT pr.*, pt.code as task_code, m.code as product_code, m.name as product_name, u.name as unit
       FROM production_reports pr
       JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
       LEFT JOIN materials m ON pt.product_id = m.id
+      LEFT JOIN units u ON m.unit_id = u.id
       ${scope.join || ''}
       ${whereClause}
       ORDER BY pr.report_time DESC, pr.created_at DESC

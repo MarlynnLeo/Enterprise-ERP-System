@@ -34,7 +34,7 @@
         </div>
 
         <div class="error-feedback">
-          <Button type="default" size="small" @click="handleFeedback">
+          <Button type="default" size="small" :loading="feedbackBusy" @click="handleFeedback">
             反馈问题
           </Button>
         </div>
@@ -46,10 +46,13 @@
 </template>
 
 <script setup>
-import { ref, onErrorCaptured, onMounted, onBeforeUnmount } from 'vue'
+import { ref, nextTick, onErrorCaptured, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-import { Icon, Button, showToast, showDialog } from 'vant'
+import { Icon, Button, showToast, showConfirmDialog } from 'vant'
+import { systemApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { reloadForStaleResources } from '@/utils/staleResources'
 
 const props = defineProps({
   showDetails: {
@@ -72,6 +75,7 @@ const props = defineProps({
 
 const emit = defineEmits(['error', 'retry', 'reload'])
 const router = useRouter()
+const authStore = useAuthStore()
 
 const hasError = ref(false)
 const errorTitle = ref('')
@@ -80,8 +84,8 @@ const errorDetails = ref('')
 const showDetailsExpanded = ref(false)
 const retrying = ref(false)
 const errorInfo = ref(null)
-
-const CHUNK_RELOAD_KEY = 'chunk_load_reload_attempted_v2'
+const feedbackBusy = ref(false)
+let disposed = false
 
 const getErrorMessage = (error) => String(error?.message || error || '')
 
@@ -89,13 +93,6 @@ const isChunkLoadError = (error) => {
   const message = getErrorMessage(error)
   return error?.name === 'ChunkLoadError' ||
     /Failed to fetch dynamically imported module|Importing a module script failed|Unable to preload CSS|Loading chunk/i.test(message)
-}
-
-const reloadForStaleChunk = () => {
-  if (sessionStorage.getItem(CHUNK_RELOAD_KEY)) return false
-  sessionStorage.setItem(CHUNK_RELOAD_KEY, 'true')
-  window.location.reload()
-  return true
 }
 
 const isNetworkLikeError = (error) => {
@@ -117,7 +114,7 @@ const isIgnorableGlobalError = (error) => {
 }
 
 const handleError = (error, info) => {
-  if (isChunkLoadError(error) && reloadForStaleChunk()) {
+  if (isChunkLoadError(error) && reloadForStaleResources()) {
     return
   }
 
@@ -127,10 +124,10 @@ const handleError = (error, info) => {
   if (isChunkLoadError(error)) {
     errorTitle.value = '资源加载失败'
     errorMessage.value = '页面资源可能仍是旧缓存，请刷新页面重试'
-  } else if (error.name === 'NetworkError') {
+  } else if (error?.name === 'NetworkError') {
     errorTitle.value = '网络连接错误'
     errorMessage.value = '网络连接异常，请检查网络设置后重试'
-  } else if (error.message?.includes('timeout')) {
+  } else if (getErrorMessage(error).includes('timeout')) {
     errorTitle.value = '请求超时'
     errorMessage.value = '请求处理时间过长，请稍后重试'
   } else {
@@ -157,14 +154,14 @@ const toggleDetails = () => {
 }
 
 const handleRetry = async () => {
+  if (retrying.value || disposed) return
   retrying.value = true
 
   try {
-    emit('retry')
-    await new Promise((resolve) => setTimeout(resolve, 100))
     hasError.value = false
     errorInfo.value = null
-    showToast('重试成功')
+    emit('retry')
+    await nextTick()
   } catch (error) {
     console.error('Retry failed:', error)
     hasError.value = true
@@ -188,18 +185,32 @@ const handleGoBack = () => {
 }
 
 const handleFeedback = async () => {
+  if (feedbackBusy.value || disposed) return
+  if (!authStore.isAuthenticated || !authStore.profileLoaded) return showToast('请登录后再提交问题反馈')
+  feedbackBusy.value = true
+  const generation = authStore.getSessionGeneration?.()
+  const issue = {
+    type: 'mobile_feedback',
+    message: getApiErrorMessage(errorInfo.value?.error, errorMessage.value || props.fallbackMessage),
+    name: String(errorInfo.value?.error?.name || 'Error').slice(0, 80),
+    url: window.location.pathname,
+    source: 'mobile-manual-feedback'
+  }
+  const isCurrent = () => !disposed && generation === authStore.getSessionGeneration?.()
   try {
-    await showDialog({
+    try { await showConfirmDialog({
       title: '问题反馈',
-      message: '错误信息已收集，是否发送反馈？',
+      message: '是否将当前页面的问题反馈给管理员？',
       confirmButtonText: '发送',
       cancelButtonText: '取消'
-    })
-    showToast('反馈已发送，感谢您的反馈')
+    }) } catch { return }
+    if (!isCurrent() || !authStore.isAuthenticated || !authStore.profileLoaded) return
+    await systemApi.reportClientError(issue)
+    if (isCurrent()) showToast('问题反馈已提交')
   } catch (error) {
-    if (error !== 'cancel') {
-      console.error('Send feedback failed:', error)
-    }
+    if (isCurrent()) showToast(getApiErrorMessage(error, '反馈提交失败，请重试'))
+  } finally {
+    feedbackBusy.value = false
   }
 }
 
@@ -232,6 +243,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('error', handleGlobalError)
   window.removeEventListener('unhandledrejection', handleUnhandledRejection)
 })

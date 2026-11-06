@@ -101,11 +101,16 @@ module.exports = {
 
   async getExpiring(req, res) {
     try {
-      const data = await EmployeeSkillService.getExpiringSkills(Number(req.query.days) || 30, req);
+      const data = await EmployeeSkillService.getExpiringSkills(req.query.days ?? 30, req);
       ResponseHandler.success(res, data);
     } catch (error) {
       logger.error('获取到期技能失败:', error);
-      ResponseHandler.error(res, '获取失败');
+      ResponseHandler.error(
+        res,
+        error.message || '获取失败',
+        error.code || 'SERVER_ERROR',
+        error.statusCode || 500
+      );
     }
   },
 };

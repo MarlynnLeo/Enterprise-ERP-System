@@ -250,13 +250,23 @@ test.each(['check_bom_stock_feasibility', 'query_product_cost_analysis'])(
 test('real report controller SQL preserves scope, soft deletion and filters through AI adapter', async () => {
   const db = new DatabaseSync(':memory:');
   try {
-    db.exec(`CREATE TABLE materials (id INTEGER PRIMARY KEY, name TEXT);
+    db.exec(`CREATE TABLE units (id INTEGER PRIMARY KEY, name TEXT);
+      CREATE TABLE materials (id INTEGER PRIMARY KEY, code TEXT, name TEXT, unit_id INTEGER);
       CREATE TABLE production_tasks (id INTEGER PRIMARY KEY, product_id INTEGER, code TEXT, department_id INTEGER, deleted_at TEXT);
-      CREATE TABLE production_reports (id INTEGER PRIMARY KEY, task_id INTEGER, operator_name TEXT, report_time TEXT, created_at TEXT);
-      INSERT INTO materials VALUES (1, '产品');
+      CREATE TABLE production_reports (id INTEGER PRIMARY KEY, report_no TEXT, task_id INTEGER, operator_name TEXT, report_time TEXT, created_at TEXT);
+      INSERT INTO units VALUES (1, '个');
+      INSERT INTO materials VALUES (1, 'P-1', '产品', 1);
       INSERT INTO production_tasks VALUES (1,1,'TASK-A',25,NULL),(2,1,'TASK-B',26,NULL),(3,1,'TASK-DELETED',25,'2026-11-02');
-      INSERT INTO production_reports VALUES (1,1,'Alice','2026-11-03','2026-11-03'),(2,2,'Alice','2026-11-03','2026-11-03'),(3,3,'Alice','2026-11-03','2026-11-03'),(4,1,'Bob','2026-11-03','2026-11-03');`);
-    pool.query.mockImplementation(async (sql, params = []) => [db.prepare(sql).all(...params)]);
+      INSERT INTO production_reports VALUES (1,'REPORT-1',1,'Alice','2026-11-03','2026-11-03'),(2,'REPORT-2',2,'Alice','2026-11-03','2026-11-03'),(3,'REPORT-3',3,'Alice','2026-11-03','2026-11-03'),(4,'REPORT-4',1,'Bob','2026-11-03','2026-11-03');`);
+    const sqlErrors = [];
+    pool.query.mockImplementation(async (sql, params = []) => {
+      try {
+        return [db.prepare(sql).all(...params)];
+      } catch (error) {
+        sqlErrors.push({ sql, message: error.message });
+        throw error;
+      }
+    });
     ScopeGuard.applyListScope.mockImplementation(async (req, policy, options) => {
       expect(req.authzScope.departmentId).toBe(25);
       expect(policy).toBe('production_task');
@@ -267,10 +277,21 @@ test('real report controller SQL preserves scope, soft deletion and filters thro
       { operator: 'Alice' },
       request
     );
+    expect(sqlErrors).toEqual([]);
     expect(result.success).toBe(true);
     expect(result.data).toMatchObject({
       total: 1,
-      list: [{ id: 1, taskCode: 'TASK-A', operatorName: 'Alice' }],
+      list: [{ id: 1, taskCode: 'TASK-A', operatorName: 'Alice', reportNo: 'REPORT-1', productCode: 'P-1', unit: '个' }],
+    });
+    const searched = await Agent.executeTool(
+      'query_production_reporting',
+      { operator: 'Alice', keyword: 'REPORT-1' },
+      request
+    );
+    expect(sqlErrors).toEqual([]);
+    expect(searched).toMatchObject({
+      success: true,
+      data: { total: 1, list: [{ id: 1, taskCode: 'TASK-A', operatorName: 'Alice' }] },
     });
   } finally {
     db.close();

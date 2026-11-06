@@ -397,6 +397,15 @@
           ></el-input-number>
         </el-form-item>
         <SettlementCurrencyInfo :form="paymentForm" :retry-notice="settlementRetryNotice" />
+        <PaymentApprovalField
+          v-model="paymentForm.approvalId"
+          :invoice-id="paymentForm.invoiceId"
+          :amount="paymentForm.amount"
+          :currency-code="paymentForm.currencyCode"
+          :exchange-rate="paymentForm.exchangeRate"
+          :active="paymentDialogVisible"
+          :disabled="savePaymentLoading"
+        />
         <el-form-item label="付款方式" prop="paymentMethod">
           <el-select
             v-model="paymentForm.paymentMethod"
@@ -522,6 +531,7 @@ import BankAccountFeedback from '../components/BankAccountFeedback.vue';
 import VoucherDetailModal from '../gl/entries/VoucherDetailModal.vue';
 import { loadSettlementBankAccounts } from '../components/loadSettlementBankAccounts';
 import SettlementCurrencyInfo from '../components/SettlementCurrencyInfo.vue';
+import PaymentApprovalField from '../components/PaymentApprovalField.vue';
 import { formatSettlementAmount, matchingSettlementBanks, settlementCurrency, settlementCurrencyFields, settlementValidationError } from '../components/settlementCurrency';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
@@ -828,6 +838,7 @@ const paymentForm = reactive({
   balanceValue: 0,
   paymentDate: formatLocalDate(new Date()),
   amount: 0,
+  approvalId: null,
   paymentMethod: 'bank_transfer',
   bankAccountId: null,
   notes: '',
@@ -1288,6 +1299,7 @@ const handleRecordPayment = (row) => {
   paymentForm.balance = formatSettlementAmount(balance, paymentForm);
   paymentForm.balanceValue = balance;
   paymentForm.amount = balance;
+  paymentForm.approvalId = null;
   paymentForm.paymentMethod = 'bank_transfer';
   paymentForm.bankAccountId = null;
   paymentForm.paymentDate = formatLocalDate(new Date());
@@ -1324,6 +1336,7 @@ const savePayment = async () => {
       paymentMethod: paymentForm.paymentMethod,
       bankAccountId: paymentForm.bankAccountId,
       notes: paymentForm.notes,
+      ...(paymentForm.approvalId ? { approvalId: paymentForm.approvalId } : {}),
     };
 
     const response = await settlementRequest.submit(

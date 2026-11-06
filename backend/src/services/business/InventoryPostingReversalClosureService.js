@@ -268,9 +268,19 @@ class InventoryPostingReversalClosureService {
       const result = await this.reverseOutboundGLEntries(
         connection,
         sourceNo,
-        actor.id || actor.label || 'system'
+        actor.id || actor.label || 'system',
+        {
+          outbound,
+          postingDocumentIds: context.outboundPostingGroup?.approvedIds || [
+            context.originalPostingDocumentId,
+          ],
+        }
       );
       financeReversal.reversedCount += result.reversedCount;
+      if (result.deferredProductionCost) {
+        financeReversal.deferredProductionCosts ||= [];
+        financeReversal.deferredProductionCosts.push(result.deferredProductionCost);
+      }
     }
     return {
       sourceType: context.sourceType,
@@ -370,13 +380,32 @@ class InventoryPostingReversalClosureService {
     return [...ids];
   }
 
-  static async reverseOutboundGLEntries(connection, outboundNo, operator) {
+  static async reverseOutboundGLEntries(
+    connection,
+    outboundNo,
+    operator,
+    productionIssueContext = {}
+  ) {
     const entries = await this.findRelatedCostEntries(connection, {
       sourceType: 'outbound',
       sourceNo: outboundNo,
     });
     if (!entries.length) {
-      throw new Error(`出库单 ${outboundNo} 没有可冲销的有效财务凭证，已阻止反审核`);
+      const deferredProductionCost =
+        await require('./ProductionIssueReversalAccountingService').verifyDeferredCost(connection, {
+          ...productionIssueContext,
+          sourceNo: outboundNo,
+        });
+      if (deferredProductionCost) {
+        return { reversedCount: 0, errors: [], deferredProductionCost };
+      }
+      throw Object.assign(
+        new Error(`出库单 ${outboundNo} 没有可冲销的有效财务凭证，已阻止反审核`),
+        {
+          code: 'INVENTORY_COST_VOUCHER_REQUIRED',
+          statusCode: 409,
+        }
+      );
     }
     const financeModel = require('../../models/finance');
     const today = currentDateString();
@@ -699,7 +728,13 @@ class InventoryPostingReversalClosureService {
       originalPostingDocumentId,
     });
     if (!entries.length && requireExisting) {
-      throw new Error(`来源单 ${sourceNo || '当前单据'} 没有可冲销的有效财务凭证，已阻止反审核`);
+      throw Object.assign(
+        new Error(`来源单 ${sourceNo || '当前单据'} 没有可冲销的有效财务凭证，已阻止反审核`),
+        {
+          code: 'INVENTORY_COST_VOUCHER_REQUIRED',
+          statusCode: 409,
+        }
+      );
     }
     const results = [];
     for (const entry of entries) {

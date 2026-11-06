@@ -58,7 +58,7 @@ router.post(
 // 审核8D报告（初审 + 结案审核共用，权限独立）
 router.post(
   '/:id/review',
-  requirePermission('quality:8d:update'),
+  requirePermission('quality:8d:approve'),
   eightDReportController.reviewReport
 );
 

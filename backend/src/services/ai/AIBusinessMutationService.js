@@ -8,12 +8,19 @@ const { getRequestActorLabel } = require('../../utils/userUtils');
 const { logger } = require('../../utils/logger');
 const { releaseTransactionConnection } = require('../../utils/transactionConnection');
 const {
+  resolveCloneReference,
+  deriveCloneAdjustments,
+  loadCloneWireLengthContext,
+  nextCloneCode,
+} = require('./AIMaterialCloneResolver');
+const {
   requireMaterial,
   resolveProductWithBom,
   findBomDetailItem,
   fetchBomDetails,
   findReferenceComponent,
   withoutDetailTree,
+  replaceBomDetails,
   materialView,
   lineView,
   invalid,
@@ -26,7 +33,8 @@ async function mutateBom(type, args, context, change) {
   const { product, bomId } = await resolveProductWithBom(
     args.productKeyword,
     context.connection,
-    true
+    true,
+    args.bomId
   );
   let receipt;
   const saved = await bomService.mutateBom(
@@ -66,7 +74,9 @@ async function mutateBom(type, args, context, change) {
 const mutations = {
   async cloneMaterialAndBom(args, context) {
     const connection = context.connection;
-    const source = await requireMaterial(args.sourceProductKeyword, connection, true);
+    const reference =
+      context.cloneReference || (await resolveCloneReference(args, context, { lock: true }));
+    const source = reference.source;
     const [sources] = await connection.query(
       'SELECT * FROM materials WHERE id = ? AND status = 1 AND deleted_at IS NULL FOR SHARE',
       [source.id]
@@ -74,11 +84,11 @@ const mutations = {
     if (!sources.length) invalid('参考物料不存在或已停用');
     const sourceMaterial = sources[0];
     const [boms] = await connection.query(
-      'SELECT * FROM bom_masters WHERE product_id = ? AND status = 1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 1 FOR SHARE',
-      [source.id]
+      'SELECT * FROM bom_masters WHERE id = ? AND product_id = ? AND (status = 1 OR approved_by IS NOT NULL) AND deleted_at IS NULL FOR SHARE',
+      [reference.bomId, source.id]
     );
-    if (!boms.length) invalid('参考物料未维护启用状态的BOM');
-    const [details] = await connection.query(
+    if (!boms.length) invalid('参考BOM不存在、已删除或没有可复制的有效版本');
+    const [sourceDetails] = await connection.query(
       `SELECT bd.*, m.code AS material_code, m.name AS material_name, m.specs AS material_specs,
                 u.name AS unit_name FROM bom_details bd
          LEFT JOIN materials m ON bd.material_id = m.id
@@ -86,20 +96,11 @@ const mutations = {
          WHERE bd.bom_id = ? ORDER BY bd.level, bd.id`,
       [boms[0].id]
     );
-    const adjustments = [];
-    if (args.customQuantity !== undefined) {
-      if (!args.customMaterialKeyword) invalid('定制用量需指定唯一子物料编码或名称');
-      const selected = findBomDetailItem(details, args.customMaterialKeyword);
-      adjustments.push({
-        materialCode: selected.material_code,
-        materialName: selected.material_name,
-        oldQty: Number(selected.quantity) / Number(selected.base_quantity || 1),
-        newQty: args.customQuantity,
-        unit: selected.unit_name || '',
-      });
-      selected.quantity = args.customQuantity * Number(selected.base_quantity || 1);
-    }
-    const code = args.newCode || (await CodeGeneratorService.nextCode('material', connection));
+    const wireLengthContext =
+      reference.wireLengthContext ||
+      (await loadCloneWireLengthContext(reference, sourceDetails, args, context));
+    const { details, adjustments } = deriveCloneAdjustments(sourceDetails, args, wireLengthContext);
+    const code = await nextCloneCode(sourceMaterial, connection, args.newCode);
     const material = await materialService.createMaterial(
       {
         ...sourceMaterial,
@@ -115,14 +116,14 @@ const mutations = {
     const savedBom = await bomService.createBom(
       {
         product_id: material.id,
-        version: 'V1.1',
+        version: boms[0].version || 'V1.1',
         status: 1,
         created_by: actor,
         updated_by: actor,
         remark: `参照BOM ${boms[0].id} 创建`,
       },
       details,
-      { connection, subBomMap: context.bomReferenceMap }
+      { connection, subBomMap: context.bomReferenceMap, allowZeroQuantity: true }
     );
     context.afterCommit.push(() => bomService.afterCreateBom(savedBom));
     const items = await fetchBomDetailItems(savedBom.id, connection);
@@ -131,11 +132,16 @@ const mutations = {
       type: 'material_cloned',
       executed: true,
       requiresUserAction: true,
-      message: `已参照【${sourceMaterial.code}】创建物料【${material.code}】及BOM草稿，请审核后生效`,
+      message:
+        `已参照【${sourceMaterial.code}】创建物料【${material.code}】及BOM草稿，请审核后生效` +
+        (reference.zeroQuantityCount
+          ? `；原BOM中有 ${reference.zeroQuantityCount} 条零用量明细，已原样保留，请在业务审核时核对`
+          : ''),
       data: {
         newMaterial: { ...materialView(material), unit: source.unit_name || '' },
         sourceMaterial: materialView(sourceMaterial),
-        referenceMother: { ...materialView(sourceMaterial), autoMatched: false },
+        sourceBomId: boms[0].id,
+        referenceMother: { ...materialView(sourceMaterial), autoMatched: reference.autoMatched },
         bomCloned: true,
         bomId: savedBom.id,
         version: savedBom.version,
@@ -146,6 +152,7 @@ const mutations = {
         detailsCount: items.length,
         items: items.slice(0, 40),
         adjustments,
+        adjustmentNote: wireLengthContext.reason,
       },
       targetRoute: '/basedata/boms',
       targetName: 'BOM管理',
@@ -176,21 +183,22 @@ const mutations = {
         : await CodeGeneratorService.nextCode('material', connection));
     const material = await materialService.createMaterial(
       {
+        ...(definition?.referenceAttributes || {}),
         code,
         name: args.name,
         specs: args.specs,
         unit_id: units[0].id,
-        safety_stock: args.safetyStock ?? 0,
+        safety_stock: args.safetyStock ?? definition?.referenceAttributes?.safety_stock ?? 0,
         status: 1,
         remark: 'AI助手建档',
-        ...(definition
-          ? {
-              category_id: definition.categoryId,
-              product_category_id: definition.productCategoryId,
-              material_source_id: definition.materialSourceId,
-              location_id: definition.locationId,
-            }
-          : {}),
+        ...Object.fromEntries(
+          Object.entries({
+            category_id: definition?.categoryId,
+            product_category_id: definition?.productCategoryId,
+            material_source_id: definition?.materialSourceId,
+            location_id: definition?.locationId,
+          }).filter(([, value]) => value !== undefined)
+        ),
       },
       { connection }
     );
@@ -317,43 +325,12 @@ const mutations = {
       reference?.material ||
       (await requireMaterial(args.newMaterialKeyword, context.connection, true));
     return mutateBom('bom_material_replaced', args, context, (details) => {
-      const old = findBomDetailItem(details, args.oldMaterialKeyword);
-      const oldMaterial = {
-        code: old.material_code,
-        name: old.material_name,
-        specs: old.material_specs || '',
-        quantity: Number(old.quantity) / Number(old.base_quantity || 1),
-        unit: old.unit_name || '',
-      };
-      const others = details.filter(
-        (line) => line.id !== old.id && Number(line.material_id) === Number(material.id)
-      );
-      if (others.length) invalid('目标物料已在BOM中使用，请在BOM页面核对位置与基数后合并');
-      if (Number(old.unit_id) !== Number(material.unit_id) && args.quantity === undefined)
-        invalid('替换物料的计量单位不同，请明确新的单台用量');
-      const next =
-        Number(old.material_id) === Number(material.id)
-          ? details
-          : [...withoutDetailTree(details, old), old];
-      old.material_id = material.id;
-      old.unit_id = material.unit_id;
-      old.quantity =
-        args.quantity === undefined
-          ? Number(old.quantity)
-          : args.quantity * Number(old.base_quantity || 1);
-      const finalQuantity = Number(old.quantity) / Number(old.base_quantity || 1);
+      const replacement = replaceBomDetails(details, args, material);
       return {
-        details: next,
+        details: replacement.details,
         receipt: {
-          oldMaterial,
-          newMaterial: {
-            ...materialView(material),
-            quantity: finalQuantity,
-            unit: material.unit_name || '',
-          },
+          ...replacement.receipt,
           referenceProduct: reference ? materialView(reference.product) : null,
-          actionMode: 'replaced',
-          finalQuantity,
         },
       };
     });

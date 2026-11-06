@@ -76,6 +76,7 @@ const copiedTables = [
   'departments',
   'role_data_departments',
   'role_data_locations',
+  'coding_rules',
   'units',
   'materials',
   'bom_masters',
@@ -305,6 +306,11 @@ beforeEach(async () => {
     { id: 10, name: 'A', code: 'A' },
     { id: 20, name: 'B', code: 'B' },
   ]);
+  await knex(names.coding_rules).insert({
+    id: 1,
+    business_type: 'material',
+    name: 'AI integration material code namespace',
+  });
   await knex(names.units).insert([
     { id: 1, name: '个', code: 'PCS', status: 1 },
     { id: 2, name: '米', code: 'M', status: 1 },

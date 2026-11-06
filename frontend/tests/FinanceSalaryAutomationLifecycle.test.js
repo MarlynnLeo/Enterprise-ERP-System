@@ -120,6 +120,34 @@ describe('工资核算与确认', () => {
     expect(wrapper.text()).toContain('CURRENT-09')
     expect(wrapper.text()).not.toContain('STALE-08')
   })
+  test('批量确认部分成功后失败会刷新实际状态并提示核对已确认项目', async () => {
+    const first = salary(), second = { ...salary(), id: 12, employeeNo: 'EMP-12' }
+    state.hr.getSalaryRecords
+      .mockResolvedValueOnce({ data: [first, second] })
+      .mockResolvedValueOnce({ data: [{ ...first, status: 'approved', approvedByName: '财务主管' }, second] })
+    state.hr.batchConfirmSalary.mockRejectedValueOnce(new Error('应发工资为0，不能生成计提凭证'))
+    await open(Salary)
+    await clickButton(wrapper, '全部确认')
+    expect(state.hr.batchConfirmSalary).toHaveBeenCalledOnce()
+    expect(state.hr.getSalaryRecords).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.tableData.map(row => [row.id, row.status])).toEqual([[11, 'approved'], [12, 'draft']])
+    expect(state.message.error).toHaveBeenCalledWith(expect.stringContaining('批量确认未全部完成'))
+    expect(state.message.error).toHaveBeenCalledWith(expect.stringContaining('核对已确认项目'))
+    expect(state.message.success).not.toHaveBeenCalled()
+    expect(wrapper.vm.confirmLoading).toBe(false)
+  })
+  test('批量确认失败后刷新也失败时清除过期操作状态并保留核对提醒', async () => {
+    state.hr.getSalaryRecords
+      .mockResolvedValueOnce({ data: [salary()] })
+      .mockRejectedValueOnce(new Error('列表读取失败'))
+    state.hr.batchConfirmSalary.mockRejectedValueOnce(new Error('期间已关闭'))
+    await open(Salary)
+    await clickButton(wrapper, '全部确认')
+    expect(wrapper.vm.tableData).toEqual([])
+    expect(button(wrapper, '全部确认').element.disabled).toBe(true)
+    expect(state.message.error).toHaveBeenCalledWith(expect.stringContaining('核对已确认项目'))
+    expect(wrapper.vm.confirmLoading).toBe(false)
+  })
 })
 
 describe('自动化任务与年度操作', () => {

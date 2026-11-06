@@ -15,6 +15,10 @@ const PurchaseRequisitionService = require('../../../services/business/PurchaseR
 const { getRequestActorLabel } = require('../../../utils/userUtils');
 const { purchaseRequisitionMap } = require('../../../utils/purchase/purchaseFieldMap');
 const {
+  buildWorkbenchRevision,
+  assertWorkbenchRevision,
+} = require('../../../utils/workbenchRevision');
+const {
   normalizePurchaseDate,
   normalizeRequisitionMaterials,
 } = require('../../../utils/purchase/purchaseValidation');
@@ -274,6 +278,8 @@ const getRequisitions = async (req, res) => {
 
 // 获取采购申请详情
 const getRequisition = async (req, res) => {
+  let connection;
+  let transactionStarted = false;
   {
     const { id } = req.params;
     if (id !== null && id !== undefined && id !== '') {
@@ -292,9 +298,12 @@ const getRequisition = async (req, res) => {
     const { id } = req.params;
 
     // 获取申请单基本信息
+    connection = await db.pool.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
     const query =
-      'SELECT id, requisition_number, request_date, requester, contract_code, real_name, remarks, status, source_type, source_id, source_material_id, created_at, updated_at, deleted_at FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL';
-    const [rows] = await db.pool.execute(query, [id]);
+      'SELECT * FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR SHARE';
+    const [rows] = await connection.execute(query, [id]);
 
     if (rows.length === 0) {
       return ResponseHandler.notFound(res, '采购申请不存在');
@@ -307,9 +316,9 @@ const getRequisition = async (req, res) => {
       SELECT
         ri.*,
         m.specs as material_specs,
-        m.supplier_id,
-        s.name as supplier_name,
-        u.name as unit_name
+        m.supplier_id as resolved_supplier_id,
+        s.name as resolved_supplier_name,
+        u.name as resolved_unit_name
       FROM
         purchase_requisition_items ri
         LEFT JOIN materials m ON ri.material_id = m.id
@@ -319,24 +328,50 @@ const getRequisition = async (req, res) => {
         ri.requisition_id = ?
       ORDER BY
         ri.id
+      FOR SHARE
     `;
-    const [itemsRows] = await db.pool.execute(itemsQuery, [id]);
-    await attachOrderedQuantities(db.pool, itemsRows);
+    const [itemsRows] = await connection.execute(itemsQuery, [id]);
+    const workbenchRevision = buildWorkbenchRevision(
+      'purchase-requisition',
+      requisition,
+      itemsRows
+    );
+    await attachOrderedQuantities(connection, itemsRows);
     Object.assign(requisition, orderProgress(itemsRows));
 
     // 处理物料数据，优先使用物料表中的specs字段，并添加供应商信息；出参走 FieldMap camel
     requisition.materials = itemsRows.map((item) => ({
       ...item,
       specification: item.material_specs || item.specification || '',
-      supplier_id: item.supplier_id || null,
-      supplier_name: item.supplier_name || '暂无设置供应商',
-      unit: item.unit || item.unit_name || '',
+      supplier_id:
+        (Object.hasOwn(item, 'resolved_supplier_id')
+          ? item.resolved_supplier_id
+          : item.supplier_id) || null,
+      supplier_name:
+        (Object.hasOwn(item, 'resolved_supplier_name')
+          ? item.resolved_supplier_name
+          : item.supplier_name) || '暂无设置供应商',
+      unit: item.unit || item.resolved_unit_name || item.unit_name || '',
     }));
 
-    return ResponseHandler.success(res, purchaseRequisitionMap.toApi(requisition));
+    await connection.commit();
+    transactionStarted = false;
+    return ResponseHandler.success(res, {
+      ...purchaseRequisitionMap.toApi(requisition),
+      workbenchRevision,
+    });
   } catch (error) {
+    if (connection && transactionStarted) {
+      await connection.rollback();
+      transactionStarted = false;
+    }
     logger.error('获取采购申请详情失败:', error);
     return ResponseHandler.error(res, '操作失败', 'OPERATION_ERROR', 500, error);
+  } finally {
+    if (connection) {
+      if (transactionStarted) await connection.rollback();
+      connection.release();
+    }
   }
 };
 
@@ -448,6 +483,12 @@ const updateRequisition = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
+    const rawBody = req.body || {};
+    const expectedRevision = Object.hasOwn(rawBody, 'workbenchRevision')
+      ? rawBody.workbenchRevision
+      : Object.hasOwn(rawBody, 'workbench_revision')
+        ? rawBody.workbench_revision
+        : undefined;
     const {
       request_date: rawRequestDate,
       contract_code,
@@ -455,7 +496,7 @@ const updateRequisition = async (req, res) => {
       materials: rawMaterials,
       requester,
       real_name,
-    } = mapKeysToSnake(req.body || {});
+    } = mapKeysToSnake(rawBody);
     const materials = await normalizeRequisitionMaterials(connection, rawMaterials);
     const requestDate = normalizePurchaseDate(rawRequestDate, '请购日期');
 
@@ -483,6 +524,25 @@ const updateRequisition = async (req, res) => {
     const checkQuery =
       'SELECT status FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR UPDATE';
     const [checkRows] = await connection.execute(checkQuery, [id]);
+
+    if (expectedRevision !== undefined) {
+      // Locking reads use the current committed content, even if earlier
+      // validation established a repeatable-read snapshot in this transaction.
+      const [currentRows] = await connection.execute(
+        'SELECT * FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        [id]
+      );
+      const [currentItems] = await connection.execute(
+        'SELECT * FROM purchase_requisition_items WHERE requisition_id = ? ORDER BY id FOR UPDATE',
+        [id]
+      );
+      assertWorkbenchRevision(
+        'purchase-requisition',
+        expectedRevision,
+        currentRows[0] ?? null,
+        currentItems
+      );
+    }
 
     if (checkRows.length === 0) {
       await connection.rollback();

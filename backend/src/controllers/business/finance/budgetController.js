@@ -39,7 +39,13 @@ function mapBudgetDetails(details, fallback) {
 function sendBudgetBusinessError(res, error, fallback) {
   if (res.destroyed || res.writableEnded) return;
   if (['AI_DEADLINE_EXCEEDED', 'ABORT_ERR'].includes(error.code)) {
-    return ResponseHandler.error(res, error.message, error.errorCode || error.code, error.httpStatus || 504, error);
+    return ResponseHandler.error(
+      res,
+      error.message,
+      error.errorCode || error.code,
+      error.httpStatus || 504,
+      error
+    );
   }
   if (BusinessError.is(error)) {
     return ResponseHandler.error(
@@ -56,8 +62,11 @@ function sendBudgetBusinessError(res, error, fallback) {
 
 async function runBudgetAI(req, res, operation) {
   const context = AIAnalysisRequestContext.forHttp(req, res);
-  try { return await context.run(() => operation(context)); }
-  finally { context.dispose(); }
+  try {
+    return await context.run(() => operation(context));
+  } finally {
+    context.dispose();
+  }
 }
 
 function isBudgetNotFoundError(error) {
@@ -278,7 +287,10 @@ const budgetController = {
   approveBudget: async (req, res) => {
     try {
       const { id } = req.params;
-      const { approved } = req.body;
+      const { approved } = req.body || {};
+      if (typeof approved !== 'boolean') {
+        return ResponseHandler.error(res, '审批结果必须为布尔值', 'VALIDATION_ERROR', 400);
+      }
 
       // 校验当前状态
       const budget = await budgetModel.getBudgetById(id);
@@ -540,13 +552,16 @@ const budgetController = {
       const BudgetAIService = require('../../../services/business/BudgetAIService');
       const { year, departmentId } = req.query;
 
-      const targetYear = year === undefined || year === '' ? new Date().getFullYear() + 1 : Number(year);
-      const result = await runBudgetAI(req, res, (context) => BudgetAIService.generateBudgetRecommendation(
-        targetYear,
-        departmentId ? Number(departmentId) : null,
-        { permissions: req.userPermissions },
-        context
-      ));
+      const targetYear =
+        year === undefined || year === '' ? new Date().getFullYear() + 1 : Number(year);
+      const result = await runBudgetAI(req, res, (context) =>
+        BudgetAIService.generateBudgetRecommendation(
+          targetYear,
+          departmentId ? Number(departmentId) : null,
+          { permissions: req.userPermissions },
+          context
+        )
+      );
 
       return ResponseHandler.success(res, result);
     } catch (error) {
@@ -563,9 +578,15 @@ const budgetController = {
       const BudgetAIService = require('../../../services/business/BudgetAIService');
       const { id } = req.params;
 
-      const result = await runBudgetAI(req, res, (context) => BudgetAIService.detectAnomalies(parseInt(id), {
-        permissions: req.userPermissions,
-      }, context));
+      const result = await runBudgetAI(req, res, (context) =>
+        BudgetAIService.detectAnomalies(
+          Number(id),
+          {
+            permissions: req.userPermissions,
+          },
+          context
+        )
+      );
 
       return ResponseHandler.success(res, result);
     } catch (error) {
@@ -582,9 +603,15 @@ const budgetController = {
       const BudgetAIService = require('../../../services/business/BudgetAIService');
       const { id } = req.params;
 
-      const result = await runBudgetAI(req, res, (context) => BudgetAIService.optimizeBudgetAllocation(parseInt(id), {
-        permissions: req.userPermissions,
-      }, context));
+      const result = await runBudgetAI(req, res, (context) =>
+        BudgetAIService.optimizeBudgetAllocation(
+          Number(id),
+          {
+            permissions: req.userPermissions,
+          },
+          context
+        )
+      );
 
       return ResponseHandler.success(res, result);
     } catch (error) {
@@ -605,9 +632,16 @@ const budgetController = {
         return ResponseHandler.error(res, '缺少年度参数(year1, year2)', 'VALIDATION_ERROR', 400);
       }
 
-      const result = await runBudgetAI(req, res, (context) => BudgetAIService.compareYearlyBudgets(Number(year1), Number(year2), {
-        permissions: req.userPermissions,
-      }, context));
+      const result = await runBudgetAI(req, res, (context) =>
+        BudgetAIService.compareYearlyBudgets(
+          Number(year1),
+          Number(year2),
+          {
+            permissions: req.userPermissions,
+          },
+          context
+        )
+      );
 
       return ResponseHandler.success(res, result);
     } catch (error) {
@@ -624,9 +658,15 @@ const budgetController = {
       const BudgetAIService = require('../../../services/business/BudgetAIService');
       const { id } = req.params;
 
-      const result = await runBudgetAI(req, res, (context) => BudgetAIService.generateComprehensiveReport(parseInt(id), {
-        permissions: req.userPermissions,
-      }, context));
+      const result = await runBudgetAI(req, res, (context) =>
+        BudgetAIService.generateComprehensiveReport(
+          Number(id),
+          {
+            permissions: req.userPermissions,
+          },
+          context
+        )
+      );
 
       return ResponseHandler.success(res, result);
     } catch (error) {

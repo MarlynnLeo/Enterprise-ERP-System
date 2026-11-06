@@ -25,6 +25,7 @@ const PurchasePriceService = require('../../../services/business/PurchasePriceSe
 const SupplierMetalRangePriceService = require('../../../services/business/SupplierMetalRangePriceService');
 const DBManager = require('../../../utils/dbManager');
 const { desensitizeDataForUser } = require('../../../utils/desensitizer');
+const { buildWorkbenchRevision } = require('../../../utils/workbenchRevision');
 const { calculateLines, normalizeTaxRate } = require('../../../utils/money');
 const { resolveUnitPrice, normalizeItemsUnitPrice } = require('../../../utils/unitPriceFields');
 const { parsePagination } = require('../../../utils/safePagination');
@@ -447,7 +448,13 @@ const createOrder = async (req, res) => {
 const updateOrder = async (req, res) => {
   try {
     const { id } = req.params;
-    const bodyIn = mapKeysToSnake(req.body || {});
+    const rawBody = req.body || {};
+    const expectedRevision = Object.hasOwn(rawBody, 'workbenchRevision')
+      ? rawBody.workbenchRevision
+      : Object.hasOwn(rawBody, 'workbench_revision')
+        ? rawBody.workbench_revision
+        : undefined;
+    const bodyIn = mapKeysToSnake(rawBody);
     bodyIn.order_date = normalizePurchaseDate(bodyIn.order_date, '采购日期');
     bodyIn.expected_delivery_date = normalizePurchaseDate(
       bodyIn.expected_delivery_date,
@@ -472,7 +479,10 @@ const updateOrder = async (req, res) => {
       if (!(await canAccessPurchaseOrder(connection, req, id))) {
         throw forbiddenError('您没有权限修改该采购订单');
       }
-      const currentOrder = await PurchaseOrderService.validateOrderEditable(connection, id);
+      const currentOrder =
+        expectedRevision === undefined
+          ? await PurchaseOrderService.validateOrderEditable(connection, id)
+          : await PurchaseOrderService.validateOrderEditable(connection, id, expectedRevision);
       const previousRequisitionId = currentOrder.requisition_id;
       const supplierName = await PurchaseOrderService.validateSupplier(connection, supplierId);
       assertPurchaseItemPrices(items || []);
@@ -570,7 +580,7 @@ const updateOrder = async (req, res) => {
     return ResponseHandler.error(
       res,
       error.message || '操作失败',
-      'OPERATION_ERROR',
+      error.code === 'WORKBENCH_EDIT_CONFLICT' ? error.code : 'OPERATION_ERROR',
       error.statusCode || 500,
       error
     );
@@ -1019,7 +1029,12 @@ const getStatistics = async (req, res) => {
 
 // 根据ID获取采购订单信息（内部使用）
 const getOrderById = async (id) => {
+  let connection;
+  let transactionStarted = false;
   try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
     const query = `
       SELECT o.*, s.code as supplier_code, s.name as supplier_master_name,
              creator.real_name AS sender_real_name, creator.username AS sender_username,
@@ -1065,8 +1080,9 @@ const getOrderById = async (id) => {
         LEFT JOIN users approver
           ON approver.id = COALESCE(approval_completion.actor_id, final_approval.approver_id)
       WHERE o.id = ? AND o.deleted_at IS NULL
+      FOR SHARE
     `;
-    const [rows] = await pool.query(query, [id]);
+    const [rows] = await connection.query(query, [id]);
 
     if (rows.length === 0) {
       return null;
@@ -1081,20 +1097,18 @@ const getOrderById = async (id) => {
         MAX(m.name) AS resolved_material_name,
         MAX(m.specs) AS resolved_specification,
         po.order_no,
-        COALESCE(u1.name, u2.name) as unit_name,
+        COALESCE(u1.name, u2.name) as resolved_unit_name,
         COALESCE(poi.unit_id, m.unit_id) as effective_unit_id,
-        COALESCE(poi.received_quantity, 0) as received_quantity,
-        COALESCE(poi.warehoused_quantity, 0) as warehoused_quantity,
-        COALESCE(SUM(qi.unqualified_quantity), 0) as unqualified_quantity,
+        COALESCE(SUM(qi.unqualified_quantity), 0) as computed_unqualified_quantity,
         CASE
           WHEN poi.quantity > 0 THEN ROUND((COALESCE(poi.received_quantity, 0) / poi.quantity) * 100, 2)
           ELSE 0
-        END as received_percentage,
+        END as computed_received_percentage,
         CASE
           WHEN poi.quantity > 0 THEN ROUND((COALESCE(poi.warehoused_quantity, 0) / poi.quantity) * 100, 2)
           ELSE 0
-        END as warehoused_percentage,
-        (poi.quantity - COALESCE(poi.received_quantity, 0)) as pending_quantity
+        END as computed_warehoused_percentage,
+        (poi.quantity - COALESCE(poi.received_quantity, 0)) as computed_pending_quantity
       FROM
         purchase_order_items poi
         LEFT JOIN purchase_orders po ON poi.order_id = po.id
@@ -1111,8 +1125,10 @@ const getOrderById = async (id) => {
         poi.id, po.order_no, u1.name, u2.name, poi.unit_id, m.unit_id, poi.received_quantity, poi.warehoused_quantity
       ORDER BY
         poi.id
+      FOR SHARE
     `;
-    const [itemRows] = await pool.query(itemsQuery, [id]);
+    const [itemRows] = await connection.query(itemsQuery, [id]);
+    const workbenchRevision = buildWorkbenchRevision('purchase-order', order, itemRows);
 
     let totalQuantity = 0;
     let totalReceived = 0;
@@ -1130,21 +1146,34 @@ const getOrderById = async (id) => {
       material_code: item.material_code || item.resolved_material_code || null,
       material_name: item.material_name || item.resolved_material_name || null,
       specification: item.specification || item.resolved_specification || null,
+      unit_name: Object.hasOwn(item, 'resolved_unit_name')
+        ? item.resolved_unit_name
+        : item.unit_name,
     }));
     const api = purchaseOrderMap.toApi({
       ...order,
       supplier_name: order.supplier_name || order.supplier_master_name || null,
       items: normalizedItems,
     });
+    api.workbenchRevision = workbenchRevision;
     api.items = (normalizedItems || []).map((it) => {
       const line = purchaseOrderItemMap.toApi(it);
       line.unitName = it.unit_name ?? null;
       line.receivedQuantity = toNumber(it.received_quantity, 0);
       line.warehousedQuantity = toNumber(it.warehoused_quantity, 0);
-      line.unqualifiedQuantity = toNumber(it.unqualified_quantity, 0);
-      line.receivedPercentage = toNumber(it.received_percentage, 0);
-      line.warehousedPercentage = toNumber(it.warehoused_percentage, 0);
-      line.pendingQuantity = toNumber(it.pending_quantity, 0);
+      line.unqualifiedQuantity = toNumber(
+        it.computed_unqualified_quantity ?? it.unqualified_quantity,
+        0
+      );
+      line.receivedPercentage = toNumber(
+        it.computed_received_percentage ?? it.received_percentage,
+        0
+      );
+      line.warehousedPercentage = toNumber(
+        it.computed_warehoused_percentage ?? it.warehoused_percentage,
+        0
+      );
+      line.pendingQuantity = toNumber(it.computed_pending_quantity ?? it.pending_quantity, 0);
       return line;
     });
     api.totalQuantity = totalQuantity;
@@ -1170,10 +1199,21 @@ const getOrderById = async (id) => {
       : null;
     api.approvedAt = api.approverId ? (order.print_approved_at ?? null) : null;
 
+    await connection.commit();
+    transactionStarted = false;
     return api;
   } catch (error) {
+    if (connection && transactionStarted) {
+      await connection.rollback();
+      transactionStarted = false;
+    }
     logger.error('获取采购订单详情失败:', error);
     throw error;
+  } finally {
+    if (connection) {
+      if (transactionStarted) await connection.rollback();
+      connection.release();
+    }
   }
 };
 

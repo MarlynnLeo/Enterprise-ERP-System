@@ -1,4 +1,5 @@
-import { normalizeMobileAiQueryDetails } from '@/utils/aiResultPresentation'
+import { normalizeMobileAiMutationDetails, normalizeMobileAiQueryDetails } from '@/utils/aiResultPresentation'
+import { appendAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 
 /**
  * aiConstants.js
@@ -22,6 +23,7 @@ export const AI_QUICK_PROMPTS = Object.freeze([
  */
 export const AI_TOOL_LABELS = Object.freeze({
   // BOM 与基础数据核心
+  query_product_bom_details: 'BOM原始明细查询',
   query_product_bom_material: 'BOM多级正向展开穿透',
   query_material_where_used: 'BOM逆向溯源反查母件',
   compare_product_boms: 'BOM架构两两深度比对',
@@ -98,6 +100,7 @@ export function resolveMobileAiRoute(rawPath) {
 }
 
 const AI_TOOL_ROUTES = Object.freeze({
+  query_product_bom_details: '/basedata/boms',
   query_product_bom_material: '/basedata/boms',
   query_material_where_used: '/basedata/boms',
   compare_product_boms: '/basedata/boms',
@@ -127,6 +130,13 @@ const AI_TOOL_ROUTES = Object.freeze({
   query_finance_overview: '/finance'
 })
 
+const AI_BOM_MUTATION_TYPES = Object.freeze({
+  replace_bom_material: 'bom_material_replaced',
+  delete_bom_material: 'bom_material_deleted',
+  update_bom_material_quantity: 'bom_quantity_updated',
+  add_bom_material: 'bom_material_added'
+})
+
 function receiptRoute(result, tool, args) {
   if (result?.mobileTargetRoute !== undefined) return resolveMobileAiRoute(result.mobileTargetRoute)
   if (result?.targetRoute !== undefined) return resolveMobileAiRoute(result.targetRoute)
@@ -138,8 +148,20 @@ function receiptRoute(result, tool, args) {
   return resolveMobileAiRoute(AI_TOOL_ROUTES[tool] || '')
 }
 
+export function isMobileAiOperationNotExecuted(result) {
+  return result?.type === 'operation_not_executed' && result?.code === 'OPERATION_NOT_EXECUTED' &&
+    result?.success === false && result?.executed === false && result?.requiresUserAction === false &&
+    result?.transactionCommitted === false && typeof result?.operationId === 'string' &&
+    AI_OPERATION_ID_PATTERN.test(result.operationId)
+}
+
 export function getMobileAiOperationFailure(error) {
   const payload = error?.response?.data || {}
+  const result = payload.data?.toolResult ?? payload.toolResult ?? payload.data ?? payload
+  if (isMobileAiOperationNotExecuted(result)) {
+    return { terminal: true, code: result.code, state: getMobileAiReceiptState(result),
+      message: result.message || '原操作未执行，已停止恢复。请重新发送新增或修改请求。' }
+  }
   const code = payload.errorCode || payload.code || ''
   const status = error?.response?.status
   if (status === 404 || code === 'NOT_FOUND') {
@@ -159,10 +181,21 @@ export function getMobileAiOperationFailure(error) {
 }
 
 export function getMobileAiReceiptState(result) {
+  if (isMobileAiOperationNotExecuted(result)) return { code: 'failed', label: '未执行' }
+  if (result?.operationId && result.success === false && result.transactionCommitted === null) {
+    return { code: 'unknown', label: '执行结果待核实' }
+  }
   if (result?.success === false) return { code: 'failed', label: '未完成' }
   if (result?.requiresConfirmation === true || result?.confirmationRequired === true ||
       ['mutation_preview', 'confirmation_required'].includes(result?.type) || result?.status === 'pending_confirmation') {
     return { code: 'pending', label: '待确认，尚未执行' }
+  }
+  if (result?.success === true && result.type === 'bom_details') {
+    const data = result.data || {}
+    if (data.bomStatus === 'draft' || data.approvalStatus === 'unapproved' || data.isDraft === true)
+      return { code: 'draft', label: '查询完成 · 草稿未审核' }
+    return { code: 'completed', label: data.bomStatus === 'approved' || data.approvalStatus === 'approved'
+      ? '查询完成 · 已审核' : '查询完成' }
   }
   if (result?.executed === false || result?.type === 'navigation') {
     return { code: 'pending', label: result.type === 'navigation' ? '导航已就绪' : '待业务操作' }
@@ -179,7 +212,8 @@ export function getMobileAiReceiptState(result) {
   return { code: 'unknown', label: '结果待核实' }
 }
 
-const positiveId = value => ['number', 'string'].includes(typeof value) &&
+const positiveId = value => (typeof value === 'number' ||
+  (typeof value === 'string' && /^\d+$/.test(value.trim()))) &&
   Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null
 
 const AI_PREVIEW_FIELDS = Object.freeze({
@@ -265,6 +299,7 @@ export function normalizeMobileAiReceipts(payload = {}) {
     const tool = typeof item?.tool === 'string' ? item.tool : tools[index] || ''
     const result = item?.result && typeof item.result === 'object' ? item.result : null
     const data = result?.data && !Array.isArray(result.data) ? result.data : {}
+    const terminal = isMobileAiOperationNotExecuted(result)
     const state = getMobileAiReceiptState(result)
     const records = [
       { label: 'BOM ID', id: positiveId(data.bomId) },
@@ -274,10 +309,23 @@ export function normalizeMobileAiReceipts(payload = {}) {
       { label: '入库单 ID', id: positiveId(data.inboundId) }
     ].filter(record => record.id !== null)
     let targetRoute = receiptRoute(result, tool, item?.args)
+    if (tool.startsWith('query_')) targetRoute = appendAiBusinessHandoff(targetRoute, item?.args || {}, result?.pagination || data.pagination || data)
     if (result?.success === true && result?.executed === true) {
       if (tool === 'create_material' && positiveId(data.id)) targetRoute = `/basedata/materials/${positiveId(data.id)}`
       if (tool === 'clone_material_and_bom' && positiveId(data.bomId)) targetRoute = `/basedata/boms/${positiveId(data.bomId)}`
       if (tool === 'create_purchase_requisition' && positiveId(data.requisitionId)) targetRoute = `/purchase/requisitions/${positiveId(data.requisitionId)}`
+    }
+    const bomQuery = result?.type === 'bom_details'
+    const bomMutation = Object.hasOwn(AI_BOM_MUTATION_TYPES, tool)
+    if (bomQuery || tool === 'query_product_bom_details' || bomMutation) {
+      const savedBomId = positiveId(data.bomId)
+      const completed = result?.success === true && ['completed', 'draft'].includes(state.code) &&
+        !result.awaitingConfirmation && (bomQuery ? result.executed !== false
+          : bomMutation && result.executed === true &&
+            (!result.type || result.type === AI_BOM_MUTATION_TYPES[tool]))
+      // Use the returned saved/read BOM, including a derived draft. An old
+      // request pin or an unfinished result cannot select a different version.
+      targetRoute = completed && savedBomId ? `/basedata/boms/${savedBomId}` : '/basedata/boms'
     }
     return {
       tool, args: item?.args || null, result,
@@ -286,12 +334,13 @@ export function normalizeMobileAiReceipts(payload = {}) {
       previewFacts: previewFacts(result, item?.args),
       previewItems: previewItems(result),
       queryDetails: normalizeMobileAiQueryDetails(result, tool),
+      mutationDetails: normalizeMobileAiMutationDetails(result, tool),
       operationId: typeof result?.operationId === 'string' && AI_OPERATION_ID_PATTERN.test(result.operationId) ? result.operationId : '',
-      confirmationToken: typeof result?.confirmationToken === 'string' && AI_CONFIRMATION_TOKEN_PATTERN.test(result.confirmationToken) ? result.confirmationToken : '',
-      expiresAt: typeof result?.expiresAt === 'string' ? result.expiresAt : '',
+      confirmationToken: !terminal && typeof result?.confirmationToken === 'string' && AI_CONFIRMATION_TOKEN_PATTERN.test(result.confirmationToken) ? result.confirmationToken : '',
+      expiresAt: !terminal && typeof result?.expiresAt === 'string' ? result.expiresAt : '',
       targetName: result?.targetName || '业务页面',
       message: typeof result?.message === 'string' ? result.message : '',
-      busy: false, error: '', terminal: false, outcomeUnknown: false
+      busy: false, error: '', terminal, outcomeUnknown: false
     }
   })
 }

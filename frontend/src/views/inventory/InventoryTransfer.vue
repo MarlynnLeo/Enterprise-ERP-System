@@ -10,7 +10,7 @@
   <div class="module-page inventory-transfer-container">
     <PageHeader title="库存调拨" subtitle="管理库存调拨与转移">
       <template #actions>
-        <el-button type="primary" :icon="Plus" @click="openTransferDialog()">新建调拨单</el-button>
+        <el-button type="primary" :icon="Plus" v-permission="'inventory:transfer:create'" @click="openTransferDialog()">新建调拨单</el-button>
       </template>
     </PageHeader>
 
@@ -82,30 +82,31 @@
       </template>
     </FinanceQueryCard>
 
+    <el-alert v-if="statisticsError" :title="statisticsError" type="warning" :closable="false" show-icon class="mb-md" />
     <!-- 统计信息 -->
     <div class="statistics-row">
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ transferStats.total || 0 }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : transferStats.total ?? 0 }}</div>
         <div class="stat-label">调拨单总数</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ transferStats.draft || 0 }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : transferStats.draft ?? 0 }}</div>
         <div class="stat-label">草稿调拨单</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ transferStats.pendingCount || 0 }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : transferStats.pendingCount ?? 0 }}</div>
         <div class="stat-label">待完成调拨单</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ transferStats.approvedCount || 0 }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : transferStats.approvedCount ?? 0 }}</div>
         <div class="stat-label">历史已审核调拨单</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ transferStats.completedCount || 0 }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : transferStats.completedCount ?? 0 }}</div>
         <div class="stat-label">已完成调拨单</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ transferStats.cancelledCount || 0 }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : transferStats.cancelledCount ?? 0 }}</div>
         <div class="stat-label">已取消调拨单</div>
       </el-card>
     </div>
@@ -248,11 +249,15 @@
       :title="dialogType === 'create' ? '新建调拨单' : '编辑调拨单'"
       mode="form"
       wide
+      :show-close="!submitting"
+      :close-on-click-modal="!submitting"
+      :close-on-press-escape="!submitting"
     >
       <div :aria-busy="editLoading">
         <el-form
           :model="transferForm"
           :rules="transferRules"
+          :disabled="submitting || editLoading"
           ref="transferFormRef"
           label-width="100px"
         >
@@ -373,7 +378,7 @@
                   placeholder="请输入数量"
                   type="number"
                   :min="0.01"
-                  :max="row.availableStock || 999999"
+                  :max="row.availableStock ?? 0"
                   step="0.01"
                   class="w-full"
                 />
@@ -386,7 +391,7 @@
             </el-table-column>
             <el-table-column label="库存数量" width="120">
               <template #default="{ row }">
-                <span>{{ row.availableStock || '-' }}</span>
+                <span>{{ row.availableStock ?? '—' }}</span>
               </template>
             </el-table-column>
             <el-table-column label="备注" min-width="150">
@@ -420,8 +425,8 @@
 
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="transferDialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="submitTransferForm" :loading="submitting"
+          <el-button :disabled="submitting" @click="transferDialogVisible = false">取消</el-button>
+          <el-button type="primary" @click="submitTransferForm" :loading="submitting" :disabled="editLoading || materialStockPending > 0"
             >确定</el-button
           >
         </span>
@@ -516,6 +521,7 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { handleTableRowView } from '@/utils/tableRowView';
 import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, watch, computed } from 'vue';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import {
@@ -589,6 +595,20 @@ const pagination = reactive({
 
 // 其他状态变量
 const loading = ref(false);
+const pageRequests = usePageRequestScope({
+  onResume: () => initializePage(),
+  onLeave: () => {
+    debouncedSearchMaterials.cancel();
+    loading.value = false;
+    loadingMaterials.value = false;
+    materialStockLoads.clear();
+    submitting.value = false;
+    transferDialogVisible.value = false;
+    viewDialogVisible.value = false;
+  },
+});
+const materialStockLoads = reactive(new Set());
+const materialStockPending = computed(() => materialStockLoads.size);
 const transferTableRef = ref(null);
 const transferList = ref([]);
 const {
@@ -678,6 +698,7 @@ const transferStats = ref({
   completedCount: 0,
   cancelledCount: 0,
 });
+const statisticsError = ref('');
 
 // 状态映射函数已在上面定义，确保没有重复定义
 
@@ -884,6 +905,7 @@ const resetSearch = async () => {
 // 处理分页大小变化
 const handleSizeChange = async (size) => {
   pagination.size = size;
+  pagination.current = 1;
   await loadTransferList();
   // 分页变化时不重新计算统计数据，统计数据应该基于全部数据
 };
@@ -951,32 +973,40 @@ const removeTransferItem = (index) => {
 
 // 处理物料变更
 const handleMaterialChange = async (materialId, index) => {
-  if (!materialId) return;
+  const item = transferForm.items[index];
+  if (!item) return;
+  const isPageCurrent = pageRequests.start(item);
+  const locationId = transferForm.from_location_id;
+  const isCurrent = () => isPageCurrent() && transferDialogVisible.value &&
+    transferForm.items.includes(item) && String(item.materialId) === String(materialId) &&
+    transferForm.from_location_id === locationId;
+  item.availableStock = 0;
+  if (!materialId || !isCurrent()) return;
 
-  const material = materialOptions.value.find((m) => m.id === materialId);
+  const material = materialOptions.value.find((m) => String(m.id) === String(materialId));
   if (material) {
-    transferForm.items[index].materialName = material.name;
-    transferForm.items[index].materialCode = material.code;
-    transferForm.items[index].specification = material.specs || material.specification || '';
-    transferForm.items[index].unitName = material.unitName || '';
+    item.materialName = material.name;
+    item.materialCode = material.code;
+    item.specification = material.specs || material.specification || '';
+    item.unitId = material.unitId ?? material.unit_id ?? '';
+    item.unitName = material.unitName || '';
 
     // 获取该物料在源库位的库存
-    if (transferForm.from_location_id) {
+    if (locationId) {
+      const stockLoad = Symbol('material-stock');
+      materialStockLoads.add(stockLoad);
       try {
-        const response = await inventoryApi.getMaterialStock(
-          materialId,
-          transferForm.from_location_id
-        );
-        // 拦截器已解包，response.data 就是业务数据
-        if (response.data?.quantity) {
-          transferForm.items[index].available_stock = response.data.quantity;
-        } else {
-          transferForm.items[index].available_stock = 0;
-          ElMessage.warning(`所选库位没有该物料库存`);
-        }
+        const response = await inventoryApi.getMaterialStock(materialId, locationId);
+        if (!isCurrent()) return;
+        const quantity = Number(response.data?.quantity ?? response.data?.stockQuantity ?? 0);
+        item.availableStock = Number.isFinite(quantity) && quantity >= 0 ? quantity : 0;
+        if (item.availableStock === 0) ElMessage.warning('所选库位没有该物料库存');
       } catch (error) {
+        if (!isCurrent()) return;
         console.error('获取物料库存失败:', error);
-        transferForm.items[index].available_stock = 0;
+        ElMessage.error(getApiErrorMessage(error, '获取物料库存失败，请重试'));
+      } finally {
+        materialStockLoads.delete(stockLoad);
       }
     }
   }
@@ -986,7 +1016,12 @@ const handleMaterialChange = async (materialId, index) => {
 const handleFromLocationChange = async () => {
   const items = transferForm.items;
   const locationId = transferForm.from_location_id;
-  const isCurrent = () => transferDialogVisible.value && transferForm.items === items && transferForm.from_location_id === locationId;
+  const isPageCurrent = pageRequests.start('source-stock');
+  const isCurrent = () => isPageCurrent() && transferDialogVisible.value &&
+    transferForm.items === items && transferForm.from_location_id === locationId;
+  if (!isCurrent()) return;
+  const rows = items.map(item => ({ item, materialId: item.materialId, isCurrent: pageRequests.start(item) }));
+  for (const { item } of rows) item.availableStock = 0;
   // 清空目标库位
   if (transferForm.to_location_id === transferForm.from_location_id) {
     transferForm.to_location_id = '';
@@ -994,12 +1029,14 @@ const handleFromLocationChange = async () => {
 
   // 更新已选物料的库存数量
   if (transferForm.items.length > 0 && transferForm.from_location_id) {
+    const stockLoad = Symbol('source-stock');
+    materialStockLoads.add(stockLoad);
     try {
-      const queries = transferForm.items
-        .filter((item) => item.materialId)
-        .map((item) => ({
-          materialId: item.materialId,
-          locationId: transferForm.from_location_id,
+      const queries = rows
+        .filter((row) => row.materialId)
+        .map((row) => ({
+          materialId: row.materialId,
+          locationId,
         }));
       const stockResults = [];
       for (const chunk of chunkArray(queries, BATCH_STOCK_QUERY_LIMIT)) {
@@ -1013,25 +1050,32 @@ const handleFromLocationChange = async () => {
           Number(stock.quantity || stock.stockQuantity || 0),
         ])
       );
-      for (const item of transferForm.items) {
-        item.availableStock = stockMap.get(Number(item.materialId)) || 0;
+      for (const { item, materialId, isCurrent: isRowCurrent } of rows) {
+        if (isRowCurrent() && items.includes(item) && item.materialId === materialId)
+          item.availableStock = stockMap.get(Number(materialId)) || 0;
       }
     } catch (error) {
       if (!isCurrent()) return;
       console.error('获取物料库存失败:', error);
-      for (const item of transferForm.items) {
-        item.availableStock = 0;
-      }
+      ElMessage.error(getApiErrorMessage(error, '获取物料库存失败，请重试'));
+    } finally {
+      materialStockLoads.delete(stockLoad);
     }
   }
 };
 
 // 提交调拨单表单
 const submitTransferForm = async () => {
-  if (!transferFormRef.value) return;
+  if (!transferFormRef.value || submitting.value || editLoading.value || materialStockPending.value) return;
+  const isCurrent = pageRequests.start('submit');
+  if (!isCurrent() || !transferDialogVisible.value) return;
+  submitting.value = true;
 
   try {
-    await transferFormRef.value.validate();
+    let valid;
+    try { valid = await transferFormRef.value.validate(); }
+    catch { return; }
+    if (valid === false || !isCurrent() || !transferDialogVisible.value) return;
 
     // 检查物料列表
     if (transferForm.items.length === 0) {
@@ -1047,8 +1091,14 @@ const submitTransferForm = async () => {
         return;
       }
 
+      const quantity = Number(item.quantity);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        ElMessage.warning(`第${i + 1}行调拨数量必须为有效的正数`);
+        return;
+      }
+
       // 检查调拨数量是否超过库存
-      if (item.quantity > item.availableStock) {
+      if (!Number.isFinite(Number(item.availableStock)) || quantity > Number(item.availableStock)) {
         ElMessage.warning(`${item.materialName}的调拨数量超过可用库存`);
         return;
       }
@@ -1060,8 +1110,6 @@ const submitTransferForm = async () => {
       return;
     }
 
-    submitting.value = true;
-
     // 准备提交数据
     const formData = {
       transferDate: transferForm.transfer_date,
@@ -1071,7 +1119,7 @@ const submitTransferForm = async () => {
       items: transferForm.items.map((item) => ({
         ...(item.id ? { id: item.id } : {}),
         materialId: item.materialId,
-        quantity: item.quantity,
+        quantity: Number(item.quantity),
         ...(item.unitId ? { unitId: item.unitId } : {}),
         remarks: item.remark ?? item.remarks ?? '',
       })),
@@ -1082,9 +1130,11 @@ const submitTransferForm = async () => {
     const updatedTransferId = dialogType.value === 'edit' ? transferForm.id : null;
     if (dialogType.value === 'create') {
       await inventoryApi.createTransfer(formData);
+      if (!isCurrent()) return;
       ElMessage.success('调拨单创建成功');
     } else {
       await inventoryApi.updateTransfer(transferForm.id, formData);
+      if (!isCurrent()) return;
       ElMessage.success('调拨单更新成功');
     }
 
@@ -1097,32 +1147,33 @@ const submitTransferForm = async () => {
       await viewTransfer(updatedTransferId);
     }
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('提交调拨单失败:', error);
 
     ElMessage.error(`提交失败: ${getApiErrorMessage(error, '请稍后重试')}`);
   } finally {
-    submitting.value = false;
+    if (isCurrent()) submitting.value = false;
   }
 };
 
 // ====== 物料搜索相关 (开始) ======
 const loadingMaterials = ref(false);
-let currentSearchId = 0;
 
 // 防抖函数
-import { debounce } from '@/utils/commonHelpers';
+import { debounce } from 'lodash-es';
 const searchProducts = async (query) => {
-  const searchId = ++currentSearchId;
+  const isCurrent = pageRequests.start('materials');
+  if (!isCurrent()) return;
   loadingMaterials.value = true;
   try {
     const results = await searchMaterials(query);
-    if (searchId === currentSearchId) {
+    if (isCurrent()) {
       materialOptions.value = results.map(mapMaterialData);
     }
   } catch {
-    if (searchId === currentSearchId) materialOptions.value = [];
+    if (isCurrent()) materialOptions.value = [];
   } finally {
-    if (searchId === currentSearchId) loadingMaterials.value = false;
+    if (isCurrent()) loadingMaterials.value = false;
   }
 };
 
@@ -1145,10 +1196,14 @@ const fetchMaterials = async () => {
 
 // 获取库位列表
 const fetchLocations = async () => {
+  const isCurrent = pageRequests.start('locations');
+  if (!isCurrent()) return;
   try {
     const response = await inventoryApi.getLocations({ status: 1 }); // 只获取启用的库位
+    if (!isCurrent()) return;
     locationOptions.value = parseListData(response, { enableLog: false });
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取库位列表失败:', error);
     locationOptions.value = [];
   }
@@ -1156,9 +1211,13 @@ const fetchLocations = async () => {
 
 // 加载调拨单统计数据
 const loadTransferStats = async () => {
+  const isCurrent = pageRequests.start('statistics');
+  if (!isCurrent()) return;
+  statisticsError.value = '';
   try {
     // 调用专门的统计API，基于全部数据计算统计信息
     const response = await inventoryApi.getTransferStatistics();
+    if (!isCurrent()) return;
     if (response.data) {
       transferStats.value = {
         total: response.data.total || 0,
@@ -1168,31 +1227,18 @@ const loadTransferStats = async () => {
         completedCount: response.data.completedCount || 0,
         cancelledCount: response.data.cancelledCount || 0,
       };
-    }
+    } else throw new Error('统计数据未返回');
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取调拨单统计数据失败:', error);
-    // 如果API失败，从当前列表数据计算统计信息作为备用
-    const total = pagination.total || 0; // 使用分页总数
-    const draftCount = transferList.value.filter((item) => item.status === 'draft').length;
-    const pendingCount = transferList.value.filter((item) => item.status === 'pending').length;
-    const approvedCount = transferList.value.filter((item) => item.status === 'approved').length;
-    const completedCount = transferList.value.filter((item) => item.status === 'completed').length;
-    const cancelledCount = transferList.value.filter((item) => item.status === 'cancelled').length;
-
-    // 更新统计数据
-    transferStats.value = {
-      total,
-      draft: draftCount,
-      pendingCount,
-      approvedCount,
-      completedCount,
-      cancelledCount,
-    };
+    statisticsError.value = getApiErrorMessage(error, '调拨统计加载失败，请重新查询');
   }
 };
 
 // 加载调拨单列表数据
 const loadTransferList = async () => {
+  const isCurrent = pageRequests.start('list');
+  if (!isCurrent()) return;
   loading.value = true;
   try {
     // 构建查询参数
@@ -1212,28 +1258,32 @@ const loadTransferList = async () => {
 
     // 调用API获取数据
     const response = await inventoryApi.getTransferList(params);
+    if (!isCurrent()) return;
     const { list, total } = parsePaginatedData(response);
 
     transferList.value = list;
     pagination.total = total;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取调拨单列表失败:', error);
     ElMessage.error('获取调拨单列表失败');
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 };
 
 // 复制调拨单
 const duplicateTransfer = async (id) => {
+  const session = transferEditor.begin();
+  if (!session) return;
   dialogType.value = 'create';
-  transferDialogVisible.value = true;
-  editLoading.value = true;
   try {
     await fetchMaterials();
     await fetchLocations();
+    if (!session.isCurrent()) return;
 
     const response = await inventoryApi.getTransferDetail(id);
+    if (!session.isCurrent()) return;
     // 拦截器已解包，response.data 就是业务数据
     const transferData = response.data;
 
@@ -1242,14 +1292,16 @@ const duplicateTransfer = async (id) => {
 
     fillTransferForm(transferData, { duplicate: true });
     await handleFromLocationChange();
+    if (!session.isCurrent()) return;
 
     ElMessage.success('已创建调拨单副本，请检查并保存');
   } catch (error) {
+    if (!session.isCurrent()) return;
     console.error('复制调拨单失败:', error);
     ElMessage.error('复制调拨单失败');
     transferDialogVisible.value = false;
   } finally {
-    editLoading.value = false;
+    session.finish();
   }
 };
 
@@ -1291,11 +1343,15 @@ const printTransfer = async (id) => {
 };
 
 // 页面初始化
-onMounted(async () => {
+const initializePage = async () => {
+  const isCurrent = pageRequests.start('initialize');
+  if (!isCurrent()) return;
   await dictionaryStore.fetchDictionary();
+  if (!isCurrent()) return;
   try {
     // 先加载调拨单列表
     await loadTransferList();
+    if (!isCurrent()) return;
     // 在列表数据加载完成后计算统计数据
     loadTransferStats();
 
@@ -1303,10 +1359,12 @@ onMounted(async () => {
     await fetchMaterials();
     await fetchLocations();
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('页面初始化失败:', error);
     ElMessage.error('页面初始化失败，请刷新重试');
   }
-});
+};
+onMounted(initializePage);
 
 // 处理选择变化
 const selectedTransfers = ref([]);

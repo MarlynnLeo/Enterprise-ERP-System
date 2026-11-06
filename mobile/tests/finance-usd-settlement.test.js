@@ -11,11 +11,13 @@ import ARInvoiceDetail from '@/views/finance/ARInvoiceDetail.vue'
 import APInvoiceDetail from '@/views/finance/APInvoiceDetail.vue'
 import ARReceiptDetail from '@/views/finance/ARReceiptDetail.vue'
 import APPaymentDetail from '@/views/finance/APPaymentDetail.vue'
+import { apApprovalContextResponse } from './helpers/apPaymentApprovalFixture'
 
 const mocks = vi.hoisted(() => ({ toast: vi.fn(), replace: vi.fn(), api: Object.fromEntries([
   'getARUnpaidInvoices', 'getAPInvoices', 'getARReceiptAccounts', 'getAPPaymentAccounts',
   'createARReceipt', 'createAPPayment', 'getARInvoices', 'getARReceipts', 'getAPPayments',
   'getARInvoiceById', 'getAPInvoiceById', 'getARReceiptById', 'getAPPaymentById',
+  'getAPPaymentApprovals',
 ].map(name => [name, vi.fn()])) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
 vi.mock('@/api', () => ({ financeApi: mocks.api }))
@@ -25,7 +27,7 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: 1 }, query: {} }),
   onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn(),
 }))
-const invoice = { id: 1, invoiceNumber: 'USD-001', customerName: '美元客户', supplierName: '美元供应商',
+const invoice = { id: 1, invoiceNumber: 'USD-001', customerName: '美元客户', supplierId: 9, supplierName: '美元供应商',
   currencyCode: 'USD', exchangeRate: '7.12500000', totalAmount: 100, paidAmount: 0, balanceAmount: 100, status: '已确认' }
 const bank = { id: 9, accountName: '美元账户', currencyCode: 'USD', isActive: true }
 let wrapper
@@ -40,6 +42,7 @@ beforeEach(() => {
   }
   mocks.api.createARReceipt.mockResolvedValue({ data: { id: 20 } })
   mocks.api.createAPPayment.mockResolvedValue({ data: { id: 20 } })
+  mocks.api.getAPPaymentApprovals.mockImplementation(async input => apApprovalContextResponse(input))
 })
 afterEach(() => wrapper?.unmount())
 const open = async component => {
@@ -156,6 +159,7 @@ describe.each([
     mocks.api[createMethod].mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
     const save = wrapper.vm.submitForm()
     await wrapper.vm.submitForm()
+    await flushPromises()
     expect(mocks.api[createMethod]).toHaveBeenCalledTimes(1)
     finish({ data: { id: 20 } })
     await save

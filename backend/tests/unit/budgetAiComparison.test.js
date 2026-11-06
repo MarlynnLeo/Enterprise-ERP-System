@@ -23,7 +23,10 @@ const methods = [
 beforeEach(() => {
   jest.clearAllMocks();
   AI._cache.clear();
-  jest.spyOn(AI, 'callAI').mockResolvedValue({ content: '{}', usage: {}, model: 'mock' });
+  jest.spyOn(AI, 'callAI').mockResolvedValue({ content: JSON.stringify({
+    overall_comparison: '根据已审批年度预算和已过账金额对比，保持系统统计口径。',
+    key_changes: [], trend_insights: [], recommendations: [],
+  }), usage: {}, model: 'mock' });
 });
 
 test.each(methods)('%s rejects cached and uncached amounts before reading data or invoking a model', async (method, args) => {

@@ -1435,7 +1435,7 @@ const apModel = {
         `SELECT p.id, p.payment_number, p.supplier_id,
                 DATE_FORMAT(p.payment_date, '%Y-%m-%d') as payment_date,
                 p.total_amount, p.currency_code, p.exchange_rate, p.base_amount, p.payment_method, p.reference_number,
-                p.bank_account_id, p.notes, p.status,
+                p.bank_account_id, p.approval_id, p.notes, p.status,
                 DATE_FORMAT(p.voided_at, '%Y-%m-%d %H:%i:%s') as voided_at,
                 p.voided_by, p.void_reason,
                 DATE_FORMAT(p.created_at, '%Y-%m-%d') as created_at,

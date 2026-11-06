@@ -119,7 +119,13 @@ async function originalInvoiceControl(connection, kind, invoice) {
   return { control, baseAmount: control[side] };
 }
 
-async function prepareSettlementCurrency(connection, kind, data, rawItems) {
+async function prepareSettlementCurrency(
+  connection,
+  kind,
+  data,
+  rawItems,
+  { requireBankAccount = true } = {}
+) {
   if (!['ar', 'ap'].includes(kind)) throw new Error('Unsupported settlement kind');
   if (!Array.isArray(rawItems) || !rawItems.length) throw new BusinessError('收付款明细不能为空');
   const ids = rawItems.map((item) => requirePositiveInteger(item.invoice_id, '发票ID'));
@@ -171,7 +177,10 @@ async function prepareSettlementCurrency(connection, kind, data, rawItems) {
   if (data.exchange_rate == null || data.exchange_rate === '')
     throw new BusinessError('美元收付款必须明确确认发票汇率');
   if (data.is_refund) throw new BusinessError('美元退货退款暂不支持，请使用已支持的结算业务');
-  if (!BANK_BACKED_PAYMENT_METHODS.has(data.payment_method) || !data.bank_account_id)
+  if (
+    requireBankAccount &&
+    (!BANK_BACKED_PAYMENT_METHODS.has(data.payment_method) || !data.bank_account_id)
+  )
     throw new BusinessError('美元收付款必须选择美元银行账户，暂不支持美元现金');
   const party = kind === 'ar' ? 'customer_id' : 'supplier_id';
   const settlement = kind === 'ar' ? 'receipt' : 'payment';

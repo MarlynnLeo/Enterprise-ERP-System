@@ -30,6 +30,7 @@ const request = require('supertest');
 const dayjs = require('dayjs');
 const db = require('../src/config/db');
 const CodeGeneratorService = require('../src/services/business/CodeGeneratorService');
+const { createFinanceActor } = require('./lib/live-flow-client');
 
 const app = require('../src/app');
 
@@ -114,6 +115,7 @@ async function main() {
   const today = dayjs().format('YYYY-MM-DD');
   const prefix = `FIN${Date.now()}`;
   let api;
+  let financeApi;
 
   // 0. 基础环境
   await step('数据库可连接', async () => {
@@ -143,7 +145,13 @@ async function main() {
     const res = await api.get('/api/finance/settings');
     assertStatus(res, [200, 204], 'finance settings');
     return `settings HTTP ${res.status}`;
-  });
+  }, { fatal: true });
+
+  await step('独立财务审核人登录', async () => {
+    const actor = await createFinanceActor(app, db, prefix);
+    financeApi = actor.api;
+    return '制单人与财务审核人为两个独立账号';
+  }, { fatal: true });
 
   // 1. 期间 / 科目 / 主数据
   const period = await step('存在开放会计期间覆盖今天', async () => {
@@ -272,7 +280,11 @@ async function main() {
   });
 
   await step('AR 确认发票', async () => {
-    const res = await api.put(`/api/finance/ar/invoices/${arInvoiceId}/status`, {
+    const sameActor = await api.put(`/api/finance/ar/invoices/${arInvoiceId}/status`, {
+      status: '已确认',
+    });
+    assertStatus(sameActor, 400, 'AR separation of duties');
+    const res = await financeApi.put(`/api/finance/ar/invoices/${arInvoiceId}/status`, {
       status: '已确认',
     });
     assertStatus(res, [200, 201], 'confirm AR');
@@ -332,7 +344,7 @@ async function main() {
       bank.id,
     ]);
     const res = await api.post(`/api/finance/ar/receipts/${arReceiptId}/void`, {
-      void_reason: 'finance-flow-test void',
+      voidReason: 'finance-flow-test void',
     });
     assertStatus(res, [200, 201], 'void receipt');
 
@@ -407,7 +419,11 @@ async function main() {
       throw new Error(`AP total=${rows[0].total_amount}, 期望 56.5`);
     }
 
-    const conf = await api.put(`/api/finance/ap/invoices/${apInvoiceId}/status`, {
+    const sameActor = await api.put(`/api/finance/ap/invoices/${apInvoiceId}/status`, {
+      status: '已确认',
+    });
+    assertStatus(sameActor, 400, 'AP separation of duties');
+    const conf = await financeApi.put(`/api/finance/ap/invoices/${apInvoiceId}/status`, {
       status: '已确认',
     });
     assertStatus(conf, [200, 201], 'confirm AP');
@@ -416,28 +432,33 @@ async function main() {
 
   await step('AP 余额不足应拒绝付款', async () => {
     if (!apInvoiceId) throw new Error('无 AP 发票，跳过');
-    const original = (
-      await q('SELECT current_balance FROM bank_accounts WHERE id = ?', [bank.id])
-    )[0].current_balance;
-    await q('UPDATE bank_accounts SET current_balance = 1 WHERE id = ?', [bank.id]);
-    let res;
-    try {
-      res = await api.post('/api/finance/ap/payments', {
+    const lowAccountNumber = `${prefix}-LOW`;
+    const lowAccount = await api.post('/api/finance/bank-accounts', {
+      accountNumber: lowAccountNumber, accountName: `${prefix} 余额不足测试`,
+      bankName: '隔离审计测试银行', currencyCode: 'CNY', initialBalance: 1,
+      accountType: '活期', notes: 'finance-flow-test insufficient account',
+    });
+    assertStatus(lowAccount, 201, 'create insufficient bank account');
+    const [lowBank] = await q('SELECT id, current_balance FROM bank_accounts WHERE account_number = ?', [lowAccountNumber]);
+    const [invoiceBefore] = await q('SELECT paid_amount, balance_amount FROM ap_invoices WHERE id = ?', [apInvoiceId]);
+    const res = await api.post('/api/finance/ap/payments', {
         invoiceId: apInvoiceId,
         paymentDate: today,
         amount: 56.5,
         paymentMethod: '银行转账',
-        bankAccountId: bank.id,
+        bankAccountId: lowBank.id,
         notes: 'finance-flow-test insufficient',
-      });
-    } finally {
-      await q('UPDATE bank_accounts SET current_balance = ? WHERE id = ?', [original, bank.id]);
+    });
+    assertStatus(res, 400, 'insufficient balance');
+    const msg = res.body?.message || '';
+    if (!/余额不足/.test(msg)) throw new Error(`未验证到余额不足守卫: ${JSON.stringify(res.body)}`);
+    const [bankAfter] = await q('SELECT current_balance FROM bank_accounts WHERE id = ?', [lowBank.id]);
+    const [invoiceAfter] = await q('SELECT paid_amount, balance_amount FROM ap_invoices WHERE id = ?', [apInvoiceId]);
+    if (Number(bankAfter.current_balance) !== Number(lowBank.current_balance)
+        || Number(invoiceAfter.paid_amount) !== Number(invoiceBefore.paid_amount)
+        || Number(invoiceAfter.balance_amount) !== Number(invoiceBefore.balance_amount)) {
+      throw new Error('余额不足拒绝后银行与发票发生了变动');
     }
-
-    if (res.status === 200 || res.status === 201) {
-      throw new Error('余额不足时不应付款成功');
-    }
-    const msg = res.body?.message || res.body?.error || JSON.stringify(res.body);
     return `HTTP ${res.status}: ${msg}`;
   });
 
@@ -484,7 +505,7 @@ async function main() {
   await step('AP 作废付款', async () => {
     if (!apPaymentId) throw new Error('无付款单，跳过');
     const res = await api.post(`/api/finance/ap/payments/${apPaymentId}/void`, {
-      void_reason: 'finance-flow-test void payment',
+      voidReason: 'finance-flow-test void payment',
     });
     assertStatus(res, [200, 201], 'void payment');
     const inv = (
@@ -497,13 +518,22 @@ async function main() {
   });
 
   await step('批量收款原子失败不产生半成功', async () => {
-    // ensure AR invoice confirmed again for a valid first item path; use invalid second
-    await api.put(`/api/finance/ar/invoices/${arInvoiceId}/status`, { status: '已确认' }).catch(() => {});
-    // re-confirm if void left it confirmed
     const inv = (await q('SELECT status FROM ar_invoices WHERE id = ?', [arInvoiceId]))[0];
     if (inv.status === '草稿') {
-      await api.put(`/api/finance/ar/invoices/${arInvoiceId}/status`, { status: '已确认' });
+      const confirmed = await financeApi.put(`/api/finance/ar/invoices/${arInvoiceId}/status`, { status: '已确认' });
+      assertStatus(confirmed, 200, 're-confirm AR');
     }
+
+    // Both invoices are visible to this account. The second remains a draft,
+    // so its validation fails after the first valid settlement in the transaction.
+    const invalidInvoiceNumber = await CodeGeneratorService.nextCode('ar_invoice');
+    const invalidInvoice = await api.post('/api/finance/ar/invoices', {
+      invoiceNumber: invalidInvoiceNumber, customerId: customer.id,
+      invoiceDate: today, dueDate: today, taxRate: 0, notes: 'atomic-fail-test second draft',
+      items: [{ description: '隔离测试草稿', quantity: 1, unitPrice: 10 }],
+    });
+    assertStatus(invalidInvoice, 201, 'create second draft AR');
+    const [draft] = await q('SELECT id FROM ar_invoices WHERE invoice_number = ?', [invalidInvoiceNumber]);
 
     const beforeCount = (
       await q('SELECT COUNT(*) AS c FROM ar_receipts WHERE notes LIKE ?', ['%atomic-fail-test%'])
@@ -519,13 +549,13 @@ async function main() {
       atomic: true,
       receipts: [
         { invoiceId: arInvoiceId, amount: 10 },
-        { invoiceId: 99999999, amount: 10 },
+        { invoiceId: draft.id, amount: 10 },
       ],
     });
 
-    assertStatus(res, 400, 'atomic batch with invalid second invoice');
-    if (!/99999999.*不存在/.test(res.body.message || '')) {
-      throw new Error(`第一条有效收款必须成功执行，再因第二条不存在回滚: ${JSON.stringify(res.body)}`);
+    assertStatus(res, 400, 'atomic batch with second draft invoice');
+    if (!new RegExp(`${invalidInvoiceNumber}.*草稿`).test(res.body.message || '')) {
+      throw new Error(`应因第二张草稿发票回滚: ${JSON.stringify(res.body)}`);
     }
 
     const afterCount = (
@@ -586,6 +616,12 @@ async function main() {
     return '401';
   });
 
+  let largeInvoiceId;
+  let largeAmount;
+  let approvalId;
+  let approvedPaymentId;
+  let approvalBank;
+
   await step('大额付款拒绝客户端伪造审批且不产生资金变动', async () => {
     const PaymentApprovalGuard = require('../src/services/finance/PaymentApprovalGuard');
     const threshold = await PaymentApprovalGuard.getThreshold();
@@ -594,31 +630,105 @@ async function main() {
     const created = await api.post('/api/finance/ap/invoices', {
       invoiceNumber, supplierId: supplier.id, invoiceDate: today, dueDate: today,
       taxRate: 0, notes: 'finance-flow-test large approval guard',
-      items: [{ materialId: material.id, quantity: 1, unitPrice: amount }],
+      items: [{ materialId: material.id, quantity: 2, unitPrice: amount }],
     });
     assertStatus(created, 201, 'create large AP invoice');
     const [invoice] = await q('SELECT id FROM ap_invoices WHERE invoice_number = ?', [invoiceNumber]);
-    const confirmed = await api.put(`/api/finance/ap/invoices/${invoice.id}/status`, { status: '已确认' });
+    largeInvoiceId = invoice.id;
+    largeAmount = amount;
+    const confirmed = await financeApi.put(`/api/finance/ap/invoices/${invoice.id}/status`, { status: '已确认' });
     assertStatus(confirmed, 200, 'confirm large AP invoice');
     const [before] = await q('SELECT current_balance FROM bank_accounts WHERE id = ?', [bank.id]);
-    const result = await api.post('/api/finance/ap/payments', {
-      invoiceId: invoice.id, paymentDate: today, amount, paymentMethod: '银行转账',
-      bankAccountId: bank.id, approvalNo: 'CLIENT-FORGED', workflowStatus: 'approved',
-      approved: true, skipApproval: true, notes: 'finance-flow-test forged approval',
-    });
-    assertStatus(result, 400, 'large payment requires trusted approval');
-    if (!/审批阈值/.test(result.body.message || '')) {
-      throw new Error(`应由审批守卫拦截: ${JSON.stringify(result.body)}`);
+    for (const flags of [{}, { approvalNo: 'CLIENT-FORGED', workflowStatus: 'approved',
+      approved: true, skipApproval: true, server_admin_override: true, serverAdminOverride: true }]) {
+      const result = await api.post('/api/finance/ap/payments', {
+        invoiceId: invoice.id, paymentDate: today, amount, paymentMethod: '银行转账',
+        bankAccountId: bank.id, ...flags, notes: 'finance-flow-test forged approval',
+      });
+      assertStatus(result, [400, 409], 'large payment requires trusted approval');
+      if (!/审批/.test(result.body.message || '')) {
+        throw new Error(`应由审批守卫拦截: ${JSON.stringify(result.body)}`);
+      }
     }
     const [after] = await q('SELECT current_balance FROM bank_accounts WHERE id = ?', [bank.id]);
     const [paid] = await q('SELECT paid_amount, balance_amount FROM ap_invoices WHERE id = ?', [invoice.id]);
     const [payments] = await q('SELECT COUNT(*) AS count FROM ap_payment_items WHERE invoice_id = ?', [invoice.id]);
     if (Number(after.current_balance) !== Number(before.current_balance)
-        || Number(paid.paid_amount) !== 0 || Number(paid.balance_amount) !== amount || Number(payments.count) !== 0) {
+        || Number(paid.paid_amount) !== 0 || Number(paid.balance_amount) !== amount * 2 || Number(payments.count) !== 0) {
       throw new Error('审批拒绝后不得产生付款、核销或银行余额变化');
     }
-    return `threshold=${threshold}, amount=${amount}, HTTP 400; 当前付款审批业务入口仍未闭环`;
-  });
+    return `threshold=${threshold}, amount=${amount}; 未审批与伪造跳过审批均拒绝且资金无变动`;
+  }, { fatal: true });
+
+  await step('大额付款审批申请自动编号且申请人不能自审', async () => {
+    const response = await api.post('/api/finance/ap/payment-approvals', {
+      invoiceIds: [largeInvoiceId], supplierId: supplier.id,
+      amount: largeAmount, remark: 'finance-flow-test payment approval',
+    });
+    assertStatus(response, 201, 'create payment approval');
+    approvalId = response.body.data?.id;
+    const approvalNo = response.body.data?.approvalNo;
+    if (!approvalId || !approvalNo) throw new Error('申请后未返回审批ID或统一编码');
+    const selfApproval = await api.post(`/api/finance/ap/payment-approvals/${approvalId}/approve`, { remark: 'self approval must fail' });
+    assertStatus(selfApproval, 403, 'payment approval separation of duties');
+    const [saved] = await q('SELECT status, approved_by FROM finance_payment_approvals WHERE id = ?', [approvalId]);
+    if (saved.status !== 'pending' || saved.approved_by != null) throw new Error('自审拒绝后审批状态不应改变');
+    return `approval#${approvalId} ${approvalNo}; 自审403`;
+  }, { fatal: true });
+
+  await step('独立审核后付款使用审批并仅入账一次', async () => {
+    const approved = await financeApi.post(`/api/finance/ap/payment-approvals/${approvalId}/approve`, { remark: 'finance-flow-test independent approval' });
+    assertStatus(approved, 200, 'approve payment request');
+    const accountNumber = `${prefix}-APPROVAL-BANK`;
+    const createdBank = await api.post('/api/finance/bank-accounts', {
+      accountNumber, accountName: `${prefix} 审批付款测试`, bankName: '隔离审计测试银行',
+      currencyCode: 'CNY', initialBalance: largeAmount * 2 + 1000,
+      accountType: '活期', notes: 'finance-flow-test approved payment account',
+    });
+    assertStatus(createdBank, 201, 'create approved payment bank');
+    [approvalBank] = await q('SELECT id, current_balance FROM bank_accounts WHERE account_number = ?', [accountNumber]);
+    const paid = await api.post('/api/finance/ap/payments', {
+      invoiceId: largeInvoiceId, paymentDate: today, amount: largeAmount,
+      paymentMethod: '银行转账', bankAccountId: approvalBank.id, approvalId,
+      notes: 'finance-flow-test approved payment',
+    });
+    assertStatus(paid, 201, 'pay using approved request');
+    approvedPaymentId = paid.body.data?.id;
+    const [approval] = await q('SELECT used_at, payment_id FROM finance_payment_approvals WHERE id = ?', [approvalId]);
+    const [after] = await q('SELECT current_balance FROM bank_accounts WHERE id = ?', [approvalBank.id]);
+    const [invoice] = await q('SELECT paid_amount, balance_amount FROM ap_invoices WHERE id = ?', [largeInvoiceId]);
+    if (!approval.used_at || Number(approval.payment_id) !== Number(approvedPaymentId)
+        || Number(after.current_balance) !== Number(approvalBank.current_balance) - largeAmount
+        || Number(invoice.paid_amount) !== largeAmount || Number(invoice.balance_amount) !== largeAmount) {
+      throw new Error('审批消费、银行出账和发票核销不一致');
+    }
+    return `payment#${approvedPaymentId}; 审批消费与资金核销一致`;
+  }, { fatal: true });
+
+  await step('已消费审批不能重复付款且作废还原资金', async () => {
+    const [before] = await q('SELECT current_balance FROM bank_accounts WHERE id = ?', [approvalBank.id]);
+    const replay = await api.post('/api/finance/ap/payments', {
+      invoiceId: largeInvoiceId, paymentDate: today, amount: largeAmount,
+      paymentMethod: '银行转账', bankAccountId: approvalBank.id, approvalId,
+      notes: 'finance-flow-test approval reuse must fail',
+    });
+    assertStatus(replay, 409, 'used approval cannot pay again');
+    if (!/审批/.test(replay.body.message || '')) throw new Error('重用审批未由审批消费守卫拒绝');
+    const [after] = await q('SELECT current_balance FROM bank_accounts WHERE id = ?', [approvalBank.id]);
+    const [count] = await q('SELECT COUNT(*) AS count FROM ap_payment_items WHERE invoice_id = ?', [largeInvoiceId]);
+    if (Number(after.current_balance) !== Number(before.current_balance) || Number(count.count) !== 1) {
+      throw new Error('重复审批产生了再次出账或核销');
+    }
+    const reversed = await api.post(`/api/finance/ap/payments/${approvedPaymentId}/void`, { voidReason: 'finance-flow-test approval payment reversal' });
+    assertStatus(reversed, 200, 'void approved payment');
+    const [restored] = await q('SELECT current_balance FROM bank_accounts WHERE id = ?', [approvalBank.id]);
+    const [invoice] = await q('SELECT paid_amount, balance_amount FROM ap_invoices WHERE id = ?', [largeInvoiceId]);
+    if (Number(restored.current_balance) !== Number(approvalBank.current_balance)
+        || Number(invoice.paid_amount) !== 0 || Number(invoice.balance_amount) !== largeAmount * 2) {
+      throw new Error('审批付款作废后资金与发票未还原');
+    }
+    return '重复付款409；付款作废还原银行与发票';
+  }, { fatal: true });
 
   console.log('\n========== 测试结果汇总 ==========\n');
   console.log(`通过: ${pass}`);

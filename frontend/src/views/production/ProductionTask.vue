@@ -729,6 +729,8 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
+import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { useProductProcessSelection } from '@/composables/useProductProcessSelection'
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
@@ -772,6 +774,7 @@ const { onFormKeydown: issueFormKeydown } = useFormKeyboardNav(() => handleMater
 
 // 状态和数据
 const loading = ref(false)
+const taskListRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
 const deletingTask = ref(false)
 const taskTableRef = ref(null)
 const currentPage = ref(1)
@@ -1044,6 +1047,14 @@ const searchForm = ref({
   status: '',
   dateRange: []  // 时间范围
 })
+useAiBusinessHandoff((query, reload) => {
+  searchForm.value.keyword = query.keyword
+  searchForm.value.status = query.status
+  searchForm.value.dateRange = query.dateRange
+  currentPage.value = query.page
+  if (query.pageSize) pageSize.value = query.pageSize
+  if (reload) { taskListRequests.invalidate(); void fetchTaskList() }
+})
 
 // 统计数据
 const taskStats = ref({
@@ -1069,6 +1080,8 @@ const displayQuantity = (quantity) => {
 // API函数
 // 获取任务列表
 const fetchTaskList = async () => {
+  const isCurrent = taskListRequests.start('list')
+  if (!isCurrent()) return
   try {
     loading.value = true
     const params = {
@@ -1085,6 +1098,7 @@ const fetchTaskList = async () => {
     }
 
     const response = await productionApi.getProductionTasks(params)
+    if (!isCurrent()) return
 
     // 兼容解包：拦截器可能已解包（response 就是业务数据），也可能未解包（response.data 是业务数据）
     const responseData = response?.data?.items ? response.data
@@ -1133,10 +1147,11 @@ const fetchTaskList = async () => {
     // 更新统计数据（使用后端返回的统计信息）
     updateTaskStats(responseData?.statistics)
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取生产任务列表失败:', error)
     ElMessage.error(`获取生产任务列表失败：${getApiErrorMessage(error, '请稍后重试')}`)
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -2014,18 +2029,19 @@ const fetchProductionUsers = async (isCurrent = () => taskPageActive, commit = t
 }
 
 onMounted(async () => {
+  const isCurrent = taskListRequests.start('initialize');
   try {
     loading.value = true;
     // 先获取所有计划列表，再获取任务列表
     await fetchPlanList();
-    if (!taskPageActive) return;
+    if (!taskPageActive || !isCurrent()) return;
     await fetchTaskList();
-    if (!taskPageActive) return;
+    if (!taskPageActive || !isCurrent()) return;
     if (!modalVisible.value) await fetchProductionUsers();
   } catch {
-    if (taskPageActive) ElMessage.error('加载数据失败，请刷新页面重试');
+    if (taskPageActive && isCurrent()) ElMessage.error('加载数据失败，请刷新页面重试');
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 })
 </script>

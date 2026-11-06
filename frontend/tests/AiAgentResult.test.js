@@ -3,6 +3,101 @@ import { mount } from '@vue/test-utils';
 import AiAgentResult from '@/components/common/AiAgentResult.vue';
 import { buildMutationDetail } from '@/utils/aiAgentPresentation';
 
+test('renders inherited material properties with Chinese business labels', () => {
+  const wrapper = mount(AiAgentResult, {
+    props: { result: { success: true, executed: true, type: 'material_created', data: {
+      code: 'PART-NEW', name: '测试上盖', specs: 'PVC-CAP BF01',
+      inspectionMethod: '全检', supplier: '测试供应商', productionGroup: '装配组', manager: '测试负责人',
+    } } },
+  });
+  const facts = Object.fromEntries(wrapper.findAll('.ai-result-metrics > div').map((item) => [
+    item.get('dt').text(), item.get('dd').text(),
+  ]));
+  expect(facts).toMatchObject({ 检验方式: '全检', 供应商: '测试供应商', 生产组: '装配组', 负责人: '测试负责人' });
+  for (const field of ['inspectionMethod', 'supplier', 'productionGroup', 'manager'])
+    expect(wrapper.text()).not.toContain(field);
+});
+
+test('live material query presents names, prices and BOM availability without database relation fields', () => {
+  const wrapper = mount(AiAgentResult, { props: { tool: 'query_materials', result: {
+    success: true, type: 'materials_list', data: { list: [{
+      id: 17, code: 'FG-17', name: '成品甲', specs: 'MODEL-A', status: 1,
+      categoryId: 2, productCategoryId: 3, unitId: 4, materialSourceId: 5, locationId: 6,
+      categoryName: '成品', productCategoryName: '开关', unitName: '个',
+      materialSourceName: '自制', locationName: '成品库', stockQuantity: 0,
+      price: '***', costPrice: 12.5, hasBom: 1,
+    }], total: 1, page: 1, pageSize: 8 } },
+  } });
+  const headers = wrapper.findAll('thead th').map(cell => cell.text());
+  expect(headers.slice(0, 5)).toEqual(['编码', '名称', '规格', '单位', '物料来源']);
+  expect(headers).toContain('单价');
+  expect(headers).toContain('可用BOM');
+  expect(headers).not.toContain('单位编号');
+  expect(wrapper.text()).toContain('启用');
+  expect(wrapper.text()).toContain('***');
+  expect(wrapper.text()).not.toMatch(/price|hasBom|productCategoryName|materialSourceName|单位编号|物料分类编号/);
+  wrapper.unmount();
+});
+
+test('legacy snake fields map to Chinese labels and keep numeric BOM flags distinct from material status', () => {
+  const wrapper = mount(AiAgentResult, { props: { tool: 'query_materials', result: {
+    success: true, data: [{ code: 'FG-OLD', unit_name: '个', material_source_name: '自制', status: 0, has_bom: '0', price: 0 }],
+  } } });
+  const headers = wrapper.findAll('thead th').map(cell => cell.text());
+  expect(headers).toEqual(['编码', '单位', '物料来源', '单价', '状态', '可用BOM']);
+  expect(wrapper.findAll('tbody td').map(cell => cell.text())).toEqual(['FG-OLD', '个', '自制', '0', '停用', '否']);
+  wrapper.unmount();
+});
+
+test('a locally paged result distinguishes returned records from the visible table slice', async () => {
+  const wrapper = mount(AiAgentResult, { props: { tool: 'query_materials', result: {
+    success: true, data: { list: Array.from({ length: 30 }, (_, index) => ({ code: `MAT-${index + 1}` })) },
+    pagination: { total: 60, page: 1, pageSize: 30 },
+  } } });
+  expect(wrapper.findAll('tbody tr')).toHaveLength(25);
+  expect(wrapper.text()).toContain('总计 60 条；本次返回 30 条，表格分页展示');
+  expect(wrapper.text()).not.toContain('当前展示 30 条');
+  await wrapper.get('.ai-table-next').trigger('click');
+  expect(wrapper.findAll('tbody tr')).toHaveLength(5);
+  expect(wrapper.find('tbody tr').text()).toContain('MAT-26');
+  wrapper.unmount();
+});
+
+test('a top-level truncated result reports its remaining scope without inventing a total', () => {
+  const wrapper = mount(AiAgentResult, { props: { tool: 'query_materials', result: {
+    success: true, hasMore: true, data: [{ code: 'MAT-1' }],
+  } } });
+  expect(wrapper.text()).toContain('当前结果已截取，请在业务页面查看完整明细');
+  expect(wrapper.text()).not.toContain('总计');
+  wrapper.unmount();
+});
+
+test('maps numeric enablement only in material_created receipts', () => {
+  for (const [status, expected] of [[0, '停用'], [1, '启用'], ['0', '停用'], ['1', '启用']]) {
+    const wrapper = mount(AiAgentResult, { props: {
+      result: { success: true, executed: true, type: 'material_created', data: { code: 'PART-1', status } },
+    } });
+    const statusFact = wrapper.findAll('.ai-result-metrics > div').find((item) => item.get('dt').text() === '状态');
+    expect(statusFact.get('dd').text()).toBe(expected);
+    wrapper.unmount();
+  }
+  const wrapper = mount(AiAgentResult, { props: {
+    result: { success: true, executed: true, type: 'bom_quantity_updated', data: { status: 1 } },
+  } });
+  expect(wrapper.get('.ai-result-metrics dd').text()).toBe('1');
+});
+
+test.each([
+  { hasSubBom: 1, refBomId: 500, expected: '是' },
+  { has_sub_bom: '0', ref_bom_id: null, expected: '否' },
+])('renders sub-BOM flags and identifiers in the shared result card (%#)', ({ expected, ...data }) => {
+  const wrapper = mount(AiAgentResult, { props: {
+    result: { success: true, type: 'materials_list', data: [{ code: 'PART-1', ...data }] },
+  } });
+  expect(wrapper.findAll('th').map((cell) => cell.text())).toEqual(['编码', '引用子BOM', '引用BOM编号']);
+  expect(wrapper.findAll('td').map((cell) => cell.text())).toEqual(['PART-1', expected, expected === '是' ? '500' : '—']);
+});
+
 test('renders the current BOM comparison contract without inventing missing values', () => {
   const wrapper = mount(AiAgentResult, {
     props: {
@@ -246,7 +341,48 @@ const previewResult = () => ({
   data: { product: { code: 'P1' }, material: { code: 'M1' }, oldQuantity: 2, newQuantity: 3 },
 });
 
-test('presents a preview and emits only its identifier for explicit confirmation and recovery', async () => {
+const notExecutedResult = () => ({
+  type: 'operation_not_executed', code: 'OPERATION_NOT_EXECUTED',
+  success: false, executed: false, requiresUserAction: false, transactionCommitted: false,
+  operationId: OPERATION_ID, message: '本次保存失败，事务已回滚。',
+});
+
+test('shows a strictly terminal failure as not executed with no operation actions or stale unknown advice', () => {
+  const wrapper = mount(AiAgentResult, {
+    props: { result: { ...notExecutedResult(), data: {
+      newMaterial: { code: 'UNSAVED' }, bomCloned: true, bomId: 21,
+      items: [{ materialCode: 'M1', quantity: 1 }],
+    } }, tool: 'clone_material_and_bom', canOperate: true,
+    operationStates: { [OPERATION_ID]: { outcome: 'unknown', busy: true, error: '旧核对状态' } },
+    },
+  });
+  expect(wrapper.get('.ai-result-status').text()).toBe('未执行');
+  expect(wrapper.get('[role="status"]').text()).toBe(notExecutedResult().message);
+  expect(wrapper.text()).toContain(OPERATION_ID);
+  expect(wrapper.text()).toContain('本次操作已确定未执行');
+  expect(wrapper.text()).not.toContain('请先核对原操作结果');
+  expect(wrapper.text()).not.toContain('旧核对状态');
+  expect(wrapper.find('.ai-bom-result').exists()).toBe(false);
+  expect(wrapper.find('.ai-operation-confirm').exists()).toBe(false);
+  expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
+  expect(wrapper.emitted('confirm')).toBeUndefined();
+  expect(wrapper.emitted('recover')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test('keeps the operation identifier without a recovery button when terminal guarantees are missing', () => {
+  const wrapper = mount(AiAgentResult, {
+    props: { result: { ...notExecutedResult(), transactionCommitted: true }, canOperate: true },
+  });
+  expect(wrapper.text()).not.toContain('本次操作已确定未执行');
+  expect(wrapper.find('.ai-operation-confirm').exists()).toBe(false);
+  expect(wrapper.text()).toContain(OPERATION_ID);
+  expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
+  expect(wrapper.emitted('recover')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test('presents a preview and emits only its identifier for explicit confirmation', async () => {
   const wrapper = mount(AiAgentResult, {
     props: { tool: 'update_bom_material_quantity', result: previewResult(), canOperate: true },
   });
@@ -256,12 +392,12 @@ test('presents a preview and emits only its identifier for explicit confirmation
   expect(wrapper.emitted('confirm')).toBeUndefined();
   expect(wrapper.html()).not.toContain(CREDENTIAL);
   await wrapper.get('.ai-operation-confirm').trigger('click');
-  await wrapper.get('.ai-operation-recover').trigger('click');
   expect(wrapper.emitted('confirm')).toEqual([[OPERATION_ID]]);
-  expect(wrapper.emitted('recover')).toEqual([[OPERATION_ID]]);
+  expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
+  expect(wrapper.emitted('recover')).toBeUndefined();
   await wrapper.setProps({ operationStates: { [OPERATION_ID]: { busy: true } } });
   expect(wrapper.get('.ai-operation-confirm').element.disabled).toBe(true);
-  expect(wrapper.get('.ai-operation-recover').element.disabled).toBe(true);
+  expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
   wrapper.unmount();
 });
 
@@ -343,7 +479,7 @@ test('hides credential metadata in nested facts, tables and detail arrays', () =
   wrapper.unmount();
 });
 
-test('disables confirmation as an open preview expires while keeping original-result recovery available', async () => {
+test('disables confirmation as an open preview expires and keeps the original operation identifier', async () => {
   vi.useFakeTimers();
   const result = previewResult();
   result.expiresAt = new Date(Date.now() + 1000).toISOString();
@@ -353,11 +489,13 @@ test('disables confirmation as an open preview expires while keeping original-re
     await vi.advanceTimersByTimeAsync(1001);
     expect(wrapper.get('.ai-operation-confirm').element.disabled).toBe(true);
     expect(wrapper.text()).toContain('预览已过期');
-    expect(wrapper.get('.ai-operation-recover').element.disabled).toBe(false);
+    expect(wrapper.text()).toContain(OPERATION_ID);
+    expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
     await wrapper.get('.ai-operation-confirm').trigger('click');
     expect(wrapper.emitted('confirm')).toBeUndefined();
     await wrapper.setProps({ canOperate: false });
-    expect(wrapper.get('.ai-operation-recover').element.disabled).toBe(true);
+    expect(wrapper.get('.ai-operation-confirm').element.disabled).toBe(true);
+    expect(wrapper.emitted('recover')).toBeUndefined();
   } finally {
     wrapper.unmount();
     vi.useRealTimers();
@@ -388,7 +526,9 @@ test('shows completed receipts without a confirmation button and uncertain resto
     },
   });
   expect(wrapper.find('.ai-operation-confirm').exists()).toBe(false);
-  expect(wrapper.findAll('.ai-operation-recover')).toHaveLength(2);
+  expect(wrapper.findAll('.ai-operation-recover')).toHaveLength(0);
+  expect(wrapper.text()).toContain(OPERATION_ID);
+  expect(wrapper.text()).toContain('00000000-0000-4000-8000-000000000002');
   expect(wrapper.text()).toContain('结果待核实');
   expect(wrapper.text()).toContain('结果尚待核对');
   wrapper.unmount();
@@ -464,13 +604,13 @@ test('labels the complete removed subtree count without describing it as only ch
 test('disables operations by default and refuses malformed identifiers and confirmation credentials', async () => {
   const wrapper = mount(AiAgentResult, { props: { result: previewResult() } });
   expect(wrapper.get('.ai-operation-confirm').element.disabled).toBe(true);
-  expect(wrapper.get('.ai-operation-recover').element.disabled).toBe(true);
+  expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
   await wrapper.setProps({
     canOperate: true,
     result: { ...previewResult(), confirmationToken: 'g'.repeat(64) },
   });
   expect(wrapper.get('.ai-operation-confirm').element.disabled).toBe(true);
-  expect(wrapper.get('.ai-operation-recover').element.disabled).toBe(false);
+  expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
   await wrapper.setProps({ result: { ...previewResult(), operationId: 'unresolved' } });
   expect(wrapper.find('.ai-operation-confirm').exists()).toBe(false);
   expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
@@ -495,7 +635,9 @@ test('does not invite a new operation when an old preview expires with its execu
     expect(wrapper.text()).toContain('请先核对原操作结果');
     expect(wrapper.text()).not.toContain('预览已过期，请重新生成');
     expect(wrapper.get('.ai-operation-confirm').element.disabled).toBe(true);
-    expect(wrapper.get('.ai-operation-recover').element.disabled).toBe(false);
+    expect(wrapper.text()).toContain(OPERATION_ID);
+    expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
+    expect(wrapper.emitted('recover')).toBeUndefined();
   } finally {
     wrapper.unmount();
     vi.useRealTimers();
@@ -519,6 +661,656 @@ test('keeps an invalidated preview read-only even while its original credential 
   expect(wrapper.text()).toContain('未执行，预览已失效');
   expect(wrapper.text()).toContain('业务数据已发生变化');
   expect(wrapper.get('.ai-operation-confirm').element.disabled).toBe(true);
-  expect(wrapper.get('.ai-operation-recover').element.disabled).toBe(false);
+  expect(wrapper.text()).toContain(OPERATION_ID);
+  expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
+  expect(wrapper.emitted('recover')).toBeUndefined();
+  wrapper.unmount();
+});
+
+const orderRows = () => [
+  { id: 2, orderNo: 'SO-2', customerName: '客户甲', items: [{ materialCode: 'M1', quantity: 3 }] },
+  { id: 3, orderNo: 'SO-3', customerName: '客户乙', items: [{ materialCode: 'M2', quantity: 7 }] },
+];
+
+test('a message with a workbench has one entry and keeps its normalized document actions', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_sales_orders', showWorkbench: true, canOperate: true,
+    result: { success: true, requiresUserAction: true, targetRoute: '/sales/orders', data: orderRows() },
+  } });
+  expect(wrapper.findAll('button').map((button) => button.text())).toEqual(['在工作台查看 →']);
+  expect(wrapper.findAll('th').map((cell) => cell.text())).not.toContain('业务单据');
+  expect(wrapper.text()).toContain('SO-2');
+  expect(wrapper.text()).toContain('M2');
+  await wrapper.get('.ai-workbench-action').trigger('click');
+  expect(wrapper.emitted('workbench')).toEqual([[]]);
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  await wrapper.setProps({ showWorkbench: false });
+  const buttons = wrapper.findAll('button').filter((button) => button.text().includes('打开单据'));
+  await buttons[1].trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([[{ path: '/sales/orders', query: { orderId: 3, orderNo: 'SO-3' } }]]);
+  wrapper.unmount();
+});
+
+test.each([
+  ['query_sales_orders', '/sales/orders'],
+  ['query_purchase_orders', '/purchase/orders'],
+])('workbench editable rows emit their exact action for %s', async (tool, path) => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool, mode: 'workbench', showNavigation: false, canOperate: true, editableRoutes: [path],
+    result: { success: true, data: orderRows() },
+  } });
+  expect(wrapper.findAll('button').map((button) => button.text())).toEqual(['编辑明细', '编辑明细']);
+  const buttons = wrapper.findAll('.ai-result-row-edit');
+  expect(buttons.every((button) => !button.element.disabled)).toBe(true);
+  await buttons[1].trigger('click');
+  expect(wrapper.emitted('edit')).toEqual([[{ path, query: { orderId: 3, orderNo: 'SO-3' } }]]);
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test('workbench edits remain disabled without permission', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_sales_orders', mode: 'workbench', canOperate: false,
+    editableRoutes: ['/sales/orders'], result: { success: true, data: orderRows() },
+  } });
+  const button = wrapper.get('.ai-result-row-edit');
+  expect(button.element.disabled).toBe(true);
+  await button.trigger('click');
+  expect(wrapper.emitted('edit')).toBeUndefined();
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test.each([[[]], [['/purchase/orders']]])('uneditable workbench rows keep one view entry per document (%j)', async (editableRoutes) => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_sales_orders', mode: 'workbench', showWorkbench: true,
+    canOperate: false, editableRoutes, result: { success: true, data: orderRows() },
+  } });
+  const buttons = wrapper.findAll('button');
+  expect(buttons.map((button) => button.text())).toEqual(['查看单据 →', '查看单据 →']);
+  expect(buttons[1].element.disabled).toBe(false);
+  await buttons[1].trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([[{ path: '/sales/orders', query: { orderId: 3, orderNo: 'SO-3' } }]]);
+  expect(wrapper.emitted('edit')).toBeUndefined();
+  expect(wrapper.emitted('workbench')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test('message mode never offers editing even for an editable route', () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_sales_orders', editableRoutes: ['/sales/orders'], canOperate: true,
+    result: { success: true, data: orderRows() },
+  } });
+  expect(wrapper.find('.ai-result-row-edit').exists()).toBe(false);
+  expect(wrapper.findAll('button').filter((button) => button.text().includes('打开单据'))).toHaveLength(2);
+  wrapper.unmount();
+});
+
+test('workbench omits the generic footer even when only navigation was returned', () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    mode: 'workbench', showNavigation: false, result: { success: true, type: 'navigation', targetRoute: '/purchase/orders', message: '请在业务页面办理' },
+  } });
+  expect(wrapper.text()).toContain('请在业务页面办理');
+  expect(wrapper.find('button').exists()).toBe(false);
+  wrapper.unmount();
+});
+
+test('the workbench entry does not replace a real explicit confirmation', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    result: previewResult(), tool: 'update_bom_material_quantity', canOperate: true, showWorkbench: true,
+  } });
+  expect(wrapper.findAll('button').map((button) => button.text()).sort()).toEqual(['确认提交', '在工作台查看 →'].sort());
+  expect(wrapper.text()).toContain(OPERATION_ID);
+  await wrapper.get('.ai-operation-confirm').trigger('click');
+  expect(wrapper.emitted('confirm')).toEqual([[OPERATION_ID]]);
+  expect(wrapper.emitted('recover')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test('purchase requisition list edits retain each exact document identity and exclude nested material ids', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_purchase_requisitions', mode: 'workbench', showNavigation: false,
+    editableRoutes: ['/purchase/requisitions'], canOperate: true,
+    result: { success: true, data: [
+      { id: 91, requisitionNumber: 'PR-91', items: [{ id: 991, materialCode: 'PART-1', quantity: 3 }] },
+      { requisitionId: 92, requisitionNo: 'PR-92', items: [{ id: 992, materialCode: 'PART-2', quantity: 7 }] },
+      { requisitionId: '93', requisitionNumber: 'PR-93' },
+    ] },
+  } });
+  const buttons = wrapper.findAll('.ai-result-row-edit');
+  expect(buttons).toHaveLength(3);
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['编辑明细', '编辑明细', '编辑明细']);
+  for (const button of buttons) await button.trigger('click');
+  expect(wrapper.emitted('edit')).toEqual([
+    [{ path: '/purchase/requisitions', query: { requisitionId: 91, keyword: 'PR-91' } }],
+    [{ path: '/purchase/requisitions', query: { requisitionId: 92, keyword: 'PR-92' } }],
+    [{ path: '/purchase/requisitions', query: { requisitionId: '93', keyword: 'PR-93' } }],
+  ]);
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test.each([
+  { id: 0, requisitionNumber: 'PR-0' },
+  { id: -1, requisitionNo: 'PR-NEGATIVE' },
+  { id: 1.5, requisitionNumber: 'PR-DECIMAL' },
+  { id: true, requisitionNumber: 'PR-BOOLEAN' },
+  { id: 'bad-id', requisitionNumber: 'PR-INVALID' },
+  { id: '1e2', requisitionNo: 'PR-EXPONENT' },
+  { id: Number.MAX_SAFE_INTEGER + 1, requisitionNumber: 'PR-UNSAFE' },
+  { id: 91, requisitionNumber: ' ' },
+  { id: 91, materialCode: 'PART-91', quantity: 5 },
+])('purchase requisition row actions require a real document number and positive record id (%j)', (row) => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_purchase_requisitions', mode: 'workbench', showNavigation: false,
+    editableRoutes: ['/purchase/requisitions'], canOperate: true,
+    result: { success: true, data: [row] },
+  } });
+  expect(wrapper.find('button').exists()).toBe(false);
+  expect(wrapper.findAll('th').map(cell => cell.text())).not.toContain('业务单据');
+  expect(wrapper.emitted('edit')).toBeUndefined();
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test('saved purchase requisition material details do not use their row ids as document ids', () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'create_purchase_requisition', mode: 'workbench', showNavigation: false,
+    editableRoutes: ['/purchase/requisitions'], canOperate: true,
+    result: { success: true, executed: true, type: 'purchase_requisition_created', data: {
+      id: 91, requisitionNumber: 'PR-91', status: 'draft',
+      items: [{ id: 991, materialCode: 'PART-1', quantity: 3 }],
+    } },
+  } });
+  expect(wrapper.text()).toContain('PR-91');
+  expect(wrapper.text()).toContain('PART-1');
+  expect(wrapper.find('button').exists()).toBe(false);
+  wrapper.unmount();
+});
+
+const orderDocumentCases = [
+  ['query_purchase_orders', '/purchase/orders'],
+  ['query_sales_orders', '/sales/orders'],
+];
+const documentCases = [
+  ...orderDocumentCases.map(([tool, path]) => [tool, path, 'orderId', 'orderNo', 'ORDER-42']),
+  ['query_purchase_requisitions', '/purchase/requisitions', 'requisitionId', 'requisitionNumber', 'PR-42'],
+];
+
+test.each(orderDocumentCases)('a live %s document renders material details without treating their ids as orders', async (tool, path) => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool, mode: 'workbench', showNavigation: false, editableRoutes: [path], canOperate: true,
+    result: { success: true, type: 'workbench_document', data: {
+      id: 42, orderId: 42, orderNo: 'ORDER-42', status: 'draft',
+      items: [
+        { id: 7001, orderId: 42, materialId: 21, materialCode: 'M1', quantity: 3, price: 10 },
+        { id: 7002, orderId: 42, materialId: 22, materialCode: 'M2', quantity: 5, price: 15 },
+      ],
+    } },
+  } });
+  expect(wrapper.text()).toContain('M1');
+  expect(wrapper.text()).toContain('M2');
+  expect(wrapper.find('button').exists()).toBe(false);
+  await wrapper.setProps({ editableRoutes: [] });
+  expect(wrapper.find('button').exists()).toBe(false);
+  expect(wrapper.emitted('edit')).toBeUndefined();
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test.each(documentCases)('a copied document number on a %s material row needs an explicit parent id', async (tool, path, idKey, numberKey, number) => {
+  const child = { id: 7001, [numberKey]: ` ${number} `, materialCode: 'M1', quantity: 3 };
+  const wrapper = mount(AiAgentResult, { props: {
+    tool, mode: 'workbench', showNavigation: false, editableRoutes: [path], canOperate: true,
+    result: { success: true, data: [child] },
+  } });
+  expect(wrapper.find('button').exists()).toBe(false);
+  await wrapper.setProps({ result: { success: true, data: [{ ...child, [idKey]: 42 }] } });
+  expect(wrapper.findAll('.ai-result-row-edit')).toHaveLength(1);
+  await wrapper.get('.ai-result-row-edit').trigger('click');
+  const query = idKey === 'requisitionId'
+    ? { requisitionId: 42, keyword: number }
+    : { orderId: 42, orderNo: number };
+  expect(wrapper.emitted('edit')).toEqual([[{ path, query }]]);
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test.each(orderDocumentCases)('%s uses explicit order identities and trims both camel and legacy number aliases', async (tool, path) => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool, mode: 'workbench', editableRoutes: [path], canOperate: true,
+    result: { success: true, data: [
+      { id: 7001, orderId: 42, orderNo: ' ', orderNumber: ' ORDER-42 ' },
+      { order_id: '43', order_number: ' ORDER-43 ' },
+    ] },
+  } });
+  const buttons = wrapper.findAll('.ai-result-row-edit');
+  expect(buttons).toHaveLength(2);
+  for (const button of buttons) await button.trigger('click');
+  expect(wrapper.emitted('edit')).toEqual([
+    [{ path, query: { orderId: 42, orderNo: 'ORDER-42' } }],
+    [{ path, query: { orderId: '43', orderNo: 'ORDER-43' } }],
+  ]);
+  wrapper.unmount();
+});
+
+test.each(documentCases)('%s refuses malformed explicit document ids without falling back to row ids', (tool, path, idKey, numberKey, number) => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool, mode: 'workbench', showNavigation: false, editableRoutes: [path], canOperate: true,
+    result: { success: true, data: [
+      { id: 7001, [idKey]: 'bad-id', [numberKey]: number, materialCode: 'M1', quantity: 3 },
+      { id: 42, [idKey]: 0, [numberKey]: number },
+      { id: 43, [idKey]: 1.5, [numberKey]: number },
+    ] },
+  } });
+  expect(wrapper.find('button').exists()).toBe(false);
+  expect(wrapper.emitted('edit')).toBeUndefined();
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test.each(orderDocumentCases)('%s requires a real document number and a valid record id', (tool, path) => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool, mode: 'workbench', showNavigation: false, editableRoutes: [path], canOperate: true,
+    result: { success: true, data: [
+      { id: 42, orderNo: ' ' },
+      { id: 43, customerName: '客户甲' },
+      ...[0, -1, 1.5, true, 'bad-id', '1e2', Number.MAX_SAFE_INTEGER + 1].map(id => ({ id, orderNo: 'ORDER-INVALID' })),
+    ] },
+  } });
+  expect(wrapper.find('button').exists()).toBe(false);
+  expect(wrapper.findAll('th').map(cell => cell.text())).not.toContain('业务单据');
+  expect(wrapper.emitted('edit')).toBeUndefined();
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+const nestedDocumentRows = () => [{
+  id: 42, orderNo: 'ORDER-42', items: [{
+    id: 7001, orderNo: 'ORDER-42', materialCode: 'M1', quantity: 3,
+    details: [{ id: 8001, orderNo: 'ORDER-42', materialCode: 'SUB1', quantity: 1 }],
+  }],
+}];
+
+test('nested message results inherit action hiding and leave one top-level workbench entry', () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_purchase_orders', showWorkbench: true, canOperate: true,
+    editableRoutes: ['/purchase/orders'], result: { success: true, data: nestedDocumentRows() },
+  } });
+  expect(wrapper.text()).toContain('SUB1');
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['在工作台查看 →']);
+  const children = wrapper.findAllComponents(AiAgentResult).filter(child => child.props('depth') > 0);
+  expect(children.map(child => child.props('depth')).sort()).toEqual([1, 2]);
+  for (const child of children) {
+    expect(child.props('showNavigation')).toBe(false);
+    expect(child.props('showIdentifierActions')).toBe(false);
+    expect(child.props('showWorkbench')).toBe(false);
+    expect(child.props('canOperate')).toBe(true);
+    expect(child.props('editableRoutes')).toEqual(['/purchase/orders']);
+  }
+  wrapper.unmount();
+});
+
+test('standalone identifier actions stay enabled by default and can be hidden independently of navigation', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_sales_orders', canOperate: true, result: { success: true, data: orderRows() },
+  } });
+  expect(wrapper.findAll('[aria-label^="复制单号"]')).toHaveLength(2);
+  expect(wrapper.findAll('[aria-label^="填入下一问"]')).toHaveLength(2);
+  await wrapper.setProps({ showIdentifierActions: false });
+  expect(wrapper.find('[aria-label^="复制单号"]').exists()).toBe(false);
+  expect(wrapper.find('[aria-label^="填入下一问"]').exists()).toBe(false);
+  const buttons = wrapper.findAll('button').filter(button => button.text().includes('打开单据'));
+  expect(buttons).toHaveLength(2);
+  await buttons[1].trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([[{ path: '/sales/orders', query: { orderId: 3, orderNo: 'SO-3' } }]]);
+  wrapper.unmount();
+});
+
+test('recursive workbench result events preserve exact targets and operation identifiers through every layer', () => {
+  const operationStates = { [OPERATION_ID]: { outcome: 'pending' } };
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_purchase_orders', mode: 'workbench', showNavigation: false,
+    canOperate: true, editableRoutes: ['/purchase/orders'], operationStates,
+    result: { success: true, data: nestedDocumentRows() },
+  } });
+  const child = wrapper.findAllComponents(AiAgentResult).find(view => view.props('depth') === 2);
+  const action = { path: '/purchase/orders', query: { orderId: 42, orderNo: 'ORDER-42' } };
+  expect(child.props('canOperate')).toBe(true);
+  expect(child.props('editableRoutes')).toEqual(['/purchase/orders']);
+  expect(child.props('operationStates')).toEqual(operationStates);
+  child.vm.$emit('navigate', action);
+  child.vm.$emit('edit', action);
+  child.vm.$emit('select-candidate', 'M1');
+  child.vm.$emit('confirm', OPERATION_ID);
+  child.vm.$emit('recover', OPERATION_ID);
+  expect(wrapper.emitted('navigate')).toEqual([[action]]);
+  expect(wrapper.emitted('edit')).toEqual([[action]]);
+  expect(wrapper.emitted('select-candidate')).toEqual([['M1']]);
+  expect(wrapper.emitted('confirm')).toEqual([[OPERATION_ID]]);
+  expect(wrapper.emitted('recover')).toEqual([[OPERATION_ID]]);
+  expect(wrapper.find('.ai-workbench-action').exists()).toBe(false);
+  wrapper.unmount();
+});
+
+test('row actions can be hidden for header controls and restored with the exact original document target', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_sales_orders', mode: 'workbench', showNavigation: false, canOperate: true,
+    allowRowActions: false, editableRoutes: ['/sales/orders'],
+    result: { success: true, data: orderRows() },
+  } });
+  expect(wrapper.text()).toContain('SO-2');
+  expect(wrapper.text()).toContain('M2');
+  expect(wrapper.find('button').exists()).toBe(false);
+  expect(wrapper.findAll('th').map(cell => cell.text())).not.toContain('业务单据');
+  await wrapper.setProps({ allowRowActions: true });
+  const buttons = wrapper.findAll('.ai-result-row-edit');
+  expect(buttons).toHaveLength(2);
+  await buttons[1].trigger('click');
+  expect(wrapper.emitted('edit')).toEqual([[{ path: '/sales/orders', query: { orderId: 3, orderNo: 'SO-3' } }]]);
+  await wrapper.setProps({ allowRowActions: false, editableRoutes: [] });
+  expect(wrapper.find('button').exists()).toBe(false);
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test('BOM parent rows and their recursive results inherit row-action suppression', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_material_where_used', mode: 'workbench', canOperate: true,
+    allowRowActions: false, editableRoutes: ['/basedata/boms'],
+    result: { success: true, type: 'where_used', targetRoute: '/basedata/boms', data: {
+      directParents: [{ bomId: 51, productCode: 'P1', items: [{ materialCode: 'M1', quantity: 3 }] }],
+    } },
+  } });
+  expect(wrapper.text()).toContain('P1');
+  expect(wrapper.text()).toContain('M1');
+  expect(wrapper.find('button').exists()).toBe(false);
+  const child = wrapper.findAllComponents(AiAgentResult).find(view => view.props('depth') === 1);
+  expect(child.props('allowRowActions')).toBe(false);
+  await wrapper.setProps({ allowRowActions: true });
+  expect(child.props('allowRowActions')).toBe(true);
+  expect(wrapper.findAll('.ai-result-row-edit')).toHaveLength(1);
+  await wrapper.get('.ai-result-row-edit').trigger('click');
+  expect(wrapper.emitted('edit')).toEqual([[{ path: '/basedata/boms', query: { bomId: 51, keyword: 'P1', autoOpen: 'true' } }]]);
+  wrapper.unmount();
+});
+
+const unsupportedWorkbenchCases = [
+  ...['process', 'final'].map(type => ({
+    name: `${type} quality query`, tool: 'query_quality_inspections', args: { type },
+    result: { success: true, data: [{ id: 91, inspectionNumber: `QC-${type}-91` }] },
+    destination: `/quality/${type}`,
+  })),
+  {
+    name: 'production reporting query', tool: 'query_production_reporting',
+    args: { taskId: 8, operator: '测试操作工', page: 2, pageSize: 8 },
+    result: { success: true, targetRoute: '/production/report', data: {
+      items: [{ id: 17, reportNo: 'REPORT-17', taskCode: 'TASK-8', completedQuantity: 12 }],
+      total: 21, page: 2, pageSize: 8,
+    }, pagination: { page: 2, total: 21, pageSize: 8, totalPages: 3 } },
+    destination: { path: '/production/report', query: { taskId: '8', operator: '测试操作工', page: '2', pageSize: '8' } },
+  },
+  {
+    name: 'equipment query', tool: 'query_equipment', args: { keyword: 'EQ-1', status: 'running', page: 1, pageSize: 8 },
+    result: { success: true, type: 'equipment_list', data: { list: [{ id: 31, code: 'EQ-1', name: '装配设备' }], total: 1, page: 1, pageSize: 8 } },
+    destination: { path: '/equipment/list', query: { keyword: 'EQ-1', status: 'running', page: '1', pageSize: '8' } },
+  },
+  {
+    name: 'equipment maintenance handoff', tool: 'system_navigation', args: { pageName: '设备保养' },
+    result: { success: true, type: 'navigation', targetRoute: '/equipment/maintenance', targetName: '设备保养',
+      requiresUserAction: true, executed: false,
+      message: '尚未执行修改，请在业务页面核对具体单据并提交；状态、审批和审计由业务流程处理' },
+    destination: '/equipment/maintenance',
+  },
+];
+
+test.each(unsupportedWorkbenchCases)('keeps one workbench header handoff for an unsupported $name', async ({ tool, args, result, destination }) => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool, args, result, showWorkbench: true, canOperate: true,
+  } });
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['在工作台查看 →']);
+  await wrapper.setProps({ mode: 'workbench' });
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['查看单据 →']);
+  expect(wrapper.get('.ai-result-header .ai-workbench-document-action').exists()).toBe(true);
+  expect(wrapper.find('.ai-result-actions button').exists()).toBe(false);
+  await wrapper.get('.ai-workbench-document-action').trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([[destination]]);
+  await wrapper.setProps({ showNavigation: false });
+  expect(wrapper.find('button').exists()).toBe(false);
+  wrapper.unmount();
+});
+
+test('different unsupported business targets retain one header handoff each', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    mode: 'workbench', result: unsupportedWorkbenchCases.slice(0, 2).map(({ tool, args, result }) => ({ tool, args, result })),
+  } });
+  expect(wrapper.findAll('.ai-result-panel')).toHaveLength(2);
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['查看单据 →', '查看单据 →']);
+  for (const button of wrapper.findAll('.ai-workbench-document-action')) await button.trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([['/quality/process'], ['/quality/final']]);
+  wrapper.unmount();
+});
+
+test('duplicate fallback paths and queries are shown once while distinct queries remain available', async () => {
+  const source = unsupportedWorkbenchCases.find(item => item.tool === 'query_production_reporting');
+  const wrapper = mount(AiAgentResult, { props: {
+    mode: 'workbench', result: [
+      { tool: source.tool, args: source.args, result: source.result },
+      { tool: source.tool, args: { pageSize: 8, page: 2, operator: '测试操作工', taskId: '8' }, result: source.result },
+      { tool: source.tool, args: { ...source.args, taskId: 9 }, result: source.result },
+    ],
+  } });
+  const panels = wrapper.findAll('.ai-result-panel');
+  expect(panels[0].findAll('.ai-workbench-document-action')).toHaveLength(1);
+  expect(panels[1].find('.ai-workbench-document-action').exists()).toBe(false);
+  expect(panels[2].findAll('.ai-workbench-document-action')).toHaveLength(1);
+  for (const button of wrapper.findAll('.ai-workbench-document-action')) await button.trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([
+    [source.destination],
+    [{ path: '/production/report', query: { taskId: '9', operator: '测试操作工', page: '2', pageSize: '8' } }],
+  ]);
+  wrapper.unmount();
+});
+
+test('a workbench handoff does not duplicate existing visible document row actions', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_sales_orders', mode: 'workbench', canOperate: true, showNavigation: true,
+    editableRoutes: ['/sales/orders'], result: { success: true, data: orderRows() },
+  } });
+  expect(wrapper.find('.ai-workbench-document-action').exists()).toBe(false);
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['编辑明细', '编辑明细']);
+  await wrapper.setProps({ editableRoutes: [] });
+  expect(wrapper.find('.ai-workbench-document-action').exists()).toBe(false);
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['查看单据 →', '查看单据 →']);
+  wrapper.unmount();
+});
+
+test('BOM navigation stays hidden from the workbench header for rich cards and plain handoffs', () => {
+  for (const result of [
+    { success: true, type: 'bom', targetRoute: '/basedata/boms', data: { product: { code: 'P1' }, bomId: 51, totalItems: 1, items: [{ materialCode: 'M1', quantity: 1 }] } },
+    { success: true, type: 'navigation', targetRoute: '/basedata/boms?keyword=P1#details', message: '请在 BOM 页面核对' },
+  ]) {
+    const wrapper = mount(AiAgentResult, { props: { mode: 'workbench', showNavigation: true, result } });
+    expect(wrapper.find('button').exists()).toBe(false);
+    expect(wrapper.find('.ai-workbench-document-action').exists()).toBe(false);
+    wrapper.unmount();
+  }
+});
+
+test('failed or invalid-route results do not create a workbench header handoff', () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    mode: 'workbench', showNavigation: true, result: [
+      { tool: 'query_equipment', result: { success: false, message: '没有访问权限' } },
+      { tool: 'query_quality_inspections', args: { type: 'process' }, result: { success: true, targetRoute: 'https://outside.example', data: [] } },
+    ],
+  } });
+  expect(wrapper.text()).toContain('没有访问权限');
+  expect(wrapper.find('button').exists()).toBe(false);
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test('route-string fallback deduplication preserves question marks in query values and query-key order', async () => {
+  const routes = [
+    '/equipment/list?keyword=EQ?A&status=running',
+    '/equipment/list?status=running&keyword=EQ?A',
+    '/equipment/list?keyword=EQ?B&status=running',
+  ];
+  const wrapper = mount(AiAgentResult, { props: {
+    mode: 'workbench', result: routes.map(targetRoute => ({
+      tool: 'system_navigation', result: { success: true, type: 'navigation', targetRoute },
+    })),
+  } });
+  const panels = wrapper.findAll('.ai-result-panel');
+  expect(panels[0].findAll('.ai-workbench-document-action')).toHaveLength(1);
+  expect(panels[1].find('.ai-workbench-document-action').exists()).toBe(false);
+  expect(panels[2].findAll('.ai-workbench-document-action')).toHaveLength(1);
+  for (const button of wrapper.findAll('.ai-workbench-document-action')) await button.trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([[routes[0]], [routes[2]]]);
+  wrapper.unmount();
+});
+
+test('an ambiguous material query keeps its existing handoff and candidate selection', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_materials', mode: 'workbench', canOperate: true, result: {
+      success: false, targetRoute: '/basedata/materials', message: '存在同名物料，请用编码区分',
+      candidates: [{ code: 'MAT-A', name: '物料甲' }, { code: 'MAT-B', name: '物料乙' }],
+    },
+  } });
+  expect(wrapper.text()).toContain('存在同名物料');
+  expect(wrapper.findAll('.ai-workbench-document-action')).toHaveLength(1);
+  expect(wrapper.findAll('.ai-candidate-select')).toHaveLength(2);
+  await wrapper.get('.ai-candidate-select').trigger('click');
+  await wrapper.get('.ai-workbench-document-action').trigger('click');
+  expect(wrapper.emitted('select-candidate')).toEqual([['MAT-A']]);
+  expect(wrapper.emitted('navigate')).toEqual([['/basedata/materials']]);
+  wrapper.unmount();
+});
+
+test('an unexecuted preview keeps explicit confirmation without a fabricated document handoff', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    mode: 'workbench', showNavigation: true, canOperate: true, tool: 'create_purchase_requisition',
+    result: { ...previewResult(), targetRoute: '/purchase/requisitions', data: { requisitionNumber: 'PROPOSED-PR' } },
+  } });
+  expect(wrapper.find('.ai-workbench-document-action').exists()).toBe(false);
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['确认提交']);
+  expect(wrapper.get('.ai-operation-confirm').element.disabled).toBe(false);
+  await wrapper.get('.ai-operation-confirm').trigger('click');
+  expect(wrapper.emitted('confirm')).toEqual([[OPERATION_ID]]);
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test.each([
+  {
+    name: 'recovery without a completed receipt', tool: 'create_material',
+    result: { success: true, type: 'operation_recovery', executed: false, operationId: OPERATION_ID },
+  },
+  {
+    name: 'unknown operation without an execution receipt', tool: 'query_materials',
+    result: { success: true, type: 'material_operation', operationId: OPERATION_ID },
+    state: { outcome: 'unknown' },
+  },
+  {
+    name: 'failed mutation with candidate rows', tool: 'create_material',
+    result: { success: false, executed: false, message: '业务操作未完成', candidates: [{ code: 'MAT-A' }] },
+  },
+  ...['unknown', 'rejected', 'unavailable'].map(outcome => ({
+    name: `${outcome} execution status`, tool: 'create_material',
+    result: { success: true, executed: true, type: 'material_created', operationId: OPERATION_ID },
+    state: { outcome },
+  })),
+  {
+    name: 'explicitly unexecuted mutation without an operation id', tool: 'create_material',
+    result: { success: true, executed: false, type: 'material_created' },
+  },
+  {
+    name: 'recovery payload reporting completion', tool: 'create_material',
+    result: { success: true, executed: true, type: 'operation_recovery', operationId: OPERATION_ID },
+    state: { outcome: 'completed' },
+  },
+])('does not add a document handoff for $name', ({ tool, result, state }) => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool, mode: 'workbench', showNavigation: true, canOperate: true,
+    operationStates: state ? { [OPERATION_ID]: state } : {},
+    result: { ...result, targetRoute: '/basedata/materials', data: { code: 'UNVERIFIED-CODE' } },
+  } });
+  expect(wrapper.find('.ai-workbench-document-action').exists()).toBe(false);
+  expect(wrapper.emitted('navigate')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test('a completed material receipt retains its actual material handoff', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'create_material', mode: 'workbench', showNavigation: true,
+    operationStates: { [OPERATION_ID]: { outcome: 'completed' } },
+    result: { success: true, executed: true, type: 'material_created', operationId: OPERATION_ID,
+      targetRoute: '/basedata/materials', data: { code: 'REAL-CODE' } },
+  } });
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['查看单据 →']);
+  await wrapper.get('.ai-workbench-document-action').trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([[{ path: '/basedata/materials', query: { keyword: 'REAL-CODE' } }]]);
+  wrapper.unmount();
+});
+
+test('a completed material-only clone keeps its material handoff without a BOM link', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'clone_material_and_bom', mode: 'workbench', showNavigation: true,
+    result: { success: true, executed: true, type: 'material_cloned', operationId: OPERATION_ID,
+      targetRoute: '/basedata/boms', data: {
+        newMaterial: { code: 'REAL-CODE', name: '真实新物料' }, sourceMaterial: { code: 'SOURCE-CODE' },
+        bomCloned: false, detailsCount: 0, items: [],
+      } },
+  } });
+  expect(wrapper.text()).toContain('未克隆');
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['查看单据 →']);
+  expect(wrapper.find('.ai-bom-navigation-action').exists()).toBe(false);
+  await wrapper.get('.ai-workbench-document-action').trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([[{ path: '/basedata/materials', query: { keyword: 'REAL-CODE' } }]]);
+  wrapper.unmount();
+});
+
+test('a successful legacy material-only clone keeps readonly viewing when execution metadata was not stored', async () => {
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'clone_material_and_bom', mode: 'workbench', showNavigation: true,
+    result: { success: true, type: 'material_cloned', targetRoute: '/basedata/boms', data: {
+      newMaterial: { code: 'LEGACY-CODE', name: '历史已保存物料' }, sourceMaterial: { code: 'SOURCE-CODE' },
+      bomCloned: false, detailsCount: 0, items: [],
+    } },
+  } });
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['查看单据 →']);
+  expect(wrapper.find('.ai-bom-navigation-action').exists()).toBe(false);
+  expect(wrapper.find('.ai-operation-confirm').exists()).toBe(false);
+  await wrapper.get('.ai-workbench-document-action').trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([[{ path: '/basedata/materials', query: { keyword: 'LEGACY-CODE' } }]]);
+  expect(wrapper.emitted('confirm')).toBeUndefined();
+  wrapper.unmount();
+});
+
+test('hides opaque edit revisions in facts, rows and nested results while retaining document navigation', async () => {
+  const revisions = ['a', 'b', 'c', 'd', 'e', 'f'].map(letter => letter.repeat(64));
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'query_purchase_orders', mode: 'workbench', showNavigation: true,
+    result: { success: true, data: {
+      total: 1, workbenchRevision: revisions[0], workbench_revision: revisions[1],
+      summary: { workbenchRevision: revisions[2], workbench_revision: revisions[3] },
+      items: [{
+        id: 503, orderNo: 'PO-20261106-001', supplierName: '测试供应商',
+        workbenchRevision: revisions[4], workbench_revision: revisions[5],
+        items: [{ materialCode: 'M-901', quantity: 2,
+          workbenchRevision: revisions[0], workbench_revision: revisions[1] }],
+      }],
+    } },
+  } });
+  expect(wrapper.text()).toContain('PO-20261106-001');
+  expect(wrapper.text()).toContain('M-901');
+  for (const revision of revisions) expect(wrapper.text()).not.toContain(revision);
+  expect(wrapper.text()).not.toContain('workbenchRevision');
+  expect(wrapper.text()).not.toContain('workbench_revision');
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['查看单据 →']);
+  await wrapper.get('button').trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([[{
+    path: '/purchase/orders', query: { orderId: 503, orderNo: 'PO-20261106-001' },
+  }]]);
   wrapper.unmount();
 });

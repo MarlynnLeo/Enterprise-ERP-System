@@ -1,4 +1,4 @@
-import { AI_OPERATION_ID_PATTERN, normalizeMobileAiReceipts } from '@/constants/aiConstants'
+import { AI_OPERATION_ID_PATTERN, isMobileAiOperationNotExecuted, normalizeMobileAiReceipts } from '@/constants/aiConstants'
 import { formatDate } from './format'
 
 export function createAiMessageId() {
@@ -51,9 +51,15 @@ export function mergeMobileAiHistoryMessages(current, incoming, prepend = false)
       const confirmed = message.receipts?.some(receipt => receipt.operationId && receipt.result?.executed === true &&
         replacement.receipts?.some(item => item.operationId === receipt.operationId && item.result?.executed !== true))
       if (confirmed) return message
+      const retired = message.receipts?.some(receipt => isMobileAiOperationNotExecuted(receipt.result) &&
+        replacement.receipts?.some(item => item.operationId === receipt.operationId && !isMobileAiOperationNotExecuted(item.result)))
+      if (retired) return message
     }
     for (const receipt of replacement.receipts || []) {
       const previous = message.receipts?.find(item => item.operationId && item.operationId === receipt.operationId)
+      // A durable unexecuted receipt ends the original operation. A previous
+      // network failure must not restore its unknown state or credentials.
+      if (isMobileAiOperationNotExecuted(receipt.result)) continue
       if (previous?.outcomeUnknown) {
         // A saved preview cannot resolve a confirmation whose outcome was
         // never verified. Only a fresh operation receipt can release it.

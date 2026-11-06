@@ -6,6 +6,7 @@ const { mapKeysToCamel } = require('../../utils/fieldMap');
 const { payloadHash, parseStoredJson, operationError } = require('../../utils/operationIdentity');
 const { releaseTransactionConnection } = require('../../utils/transactionConnection');
 const { logger } = require('../../utils/logger');
+const { BOM_CONTEXT_TOOLS, observeBomConversationContext } = require('./aiBomConversationContext');
 const PermissionService = require('../PermissionService');
 const DataScopeService = require('../DataScopeService');
 const ScopeGuard = require('../../authorization/ScopeGuard');
@@ -14,6 +15,9 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const RESTRICTED_TEXT = '该记录涉及的业务权限或数据范围已变化，内容已隐藏。可按当前权限重新提问。';
 const INTERRUPTED_TEXT = '这条提问的处理已中断，尚未取得最终结果。已保留原提问，请使用新提问继续。';
 const PENDING_TIMEOUT_MS = 180000;
+const BOM_CONTEXT_CANDIDATE_BATCH_SIZE = 8;
+const BOM_CONTEXT_CANDIDATE_BATCHES = 4;
+const BOM_CONTEXT_TOOL_PATTERNS = BOM_CONTEXT_TOOLS.map((tool) => tool.replace(/[!%_]/g, '!$&'));
 const SECRET_FIELDS = new Set([
   'confirmationtoken',
   'apikey',
@@ -198,6 +202,48 @@ function message(row, context) {
   return result;
 }
 
+async function olderBomConversationObservation(connection, context, generation, before) {
+  let cursor = before;
+  // Recover a server BOM observation beyond the ordinary recent-text window.
+  // The timeline index supplies the user/generation/time range; JSON_SEARCH
+  // checks only tool marker paths, never prose. At most 32 related candidates
+  // are repaired and projected per request. Budget exhaustion leaves no target.
+  const toolMarkers = BOM_CONTEXT_TOOL_PATTERNS.map(
+    () =>
+      `JSON_SEARCH(payload_json, 'one', ?, '!', '$.toolUsed', '$.toolResult[*].tool', '$.toolResults[*].tool') IS NOT NULL`
+  ).join(' OR ');
+  for (let batch = 0; batch < BOM_CONTEXT_CANDIDATE_BATCHES; batch += 1) {
+    const [rows] = await connection.query(
+      `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+       AND role = 'assistant' AND request_state = 'completed' AND failed = 0
+       AND business_result = 1 AND source_hash IS NULL AND payload_json IS NOT NULL
+       AND (${toolMarkers})
+       AND (created_at < ? OR (created_at = ? AND id < ?))
+       ORDER BY created_at DESC, id DESC LIMIT ?`,
+      [
+        context.userId,
+        generation,
+        ...BOM_CONTEXT_TOOL_PATTERNS,
+        cursor.created_at,
+        cursor.created_at,
+        cursor.id,
+        BOM_CONTEXT_CANDIDATE_BATCH_SIZE,
+      ]
+    );
+    if (!rows.length) break;
+    await repairOperationRows(rows, context, connection);
+    const observation = observeBomConversationContext(
+      rows.map((row) => message(row, context)).reverse()
+    );
+    // A legitimate multiple-product observation has context=null but remains
+    // an observation. Do not revive an older single product behind that barrier.
+    if (observation.observed) return observation;
+    if (rows.length < BOM_CONTEXT_CANDIDATE_BATCH_SIZE) break;
+    cursor = rows[rows.length - 1];
+  }
+  return { observed: false, context: null };
+}
+
 async function lockedTimeline(userId, work) {
   const connection = await pool.getConnection();
   let discard = false;
@@ -332,12 +378,20 @@ async function beginChat(input, context) {
       [context.userId, generation]
     );
     await repairOperationRows(previous, context, connection);
-    const history = previous
-      .map((row) => message(row, context))
-      .filter((item) => !item.restricted && item.content)
-      .slice(0, 6)
-      .reverse()
+    const projectedPrevious = previous.map((row) => message(row, context)).reverse();
+    const visiblePrevious = projectedPrevious.filter((item) => !item.restricted && item.content);
+    const history = visiblePrevious
+      .slice(-6)
       .map((item) => ({ role: item.role, content: item.content.slice(0, 8000) }));
+    let bomObservation = observeBomConversationContext(projectedPrevious);
+    if (!bomObservation.observed && previous.length === 40)
+      bomObservation = await olderBomConversationObservation(
+        connection,
+        context,
+        generation,
+        previous[previous.length - 1]
+      );
+    const bomConversationContext = bomObservation.context;
     const createdAt = new Date();
     for (const role of ['user', 'assistant']) {
       await connection.query(
@@ -357,7 +411,7 @@ async function beginChat(input, context) {
         ]
       );
     }
-    return { generation, history };
+    return { generation, history, bomConversationContext };
   });
 }
 
@@ -460,6 +514,27 @@ async function readableOperation(record, request, context, connection = pool) {
     }
     return envelope;
   }
+  if (
+    record.status === 'pending' &&
+    parseStoredJson(record.preview_json)?.executionMode === 'automatic'
+  ) {
+    // History only projects a recoverable identity. Resolving or terminalizing
+    // this automatic operation belongs to the operation service under its lock.
+    const text = '原操作结果尚未核实，请核对原操作结果。';
+    return {
+      reply: text,
+      toolUsed: record.tool_name,
+      toolResult: {
+        operationId: record.id,
+        success: false,
+        executed: false,
+        requiresUserAction: false,
+        transactionCommitted: null,
+        type: 'operation_recovery',
+        message: text,
+      },
+    };
+  }
   // An old pending operation is an identifier, never an imported authority to write.
   return {
     reply: '已保留旧操作记录，请核对当前结果；旧预览不能直接确认。',
@@ -488,10 +563,18 @@ async function repairOperationRows(rows, context, connection) {
   const ids = [...new Set(rows.flatMap((row) => parseStoredJson(row.operation_ids_json) || []))];
   if (!ids.length) return;
   const [records] = await connection.query(
-    "SELECT * FROM ai_operations WHERE user_id = ? AND id IN (?) AND status = 'completed'",
+    "SELECT * FROM ai_operations WHERE user_id = ? AND id IN (?) AND status IN ('pending', 'completed')",
     [context.userId, ids]
   );
-  const byId = new Map(records.map((record) => [record.id, record]));
+  const byId = new Map(
+    records
+      .filter(
+        (record) =>
+          record.status === 'completed' ||
+          parseStoredJson(record.preview_json)?.executionMode === 'automatic'
+      )
+      .map((record) => [record.id, record])
+  );
   for (const row of rows) {
     let envelope = parseStoredJson(row.payload_json) || {};
     let changed = false;
@@ -549,6 +632,7 @@ class AIChatHistoryService {
       envelope = await require('./AIAgentService').run({
         userPrompt: acceptedInput.message,
         history: started.history,
+        bomConversationContext: started.bomConversationContext,
         req: request,
         request,
       });

@@ -2,9 +2,11 @@
  * AI 展示字典、业务导航和操作回执。
  * HTTP 响应由 API 边界统一转换为 camelCase；展示层只使用该契约。
  */
+import { isAiOperationNotExecuted } from './aiOperationProtocol';
 export const AI_TOOL_LABELS = Object.freeze({
   compare_product_boms: 'BOM用量对比',
   check_bom_stock_feasibility: '库存齐套估算',
+  query_product_bom_details: 'BOM原始明细查询',
   query_product_bom_material: 'BOM累计用量查询',
   query_material_where_used: 'BOM父件反查',
   query_materials: '物料档案查询',
@@ -74,6 +76,7 @@ export function resolveWebAiRoute(rawRoute) {
 export const AI_TOOL_ROUTES = Object.freeze({
   compare_product_boms: '/basedata/boms',
   check_bom_stock_feasibility: '/basedata/boms',
+  query_product_bom_details: '/basedata/boms',
   query_product_bom_material: '/basedata/boms',
   query_material_where_used: '/basedata/boms',
   query_materials: '/basedata/materials',
@@ -105,7 +108,11 @@ export function getWebAiToolRoute(tool, args = {}, result = {}) {
   if (name === 'query_quality_inspections') {
     const input = Array.isArray(args) ? args[0] : args;
     const type = result.inspectionType || input?.type || 'incoming';
-    return { incoming: '/quality/incoming', process: '/quality/process', final: '/quality/final' }[type] || '/quality/incoming';
+    return (
+      { incoming: '/quality/incoming', process: '/quality/process', final: '/quality/final' }[
+        type
+      ] || '/quality/incoming'
+    );
   }
   return AI_TOOL_ROUTES[name] || '';
 }
@@ -179,6 +186,9 @@ export function extractBusinessEntities(toolArgs) {
     ]) {
       if (item[key]) materials.add(`${prefix}: ${String(item[key]).trim()}`);
     }
+    for (const keyword of Array.isArray(item.oldMaterialKeywords) ? item.oldMaterialKeywords : []) {
+      if (typeof keyword === 'string' && keyword.trim()) materials.add(`原物料: ${keyword.trim()}`);
+    }
     for (const key of [
       'productKeyword',
       'sourceProductKeyword',
@@ -244,6 +254,15 @@ export function getToolExecutionState(result, operationStates = {}) {
       tone: 'success',
     };
   }
+  if (isAiOperationNotExecuted(result)) return { code: 'failed', label: '未执行', tone: 'danger' };
+  if (
+    result?.operationId &&
+    result.success === false &&
+    result.transactionCommitted === null &&
+    !['unavailable', 'rejected'].includes(operationStates[result.operationId]?.outcome)
+  ) {
+    return { code: 'returned', label: '执行结果待核实', tone: 'info' };
+  }
   if (result?.success === false) return { code: 'failed', label: '未完成', tone: 'danger' };
   if (result?.operationId && result.executed !== true) {
     const operation = operationStates[result.operationId];
@@ -271,6 +290,19 @@ export function getToolExecutionState(result, operationStates = {}) {
   }
   if (result?.type === 'mutation_preview' && result?.executed === false) {
     return { code: 'confirmation', label: '待确认，尚未执行', tone: 'warning' };
+  }
+  if (result?.success === true && result.type === 'bom_details') {
+    const data = result.data || {};
+    if (data.bomStatus === 'draft' || data.approvalStatus === 'unapproved' || data.isDraft === true)
+      return { code: 'draft', label: '查询完成 · 草稿未审核', tone: 'warning' };
+    return {
+      code: 'completed',
+      label:
+        data.bomStatus === 'approved' || data.approvalStatus === 'approved'
+          ? '查询完成 · 已审核'
+          : '查询完成',
+      tone: 'success',
+    };
   }
   if (result?.executed === false || result?.type === 'navigation') {
     return { code: 'pending', label: '待业务操作', tone: 'warning' };
@@ -310,13 +342,23 @@ export function buildMutationDetail({ toolUsed, toolResult, operatorName = '当�
   const data = toolResult.data || {};
   const target = materialText(data.product);
   const draft = data.status === 'draft' || data.approvalStatus === 'unapproved' ? '草稿 · ' : '';
-  if (tool === 'replace_bom_material')
+  if (tool === 'replace_bom_material') {
+    const originals =
+      Array.isArray(data.oldMaterials) && data.oldMaterials.length
+        ? data.oldMaterials
+        : [data.oldMaterial];
     return {
       action: 'BOM零部件替换',
       target,
-      before: `${materialText(data.oldMaterial)} (${quantityText(data.oldMaterial?.quantity, data.oldMaterial?.unit)})`,
-      after: `${draft}${materialText(data.newMaterial)} (${quantityText(data.finalQuantity, data.newMaterial?.unit)})`,
+      before: originals
+        .map(
+          (material) =>
+            `${materialText(material)} (${quantityText(material?.quantity, material?.unit)})`
+        )
+        .join('；'),
+      after: `${draft}${materialText(data.newMaterial)} (合计 ${quantityText(data.finalQuantity, data.newMaterial?.unit)})`,
     };
+  }
   if (tool === 'delete_bom_material')
     return {
       action: 'BOM零部件移除',

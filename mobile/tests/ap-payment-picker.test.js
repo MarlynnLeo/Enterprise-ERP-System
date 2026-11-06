@@ -3,19 +3,20 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { ActionSheet, Button, Cell, Field, Form, Search, showToast } from 'vant'
 import CreateAPPayment from '@/views/finance/CreateAPPayment.vue'
 import { financeApi } from '@/api'
+import { apApprovalContextResponse } from './helpers/apPaymentApprovalFixture'
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), back: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => router, onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn() }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
-vi.mock('@/api', () => ({ financeApi: { getAPInvoices: vi.fn(), getAPPaymentAccounts: vi.fn(), createAPPayment: vi.fn() } }))
+vi.mock('@/api', () => ({ financeApi: { getAPInvoices: vi.fn(), getAPPaymentAccounts: vi.fn(), createAPPayment: vi.fn(), getAPPaymentApprovals: vi.fn() } }))
 vi.mock('vant', async importOriginal => ({ ...await importOriginal(), showToast: vi.fn() }))
-const invoice = id => ({ id, invoiceNumber: `AP-${id}`, supplierName: '供应商甲', balanceAmount: 25, status: '已确认' })
+const invoice = id => ({ id, invoiceNumber: `AP-${id}`, supplierId: 9, supplierName: '供应商甲', balanceAmount: 25, status: '已确认' })
 const page = (ids, total) => ({ data: { list: ids.map(invoice), total } })
 const field = label => wrapper.findAllComponents(Field).find(item => item.props('label') === label)
 const button = text => wrapper.findAllComponents(Button).find(item => item.text() === text)
 let wrapper
 async function open() {
-  wrapper = shallowMount(CreateAPPayment, { global: { renderStubDefaultSlot: true } })
+  wrapper = shallowMount(CreateAPPayment, { global: { renderStubDefaultSlot: true, directives: { permission() {} } } })
   field('应付发票').vm.$emit('click')
   await flushPromises()
 }
@@ -23,6 +24,7 @@ beforeEach(() => {
   financeApi.getAPInvoices.mockReset().mockResolvedValue(page([1], 1))
   financeApi.createAPPayment.mockReset().mockResolvedValue({ data: { id: 42 } })
   financeApi.getAPPaymentAccounts.mockReset().mockResolvedValue({ data: { list: [], total: 0 } })
+  financeApi.getAPPaymentApprovals.mockReset().mockImplementation(async input => apApprovalContextResponse(input))
 })
 afterEach(() => wrapper?.unmount())
 

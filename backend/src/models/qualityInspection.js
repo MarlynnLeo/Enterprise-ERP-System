@@ -537,6 +537,12 @@ class QualityInspection {
     if (filters.startDate && filters.endDate) {
       query += ' AND qi.planned_date BETWEEN ? AND ?';
       sqlParams.push(filters.startDate, filters.endDate);
+    } else if (filters.startDate) {
+      query += ' AND qi.planned_date >= ?';
+      sqlParams.push(filters.startDate);
+    } else if (filters.endDate) {
+      query += ' AND qi.planned_date <= ?';
+      sqlParams.push(filters.endDate);
     }
 
     // 兼容 ScopeGuard 片段（当前已认证用户不追加行级过滤）
@@ -575,6 +581,10 @@ class QualityInspection {
     }
     if (filters.startDate && filters.endDate) {
       countQuery += ' AND qi.planned_date BETWEEN ? AND ?';
+    } else if (filters.startDate) {
+      countQuery += ' AND qi.planned_date >= ?';
+    } else if (filters.endDate) {
+      countQuery += ' AND qi.planned_date <= ?';
     }
     if (scopeClause.where) {
       countQuery += scopeClause.where;

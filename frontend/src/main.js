@@ -24,7 +24,6 @@ import './assets/main.css'
 import './assets/dialog-system.css'
 import './assets/common-styles.css'
 import './assets/ui-utilities.css'
-import './assets/price-panel.css'
 import './assets/theme-utilities.css'
 import './assets/scrollbar.css'
 /*

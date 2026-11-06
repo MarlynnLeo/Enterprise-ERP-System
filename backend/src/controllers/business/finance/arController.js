@@ -16,6 +16,7 @@ const arModel = require('../../../models/ar');
 const BankAccountModel = require('../../../models/cash/Account');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const { safeParseId } = require('../../../utils/safeParseId');
+const BusinessError = require('../../../utils/BusinessError');
 const CodeGeneratorService = require('../../../services/business/CodeGeneratorService');
 const { currentDateString, toLocalDateString } = require('../../../utils/dateUtils');
 const {
@@ -686,14 +687,10 @@ const arController = {
    */
   voidReceipt: async (req, res) => {
     try {
-      const receiptId = safeParseId(req.params.id);
+      const receiptId = safeParseId(req.params.id, '收款记录ID');
       const { void_reason } = mapKeysToSnake(req.body || {});
 
-      if (!receiptId) {
-        return ResponseHandler.error(res, '无效的收款记录ID', 'VALIDATION_ERROR', 400);
-      }
-
-      if (!void_reason || void_reason.trim() === '') {
+      if (typeof void_reason !== 'string' || void_reason.trim() === '') {
         return ResponseHandler.error(res, '请填写作废原因', 'VALIDATION_ERROR', 400);
       }
 
@@ -708,6 +705,9 @@ const arController = {
       return ResponseHandler.success(res, null, '收款记录已成功作废');
     } catch (error) {
       logger.error('作废收款记录失败:', error);
+      if (BusinessError.is(error)) {
+        return BusinessError.handleError(res, error, '作废收款记录失败', ResponseHandler);
+      }
       const businessError = isReceiptBusinessError(error);
       return ResponseHandler.error(
         res,

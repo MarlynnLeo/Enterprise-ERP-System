@@ -9,6 +9,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { showToast } from 'vant'
 import { useAuthStore } from '@/stores/auth'
 import { loadThemeForUser } from '@/composables/useTheme'
+import { reloadForStaleResources } from '@/utils/staleResources'
+import { apApprovalCreatePermissions } from '@/utils/apPaymentApproval'
 
 // ==================== 导入路由模块 ====================
 import { commonRoutes } from './modules/common'
@@ -102,6 +104,8 @@ const ROUTE_PERMISSION_RULES = [
   { pattern: /^\/finance\/ar\/(invoices|receipts)(\/:id)?$/, permission: 'finance:ar:view' },
   { pattern: /^\/finance\/ap\/aging(\/:id)?$/, permission: 'finance:reports:view' },
   { pattern: /^\/finance\/ap\/payments\/create$/, permission: 'finance:ap:pay' },
+  { pattern: /^\/finance\/ap\/payment-approvals\/create$/, permission: apApprovalCreatePermissions },
+  { pattern: /^\/finance\/ap\/payment-approvals(\/:id)?$/, permission: ['finance:ap:view', 'finance:ap:pay', 'finance:ap:create', 'finance:ap:approve'] },
   { pattern: /^\/finance\/ap\/(invoices|payments)(\/:id)?$/, permission: 'finance:ap:view' },
   { pattern: /^\/finance\/assets(\/.*)?$/, permission: 'finance:assets:view' },
   { pattern: /^\/finance\/cash\/accounts(\/:id)?$/, permission: 'finance:cash:view' },
@@ -183,7 +187,6 @@ const router = createRouter({
   }
 })
 
-const CHUNK_RELOAD_KEY = 'router_chunk_reload_attempted_v2'
 const isChunkLoadError = (error) => {
   const message = String(error?.message || error || '')
   return error?.name === 'ChunkLoadError' ||
@@ -192,10 +195,7 @@ const isChunkLoadError = (error) => {
 
 router.onError((error) => {
   if (!isChunkLoadError(error)) return
-  if (sessionStorage.getItem(CHUNK_RELOAD_KEY)) return
-
-  sessionStorage.setItem(CHUNK_RELOAD_KEY, 'true')
-  window.location.reload()
+  if (!reloadForStaleResources()) showToast('页面资源加载失败，请刷新重试')
 })
 
 // W-27: 权限刷新节流 — 5 分钟内不重复刷新

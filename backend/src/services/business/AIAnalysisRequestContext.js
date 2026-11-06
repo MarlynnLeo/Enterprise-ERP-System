@@ -4,14 +4,19 @@ const AI_ANALYSIS_TIMEOUT_MS = 90000;
 
 function deadlineError() {
   return Object.assign(new Error('AI分析超过总等待时间，请稍后重试'), {
-    name: 'AIAnalysisDeadlineError', code: 'AI_DEADLINE_EXCEEDED',
-    errorCode: 'AI_DEADLINE_EXCEEDED', httpStatus: 504,
+    name: 'AIAnalysisDeadlineError',
+    code: 'AI_DEADLINE_EXCEEDED',
+    errorCode: 'AI_DEADLINE_EXCEEDED',
+    httpStatus: 504,
   });
 }
 
 function cancellationError() {
   return Object.assign(new Error('AI分析已取消'), {
-    name: 'AbortError', code: 'ABORT_ERR', errorCode: 'AI_REQUEST_CANCELLED', httpStatus: 499,
+    name: 'AbortError',
+    code: 'ABORT_ERR',
+    errorCode: 'AI_REQUEST_CANCELLED',
+    httpStatus: 499,
   });
 }
 
@@ -29,19 +34,26 @@ class AIAnalysisRequestContext {
     this.onCallerAbort = () => this.controller.abort(cancellationError());
     if (signal?.aborted) this.onCallerAbort();
     else signal?.addEventListener('abort', this.onCallerAbort, { once: true });
-    this.timer = setTimeout(() => this.controller.abort(deadlineError()), Math.max(0, this.deadline - startedAt));
+    this.timer = setTimeout(
+      () => this.controller.abort(deadlineError()),
+      Math.max(0, this.deadline - startedAt)
+    );
     this.timer.unref?.();
   }
 
   static from(options = {}) {
-    return options instanceof AIAnalysisRequestContext ? options : new AIAnalysisRequestContext(options);
+    return options instanceof AIAnalysisRequestContext
+      ? options
+      : new AIAnalysisRequestContext(options);
   }
 
   static forHttp(req, res) {
     const value = Number(req.get?.('X-AI-Timeout-Ms') ?? req.headers?.['x-ai-timeout-ms']);
     const context = new AIAnalysisRequestContext({ timeoutMs: value });
     const onAborted = () => context.controller.abort(cancellationError());
-    const onClosed = () => { if (!res.writableEnded && !res.finished) onAborted(); };
+    const onClosed = () => {
+      if (!res.writableEnded && !res.finished) onAborted();
+    };
     req.once?.('aborted', onAborted);
     res.once?.('close', onClosed);
     context.removeHttpListeners = () => {
@@ -80,23 +92,37 @@ class AIAnalysisRequestContext {
         this.signal.addEventListener('abort', onAbort, { once: true });
         Promise.resolve(operation()).then(
           (value) => {
-            try { this.assertActive(); settle(resolve, value); }
-            catch (error) { settle(reject, error); }
+            try {
+              this.assertActive();
+              settle(resolve, value);
+            } catch (error) {
+              settle(reject, error);
+            }
           },
           (error) => settle(reject, error)
         );
-      } catch (error) { settle(reject, error); }
+      } catch (error) {
+        settle(reject, error);
+      }
     });
   }
 
   sleep(ms) {
     const delay = Math.min(Math.max(0, ms), this.remainingMs());
     return new Promise((resolve, reject) => {
-      const onAbort = () => { clearTimeout(timer); this.signal.removeEventListener('abort', onAbort); reject(this.signal.reason); };
+      const onAbort = () => {
+        clearTimeout(timer);
+        this.signal.removeEventListener('abort', onAbort);
+        reject(this.signal.reason);
+      };
       const timer = setTimeout(() => {
         this.signal.removeEventListener('abort', onAbort);
-        try { this.assertActive(); resolve(); }
-        catch (error) { reject(error); }
+        try {
+          this.assertActive();
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
       }, delay);
       this.signal.addEventListener('abort', onAbort, { once: true });
       if (this.signal.aborted) onAbort();

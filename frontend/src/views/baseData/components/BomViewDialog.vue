@@ -112,13 +112,13 @@
             </el-table-column>
             <el-table-column label="用量" width="70">
               <template #default="scope">
-                <span>{{ Number(Number(scope.row.quantity || 0).toFixed(1)) }}</span>
+                <span>{{ formatBomQuantity(scope.row.quantity ?? 0) }}</span>
               </template>
             </el-table-column>
             <el-table-column label="基数" width="70">
               <template #default="scope">
                 <span>{{
-                  Number(Number(scope.row.baseQuantity ?? scope.row.base_quantity ?? 1).toFixed(1))
+                  formatBomQuantity(scope.row.baseQuantity ?? scope.row.base_quantity ?? 1)
                 }}</span>
               </template>
             </el-table-column>
@@ -201,6 +201,13 @@ const emit = defineEmits(['update:modelValue', 'locate']);
 const activeTab = ref('details');
 const showImageViewer = ref(false);
 const previewList = ref([]);
+
+const formatBomQuantity = (value) => {
+  if (typeof value !== 'number' && typeof value !== 'string') return '-';
+  if (typeof value === 'string' && value.trim() === '') return '-';
+  const quantity = Number(value);
+  return Number.isFinite(quantity) ? quantity : '-';
+};
 
 const getTreeRowKey = (row) => row.treeKey || `${row.bomId || 'bom'}:${row.id}`;
 

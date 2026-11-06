@@ -21,8 +21,8 @@
           <SvgIcon name="cog" size="1.75rem" />
         </div>
         <div class="hero-main">
-          <div class="hero-title">{{ bom.productName || bom.product_name || '未命名产品' }}</div>
-          <div class="hero-sub">产品编码：{{ bom.productCode || bom.product_code || '—' }}</div>
+          <div class="hero-title">{{ bom.productName || '未命名产品' }}</div>
+          <div class="hero-sub">产品编码：{{ bom.productCode || '—' }}</div>
         </div>
         <div class="hero-tags">
           <Tag :type="isApproved ? 'success' : 'default'" round size="medium">
@@ -42,15 +42,15 @@
         <div class="info-grid">
           <div class="info-item">
             <span class="info-label">产品名称</span>
-            <span class="info-value">{{ bom.productName || bom.product_name || '—' }}</span>
+            <span class="info-value">{{ bom.productName || '—' }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">产品编码</span>
-            <span class="info-value mono">{{ bom.productCode || bom.product_code || '—' }}</span>
+            <span class="info-value mono">{{ bom.productCode || '—' }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">规格型号</span>
-            <span class="info-value">{{ bom.productSpecs || bom.product_specs || '—' }}</span>
+            <span class="info-value">{{ bom.productSpecs || '—' }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">BOM版本</span>
@@ -62,7 +62,7 @@
           </div>
           <div class="info-item">
             <span class="info-label">创建人</span>
-            <span class="info-value">{{ bom.createdBy || bom.created_by || '—' }}</span>
+            <span class="info-value">{{ bom.createdBy || '—' }}</span>
           </div>
           <div class="info-item full-width" v-if="bom.createdAt">
             <span class="info-label">创建时间</span>
@@ -104,7 +104,7 @@
             <div class="comp-header">
               <div class="comp-title-area">
                 <span class="comp-index">{{ index + 1 }}</span>
-                <span class="comp-name">{{ item.materialName || item.material_name || '未命名物料' }}</span>
+                <span class="comp-name">{{ item.materialName || '未命名物料' }}</span>
               </div>
               <div class="comp-badges">
                 <Tag v-if="isCritical(item)" type="danger" size="small">关键件</Tag>
@@ -114,7 +114,7 @@
               </div>
             </div>
 
-            <div class="comp-code">编码: {{ item.materialCode || item.material_code || '—' }}</div>
+            <div class="comp-code">编码: {{ item.materialCode || '—' }}</div>
 
             <div class="comp-body">
               <div class="comp-row">
@@ -155,30 +155,31 @@
     </div>
 
     <div v-else class="state-container">
-      <Empty description="BOM不存在或已被删除" />
+      <Empty :description="errorMessage ? 'BOM加载失败，请重试' : 'BOM不存在或已被删除'">
+        <Button v-if="errorMessage" type="primary" @click="fetchDetail">重试加载</Button>
+      </Empty>
     </div>
   </div>
 </template>
 
 <script setup>
-  import { ref, computed, onMounted } from 'vue'
+  import { ref, computed } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
-  import { NavBar, Loading, Empty, Tag, Search, showToast } from 'vant'
+  import { NavBar, Loading, Empty, Tag, Search, Button } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { baseDataApi } from '@/api'
-  import { extractApiData } from '@/utils/apiHelper'
+  import { useRecordDetail } from '@/composables/useRecordDetail'
   import dayjs from 'dayjs'
 
   const route = useRoute()
   const router = useRouter()
 
-  const loading = ref(true)
-  const bom = ref(null)
+  const { record: bom, loading, errorMessage, load: fetchDetail } = useRecordDetail(() => route.params.id, id => baseDataApi.getBom(id))
   const searchKeyword = ref('')
 
   const isApproved = computed(() => {
     if (!bom.value) return false
-    return bom.value.approved === 1 || bom.value.approved === true || Boolean(bom.value.approvedBy || bom.value.approved_by)
+    return bom.value.approved === 1 || bom.value.approved === true || Boolean(bom.value.approvedBy)
   })
 
   const detailsList = computed(() => {
@@ -192,15 +193,15 @@
     const kw = searchKeyword.value.trim().toLowerCase()
     if (!kw) return list
     return list.filter((item) => {
-      const name = String(item.materialName || item.material_name || '').toLowerCase()
-      const code = String(item.materialCode || item.material_code || '').toLowerCase()
+      const name = String(item.materialName || '').toLowerCase()
+      const code = String(item.materialCode || '').toLowerCase()
       const specs = String(item.materialSpecs || item.specs || '').toLowerCase()
       return name.includes(kw) || code.includes(kw) || specs.includes(kw)
     })
   })
 
   const isCritical = (item) => {
-    return item.isCritical === 1 || item.isCritical === true || item.is_critical === 1 || item.is_critical === true
+    return item.isCritical === 1 || item.isCritical === true
   }
 
   const formatQuantity = (val) => {
@@ -216,22 +217,6 @@
 
   const goBack = () => router.back()
 
-  const fetchDetail = async () => {
-    const id = route.params.id
-    if (!id) return
-    loading.value = true
-    try {
-      const response = await baseDataApi.getBom(id)
-      bom.value = extractApiData(response, null)
-    } catch (error) {
-      console.error('获取BOM详情失败:', error)
-      showToast('获取BOM详情失败')
-    } finally {
-      loading.value = false
-    }
-  }
-
-  onMounted(fetchDetail)
 </script>
 
 <style lang="scss" scoped>

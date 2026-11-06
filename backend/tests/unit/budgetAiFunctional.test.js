@@ -12,7 +12,15 @@ const authorization = { permissions: ['finance:budgets:view', 'finance:price:vie
 let database;
 let model;
 let config;
-const completion = (data) => ({ content: JSON.stringify(data), usage: {}, model: 'fixture-model' });
+const completion = (data) => ({ content: JSON.stringify({
+  overall_analysis: '按历史实际支出与预算余额提供建议，交由业务审核。',
+  recommendations: [{ account_code: '6602', recommended_budget: 100, confidence: '中' }],
+  risk_score: 60, overall_assessment: '根据已过账账簿复核预算执行。', anomalies: [],
+  health_score: 60, health_level: '一般', adjustments: [],
+  executive_summary: '预算整体执行与预算明细一致，需持续跟踪费用变化。',
+  sections: [{ title: '预算执行', content: '根据账簿金额复核执行情况。', key_metrics: [] }],
+  action_plan: [], outlook: '按业务计划持续跟踪。', ...data,
+}), usage: {}, model: 'fixture-model' });
 const ledger = (id, { year = 2026, amount, department = 5, type = 'expense', posted = 1, account = 1, credit = 0 } = {}) => {
   database.prepare('INSERT INTO gl_entries VALUES (?, ?, ?, ?)').run(id, `${year}-06-01`, type, posted);
   database.prepare('INSERT INTO gl_entry_items VALUES (?, ?, ?, ?, ?)').run(id, account, department === 5 ? 9 : 5, amount || 0, credit);

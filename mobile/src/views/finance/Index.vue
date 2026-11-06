@@ -36,6 +36,7 @@
   import { useAuthStore } from '@/stores/auth'
   import { extractApiData } from '@/utils/apiHelper'
   import { normalizeBalanceSheet, normalizeIncomeStatement } from '@/utils/financeReports'
+  import { apApprovalReadPermissions } from '@/utils/apPaymentApproval'
   import dayjs from 'dayjs'
 
   const router = useRouter()
@@ -96,6 +97,7 @@
   const quickActions = ref([
     { label: '新建收款', path: '/finance/ar/receipts/create', icon: 'cash', permission: 'finance:ar:receive' },
     { label: '新建付款', path: '/finance/ap/payments/create', icon: 'credit-card', permission: 'finance:ap:pay' },
+    { label: '付款审批', path: '/finance/ap/payment-approvals', icon: 'receipt', permission: apApprovalReadPermissions },
     { label: '现金登记', path: '/finance/cash/cash-transactions/create', icon: 'coin', permission: 'finance:cash:create' }
   ])
 
@@ -162,6 +164,13 @@
       path: '/finance/ap/aging',
       icon: 'chart-trending-o',
       permission: 'finance:reports:view'
+    },
+    {
+      title: '付款审批',
+      desc: '申请、独立审核及付款使用',
+      path: '/finance/ap/payment-approvals',
+      icon: 'receipt',
+      permission: apApprovalReadPermissions
     }
   ])
   const cashModules = ref([

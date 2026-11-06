@@ -390,6 +390,17 @@ describe('purchase requisition direct submission', () => {
 });
 
 describe('purchase requisition navigation ownership', () => {
+  test('refreshes the already open AI draft detail after submission succeeds', async () => {
+    routeState.query = { requisitionId: '42', keyword: 'PR-0042' };
+    await openPage();
+    expect(wrapper.vm.viewData.status).toBe('draft');
+    await wrapper.vm.submitRequisition(requisition);
+    await flushPromises();
+    expect(wrapper.vm.viewDialog.visible).toBe(true);
+    expect(wrapper.vm.viewData).toMatchObject({ id: 42, status: 'completed' });
+    expect(Boolean(wrapper.vm.viewData.isFullyOrdered)).toBe(true);
+    expect(wrapper.vm.viewData.materials).toMatchObject(requisition.materials);
+  });
   test('filters and opens the exact AI-created draft with its real material details', async () => {
     routeState.query = { requisitionId: '42', keyword: 'PR-0042' };
     await openPage();

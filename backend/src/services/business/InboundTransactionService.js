@@ -108,6 +108,21 @@ class InboundTransactionService {
     }
   }
 
+  static assertStandaloneInboundAccountingSource(inbound = {}) {
+    if (
+      String(inbound.inbound_type || INBOUND_TYPE_KEYS.OTHER)
+        .trim()
+        .toLowerCase() !== INBOUND_TYPE_KEYS.OTHER
+    )
+      return;
+    throw new BusinessError(
+      '其他入库缺少可核验的财务来源，不能确认入库。采购请通过采购收货办理，生产请通过终检放行办理；独立库存变动请到手工库存事务填写完整财务依据。',
+      { route: '/inventory/manual-transaction', buttonText: '前往手工库存事务' },
+      'INBOUND_FINANCE_SOURCE_REQUIRED',
+      400
+    );
+  }
+
   /**
    * 执行完整的入库确认逻辑
    * @param {Object} connection 数据库连接事务对象
@@ -128,7 +143,7 @@ class InboundTransactionService {
 
     // 获取入库单信息
     const [inboundInfo] = await connection.execute(
-      'SELECT id, inbound_no, inbound_date, inbound_type, reference_type, reference_id, reference_no, location_id, status, total_amount, total_amount_unit, operator, inspection_id, inspection_no, remark, created_at, updated_at, created_by, updated_by, is_deleted FROM inventory_inbound WHERE id = ? AND is_deleted = 0',
+      'SELECT id, inbound_no, inbound_date, inbound_type, reference_type, reference_id, reference_no, location_id, status, total_amount, total_amount_unit, operator, inspection_id, inspection_no, remark, created_at, updated_at, created_by, updated_by, is_deleted FROM inventory_inbound WHERE id = ? AND is_deleted = 0 FOR UPDATE',
       [inboundId]
     );
 
@@ -136,6 +151,7 @@ class InboundTransactionService {
       throw new BusinessError('入库单不存在', null, 'NOT_FOUND', 404);
     }
     this.assertGenericInboundSource(inboundInfo[0]);
+    this.assertStandaloneInboundAccountingSource(inboundInfo[0]);
     // Use the locked business document as the source of truth, including on retries.
     inboundData = inboundInfo[0];
 

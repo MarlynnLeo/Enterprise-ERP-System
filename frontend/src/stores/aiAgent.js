@@ -7,10 +7,7 @@ import {
   formatToolDisplayName,
   getToolExecutionState,
 } from '@/utils/aiAgentPresentation';
-import {
-  clearAiOperationSession,
-  isAiSessionRevoked,
-} from '@/utils/aiOperationSession';
+import { clearAiOperationSession, isAiSessionRevoked } from '@/utils/aiOperationSession';
 import {
   createAiClientMessageId,
   mergeAiHistoryMessages,
@@ -20,6 +17,7 @@ import {
 } from '@/utils/aiHistory';
 import {
   isAiOperationId,
+  isAiOperationNotExecuted,
   isAiOperationPreview,
   isAiOperationReceipt,
 } from '@/utils/aiOperationProtocol';
@@ -30,6 +28,7 @@ const REJECTED_OPERATION_CODES = new Set([
   'OPERATION_EXPIRED',
   'OPERATION_TARGET_CHANGED',
   'OPERATION_CONFLICT',
+  'OPERATION_NOT_EXECUTED',
 ]);
 const REVOKED_SESSION_CODES = new Set(['FORBIDDEN', 'UNAUTHORIZED', 'OPERATION_SESSION_CHANGED']);
 
@@ -190,13 +189,12 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
       (entry) => !entry.operationId || !existingIds.has(entry.operationId)
     );
     const seen = new Set();
-    receiptLogs.value = [...fresh, ...updated]
-      .filter((entry) => {
-        if (!entry.operationId) return true;
-        if (seen.has(entry.operationId)) return false;
-        seen.add(entry.operationId);
-        return true;
-      });
+    receiptLogs.value = [...fresh, ...updated].filter((entry) => {
+      if (!entry.operationId) return true;
+      if (seen.has(entry.operationId)) return false;
+      seen.add(entry.operationId);
+      return true;
+    });
     pruneOperationStates();
   }
 
@@ -230,7 +228,10 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     const update = data?.historyUpdate;
     if (!Number.isSafeInteger(update?.generation) || update.generation < 0) return null;
     try {
-      return { generation: update.generation, messages: normalizeAiHistoryMessages(update.messages) };
+      return {
+        generation: update.generation,
+        messages: normalizeAiHistoryMessages(update.messages),
+      };
     } catch {
       // A malformed history projection cannot invalidate a committed receipt.
       return null;
@@ -239,31 +240,59 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
 
   function operationReply(message, updated, operationId, data, historyUpdate) {
     const candidates = (historyUpdate?.messages || []).filter((row) => row.role === 'assistant');
-    const sameMessage = (row) => row.id === message.id ||
+    const sameMessage = (row) =>
+      row.id === message.id ||
       (message.clientMessageId && row.clientMessageId === message.clientMessageId);
-    const canonical = candidates.find(sameMessage) || candidates.find((row) =>
-      operationIds(row.toolResult).includes(operationId));
-    const completed = resultItems(updated).filter((item) => item?.executed === true && item.operationId);
-    const regresses = canonical && completed.some((item) => !resultItems(canonical.toolResult)
-      .some((entry) => entry?.operationId === item.operationId && entry.executed === true));
-    if (canonical?.restricted) return { content: canonical.content, restricted: true,
-      toolResult: undefined, toolArgs: undefined, toolUsed: undefined,
-      operationReplyBase: undefined, operationReplies: undefined };
+    const canonical =
+      candidates.find(sameMessage) ||
+      candidates.find((row) => operationIds(row.toolResult).includes(operationId));
+    const completed = resultItems(updated).filter(
+      (item) => item?.operationId && (item.executed === true || isAiOperationNotExecuted(item))
+    );
+    const regresses =
+      canonical &&
+      completed.some(
+        (item) =>
+          !resultItems(canonical.toolResult).some(
+            (entry) =>
+              entry?.operationId === item.operationId &&
+              (item.executed === true ? entry.executed === true : isAiOperationNotExecuted(entry))
+          )
+      );
+    if (canonical?.restricted)
+      return {
+        content: canonical.content,
+        restricted: true,
+        toolResult: undefined,
+        toolArgs: undefined,
+        toolUsed: undefined,
+        operationReplyBase: undefined,
+        operationReplies: undefined,
+      };
     if (canonical && !regresses) {
-      return { content: canonical.content, updatedAt: canonical.updatedAt,
-        operationReplyBase: undefined, operationReplies: undefined };
+      return {
+        content: canonical.content,
+        updatedAt: canonical.updatedAt,
+        operationReplyBase: undefined,
+        operationReplies: undefined,
+      };
     }
     const replies = { ...message.operationReplies, [operationId]: data.reply };
-    const current = updated.map((item) => replies[item.result?.operationId] || item.result?.message)
-      .filter(Boolean).join('\n\n');
+    const current = updated
+      .map((item) => replies[item.result?.operationId] || item.result?.message)
+      .filter(Boolean)
+      .join('\n\n');
     if (updated.every((item) => isAiOperationId(item.result?.operationId))) {
       return { content: current || message.content, operationReplies: replies };
     }
     // Preserve the original query facts if history synchronization is unavailable.
     // Label the old preview so its state is not confused with the latest receipt.
     const base = message.operationReplyBase ?? message.content;
-    return { content: `本轮查询与原预览：\n${base}\n\n最新操作结果：\n${current}`,
-      operationReplyBase: base, operationReplies: replies };
+    return {
+      content: `本轮查询与原预览：\n${base}\n\n最新操作结果：\n${current}`,
+      operationReplyBase: base,
+      operationReplies: replies,
+    };
   }
 
   function updateOperationResult(operationId, data, historyUpdate = null) {
@@ -324,7 +353,9 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
         ...workbench,
         result: updated,
         toolUsed,
-        toolArgs: Array.isArray(updated) ? updated.map((item) => item.args) : data.toolArgs || workbench.toolArgs,
+        toolArgs: Array.isArray(updated)
+          ? updated.map((item) => item.args)
+          : data.toolArgs || workbench.toolArgs,
         title: formatToolDisplayName(toolUsed),
       };
     } else if (!currentWorkbenchData.value) selectWorkbench(messages.value.at(-1));
@@ -339,8 +370,10 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     )
       throw new Error('未取得该操作的有效回执，请再次核对结果');
     const historyUpdate = operationHistoryUpdate(data);
-    if (historyUpdate && historyGeneration !== null && historyUpdate.generation < historyGeneration) return data;
-    const changed = historyUpdate && historyGeneration !== null && historyUpdate.generation > historyGeneration;
+    if (historyUpdate && historyGeneration !== null && historyUpdate.generation < historyGeneration)
+      return data;
+    const changed =
+      historyUpdate && historyGeneration !== null && historyUpdate.generation > historyGeneration;
     if (changed) {
       resetChat();
       clearReceipts();
@@ -515,19 +548,24 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
         applyOperationReceipt(operationId, data);
         if (!isCurrent()) return data;
         const completed = data.toolResult.executed === true;
+        const notExecuted = isAiOperationNotExecuted(data.toolResult, operationId);
         const expired = !completed && Date.parse(data.toolResult.expiresAt) <= Date.now();
         const previous = operationStates.value[operationId];
-        const rejected = !completed && (expired || previous?.outcome === 'rejected');
+        const rejected = !completed && (notExecuted || expired || previous?.outcome === 'rejected');
         const errorCode = expired
           ? 'OPERATION_EXPIRED'
-          : rejected
-            ? previous.errorCode
-            : confirmationFailure?.code || '';
+          : notExecuted
+            ? data.toolResult.code
+            : rejected
+              ? previous.errorCode
+              : confirmationFailure?.code || '';
         const error = expired
           ? '预览已过期，请重新生成并核对'
-          : rejected
-            ? previous.error
-            : confirmationFailure?.message || '';
+          : notExecuted
+            ? data.toolResult.message
+            : rejected
+              ? previous.error
+              : confirmationFailure?.message || '';
         setOperationState(operationId, {
           outcome: completed ? 'completed' : rejected ? 'rejected' : 'pending',
           errorCode: completed ? '' : errorCode,
@@ -583,15 +621,18 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
   function restoreOperations() {
     if (restoreRequest) return restoreRequest.promise;
     if (!auth.isAuthenticated || !auth.permissionsLoaded) return Promise.resolve();
-    const ids = [...new Set(messages.value.flatMap((message) => operationIds(message.toolResult)))].filter(
-      (id) => {
-        const result = findOperation(id);
-        const state = operationStates.value[id];
-        return result?.executed !== true &&
-          !['unavailable', 'rejected'].includes(state?.outcome) &&
-          (!isAiOperationPreview(result) || state?.outcome === 'unknown');
-      }
-    );
+    const ids = [
+      ...new Set(messages.value.flatMap((message) => operationIds(message.toolResult))),
+    ].filter((id) => {
+      const result = findOperation(id);
+      const state = operationStates.value[id];
+      return (
+        result?.executed !== true &&
+        !isAiOperationNotExecuted(result, id) &&
+        !['unavailable', 'rejected'].includes(state?.outcome) &&
+        (!isAiOperationPreview(result) || state?.outcome === 'unknown')
+      );
+    });
     if (!ids.length) return Promise.resolve();
     const requestRevision = operationRevision;
     const generation = auth.getSessionGeneration();
@@ -644,7 +685,8 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
   }
 
   function loadHistory({ older = false } = {}) {
-    if (!auth.isAuthenticated || !auth.permissionsLoaded || clearingHistory.value) return Promise.resolve();
+    if (!auth.isAuthenticated || !auth.permissionsLoaded || clearingHistory.value)
+      return Promise.resolve();
     if (historyRequest) return historyRequest.promise;
     if (older && (!historyHasMore.value || !historyCursor)) return Promise.resolve();
     const request = {
@@ -653,8 +695,11 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
       generation: auth.getSessionGeneration(),
       principal: owner.value,
     };
-    const isCurrent = () => historyRequest === request && request.revision === historyRevision &&
-      !request.controller.signal.aborted && request.generation === auth.getSessionGeneration() &&
+    const isCurrent = () =>
+      historyRequest === request &&
+      request.revision === historyRevision &&
+      !request.controller.signal.aborted &&
+      request.generation === auth.getSessionGeneration() &&
       request.principal === owner.value;
     historyRequest = request;
     historyLoading.value = true;
@@ -670,11 +715,14 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
               continue;
             }
             try {
-              const response = await aiAgentApi.importHistory({
-                sourceKey: record.sourceKey,
-                messages: record.messages,
-                operationIds: record.operationIds,
-              }, { signal: request.controller.signal });
+              const response = await aiAgentApi.importHistory(
+                {
+                  sourceKey: record.sourceKey,
+                  messages: record.messages,
+                  operationIds: record.operationIds,
+                },
+                { signal: request.controller.signal }
+              );
               if (!isCurrent()) return;
               const data = response?.data || response;
               if (!data || !Number.isInteger(data.imported) || !Number.isInteger(data.skipped)) {
@@ -687,36 +735,57 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
             }
           }
         }
-        let response = await aiAgentApi.getHistory({
-          limit: HISTORY_PAGE_SIZE,
-          ...(older ? { beforeId: historyCursor } : {}),
-        }, { signal: request.controller.signal });
+        let response = await aiAgentApi.getHistory(
+          {
+            limit: HISTORY_PAGE_SIZE,
+            ...(older ? { beforeId: historyCursor } : {}),
+          },
+          { signal: request.controller.signal }
+        );
         if (!isCurrent()) return;
         let data = response?.data || response;
         let rows = normalizeAiHistoryMessages(data?.messages);
         if (typeof data.hasMore !== 'boolean' || (data.hasMore && !data.nextCursor)) {
           throw new Error('AI 历史分页响应无效，请重试');
         }
-        if (historyGeneration !== null && data.generation != null && data.generation < historyGeneration) return;
-        if (older && historyGeneration !== null && data.generation != null &&
-          historyGeneration !== data.generation) {
+        if (
+          historyGeneration !== null &&
+          data.generation != null &&
+          data.generation < historyGeneration
+        )
+          return;
+        if (
+          older &&
+          historyGeneration !== null &&
+          data.generation != null &&
+          historyGeneration !== data.generation
+        ) {
           const observedGeneration = data.generation;
           // A cursor belongs to its original timeline. Fetch the current page
           // before replacing displayed records after another device clears it.
-          response = await aiAgentApi.getHistory({ limit: HISTORY_PAGE_SIZE },
-            { signal: request.controller.signal });
+          response = await aiAgentApi.getHistory(
+            { limit: HISTORY_PAGE_SIZE },
+            { signal: request.controller.signal }
+          );
           if (!isCurrent()) return;
           data = response?.data || response;
           rows = normalizeAiHistoryMessages(data?.messages);
           if (typeof data.hasMore !== 'boolean' || (data.hasMore && !data.nextCursor)) {
             throw new Error('AI 历史分页响应无效，请重试');
           }
-          if (historyGeneration !== null && data.generation != null && data.generation < historyGeneration) return;
+          if (
+            historyGeneration !== null &&
+            data.generation != null &&
+            data.generation < historyGeneration
+          )
+            return;
           if (data.generation == null || data.generation < observedGeneration) {
             throw new Error('AI 对话已更新，请重新读取当前记录');
           }
         }
-        const changed = historyGeneration !== null && data.generation != null &&
+        const changed =
+          historyGeneration !== null &&
+          data.generation != null &&
           historyGeneration !== data.generation;
         if (changed) {
           resetChat();
@@ -728,8 +797,11 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
           historyHasMore.value = data.hasMore;
         }
         if (Number.isSafeInteger(data.total) && data.total >= 0) {
-          const loaded = new Set(messages.value.filter((message) => /^\d+$/.test(message.id))
-            .map((message) => message.id)).size;
+          const loaded = new Set(
+            messages.value
+              .filter((message) => /^\d+$/.test(message.id))
+              .map((message) => message.id)
+          ).size;
           historyHasMore.value = loaded < data.total && data.hasMore;
           historyCursor = historyHasMore.value ? data.nextCursor : null;
         }
@@ -737,7 +809,9 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
         historyLoaded.value = true;
         historyError.value = [...new Set(warnings)].join('；');
         rebuildReceipts();
-        const selected = messages.value.find((message) => message.id === currentWorkbenchData.value?.messageId);
+        const selected = messages.value.find(
+          (message) => message.id === currentWorkbenchData.value?.messageId
+        );
         if (selected) selectWorkbench(selected);
         else if (!currentWorkbenchData.value) {
           const latest = [...messages.value].reverse().find((message) => message.toolResult);
@@ -770,10 +844,16 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     clearingHistory.value = true;
     try {
       const response = await aiAgentApi.clearHistory({ signal: request.controller.signal });
-      if (clearRequest !== request || request.controller.signal.aborted ||
-        request.generation !== auth.getSessionGeneration() || request.principal !== owner.value) return;
+      if (
+        clearRequest !== request ||
+        request.controller.signal.aborted ||
+        request.generation !== auth.getSessionGeneration() ||
+        request.principal !== owner.value
+      )
+        return;
       const data = response?.data || response;
-      if (!Number.isSafeInteger(data?.generation)) throw new Error('AI 历史清空结果尚未确认，请重试');
+      if (!Number.isSafeInteger(data?.generation))
+        throw new Error('AI 历史清空结果尚未确认，请重试');
       resetChat();
       clearReceipts();
       historyRevision++;
@@ -798,7 +878,14 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
 
   async function send(message, sender = '当前用户') {
     const query = String(message ?? '').trim();
-    if (!query || loading.value || clearingHistory.value || !auth.isAuthenticated || !auth.permissionsLoaded) return;
+    if (
+      !query ||
+      loading.value ||
+      clearingHistory.value ||
+      !auth.isAuthenticated ||
+      !auth.permissionsLoaded
+    )
+      return;
     if (query.length > AI_MESSAGE_LIMIT) throw new Error('消息最多支持 8000 个字符');
     const requestRevision = ++revision;
     const generation = auth.getSessionGeneration();
@@ -848,12 +935,24 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
         pending: false,
       };
       const rows = data.historyMessages
-        ? normalizeAiHistoryMessages(data.historyMessages).map((row) => row.role === 'assistant'
-          ? { ...assistant, ...row, content: data.reply, toolUsed: data.toolUsed,
-            toolArgs: data.toolArgs, toolResult: data.toolResult } : row)
+        ? normalizeAiHistoryMessages(data.historyMessages).map((row) =>
+            row.role === 'assistant'
+              ? {
+                  ...assistant,
+                  ...row,
+                  content: data.reply,
+                  toolUsed: data.toolUsed,
+                  toolArgs: data.toolArgs,
+                  toolResult: data.toolResult,
+                }
+              : row
+          )
         : [assistant];
-      if (historyGeneration !== null && data.historyGeneration != null &&
-        historyGeneration !== data.historyGeneration) {
+      if (
+        historyGeneration !== null &&
+        data.historyGeneration != null &&
+        historyGeneration !== data.historyGeneration
+      ) {
         messages.value = [];
         currentWorkbenchData.value = null;
         operationRevision++;
@@ -867,8 +966,12 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
       historyGeneration = data.historyGeneration ?? historyGeneration;
       messages.value = mergeAiHistoryMessages(messages.value, rows);
       pruneOperationStates();
-      if (data.toolResult) selectWorkbench(messages.value.find((item) =>
-        item.clientMessageId === clientMessageId && item.role === 'assistant'));
+      if (data.toolResult)
+        selectWorkbench(
+          messages.value.find(
+            (item) => item.clientMessageId === clientMessageId && item.role === 'assistant'
+          )
+        );
       rebuildReceipts();
       return data;
     } catch (error) {

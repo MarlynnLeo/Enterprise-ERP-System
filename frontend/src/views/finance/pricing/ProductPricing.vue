@@ -47,7 +47,7 @@
       <template #advanced>
         <el-form-item label="筛选">
           <el-select v-model="pricing.filterType.value" placeholder="全部" clearable>
-            <el-option label="低利润率" value="low_margin" />
+            <el-option label="低成本加成率" value="low_margin" />
             <el-option label="成本变动" value="cost_variance" />
             <el-option label="未定价" value="no_pricing" />
           </el-select>
@@ -63,15 +63,15 @@
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value text-success">{{ pricingStats.pricedCount }}</div>
-        <div class="stat-label">已定价产品数</div>
+        <div class="stat-label">本页已定价产品数</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value text-danger">{{ pricingStats.lowMarginCount }}</div>
-        <div class="stat-label">低利润率预警品</div>
+        <div class="stat-label">本页低成本加成率预警品</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value text-primary">{{ pricingStats.avgMargin }}%</div>
-        <div class="stat-label">平均毛利率</div>
+        <div class="stat-label">本页平均成本加成率</div>
       </el-card>
     </div>
 
@@ -81,7 +81,7 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>产品销售定价序时台账</strong>
-          <span class="journal-hint">管理产品BOM核算成本、目标毛利与建议售价，单击选中行办理业务</span>
+          <span class="journal-hint">管理产品BOM核算成本、成本加成率与建议售价，单击选中行办理业务</span>
         </div>
         <div v-if="pricingCheckedRows.length < 2" class="journal-actions">
           <el-button
@@ -145,7 +145,7 @@
           <span>成本价：<strong>{{ formatPrice(selectedProduct.costPrice) }}</strong></span>
           <span>建议售价：<strong class="text-primary font-weight-700">{{ formatPrice(selectedProduct.suggestedPrice) }}</strong></span>
           <span>
-            利润率：
+            成本加成率：
             <el-tag :type="getMarginColor(selectedProduct.profitMargin)" size="small">
               {{ formatPercent(selectedProduct.profitMargin) }}
             </el-tag>
@@ -189,7 +189,7 @@
               <span class="suggested-price">{{ formatPrice(row.suggestedPrice) }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="profitMargin" label="利润率" width="120" align="center">
+          <el-table-column prop="profitMargin" label="成本加成率" width="120" align="center">
             <template #default="{ row }">
               <el-tag :type="getMarginColor(row.profitMargin)">
                 {{ formatPercent(row.profitMargin) }}
@@ -209,7 +209,7 @@
       <div class="journal-totals">
         <span>当前页产品：<strong>{{ pageTotals.count }} 个</strong></span>
         <span>已定价数：<strong>{{ pageTotals.pricedCount }} 个</strong></span>
-        <span>低利润率品：<strong class="text-danger">{{ pageTotals.lowMarginCount }} 个</strong></span>
+        <span>低成本加成率品：<strong class="text-danger">{{ pageTotals.lowMarginCount }} 个</strong></span>
         <span class="journal-pagination-note">单击行选中产品，双击快速打开定价策略抽屉</span>
       </div>
 
@@ -270,7 +270,7 @@
         <el-form :model="pricing.pricingForm" :disabled="pricing.submitting.value || pricing.recalculating.value" label-position="top" :rules="pricing.rules" ref="formRef">
           <el-row :gutter="20">
             <el-col :span="12">
-              <el-form-item label="目标利润率 (%)" prop="profitMargin">
+              <el-form-item label="目标成本加成率 (%)" prop="profitMargin">
                 <el-input-number
                   v-model="pricing.pricingForm.profitMargin"
                   :precision="2"
@@ -292,6 +292,9 @@
               </el-form-item>
             </el-col>
           </el-row>
+          <p class="text-secondary">
+            成本加成率 =（售价－调整后成本）÷ 调整后成本 × 100%。包材等参与成本的策略计入调整后成本；重新计算成本会保留售价并更新加成率。
+          </p>
 
           <!-- 策略字段选择 -->
           <el-form-item label="策略字段">
@@ -520,7 +523,10 @@ const resetSearch = () => {
 }
 
 // ========== Computed ==========
-const costTypeText = computed(() => pricing.costType.value === 'bom' ? 'BOM成本' : '采购成本')
+const costTypeText = computed(() => {
+  if (!pricing.costComplete.value) return '成本明细不完整'
+  return { bom: '已审核BOM成本', purchase: '采购成本', frozen_standard: '冻结标准成本', none: '缺少有效成本' }[pricing.costType.value] || '缺少有效成本'
+})
 
 const getMarginColor = (margin) => {
   if (margin === null || margin === undefined || margin === '') return 'info'

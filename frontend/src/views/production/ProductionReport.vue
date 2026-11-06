@@ -29,6 +29,9 @@
       @reset="handleReset"
     >
       <template #basic>
+        <el-form-item v-if="activeTab === 'detail'" label="关键字">
+          <el-input v-model="searchForm.keyword" placeholder="报工单、任务、产品或操作工" clearable />
+        </el-form-item>
         <el-form-item label="物料名称">
           <el-select  v-model="searchForm.taskId" placeholder="选择生产任务" clearable>
             <el-option
@@ -41,6 +44,9 @@
         </el-form-item>
       </template>
       <template #advanced>
+        <el-form-item v-if="activeTab === 'detail'" label="操作工">
+          <el-input v-model="searchForm.operator" placeholder="操作工姓名" clearable />
+        </el-form-item>
         <el-form-item label="时间范围">
           <el-date-picker
             v-model="searchForm.dateRange"
@@ -431,6 +437,7 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
+import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
@@ -477,7 +484,7 @@ const originalCompletedQuantity = ref(0)
 const activeTab = ref('summary')
 const searchForm = ref({
   dateRange: [dayjs().subtract(30, 'day').format('YYYY-MM-DD'), dayjs().format('YYYY-MM-DD')],
-  taskId: undefined
+  taskId: undefined, keyword: '', operator: ''
 })
 
 // 表格数据
@@ -489,6 +496,13 @@ const processList = ref([])  // 工序列表
 // 分页
 const currentPage = ref(1)
 const pageSize = ref(getThemeDefaultPageSize(10))
+useAiBusinessHandoff((query, reload) => {
+  searchForm.value = { dateRange: query.dateRange, taskId: query.taskId || undefined, keyword: query.keyword, operator: query.operator }
+  currentPage.value = query.page
+  if (query.pageSize) pageSize.value = query.pageSize
+  if (query.active) activeTab.value = 'detail'
+  if (reload) void fetchData()
+})
 const total = ref(0)
 
 // 统计数据
@@ -680,7 +694,9 @@ const fetchDetailData = async () => {
       endDate,
       taskId: searchForm.value.taskId,
       page: currentPage.value,
-      pageSize: pageSize.value
+      pageSize: pageSize.value,
+      keyword: searchForm.value.keyword || undefined,
+      operator: searchForm.value.operator || undefined
     }
 
     const response = await productionApi.getProductionReportDetail(params)
@@ -1128,6 +1144,7 @@ const handleReset = () => {
 
 const handleSizeChange = (val) => {
   pageSize.value = val
+  currentPage.value = 1
   fetchDetailData()
 }
 
@@ -1161,7 +1178,7 @@ watch(() => searchForm.value.dateRange, () => {
   if (searchForm.value.dateRange && searchForm.value.dateRange.length === 2) {
     currentPage.value = 1
   }
-})
+}, { flush: 'sync' })
 
 // 添加打印报工单方法 - 使用打印模板系统
 const printReport = async () => {

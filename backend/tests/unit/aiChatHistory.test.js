@@ -15,6 +15,7 @@ jest.mock('../../src/services/ai/AIAgentService', () => ({
     .renderBusinessResultFallback,
   TOOLS: {
     query_inventory_stock: { permissions: ['inventory:stock:view'] },
+    clone_material_and_bom: { permissions: ['basedata:boms:create'] },
     add_bom_material: { permissions: ['basedata:boms:create'] },
     create_purchase_requisition: { permissions: ['purchase:requisitions:create'] },
   },
@@ -37,6 +38,7 @@ let grantList;
 let currentScope;
 let queue;
 let activeConnection;
+let bomCandidateReads;
 
 async function query(sql, parameters = []) {
   const values = [];
@@ -54,7 +56,11 @@ async function query(sql, parameters = []) {
       return '?';
     });
   const statement = database.prepare(adapted);
-  if (/^\s*SELECT/i.test(adapted)) return [statement.all(...values)];
+  if (/^\s*SELECT/i.test(adapted)) {
+    const rows = statement.all(...values);
+    if (sql.includes('JSON_SEARCH(payload_json')) bomCandidateReads.push(rows.map((row) => row.id));
+    return [rows];
+  }
   const result = statement.run(...values);
   return [{ affectedRows: Number(result.changes), insertId: Number(result.lastInsertRowid) }];
 }
@@ -69,9 +75,32 @@ beforeEach(() => {
   database = new DatabaseSync(':memory:');
   queue = [];
   activeConnection = false;
+  bomCandidateReads = [];
   database.function('JSON_CONTAINS', (value, target) =>
     value && JSON.parse(value).includes(JSON.parse(target)) ? 1 : 0
   );
+  // MySQL JSON_SEARCH searches exact escaped names on JSON path selectors.
+  // SQLite supplies the real row filtering/order/cursor; only this JSON scalar
+  // function is adapted for its object and array-wildcard paths.
+  database.function('JSON_SEARCH', { varargs: true }, (value, mode, pattern, escape, ...paths) => {
+    const document = value ? JSON.parse(value) : null;
+    const needle = String(pattern).replace(/!(.)/g, '$1');
+    const contains = (node) =>
+      Array.isArray(node) ? node.some(contains) : typeof node === 'string' && node === needle;
+    for (const path of paths) {
+      let nodes = [document];
+      for (const part of path.slice(2).split('.')) {
+        const wildcard = part.endsWith('[*]');
+        const key = wildcard ? part.slice(0, -3) : part;
+        nodes = nodes.flatMap((node) => {
+          const child = node && typeof node === 'object' ? node[key] : undefined;
+          return wildcard ? (Array.isArray(child) ? child : []) : [child];
+        });
+      }
+      if (nodes.some(contains)) return JSON.stringify(path);
+    }
+    return null;
+  });
   database.exec(`
     CREATE TABLE ai_chat_timelines (user_id INTEGER PRIMARY KEY, generation INTEGER NOT NULL,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -113,6 +142,186 @@ function chat(id = 1, message = '查询库存', context = user()) {
   return History.chat({ message, clientMessageId: uuid(id) }, context);
 }
 
+const clonedBomEnvelope = () => ({
+  reply: '物料105224371及BOM5127已创建为草稿',
+  toolUsed: 'clone_material_and_bom',
+  toolResult: {
+    success: true,
+    executed: true,
+    type: 'material_cloned',
+    data: {
+      newMaterial: { id: 17433, code: '105224371', name: '脚踏开关', specs: 'HRF-HD62YBW6 VVW' },
+      bomId: 5127,
+      version: 'V1.1',
+      status: 'draft',
+      approvalStatus: 'unapproved',
+      bomCloned: true,
+    },
+  },
+});
+
+test('the server preserves the created BOM target after its text leaves the last six history messages', async () => {
+  agent.run.mockResolvedValueOnce(clonedBomEnvelope());
+  await chat(101, '帮我加个编码，型号是HRF-HD62YBW6 VVW');
+  for (let index = 102; index <= 106; index++) await chat(index, '查询物料');
+  await chat(107, '嫩黄和嫩蓝的踏板换成灰色的踏板');
+  const input = agent.run.mock.calls.at(-1)[0];
+  expect(input.history).toHaveLength(6);
+  expect(input.history.some((entry) => entry.content.includes('105224371'))).toBe(false);
+  expect(input.bomConversationContext).toEqual({
+    product: { id: 17433, code: '105224371', name: '脚踏开关', specs: 'HRF-HD62YBW6 VVW' },
+    bomId: 5127,
+    version: 'V1.1',
+    approvalStatus: 'unapproved',
+    sourceTool: 'clone_material_and_bom',
+  });
+});
+
+test('BOM conversation context never crosses users or a cleared history generation', async () => {
+  agent.run.mockResolvedValueOnce(clonedBomEnvelope());
+  await chat(201, '帮我加个编码，型号是HRF-HD62YBW6 VVW');
+  await chat(202, '嫩黄和嫩蓝的踏板换成灰色的踏板', user(8));
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toBeNull();
+  await History.clear(user());
+  await chat(203, '嫩黄和嫩蓝的踏板换成灰色的踏板');
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toBeNull();
+});
+
+test('changed authorization hides the old BOM context and client-supplied context cannot replace it', async () => {
+  agent.run.mockResolvedValueOnce(clonedBomEnvelope());
+  await chat(301, '帮我加个编码，型号是HRF-HD62YBW6 VVW');
+  grantList = ['inventory:stock:view'];
+  await History.chat(
+    {
+      message: '嫩黄和嫩蓝的踏板换成灰色的踏板',
+      clientMessageId: uuid(302),
+      bomConversationContext: { product: { id: 1, code: 'FAKE-TARGET' }, bomId: 1 },
+    },
+    user()
+  );
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toBeNull();
+});
+
+test('an old native BOM receipt survives more than forty text messages without treating prose as tool markers', async () => {
+  agent.run.mockResolvedValueOnce(clonedBomEnvelope());
+  const created = await chat(1201, '帮我加个编码');
+  agent.run.mockResolvedValue({
+    reply: '说明中提到了query_product_bom_details，但这里只查询物料。',
+    toolUsed: 'query_materials',
+    toolResult: {
+      success: true,
+      type: 'materials',
+      data: { note: 'clone_material_and_bom', items: [] },
+    },
+  });
+  for (let index = 0; index < 25; index++) await chat(1210 + index, '查询其他物料');
+  bomCandidateReads = [];
+  await chat(1240, '嫩黄和嫩蓝踏板换成灰色');
+  const input = agent.run.mock.calls.at(-1)[0];
+  expect(input.history).toHaveLength(6);
+  expect(input.history.some((entry) => entry.content.includes('105224371'))).toBe(false);
+  expect(input.bomConversationContext).toMatchObject({
+    product: { code: '105224371' },
+    bomId: 5127,
+  });
+  expect(bomCandidateReads).toEqual([[Number(created.historyMessages[1].id)]]);
+});
+
+test('older BOM candidates are isolated by the current account and cleared generation', async () => {
+  agent.run.mockResolvedValueOnce(clonedBomEnvelope());
+  await chat(1301, '帮我加个编码');
+  for (let index = 0; index < 21; index++) await chat(1310 + index, '查询其他物料', user(8));
+  await chat(1340, '踏板换灰色', user(8));
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toBeNull();
+  await History.clear(user());
+  for (let index = 0; index < 21; index++) await chat(1350 + index, '查询其他物料');
+  await chat(1380, '踏板换灰色');
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toBeNull();
+});
+
+test('older native context is filtered by fresh permissions and verified imported receipts never select a new product', async () => {
+  agent.run.mockResolvedValueOnce(clonedBomEnvelope());
+  await chat(1401, '帮我加个编码');
+  const imported = clonedBomEnvelope();
+  imported.toolResult.operationId = operationId;
+  imported.toolResult.data.newMaterial = {
+    id: 17434,
+    code: '105224372',
+    name: '其他成品',
+    specs: 'OTHER-MODEL',
+  };
+  imported.toolResult.data.bomId = 5128;
+  addOperation(operationId, 7, imported);
+  await History.import(user(), {
+    sourceKey: 'verified-bom-import',
+    messages: [],
+    operationIds: [operationId],
+  });
+  const storedImport = database
+    .prepare("SELECT payload_json FROM ai_chat_messages WHERE request_state='imported'")
+    .get();
+  expect(JSON.parse(storedImport.payload_json).toolResult.data.newMaterial.code).toBe('105224372');
+  for (let index = 0; index < 21; index++) await chat(1410 + index, '查询其他物料');
+  await chat(1440, '踏板换灰色');
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toMatchObject({
+    product: { code: '105224371' },
+    bomId: 5127,
+  });
+  grantList = ['inventory:stock:view'];
+  await History.chat(
+    {
+      message: '踏板换灰色',
+      clientMessageId: uuid(1441),
+      bomConversationContext: { product: { id: 17434, code: '105224372' }, bomId: 5128 },
+    },
+    user()
+  );
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toBeNull();
+});
+
+test('a legitimate multiple-product observation blocks older targets and the candidate budget never guesses past invalid receipts', async () => {
+  agent.run.mockResolvedValueOnce(clonedBomEnvelope());
+  const created = await chat(1501, '帮我加个编码');
+  const first = clonedBomEnvelope();
+  const second = clonedBomEnvelope();
+  second.toolResult.data.newMaterial = {
+    id: 17434,
+    code: '105224372',
+    name: '其他成品',
+    specs: 'OTHER-MODEL',
+  };
+  second.toolResult.data.bomId = 5128;
+  agent.run.mockResolvedValueOnce({
+    reply: '',
+    toolResult: [
+      { tool: 'clone_material_and_bom', result: first.toolResult },
+      { tool: 'clone_material_and_bom', result: second.toolResult },
+    ],
+  });
+  const multiple = await chat(1502, '同时新增两个成品');
+  bomCandidateReads = [];
+  await chat(1503, '踏板换灰色');
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toBeNull();
+  expect(bomCandidateReads).toHaveLength(0);
+  for (let index = 0; index < 21; index++) await chat(1510 + index, '查询其他物料');
+  bomCandidateReads = [];
+  await chat(1540, '踏板换灰色');
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toBeNull();
+  expect(bomCandidateReads).toHaveLength(1);
+  expect(bomCandidateReads[0]).toContain(Number(multiple.historyMessages[1].id));
+  expect(bomCandidateReads[0]).toContain(Number(created.historyMessages[1].id));
+  const incomplete = clonedBomEnvelope();
+  incomplete.toolResult.executed = false;
+  agent.run.mockResolvedValue(incomplete);
+  for (let index = 0; index < 52; index++) await chat(1550 + index, '未完成的操作');
+  bomCandidateReads = [];
+  await chat(1610, '踏板换灰色');
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toBeNull();
+  expect(bomCandidateReads.map((ids) => ids.length)).toEqual([8, 8, 8, 8]);
+  expect(bomCandidateReads.flat()).not.toContain(Number(created.historyMessages[1].id));
+  expect(bomCandidateReads.flat()).not.toContain(Number(multiple.historyMessages[1].id));
+});
+
 function addOperation(
   id = operationId,
   ownerId = 7,
@@ -143,6 +352,53 @@ function addOperation(
       'old-login'
     );
   return response;
+}
+
+function addPendingOperation(automatic = true, ownerId = 7) {
+  database
+    .prepare(
+      `INSERT INTO ai_operations
+    (id, user_id, tool_name, scope_hash, status, preview_json, auth_version)
+    VALUES (?, ?, ?, ?, 'pending', ?, 'old-login')`
+    )
+    .run(
+      operationId,
+      ownerId,
+      'create_purchase_requisition',
+      payloadHash({ ...currentScope, userId: ownerId }),
+      JSON.stringify({
+        ...(automatic ? { executionMode: 'automatic' } : {}),
+        result: {
+          operationId,
+          success: true,
+          executed: false,
+          type: 'mutation_preview',
+          awaitingConfirmation: true,
+          confirmationToken: 'automatic-internal-secret',
+          expiresAt: '2030-01-01T00:00:00.000Z',
+          preview: { quantity: 3 },
+        },
+      })
+    );
+}
+
+function notExecutedReceipt() {
+  const text = '原操作未提交，请重新发送新增或修改请求';
+  return {
+    reply: text,
+    toolUsed: 'create_purchase_requisition',
+    toolArgs: { materialKeyword: 'PART', quantity: 3 },
+    toolResult: {
+      type: 'operation_not_executed',
+      code: 'OPERATION_NOT_EXECUTED',
+      success: false,
+      executed: false,
+      requiresUserAction: false,
+      transactionCommitted: false,
+      operationId,
+      message: text,
+    },
+  };
 }
 
 test('chat persists both roles and history survives a new login for the same account', async () => {
@@ -537,6 +793,181 @@ test('pending history exposes only an operation identity, while fresh chat respo
   ).not.toContain('fresh-secret');
 });
 
+test('automatic pending import retains a recovery identity without reviving confirmation or executing the operation', async () => {
+  addPendingOperation();
+  const before = database.prepare('SELECT * FROM ai_operations WHERE id = ?').get(operationId);
+  await History.import(user(), {
+    sourceKey: 'automatic-pending',
+    messages: [],
+    operationIds: [operationId],
+  });
+  const restored = await History.get(user());
+  expect(restored.messages).toHaveLength(1);
+  expect(restored.messages[0].toolResult).toEqual({
+    operationId,
+    success: false,
+    executed: false,
+    requiresUserAction: false,
+    transactionCommitted: null,
+    type: 'operation_recovery',
+    message: '原操作结果尚未核实，请核对原操作结果。',
+  });
+  expect(restored.messages[0].content).toContain('尚未核实');
+  expect(restored.messages[0].toolArgs).toBeUndefined();
+  expect(JSON.stringify(restored)).not.toMatch(
+    /confirmation|awaiting|expiresAt|preview|internal-secret/
+  );
+  expect(database.prepare('SELECT * FROM ai_operations WHERE id = ?').get(operationId)).toEqual(
+    before
+  );
+  expect(agent.run).not.toHaveBeenCalled();
+});
+
+test('legacy manual pending import keeps its existing preview compatibility', async () => {
+  addPendingOperation(false);
+  await History.import(user(), {
+    sourceKey: 'manual-pending',
+    messages: [],
+    operationIds: [operationId],
+  });
+  const restored = await History.get(user());
+  expect(restored.messages[0].toolResult).toMatchObject({
+    operationId,
+    executed: false,
+    type: 'mutation_preview',
+    awaitingConfirmation: true,
+  });
+  expect(JSON.stringify(restored)).not.toMatch(/confirmationToken|internal-secret|expiresAt/);
+  expect(
+    database.prepare('SELECT status FROM ai_operations WHERE id = ?').get(operationId).status
+  ).toBe('pending');
+  expect(agent.run).not.toHaveBeenCalled();
+});
+
+test('GET repairs a stored automatic preview into recovery without completing the pending operation', async () => {
+  agent.run.mockResolvedValue({
+    reply: '旧的待确认提示',
+    toolUsed: 'create_purchase_requisition',
+    toolArgs: { materialKeyword: 'PART', quantity: 3 },
+    toolResult: {
+      operationId,
+      success: true,
+      executed: false,
+      type: 'mutation_preview',
+      awaitingConfirmation: true,
+      confirmationToken: 'stale-automatic-token',
+      expiresAt: '2030-01-01T00:00:00.000Z',
+      preview: { quantity: 3 },
+    },
+  });
+  const first = await chat();
+  addPendingOperation();
+  const before = database.prepare('SELECT * FROM ai_operations WHERE id = ?').get(operationId);
+  const restored = await History.get(user());
+  expect(restored.messages[1].id).toBe(first.historyMessages[1].id);
+  expect(restored.messages[1].toolResult).toMatchObject({
+    operationId,
+    type: 'operation_recovery',
+    transactionCommitted: null,
+  });
+  expect(restored.messages[1].content).toContain('尚未核实');
+  expect(restored.messages[1].toolArgs).toBeUndefined();
+  const stored = database
+    .prepare("SELECT payload_json FROM ai_chat_messages WHERE role = 'assistant'")
+    .get();
+  expect(JSON.stringify(restored)).not.toMatch(
+    /confirmation|awaiting|expiresAt|preview|stale-automatic-token/
+  );
+  expect(stored.payload_json).not.toMatch(
+    /confirmation|awaiting|expiresAt|preview|stale-automatic-token/
+  );
+  expect(database.prepare('SELECT * FROM ai_operations WHERE id = ?').get(operationId)).toEqual(
+    before
+  );
+  expect(agent.run).toHaveBeenCalledTimes(1);
+});
+
+test('an automatic non-execution receipt updates the same row and the next model context truthfully', async () => {
+  agent.run.mockResolvedValue({
+    reply: '提交结果待核实',
+    toolUsed: 'create_purchase_requisition',
+    toolResult: { operationId, success: false, executed: false, transactionCommitted: null },
+  });
+  const first = await chat();
+  const receipt = addOperation(operationId, 7, notExecutedReceipt());
+  const projection = await History.updateOperation(operationId, receipt, user());
+  expect(projection.messages).toHaveLength(1);
+  expect(projection.messages[0].id).toBe(first.historyMessages[1].id);
+  expect(projection.messages[0].toolResult).toEqual(receipt.toolResult);
+  expect(projection.messages[0].content).toBe(receipt.reply);
+  await History.updateOperation(operationId, receipt, user());
+  expect((await History.get(user())).messages).toHaveLength(2);
+  const stored = JSON.parse(
+    database.prepare("SELECT payload_json FROM ai_chat_messages WHERE role = 'assistant'").get()
+      .payload_json
+  );
+  expect(stored.toolResult).toEqual(receipt.toolResult);
+  expect(JSON.stringify(stored)).not.toMatch(/awaitingConfirmation|confirmationToken|expiresAt/);
+  agent.run.mockResolvedValue({ reply: '下一轮回答' });
+  await chat(2, '刚才执行了吗？');
+  const previousAnswer = agent.run.mock.calls[1][0].history.find(
+    (item) => item.role === 'assistant'
+  );
+  expect(previousAnswer.content).toBe(receipt.reply);
+  expect(previousAnswer.content).not.toContain('已创建');
+});
+
+test.each(['GET', 'UUID replay'])(
+  'a durable non-execution receipt repairs history through %s without another execution',
+  async (mode) => {
+    agent.run.mockResolvedValue({
+      reply: '旧操作结果暂未返回',
+      toolUsed: 'create_purchase_requisition',
+      toolResult: { operationId, success: false, executed: false, transactionCommitted: null },
+    });
+    const first = await chat();
+    const receipt = addOperation(operationId, 7, notExecutedReceipt());
+    const result = mode === 'GET' ? await History.get(user()) : await chat();
+    const messages = result.messages || result.historyMessages;
+    expect(messages[1].id).toBe(first.historyMessages[1].id);
+    expect(messages[1].toolResult).toEqual(receipt.toolResult);
+    expect(messages[1].content).toBe(receipt.reply);
+    expect(agent.run).toHaveBeenCalledTimes(1);
+    expect(database.prepare('SELECT COUNT(*) AS total FROM ai_chat_messages').get().total).toBe(2);
+    const stored = database
+      .prepare("SELECT content, payload_json FROM ai_chat_messages WHERE role = 'assistant'")
+      .get();
+    expect(stored.content).toBe(receipt.reply);
+    expect(JSON.parse(stored.payload_json).toolResult).toEqual(receipt.toolResult);
+  }
+);
+
+test('non-execution in a mixed turn preserves companion query facts and removes pending confirmation text', async () => {
+  const queryResult = { success: true, data: [{ materialCode: 'PART-42', quantity: 42 }] };
+  agent.run.mockResolvedValue({
+    reply: '库存42；确认后保存草稿',
+    toolUsed: 'query_inventory_stock, create_purchase_requisition',
+    toolResult: [
+      { tool: 'query_inventory_stock', args: { keyword: 'PART-42' }, result: queryResult },
+      {
+        tool: 'create_purchase_requisition',
+        result: { operationId, success: false, executed: false, transactionCommitted: null },
+      },
+    ],
+  });
+  const first = await chat();
+  const receipt = addOperation(operationId, 7, notExecutedReceipt());
+  const projection = await History.updateOperation(operationId, receipt, user());
+  expect(projection.messages[0].id).toBe(first.historyMessages[1].id);
+  expect(projection.messages[0].toolResult[0].result).toEqual(queryResult);
+  expect(projection.messages[0].toolResult[1].result).toEqual(receipt.toolResult);
+  expect(projection.messages[0].content).toContain('PART-42');
+  expect(projection.messages[0].content).toContain('原操作未提交');
+  expect(projection.messages[0].content).not.toContain('确认后保存');
+  const restored = await History.get(user());
+  expect(restored.messages[1].toolResult[1].result.success).toBe(false);
+});
+
 test('withdrawn permissions or scope preserve rows but hide old business facts and exclude them from context', async () => {
   agent.run.mockResolvedValue({
     reply: '库存42',
@@ -772,7 +1203,8 @@ test('an operation history projection cannot restore cleared messages and return
   expect(projection).toEqual({ generation: cleared.generation, messages: [] });
   expect((await History.get(user())).messages).toEqual([]);
   expect(
-    database.prepare("SELECT COUNT(*) AS total FROM ai_chat_messages WHERE content <> ''").get().total
+    database.prepare("SELECT COUNT(*) AS total FROM ai_chat_messages WHERE content <> ''").get()
+      .total
   ).toBe(0);
 });
 
@@ -794,8 +1226,9 @@ test('operation history projections hide content after an authorization change a
   expect(projection.messages[0].content).not.toContain('PR-91');
   expect(projection.messages[0].toolResult).toBeUndefined();
   expect(
-    database.prepare('SELECT content FROM ai_chat_messages WHERE id = ?').get(other.historyMessages[1].id)
-      .content
+    database
+      .prepare('SELECT content FROM ai_chat_messages WHERE id = ?')
+      .get(other.historyMessages[1].id).content
   ).toBe('待确认的采购申请');
 });
 

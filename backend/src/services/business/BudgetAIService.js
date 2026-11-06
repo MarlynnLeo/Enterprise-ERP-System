@@ -29,6 +29,7 @@ const { hasPricePermissionFromPermissions } = require('../../utils/desensitizer'
 const { normalizeStatus } = require('../../constants/statusRegistry');
 const BusinessError = require('../../utils/BusinessError');
 const Precision = require('../../utils/precision');
+const { mapKeysToSnake } = require('../../utils/fieldMap');
 const crypto = require('crypto');
 
 // 速率限制配置
@@ -99,17 +100,25 @@ class BudgetAIService {
     const canonical = (value) => {
       if (Array.isArray(value)) return value.map(canonical);
       if (value instanceof Date) return value.toISOString();
-      if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+      if (value && typeof value === 'object')
+        return Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, canonical(value[key])])
+        );
       return value;
     };
-    const fingerprint = crypto.createHash('sha256').update(JSON.stringify(canonical([data, config]))).digest('hex');
+    const fingerprint = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(canonical([data, config])))
+      .digest('hex');
     return `${scope}:${fingerprint}`;
   }
 
   static async _setAnalysisCache(key, response, scope, data, context) {
     // A settings edit while the provider is running must not bind a response
     // to the previous configuration's cache key.
-    if (key === await this._dataCacheKey(scope, data, context)) {
+    if (key === (await this._dataCacheKey(scope, data, context))) {
       context.assertActive();
       this._setCache(key, response);
     }
@@ -162,64 +171,68 @@ class BudgetAIService {
   static async callAI(systemPrompt, userPrompt, requestOptions = {}) {
     const context = AIAnalysisRequestContext.from(requestOptions);
     try {
-    for (let attempt = 0; attempt <= RATE_LIMIT_CONFIG.maxRetries; attempt++) {
-      try {
-        context.assertActive();
-        await this._throttle(context);
+      for (let attempt = 0; attempt <= RATE_LIMIT_CONFIG.maxRetries; attempt++) {
+        try {
+          context.assertActive();
+          await this._throttle(context);
 
-        const result = await context.run(() => UnifiedAIClient.createChatCompletion({
-          serviceName: 'Budget AI service',
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          temperature: 0.3,
-          stream: false,
-          retries: 0,
-          deadline: context.deadline,
-          timeoutMs: context.remainingMs(),
-          signal: context.signal,
-        }));
-        const { content, usage, model, provider } = result;
-
-        this._totalUsage.prompt_tokens += usage.prompt_tokens || 0;
-        this._totalUsage.completion_tokens += usage.completion_tokens || 0;
-        this._totalUsage.reasoning_tokens += usage.reasoning_tokens || 0;
-        this._totalUsage.total_tokens += usage.total_tokens || 0;
-        this._totalUsage.call_count += 1;
-
-        logger.info(
-          `[AI] 调用成功 | Provider:${provider} | 模型:${model} | Token: 输入${usage.prompt_tokens} 输出${usage.completion_tokens} 总计${usage.total_tokens}`
-        );
-        return { content, usage, model };
-      } catch (error) {
-        context.assertActive();
-        if (error.status === 429 && attempt < RATE_LIMIT_CONFIG.maxRetries) {
-          const jitter = crypto.randomInt(0, 1000);
-          const delayMs = Math.min(
-            RATE_LIMIT_CONFIG.baseDelayMs * Math.pow(2, attempt) + jitter,
-            RATE_LIMIT_CONFIG.maxDelayMs
+          const result = await context.run(() =>
+            UnifiedAIClient.createChatCompletion({
+              serviceName: 'Budget AI service',
+              messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: userPrompt },
+              ],
+              temperature: 0.3,
+              stream: false,
+              retries: 0,
+              deadline: context.deadline,
+              timeoutMs: context.remainingMs(),
+              signal: context.signal,
+            })
           );
-          logger.warn(
-            `[AI] 触发速率限制(429)，第${attempt + 1}次重试，等待${Math.round(delayMs)}ms...`
+          const { content, usage, model, provider } = result;
+
+          this._totalUsage.prompt_tokens += usage.prompt_tokens || 0;
+          this._totalUsage.completion_tokens += usage.completion_tokens || 0;
+          this._totalUsage.reasoning_tokens += usage.reasoning_tokens || 0;
+          this._totalUsage.total_tokens += usage.total_tokens || 0;
+          this._totalUsage.call_count += 1;
+
+          logger.info(
+            `[AI] 调用成功 | Provider:${provider} | 模型:${model} | Token: 输入${usage.prompt_tokens} 输出${usage.completion_tokens} 总计${usage.total_tokens}`
           );
-          await this._sleep(delayMs, context);
-          continue;
-        }
+          return { content, usage, model };
+        } catch (error) {
+          context.assertActive();
+          if (error.status === 429 && attempt < RATE_LIMIT_CONFIG.maxRetries) {
+            const jitter = crypto.randomInt(0, 1000);
+            const delayMs = Math.min(
+              RATE_LIMIT_CONFIG.baseDelayMs * Math.pow(2, attempt) + jitter,
+              RATE_LIMIT_CONFIG.maxDelayMs
+            );
+            logger.warn(
+              `[AI] 触发速率限制(429)，第${attempt + 1}次重试，等待${Math.round(delayMs)}ms...`
+            );
+            await this._sleep(delayMs, context);
+            continue;
+          }
 
-        if (
-          attempt < RATE_LIMIT_CONFIG.maxRetries &&
-          (error.code === 'ECONNRESET' || error.code === 'ETIMEDOUT')
-        ) {
-          logger.warn(`[AI] 网络异常或超时，第${attempt + 1}次重试...`);
-          await this._sleep(RATE_LIMIT_CONFIG.baseDelayMs, context);
-          continue;
-        }
+          if (
+            attempt < RATE_LIMIT_CONFIG.maxRetries &&
+            (error.code === 'ECONNRESET' ||
+              error.code === 'ETIMEDOUT' ||
+              error.code === 'ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC')
+          ) {
+            logger.warn(`[AI] 网络异常或超时，第${attempt + 1}次重试...`);
+            await this._sleep(RATE_LIMIT_CONFIG.baseDelayMs, context);
+            continue;
+          }
 
-        logger.error('AI调用异常:', error.message);
-        throw error;
+          logger.error('AI调用异常:', error.message);
+          throw error;
+        }
       }
-    }
     } finally {
       if (context !== requestOptions) context.dispose();
     }
@@ -249,37 +262,596 @@ class BudgetAIService {
   }
 
   static _parseAIResult(text) {
-    const result = this.extractJSON(text);
+    let result;
+    try {
+      result = this.extractJSON(text);
+    } catch {
+      throw this._invalidAIResult('AI预算分析结果格式无效，请重新分析');
+    }
     if (!result || typeof result !== 'object' || Array.isArray(result)) {
       throw this._invalidAIResult('AI预算分析结果格式无效，请重新分析');
     }
-    return result;
+    return mapKeysToSnake(result);
+  }
+
+  static _assertBudgetId(budgetId) {
+    if (!Number.isSafeInteger(budgetId) || budgetId <= 0) {
+      throw new BusinessError('请选择有效的预算', null, 'VALIDATION_ERROR', 400);
+    }
+  }
+
+  static _assertBudgetExists(budgetInfo) {
+    if (!budgetInfo.length) throw new BusinessError('预算不存在', null, 'NOT_FOUND', 404);
+  }
+
+  static _requiredAIText(value, label) {
+    if (typeof value !== 'string' || !value.trim()) {
+      throw this._invalidAIResult(`AI返回的${label}不完整，请重新分析`);
+    }
+    return value.trim();
+  }
+
+  static _optionalAIText(value, label) {
+    if (value === undefined) return '';
+    if (typeof value !== 'string')
+      throw this._invalidAIResult(`AI返回的${label}格式无效，请重新分析`);
+    return value.trim();
+  }
+
+  static _aiTextList(value, label) {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) throw this._invalidAIResult(`AI返回的${label}格式无效，请重新分析`);
+    return value.map((item) => this._requiredAIText(item, label));
+  }
+
+  static _aiObjectList(value, label, { required = false } = {}) {
+    if (value === undefined && !required) return [];
+    if (
+      !Array.isArray(value) ||
+      (required && !value.length) ||
+      value.some((item) => !item || typeof item !== 'object' || Array.isArray(item))
+    ) {
+      throw this._invalidAIResult(`AI返回的${label}格式无效，请重新分析`);
+    }
+    return value;
+  }
+
+  static _validatedScore(value, label) {
+    if (!Number.isInteger(value) || value < 0 || value > 100) {
+      throw this._invalidAIResult(`AI返回的${label}必须为0到100的整数，请重新分析`);
+    }
+    return value;
+  }
+
+  static _validatedEnum(value, allowed, label) {
+    if (!allowed.includes(value)) throw this._invalidAIResult(`AI返回的${label}无效，请重新分析`);
+    return value;
+  }
+
+  static _healthLevel(score) {
+    if (score >= 90) return '健康';
+    if (score >= 70) return '良好';
+    if (score >= 50) return '一般';
+    if (score >= 30) return '需关注';
+    return '风险';
+  }
+
+  static _executionData(details) {
+    return details.map((detail) => {
+      const rawBudget = Number(detail.budget_amount);
+      const rawUsed = Number(detail.actual_used);
+      if (!Number.isFinite(rawBudget) || !Number.isFinite(rawUsed) || rawBudget < 0) {
+        throw new BusinessError(
+          '预算执行金额存在无效数据，请先复核预算明细',
+          null,
+          'DATA_INTEGRITY_ERROR',
+          409
+        );
+      }
+      const budget = Precision.round2(rawBudget);
+      const used = Precision.round2(rawUsed);
+      return {
+        detail_id: detail.id,
+        code: detail.account_code,
+        name: detail.account_name,
+        department: detail.department_name || '全公司',
+        budget,
+        used,
+        remaining: Precision.sub(budget, used),
+        rate: budget > 0 ? this._roundRate(Precision.div(used, budget) * 100) : 0,
+      };
+    });
+  }
+
+  static _matchExecutionRow(item, executionData, { allowName = false } = {}) {
+    const matches = executionData.filter((row) => {
+      if (allowName) {
+        const suppliedId = item.budget_detail_id != null;
+        const suppliedCode = item.account_code != null;
+        const suppliedAccount = item.account != null;
+        const suppliedName = item.account_name != null;
+        const suppliedDepartment = item.department != null && item.department !== '';
+        if (!suppliedId && !suppliedCode && !suppliedAccount && !suppliedName) return false;
+        if (suppliedId && !['number', 'string'].includes(typeof item.budget_detail_id))
+          return false;
+        if (suppliedId && String(row.detail_id) !== String(item.budget_detail_id).trim())
+          return false;
+        if (
+          suppliedCode &&
+          (typeof item.account_code !== 'string' || String(row.code) !== item.account_code.trim())
+        )
+          return false;
+        if (
+          suppliedName &&
+          (typeof item.account_name !== 'string' || row.name !== item.account_name.trim())
+        )
+          return false;
+        if (
+          suppliedDepartment &&
+          (typeof item.department !== 'string' || row.department !== item.department.trim())
+        )
+          return false;
+        return (
+          !suppliedAccount ||
+          (typeof item.account === 'string' && this._isExecutionLabel(item.account, row))
+        );
+      }
+      if (item.budget_detail_id != null)
+        return String(row.detail_id) === String(item.budget_detail_id);
+      const identityMatches =
+        typeof item.account_code === 'string'
+          ? String(row.code) === item.account_code.trim()
+          : allowName && typeof item.account === 'string' && row.name === item.account.trim();
+      return identityMatches && (!item.department || row.department === item.department);
+    });
+    if (matches.length !== 1) {
+      throw this._invalidAIResult('AI分析科目或部门无法唯一对应预算明细，请重新分析');
+    }
+    return matches[0];
+  }
+
+  static _isExecutionLabel(value, row) {
+    const normalize = (text) => String(text).trim().replace(/（/g, '(').replace(/）/g, ')');
+    const label = normalize(value);
+    return [
+      row.name,
+      row.name + '（' + row.department + '）',
+      row.code + '-' + row.name + '（' + row.department + '）',
+    ].some((expected) => label === normalize(expected));
+  }
+
+  static _baselineAnomaly(row) {
+    let severity;
+    let type;
+    let diagnosis;
+    if (row.used > row.budget) {
+      severity = row.budget === 0 || row.rate > 120 ? '严重' : '警告';
+      type = '超支';
+      diagnosis = `已使用${row.used}，超过预算${row.budget}，超支${Precision.sub(row.used, row.budget)}；具体业务原因待复核。`;
+    } else if (row.rate > 90) {
+      severity = '警告';
+      type = '偏高';
+      diagnosis = `当前执行率${row.rate}%，可用余额${row.remaining}，需关注后续支出。`;
+    } else if (row.budget > 5000 && row.rate < 15) {
+      severity = '警告';
+      type = '偏低';
+      diagnosis = `当前执行率${row.rate}%，应结合预算周期复核费用计划与入账情况。`;
+    } else {
+      return null;
+    }
+    return {
+      severity,
+      type,
+      diagnosis,
+      suggestion: '复核已过账账簿、预算依据和后续业务计划，并由业务负责人处理。',
+    };
+  }
+
+  static _validateAnomalies(items, executionData) {
+    const seen = new Set();
+    const anomalies = this._aiObjectList(items, '异常明细').map((item) => {
+      const row = this._matchExecutionRow(item, executionData);
+      if (seen.has(row)) throw this._invalidAIResult('AI异常明细科目或部门重复，请重新分析');
+      seen.add(row);
+      const severity = this._validatedEnum(item.severity, ['严重', '警告', '提示'], '异常等级');
+      const type = this._validatedEnum(item.type, ['超支', '偏高', '偏低', '异常波动'], '异常类型');
+      const baseline = this._baselineAnomaly(row);
+      if (!baseline && type === '超支')
+        throw this._invalidAIResult('AI超支结论与实际账簿不符，请重新分析');
+      return {
+        budget_detail_id: row.detail_id,
+        account_code: row.code,
+        account_name: row.name,
+        department: row.department,
+        budget_amount: row.budget,
+        used_amount: row.used,
+        execution_rate: row.rate,
+        severity: baseline?.severity || severity,
+        type: baseline?.type || type,
+        diagnosis: this._requiredAIText(item.diagnosis, '异常诊断'),
+        suggestion: this._requiredAIText(item.suggestion, '异常处理建议'),
+        source: baseline ? 'ai_and_system' : 'ai',
+      };
+    });
+    for (const row of executionData) {
+      const baseline = this._baselineAnomaly(row);
+      if (!seen.has(row) && baseline)
+        anomalies.push({
+          budget_detail_id: row.detail_id,
+          account_code: row.code,
+          account_name: row.name,
+          department: row.department,
+          budget_amount: row.budget,
+          used_amount: row.used,
+          execution_rate: row.rate,
+          ...baseline,
+          source: 'system',
+        });
+    }
+    return anomalies;
+  }
+
+  static _budgetDistribution(executionData) {
+    const tight = executionData.filter((row) => row.used > row.budget || row.rate > 90);
+    const loose = executionData.filter((row) => !tight.includes(row) && row.rate < 15);
+    return {
+      tight: {
+        count: tight.length,
+        total_shortfall: Precision.sumRound2(
+          ...tight.map((row) => Math.max(Precision.sub(row.used, row.budget), 0))
+        ),
+      },
+      normal: { count: executionData.length - tight.length - loose.length },
+      loose: {
+        count: loose.length,
+        total_surplus: Precision.sumRound2(
+          ...loose.map((row) => Math.max(Math.min(row.remaining, row.budget), 0))
+        ),
+      },
+    };
+  }
+
+  static _reportMetricDefinitions() {
+    return {
+      total_budget: { title: '预算总额' },
+      total_used: { title: '已使用金额' },
+      overall_execution_rate: { title: '整体执行率', percent: true },
+      total_overspend_amount: { title: '超支金额合计' },
+      overspend_item_rate: { title: '超支明细占比', percent: true },
+      budget_amount: { title: '预算金额', detail: true },
+      used_amount: { title: '已使用金额', detail: true },
+      remaining_amount: { title: '可用预算余额', detail: true },
+      execution_rate: { title: '执行率', detail: true, percent: true },
+      overspend_rate: { title: '超支率', detail: true, percent: true },
+      overspend_amount: { title: '超支金额', detail: true },
+      budget_share: { title: '预算金额占比', detail: true, percent: true },
+    };
+  }
+
+  static _reportMetricFacts(executionData) {
+    const totalBudget = Precision.sumRound2(...executionData.map((item) => item.budget));
+    const totalUsed = Precision.sumRound2(...executionData.map((item) => item.used));
+    const overspendRows = executionData.filter((item) => item.used > item.budget);
+    const totalOverspend = Precision.sumRound2(
+      ...overspendRows.map((item) => Precision.sub(item.used, item.budget))
+    );
+    const baselines = executionData.map((item) => this._baselineAnomaly(item)).filter(Boolean);
+    const riskStatus = baselines.some((item) => item.severity === '严重')
+      ? '危险'
+      : baselines.length
+        ? '警告'
+        : '正常';
+    return { totalBudget, totalUsed, overspendRows, totalOverspend, riskStatus };
+  }
+
+  static _verifiedReportMetric(
+    type,
+    row,
+    executionData,
+    facts = this._reportMetricFacts(executionData)
+  ) {
+    const definition = this._reportMetricDefinitions()[type];
+    const { totalBudget, totalUsed, overspendRows, totalOverspend } = facts;
+    const percent = (numerator, denominator) =>
+      denominator > 0
+        ? this._roundRate(Precision.mul(Precision.div(numerator, denominator), 100))
+        : null;
+    let value;
+    switch (type) {
+      case 'total_budget':
+        value = totalBudget;
+        break;
+      case 'total_used':
+        value = totalUsed;
+        break;
+      case 'overall_execution_rate':
+        value = percent(totalUsed, totalBudget);
+        break;
+      case 'total_overspend_amount':
+        value = totalOverspend;
+        break;
+      case 'overspend_item_rate':
+        value = percent(overspendRows.length, executionData.length);
+        break;
+      case 'budget_amount':
+        value = row.budget;
+        break;
+      case 'used_amount':
+        value = row.used;
+        break;
+      case 'remaining_amount':
+        value = row.remaining;
+        break;
+      case 'execution_rate':
+        value = percent(row.used, row.budget);
+        break;
+      case 'overspend_rate':
+        value = percent(Math.max(Precision.sub(row.used, row.budget), 0), row.budget);
+        break;
+      case 'overspend_amount':
+        value = Math.max(Precision.sub(row.used, row.budget), 0);
+        break;
+      case 'budget_share':
+        value = percent(row.budget, totalBudget);
+        break;
+      default:
+        throw this._invalidAIResult('AI报告指标类型无效，请重新分析');
+    }
+    const baseline = row ? this._baselineAnomaly(row) : null;
+    const severity = baseline?.severity;
+    let status = severity === '严重' ? '危险' : severity ? '警告' : '正常';
+    if (
+      !row &&
+      ['overall_execution_rate', 'total_overspend_amount', 'overspend_item_rate'].includes(type)
+    ) {
+      status = facts.riskStatus;
+    }
+    if (value === null) status = '警告';
+    return {
+      label: (row ? row.name + '（' + row.department + '）' : '') + definition.title,
+      value: value === null ? '不适用（零预算）' : definition.percent ? String(value) + '%' : value,
+      status,
+    };
+  }
+
+  static _validateReportMetric(metric, executionData, facts) {
+    const label = this._requiredAIText(metric.label, '章节指标名称');
+    if (
+      !['number', 'string'].includes(typeof metric.value) ||
+      (typeof metric.value === 'number' && !Number.isFinite(metric.value))
+    ) {
+      throw this._invalidAIResult('AI报告指标值格式无效，请重新分析');
+    }
+    this._validatedEnum(metric.status, ['正常', '警告', '危险'], '章节指标状态');
+    const definitions = this._reportMetricDefinitions();
+    if (metric.metric_type !== undefined) {
+      const type = this._validatedEnum(
+        metric.metric_type,
+        Object.keys(definitions),
+        '章节指标类型'
+      );
+      if (definitions[type].detail) {
+        return this._verifiedReportMetric(
+          type,
+          this._matchExecutionRow(metric, executionData, { allowName: true }),
+          executionData,
+          facts
+        );
+      }
+      if (
+        metric.budget_detail_id != null ||
+        metric.account_code != null ||
+        metric.account != null ||
+        metric.department != null
+      ) {
+        throw this._invalidAIResult('AI全局指标不应绑定单项预算明细，请重新分析');
+      }
+      return this._verifiedReportMetric(type, null, executionData, facts);
+    }
+    // Older providers omitted identities and used display labels. Only exact
+    // known labels are facts; abbreviations or qualitative scores are omitted.
+    const globalAliases = {
+      预算总额: 'total_budget',
+      已使用金额: 'total_used',
+      整体执行率: 'overall_execution_rate',
+      全公司综合执行率: 'overall_execution_rate',
+      超支金额合计: 'total_overspend_amount',
+      超支明细占比: 'overspend_item_rate',
+      超支科目数量占比: 'overspend_item_rate',
+    };
+    if (Object.hasOwn(globalAliases, label))
+      return this._verifiedReportMetric(globalAliases[label], null, executionData, facts);
+    const matches = [];
+    for (const [type, definition] of Object.entries(definitions)) {
+      if (!definition.detail) continue;
+      const suffixes = type === 'overspend_rate' ? ['超支率', '超支幅度'] : [definition.title];
+      for (const row of executionData) {
+        if (
+          suffixes.some(
+            (suffix) =>
+              label.endsWith(suffix) && this._isExecutionLabel(label.slice(0, -suffix.length), row)
+          )
+        )
+          matches.push({ type, row });
+      }
+    }
+    return matches.length === 1
+      ? this._verifiedReportMetric(matches[0].type, matches[0].row, executionData, facts)
+      : null;
+  }
+
+  static _reportFactMetrics(executionData, facts = this._reportMetricFacts(executionData)) {
+    const metrics = [
+      'total_budget',
+      'total_used',
+      'overall_execution_rate',
+      'total_overspend_amount',
+      'overspend_item_rate',
+    ].map((type) => this._verifiedReportMetric(type, null, executionData, facts));
+    for (const row of executionData) {
+      metrics.push(this._verifiedReportMetric('execution_rate', row, executionData, facts));
+      if (row.used > row.budget)
+        metrics.push(
+          this._verifiedReportMetric(
+            row.budget > 0 ? 'overspend_rate' : 'used_amount',
+            row,
+            executionData,
+            facts
+          )
+        );
+      if (this._baselineAnomaly(row)?.type === '偏低')
+        metrics.push(this._verifiedReportMetric('remaining_amount', row, executionData, facts));
+    }
+    return metrics;
+  }
+
+  static _validateComprehensiveReport(result, executionData) {
+    const healthScore = this._validatedScore(result.health_score, '健康度评分');
+    const metricFacts = this._reportMetricFacts(executionData);
+    const seen = new Set();
+    const anomalies = this._aiObjectList(result.anomalies, '报告异常明细').map((item) => {
+      const row = this._matchExecutionRow(item, executionData, { allowName: true });
+      if (seen.has(row)) throw this._invalidAIResult('AI报告异常科目或部门重复，请重新分析');
+      seen.add(row);
+      const baseline = this._baselineAnomaly(row);
+      const severity = this._validatedEnum(item.severity, ['严重', '警告', '提示'], '报告异常等级');
+      return {
+        account: row.name,
+        account_code: row.code,
+        budget_detail_id: row.detail_id,
+        department: row.department,
+        severity: baseline?.severity || severity,
+        issue: this._requiredAIText(item.issue, '报告异常说明'),
+        action: this._requiredAIText(item.action, '报告异常行动'),
+        budget_amount: row.budget,
+        used_amount: row.used,
+        execution_rate: row.rate,
+      };
+    });
+    for (const row of executionData) {
+      const baseline = this._baselineAnomaly(row);
+      if (!seen.has(row) && baseline)
+        anomalies.push({
+          account: row.name,
+          account_code: row.code,
+          budget_detail_id: row.detail_id,
+          department: row.department,
+          severity: baseline.severity,
+          issue: baseline.diagnosis,
+          action: baseline.suggestion,
+          budget_amount: row.budget,
+          used_amount: row.used,
+          execution_rate: row.rate,
+        });
+    }
+    let omittedMetrics = false;
+    const report = {
+      executive_summary: this._requiredAIText(result.executive_summary, '管理层摘要'),
+      health_score: healthScore,
+      health_level: this._healthLevel(healthScore),
+      sections: this._aiObjectList(result.sections, '报告章节', { required: true }).map(
+        (section) => ({
+          title: this._requiredAIText(section.title, '报告章节标题'),
+          content: this._requiredAIText(section.content, '报告章节内容'),
+          key_metrics: this._aiObjectList(section.key_metrics, '章节指标')
+            .map((metric) => {
+              const verified = this._validateReportMetric(metric, executionData, metricFacts);
+              if (!verified) omittedMetrics = true;
+              return verified;
+            })
+            .filter(Boolean),
+        })
+      ),
+      anomalies,
+      action_plan: this._aiObjectList(result.action_plan, '报告行动计划').map((action) => ({
+        priority: this._validatedEnum(action.priority, ['紧急', '重要', '一般'], '行动优先级'),
+        action: this._requiredAIText(action.action, '行动计划'),
+        expected_effect: this._requiredAIText(action.expected_effect, '行动预期效果'),
+        timeline: this._requiredAIText(action.timeline, '行动时间节点'),
+      })),
+      outlook: this._requiredAIText(result.outlook, '未来展望'),
+    };
+    if (omittedMetrics)
+      report.sections.push({
+        title: '预算执行事实',
+        content:
+          '金额、执行率及超支率根据本次已过账账簿和实际预算明细计算。具体业务原因、措施和效果须结合实际证据核实。',
+        key_metrics: this._reportFactMetrics(executionData, metricFacts),
+      });
+    return report;
+  }
+
+  static _validateComparisonResult(result, comparisonData) {
+    const seen = new Set();
+    return {
+      overall_comparison: this._requiredAIText(result.overall_comparison, '年度对比分析'),
+      key_changes: this._aiObjectList(result.key_changes, '年度变化明细').map((item) => {
+        const code = this._requiredAIText(item.account_code, '年度变化科目');
+        const row = comparisonData.find((value) => String(value.code) === code);
+        if (!row || seen.has(code))
+          throw this._invalidAIResult('AI年度变化科目不存在或重复，请重新分析');
+        seen.add(code);
+        return {
+          account_code: row.code,
+          account_name: row.name,
+          change_type: this._validatedEnum(
+            item.change_type,
+            ['大幅增长', '大幅下降', '趋势逆转', '基本稳定'],
+            '年度变化类型'
+          ),
+          description: this._requiredAIText(item.description, '年度变化说明'),
+        };
+      }),
+      trend_insights: this._aiTextList(result.trend_insights, '年度趋势洞察'),
+      recommendations: this._aiTextList(result.recommendations, '年度改进建议'),
+    };
   }
 
   static _validatedMoney(value, label, { allowNegative = false } = {}) {
     if (
       !['number', 'string'].includes(typeof value) ||
-      (typeof value === 'string' && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) ||
+      (typeof value === 'string' &&
+        !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) ||
       !Number.isFinite(Number(value))
     ) {
       throw this._invalidAIResult(`AI返回的${label}不是有效金额，请重新分析`);
     }
     const amount = Precision.round2(Number(value));
-    if ((!allowNegative && Number(value) < 0) || !Number.isSafeInteger(Precision.mul(amount, 100))) {
+    if (
+      (!allowNegative && Number(value) < 0) ||
+      !Number.isSafeInteger(Precision.mul(amount, 100))
+    ) {
       throw this._invalidAIResult(`AI返回的${label}超出有效金额范围，请重新分析`);
     }
     return amount;
   }
 
-  static _validateRecommendations(items = []) {
-    if (!Array.isArray(items)) throw this._invalidAIResult('AI预算建议明细格式无效，请重新分析');
+  static _validateRecommendations(items, accountsSummary) {
+    if (!Array.isArray(items) || !items.length)
+      throw this._invalidAIResult('AI预算建议明细为空或格式无效，请重新分析');
+    const seen = new Set();
     return items.map((item, index) => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
         throw this._invalidAIResult(`AI预算建议第${index + 1}项格式无效，请重新分析`);
       }
+      const code = this._requiredAIText(item.account_code, `第${index + 1}项会计科目`);
+      const account = accountsSummary.find((value) => String(value.code) === code);
+      if (!account || seen.has(code))
+        throw this._invalidAIResult('AI预算建议科目不在历史数据中或重复，请重新分析');
+      seen.add(code);
+      const amount = this._validatedMoney(item.recommended_budget, `第${index + 1}项建议预算`);
+      if (amount <= 0) throw this._invalidAIResult('AI建议预算金额必须大于零，请重新分析');
+      const spending = Object.values(account.spending);
+      const average = Precision.round2(Precision.sumRound2(...spending) / spending.length);
       return {
-        ...item,
-        recommended_budget: this._validatedMoney(item.recommended_budget, `第${index + 1}项建议预算`),
+        account_code: account.code,
+        account_name: account.name,
+        recommended_budget: amount,
+        historical_avg: average,
+        growth_rate:
+          average > 0 ? this._roundRate((Precision.div(amount, average) - 1) * 100) : null,
+        confidence: this._validatedEnum(item.confidence ?? '中', ['高', '中', '低'], '建议置信度'),
+        reasoning: this._optionalAIText(item.reasoning, '预算建议理由'),
       };
     });
   }
@@ -291,11 +863,14 @@ class BudgetAIService {
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
         throw this._invalidAIResult(`AI预算调配第${index + 1}项格式无效，请重新分析`);
       }
-      const amount = this._validatedMoney(item.suggested_amount, `第${index + 1}项调配金额`, { allowNegative: true });
+      const amount = this._validatedMoney(item.suggested_amount, `第${index + 1}项调配金额`, {
+        allowNegative: true,
+      });
       const matches = executionData.filter((row) =>
         item.budget_detail_id != null
           ? String(row.detail_id) === String(item.budget_detail_id)
-          : String(row.code) === String(item.account_code) && (!item.department || row.department === item.department)
+          : String(row.code) === String(item.account_code) &&
+            (!item.department || row.department === item.department)
       );
       if (matches.length !== 1) {
         throw this._invalidAIResult('AI调配科目或部门无法唯一对应预算明细，请重新分析');
@@ -336,10 +911,19 @@ class BudgetAIService {
   /**
    * 生成预算编制建议
    */
-  static async generateBudgetRecommendation(targetYear, departmentId = null, authorization = {}, requestOptions = {}) {
+  static async generateBudgetRecommendation(
+    targetYear,
+    departmentId = null,
+    authorization = {},
+    requestOptions = {}
+  ) {
     this._assertPriceAccess(authorization);
-    if (!Number.isInteger(targetYear) || targetYear < 1903 || targetYear > 9999 ||
-        (departmentId !== null && (!Number.isSafeInteger(departmentId) || departmentId <= 0))) {
+    if (
+      !Number.isInteger(targetYear) ||
+      targetYear < 1903 ||
+      targetYear > 9999 ||
+      (departmentId !== null && (!Number.isSafeInteger(departmentId) || departmentId <= 0))
+    ) {
       throw new BusinessError('请选择有效的预算年度和部门', null, 'VALIDATION_ERROR', 400);
     }
     const context = AIAnalysisRequestContext.from(requestOptions);
@@ -388,7 +972,10 @@ class BudgetAIService {
           };
         }
         // Refunds/reversals remain signed; closing transfers are excluded in SQL.
-        const amount = Precision.sub(this._toNumber(row.total_debit), this._toNumber(row.total_credit));
+        const amount = Precision.sub(
+          this._toNumber(row.total_debit),
+          this._toNumber(row.total_credit)
+        );
         accountMap[row.account_id].yearly_spending[row.year] = Precision.round2(amount);
       });
 
@@ -409,7 +996,11 @@ class BudgetAIService {
           usage: null,
         };
       }
-      const cacheKey = await this._dataCacheKey(`recommendation:${targetYear}:${departmentId || 'all'}`, historicalData, context);
+      const cacheKey = await this._dataCacheKey(
+        `recommendation:${targetYear}:${departmentId || 'all'}`,
+        historicalData,
+        context
+      );
       const cached = this._getCache(cacheKey);
       if (cached) return cached;
 
@@ -452,48 +1043,48 @@ ${departmentId ? `仅针对部门ID: ${departmentId}` : '全公司范围'}
 
       // 3. 调用AI
       logger.info(`[AI预算建议] 开始为${targetYear}年生成建议，${accountsSummary.length}个科目...`);
-      const { content: aiResponse, usage, model } = await this.callAI(systemPrompt, userPrompt, context);
+      const {
+        content: aiResponse,
+        usage,
+        model,
+      } = await this.callAI(systemPrompt, userPrompt, context);
       const result = this._parseAIResult(aiResponse);
-      const recommendations = this._validateRecommendations(result.recommendations);
-
-      // 用真实科目名称补全AI返回数据（AI可能遗漏account_name）
-      const codeToName = {};
-      Object.values(accountMap).forEach((a) => {
-        codeToName[a.account_code] = a.account_name;
-      });
-      if (recommendations.length) {
-        recommendations.forEach((r) => {
-          if (!r.account_name && r.account_code && codeToName[r.account_code]) {
-            r.account_name = codeToName[r.account_code];
-          }
-        });
-      }
+      const recommendations = this._validateRecommendations(
+        result.recommendations,
+        accountsSummary
+      );
 
       const response = {
         target_year: targetYear,
         department_id: departmentId,
         analysis_period: `${startYear}-${targetYear - 1}`,
         ai_model: model,
-        total_recommended_budget: this._validatedMoney(Precision.sumRound2(...recommendations.map((r) => r.recommended_budget)), '建议预算总额'),
-        overall_analysis: result.overall_analysis,
-        trend_analysis: result.trend_analysis || '',
+        total_recommended_budget: this._validatedMoney(
+          Precision.sumRound2(...recommendations.map((r) => r.recommended_budget)),
+          '建议预算总额'
+        ),
+        overall_analysis: this._requiredAIText(result.overall_analysis, '预算整体分析'),
+        trend_analysis: this._optionalAIText(result.trend_analysis, '支出趋势分析'),
         recommendations,
-        risk_warnings: result.risk_warnings || [],
-        optimization_tips: result.optimization_tips || [],
+        risk_warnings: this._aiTextList(result.risk_warnings, '风险提示'),
+        optimization_tips: this._aiTextList(result.optimization_tips, '优化建议'),
         summary: {
           total_accounts: recommendations.length,
-          high_confidence: recommendations.filter((r) => r.confidence === '高')
-            .length,
-          medium_confidence: recommendations.filter((r) => r.confidence === '中')
-            .length,
-          low_confidence: recommendations.filter((r) => r.confidence === '低')
-            .length,
+          high_confidence: recommendations.filter((r) => r.confidence === '高').length,
+          medium_confidence: recommendations.filter((r) => r.confidence === '中').length,
+          low_confidence: recommendations.filter((r) => r.confidence === '低').length,
         },
         data_source: `${accountsSummary.length}个科目，${lookbackYears}年历史数据`,
         usage,
       };
 
-      await this._setAnalysisCache(cacheKey, response, `recommendation:${targetYear}:${departmentId || 'all'}`, historicalData, context);
+      await this._setAnalysisCache(
+        cacheKey,
+        response,
+        `recommendation:${targetYear}:${departmentId || 'all'}`,
+        historicalData,
+        context
+      );
       return response;
     } catch (error) {
       logger.error('AI预算建议生成失败:', error);
@@ -508,11 +1099,13 @@ ${departmentId ? `仅针对部门ID: ${departmentId}` : '全公司范围'}
    */
   static async detectAnomalies(budgetId, authorization = {}, requestOptions = {}) {
     this._assertPriceAccess(authorization);
+    this._assertBudgetId(budgetId);
     const context = AIAnalysisRequestContext.from(requestOptions);
 
     try {
       // 1. 获取预算执行数据
-      const [details] = await this._execute(context,
+      const [details] = await this._execute(
+        context,
         `
                 SELECT
                     bd.*, ga.account_code, ga.account_name,
@@ -531,10 +1124,12 @@ ${departmentId ? `仅针对部门ID: ${departmentId}` : '全公司范围'}
         [budgetId]
       );
 
-      const [budgetInfo] = await this._execute(context,
+      const [budgetInfo] = await this._execute(
+        context,
         'SELECT budget_name, budget_year, total_amount, department_id, start_date, end_date, status, approval_status, updated_at FROM budgets WHERE id = ?',
         [budgetId]
       );
+      this._assertBudgetExists(budgetInfo);
 
       if (details.length === 0) {
         return {
@@ -546,21 +1141,16 @@ ${departmentId ? `仅针对部门ID: ${departmentId}` : '全公司范围'}
           usage: null,
         };
       }
-      const cacheKey = await this._dataCacheKey(`anomalies:${budgetId}`, [budgetInfo, details], context);
+      const cacheKey = await this._dataCacheKey(
+        `anomalies:${budgetId}`,
+        [budgetInfo, details],
+        context
+      );
       const cached = this._getCache(cacheKey);
       if (cached) return cached;
 
       // 2. 整理数据
-      const executionData = details.map((d) => ({
-        detail_id: d.id,
-        code: d.account_code,
-        name: d.account_name,
-        department: d.department_name || '全公司',
-        budget: parseFloat(d.budget_amount),
-        used: parseFloat(d.actual_used),
-        remaining: parseFloat(d.budget_amount) - parseFloat(d.actual_used),
-        rate: parseFloat(d.execution_rate),
-      }));
+      const executionData = this._executionData(details);
 
       // 3. 构建AI提示词
       const systemPrompt = `你是一位资深的企业财务风控分析师，擅长从预算执行数据中发现异常和风险。
@@ -572,6 +1162,7 @@ ${departmentId ? `仅针对部门ID: ${departmentId}` : '全公司范围'}
   "risk_score": 0-100的整数（整体风险评分，越高越危险），
   "anomalies": [
     {
+      "budget_detail_id": 预算明细的detail_id,
       "account_code": "科目代码",
       "account_name": "科目名称",
       "department": "部门",
@@ -608,8 +1199,13 @@ ${JSON.stringify(executionData, null, 2)}
 
       // 4. 调用AI
       logger.info(`[AI异常检测] 开始检测预算#${budgetId}，${executionData.length}个明细项...`);
-      const { content: aiResponse, usage, model } = await this.callAI(systemPrompt, userPrompt, context);
+      const {
+        content: aiResponse,
+        usage,
+        model,
+      } = await this.callAI(systemPrompt, userPrompt, context);
       const result = this._parseAIResult(aiResponse);
+      const anomalies = this._validateAnomalies(result.anomalies, executionData);
 
       const rates = executionData.map((d) => d.rate);
       const mean = rates.length > 0 ? rates.reduce((a, b) => a + b, 0) / rates.length : 0;
@@ -618,17 +1214,17 @@ ${JSON.stringify(executionData, null, 2)}
         budget_id: budgetId,
         budget_name: budgetName,
         ai_model: model,
-        risk_score: result.risk_score || 0,
+        risk_score: this._validatedScore(result.risk_score, '风险评分'),
         statistics: {
           mean_execution_rate: Math.round(mean * 100) / 100,
           total_items: details.length,
           max_rate: Math.max(...rates),
           min_rate: Math.min(...rates),
         },
-        overall_assessment: result.overall_assessment,
-        normal_items_summary: result.normal_items_summary || '',
-        anomalies: result.anomalies || [],
-        management_advice: result.management_advice || [],
+        overall_assessment: this._requiredAIText(result.overall_assessment, '整体风险评价'),
+        normal_items_summary: this._optionalAIText(result.normal_items_summary, '正常项目说明'),
+        anomalies,
+        management_advice: this._aiTextList(result.management_advice, '管理层建议'),
         // 散点图数据：每个明细的 { 预算金额, 执行率, 科目名 }
         scatter_data: executionData.map((d) => ({
           name: d.name,
@@ -637,15 +1233,21 @@ ${JSON.stringify(executionData, null, 2)}
           department: d.department,
         })),
         summary: {
-          total: (result.anomalies || []).length,
-          critical: (result.anomalies || []).filter((a) => a.severity === '严重').length,
-          warning: (result.anomalies || []).filter((a) => a.severity === '警告').length,
-          info: (result.anomalies || []).filter((a) => a.severity === '提示').length,
+          total: anomalies.length,
+          critical: anomalies.filter((a) => a.severity === '严重').length,
+          warning: anomalies.filter((a) => a.severity === '警告').length,
+          info: anomalies.filter((a) => a.severity === '提示').length,
         },
         usage,
       };
 
-      await this._setAnalysisCache(cacheKey, response, `anomalies:${budgetId}`, [budgetInfo, details], context);
+      await this._setAnalysisCache(
+        cacheKey,
+        response,
+        `anomalies:${budgetId}`,
+        [budgetInfo, details],
+        context
+      );
       return response;
     } catch (error) {
       logger.error('AI异常检测失败:', error);
@@ -660,11 +1262,13 @@ ${JSON.stringify(executionData, null, 2)}
    */
   static async optimizeBudgetAllocation(budgetId, authorization = {}, requestOptions = {}) {
     this._assertPriceAccess(authorization);
+    this._assertBudgetId(budgetId);
     const context = AIAnalysisRequestContext.from(requestOptions);
 
     try {
       // 1. 获取数据
-      const [details] = await this._execute(context,
+      const [details] = await this._execute(
+        context,
         `
                 SELECT
                     bd.*, ga.account_code, ga.account_name,
@@ -682,10 +1286,12 @@ ${JSON.stringify(executionData, null, 2)}
         [budgetId]
       );
 
-      const [budgetInfo] = await this._execute(context,
+      const [budgetInfo] = await this._execute(
+        context,
         'SELECT budget_name, budget_year, total_amount, department_id, start_date, end_date, status, approval_status, updated_at FROM budgets WHERE id = ?',
         [budgetId]
       );
+      this._assertBudgetExists(budgetInfo);
 
       if (details.length === 0) {
         return {
@@ -698,21 +1304,16 @@ ${JSON.stringify(executionData, null, 2)}
           usage: null,
         };
       }
-      const cacheKey = await this._dataCacheKey(`optimization:${budgetId}`, [budgetInfo, details], context);
+      const cacheKey = await this._dataCacheKey(
+        `optimization:${budgetId}`,
+        [budgetInfo, details],
+        context
+      );
       const cached = this._getCache(cacheKey);
       if (cached) return cached;
 
       // 2. 整理数据
-      const executionData = details.map((d) => ({
-        detail_id: d.id,
-        code: d.account_code,
-        name: d.account_name,
-        department: d.department_name || '全公司',
-        budget: parseFloat(d.budget_amount),
-        used: parseFloat(d.actual_used),
-        remaining: parseFloat(d.budget_amount) - parseFloat(d.actual_used),
-        rate: parseFloat(d.execution_rate),
-      }));
+      const executionData = this._executionData(details);
 
       const totalBudget = Precision.sumRound2(...executionData.map((d) => d.budget));
       const totalUsed = Precision.sumRound2(...executionData.map((d) => d.used));
@@ -778,18 +1379,23 @@ ${JSON.stringify(executionData, null, 2)}
 
       // 4. 调用AI
       logger.info(`[AI优化建议] 开始分析预算#${budgetId}...`);
-      const { content: aiResponse, usage, model } = await this.callAI(systemPrompt, userPrompt, context);
+      const {
+        content: aiResponse,
+        usage,
+        model,
+      } = await this.callAI(systemPrompt, userPrompt, context);
       const result = this._parseAIResult(aiResponse);
       const adjustments = this._validateAdjustments(result.adjustments, executionData);
+      const healthScore = this._validatedScore(result.health_score, '健康度评分');
 
       const response = {
         budget_id: budgetId,
         budget_name: budgetName,
         ai_model: model,
-        health_score: result.health_score || 0,
-        health_level: result.health_level || '未知',
-        overall_analysis: result.overall_analysis || '',
-        distribution: result.distribution || {},
+        health_score: healthScore,
+        health_level: this._healthLevel(healthScore),
+        overall_analysis: this._requiredAIText(result.overall_analysis, '预算整体诊断'),
+        distribution: this._budgetDistribution(executionData),
         transferable_amount: adjustments
           .filter((a) => a.suggested_amount < 0)
           .reduce((s, a) => Precision.add(s, Math.abs(a.suggested_amount)), 0),
@@ -797,7 +1403,13 @@ ${JSON.stringify(executionData, null, 2)}
           .filter((a) => a.suggested_amount > 0)
           .reduce((s, a) => Precision.add(s, a.suggested_amount), 0),
         adjustments,
-        strategic_suggestions: result.strategic_suggestions || [],
+        strategic_suggestions: this._aiObjectList(result.strategic_suggestions, '战略建议').map(
+          (item) => ({
+            title: this._requiredAIText(item.title, '战略建议标题'),
+            content: this._requiredAIText(item.content, '战略建议内容'),
+            impact: this._validatedEnum(item.impact, ['高', '中', '低'], '战略建议影响'),
+          })
+        ),
         // 桑基图数据
         sankey_data: this._buildSankeyData(adjustments),
         summary: {
@@ -808,7 +1420,13 @@ ${JSON.stringify(executionData, null, 2)}
         usage,
       };
 
-      await this._setAnalysisCache(cacheKey, response, `optimization:${budgetId}`, [budgetInfo, details], context);
+      await this._setAnalysisCache(
+        cacheKey,
+        response,
+        `optimization:${budgetId}`,
+        [budgetInfo, details],
+        context
+      );
       return response;
     } catch (error) {
       logger.error('AI预算优化分析失败:', error);
@@ -825,7 +1443,9 @@ ${JSON.stringify(executionData, null, 2)}
     if (!adjustments || adjustments.length === 0) return null;
     const validated = adjustments.map((item, index) => ({
       ...item,
-      suggested_amount: this._validatedMoney(item.suggested_amount, `第${index + 1}项调配金额`, { allowNegative: true }),
+      suggested_amount: this._validatedMoney(item.suggested_amount, `第${index + 1}项调配金额`, {
+        allowNegative: true,
+      }),
     }));
     if (Precision.sumRound2(...validated.map((item) => item.suggested_amount)) !== 0) {
       throw this._invalidAIResult('AI调配资金不平衡，无法生成资金流图');
@@ -834,11 +1454,14 @@ ${JSON.stringify(executionData, null, 2)}
     const targets = validated.filter((item) => item.suggested_amount > 0);
     if (!sources.length || !targets.length) return null;
 
-    const label = (item, direction) => `${item.account_name}${item.department ? ` · ${item.department}` : ''}(${direction})`;
-    const nodes = [...new Set([
-      ...sources.map((item) => label(item, '调出')),
-      ...targets.map((item) => label(item, '调入')),
-    ])].map((name) => ({ name }));
+    const label = (item, direction) =>
+      `${item.account_name}${item.department ? ` · ${item.department}` : ''}(${direction})`;
+    const nodes = [
+      ...new Set([
+        ...sources.map((item) => label(item, '调出')),
+        ...targets.map((item) => label(item, '调入')),
+      ]),
+    ].map((name) => ({ name }));
     const links = [];
     // Allocate whole cents; each source and target keeps its exact validated total.
     const targetCents = targets.map((item) => Precision.mul(item.suggested_amount, 100));
@@ -848,7 +1471,11 @@ ${JSON.stringify(executionData, null, 2)}
       while (available > 0 && targetIndex < targets.length) {
         const cents = Math.min(available, targetCents[targetIndex]);
         if (cents > 0) {
-          links.push({ source: label(source, '调出'), target: label(targets[targetIndex], '调入'), value: cents / 100 });
+          links.push({
+            source: label(source, '调出'),
+            target: label(targets[targetIndex], '调入'),
+            value: cents / 100,
+          });
           available -= cents;
           targetCents[targetIndex] -= cents;
         }
@@ -1094,7 +1721,8 @@ ${JSON.stringify(executionData, null, 2)}
     try {
       // Annual budgets only: drafts, rejected approvals, monthly/project budgets
       // cannot be combined with the approved annual baseline.
-      const [data] = await this._execute(context,
+      const [data] = await this._execute(
+        context,
         `
                 SELECT
                     b.id as budget_id, b.budget_year, b.budget_name, b.budget_type,
@@ -1141,7 +1769,8 @@ ${JSON.stringify(executionData, null, 2)}
       // EXISTS prevents a ledger row from being counted again when several
       // effective budgets share an account, department or overlapping dates.
       const departmentExpr = budgetDepartmentExpression('b_usage', 'bd_usage');
-      const [actualAmounts] = await this._execute(context,
+      const [actualAmounts] = await this._execute(
+        context,
         `
         SELECT YEAR(ge.entry_date) as budget_year, gei.account_id,
                SUM(COALESCE(gei.debit_amount, 0) - COALESCE(gei.credit_amount, 0)) as actual_used
@@ -1171,7 +1800,11 @@ ${JSON.stringify(executionData, null, 2)}
         year2
       );
       // A new approval or ledger posting changes this fingerprint immediately.
-      const cacheKey = await this._dataCacheKey(`comparison:${year1}:${year2}`, [budgetIds, comparisonData], context);
+      const cacheKey = await this._dataCacheKey(
+        `comparison:${year1}:${year2}`,
+        [budgetIds, comparisonData],
+        context
+      );
       const cached = this._getCache(cacheKey);
       if (cached) return cached;
 
@@ -1215,7 +1848,10 @@ ${JSON.stringify(comparisonData, null, 2)}
         const aiResult = await this.callAI(systemPrompt, userPrompt, context);
         usage = aiResult.usage;
         model = aiResult.model;
-        result = this._parseAIResult(aiResult.content);
+        result = this._validateComparisonResult(
+          this._parseAIResult(aiResult.content),
+          comparisonData
+        );
       } catch (aiError) {
         // Cancellation and expiry stop the request; they are not cached analyses.
         context.assertActive();
@@ -1231,7 +1867,13 @@ ${JSON.stringify(comparisonData, null, 2)}
           ),
           comparison_scope: comparisonScope,
         };
-        await this._setAnalysisCache(cacheKey, response, `comparison:${year1}:${year2}`, [budgetIds, comparisonData], context);
+        await this._setAnalysisCache(
+          cacheKey,
+          response,
+          `comparison:${year1}:${year2}`,
+          [budgetIds, comparisonData],
+          context
+        );
         return response;
       }
 
@@ -1251,7 +1893,13 @@ ${JSON.stringify(comparisonData, null, 2)}
         usage,
       };
 
-      await this._setAnalysisCache(cacheKey, response, `comparison:${year1}:${year2}`, [budgetIds, comparisonData], context);
+      await this._setAnalysisCache(
+        cacheKey,
+        response,
+        `comparison:${year1}:${year2}`,
+        [budgetIds, comparisonData],
+        context
+      );
       return response;
     } catch (error) {
       logger.error('AI年度对比分析失败:', error);
@@ -1266,17 +1914,20 @@ ${JSON.stringify(comparisonData, null, 2)}
    */
   static async generateComprehensiveReport(budgetId, authorization = {}, requestOptions = {}) {
     this._assertPriceAccess(authorization);
+    this._assertBudgetId(budgetId);
     const context = AIAnalysisRequestContext.from(requestOptions);
 
     try {
       // 获取预算完整数据
-      const [budgetInfo] = await this._execute(context,
+      const [budgetInfo] = await this._execute(
+        context,
         'SELECT id, budget_no, budget_name, budget_year, budget_type, department_id, start_date, end_date, total_amount, used_amount, remaining_amount, status, approval_status, description, created_by, approved_by, approved_at, created_at, updated_at FROM budgets WHERE id = ?',
         [budgetId]
       );
-      if (!budgetInfo.length) throw new Error('预算不存在');
+      this._assertBudgetExists(budgetInfo);
 
-      const [details] = await this._execute(context,
+      const [details] = await this._execute(
+        context,
         `
                 SELECT
                     bd.*, ga.account_code, ga.account_name,
@@ -1303,25 +1954,33 @@ ${JSON.stringify(comparisonData, null, 2)}
           usage: null,
         };
       }
-      const cacheKey = await this._dataCacheKey(`comprehensive:${budgetId}`, [budgetInfo, details], context);
+      const cacheKey = await this._dataCacheKey(
+        `comprehensive:${budgetId}`,
+        [budgetInfo, details],
+        context
+      );
       const cached = this._getCache(cacheKey);
       if (cached) return cached;
 
-      const executionData = details.map((d) => ({
-        code: d.account_code,
-        name: d.account_name,
-        department: d.department_name || '全公司',
-        budget: parseFloat(d.budget_amount),
-        used: parseFloat(d.actual_used),
-        remaining: parseFloat(d.budget_amount) - parseFloat(d.actual_used),
-        rate: parseFloat(d.execution_rate),
-      }));
+      const executionData = this._executionData(details);
 
       const totalBudget = Precision.sumRound2(...executionData.map((d) => d.budget));
       const totalUsed = Precision.sumRound2(...executionData.map((d) => d.used));
 
       const systemPrompt = `你是一位资深的企业CFO顾问，需要为管理层撰写一份专业的预算分析综合报告。
 报告需要全面、数据驱动、可操作。
+
+以下是已过账账簿和预算事实。原因分析必须标为待核实假设，措施必须称为建议，实际实施与效果须经业务负责人核实和审核。
+不得宣称已调账、已部署控制、已完成调整；不得仅凭余额断言现金闲置、计划延期、内控缺位或预算虚高。
+不得编造业务量、时间进度、可削减额度、回报或未来结果。预算周期本身不能证明当前计划进度。
+执行率=已使用金额/预算金额×100%；超支率=max(已使用金额-预算金额,0)/预算金额×100%。
+例如预算300、已使用360，执行率120%，超支率20%，两者必须区分。
+预算为0时不得除零；显示无预算支出金额，比例不适用。超支明细占比=超支明细数/总明细数×100%，同科目不同部门是不同明细。
+身份字段必须完整、准确地来自同一条输入明细，不得拼接简称或虚构科目。相同科目在不同部门必须用detail_id或完整code+department区分。
+key_metrics仅允许下列metric_type：
+- 全局：total_budget、total_used、overall_execution_rate、total_overspend_amount、overspend_item_rate；三个身份字段必须为JSON null。
+- 单项：budget_amount、used_amount、remaining_amount、execution_rate、overspend_rate、overspend_amount、budget_share；必须带真实budget_detail_id、account_code、department。
+指标的value与label将由系统根据事实核验；不要生成“健康度”“预算偏差度”“沉淀现金”等账簿无法证明的评分或指标。
 
 你必须返回标准JSON格式（不要包含markdown代码块标记），结构如下：
 {
@@ -1332,12 +1991,18 @@ ${JSON.stringify(comparisonData, null, 2)}
     {
       "title": "章节标题",
       "content": "章节详细内容（100-200字）",
-      "key_metrics": [{ "label": "指标名", "value": "指标值", "status": "正常/警告/危险" }]
+      "key_metrics": [
+        { "label": "整体执行率", "metric_type": "overall_execution_rate", "budget_detail_id": null, "account_code": null, "department": null, "value": "按公式计算的百分比", "status": "正常/警告/危险" },
+        { "label": "单项超支率", "metric_type": "overspend_rate", "budget_detail_id": 输入明细的detail_id, "account_code": "输入明细的code", "department": "输入明细的department", "value": "按公式计算的百分比", "status": "正常/警告/危险" }
+      ]
     }
   ],
   "anomalies": [
     {
-      "account": "科目名称",
+      "budget_detail_id": 输入明细的detail_id,
+      "account_code": "输入明细的code",
+      "department": "输入明细的department",
+      "account": "输入明细的完整name，单独填写纯科目名",
       "severity": "严重/警告/提示",
       "issue": "问题描述",
       "action": "建议行动"
@@ -1375,8 +2040,15 @@ ${JSON.stringify(executionData, null, 2)}
 5. 未来展望`;
 
       logger.info(`[AI综合报告] 开始生成预算#${budgetId}的综合报告...`);
-      const { content: aiResponse, usage, model } = await this.callAI(systemPrompt, userPrompt, context);
-      const result = this._parseAIResult(aiResponse);
+      const {
+        content: aiResponse,
+        usage,
+        model,
+      } = await this.callAI(systemPrompt, userPrompt, context);
+      const result = this._validateComprehensiveReport(
+        this._parseAIResult(aiResponse),
+        executionData
+      );
 
       const response = {
         budget_id: budgetId,
@@ -1395,7 +2067,13 @@ ${JSON.stringify(executionData, null, 2)}
         usage,
       };
 
-      await this._setAnalysisCache(cacheKey, response, `comprehensive:${budgetId}`, [budgetInfo, details], context);
+      await this._setAnalysisCache(
+        cacheKey,
+        response,
+        `comprehensive:${budgetId}`,
+        [budgetInfo, details],
+        context
+      );
       return response;
     } catch (error) {
       logger.error('AI综合报告生成失败:', error);

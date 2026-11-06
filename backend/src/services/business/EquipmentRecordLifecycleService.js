@@ -125,6 +125,16 @@ function changesFor(kind, record, body) {
         ? dateOnly(body.next_maintenance_date, '下次保养日期')
         : null;
     }
+    const nextMaintenanceDate = Object.hasOwn(changes, 'next_maintenance_date')
+      ? changes.next_maintenance_date
+      : record.next_maintenance_date;
+    if (
+      nextMaintenanceDate &&
+      dayjs(nextMaintenanceDate).format('YYYY-MM-DD') <
+        dayjs(record.maintenance_date).format('YYYY-MM-DD')
+    ) {
+      reject('下次保养日期不能早于保养日期');
+    }
     if (nextStatus === 'completed') {
       changes.remarks = textField(body.remarks, '执行结果', 65535, true);
       changes.completed_date = dateOnly(
@@ -190,7 +200,11 @@ function prepareCreation(kind, body) {
   delete normalized.expected_status;
   if (kind === 'maintenance') {
     dateOnly(body.maintenance_date, '保养日期');
-    if (body.next_maintenance_date) dateOnly(body.next_maintenance_date, '下次保养日期');
+    if (body.next_maintenance_date) {
+      dateOnly(body.next_maintenance_date, '下次保养日期');
+      if (body.next_maintenance_date < body.maintenance_date)
+        reject('下次保养日期不能早于保养日期');
+    }
     if (body.next_maintenance_date === '') normalized.next_maintenance_date = null;
     if (body.cost !== undefined) normalized.cost = amount(body.cost, '保养费用');
     if (status === 'completed' && !body.completed_date) reject('补录已完成保养时请填写完成日期');

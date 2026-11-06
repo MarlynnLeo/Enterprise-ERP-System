@@ -70,3 +70,15 @@ test('unrestricted users retain normal reporting', async () => {
   expect(ResponseHandler.success).toHaveBeenCalled();
   expect(ResponseHandler.error).not.toHaveBeenCalled();
 });
+
+test('report search uses the same bounded keyword and scope in its records and total', async () => {
+  await controller.getReportDetail({ query: { keyword: '  TEST-8  ', operator: '操作工', taskId: 8, page: 2, pageSize: 8 }, user: { id: 7 } }, {});
+  expect(pool.query).toHaveBeenCalledTimes(2);
+  for (const [sql, params] of pool.query.mock.calls) {
+    for (const field of ['pr.report_no', 'pt.code', 'm.code', 'm.name', 'pr.operator_name']) expect(sql).toContain(`${field} LIKE ?`);
+    expect(sql).toContain('LEFT JOIN materials m ON pt.product_id = m.id');
+    expect(params).toEqual([8, '%操作工%', '%TEST-8%', '%TEST-8%', '%TEST-8%', '%TEST-8%', '%TEST-8%', 25]);
+  }
+  expect(pool.query.mock.calls[1][0]).toMatch(/LIMIT 8 OFFSET 8/);
+  expect(ResponseHandler.error).not.toHaveBeenCalled();
+});

@@ -5,7 +5,7 @@
  * @version 3.0.0 — 增加权限管理
  */
 
-import { defineStore } from 'pinia'
+import { defineStore, getActivePinia } from 'pinia'
 import { ref, computed } from 'vue'
 import api from '../api'
 import { resetCsrfToken } from '../api/client'
@@ -194,6 +194,7 @@ export const useAuthStore = defineStore('auth', () => {
     clearMaterialRequestSession()
     clearAiOperationSession()
     clearInventoryCreateSession()
+    getActivePinia()?._s.get('dictionary')?.clearSession?.()
 
     // 清除所有存储的认证数据
     for (const [storageName, key] of [

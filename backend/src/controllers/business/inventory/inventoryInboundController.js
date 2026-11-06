@@ -1148,6 +1148,7 @@ const updateInboundStatus = async (req, res) => {
       const currentStatus = inboundData[0].status;
       if ([STATUS.INBOUND.CONFIRMED, STATUS.INBOUND.COMPLETED].includes(newStatus)) {
         InboundTransactionService.assertGenericInboundSource(inboundData[0]);
+        InboundTransactionService.assertStandaloneInboundAccountingSource(inboundData[0]);
         if (['production', 'production_return'].includes(inboundData[0].inbound_type)) {
           const [items] = await connection.execute(
             'SELECT * FROM inventory_inbound_items WHERE inbound_id = ?',

@@ -485,6 +485,10 @@
     const busy = receipt.busy
     const confirming = receipt.confirming
     Object.assign(receipt, replacement, { busy, confirming })
+    if (replacement.terminal) {
+      markTerminalOperation(receipt, { terminal: true, code: replacement.result.code,
+        state: replacement.state, message: replacement.message })
+    }
     if (message) {
       const candidates = (historyUpdate?.messages || []).filter(row => row.role === 'assistant')
       const canonical = candidates.find(row => row.id === message.id ||
@@ -555,7 +559,7 @@
           const recovered = await aiAgentApi.getOperation(receipt.operationId, { signal: controller.signal })
           if (!isCurrent()) return
           applyOperationReceipt(receipt, recovered?.data || recovered || {})
-          if (receipt.result?.executed === true) return
+          if (receipt.result?.executed === true || receipt.terminal) return
           recoveredPreview = receipt.result?.type === 'mutation_preview'
         } catch (recoveryError) {
           if (!isCurrent()) return
@@ -594,6 +598,8 @@
         const failure = terminalOperations.get(receipt.operationId)
         if (receipt.result?.executed === true) terminalOperations.delete(receipt.operationId)
         else if (failure) markTerminalOperation(receipt, failure)
+        else if (receipt.terminal) markTerminalOperation(receipt, { terminal: true, code: receipt.result?.code,
+          state: receipt.state, message: receipt.message })
       }
     }
     const receipts = messages.value.flatMap(message => message.receipts || []).filter(receipt =>

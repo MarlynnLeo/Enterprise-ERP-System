@@ -163,7 +163,10 @@ function isOpaqueAIField(requestPath, fieldPath) {
   if (/^\/api\/ai-agent\/history\/import\/?$/i.test(requestRoute)) {
     return /^messages\.\d+\.content$/.test(bodyField);
   }
-  return /^\/api\/ai-agent\/config(?:\/(?:test|models))?\/?$/i.test(requestRoute) && bodyField === 'apiKey';
+  return (
+    /^\/api\/ai-agent\/config(?:\/(?:test|models))?\/?$/i.test(requestRoute) &&
+    bodyField === 'apiKey'
+  );
 }
 
 function getSQLFieldMode(requestPath, fieldPath) {

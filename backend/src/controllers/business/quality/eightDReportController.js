@@ -18,6 +18,7 @@ const { AIAnalysisRequestContext } = require('../../../services/business/AIAnaly
 const { EightDNcpLinkService } = require('../../../services/business/EightDNcpLinkService');
 const { getCurrentUserName } = require('../../../utils/userHelper');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
+const { isValidDateOnly } = require('../../../utils/dateOnly');
 
 // ===================== 辅助工具 =====================
 
@@ -58,18 +59,156 @@ const serializeJsonFields = (data) => {
 };
 
 const hasListValue = (value) => {
-  if (Array.isArray(value)) return value.some((item) => String(item || '').trim());
+  if (Array.isArray(value))
+    return value.length > 0 && value.every((item) => typeof item === 'string' && item.trim());
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!trimmed || trimmed === '[]') return false;
     try {
       const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) return parsed.some((item) => String(item || '').trim());
+      return Array.isArray(parsed) && hasListValue(parsed);
     } catch {
-      return true;
+      return !trimmed.startsWith('[') && !trimmed.startsWith('{');
     }
   }
-  return Boolean(value);
+  return false;
+};
+
+const hasTextValue = (value) => typeof value === 'string' && Boolean(value.trim());
+const VERIFICATION_RESULTS = ['pass', 'fail', 'pending'];
+const ACTION_FIELDS = [
+  'd1_team_members',
+  'd3_containment_actions',
+  'd4_contributing_factors',
+  'd5_corrective_actions',
+  'd7_preventive_actions',
+];
+const DATE_FIELDS = [
+  'd2_occurrence_date',
+  'd3_effective_date',
+  'd5_target_date',
+  'target_close_date',
+];
+const TIME_FIELDS = [
+  'initiated_at',
+  'd3_deadline',
+  ...Array.from({ length: 8 }, (_, index) => `d${index + 1}_completed_at`),
+];
+const normalizeReportDates = (data) => {
+  for (const field of [...DATE_FIELDS, ...TIME_FIELDS]) {
+    const value = data[field];
+    if (value === undefined) continue;
+    if (value === null || (typeof value === 'string' && !value.trim())) {
+      data[field] = null;
+      continue;
+    }
+    const dateOnly = DATE_FIELDS.includes(field);
+    if (typeof value === 'string' && isValidDateOnly(value)) {
+      data[field] = dateOnly ? value : `${value} 00:00:00`;
+      continue;
+    }
+    if (
+      !(value instanceof Date) &&
+      (typeof value !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/.test(value) ||
+        !isValidDateOnly(value.slice(0, 10)))
+    ) {
+      return `${field.slice(0, 2).toUpperCase()}日期格式无效，请使用有效日期`;
+    }
+    const parsed = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(parsed.getTime())) return '报告日期或时间无效';
+    if (dateOnly) {
+      data[field] =
+        `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+    } else {
+      data[field] =
+        typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
+          ? value
+          : parsed;
+    }
+  }
+  return null;
+};
+const validateReportInput = (data) => {
+  if (
+    data.d6_verification_result !== undefined &&
+    !VERIFICATION_RESULTS.includes(data.d6_verification_result)
+  ) {
+    return 'D6验证结果必须为待验证、通过或未通过';
+  }
+  for (const field of ACTION_FIELDS) {
+    const value = data[field];
+    if (
+      value === undefined ||
+      value === null ||
+      value === '' ||
+      (Array.isArray(value) && value.length === 0) ||
+      value === '[]'
+    )
+      continue;
+    if (!hasListValue(value))
+      return `${field.slice(0, 2).toUpperCase()}章节内容必须为有效的文字列表`;
+  }
+  return normalizeReportDates(data);
+};
+
+const comparableField = (field, value) => {
+  if (value === null || value === undefined || value === '') return null;
+  if (JSON_FIELDS.includes(field)) {
+    let items = value;
+    if (typeof items === 'string') {
+      try {
+        items = JSON.parse(items);
+      } catch {
+        items = items.split(/\r?\n/);
+      }
+    }
+    if (Array.isArray(items) && !items.length) return null;
+    return JSON.stringify(
+      Array.isArray(items)
+        ? items.map((item) => (typeof item === 'string' ? item.trim() : item))
+        : items
+    );
+  }
+  if (field.endsWith('_at') || field.endsWith('_date')) {
+    const date = value instanceof Date ? value : new Date(value);
+    if (!Number.isNaN(date.getTime())) {
+      if (field.endsWith('_date')) {
+        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+      }
+      return date.toISOString();
+    }
+  }
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+};
+
+const getApprovedContentChanges = (existing, data) => {
+  const phase1Approved =
+    Boolean(existing.phase1_approved_at) || ['d4_d7', 'd8'].includes(existing.current_phase);
+  const phase2Approved = Boolean(existing.phase2_approved_at) || existing.current_phase === 'd8';
+  const initialFacts = [
+    'title',
+    'ncp_id',
+    'ncp_no',
+    'inspection_id',
+    'inspection_no',
+    'material_id',
+    'material_code',
+    'material_name',
+    'supplier_id',
+    'supplier_name',
+  ];
+  return Object.keys(data).filter((field) => {
+    const protectedField =
+      (phase1Approved && (/^d[1-3]_/.test(field) || initialFacts.includes(field))) ||
+      (phase2Approved && /^d[4-7]_/.test(field));
+    return (
+      protectedField &&
+      comparableField(field, data[field]) !== comparableField(field, existing[field])
+    );
+  });
 };
 
 /**
@@ -91,6 +230,7 @@ const insertAuditLog = async (conn, reportId, action, oldPhase, newPhase, commen
     );
   } catch (error) {
     logger.error(`[8D] 写入审计日志失败 (ReportID: ${reportId}):`, error.message);
+    throw error;
   }
 };
 
@@ -103,28 +243,27 @@ const insertAuditLog = async (conn, reportId, action, oldPhase, newPhase, commen
 const validatePhaseGate = (report, targetPhase) => {
   const missing = [];
 
-  if (targetPhase === 'd1_d3' || targetPhase === 'd4_d7') {
+  if (['d1_d3', 'd4_d7', 'd8', 'completed'].includes(targetPhase)) {
     // 进入D1-D3阶段或更高，D1-D3必填
-    if (!report.d1_team_leader) missing.push('D1-团队组长');
-    if (!report.d2_problem_description) missing.push('D2-问题描述');
+    if (!hasTextValue(report.d1_team_leader)) missing.push('D1-团队组长');
+    if (!hasTextValue(report.d2_problem_description)) missing.push('D2-问题描述');
     if (!hasListValue(report.d3_containment_actions)) missing.push('D3-临时遏制措施');
-    if (!report.title) missing.push('报告标题');
+    if (!hasTextValue(report.title)) missing.push('报告标题');
   }
 
-  if (targetPhase === 'd4_d7' || targetPhase === 'd8') {
+  if (['d4_d7', 'd8', 'completed'].includes(targetPhase)) {
     // 进入D4-D7阶段或更高，D4-D7必填
-    if (!report.d4_root_cause) missing.push('D4-根本原因');
+    if (!hasTextValue(report.d4_root_cause)) missing.push('D4-根本原因');
     if (!hasListValue(report.d5_corrective_actions)) missing.push('D5-纠正措施');
-    if (!report.d6_implementation_results) missing.push('D6-实施结果');
-    if (!report.d6_verification_method) missing.push('D6-验证方法');
-    if (!report.d6_verification_result || report.d6_verification_result === 'pending')
-      missing.push('D6-验证结果');
+    if (!hasTextValue(report.d6_implementation_results)) missing.push('D6-实施结果');
+    if (!hasTextValue(report.d6_verification_method)) missing.push('D6-验证方法');
+    if (!['pass', 'fail'].includes(report.d6_verification_result)) missing.push('D6-验证结果');
     if (!hasListValue(report.d7_preventive_actions)) missing.push('D7-预防措施');
   }
 
   if (targetPhase === 'd8' || targetPhase === 'completed') {
     // 进入D8/完成阶段，D8总结必填
-    if (!report.d8_summary) missing.push('D8-总结');
+    if (!hasTextValue(report.d8_summary)) missing.push('D8-总结');
   }
 
   return { pass: missing.length === 0, missing };
@@ -271,29 +410,20 @@ const createReport = async (req, res) => {
   let conn;
   try {
     const data = mapKeysToSnake(req.body || {});
-    if (!data.title) {
+    if (!hasTextValue(data.title)) {
       return ResponseHandler.error(res, '报告标题不能为空', 'VALIDATION_ERROR', 400);
     }
+    const invalidInput = validateReportInput(data);
+    if (invalidInput) return ResponseHandler.error(res, invalidInput, 'VALIDATION_ERROR', 400);
 
     conn = await pool.getConnection();
     await conn.beginTransaction();
 
-    const reportNo = await generateReportNo();
+    const reportNo = await generateReportNo(conn);
     const createdBy = await getCurrentUserName(req);
     const linkedNcp = await EightDNcpLinkService.prepareCreate(conn, data);
 
     serializeJsonFields(data);
-
-    // 统一处理ISO日期字符串
-    for (const key in data) {
-      if (
-        data[key] &&
-        typeof data[key] === 'string' &&
-        data[key].match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)
-      ) {
-        data[key] = new Date(data[key]);
-      }
-    }
 
     const now = new Date();
 
@@ -412,6 +542,8 @@ const updateReport = async (req, res) => {
         400
       );
     }
+    const invalidInput = validateReportInput(data);
+    if (invalidInput) return ResponseHandler.error(res, invalidInput, 'VALIDATION_ERROR', 400);
 
     conn = await pool.getConnection();
     await conn.beginTransaction();
@@ -435,21 +567,20 @@ const updateReport = async (req, res) => {
         400
       );
     }
+    const approvedChanges = getApprovedContentChanges(existing[0], data);
+    if (approvedChanges.length) {
+      await conn.rollback();
+      return ResponseHandler.error(
+        res,
+        '已审核章节不能修改，请保留原值并编辑当前阶段内容',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
 
     const ncpLink = await EightDNcpLinkService.prepareUpdate(conn, existing[0], data, id);
 
     serializeJsonFields(data);
-
-    // 统一处理ISO日期字符串
-    for (const key in data) {
-      if (
-        data[key] &&
-        typeof data[key] === 'string' &&
-        data[key].match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)
-      ) {
-        data[key] = new Date(data[key]);
-      }
-    }
 
     // 构建动态更新SQL — 白名单字段
     const allowedFields = [
@@ -649,6 +780,9 @@ const reviewReport = async (req, res) => {
   try {
     const { id } = req.params;
     const { approved, comments } = mapKeysToSnake(req.body || {});
+    if (typeof approved !== 'boolean') {
+      return ResponseHandler.error(res, '审核结果必须为布尔值', 'VALIDATION_ERROR', 400);
+    }
     const reviewer = await getCurrentUserName(req);
 
     conn = await pool.getConnection();
@@ -673,6 +807,23 @@ const reviewReport = async (req, res) => {
         'VALIDATION_ERROR',
         400
       );
+    }
+    if (!['d1_d3', 'd4_d7'].includes(report.current_phase)) {
+      await conn.rollback();
+      return ResponseHandler.error(res, '当前阶段不支持初审或结案审核', 'VALIDATION_ERROR', 400);
+    }
+    if (approved) {
+      parseJsonFields(report);
+      const gate = validatePhaseGate(report, report.current_phase);
+      if (!gate.pass) {
+        await conn.rollback();
+        return ResponseHandler.error(
+          res,
+          `以下必填项未完成：${gate.missing.join('、')}`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
     }
 
     let newStatus, newPhase, msg;
@@ -713,14 +864,6 @@ const reviewReport = async (req, res) => {
           [newStatus, newPhase, comments || '', id]
         );
       }
-    } else {
-      newStatus = approved ? 'completed' : 'in_progress';
-      newPhase = report.current_phase;
-      msg = approved ? 'Review approved' : 'Review rejected';
-      await conn.query(
-        `UPDATE eight_d_reports SET status = ?, reviewed_by = ?, reviewed_at = NOW(), review_comments = ? WHERE id = ?`,
-        [newStatus, reviewer, comments || '', id]
-      );
     }
 
     await insertAuditLog(
@@ -849,12 +992,12 @@ const completeReport = async (req, res) => {
 
     const report = existing[0];
 
-    if (report.current_phase !== 'd8') {
+    if (report.current_phase !== 'd8' || report.status !== 'in_progress') {
       await conn.rollback();
       return ResponseHandler.error(res, '当前阶段不是D8，不能完成报告', 'VALIDATION_ERROR', 400);
     }
 
-    if (!report.d8_summary) {
+    if (!hasTextValue(report.d8_summary)) {
       await conn.rollback();
       return ResponseHandler.error(res, '请先填写D8总结内容', 'VALIDATION_ERROR', 400);
     }
@@ -926,9 +1069,20 @@ const closeReport = async (req, res) => {
 
     const report = existing[0];
 
-    if (report.status !== 'completed') {
+    if (report.status !== 'completed' || report.current_phase !== 'completed') {
       await conn.rollback();
       return ResponseHandler.error(res, '只有已完成的报告才能关闭归档', 'VALIDATION_ERROR', 400);
+    }
+    parseJsonFields(report);
+    const gate = validatePhaseGate(report, 'completed');
+    if (!gate.pass) {
+      await conn.rollback();
+      return ResponseHandler.error(
+        res,
+        `以下必填项未完成：${gate.missing.join('、')}`,
+        'VALIDATION_ERROR',
+        400
+      );
     }
 
     const userName = await getCurrentUserName(req);
@@ -1049,35 +1203,51 @@ const aiAnalyze = async (req, res) => {
     logger.info(`[8D-AI] 用户 ${userName} 请求AI分析`);
 
     // 获取真实的部门负责人名单作为AI的上下文 (保障关联真实且精确)
-    const [deptManagers] = await context.run(() => pool.query(
-      `SELECT d.name as dept_name, u.real_name as manager_name
+    const [deptManagers] = await context.run(() =>
+      pool.query(
+        `SELECT d.name as dept_name, u.id as manager_id, u.real_name as manager_name
              FROM departments d
              INNER JOIN users u ON d.manager_id = u.id
-             WHERE d.status = 1 AND u.status = 1`
-    ));
+             WHERE d.status = 1 AND u.status = 1
+               AND COALESCE(u.employee_status, 'active') = 'active'
+               AND u.real_name IS NOT NULL AND TRIM(u.real_name) <> ''`
+      )
+    );
 
     // 整理为准确的部门负责人字符串，例如："品质部负责人：张三 \n 技术部负责人：李四"
     const usersListStr = deptManagers
       .map((d) => `${d.dept_name}负责人：${d.manager_name}`)
       .join('\n');
 
-    const result = await context.run(() => EightDAIService.generateFullReport({
-      problemDescription,
-      materialName,
-      supplierName,
-      defectType,
-      quantityAffected,
-      priority,
-      occurrenceDate,
-      usersListStr, // 传递真实花名册
-    }, context));
+    const result = await context.run(() =>
+      EightDAIService.generateFullReport(
+        {
+          problemDescription,
+          materialName,
+          supplierName,
+          defectType,
+          quantityAffected,
+          priority,
+          occurrenceDate,
+          usersListStr, // 传递真实花名册
+          teamDirectory: deptManagers,
+        },
+        context
+      )
+    );
 
     return ResponseHandler.success(res, result, 'AI分析完成');
   } catch (error) {
     if (req.aborted || res.destroyed || res.writableEnded) return;
     logger.error('AI分析8D报告失败:', error);
     const msg = error.message || 'AI分析失败，请稍后重试';
-    return ResponseHandler.error(res, msg, error.errorCode || 'OPERATION_ERROR', error.httpStatus || 500, error);
+    return ResponseHandler.error(
+      res,
+      msg,
+      error.errorCode || 'OPERATION_ERROR',
+      error.httpStatus || 500,
+      error
+    );
   } finally {
     context.dispose();
   }

@@ -11,6 +11,16 @@ const result = (ids, total = 5) => ({ data: { items: ids.map(id => ({id})), tota
 afterEach(() => scopes.splice(0).forEach(scope => scope.stop()))
 
 describe('mobile pagination query ownership', () => {
+  test('starts at the AI page and resets a new filter to page one', async () => {
+    const scope = effectScope(); scopes.push(scope)
+    const loader = vi.fn().mockResolvedValue(result([3,4], 4))
+    const state = scope.run(() => usePagination(loader, { immediate:false, initialPage:2, initPageSize:2 }))
+    await state.onLoad({ search:'AI-filter' })
+    expect(loader).toHaveBeenLastCalledWith(expect.objectContaining({page:2,search:'AI-filter'}))
+    expect(state.finished.value).toBe(true)
+    await state.onRefresh({ search:'new-filter' })
+    expect(loader).toHaveBeenLastCalledWith(expect.objectContaining({page:1,search:'new-filter'}))
+  })
   test('an old page cannot append to a newly refreshed filter', async () => {
     const oldPage = deferred(), newPage = deferred()
     const loader = vi.fn().mockReturnValueOnce(oldPage.promise).mockReturnValueOnce(newPage.promise)
@@ -37,6 +47,27 @@ describe('mobile pagination query ownership', () => {
     page.resolve(result([3,4]))
     await Promise.all([first,second])
     expect(state.list.value.map(row=>row.id)).toEqual([1,2,3,4])
+  })
+
+  test('loads all rows when the endpoint silently returns smaller pages', async () => {
+    const scope = effectScope(); scopes.push(scope)
+    const loader = vi.fn().mockImplementation(async ({ page }) => result([page], 5))
+    const state = scope.run(() => usePagination(loader, { immediate: false, initPageSize: 20 }))
+    for (let page = 1; page <= 5; page++) {
+      expect(state.finished.value).toBe(false)
+      await state.onLoad({ search: 'all-results' })
+    }
+    expect(state.list.value.map(row => row.id)).toEqual([1, 2, 3, 4, 5])
+    expect(state.finished.value).toBe(true)
+    expect(loader).toHaveBeenCalledTimes(5)
+  })
+
+  test('a deep linked page uses the actual page size reported by the server', async () => {
+    const scope = effectScope(); scopes.push(scope)
+    const loader = vi.fn().mockResolvedValue({ data: { list: [{ id: 3 }, { id: 4 }], total: 4, pageSize: 2 } })
+    const state = scope.run(() => usePagination(loader, { immediate: false, initialPage: 2, initPageSize: 20 }))
+    await state.onLoad()
+    expect(state.finished.value).toBe(true)
   })
 
   test('ignores stale errors and prevents state changes after disposal', async () => {

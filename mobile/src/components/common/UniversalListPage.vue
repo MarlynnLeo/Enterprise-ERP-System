@@ -173,6 +173,7 @@
   import dayjs from 'dayjs'
   import { useDebouncedRef } from '@/composables/useDebounce'
   import { usePagination } from '@/composables/usePagination'
+  import { getAiBusinessHandoff, getAiBusinessFilterParams, watchAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 
   const props = defineProps({
     config: { type: Object, required: true },
@@ -187,14 +188,17 @@
 
   const instance = getCurrentInstance()
   const router = useRouter()
-  const searchValue = ref('')
+  let handoff = getAiBusinessHandoff(router.currentRoute?.value?.query)
+  let handoffFilters = getAiBusinessFilterParams(handoff)
+  const searchValue = ref(handoff.keyword || handoff.search || handoff.orderNo || '')
   const debouncedSearch = useDebouncedRef(searchValue, 300)  // 搜索防抖 300ms
-  const activeTag = ref('all')
+  const activeTag = ref(handoff.status || 'all')
   const {
     list: items, loading, finished, refreshing, error, initialized,
-    total: totalCount, payload, onLoad: loadNextPage, onRefresh: refreshPage,
+    total: totalCount, payload, onLoad: loadNextPage, onRefresh: refreshPage, pageSize: queryPageSize,
   } = usePagination(params => props.apiFunction(params), {
     immediate: false,
+    initialPage: handoff.page, initPageSize: handoff.pageSize,
     getItemKey: item => item?.[props.config.fields.id] ?? item?.id ?? item?._id,
   })
   const initialLoading = computed(() => !initialized.value)
@@ -261,7 +265,10 @@
   })
 
   // 搜索词变化时重新加载（服务端搜索）
-  watch(debouncedSearch, () => {
+  let routeSearch = null
+  watch(debouncedSearch, value => {
+    if (routeSearch === value) { routeSearch = null; return }
+    routeSearch = null
     loadData(true)
   })
 
@@ -415,7 +422,7 @@
         value = value + ' ' + detail.suffix
       }
     }
-    return value || '—'
+    return value === '' ? '—' : value
   }
 
   // 进度相关
@@ -440,7 +447,9 @@
   const queryParams = () => {
     const hasFilterAlias = !!props.config.filterAliases?.[activeTag.value]
     return {
+      ...handoffFilters,
       search: debouncedSearch.value || undefined,
+      keyword: debouncedSearch.value || undefined,
       [props.config.filterParam || 'status']: activeTag.value !== 'all' && !hasFilterAlias ? activeTag.value : undefined,
     }
   }
@@ -457,7 +466,7 @@
       } else if (stat.field === 'lowStock') {
         stats.lowStock = data.filter((i) => {
           const q = i.quantity || 0
-          const m = i.min_stock || 0
+          const m = i.minStock || 0
           return m > 0 && q <= m
         }).length
       } else if (stat.field === 'active') {
@@ -510,7 +519,16 @@
 
   const onLoad = () => loadData()
   const onRefresh = () => loadData(true)
-  onMounted(onRefresh)
+  watchAiBusinessHandoff(router, next => {
+    handoff = next
+    handoffFilters = getAiBusinessFilterParams(next)
+    routeSearch = next.keyword || next.search || next.orderNo || ''
+    searchValue.value = routeSearch
+    activeTag.value = next.status || 'all'
+    queryPageSize.value = next.pageSize
+    void refreshPage({ ...queryParams(), keyword: searchValue.value || undefined, search: searchValue.value || undefined }, next.page)
+  })
+  onMounted(onLoad)
 </script>
 
 <style lang="scss" scoped>

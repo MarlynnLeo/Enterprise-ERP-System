@@ -120,7 +120,7 @@ export const loadDepartmentOptions = (params = {}) => {
  * @param {Object} baseParams - 查询参数（不含 page/pageSize）
  * @param {Function} assertSession - 在分页请求前确认仍属于原会话
  */
-const fetchAllOptionPages = async (request, baseParams = {}, assertSession = () => {}) => {
+export const fetchAllOptionPages = async (request, baseParams = {}, assertSession = () => {}) => {
   let pageSize = OPTION_FETCH_PAGE_SIZE
   const all = []
   const seenIds = new Set()

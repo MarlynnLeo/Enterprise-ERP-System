@@ -130,6 +130,10 @@
       mode="form"
       wide
     >
+      <el-alert v-if="formLoadError" :title="formLoadError" type="error" :closable="false" />
+      <el-button v-if="formLoadError && editingReportId" @click="handleEdit({ id: editingReportId })">重新加载报告</el-button>
+      <el-alert v-for="(warning, index) in aiWarnings" :key="index" :title="warning" type="warning" :closable="false" show-icon class="mb-md" />
+      <el-alert v-if="firstStageApproved" title="已审核章节保留原值，请完善当前阶段内容。" type="info" :closable="false" class="mb-md" />
       <!-- 阶段进度指示器 -->
       <div class="phase-indicator" v-if="isEdit">
         <el-steps :active="getPhaseStep(formData.currentPhase)" finish-status="success" align-center size="small">
@@ -141,14 +145,14 @@
           <el-step title="完成" />
         </el-steps>
       </div>
-      <el-tabs v-model="activeTab" type="border-card">
+      <el-tabs v-model="activeTab" type="border-card" v-loading="formLoading">
         <!-- 基本信息 -->
         <el-tab-pane label="基本信息" name="basic">
-          <el-form :model="formData" :rules="formRules" ref="formRef" label-width="120px">
+          <el-form :disabled="!formReady || submitLoading" :model="formData" :rules="formRules" ref="formRef" label-width="120px">
             <el-row :gutter="16">
               <el-col :span="12">
                 <el-form-item label="报告标题" prop="title">
-                  <el-input v-model="formData.title" placeholder="请输入报告标题" />
+                  <el-input v-model="formData.title" :disabled="firstStageApproved" placeholder="请输入报告标题" />
                 </el-form-item>
               </el-col>
               <el-col :span="12">
@@ -183,6 +187,7 @@
                 <el-form-item label="关联NCP单据">
                   <el-select
                     v-model="formData.ncpId"
+                    :disabled="firstStageApproved"
                     filterable
                     remote
                     reserve-keyword
@@ -209,14 +214,14 @@
               </el-col>
               <el-col :span="12">
                 <el-form-item label="目标关闭日期">
-                  <el-date-picker v-model="formData.targetCloseDate" placeholder="选择目标完成日期" class="w-full" />
+                  <el-date-picker v-model="formData.targetCloseDate" value-format="YYYY-MM-DD" placeholder="选择目标完成日期" class="w-full" />
                 </el-form-item>
               </el-col>
             </el-row>
             <el-row :gutter="16">
               <el-col :span="12">
                 <el-form-item label="客户">
-                  <el-input v-model="formData.supplierName" placeholder="投诉客户名称" />
+                  <el-input v-model="formData.supplierName" :disabled="firstStageApproved" placeholder="投诉客户名称" />
                 </el-form-item>
               </el-col>
               <el-col :span="12">
@@ -228,12 +233,12 @@
             <el-row :gutter="16">
               <el-col :span="12">
                 <el-form-item label="物料编码">
-                  <el-input v-model="formData.materialCode" placeholder="物料编码" />
+                  <el-input v-model="formData.materialCode" :disabled="firstStageApproved" placeholder="物料编码" />
                 </el-form-item>
               </el-col>
               <el-col :span="12">
                 <el-form-item label="物料名称">
-                  <el-input v-model="formData.materialName" placeholder="物料名称" />
+                  <el-input v-model="formData.materialName" :disabled="firstStageApproved" placeholder="物料名称" />
                 </el-form-item>
               </el-col>
             </el-row>
@@ -241,7 +246,7 @@
         </el-tab-pane>
         <!-- D1: 团队 -->
         <el-tab-pane label="D1 团队" name="d1">
-          <el-form :model="formData" label-width="120px">
+          <el-form :disabled="!formReady || submitLoading || firstStageApproved" :model="formData" label-width="120px">
             <el-form-item label="团队组长">
               <el-select v-model="formData.d1TeamLeader" filterable placeholder="请选择团队组长" class="w-full" clearable>
                 <el-option v-for="user in userList" :key="user.id" :label="`${user.realName || user.username}`" :value="user.realName || user.username" />
@@ -254,14 +259,14 @@
         </el-tab-pane>
         <!-- D2: 问题描述 -->
         <el-tab-pane label="D2 问题描述" name="d2">
-          <el-form :model="formData" label-width="120px">
+          <el-form :disabled="!formReady || submitLoading || firstStageApproved" :model="formData" label-width="120px">
             <el-form-item label="问题描述">
               <el-input v-model="formData.d2ProblemDescription" type="textarea" :rows="4" placeholder="详细描述问题现象..." />
             </el-form-item>
             <el-row :gutter="16">
               <el-col :span="12">
                 <el-form-item label="发生日期">
-                  <el-date-picker v-model="formData.d2OccurrenceDate" class="w-full" />
+                  <el-date-picker v-model="formData.d2OccurrenceDate" value-format="YYYY-MM-DD" class="w-full" />
                 </el-form-item>
               </el-col>
               <el-col :span="12">
@@ -282,12 +287,12 @@
         </el-tab-pane>
         <!-- D3: 遏制措施 -->
         <el-tab-pane label="D3 遏制措施" name="d3">
-          <el-form :model="formData" label-width="120px">
+          <el-form :disabled="!formReady || submitLoading || firstStageApproved" :model="formData" label-width="120px">
             <el-form-item label="遏制措施">
               <el-input v-model="formData.d3ContainmentActionsStr" type="textarea" :rows="4" placeholder="临时遏制措施（每行一条）" />
             </el-form-item>
             <el-form-item label="生效日期">
-              <el-date-picker v-model="formData.d3EffectiveDate" class="w-full" />
+              <el-date-picker v-model="formData.d3EffectiveDate" value-format="YYYY-MM-DD" class="w-full" />
             </el-form-item>
             <el-form-item label="责任人">
               <el-select v-model="formData.d3ResponsiblePerson" filterable placeholder="请选择责任人" class="w-full" clearable>
@@ -299,7 +304,7 @@
         <!-- D4: 根因分析 -->
         <el-tab-pane label="D4 根因分析" name="d4">
           <el-alert v-if="formData.currentPhase === 'd1_d3'" title="当前处于D1-D3阶段，请先完成初审后再填写D4" type="info" :closable="false" show-icon class="mb-md" />
-          <el-form :model="formData" label-width="120px">
+          <el-form :disabled="!formReady || submitLoading || secondStageApproved" :model="formData" label-width="120px">
             <el-form-item label="根本原因">
               <el-input v-model="formData.d4RootCause" type="textarea" :rows="4" placeholder="经分析得出的根本原因..." />
             </el-form-item>
@@ -324,7 +329,7 @@
         </el-tab-pane>
         <!-- D5: 纠正措施 -->
         <el-tab-pane label="D5 纠正措施" name="d5">
-          <el-form :model="formData" label-width="120px">
+          <el-form :disabled="!formReady || submitLoading || secondStageApproved" :model="formData" label-width="120px">
             <el-form-item label="纠正措施">
               <el-input v-model="formData.d5CorrectiveActionsStr" type="textarea" :rows="4" placeholder="永久纠正措施（每行一条）" />
             </el-form-item>
@@ -338,7 +343,7 @@
               </el-col>
               <el-col :span="12">
                 <el-form-item label="目标完成日期">
-                  <el-date-picker v-model="formData.d5TargetDate" class="w-full" />
+                  <el-date-picker v-model="formData.d5TargetDate" value-format="YYYY-MM-DD" class="w-full" />
                 </el-form-item>
               </el-col>
             </el-row>
@@ -346,7 +351,7 @@
         </el-tab-pane>
         <!-- D6: 验证 -->
         <el-tab-pane label="D6 实施验证" name="d6">
-          <el-form :model="formData" label-width="120px">
+          <el-form :disabled="!formReady || submitLoading || secondStageApproved" :model="formData" label-width="120px">
             <el-form-item label="实施结果">
               <el-input v-model="formData.d6ImplementationResults" type="textarea" :rows="4" placeholder="实施结果记录..." />
             </el-form-item>
@@ -369,7 +374,7 @@
         </el-tab-pane>
         <!-- D7: 预防 -->
         <el-tab-pane label="D7 预防措施" name="d7">
-          <el-form :model="formData" label-width="120px">
+          <el-form :disabled="!formReady || submitLoading || secondStageApproved" :model="formData" label-width="120px">
             <el-form-item label="预防措施">
               <el-input v-model="formData.d7PreventiveActionsStr" type="textarea" :rows="4" placeholder="预防再发生措施（每行一条）" />
             </el-form-item>
@@ -386,7 +391,7 @@
         <!-- D8: 总结 -->
         <el-tab-pane label="D8 总结关闭" name="d8">
           <el-alert v-if="formData.currentPhase !== 'd8' && formData.currentPhase !== 'completed'" title="请先通过D4-D7结案审核后再填写D8总结" type="info" :closable="false" show-icon class="mb-md" />
-          <el-form :model="formData" label-width="120px">
+          <el-form :disabled="!formReady || submitLoading" :model="formData" label-width="120px">
             <el-form-item label="总结">
               <el-input v-model="formData.d8Summary" type="textarea" :rows="4" placeholder="8D报告总结..." />
             </el-form-item>
@@ -407,13 +412,13 @@
       <template #footer>
         <div class="flex-between w-full">
           <div>
-            <el-button v-permission="'quality:8d:create'" type="success" plain @click="openAiDialog" v-if="!isEdit">
+            <el-button v-permission="'quality:8d:create'" type="success" plain @click="openAiDialog" :disabled="!formReady || submitLoading" v-if="!isEdit">
               <el-icon class="el-icon--left"><MagicStick /></el-icon>AI辅助生成
             </el-button>
           </div>
           <div>
-            <el-button @click="formDialogVisible = false">取消</el-button>
-            <el-button v-permission="isEdit ? 'quality:8d:update' : 'quality:8d:create'" type="primary" @click="submitForm" :loading="submitLoading">{{ isEdit ? '保存' : '创建' }}</el-button>
+            <el-button @click="formDialogVisible = false" :disabled="submitLoading">取消</el-button>
+            <el-button v-permission="isEdit ? 'quality:8d:update' : 'quality:8d:create'" type="primary" @click="submitForm" :loading="submitLoading" :disabled="!formReady">{{ isEdit ? '保存' : '创建' }}</el-button>
           </div>
         </div>
       </template>
@@ -546,7 +551,7 @@
       <el-alert
         :title="currentRow?.currentPhase === 'd1_d3' ? '当前审核：D1-D3初审（审核通过后将进入D4-D7整改阶段）' : '当前审核：D4-D7结案审核（审核通过后将进入D8总结阶段）'"
         type="info" :closable="false" show-icon class="mb-md" />
-      <el-form :model="reviewForm" label-width="100px">
+      <el-form :disabled="submitLoading" :model="reviewForm" label-width="100px">
         <el-form-item label="审核结果" required>
           <el-radio-group v-model="reviewForm.approved">
             <el-radio :value="true">通过</el-radio>
@@ -569,8 +574,8 @@
       mode="form"
       width="600px"
     >
-      <el-alert title="根据问题事实生成8D草稿。发生日期沿用已填写的日期；未知日期留空，验证结果保持待验证。" type="success" :closable="false" show-icon class="mb-20" />
-      <el-form :model="aiForm" label-width="100px" v-loading="aiLoading" element-loading-text="AI正在深度思考生成中，约需要10-30秒...">
+      <el-alert title="根据原输入事实生成待核实草稿。根因是待验证假设，措施尚未实施；未知日期留空，验证结果保持待验证，请按原业务流程核实和审核。" type="success" :closable="false" show-icon class="mb-20" />
+      <el-form :model="aiForm" label-width="100px" v-loading="aiLoading" element-loading-text="AI正在生成待核实草稿，可取消生成...">
         <el-form-item label="问题描述" required>
           <el-input v-model="aiForm.problemDescription" type="textarea" :rows="5" placeholder="请详细描述问题（5W2H）：什么时候，在哪里，发现了什么缺陷，影响了多少数量，临时是怎么处理的..." />
         </el-form-item>
@@ -788,6 +793,12 @@ const submitLoading = ref(false)
 const loadingNcp = ref(false)
 const loadingUsers = ref(false)
 const formDialogVisible = ref(false)
+const formLoading = ref(false)
+const formReady = ref(false)
+const formLoadError = ref('')
+const editingReportId = ref(null)
+const aiWarnings = ref([])
+let formLoadController = null
 const detailDialogVisible = ref(false)
 const reviewDialogVisible = ref(false)
 const aiDialogVisible = ref(false)
@@ -801,7 +812,14 @@ const cancelAiRequest = () => {
   aiRequestRevision++
   aiLoading.value = false
 }
-const invalidateAiGeneration = () => { formRevision++; cancelAiRequest() }
+const invalidateAiGeneration = () => {
+  formRevision++
+  cancelAiRequest()
+  formLoadController?.abort()
+  formLoadController = null
+  formLoading.value = false
+  formReady.value = false
+}
 watch(formDialogVisible, visible => {
   if (!visible) {
     aiDialogVisible.value = false
@@ -809,8 +827,9 @@ watch(formDialogVisible, visible => {
   }
 }, { flush: 'sync' })
 watch(aiDialogVisible, visible => { if (!visible) cancelAiRequest() }, { flush: 'sync' })
-onDeactivated(invalidateAiGeneration)
+onDeactivated(() => { formDialogVisible.value = false; reviewDialogVisible.value = false; invalidateAiGeneration() })
 onBeforeUnmount(invalidateAiGeneration)
+onBeforeUnmount(() => { reviewDialogVisible.value = false })
 const isEdit = ref(false)
 const activeTab = ref('basic')
 const currentRow = ref(null)
@@ -867,7 +886,7 @@ const aiForm = reactive({
 })
 watch(aiForm, () => { if (aiLoading.value) cancelAiRequest() }, { flush: 'sync' })
 // 表单数据
-const formData = reactive({
+const createFormData = () => ({
   title: '',
   priority: 'medium',
   status: 'draft',
@@ -890,40 +909,64 @@ const formData = reactive({
   // D1
   d1TeamLeader: '',
   d1TeamMembersStr: '',
+  d1CompletedAt: '',
   // D2
   d2ProblemDescription: '',
   d2OccurrenceDate: '',
   d2QuantityAffected: 0,
   d2DefectType: '',
   d2ResponsiblePerson: '',
+  d2CompletedAt: '',
   // D3
   d3ContainmentActionsStr: '',
   d3EffectiveDate: '',
   d3ResponsiblePerson: '',
+  d3CompletedAt: '',
+  d3Attachments: [],
   // D4
   d4RootCause: '',
   d4AnalysisMethod: '',
   d4ContributingFactorsStr: '',
   d4ResponsiblePerson: '',
+  d4CompletedAt: '',
   // D5
   d5CorrectiveActionsStr: '',
   d5ResponsiblePerson: '',
   d5TargetDate: '',
+  d5CompletedAt: '',
+  d5Attachments: [],
   // D6
   d6ImplementationResults: '',
   d6VerificationMethod: '',
   d6VerificationResult: 'pending',
   d6ResponsiblePerson: '',
+  d6CompletedAt: '',
+  d6Attachments: [],
   // D7
   d7PreventiveActionsStr: '',
   d7Standardization: '',
   d7ResponsiblePerson: '',
+  d7CompletedAt: '',
   // D8
   d8Summary: '',
   d8LessonsLearned: '',
   d8TeamRecognition: '',
-  d8ResponsiblePerson: ''
+  d8ResponsiblePerson: '',
+  d8CompletedAt: ''
 })
+const formData = reactive(createFormData())
+const firstStageApproved = computed(() => isEdit.value && ['d4_d7', 'd8'].includes(formData.currentPhase))
+const secondStageApproved = computed(() => isEdit.value && formData.currentPhase === 'd8')
+const isApprovedField = field => (firstStageApproved.value && (/^d[1-3][A-Z]/.test(field) ||
+  ['title', 'ncpId', 'ncpNo', 'inspectionId', 'inspectionNo', 'materialId', 'materialCode', 'materialName', 'supplierId', 'supplierName'].includes(field))) ||
+  (secondStageApproved.value && /^d[4-7][A-Z]/.test(field))
+const resetForm = () => {
+  const defaults = createFormData()
+  for (const key of Object.keys(formData)) if (!(key in defaults)) delete formData[key]
+  Object.assign(formData, defaults)
+  aiWarnings.value = []
+  formLoadError.value = ''
+}
 // 审核表单
 const reviewForm = reactive({
   approved: true,
@@ -1018,6 +1061,7 @@ const fetchStatistics = async () => {
 }
 // ===================== AI 辅助生成 =====================
 const openAiDialog = () => {
+  if (!formReady.value || submitLoading.value) return
   aiForm.problemDescription = formData.d2ProblemDescription || ''
   aiForm.materialName = formData.materialName || ''
   aiForm.supplierName = formData.supplierName || ''
@@ -1028,7 +1072,7 @@ const openAiDialog = () => {
   aiDialogVisible.value = true
 }
 const submitAiGenerate = async () => {
-  if (aiLoading.value || !formDialogVisible.value) return
+  if (aiLoading.value || !formDialogVisible.value || !formReady.value || submitLoading.value) return
   if (!aiForm.problemDescription || aiForm.problemDescription.trim().length < 5) {
     ElMessage.warning('请输入至少5个字的详细问题描述')
     return
@@ -1047,7 +1091,10 @@ const submitAiGenerate = async () => {
       'd8Summary', 'd8LessonsLearned'].some(field => String(formData[field] || '').trim())
     if (hasReportContent) {
       try {
-        await ElMessageBox.confirm('您已经填写了部分报告数据，使用AI生成会覆盖当前的D1-D8表单内容，是否确认继续？', '确认覆盖', {
+        const overwriteMessage = firstStageApproved.value
+          ? 'AI生成将更新当前可编辑阶段的内容，已审核章节保留，是否继续？'
+          : '您已经填写了部分报告数据，使用AI生成会覆盖当前的D1-D8表单内容，是否确认继续？'
+        await ElMessageBox.confirm(overwriteMessage, '确认覆盖', {
           confirmButtonText: '覆盖', cancelButtonText: '取消生成', type: 'warning'
         })
       } catch { return }
@@ -1066,27 +1113,31 @@ const submitAiGenerate = async () => {
     }
     for (const field of ['title', 'd1TeamLeader', 'd2ProblemDescription', 'd2DefectType',
       'd4RootCause', 'd4AnalysisMethod', 'd6VerificationMethod', 'd7Standardization', 'd8Summary', 'd8LessonsLearned']) {
-      if (typeof result[field] === 'string' && result[field].trim()) formData[field] = result[field].trim()
+      if (!isApprovedField(field) && typeof result[field] === 'string' && result[field].trim()) formData[field] = result[field].trim()
     }
     for (const field of ['d1TeamMembers', 'd3ContainmentActions', 'd4ContributingFactors', 'd5CorrectiveActions', 'd7PreventiveActions']) {
-      if (Array.isArray(result[field])) {
+      if (!isApprovedField(field) && Array.isArray(result[field])) {
         const values = result[field].filter(value => typeof value === 'string').map(value => value.trim()).filter(Boolean)
         if (values.length) formData[`${field}Str`] = values.join('\n')
       }
     }
-    formData.d2QuantityAffected = params.quantityAffected || 0
+    if (!firstStageApproved.value) formData.d2QuantityAffected = params.quantityAffected || 0
     const occurrenceDate = params.occurrenceDate || (!formData.d2OccurrenceDate ? result.d2OccurrenceDate : '')
-    if (typeof occurrenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(occurrenceDate) &&
+    if (!firstStageApproved.value && typeof occurrenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(occurrenceDate) &&
         dayjs(occurrenceDate).format('YYYY-MM-DD') === occurrenceDate) {
       formData.d2OccurrenceDate = occurrenceDate
     }
-    if (Number.isInteger(result.d5TargetDateDays) && result.d5TargetDateDays > 0) {
+    if (!secondStageApproved.value && Number.isInteger(result.d5TargetDateDays) && result.d5TargetDateDays > 0) {
       formData.d5TargetDate = dayjs().add(result.d5TargetDateDays, 'day').format('YYYY-MM-DD')
       formData.targetCloseDate = formData.d5TargetDate
     }
     // AI supplies a proposal, never evidence that corrective actions passed.
-    formData.d6ImplementationResults = ''
-    formData.d6VerificationResult = 'pending'
+    if (!secondStageApproved.value) {
+      formData.d6ImplementationResults = ''
+      formData.d6VerificationResult = 'pending'
+    }
+    aiWarnings.value = Array.isArray(response?.data?.warnings)
+      ? response.data.warnings.filter(value => typeof value === 'string' && value.trim()) : []
     ElMessage.success('AI已生成8D报告初稿，请检查并完善')
     aiDialogVisible.value = false
   } catch (error) {
@@ -1140,28 +1191,38 @@ const formatList = (value) => {
 }
 // ===================== CRUD 操作 =====================
 const handleCreate = () => {
+  if (submitLoading.value) return
+  invalidateAiGeneration()
   detailDialogVisible.value = false
   isEdit.value = false
+  editingReportId.value = null
+  currentRow.value = null
   activeTab.value = 'basic'
-  Object.keys(formData).forEach(key => {
-    if (key === 'priority') formData[key] = 'medium'
-    else if (key === 'status') formData[key] = 'draft'
-    else if (key === 'currentPhase') formData[key] = 'draft'
-    else if (key === 'd6VerificationResult') formData[key] = 'pending'
-    else if (key === 'd2QuantityAffected') formData[key] = 0
-    else formData[key] = ''
-    if (key.endsWith('Attachments')) formData[key] = []
-  })
+  resetForm()
+  formReady.value = true
   formDialogVisible.value = true
 }
 const handleEdit = async (row) => {
+  if (submitLoading.value || row?.id == null) return
+  invalidateAiGeneration()
+  const revision = formRevision
+  const reportId = row.id
+  const controller = new AbortController()
+  formLoadController = controller
   detailDialogVisible.value = false
   isEdit.value = true
+  editingReportId.value = reportId
   activeTab.value = 'basic'
-  currentRow.value = row
+  currentRow.value = { ...row }
+  resetForm()
+  formLoading.value = true
+  formDialogVisible.value = true
+  const isCurrent = () => revision === formRevision && formDialogVisible.value && String(editingReportId.value) === String(reportId)
   try {
-    const response = await eightDReportApi.getReportById(row.id)
+    const response = await eightDReportApi.getReportById(reportId, { signal: controller.signal })
+    if (!isCurrent()) return
     const data = parseResponseData(response)
+    if (!data || typeof data !== 'object' || String(data.id) !== String(reportId)) throw new Error('报告详情身份不一致，请重新加载')
     Object.keys(formData).forEach(key => {
       if (key.endsWith('Str')) return
       if (data[key] !== undefined) formData[key] = data[key]
@@ -1177,31 +1238,43 @@ const handleEdit = async (row) => {
     try { formData.d3Attachments = typeof data.d3Attachments === 'string' ? JSON.parse(data.d3Attachments) : (data.d3Attachments || []) } catch { formData.d3Attachments = [] }
     try { formData.d5Attachments = typeof data.d5Attachments === 'string' ? JSON.parse(data.d5Attachments) : (data.d5Attachments || []) } catch { formData.d5Attachments = [] }
     try { formData.d6Attachments = typeof data.d6Attachments === 'string' ? JSON.parse(data.d6Attachments) : (data.d6Attachments || []) } catch { formData.d6Attachments = [] }
-    formDialogVisible.value = true
-  } catch {
-    ElMessage.error('获取报告详情失败')
+    currentRow.value = { ...row, ...data }
+    formReady.value = true
+  } catch (error) {
+    if (isCurrent()) {
+      formLoadError.value = getApiErrorMessage(error, '获取报告详情失败')
+      ElMessage.error(formLoadError.value)
+    }
+  } finally {
+    if (isCurrent()) {
+      formLoading.value = false
+      formLoadController = null
+    }
   }
 }
 const submitForm = async () => {
-  // 表单校验
-  if (formRef.value) {
-    try {
-      await formRef.value.validate()
-    } catch {
-      activeTab.value = 'basic'
-      ElMessage.warning('请完善基本信息中的必填项')
-      return
-    }
-  }
+  if (submitLoading.value || !formReady.value || !formDialogVisible.value) return
+  const revision = formRevision
+  const reportId = editingReportId.value
+  const editing = isEdit.value
+  const snapshot = JSON.parse(JSON.stringify(formData))
+  const isCurrent = () => revision === formRevision && formDialogVisible.value && isEdit.value === editing &&
+    String(editingReportId.value) === String(reportId)
   submitLoading.value = true
   try {
-    const submitData = { ...formData }
+    if (formRef.value) {
+      try { await formRef.value.validate() }
+      catch {
+        if (isCurrent()) { activeTab.value = 'basic'; ElMessage.warning('请完善基本信息中的必填项') }
+        return
+      }
+    }
+    if (!isCurrent()) return
+    const submitData = { ...snapshot }
     // 文本转数组
-    submitData.d1TeamMembers = formData.d1TeamMembersStr ? formData.d1TeamMembersStr.split('\n').filter(s => s.trim()) : []
-    submitData.d3ContainmentActions = formData.d3ContainmentActionsStr ? formData.d3ContainmentActionsStr.split('\n').filter(s => s.trim()) : []
-    submitData.d4ContributingFactors = formData.d4ContributingFactorsStr ? formData.d4ContributingFactorsStr.split('\n').filter(s => s.trim()) : []
-    submitData.d5CorrectiveActions = formData.d5CorrectiveActionsStr ? formData.d5CorrectiveActionsStr.split('\n').filter(s => s.trim()) : []
-    submitData.d7PreventiveActions = formData.d7PreventiveActionsStr ? formData.d7PreventiveActionsStr.split('\n').filter(s => s.trim()) : []
+    for (const field of ['d1TeamMembers', 'd3ContainmentActions', 'd4ContributingFactors', 'd5CorrectiveActions', 'd7PreventiveActions']) {
+      submitData[field] = snapshot[`${field}Str`] ? snapshot[`${field}Str`].split('\n').map(value => value.trim()).filter(Boolean) : []
+    }
     // 移除文本编辑辅助字段
     delete submitData.d1TeamMembersStr
     delete submitData.d3ContainmentActionsStr
@@ -1210,28 +1283,36 @@ const submitForm = async () => {
     delete submitData.d7PreventiveActionsStr
     delete submitData.status
     delete submitData.currentPhase
+    for (let phase = 1; phase <= 8; phase++) {
+      const field = `d${phase}CompletedAt`
+      if (!submitData[field]) delete submitData[field]
+    }
     // 自动标记步骤完成时间
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss')
-    if (submitData.d1TeamLeader && !submitData.d1CompletedAt) submitData.d1CompletedAt = now
-    if (submitData.d2ProblemDescription && !submitData.d2CompletedAt) submitData.d2CompletedAt = now
-    if (submitData.d3ContainmentActions?.length && !submitData.d3CompletedAt) submitData.d3CompletedAt = now
-    if (submitData.d4RootCause && !submitData.d4CompletedAt) submitData.d4CompletedAt = now
-    if (submitData.d5CorrectiveActions?.length && !submitData.d5CompletedAt) submitData.d5CompletedAt = now
-    if (submitData.d6ImplementationResults && !submitData.d6CompletedAt) submitData.d6CompletedAt = now
-    if (submitData.d7PreventiveActions?.length && !submitData.d7CompletedAt) submitData.d7CompletedAt = now
+    if (!firstStageApproved.value) {
+      if (submitData.d1TeamLeader && !submitData.d1CompletedAt) submitData.d1CompletedAt = now
+      if (submitData.d2ProblemDescription && !submitData.d2CompletedAt) submitData.d2CompletedAt = now
+      if (submitData.d3ContainmentActions?.length && !submitData.d3CompletedAt) submitData.d3CompletedAt = now
+    }
+    if (!secondStageApproved.value) {
+      if (submitData.d4RootCause && !submitData.d4CompletedAt) submitData.d4CompletedAt = now
+      if (submitData.d5CorrectiveActions?.length && !submitData.d5CompletedAt) submitData.d5CompletedAt = now
+      if (submitData.d6ImplementationResults && !submitData.d6CompletedAt) submitData.d6CompletedAt = now
+      if (submitData.d7PreventiveActions?.length && !submitData.d7CompletedAt) submitData.d7CompletedAt = now
+    }
     if (submitData.d8Summary && !submitData.d8CompletedAt) submitData.d8CompletedAt = now
-    if (isEdit.value) {
-      await eightDReportApi.updateReport(currentRow.value.id, submitData)
-      ElMessage.success('更新成功')
+    if (editing) {
+      await eightDReportApi.updateReport(reportId, submitData)
     } else {
       await eightDReportApi.createReport(submitData)
-      ElMessage.success('创建成功')
     }
+    if (!isCurrent()) return
+    ElMessage.success(editing ? '更新成功' : '创建成功')
     formDialogVisible.value = false
     fetchData()
     fetchStatistics()
-  } catch {
-    ElMessage.error(isEdit.value ? '更新失败' : '创建失败')
+  } catch (error) {
+    if (isCurrent()) ElMessage.error(getApiErrorMessage(error, editing ? '更新失败' : '创建失败'))
   } finally {
     submitLoading.value = false
   }
@@ -1325,22 +1406,28 @@ const handleClose = async (row) => {
   } finally { detailActionLoading.value = false }
 }
 const handleReview = (row) => {
+  if (submitLoading.value || row?.id == null) return
   detailDialogVisible.value = false
-  currentRow.value = row
+  currentRow.value = { ...row }
   reviewForm.approved = true
   reviewForm.comments = ''
   reviewDialogVisible.value = true
 }
 const submitReview = async () => {
+  if (submitLoading.value || !reviewDialogVisible.value || currentRow.value?.id == null) return
+  const reportId = currentRow.value.id
+  const decision = { approved: reviewForm.approved, comments: reviewForm.comments }
+  const isCurrent = () => reviewDialogVisible.value && String(currentRow.value?.id) === String(reportId)
   submitLoading.value = true
   try {
-    await eightDReportApi.reviewReport(currentRow.value.id, reviewForm)
-    ElMessage.success(reviewForm.approved ? '审核通过' : '已驳回')
+    await eightDReportApi.reviewReport(reportId, decision)
+    if (!isCurrent()) return
+    ElMessage.success(decision.approved ? '审核通过' : '已驳回')
     reviewDialogVisible.value = false
     fetchData()
     fetchStatistics()
-  } catch {
-    ElMessage.error('审核失败')
+  } catch (error) {
+    if (isCurrent()) ElMessage.error(getApiErrorMessage(error, '审核失败'))
   } finally {
     submitLoading.value = false
   }

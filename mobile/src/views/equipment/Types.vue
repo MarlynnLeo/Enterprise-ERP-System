@@ -7,10 +7,10 @@
 <template>
   <UniversalListPage :key="listKey" :config="pageConfig" :api-function="loadTypes" />
 
-  <Popup v-model:show="showCreatePopup" round position="bottom" :style="{ height: '70%' }">
+  <Popup v-model:show="showCreatePopup" round position="bottom" :close-on-click-overlay="!submitting" :style="{ height: '70%' }">
     <div class="type-editor">
       <div class="editor-title">新增设备类别</div>
-      <Form ref="formRef">
+      <Form ref="formRef" :disabled="submitting">
         <CellGroup inset>
           <Field
             v-model="form.code"
@@ -46,15 +46,22 @@
 </template>
 
 <script setup>
-  import { computed, reactive, ref } from 'vue'
+  import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue'
   import { Button, CellGroup, Field, Form, Popup, showToast } from 'vant'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { equipmentApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
+  import { getApiErrorMessage } from '@/utils/errorHandler'
 
+  const authStore = useAuthStore()
   const listKey = ref(0)
   const formRef = ref()
   const submitting = ref(false)
   const showCreatePopup = ref(false)
+  let active = true
+  let editorVersion = 0
+  onBeforeUnmount(() => { active = false; editorVersion++ })
+  watch(showCreatePopup, show => { if (!show) editorVersion++ }, { flush: 'sync' })
 
   const form = reactive({
     code: '',
@@ -71,6 +78,8 @@
   }
 
   const openCreatePopup = () => {
+    if (submitting.value || !authStore.hasPermission('production:equipment:create')) return
+    editorVersion++
     resetForm()
     showCreatePopup.value = true
   }
@@ -104,7 +113,7 @@
     },
 
     headerActions: [
-      { icon: 'plus', label: '新增类别', action: 'create', handler: openCreatePopup }
+      { icon: 'plus', label: '新增类别', action: 'create', permission: 'production:equipment:create', handler: openCreatePopup }
     ]
   }))
 
@@ -113,20 +122,23 @@
   }
 
   const handleCreate = async () => {
+    if (!active || !showCreatePopup.value || submitting.value || !authStore.hasPermission('production:equipment:create')) return
+    submitting.value = true
+    const editor = editorVersion
+    const generation = authStore.getSessionGeneration?.()
+    const isCurrent = () => active && showCreatePopup.value && editor === editorVersion && generation === authStore.getSessionGeneration?.()
+    const payload = Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim()]))
     try {
       await formRef.value?.validate()
-      submitting.value = true
-      await equipmentApi.createType({
-        code: form.code.trim(),
-        name: form.name.trim(),
-        manufacturer: form.manufacturer.trim(),
-        description: form.description.trim()
-      })
+      if (!isCurrent() || !authStore.hasPermission('production:equipment:create')) return
+      if (!payload.code || !payload.name) return showToast('请填写类别编码和名称')
+      await equipmentApi.createType(payload)
+      if (!isCurrent()) return
       showToast({ type: 'success', message: '设备类别已创建' })
       showCreatePopup.value = false
       listKey.value += 1
     } catch (error) {
-      if (error?.message) console.error('创建设备类别失败:', error)
+      if (isCurrent()) showToast(getApiErrorMessage(error, '保存设备类别失败，请重试'))
     } finally {
       submitting.value = false
     }

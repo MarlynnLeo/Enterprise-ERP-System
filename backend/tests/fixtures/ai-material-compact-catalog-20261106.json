@@ -1,0 +1,5700 @@
+{
+  "provenance": {
+    "artifact": "runtime-material-inspection.json",
+    "capturedAt": "2026-11-06T02:41:08.009Z",
+    "readOnly": true,
+    "candidateSampleComplete": false
+  },
+  "materials": [
+    {
+      "id": 9491,
+      "code": "200301227",
+      "name": "模拟量模块组件",
+      "specs": "HRF-HD6 0-5V",
+      "status": 1,
+      "category_id": 426,
+      "unit_id": 2
+    },
+    {
+      "id": 8018,
+      "code": "105224240",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6 ZL",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 13159,
+      "code": "300599902315",
+      "name": "单联底板",
+      "specs": "HRF-HD6 银2539",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 8138,
+      "code": "105299023",
+      "name": "防护罩",
+      "specs": "HRF-HD62-G2",
+      "status": 1,
+      "category_id": 386,
+      "unit_id": 2
+    },
+    {
+      "id": 13176,
+      "code": "300599902915",
+      "name": "防护罩(喷塑)",
+      "specs": "HRF-HD62-G2",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 13177,
+      "code": "30059990291502",
+      "name": "防护罩(喷塑)",
+      "specs": "HRF-HD62-G2 亚光白色9002",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 13189,
+      "code": "300599903615",
+      "name": "防护罩(喷塑砂纹亚光白色9002)",
+      "specs": "HRF-HD62-G2 加高25cm",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 13190,
+      "code": "30059990361502",
+      "name": "防护罩(喷塑Pantone gray 6U)",
+      "specs": "HRF-HD62-G2 加高25cm",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 17270,
+      "code": "105299036",
+      "name": "防护罩",
+      "specs": "HRF-HD62-G2（加高）",
+      "status": 1,
+      "category_id": 386,
+      "unit_id": 2
+    },
+    {
+      "id": 7995,
+      "code": "105224217",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62BB2-5U",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7840,
+      "code": "105224059",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62BC TM",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7841,
+      "code": "105224060",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62BY XY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7826,
+      "code": "105224045",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62CC XY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7962,
+      "code": "105224184",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62CC-G2 N",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 8003,
+      "code": "105224225",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62CC2-G2 N(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7867,
+      "code": "105224086",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62CCW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7912,
+      "code": "105224133",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62CK AH02",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7900,
+      "code": "105224120",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62CK2 AH",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8042,
+      "code": "105224264",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62DYDB G2",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7910,
+      "code": "105224131",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62DYDB2",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7843,
+      "code": "105224062",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KCW LY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7899,
+      "code": "105224119",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KCW QL",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 10093,
+      "code": "30010072612501",
+      "name": "无侧孔双联底座（丝印）",
+      "specs": "HRF-HD62KCW QL",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 13196,
+      "code": "300599903915",
+      "name": "三角底板(喷塑)",
+      "specs": "HRF-HD62KCW QL 银2539",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 17359,
+      "code": "105224109",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KK KJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7950,
+      "code": "105224172",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KK MR",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8076,
+      "code": "105224298",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KK PXMR",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7874,
+      "code": "105224093",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KK TE",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7909,
+      "code": "105224130",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KK XH",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 12239,
+      "code": "30030041052502",
+      "name": "白色无孔双联底座（丝印）",
+      "specs": "HRF-HD62KK XH  丝印A黑色MIN MAX",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 7906,
+      "code": "105224126",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KK-0M LX",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7930,
+      "code": "105224151",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KK2 LY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 10077,
+      "code": "30010072492502",
+      "name": "中间带孔双联底座 （丝印）",
+      "specs": "HRF-HD62KK2 LY",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 7897,
+      "code": "105224117",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KK2-3M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17360,
+      "code": "105224308",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KK6",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7808,
+      "code": "105224027",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KKW-0M YL88",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7878,
+      "code": "105224097",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KKW2-0M YC",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7887,
+      "code": "105224106",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KKW6-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7799,
+      "code": "105224018",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KKW6-0M YL88",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 8046,
+      "code": "105224268",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62KKW6-8M DC",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7922,
+      "code": "105224143",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LK AH02",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7967,
+      "code": "105224189",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LK AH03",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8010,
+      "code": "105224232",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LK2 AH",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7945,
+      "code": "105224167",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LKK SGSS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 12240,
+      "code": "30030041052503",
+      "name": "白色无孔双联底座（丝印）",
+      "specs": "HRF-HD62LKK SGSS 客户商标",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 7994,
+      "code": "105224216",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LKK XY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 12241,
+      "code": "30030041052504",
+      "name": "白色无孔双联底座（丝印）",
+      "specs": "HRF-HD62LKK XY CUT COAG",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 7977,
+      "code": "105224199",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LLLW2 WDDZST",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17199,
+      "code": "105224328",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LRK JS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8028,
+      "code": "105224250",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYB",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8009,
+      "code": "105224231",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYB ASY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8035,
+      "code": "105224257",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYB KFT",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 12242,
+      "code": "30030041052505",
+      "name": "白色无孔双联底座（丝印）",
+      "specs": "HRF-HD62LYB LFT 蓝色",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 8005,
+      "code": "105224227",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYB RFT1",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7996,
+      "code": "105224218",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYB SJK",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8100,
+      "code": "105224323",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYB-MMR(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8103,
+      "code": "105224326",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYB-U WS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7944,
+      "code": "105224166",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYB2",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8052,
+      "code": "105224274",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYB2 RBJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7993,
+      "code": "105224215",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYB2 YL",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17246,
+      "code": "105224342",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYBMV7 PSLT",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8020,
+      "code": "105224242",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYBW WZ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8022,
+      "code": "105224244",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYBW-0M WZ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8021,
+      "code": "105224243",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62LYBW2-0M WZ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 12997,
+      "code": "300500303718",
+      "name": "左盖板（氧化）",
+      "specs": "HRF-HD62PYB 本色",
+      "status": 1,
+      "category_id": 538,
+      "unit_id": 2
+    },
+    {
+      "id": 12999,
+      "code": "300500303818",
+      "name": "右盖板（氧化）",
+      "specs": "HRF-HD62PYB 本色",
+      "status": 1,
+      "category_id": 538,
+      "unit_id": 2
+    },
+    {
+      "id": 13001,
+      "code": "300500303918",
+      "name": "旋转盖（氧化）",
+      "specs": "HRF-HD62PYB 本色",
+      "status": 1,
+      "category_id": 538,
+      "unit_id": 2
+    },
+    {
+      "id": 13003,
+      "code": "300500304018",
+      "name": "旋转主体(氧化)",
+      "specs": "HRF-HD62PYB 本色",
+      "status": 1,
+      "category_id": 538,
+      "unit_id": 2
+    },
+    {
+      "id": 7783,
+      "code": "105224002",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 12988,
+      "code": "300500302924",
+      "name": "固定件（钻孔）",
+      "specs": "HRF-HD62YB",
+      "status": 1,
+      "category_id": 538,
+      "unit_id": 2
+    },
+    {
+      "id": 17402,
+      "code": "105224362",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB BSM",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7916,
+      "code": "105224137",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB DTRC",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7964,
+      "code": "105224186",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB HZXM",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 8000,
+      "code": "105224222",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB LSD",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17209,
+      "code": "105224330",
+      "name": "脚踏开关 ",
+      "specs": "HRF-HD62YB LSD2",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7947,
+      "code": "105224169",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB MR",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 10094,
+      "code": "30010072612502",
+      "name": "无侧孔双联底座（丝印）",
+      "specs": "HRF-HD62YB MR",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 7825,
+      "code": "105224044",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB NYT",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7925,
+      "code": "105224146",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB PS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7914,
+      "code": "105224135",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB SGSS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7792,
+      "code": "105224011",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB SHKJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 10074,
+      "code": "300100724825",
+      "name": "无孔双联底座（丝印）",
+      "specs": "HRF-HD62YB SHKJ",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 7928,
+      "code": "105224149",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB SUS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7981,
+      "code": "105224203",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB T(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7876,
+      "code": "105224095",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB TE",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7892,
+      "code": "105224112",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB TE02",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 13147,
+      "code": "300599901815",
+      "name": "三角底板",
+      "specs": "HRF-HD62YB 银2539",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 13148,
+      "code": "30059990181501",
+      "name": "三角底板",
+      "specs": "HRF-HD62YB 黑",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 7800,
+      "code": "105224019",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7798,
+      "code": "105224017",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-0M YC",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7920,
+      "code": "105224141",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-10M HLY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7869,
+      "code": "105224088",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-3M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7854,
+      "code": "105224073",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-3M HKM",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7891,
+      "code": "105224111",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-3M YZ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7931,
+      "code": "105224152",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-3M(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7860,
+      "code": "105224079",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-4.5M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7835,
+      "code": "105224054",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-4.5M MS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7901,
+      "code": "105224121",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-5M PS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7793,
+      "code": "105224012",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-U",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7902,
+      "code": "105224122",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-U-10M KR",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17237,
+      "code": "105224340",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-U-5M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17286,
+      "code": "105224346",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB-U-5M WX",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7782,
+      "code": "105224001",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 17255,
+      "code": "105224343",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 DN",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7832,
+      "code": "105224051",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 EDU",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 10080,
+      "code": "30010072492505",
+      "name": "中间带孔双联底座 （丝印）",
+      "specs": "HRF-HD62YB2 EDU",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 7958,
+      "code": "105224180",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 HA",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7924,
+      "code": "105224145",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 JL",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7838,
+      "code": "105224057",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 JZ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17287,
+      "code": "105224347",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 KFS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7959,
+      "code": "105224181",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 LY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 10078,
+      "code": "30010072492503",
+      "name": "中间带孔双联底座 （丝印）",
+      "specs": "HRF-HD62YB2 LY",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 7948,
+      "code": "105224170",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 MR",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 10107,
+      "code": "30010072692502",
+      "name": "中间带孔双联底座 （ 细抛 ）",
+      "specs": "HRF-HD62YB2 MR",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 12259,
+      "code": "30030041202501",
+      "name": "中间带孔双联底座（丝印）",
+      "specs": "HRF-HD62YB2 MR",
+      "status": 1,
+      "category_id": 512,
+      "unit_id": 2
+    },
+    {
+      "id": 12267,
+      "code": "30030041272501",
+      "name": "中间带孔双联底座(丝印)",
+      "specs": "HRF-HD62YB2 MR Pantone gray 6U",
+      "status": 1,
+      "category_id": 512,
+      "unit_id": 2
+    },
+    {
+      "id": 7934,
+      "code": "105224155",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 OT",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8024,
+      "code": "105224246",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 OTG",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7960,
+      "code": "105224182",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 PM",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8081,
+      "code": "105224303",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 PS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8036,
+      "code": "105224258",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 PS6X",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8026,
+      "code": "105224248",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 QN",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8054,
+      "code": "105224276",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 RBJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7905,
+      "code": "105224125",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 SJR",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7972,
+      "code": "105224194",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 SZWA",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 10143,
+      "code": "30010073302501",
+      "name": "中间带孔双联底座 （丝印）",
+      "specs": "HRF-HD62YB2 SZWA RAL7035灰",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 8011,
+      "code": "105224233",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 TE",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 10106,
+      "code": "30010072692501",
+      "name": "中间带孔双联底座 （ 细抛 ）",
+      "specs": "HRF-HD62YB2 TE",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 7847,
+      "code": "105224066",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 TLYS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7884,
+      "code": "105224103",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 WR",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7957,
+      "code": "105224179",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 WSBL",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 17334,
+      "code": "105224353",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 XLJH",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8043,
+      "code": "105224265",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 YC",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7858,
+      "code": "105224077",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 YJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7881,
+      "code": "105224100",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 YT",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7898,
+      "code": "105224118",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2 YT1",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7801,
+      "code": "105224020",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7829,
+      "code": "105224048",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-0M  PS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8061,
+      "code": "105224283",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-0M LY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7797,
+      "code": "105224016",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-0M YC",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 8094,
+      "code": "105224317",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-3.5M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7803,
+      "code": "105224022",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-3M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7853,
+      "code": "105224072",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-3M HKM",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7836,
+      "code": "105224055",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-4.5M JSG",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7837,
+      "code": "105224056",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-4.5M JSG-MS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7795,
+      "code": "105224014",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-4M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7886,
+      "code": "105224105",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-4M HQ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7823,
+      "code": "105224042",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-4M SHWX",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7814,
+      "code": "105224033",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-4M WX",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7794,
+      "code": "105224013",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-5M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7879,
+      "code": "105224098",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-5M YC",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7982,
+      "code": "105224204",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-D XY(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 8051,
+      "code": "105224273",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-OM LY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7830,
+      "code": "105224049",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-U",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7940,
+      "code": "105224161",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2-U WM",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7951,
+      "code": "105224173",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 17225,
+      "code": "105224337",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB2MV",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8079,
+      "code": "105224301",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB6",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7810,
+      "code": "105224029",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB6-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 17332,
+      "code": "105224351",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB6-3M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7839,
+      "code": "105224058",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB7 SGSS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7809,
+      "code": "105224028",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB7-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 17331,
+      "code": "105224350",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB7-3M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7865,
+      "code": "105224084",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YB7-U HSKE",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7845,
+      "code": "105224064",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YBMA2",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 15993,
+      "code": "301300125522",
+      "name": "模拟电流型线路板（贴片）",
+      "specs": "HRF-HD62YBMA2  电流型",
+      "status": 1,
+      "category_id": 615,
+      "unit_id": 7
+    },
+    {
+      "id": 8102,
+      "code": "105224325",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YBMA2-4.5M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7850,
+      "code": "105224069",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YBMK2 XG",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 16003,
+      "code": "301300126122",
+      "name": "霍尔开关线路板(贴片)",
+      "specs": "HRF-HD62YBMK2 XG 0-5V",
+      "status": 1,
+      "category_id": 615,
+      "unit_id": 7
+    },
+    {
+      "id": 16032,
+      "code": "301300127622",
+      "name": "霍尔开关线路板(贴片)",
+      "specs": "HRF-HD62YBMK2 XG 5V",
+      "status": 1,
+      "category_id": 615,
+      "unit_id": 7
+    },
+    {
+      "id": 7855,
+      "code": "105224074",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YBMV",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 16013,
+      "code": "301300126622",
+      "name": "模拟电压型线路板（贴片）",
+      "specs": "HRF-HD62YBMV 0-10V",
+      "status": 1,
+      "category_id": 615,
+      "unit_id": 7
+    },
+    {
+      "id": 8085,
+      "code": "105224307",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YBMV LX",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8104,
+      "code": "105224327",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YBMV LY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7816,
+      "code": "105224035",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YBMV2",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8082,
+      "code": "105224304",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YBW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7965,
+      "code": "105224187",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YBW2-4M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7857,
+      "code": "105224076",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YBW6",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7943,
+      "code": "105224165",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YDB BW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8062,
+      "code": "105224284",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YDB KJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8093,
+      "code": "105224316",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YDB YJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7911,
+      "code": "105224132",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YDB-0M KNST",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7921,
+      "code": "105224142",
+      "name": "脚踏开关",
+      "specs": "HRF-HD62YDB2 BW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 10076,
+      "code": "30010072492501",
+      "name": "中间带孔双联底座 （丝印）",
+      "specs": "HRF-HD62YDB2 BW",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 8068,
+      "code": "105224290",
+      "name": "脚踏开关",
+      "specs": "HRF-HD64L BL",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7788,
+      "code": "105224007",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7915,
+      "code": "105224136",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B SGSS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7875,
+      "code": "105224094",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B TE",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 13161,
+      "code": "30059990231502",
+      "name": "单联底板",
+      "specs": "HRF-HD6B TE 老虎牌砂纹亚光白色9002",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 7870,
+      "code": "105224089",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B-01JSS-4.5M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8080,
+      "code": "105224302",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7827,
+      "code": "105224046",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B-4.5M PS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8025,
+      "code": "105224247",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B-RW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7813,
+      "code": "105224032",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B-U TG",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7790,
+      "code": "105224009",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B2",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 8001,
+      "code": "105224223",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B2 BW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8031,
+      "code": "105224253",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B2 HT",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7852,
+      "code": "105224071",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B2 JZ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7863,
+      "code": "105224082",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B2 LY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7970,
+      "code": "105224192",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B2 PMT",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7828,
+      "code": "105224047",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B2-4.5M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7834,
+      "code": "105224053",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B2-4.5M MS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7818,
+      "code": "105224037",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B6",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 13165,
+      "code": "300599902515",
+      "name": "单联底板（喷塑2539银）",
+      "specs": "HRF-HD6B6",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 13167,
+      "code": "300599902524",
+      "name": "单联底板（钻孔）",
+      "specs": "HRF-HD6B6",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 7969,
+      "code": "105224191",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B6 PMT",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7811,
+      "code": "105224030",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B6 ST",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 13166,
+      "code": "30059990251502",
+      "name": "单联底板",
+      "specs": "HRF-HD6B6 老虎牌砂纹亚光白色9002",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 8083,
+      "code": "105224305",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B6-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7907,
+      "code": "105224127",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B6-U",
+      "status": 1,
+      "category_id": 372,
+      "unit_id": 2
+    },
+    {
+      "id": 7954,
+      "code": "105224176",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6B63 CASTER",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8045,
+      "code": "105224267",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6BMV KJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8048,
+      "code": "105224270",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6BMV PMT",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7939,
+      "code": "105224160",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6BMV6",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8077,
+      "code": "105224299",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6BMV6 RJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7926,
+      "code": "105224147",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6BMV6 TLYS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8013,
+      "code": "105224235",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6BMV6(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7817,
+      "code": "105224036",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6BW-0M YL88",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7807,
+      "code": "105224026",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6BW2-0M YL88",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7842,
+      "code": "105224061",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6C",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7880,
+      "code": "105224099",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6CM2-0M YC",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7923,
+      "code": "105224144",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6CMV2",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7975,
+      "code": "105224197",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6CMV6",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17336,
+      "code": "105224355",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6CW-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8091,
+      "code": "105224314",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6DB YJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8092,
+      "code": "105224315",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6DB YJ1",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17210,
+      "code": "105224331",
+      "name": "脚踏开关  ",
+      "specs": "HRF-HD6DB-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8096,
+      "code": "105224319",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6DB2 BW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8060,
+      "code": "105224282",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6DY HMTK",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7822,
+      "code": "105224041",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6K",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7862,
+      "code": "105224081",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6K HA",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7968,
+      "code": "105224190",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6K JL",
+      "status": 1,
+      "category_id": 443,
+      "unit_id": 2
+    },
+    {
+      "id": 14029,
+      "code": "30080020062502",
+      "name": "不带孔单联底座 （丝印）",
+      "specs": "HRF-HD6K JL",
+      "status": 1,
+      "category_id": 575,
+      "unit_id": 2
+    },
+    {
+      "id": 8063,
+      "code": "105224285",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6K TM",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7831,
+      "code": "105224050",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6K XL",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 14028,
+      "code": "30080020062501",
+      "name": "不带孔单联底座 （丝印）",
+      "specs": "HRF-HD6K XL",
+      "status": 1,
+      "category_id": 575,
+      "unit_id": 2
+    },
+    {
+      "id": 8047,
+      "code": "105224269",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6K-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 7961,
+      "code": "105224183",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6K2 LY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 8066,
+      "code": "105224288",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6K6-3M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8019,
+      "code": "105224241",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6KMV6",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17257,
+      "code": "105224345",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6KMV6 HKR",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7979,
+      "code": "105224201",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6KMV6-3M MTLB",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17288,
+      "code": "105224348",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6KMV6-3M MTLB1",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7932,
+      "code": "105224153",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6KMV6-3M(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7973,
+      "code": "105224195",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6KW QL",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 8073,
+      "code": "105224295",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6LB2 RJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8097,
+      "code": "105224320",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6LBMV WJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7988,
+      "code": "105224210",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6LBMV-5M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8098,
+      "code": "105224321",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6LK WJ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17208,
+      "code": "105224329",
+      "name": "脚踏开关 ",
+      "specs": "HRF-HD6LK6-0M SHMW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8030,
+      "code": "105224252",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6LK6-RW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8032,
+      "code": "105224254",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6LK6-RW SHMW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8039,
+      "code": "105224261",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6LKMV",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8033,
+      "code": "105224255",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6LKMV-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7997,
+      "code": "105224219",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6LKU5 WY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 12270,
+      "code": "30030041292501",
+      "name": "白色带孔单联底座 (丝印)",
+      "specs": "HRF-HD6LY2 TL",
+      "status": 1,
+      "category_id": 512,
+      "unit_id": 2
+    },
+    {
+      "id": 8072,
+      "code": "105224294",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6LYMV XX",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 9487,
+      "code": "200301223",
+      "name": "灯线路板组件",
+      "specs": "HRF-HD6P",
+      "status": 1,
+      "category_id": 426,
+      "unit_id": 2
+    },
+    {
+      "id": 10102,
+      "code": "300100726724",
+      "name": "塑料无孔底座（钻孔）",
+      "specs": "HRF-HD6P",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 13073,
+      "code": "300500602219",
+      "name": "电池仓电泳(黑)",
+      "specs": "HRF-HD6P",
+      "status": 1,
+      "category_id": 541,
+      "unit_id": 12
+    },
+    {
+      "id": 15988,
+      "code": "301300125222",
+      "name": "灯板(贴片)",
+      "specs": "HRF-HD6P",
+      "status": 1,
+      "category_id": 615,
+      "unit_id": 7
+    },
+    {
+      "id": 9502,
+      "code": "200301238",
+      "name": "无线接收器",
+      "specs": "HRF-HD6P H1",
+      "status": 1,
+      "category_id": 426,
+      "unit_id": 2
+    },
+    {
+      "id": 9500,
+      "code": "200301236",
+      "name": "无线接收器",
+      "specs": "HRF-HD6P H2",
+      "status": 1,
+      "category_id": 426,
+      "unit_id": 2
+    },
+    {
+      "id": 9503,
+      "code": "200301239",
+      "name": "无线接收器",
+      "specs": "HRF-HD6P H3",
+      "status": 1,
+      "category_id": 426,
+      "unit_id": 2
+    },
+    {
+      "id": 17362,
+      "code": "200301260",
+      "name": "无线接收器",
+      "specs": "HRF-HD6P HZ",
+      "status": 1,
+      "category_id": 426,
+      "unit_id": 2
+    },
+    {
+      "id": 13171,
+      "code": "300599902715",
+      "name": "无线款脚踏底板（烤漆）",
+      "specs": "HRF-HD6P 白灰砂21102",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 17300,
+      "code": "30059990271502",
+      "name": "无线款脚踏底板（烤漆）",
+      "specs": "HRF-HD6P 白色",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 9492,
+      "code": "200301228",
+      "name": "红灯线路板组件",
+      "specs": "HRF-HD6P2",
+      "status": 1,
+      "category_id": 426,
+      "unit_id": 2
+    },
+    {
+      "id": 9497,
+      "code": "200301233",
+      "name": "蓝灯线路板组件",
+      "specs": "HRF-HD6P2",
+      "status": 1,
+      "category_id": 426,
+      "unit_id": 2
+    },
+    {
+      "id": 13187,
+      "code": "300599903524",
+      "name": "双联塑料三角底板（钻孔）",
+      "specs": "HRF-HD6P2",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 16039,
+      "code": "301300128022",
+      "name": "红灯板(贴片)",
+      "specs": "HRF-HD6P2",
+      "status": 1,
+      "category_id": 615,
+      "unit_id": 7
+    },
+    {
+      "id": 16040,
+      "code": "30130012802202",
+      "name": "蓝灯板(贴片)",
+      "specs": "HRF-HD6P2",
+      "status": 1,
+      "category_id": 615,
+      "unit_id": 7
+    },
+    {
+      "id": 13186,
+      "code": "300599903516",
+      "name": "双联塑料三角底板（烤漆）",
+      "specs": "HRF-HD6P2 灰色",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 17330,
+      "code": "105224349",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2KKH2-RW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17223,
+      "code": "105224335",
+      "name": "脚踏开关 ",
+      "specs": "HRF-HD6P2KKH3W6",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17400,
+      "code": "105224361",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2KKH3W6-Z",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17241,
+      "code": "30080020081603",
+      "name": "无孔双联塑料底座（烤漆）",
+      "specs": "HRF-HD6P2L 医疗白色",
+      "status": 1,
+      "category_id": 512,
+      "unit_id": 2
+    },
+    {
+      "id": 17301,
+      "code": "30059990351602",
+      "name": "双联塑料三角底板（烤漆）",
+      "specs": "HRF-HD6P2L 白色",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 8004,
+      "code": "105224226",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2LKKW6-RW WZ",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8044,
+      "code": "105224266",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2LYB-RW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8075,
+      "code": "105224297",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2LYB-RW WCCX",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17240,
+      "code": "30080020081604",
+      "name": "左右孔双联塑料底座 （烤漆）",
+      "specs": "HRF-HD6P2LYB6  白色",
+      "status": 1,
+      "category_id": 512,
+      "unit_id": 2
+    },
+    {
+      "id": 8088,
+      "code": "105224311",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2LYB6-RW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8078,
+      "code": "105224300",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2LYB6-RW JS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17239,
+      "code": "105224341",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2LYB6-WJRH4-RW JS",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17220,
+      "code": "105224332",
+      "name": "脚踏开关  ",
+      "specs": "HRF-HD6P2LYBH2(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17420,
+      "code": "105224363",
+      "name": "脚踏开关  ",
+      "specs": "HRF-HD6P2LYBH26 YA",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 13205,
+      "code": "300599904516",
+      "name": "中间孔双联塑料脚踏底板(烤漆)",
+      "specs": "HRF-HD6P2YB2",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 14037,
+      "code": "30080020082402",
+      "name": "双联塑料底座(钻中间孔)",
+      "specs": "HRF-HD6P2YB2",
+      "status": 1,
+      "category_id": 575,
+      "unit_id": 2
+    },
+    {
+      "id": 14035,
+      "code": "30080020081602",
+      "name": "中间孔双联塑料底座 （烤漆）",
+      "specs": "HRF-HD6P2YB2 灰色",
+      "status": 1,
+      "category_id": 512,
+      "unit_id": 2
+    },
+    {
+      "id": 8099,
+      "code": "105224322",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YB2-3M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 14036,
+      "code": "30080020082401",
+      "name": "双联塑料底座 （钻左右孔）",
+      "specs": "HRF-HD6P2YB6",
+      "status": 1,
+      "category_id": 575,
+      "unit_id": 2
+    },
+    {
+      "id": 14034,
+      "code": "30080020081601",
+      "name": "左右孔双联塑料底座 （烤漆）",
+      "specs": "HRF-HD6P2YB6  灰色",
+      "status": 1,
+      "category_id": 512,
+      "unit_id": 2
+    },
+    {
+      "id": 17242,
+      "code": "30080020082403",
+      "name": "双联塑料底座(钻左右孔)",
+      "specs": "HRF-HD6P2YB6 灰色",
+      "status": 1,
+      "category_id": 575,
+      "unit_id": 2
+    },
+    {
+      "id": 8084,
+      "code": "105224306",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YB6-RW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7956,
+      "code": "105224178",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBG",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7963,
+      "code": "105224185",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBG-RW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 12
+    },
+    {
+      "id": 17299,
+      "code": "300500602519",
+      "name": "电池仓(电泳黑)",
+      "specs": "HRF-HD6P2YBG-Z",
+      "status": 1,
+      "category_id": 541,
+      "unit_id": 12
+    },
+    {
+      "id": 17305,
+      "code": "30080020082601",
+      "name": "无孔双联塑料底座(铣床)",
+      "specs": "HRF-HD6P2YBG-Z",
+      "status": 1,
+      "category_id": 575,
+      "unit_id": 2
+    },
+    {
+      "id": 17333,
+      "code": "105224352",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBG6-RW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7992,
+      "code": "105224214",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBH2",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7984,
+      "code": "105224206",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBH2(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8016,
+      "code": "105224238",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBH26",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17422,
+      "code": "105224364",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBH26 YA",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8015,
+      "code": "105224237",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBH26-RW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17337,
+      "code": "105224356",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBH26-Z",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 7986,
+      "code": "105224208",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBH26(HQ)",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8014,
+      "code": "105224236",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17224,
+      "code": "105224336",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YBW-RW-0M",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8087,
+      "code": "105224310",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YDBG1 BW",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 17426,
+      "code": "105224367",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P2YYH26 YR02",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8040,
+      "code": "105224262",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6P7 XH",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 10103,
+      "code": "30010072672402",
+      "name": "塑料无孔底座（钻孔）",
+      "specs": "HRF-HD6P7 三孔",
+      "status": 1,
+      "category_id": 458,
+      "unit_id": 2
+    },
+    {
+      "id": 13201,
+      "code": "30059990421501",
+      "name": "无线款脚踏三孔底板",
+      "specs": "HRF-HD6P7（喷白灰砂21102）",
+      "status": 1,
+      "category_id": 546,
+      "unit_id": 2
+    },
+    {
+      "id": 7848,
+      "code": "105224067",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6PB",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    },
+    {
+      "id": 8008,
+      "code": "105224230",
+      "name": "脚踏开关",
+      "specs": "HRF-HD6PB ASY",
+      "status": 1,
+      "category_id": 442,
+      "unit_id": 2
+    }
+  ],
+  "boms": [
+    {
+      "id": 3786,
+      "product_id": 9491,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4813,
+      "product_id": 8018,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4150,
+      "product_id": 13159,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 3152,
+      "product_id": 8138,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4161,
+      "product_id": 13176,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4162,
+      "product_id": 13177,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4168,
+      "product_id": 13189,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4169,
+      "product_id": 13190,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4504,
+      "product_id": 17270,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 4796,
+      "product_id": 7995,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4680,
+      "product_id": 7840,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4681,
+      "product_id": 7841,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4668,
+      "product_id": 7826,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4774,
+      "product_id": 7962,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4801,
+      "product_id": 8003,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4698,
+      "product_id": 7867,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4731,
+      "product_id": 7912,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4722,
+      "product_id": 7900,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4835,
+      "product_id": 8042,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4729,
+      "product_id": 7910,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4682,
+      "product_id": 7843,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4721,
+      "product_id": 7899,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 3881,
+      "product_id": 10093,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4172,
+      "product_id": 13196,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 5087,
+      "product_id": 17359,
+      "version": "V1.0",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-09-30T06:19:27.000Z",
+      "updated_at": "2026-09-30T06:19:27.000Z"
+    },
+    {
+      "id": 4763,
+      "product_id": 7950,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4854,
+      "product_id": 8076,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4701,
+      "product_id": 7874,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4728,
+      "product_id": 7909,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4084,
+      "product_id": 12239,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4726,
+      "product_id": 7906,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4744,
+      "product_id": 7930,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 3877,
+      "product_id": 10077,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4719,
+      "product_id": 7897,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4906,
+      "product_id": 17360,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-08T06:21:40.000Z",
+      "updated_at": "2026-10-08T06:21:40.000Z"
+    },
+    {
+      "id": 4658,
+      "product_id": 7808,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4703,
+      "product_id": 7878,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4711,
+      "product_id": 7887,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4652,
+      "product_id": 7799,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4839,
+      "product_id": 8046,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4737,
+      "product_id": 7922,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4777,
+      "product_id": 7967,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4806,
+      "product_id": 8010,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4759,
+      "product_id": 7945,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4085,
+      "product_id": 12240,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4795,
+      "product_id": 7994,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4086,
+      "product_id": 12241,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4783,
+      "product_id": 7977,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4874,
+      "product_id": 17199,
+      "version": "V1.2",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4822,
+      "product_id": 8028,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4805,
+      "product_id": 8009,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4829,
+      "product_id": 8035,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4087,
+      "product_id": 12242,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4803,
+      "product_id": 8005,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4797,
+      "product_id": 7996,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4870,
+      "product_id": 8100,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4872,
+      "product_id": 8103,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4758,
+      "product_id": 7944,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4843,
+      "product_id": 8052,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4794,
+      "product_id": 7993,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4496,
+      "product_id": 17246,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 4815,
+      "product_id": 8020,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4817,
+      "product_id": 8022,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4816,
+      "product_id": 8021,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4120,
+      "product_id": 12997,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4121,
+      "product_id": 12999,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4122,
+      "product_id": 13001,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4123,
+      "product_id": 13003,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4643,
+      "product_id": 7783,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4119,
+      "product_id": 12988,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 5100,
+      "product_id": 17402,
+      "version": "V1.0",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-16T02:27:47.000Z",
+      "updated_at": "2026-10-16T02:27:47.000Z"
+    },
+    {
+      "id": 4733,
+      "product_id": 7916,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 2987,
+      "product_id": 7964,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4798,
+      "product_id": 8000,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4876,
+      "product_id": 17209,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4760,
+      "product_id": 7947,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 3882,
+      "product_id": 10094,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4667,
+      "product_id": 7825,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4740,
+      "product_id": 7925,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4732,
+      "product_id": 7914,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4646,
+      "product_id": 7792,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 3875,
+      "product_id": 10074,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4742,
+      "product_id": 7928,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4787,
+      "product_id": 7981,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4702,
+      "product_id": 7876,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4715,
+      "product_id": 7892,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4142,
+      "product_id": 13147,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4143,
+      "product_id": 13148,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4653,
+      "product_id": 7800,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4651,
+      "product_id": 7798,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4735,
+      "product_id": 7920,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4699,
+      "product_id": 7869,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4691,
+      "product_id": 7854,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4714,
+      "product_id": 7891,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4745,
+      "product_id": 7931,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4696,
+      "product_id": 7860,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4675,
+      "product_id": 7835,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4723,
+      "product_id": 7901,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4647,
+      "product_id": 7793,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4724,
+      "product_id": 7902,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4880,
+      "product_id": 17237,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4498,
+      "product_id": 17286,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 4642,
+      "product_id": 7782,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4497,
+      "product_id": 17255,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 4672,
+      "product_id": 7832,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 3880,
+      "product_id": 10080,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 5081,
+      "product_id": 7958,
+      "version": "V1.2",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:45.000Z",
+      "updated_at": "2026-10-07T03:10:45.000Z"
+    },
+    {
+      "id": 4739,
+      "product_id": 7924,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4678,
+      "product_id": 7838,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4499,
+      "product_id": 17287,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 4771,
+      "product_id": 7959,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 3878,
+      "product_id": 10078,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4761,
+      "product_id": 7948,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 3887,
+      "product_id": 10107,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4089,
+      "product_id": 12259,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4090,
+      "product_id": 12267,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4748,
+      "product_id": 7934,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4819,
+      "product_id": 8024,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4772,
+      "product_id": 7960,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4858,
+      "product_id": 8081,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4830,
+      "product_id": 8036,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4820,
+      "product_id": 8026,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4844,
+      "product_id": 8054,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4725,
+      "product_id": 7905,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4780,
+      "product_id": 7972,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 3888,
+      "product_id": 10143,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4807,
+      "product_id": 8011,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 3886,
+      "product_id": 10106,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4684,
+      "product_id": 7847,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 5078,
+      "product_id": 7884,
+      "version": "V1.2",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:45.000Z",
+      "updated_at": "2026-10-07T03:10:45.000Z"
+    },
+    {
+      "id": 4769,
+      "product_id": 7957,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4911,
+      "product_id": 17334,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:43.000Z",
+      "updated_at": "2026-10-07T03:10:43.000Z"
+    },
+    {
+      "id": 4836,
+      "product_id": 8043,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4695,
+      "product_id": 7858,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4706,
+      "product_id": 7881,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4720,
+      "product_id": 7898,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4654,
+      "product_id": 7801,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-09-29T08:01:42.000Z",
+      "updated_at": "2026-09-29T08:01:42.000Z"
+    },
+    {
+      "id": 4670,
+      "product_id": 7829,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4846,
+      "product_id": 8061,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4650,
+      "product_id": 7797,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4867,
+      "product_id": 8094,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4656,
+      "product_id": 7803,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4690,
+      "product_id": 7853,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4676,
+      "product_id": 7836,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4677,
+      "product_id": 7837,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4649,
+      "product_id": 7795,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4710,
+      "product_id": 7886,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4666,
+      "product_id": 7823,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4662,
+      "product_id": 7814,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4648,
+      "product_id": 7794,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4704,
+      "product_id": 7879,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4788,
+      "product_id": 7982,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4842,
+      "product_id": 8051,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4671,
+      "product_id": 7830,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4754,
+      "product_id": 7940,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4764,
+      "product_id": 7951,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4878,
+      "product_id": 17225,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4857,
+      "product_id": 8079,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4660,
+      "product_id": 7810,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4909,
+      "product_id": 17332,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:43.000Z",
+      "updated_at": "2026-10-07T03:10:43.000Z"
+    },
+    {
+      "id": 4679,
+      "product_id": 7839,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4659,
+      "product_id": 7809,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4908,
+      "product_id": 17331,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:43.000Z",
+      "updated_at": "2026-10-07T03:10:43.000Z"
+    },
+    {
+      "id": 4697,
+      "product_id": 7865,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4683,
+      "product_id": 7845,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4402,
+      "product_id": 15993,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4871,
+      "product_id": 8102,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4687,
+      "product_id": 7850,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4406,
+      "product_id": 16003,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4421,
+      "product_id": 16032,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4692,
+      "product_id": 7855,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4411,
+      "product_id": 16013,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4862,
+      "product_id": 8085,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4873,
+      "product_id": 8104,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4664,
+      "product_id": 7816,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4859,
+      "product_id": 8082,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4776,
+      "product_id": 7965,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4694,
+      "product_id": 7857,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4757,
+      "product_id": 7943,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4847,
+      "product_id": 8062,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4866,
+      "product_id": 8093,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4730,
+      "product_id": 7911,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4736,
+      "product_id": 7921,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 3876,
+      "product_id": 10076,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 3089,
+      "product_id": 8068,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 2812,
+      "product_id": 7788,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 2938,
+      "product_id": 7915,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 2898,
+      "product_id": 7875,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4152,
+      "product_id": 13161,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-19T08:56:37.000Z",
+      "updated_at": "2026-08-19T08:56:37.000Z"
+    },
+    {
+      "id": 4700,
+      "product_id": 7870,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 3101,
+      "product_id": 8080,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 2851,
+      "product_id": 7827,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 3046,
+      "product_id": 8025,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 2837,
+      "product_id": 7813,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4645,
+      "product_id": 7790,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4799,
+      "product_id": 8001,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4825,
+      "product_id": 8031,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4689,
+      "product_id": 7852,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 2886,
+      "product_id": 7863,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4779,
+      "product_id": 7970,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4669,
+      "product_id": 7828,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4674,
+      "product_id": 7834,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4665,
+      "product_id": 7818,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4155,
+      "product_id": 13165,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4157,
+      "product_id": 13167,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4778,
+      "product_id": 7969,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4661,
+      "product_id": 7811,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4890,
+      "product_id": 13166,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4860,
+      "product_id": 8083,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4727,
+      "product_id": 7907,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4766,
+      "product_id": 7954,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4838,
+      "product_id": 8045,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4840,
+      "product_id": 8048,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4753,
+      "product_id": 7939,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4855,
+      "product_id": 8077,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4741,
+      "product_id": 7926,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4808,
+      "product_id": 8013,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 2841,
+      "product_id": 7817,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4657,
+      "product_id": 7807,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 2866,
+      "product_id": 7842,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4705,
+      "product_id": 7880,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4738,
+      "product_id": 7923,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4782,
+      "product_id": 7975,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4913,
+      "product_id": 17336,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:43.000Z",
+      "updated_at": "2026-10-07T03:10:43.000Z"
+    },
+    {
+      "id": 3111,
+      "product_id": 8091,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 3112,
+      "product_id": 8092,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4439,
+      "product_id": 17210,
+      "version": "V1.0",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-21T06:00:31.000Z",
+      "updated_at": "2026-08-21T06:00:31.000Z"
+    },
+    {
+      "id": 3116,
+      "product_id": 8096,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 3081,
+      "product_id": 8060,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 2846,
+      "product_id": 7822,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 2885,
+      "product_id": 7862,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 2991,
+      "product_id": 7968,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4227,
+      "product_id": 14029,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 3084,
+      "product_id": 8063,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 2855,
+      "product_id": 7831,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4226,
+      "product_id": 14028,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 3068,
+      "product_id": 8047,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4773,
+      "product_id": 7961,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4849,
+      "product_id": 8066,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4814,
+      "product_id": 8019,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4882,
+      "product_id": 17257,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4785,
+      "product_id": 7979,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4500,
+      "product_id": 17288,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 4746,
+      "product_id": 7932,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 2996,
+      "product_id": 7973,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4852,
+      "product_id": 8073,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4868,
+      "product_id": 8097,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4792,
+      "product_id": 7988,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 3118,
+      "product_id": 8098,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4875,
+      "product_id": 17208,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4824,
+      "product_id": 8030,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4826,
+      "product_id": 8032,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4833,
+      "product_id": 8039,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4827,
+      "product_id": 8033,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 3020,
+      "product_id": 7997,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4091,
+      "product_id": 12270,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4851,
+      "product_id": 8072,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 3782,
+      "product_id": 9487,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 3884,
+      "product_id": 10102,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4126,
+      "product_id": 13073,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4400,
+      "product_id": 15988,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 3797,
+      "product_id": 9502,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 3795,
+      "product_id": 9500,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 5085,
+      "product_id": 9503,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:45.000Z",
+      "updated_at": "2026-10-07T03:10:45.000Z"
+    },
+    {
+      "id": 4915,
+      "product_id": 17362,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:43.000Z",
+      "updated_at": "2026-10-07T03:10:43.000Z"
+    },
+    {
+      "id": 4159,
+      "product_id": 13171,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4511,
+      "product_id": 17300,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 3787,
+      "product_id": 9492,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T07:06:13.000Z",
+      "updated_at": "2026-10-07T07:06:13.000Z"
+    },
+    {
+      "id": 3792,
+      "product_id": 9497,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T07:06:39.000Z",
+      "updated_at": "2026-10-07T07:06:39.000Z"
+    },
+    {
+      "id": 4167,
+      "product_id": 13187,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4424,
+      "product_id": 16039,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4425,
+      "product_id": 16040,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4166,
+      "product_id": 13186,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4907,
+      "product_id": 17330,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:43.000Z",
+      "updated_at": "2026-10-07T03:10:43.000Z"
+    },
+    {
+      "id": 4494,
+      "product_id": 17223,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 5099,
+      "product_id": 17400,
+      "version": "V1.0",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-15T02:11:57.000Z",
+      "updated_at": "2026-10-15T02:11:57.000Z"
+    },
+    {
+      "id": 4464,
+      "product_id": 17241,
+      "version": "V1.0",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-09-03T02:48:28.000Z",
+      "updated_at": "2026-09-03T02:48:28.000Z"
+    },
+    {
+      "id": 4512,
+      "product_id": 17301,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 4802,
+      "product_id": 8004,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4837,
+      "product_id": 8044,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4853,
+      "product_id": 8075,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4463,
+      "product_id": 17240,
+      "version": "V1.0",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-09-03T02:51:51.000Z",
+      "updated_at": "2026-09-03T02:51:51.000Z"
+    },
+    {
+      "id": 4490,
+      "product_id": 8088,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 4856,
+      "product_id": 8078,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4495,
+      "product_id": 17239,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T05:26:33.000Z",
+      "updated_at": "2026-10-07T05:26:33.000Z"
+    },
+    {
+      "id": 4491,
+      "product_id": 17220,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 5117,
+      "product_id": 17420,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-11-04T02:41:36.000Z",
+      "updated_at": "2026-11-04T02:41:36.000Z"
+    },
+    {
+      "id": 4175,
+      "product_id": 13205,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4233,
+      "product_id": 14037,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4231,
+      "product_id": 14035,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4869,
+      "product_id": 8099,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4232,
+      "product_id": 14036,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4230,
+      "product_id": 14034,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4466,
+      "product_id": 17242,
+      "version": "V1.0",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T06:14:01.000Z",
+      "updated_at": "2026-10-07T06:14:01.000Z"
+    },
+    {
+      "id": 4861,
+      "product_id": 8084,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 5080,
+      "product_id": 7956,
+      "version": "V1.2",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:45.000Z",
+      "updated_at": "2026-10-07T03:10:45.000Z"
+    },
+    {
+      "id": 5082,
+      "product_id": 7963,
+      "version": "V1.2",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:45.000Z",
+      "updated_at": "2026-10-07T03:10:45.000Z"
+    },
+    {
+      "id": 4510,
+      "product_id": 17299,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 4515,
+      "product_id": 17305,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:38.000Z",
+      "updated_at": "2026-10-07T03:10:38.000Z"
+    },
+    {
+      "id": 4910,
+      "product_id": 17333,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:43.000Z",
+      "updated_at": "2026-10-07T03:10:43.000Z"
+    },
+    {
+      "id": 4793,
+      "product_id": 7992,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4789,
+      "product_id": 7984,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4811,
+      "product_id": 8016,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 5118,
+      "product_id": 17422,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-11-04T02:45:37.000Z",
+      "updated_at": "2026-11-04T02:45:37.000Z"
+    },
+    {
+      "id": 4810,
+      "product_id": 8015,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4914,
+      "product_id": 17337,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:43.000Z",
+      "updated_at": "2026-10-07T03:10:43.000Z"
+    },
+    {
+      "id": 4791,
+      "product_id": 7986,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4809,
+      "product_id": 8014,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    },
+    {
+      "id": 4877,
+      "product_id": 17224,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 4864,
+      "product_id": 8087,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 5122,
+      "product_id": 17426,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-11-04T03:04:05.000Z",
+      "updated_at": "2026-11-04T03:04:05.000Z"
+    },
+    {
+      "id": 4834,
+      "product_id": 8040,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:42.000Z",
+      "updated_at": "2026-10-07T03:10:42.000Z"
+    },
+    {
+      "id": 3885,
+      "product_id": 10103,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4174,
+      "product_id": 13201,
+      "version": "A",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-08-12T00:13:26.000Z",
+      "updated_at": "2026-08-12T00:13:26.000Z"
+    },
+    {
+      "id": 4685,
+      "product_id": 7848,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:40.000Z",
+      "updated_at": "2026-10-07T03:10:40.000Z"
+    },
+    {
+      "id": 4804,
+      "product_id": 8008,
+      "version": "V1.1",
+      "status": 1,
+      "hasApprover": 1,
+      "approved_at": "2026-10-07T03:10:41.000Z",
+      "updated_at": "2026-10-07T03:10:41.000Z"
+    }
+  ]
+}

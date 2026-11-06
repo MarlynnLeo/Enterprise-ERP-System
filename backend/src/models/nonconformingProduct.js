@@ -239,11 +239,6 @@ class NonconformingProduct {
     });
 
     let query = `
-      SELECT
-        ncp.*,
-        COALESCE(m.code, ncp.material_code) as material_code,
-        ROUND((ncp.quantity / NULLIF(qi.quantity, 0)) * 100, 2) as unqualified_rate,
-        COUNT(*) OVER() as total_count
       FROM nonconforming_products ncp
       LEFT JOIN materials m ON ncp.material_id = m.id
       LEFT JOIN quality_inspections qi ON ncp.inspection_id = qi.id
@@ -290,18 +285,29 @@ class NonconformingProduct {
     }
 
     if (endDate) {
-      query += ' AND ncp.created_at <= ?';
+      query += ' AND ncp.created_at < DATE_ADD(?, INTERVAL 1 DAY)';
       queryParams.push(endDate);
     }
 
+    const filteredQuery = query;
     query = appendPaginationSQL(
-      `${query} ORDER BY ncp.created_at DESC`,
+      `SELECT ncp.*, COALESCE(m.code, ncp.material_code) AS material_code,
+        ROUND((ncp.quantity / NULLIF(qi.quantity, 0)) * 100, 2) AS unqualified_rate,
+        COUNT(*) OVER() AS total_count
+       ${query} ORDER BY ncp.created_at DESC`,
       pagination.limit,
       pagination.offset
     );
 
     const [rows] = await db.pool.query(query, queryParams);
-    const totalCount = rows.length > 0 ? parseInt(rows[0].total_count) : 0;
+    let totalCount = rows.length > 0 ? Number(rows[0].total_count) : 0;
+    if (!rows.length) {
+      const [counts] = await db.pool.query(
+        `SELECT COUNT(*) AS total ${filteredQuery}`,
+        queryParams
+      );
+      totalCount = Number(counts[0]?.total || 0);
+    }
 
     return {
       items: rows,
@@ -576,7 +582,7 @@ class NonconformingProduct {
     }
 
     if (endDate) {
-      query += ' AND created_at <= ?';
+      query += ' AND created_at < DATE_ADD(?, INTERVAL 1 DAY)';
       queryParams.push(endDate);
     }
 

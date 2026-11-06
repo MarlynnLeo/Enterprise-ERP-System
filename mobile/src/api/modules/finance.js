@@ -160,6 +160,26 @@ export const financeApi = {
     return api.post('/finance/ap/payments', data)
   },
 
+  getAPPaymentApprovals(params) {
+    return api.get('/finance/ap/payment-approvals', { params })
+  },
+
+  getAPPaymentApprovalById(id) {
+    return api.get(`/finance/ap/payment-approvals/${id}`)
+  },
+
+  createAPPaymentApproval(data) {
+    return api.post('/finance/ap/payment-approvals', data)
+  },
+
+  approveAPPaymentApproval(id, data) {
+    return api.post(`/finance/ap/payment-approvals/${id}/approve`, data)
+  },
+
+  rejectAPPaymentApproval(id, data) {
+    return api.post(`/finance/ap/payment-approvals/${id}/reject`, data)
+  },
+
   getAPAging(params) {
     return api.get('/finance/ap/aging', { params })
   },

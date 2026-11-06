@@ -13,6 +13,7 @@ let fixture;
 beforeEach(() => {
   jest.clearAllMocks();
   fixture = createFinanceListFixture();
+  fixture.exec("ALTER TABLE bank_accounts ADD COLUMN currency_code TEXT DEFAULT 'CNY'");
   const execute = async (sql, params = []) => [fixture.prepare(sql).all(...params)];
   db.pool.execute.mockImplementation(execute);
   db.pool.query.mockImplementation(execute);
@@ -98,7 +99,7 @@ test('bank scope is applied before paging and count while complete amounts and i
   expect(first.transactions.map(row => row.id)).toEqual([6, 5]);
   expect(second.transactions.map(row => row.id)).toEqual([4, 3]);
   expect(first.transactions[0]).toEqual(expect.objectContaining(rows[5]));
-  expect(first.transactions[0]).toEqual(expect.objectContaining({ related_invoice_number: 'AR-22', bank_name: '银行甲', account_name: '经营户', transaction_category: 'sales_income' }));
+  expect(first.transactions[0]).toEqual(expect.objectContaining({ related_invoice_number: 'AR-22', bank_name: '银行甲', account_name: '经营户', currency_code: 'CNY', transaction_category: 'sales_income' }));
   const beyond = await BankTransaction.getBankTransactions({ scopeClause: scoped }, 9, 2);
   expect(beyond.transactions).toEqual([]);
   expect(beyond.pagination.total).toBe(6);
@@ -108,7 +109,7 @@ test.each([['AR', 22, 'AR-22'], ['AP', 21, 'AP-21'], ['AR', 999, null], ['other'
   'bank page preserves %s invoice links and missing account records', async (type, id, number) => {
     seedBankTransaction(fixture, 1, { related_invoice_type: type, related_invoice_id: id, bank_account_id: 999 });
     const result = await BankTransaction.getBankTransactions();
-    expect(result.transactions).toEqual([expect.objectContaining({ id: 1, account_name: null, bank_name: null, related_invoice_number: number, amount: 113.01 })]);
+    expect(result.transactions).toEqual([expect.objectContaining({ id: 1, account_name: null, bank_name: null, currency_code: null, related_invoice_number: number, amount: 113.01 })]);
   }
 );
 

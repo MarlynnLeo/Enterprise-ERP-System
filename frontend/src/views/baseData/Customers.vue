@@ -54,20 +54,20 @@
     <!-- 统计信息 -->
     <div class="statistics-row">
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ stats.total || 0 }}</div>
-        <div class="stat-label">{{ $t('page.baseData.customers.totalCustomers') }}</div>
+        <div class="stat-value" :title="statsAvailable ? '' : $t('common.statisticsUnavailable')">{{ statsAvailable ? stats.total : '—' }}</div>
+        <div class="stat-label">{{ $t('page.baseData.customers.totalCustomers') }}（{{ $t('common.allDataScope') }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ stats.active || 0 }}</div>
-        <div class="stat-label">{{ $t('page.baseData.customers.activeCustomers') }}</div>
+        <div class="stat-value" :title="statsAvailable ? '' : $t('common.statisticsUnavailable')">{{ statsAvailable ? stats.active : '—' }}</div>
+        <div class="stat-label">{{ $t('page.baseData.customers.activeCustomers') }}（{{ $t('common.allDataScope') }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ stats.inactive || 0 }}</div>
-        <div class="stat-label">{{ $t('page.baseData.customers.inactiveCustomers') }}</div>
+        <div class="stat-value" :title="statsAvailable ? '' : $t('common.statisticsUnavailable')">{{ statsAvailable ? stats.inactive : '—' }}</div>
+        <div class="stat-label">{{ $t('page.baseData.customers.inactiveCustomers') }}（{{ $t('common.allDataScope') }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ stats.totalCredit || 0 }} {{ $t('common.currency') }}</div>
-        <div class="stat-label">{{ $t('page.baseData.customers.creditLimit') }}</div>
+        <div class="stat-value" :title="statsAvailable ? '' : $t('common.statisticsUnavailable')">{{ statsAvailable ? stats.totalCredit : '—' }} {{ $t('common.currency') }}</div>
+        <div class="stat-label">{{ $t('page.baseData.customers.creditLimit') }}（{{ $t('common.allDataScope') }}）</div>
       </el-card>
     </div>
 
@@ -221,6 +221,7 @@ import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import CustomerFormDialog from './components/CustomerFormDialog.vue';
 
 import { ref, reactive, onMounted, computed } from 'vue';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { baseDataApi } from '@/api/baseData';
 import { Plus, Edit, Delete, Download, Switch } from '@element-plus/icons-vue';
@@ -254,6 +255,8 @@ const {
 } = useListDetailNavigation(tableData);
 
 // 统计数据
+const statsAvailable = ref(false);
+const pageRequests = usePageRequestScope({ onResume: () => Promise.allSettled([fetchStats(), fetchData()]) });
 const stats = reactive({
   total: 0,
   active: 0,
@@ -307,14 +310,20 @@ const handleExport = async () => {
 
 // 获取统计数据（调用后端聚合接口，避免全量加载）
 const fetchStats = async () => {
+  const isCurrent = pageRequests.start('stats');
+  if (!isCurrent()) return;
+  statsAvailable.value = false;
   try {
     const response = await baseDataApi.getCustomerStats();
+    if (!isCurrent()) return;
     const data = parseResponseData(response, {});
-    stats.total = data.total || 0;
-    stats.active = data.active || 0;
-    stats.inactive = data.inactive || 0;
+    stats.total = Number(data.total) || 0;
+    stats.active = Number(data.active) || 0;
+    stats.inactive = Number(data.inactive) || 0;
     stats.totalCredit = parseFloat(data.totalCredit || 0).toFixed(2);
+    statsAvailable.value = true;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取客户统计数据失败:', error);
   }
 };

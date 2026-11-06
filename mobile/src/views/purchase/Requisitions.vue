@@ -125,7 +125,7 @@
 </template>
 
 <script setup>
-  import { ref, reactive, computed, onMounted } from 'vue'
+  import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,
@@ -143,6 +143,7 @@
   import { useAuthStore } from '@/stores/auth'
   import { canViewMaterialPrices, formatMaskedPrice } from '@/utils/priceVisibility'
   import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { getAiBusinessHandoff, getAiBusinessFilterParams, watchAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 
   const authStore = useAuthStore()
   const canViewPrice = computed(() => canViewMaterialPrices((code) => authStore.hasPermission(code)))
@@ -151,7 +152,9 @@
   const formatDate = (d) => (d ? dayjs(d).format('YYYY-MM-DD') : '—')
 
   const router = useRouter()
-  const searchValue = ref('')
+  let handoff = getAiBusinessHandoff(router.currentRoute?.value?.query)
+  let handoffFilters = getAiBusinessFilterParams(handoff)
+  const searchValue = ref(handoff.keyword || handoff.requisitionNo || '')
   const refreshing = ref(false)
   const loading = ref(false)
   const finished = ref(false)
@@ -166,11 +169,12 @@
     { label: '待提交', value: 'submitted' },
     { label: '已生成订单', value: 'completed' }
   ]
+  activeTab.value = Math.max(0, statusTabs.findIndex(tab => tab.value === handoff.status))
 
   // 分页参数
   const pagination = reactive({
-    page: 1,
-    limit: 20,
+    page: handoff.page,
+    limit: handoff.pageSize,
     total: 0
   })
 
@@ -220,35 +224,42 @@
   }
 
   // 加载申请单列表
+  let listRequest = 0
+  onBeforeUnmount(() => { listRequest++ })
   const loadRequisitionList = async () => {
+    const request = ++listRequest
 
     loading.value = true
     try {
       const params = {
+        ...handoffFilters,
         page: pagination.page,
         pageSize: pagination.limit,
         requisitionNo: searchValue.value || undefined,
+        keyword: searchValue.value || undefined,
         status: statusTabs[activeTab.value].value || undefined
       }
 
       const response = await purchaseApi.getRequisitions(params)
+      if (request !== listRequest) return
 
       if (response.data && (response.data.list || response.data.items || response.data.rows)) {
         const dataItems = response.data.list || response.data.items || response.data.rows
         requisitionList.value = [...requisitionList.value, ...dataItems]
         pagination.total = response.data.total || 0
-        finished.value = requisitionList.value.length >= pagination.total
+        finished.value = (pagination.page - 1) * pagination.limit + dataItems.length >= pagination.total || dataItems.length === 0
       } else {
         finished.value = true
       }
 
       pagination.page++
     } catch (error) {
+      if (request !== listRequest) return
       console.error('获取采购申请列表失败:', error)
       showToast('获取采购申请列表失败')
       finished.value = true
     } finally {
-      loading.value = false
+      if (request === listRequest) loading.value = false
     }
   }
 
@@ -316,6 +327,17 @@
 
   onMounted(() => {
     loadRequisitionList()
+  })
+  watchAiBusinessHandoff(router, next => {
+    handoff = next
+    handoffFilters = getAiBusinessFilterParams(next)
+    searchValue.value = next.keyword || next.requisitionNo || ''
+    activeTab.value = Math.max(0, statusTabs.findIndex(tab => tab.value === next.status))
+    requisitionList.value = []
+    pagination.page = next.page
+    pagination.limit = next.pageSize
+    finished.value = false
+    void loadRequisitionList()
   })
 </script>
 

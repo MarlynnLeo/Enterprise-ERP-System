@@ -6,7 +6,7 @@ import { backendApiResponse } from './helpers/backendResponseFixture'
 import { clickButton, fillField, financeDirectives, financeStubs } from './helpers/financeFormHarness'
 
 const state = vi.hoisted(() => ({
-  api: Object.fromEntries(['getReports', 'getReportById', 'getStatistics', 'createReport', 'updateReport', 'aiAnalyze'].map(name => [name, vi.fn()])),
+  api: Object.fromEntries(['getReports', 'getReportById', 'getStatistics', 'createReport', 'updateReport', 'aiAnalyze', 'reviewReport'].map(name => [name, vi.fn()])),
   confirm: vi.fn(), message: Object.fromEntries(['success', 'error', 'warning'].map(name => [name, vi.fn()])),
 }))
 vi.mock('@/api/quality', () => ({ eightDReportApi: state.api }))
@@ -326,5 +326,156 @@ describe('8D AI 功能复审回归 F5–F7', () => {
     await flushPromises()
     expect(state.message.success).not.toHaveBeenCalled()
     expect(state.message.error).not.toHaveBeenCalled()
+  })
+})
+
+describe('8D 编辑身份与人员告警', () => {
+  const editResponse = (id, extra = {}) => backendApiResponse({ id, report_no: `8D-${id}`, ...reportFields(),
+    title: `报告-${id}`, status: 'in_progress', current_phase: 'd1_d3', initiated_by: '李四', owner: '张三', ...extra })
+  test('A then B late detail responses cannot fill A content into B', async () => {
+    await open()
+    const first = deferred(), second = deferred()
+    state.api.getReportById.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const loadA = wrapper.vm.handleEdit({ id: 81 })
+    const loadB = wrapper.vm.handleEdit({ id: 82 })
+    second.resolve(editResponse(82))
+    await loadB
+    first.resolve(editResponse(81))
+    await loadA
+    await flushPromises()
+    expect(wrapper.vm.formData.title).toBe('报告-82')
+    expect(wrapper.vm.editingReportId).toBe(82)
+    expect(state.api.getReportById.mock.calls[0][1].signal.aborted).toBe(true)
+  })
+
+  test('closing an edit load and creating a new draft suppresses its late data', async () => {
+    await open()
+    const pending = deferred()
+    state.api.getReportById.mockReturnValueOnce(pending.promise)
+    const load = wrapper.vm.handleEdit({ id: 81 })
+    await flushPromises()
+    wrapper.vm.formDialogVisible = false
+    await flushPromises()
+    await wrapper.vm.handleCreate()
+    wrapper.vm.formData.title = '新的质量问题'
+    pending.resolve(editResponse(81))
+    await load
+    expect(wrapper.vm.formData.title).toBe('新的质量问题')
+    expect(wrapper.vm.isEdit).toBe(false)
+    expect(wrapper.vm.editingReportId).toBeNull()
+  })
+
+  test('newly loaded records reset missing optional chapter values', async () => {
+    await open()
+    state.api.getReportById.mockResolvedValueOnce(editResponse(81))
+    await wrapper.vm.handleEdit({ id: 81 })
+    state.api.getReportById.mockResolvedValueOnce(backendApiResponse({ id: 82, title: '另一项质量问题', status: 'draft', current_phase: 'draft' }))
+    await wrapper.vm.handleEdit({ id: 82 })
+    expect(wrapper.vm.formData.d4RootCause).toBe('')
+    expect(wrapper.vm.formData.d1TeamMembersStr).toBe('')
+    expect(wrapper.vm.formData.d6VerificationResult).toBe('pending')
+  })
+
+  test('duplicate saves during form validation keep one captured report identity', async () => {
+    await open()
+    state.api.getReportById.mockResolvedValueOnce(editResponse(81))
+    await wrapper.vm.handleEdit({ id: 81 })
+    await flushPromises()
+    const validation = deferred()
+    vi.spyOn(wrapper.vm.formRef, 'validate').mockReturnValue(validation.promise)
+    const firstSave = wrapper.vm.submitForm()
+    const secondSave = wrapper.vm.submitForm()
+    await wrapper.vm.handleEdit({ id: 82 })
+    validation.resolve(true)
+    await Promise.all([firstSave, secondSave])
+    expect(state.api.updateReport).toHaveBeenCalledOnce()
+    expect(state.api.updateReport).toHaveBeenCalledWith(81, expect.objectContaining({ title: '报告-81' }))
+  })
+
+  test('same approved chapters preserve their completion dates in a whole-form save', async () => {
+    await open()
+    state.api.getReportById.mockResolvedValueOnce(editResponse(81, { current_phase: 'd8', d1_completed_at: '2026-10-20 10:00:00',
+      d4_completed_at: '2026-10-28 10:00:00', d6_verification_result: 'pass', d6_implementation_results: '实际复检记录' }))
+    await wrapper.vm.handleEdit({ id: 81 })
+    await wrapper.vm.submitForm()
+    const payload = state.api.updateReport.mock.calls[0][1]
+    expect(payload.d1CompletedAt).toBe('2026-10-20 10:00:00')
+    expect(payload.d4CompletedAt).toBe('2026-10-28 10:00:00')
+    expect(payload.d6VerificationResult).toBe('pass')
+  })
+
+  test('empty-roster warnings remain visible after the AI dialog closes', async () => {
+    state.api.aiAnalyze.mockResolvedValueOnce(backendApiResponse({ success: true,
+      data: { ...reportFields(), d1_team_leader: '', d1_team_members: [] },
+      warnings: ['当前没有可用的部门负责人名单，D1团队请按实际人员补齐。'] }))
+    await open()
+    await openAi()
+    await clickButton(aiDialog(), '开始生成')
+    expect(wrapper.text()).toContain('当前没有可用的部门负责人名单，D1团队请按实际人员补齐。')
+    expect(wrapper.vm.formData.d1TeamLeader).toBe('')
+    expect(wrapper.find('[data-dialog="AI智能分析生成"]').exists()).toBe(false)
+  })
+
+  test('AI updates editable corrective chapters without overwriting approved D1-D3 facts', async () => {
+    await open()
+    state.api.getReportById.mockResolvedValueOnce(editResponse(81, { current_phase: 'd4_d7', d2_problem_description: '已初审确认的原始问题事实' }))
+    await wrapper.vm.handleEdit({ id: 81 })
+    await wrapper.vm.openAiDialog()
+    await flushPromises()
+    await fillField(aiDialog(), '问题描述', '重新分析整改方法，同时保留已审核问题事实。')
+    await clickButton(aiDialog(), '开始生成')
+    expect(wrapper.vm.formData.d2ProblemDescription).toBe('已初审确认的原始问题事实')
+    expect(wrapper.vm.formData.d4RootCause).toBe(reportFields().d4_root_cause)
+    expect(wrapper.vm.formData.d6VerificationResult).toBe('pending')
+  })
+
+  test('unmount cancels an active edit load and suppresses its late notifications', async () => {
+    await open()
+    const pending = deferred()
+    state.api.getReportById.mockReturnValueOnce(pending.promise)
+    const loading = wrapper.vm.handleEdit({ id: 81 })
+    const signal = state.api.getReportById.mock.calls[0][1].signal
+    wrapper.unmount(); wrapper = null
+    expect(signal.aborted).toBe(true)
+    pending.resolve(editResponse(81))
+    await loading
+    expect(state.message.error).not.toHaveBeenCalled()
+    expect(state.message.success).not.toHaveBeenCalled()
+  })
+
+  test('saving A blocks an edit switch and keeps the request bound to A', async () => {
+    await open()
+    state.api.getReportById.mockResolvedValueOnce(editResponse(81))
+    await wrapper.vm.handleEdit({ id: 81 })
+    await flushPromises()
+    const pending = deferred()
+    state.api.updateReport.mockReturnValueOnce(pending.promise)
+    const saving = wrapper.vm.submitForm()
+    await flushPromises()
+    expect(state.api.updateReport).toHaveBeenCalledWith(81, expect.objectContaining({ title: '报告-81' }))
+    await wrapper.vm.handleEdit({ id: 82 })
+    expect(state.api.getReportById).toHaveBeenCalledOnce()
+    expect(wrapper.vm.editingReportId).toBe(81)
+    pending.resolve(backendApiResponse(null))
+    await saving
+    expect(state.message.success).toHaveBeenCalledWith('更新成功')
+  })
+
+  test('manual review snapshots its decision and prevents switching to another report while submitting', async () => {
+    await open()
+    await clickButton(form(), '取消')
+    wrapper.vm.handleReview({ id: 81, status: 'review', currentPhase: 'd1_d3' })
+    wrapper.vm.reviewForm.approved = false
+    wrapper.vm.reviewForm.comments = '请补齐检验依据'
+    const pending = deferred()
+    state.api.reviewReport.mockReturnValueOnce(pending.promise)
+    const review = wrapper.vm.submitReview()
+    wrapper.vm.handleReview({ id: 82, status: 'review', currentPhase: 'd4_d7' })
+    wrapper.vm.reviewForm.approved = true
+    expect(state.api.reviewReport).toHaveBeenCalledWith(81, { approved: false, comments: '请补齐检验依据' })
+    expect(wrapper.vm.currentRow.id).toBe(81)
+    pending.resolve(backendApiResponse(null))
+    await review
+    expect(state.message.success).toHaveBeenCalledWith('已驳回')
   })
 })

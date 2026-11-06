@@ -101,6 +101,10 @@ export const systemApi = {
     return api.get('/system/business-types/dictionary')
   },
 
+  reportClientError(data) {
+    return api.post('/system/client-errors', data)
+  },
+
   // ==================== 通知管理 ====================
   getNotifications(params) {
     return api.get('/system/notifications', { params })

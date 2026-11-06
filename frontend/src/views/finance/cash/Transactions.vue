@@ -666,7 +666,7 @@
           <el-col :span="12">
             <el-form-item label="交易分类" prop="category">
               <el-select v-model="transactionForm.category" placeholder="请选择分类" class="w-full">
-                <el-option-group v-if="transactionForm.type === 'income'" label="收入类别">
+                <el-option-group v-if="transactionCategoryGroup === 'income'" label="收入类别">
                   <el-option
                     v-for="cat in bankConfig.transactionCategories?.income || []"
                     :key="cat.value"
@@ -674,7 +674,7 @@
                     :value="cat.value"
                   />
                 </el-option-group>
-                <el-option-group v-if="transactionForm.type === 'expense'" label="支出类别">
+                <el-option-group v-if="transactionCategoryGroup === 'expense'" label="支出类别">
                   <el-option
                     v-for="cat in bankConfig.transactionCategories?.expense || []"
                     :key="cat.value"
@@ -682,7 +682,7 @@
                     :value="cat.value"
                   />
                 </el-option-group>
-                <el-option-group v-if="transactionForm.type === 'transfer'" label="转账类别">
+                <el-option-group v-if="transactionCategoryGroup === 'transfer'" label="转账类别">
                   <el-option
                     v-for="cat in bankConfig.transactionCategories?.transfer || []"
                     :key="cat.value"
@@ -1034,7 +1034,7 @@ import { createFinanceBatchActions } from '@/views/finance/composables/financeBa
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { formatLocalDate, formatDisplayDate as formatDate } from '@/utils/format';
-import { parsePaginatedData, parseListData, parseDataObject } from '@/utils/responseParser';
+import { parsePaginatedData, parseListData, parseDataObject, parseResponseData } from '@/utils/responseParser';
 import { ref, reactive, onMounted, nextTick, computed } from 'vue';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -1156,6 +1156,7 @@ const searchForm = reactive({
 const transactionForm = reactive({
   id: null,
   type: 'income',
+  originalTransactionType: '',
   transactionDate: formatLocalDate(new Date()),
   accountId: null,
   targetAccountId: null,
@@ -1167,6 +1168,7 @@ const transactionForm = reactive({
   referenceNumber: '',
   transactionNumber: '',
 });
+const transactionCategoryGroup = computed(() => mapTransactionTypeToFrontend(transactionForm.type));
 // 表单验证规则
 const transactionRules = {
   type: [{ required: true, message: '请选择交易类型', trigger: 'change' }],
@@ -1507,6 +1509,7 @@ const handleEdit = async (row) => {
     Object.assign(transactionForm, {
       id: transaction.id,
       type: mapTransactionTypeToFrontend(transaction.transactionType),
+      originalTransactionType: transaction.transactionType,
       transactionDate: transaction.transactionDate,
       accountId: transaction.bankAccountId,
       amount: Number(transaction.amount),
@@ -1529,6 +1532,7 @@ const handleEdit = async (row) => {
 const resetTransactionForm = () => {
   transactionForm.id = null;
   transactionForm.type = 'income';
+  transactionForm.originalTransactionType = '';
   transactionForm.transactionDate = formatLocalDate(new Date());
   transactionForm.accountId = null;
   transactionForm.targetAccountId = null;
@@ -1585,13 +1589,19 @@ const saveTransaction = async () => {
   try {
     const valid = await transactionFormRef.value.validate().catch(() => false);
     if (!valid) return;
+    const transactionType = mapTransactionType(transactionForm.type, transactionForm.originalTransactionType);
+    const isNewTransfer = transactionForm.type === 'transfer' && !transactionForm.id;
+    if (!isNewTransfer && !['存款', '取款', '转入', '转出', '利息', '费用'].includes(transactionType)) {
+      ElMessage.warning('请选择明确的银行收支类型');
+      return;
+    }
     if (!transactionForm.transactionNumber) {
       transactionForm.transactionNumber = `TX${Date.now()}${crypto.randomUUID().slice(0, 8)}`;
     }
     const data = {
       bankAccountId: transactionForm.accountId,
       transactionDate: formatDate(transactionForm.transactionDate),
-      transactionType: mapTransactionType(transactionForm.type),
+      transactionType,
       transactionNumber: transactionForm.transactionNumber,
       amount: Number(transactionForm.amount),
       description: transactionForm.description.trim(),
@@ -1629,13 +1639,29 @@ const saveTransaction = async () => {
   }
 };
 // 映射交易类型到后端支持的类型
-const mapTransactionType = (type) => {
+const mapTransactionType = (type, originalType = '') => {
   const typeMap = {
     income: '存款',
+    deposit: '存款',
+    收入: '存款',
     expense: '取款',
+    withdrawal: '取款',
+    支出: '取款',
+    transfer_in: '转入',
+    transfer_out: '转出',
+    interest: '利息',
+    fee: '费用',
     transfer: '转账',
   };
-  return typeMap[type] || type;
+  const original = typeof originalType === 'string' ? originalType.trim() : '';
+  const canonicalOriginal = typeMap[original.toLowerCase()] || original;
+  if (
+    ['income', 'expense'].includes(type) &&
+    ['存款', '取款', '转入', '转出', '利息', '费用'].includes(canonicalOriginal) &&
+    mapTransactionTypeToFrontend(canonicalOriginal) === type
+  ) return canonicalOriginal;
+  const value = typeof type === 'string' ? type.trim() : '';
+  return typeMap[value.toLowerCase()] || value;
 };
 // 映射后端交易类型到前端类型
 const mapTransactionTypeToFrontend = (backendType) => {
@@ -1661,7 +1687,8 @@ const mapTransactionTypeToFrontend = (backendType) => {
     fee: 'expense',
   };
 
-  return typeMap[backendType] || 'income'; // 默认为收入类型
+  const value = typeof backendType === 'string' ? backendType.trim() : '';
+  return typeMap[value.toLowerCase()] || value;
 };
 // 从描述中提取交易分类
 // 从描述中提取支付方式
@@ -1987,53 +2014,65 @@ const printBankStatement = async () => {
       params.endDate = searchForm.dateRange[1];
     }
     const response = await financeApi.bankTransactions.getPrintData(params);
-    // 使用统一的响应解析工具
-    const { list: printData } = parsePaginatedData(response, { enableLog: false });
-    // 获取账户信息
-    const selectedAccount = accountOptions.value.find((acc) => acc.id === searchForm.accountId);
-    const accountName = selectedAccount ? selectedAccount.accountName : '全部账户';
-    const accountNumber = selectedAccount ? selectedAccount.accountNumber : '';
-    // 打印数据 API 已 camel
-    const sortedData = [...printData].sort(
-      (a, b) => new Date(a.transactionDate) - new Date(b.transactionDate)
-    );
-    const incomeTypes = new Set(['存款', '转入', 'deposit', 'income']);
-    const expenseTypes = new Set(['取款', '转出', 'withdrawal', 'expense']);
-    let runningBalance = 0;
+    const printReport = parseResponseData(response, {});
+    if (!Array.isArray(printReport.list) || !['account_balance', 'selected_net'].includes(printReport.balanceMode) || !printReport.summary) {
+      throw new Error('银行打印数据未提供有效汇总，请稍后重试');
+    }
+    const printData = printReport.list;
+    const summary = printReport.summary;
+    const hasAccountBalance = printReport.balanceMode === 'account_balance';
+    const currencyTotals = Array.isArray(summary.totalsByCurrency) ? summary.totalsByCurrency : [];
+    const isMultiCurrency = currencyTotals.length > 1;
+    const formatAmount = (value) => {
+      if (value == null || String(value).trim() === '' || !Number.isFinite(Number(value))) return '—';
+      return Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    };
+    const formatTotals = (field) => currencyTotals.length
+      ? currencyTotals.map((entry) => `${entry.currencyCode || '未知币种'} ${formatAmount(entry[field])}`).join('；')
+      : formatAmount(summary[field]);
+    const unknownDirectionCount = currencyTotals.reduce((total, entry) => total + (Number(entry.unknownDirectionCount) || 0), 0);
+    const account = printReport.account;
+    const currencyLabel = summary.currencyCode || account?.currencyCode || (isMultiCurrency ? '多币种，分别汇总' : '币种未提供');
+    const scopeLabel = hasAccountBalance
+      ? `账户日记账；期初余额：${formatAmount(summary.openingBalance)}`
+      : '当前筛选流水；账户余额暂不可用';
+    const unknownLabel = unknownDirectionCount ? `；含${unknownDirectionCount}笔未识别收支，仅汇总已识别流水` : '';
+    const accountName = `${account?.accountName || '全部账户'}（${currencyLabel}；${scopeLabel}${unknownLabel}）`;
+    const accountNumber = account?.accountNumber || '';
 
-    const items = sortedData.map((item, index) => {
-      const amount = Number(item.amount) || 0;
-      const isIncome = incomeTypes.has(item.transactionType);
-      runningBalance += isIncome ? amount : -amount;
-
+    const items = printData.map((item, index) => {
+      const formatRowAmount = (amount) => isMultiCurrency
+        ? `${item.currencyCode || '未知币种'} ${formatAmount(amount)}`
+        : formatAmount(amount);
+      const unknownDescription = item.direction === 'unknown'
+        ? `（未识别收支：${item.transactionType || '空值'}；原金额：${item.currencyCode || '未知币种'} ${formatAmount(item.amount)}）`
+        : '';
       return {
         index: index + 1,
         transactionDate: item.transactionDate,
         counterparty: item.relatedParty || '',
         referenceNumber: item.referenceNumber || '',
-        description: item.description || '',
-        incomeAmount: isIncome ? amount.toLocaleString('zh-CN', { minimumFractionDigits: 2 }) : '-',
-        expenseAmount: !isIncome
-          ? amount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })
-          : '-',
-        balance: runningBalance.toLocaleString('zh-CN', { minimumFractionDigits: 2 }),
+        description: `${item.description || ''}${unknownDescription}`,
+        incomeAmount: item.direction === 'income' ? formatRowAmount(item.incomeAmount) : '-',
+        expenseAmount: item.direction === 'expense' ? formatRowAmount(item.expenseAmount) : '-',
+        balance: hasAccountBalance ? formatRowAmount(item.balance) : '—',
       };
     });
-
-    const totalIncome = sortedData
-      .filter((item) => incomeTypes.has(item.transactionType))
-      .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-    const totalExpense = sortedData
-      .filter((item) => expenseTypes.has(item.transactionType))
-      .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 
     const html = await printService.generateByDefaultTemplate('finance', 'bank_statement', {
       accountName,
       accountNumber,
       printDate: new Date().toLocaleDateString('zh-CN'),
-      totalIncome: totalIncome.toLocaleString('zh-CN', { minimumFractionDigits: 2 }),
-      totalExpense: totalExpense.toLocaleString('zh-CN', { minimumFractionDigits: 2 }),
-      finalBalance: runningBalance.toLocaleString('zh-CN', { minimumFractionDigits: 2 }),
+      totalIncome: formatTotals('totalIncome'),
+      totalExpense: formatTotals('totalExpense'),
+      finalBalance: hasAccountBalance
+        ? formatAmount(summary.closingBalance)
+        : `—（筛选净额：${formatTotals('selectedNetAmount')}）`,
+      openingBalance: hasAccountBalance ? formatAmount(summary.openingBalance) : '—',
+      selectedNetAmount: formatTotals('selectedNetAmount'),
+      startDate: summary.startDate || '',
+      endDate: summary.endDate || '',
+      balanceMode: printReport.balanceMode,
       items,
     });
 

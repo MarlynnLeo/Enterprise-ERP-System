@@ -8,16 +8,37 @@
     <header class="ai-result-header">
       <h4>{{ panel.title }}</h4>
       <span :class="['ai-result-status', panel.state.tone]">{{ panel.state.label }}</span>
+      <button
+        v-if="workbenchFallbackActions[panelIndex]"
+        type="button"
+        class="ai-result-action ai-workbench-document-action"
+        @click="$emit('navigate', workbenchFallbackActions[panelIndex].route)"
+      >查看单据 →</button>
     </header>
     <p v-if="panel.error" class="ai-result-error" role="status">{{ panel.error }}</p>
     <template v-if="!panel.error || panel.tables.length">
       <p v-if="panel.message && !panel.error">{{ panel.message }}</p>
+      <AiAgentBomResult
+        v-if="panel.bom"
+        :card="panel.bom"
+        :mode="mode"
+        :actions="panel.actions"
+        :show-navigation="showNavigationActions"
+        :show-workbench="showWorkbench && mode !== 'workbench' && panels.length === 1"
+        @navigate="$emit('navigate', $event)"
+        @workbench="$emit('workbench')"
+      />
+      <template v-else>
       <dl v-if="panel.facts.length" class="ai-result-metrics">
         <div v-for="(fact, factIndex) in panel.facts" :key="factIndex">
           <dt>{{ fact.label }}</dt>
           <dd>{{ fact.value }}</dd>
         </div>
       </dl>
+      <div v-if="identifierActionsVisible && panel.identifier" class="ai-result-actions ai-identifier-actions">
+        <button type="button" class="ai-result-action" :aria-label="`复制${panel.identifierLabel} ${panel.identifier}`" @click="copyIdentifier(panel.identifier, panel.identifierLabel)">复制{{ panel.identifierLabel }}</button>
+        <button type="button" class="ai-result-action" :aria-label="`填入下一问 ${panel.identifier}`" :disabled="!canOperate" @click="$emit('select-candidate', panel.identifier)">填入下一问</button>
+      </div>
       <div v-for="(table, tableIndex) in panel.tables" :key="tableIndex" class="ai-result-table">
         <h5 v-if="panel.tables.length > 1 || table.title !== '明细'">{{ table.title }}</h5>
         <div v-if="table.rows.length" class="ai-result-table-wrap">
@@ -26,7 +47,7 @@
               <tr>
                 <th v-for="column in table.columns" :key="column">{{ fieldLabel(column) }}</th>
                 <th v-if="table.hasDetails">详情</th>
-                <th v-if="table.hasActions">业务单据</th>
+                <th v-if="showRowActions && table.hasActions">业务单据</th>
                 <th v-if="table.candidates">选择编码</th>
               </tr>
             </thead>
@@ -34,6 +55,10 @@
               <tr v-for="(row, rowIndex) in visibleRows(table, panelIndex, tableIndex)" :key="rowIndex">
                 <td v-for="column in table.columns" :key="column">
                   {{ cellValue(row.values[column], column) }}
+                  <div v-if="identifierActionsVisible && row.identifier && column === table.columns[0] && !table.candidates" class="ai-result-actions ai-identifier-actions">
+                    <button type="button" class="ai-result-action" :aria-label="`复制${row.identifierLabel} ${row.identifier}`" @click="copyIdentifier(row.identifier, row.identifierLabel)">复制{{ row.identifierLabel }}</button>
+                    <button type="button" class="ai-result-action" :aria-label="`填入下一问 ${row.identifier}`" :disabled="!canOperate" @click="$emit('select-candidate', row.identifier)">填入下一问</button>
+                  </div>
                 </td>
                 <td v-if="table.hasDetails">
                   <details v-if="row.hasDetails" class="ai-row-details">
@@ -51,17 +76,30 @@
                       :title="nested.title"
                       :mode="mode"
                       :depth="depth + 1"
+                      :show-navigation="showNavigationActions"
+                      :show-identifier-actions="false"
+                      :allow-row-actions="allowRowActions"
+                      :can-operate="canOperate"
+                      :editable-routes="editableRoutes"
+                      :operation-states="operationStates"
+                      @navigate="$emit('navigate', $event)"
+                      @edit="$emit('edit', $event)"
+                      @select-candidate="$emit('select-candidate', $event)"
+                      @confirm="$emit('confirm', $event)"
+                      @recover="$emit('recover', $event)"
                     />
                   </details>
                 </td>
-                <td v-if="table.hasActions">
+                <td v-if="showRowActions && table.hasActions">
                   <button
                     v-if="row.action"
                     type="button"
                     class="ai-result-action"
-                    @click="$emit('navigate', row.action)"
+                    :class="{ 'ai-result-row-edit': isEditableAction(row.action) }"
+                    :disabled="isEditableAction(row.action) && !canOperate"
+                    @click="handleRowAction(row.action)"
                   >
-                    打开单据 →
+                    {{ isEditableAction(row.action) ? '编辑明细' : mode === 'workbench' ? '查看单据 →' : '打开单据 →' }}
                   </button>
                 </td>
                 <td v-if="table.candidates">
@@ -78,7 +116,7 @@
           </table>
         </div>
         <p v-else class="ai-result-note">当前查询未返回明细记录。</p>
-        <nav v-if="table.rows.length > TABLE_PAGE_SIZE" class="ai-result-actions" aria-label="查询明细分页">
+        <nav v-if="table.rows.length > TABLE_PAGE_SIZE" class="ai-result-actions ai-result-pagination" aria-label="查询明细分页">
           <button type="button" class="ai-result-action ai-table-previous"
             :disabled="tablePage(panelIndex, tableIndex) === 1"
             @click="changePage(panelIndex, tableIndex, -1)">上一页</button>
@@ -89,7 +127,7 @@
         </nav>
         <p v-if="table.candidates" class="ai-result-note">请使用编码区分同名物料；选择只会填写下一条问题。</p>
       </div>
-      <div v-if="panel.actions.length" class="ai-result-actions">
+      <div v-if="showNavigationActions && panel.actions.length" class="ai-result-actions">
         <button
           v-for="(action, actionIndex) in panel.actions"
           :key="actionIndex"
@@ -100,6 +138,7 @@
           {{ action.label }} →
         </button>
       </div>
+      </template>
       <p v-if="panel.note" class="ai-result-note">{{ panel.note }}</p>
     </template>
     <div v-if="panel.operation" class="ai-operation-receipt">
@@ -109,16 +148,19 @@
       <p v-if="panel.operation.preview && panel.operation.confirmable" class="ai-result-note">
         该变更尚未执行。请核对上述业务内容后确认提交。
       </p>
-      <p v-if="panel.operation.status.outcome === 'unknown'" class="ai-result-note">
+      <p v-if="panel.operation.notExecuted" class="ai-result-note">
+        本次操作已确定未执行。
+      </p>
+      <p v-if="!panel.operation.notExecuted && panel.operation.status.outcome === 'unknown'" class="ai-result-note">
         执行结果尚未确认，请先核对原操作结果。
       </p>
       <p v-if="panel.operation.expired" class="ai-result-error" role="status">
         预览已过期，请重新生成并核对。
       </p>
-      <p v-if="panel.operation.status.error" class="ai-result-error" role="status">
+      <p v-if="!panel.operation.notExecuted && panel.operation.status.error" class="ai-result-error" role="status">
         {{ panel.operation.status.error }}
       </p>
-      <div class="ai-result-actions">
+      <div v-if="!panel.operation.notExecuted && panel.operation.preview" class="ai-result-actions">
         <button
           v-if="panel.operation.preview"
           type="button"
@@ -128,23 +170,11 @@
         >
           {{ panel.operation.status.busy ? '正在处理…' : '确认提交' }}
         </button>
-        <button
-          type="button"
-          class="ai-result-action ai-operation-recover"
-          :disabled="
-            !canOperate ||
-            panel.operation.status.busy ||
-            panel.operation.status.outcome === 'unavailable'
-          "
-          @click="$emit('recover', panel.operation.id)"
-        >
-          {{ panel.operation.status.busy ? '正在核对…' : '核对结果' }}
-        </button>
       </div>
     </div>
   </section>
   <button
-    v-if="showWorkbench && panels.length"
+    v-if="showWorkbench && mode !== 'workbench' && panels.length && !(panels.length === 1 && panels[0].bom)"
     type="button"
     class="ai-result-action ai-workbench-action"
     @click="$emit('workbench')"
@@ -155,12 +185,15 @@
 
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue';
+import { ElMessage } from 'element-plus';
 import {
   formatToolDisplayName,
   getToolExecutionState,
   getWebAiToolRoute,
+  isMutationTool,
 } from '@/utils/aiAgentPresentation';
-import { isAiOperationId, isAiOperationPreview } from '@/utils/aiOperationProtocol';
+import { isAiOperationId, isAiOperationNotExecuted, isAiOperationPreview } from '@/utils/aiOperationProtocol';
+import AiAgentBomResult, { normalizeAiAgentBomResult } from './AiAgentBomResult.vue';
 
 defineOptions({ name: 'AiAgentResult' });
 const props = defineProps({
@@ -171,10 +204,34 @@ const props = defineProps({
   mode: { type: String, default: 'message' },
   depth: { type: Number, default: 0 },
   showWorkbench: { type: Boolean, default: false },
+  showNavigation: { type: Boolean, default: true },
+  showIdentifierActions: { type: Boolean, default: true },
+  allowRowActions: { type: Boolean, default: true },
+  editableRoutes: { type: Array, default: () => [] },
   operationStates: { type: Object, default: () => ({}) },
   canOperate: { type: Boolean, default: false },
 });
-defineEmits(['navigate', 'workbench', 'confirm', 'recover', 'select-candidate']);
+const emit = defineEmits(['navigate', 'workbench', 'confirm', 'recover', 'select-candidate', 'edit']);
+
+const identifierActionsVisible = computed(() =>
+  props.showIdentifierActions && props.mode !== 'workbench' && !props.showWorkbench
+);
+const showNavigationActions = computed(() =>
+  props.showNavigation && props.mode !== 'workbench' && !props.showWorkbench
+);
+const showRowActions = computed(() =>
+  props.allowRowActions && (props.mode === 'workbench' || showNavigationActions.value)
+);
+const isEditableAction = (action) =>
+  props.mode === 'workbench' && props.editableRoutes.includes(action?.path);
+const handleRowAction = (action) => {
+  if (!action) return;
+  if (isEditableAction(action)) {
+    if (props.canOperate) emit('edit', action);
+    return;
+  }
+  emit('navigate', action);
+};
 
 const TABLE_PAGE_SIZE = 25;
 const tablePages = ref({});
@@ -191,6 +248,25 @@ const candidateCode = (value) => {
   return typeof code === 'string' ? code.trim() : '';
 };
 watch(() => props.result, () => { tablePages.value = {}; }, { deep: true });
+const businessIdentifier = (value = {}, path = '') => {
+  if (!value || typeof value !== 'object') return '';
+  const record = Object.fromEntries(Object.entries(value).map(([key, item]) => [camelKey(key), item]));
+  const primary = {
+    '/purchase/receipts': ['receiptNo', 'receiptNumber'],
+    '/purchase/requisitions': ['requisitionNumber', 'requisitionNo'],
+    '/purchase/orders': ['orderNo', 'orderNumber'], '/sales/orders': ['orderNo', 'orderNumber'],
+    '/production/report': ['reportNo'], '/production/task': ['taskCode', 'taskNumber', 'taskNo', 'code'],
+    '/production/plan': ['planCode', 'planNumber', 'planNo', 'code'],
+    '/equipment/list': ['equipmentCode', 'code'],
+  }[path] || [];
+  const keys = [...primary, 'receiptNo', 'receiptNumber', 'reportNo', 'inspectionNo', 'invoiceNo', 'invoiceNumber',
+    'orderNo', 'orderNumber', 'requisitionNumber', 'requisitionNo', 'taskCode', 'taskNumber', 'taskNo', 'planCode', 'planNumber', 'planNo', 'equipmentCode'];
+  return keys.map(key => record[key]).find(code => typeof code === 'string' && code.trim())?.trim() || '';
+};
+const copyIdentifier = async (code, label = '单号') => {
+  try { await navigator.clipboard.writeText(code); ElMessage.success(`已复制${label}`); }
+  catch { ElMessage.warning(`复制失败，请手动选择${label}复制`); }
+};
 
 const now = ref(Date.now());
 const previewExpirations = computed(() => {
@@ -236,20 +312,47 @@ const labels = {
   specification: '规格',
   category: '物料分类',
   productCategory: '产品分类',
+  productCategoryName: '产品分类',
   materialSource: '物料来源',
+  materialSourceName: '物料来源',
+  materialSourceType: '物料来源类型',
   location: '仓库',
+  inspectionMethod: '检验方式',
+  inspectionMethodName: '检验方式',
+  inspection_method: '检验方式',
+  supplier: '供应商',
+  productionGroup: '生产组',
+  productionGroupName: '生产组',
+  production_group: '生产组',
+  manager: '负责人',
+  managerName: '负责人',
+  managerUsername: '负责人账号',
   codeRule: '编码规则',
   bomAction: 'BOM处理',
   unit: '单位',
   unitName: '单位',
   quantity: '用量/数量',
   baseQuantity: '基数',
+  unitQty: '单台用量',
+  unitQuantity: '单台用量',
+  bomStatus: 'BOM状态',
+  hasSubBom: '引用子BOM',
+  hasBom: '可用BOM',
+  has_sub_bom: '引用子BOM',
+  refBomId: '引用BOM编号',
+  ref_bom_id: '引用BOM编号',
   oldQty: '原单台用量',
   newQty: '调整后用量',
   oldQuantity: '原单台用量',
   newQuantity: '调整后用量',
   finalQuantity: '单台用量',
   remainingCount: '剩余子件项数',
+  replacedCount: '替换原件数',
+  mergedCount: '合并明细数',
+  replacementQuantity: '替换单台用量',
+  replacementGroups: '替换后位置用量',
+  isCritical: '关键件',
+  position: '位置',
   actionMode: '处理方式',
   removedCount: '移除子级明细数',
   affectedItemsCount: '受影响明细数',
@@ -267,6 +370,12 @@ const labels = {
   required: '需求数量',
   shortage: '缺料数量',
   unitCost: '维护单价',
+  price: '单价',
+  costPrice: '成本单价',
+  materialType: '物料类型',
+  drawingNo: '图号',
+  colorCode: '颜色编码',
+  locationDetail: '库位说明',
   subtotal: '金额小计',
   productCode: '产品编码',
   productName: '产品名称',
@@ -285,6 +394,7 @@ const labels = {
   material: '物料',
   newMaterial: '新物料',
   oldMaterial: '原物料',
+  oldMaterials: '原物料明细',
   removedMaterial: '移除物料',
   addedMaterial: '新增物料',
   sourceMaterial: '来源物料',
@@ -391,6 +501,27 @@ const labels = {
   responsiblePerson: '负责人',
   progress: '进度',
   unitPrice: '单价',
+  total: '匹配总数', page: '当前页', pageSize: '每页条数', totalPages: '总页数',
+  reportNo: '报工单号', taskCode: '任务号', reportTime: '报工时间', reportDate: '报工日期',
+  actualHours: '工时', processName: '工序', sequence: '工序顺序', standardHours: '标准工时', plannedQuantity: '计划数量',
+  planCode: '计划号', planName: '计划名称', requisitionNo: '申请单号', requestDate: '申请日期', receiptDate: '收料日期',
+  inspectionStatus: '检验状态', unqualifiedQuantity: '不合格数量', sampleQuantity: '抽检数量',
+  itemName: '物料名称', itemCode: '物料编码', itemSpecs: '物料规格', referenceNo: '关联单号',
+  balanceAmount: '余额', amountExcludingTax: '不含税金额', currencyCode: '币种', exchangeRate: '汇率',
+  relatedOrderNo: '关联订单号', totalPrice: '明细金额', stockQuantity: '库存数量', categoryName: '物料分类', maxStock: '最高库存',
+  materials: '物料明细', statistics: '统计', pendingCount: '待处理数', draftCount: '草稿数',
+  approvedCount: '已审核数', completedCount: '已完成数', submittedCount: '已提交数', cancelledCount: '已取消数', inspectedCount: '已检验数',
+  taskId: '任务编号', processId: '工序编号', customer: '客户', contractCode: '合同号', contactPerson: '联系人', contactPhone: '联系电话',
+  phone: '联系电话', contact: '联系人', address: '地址', createdByName: '创建人', createdByRealName: '创建人',
+  expectedDeliveryDate: '预计交付日期', nextInspectionDate: '下次检验日期', manufacturer: '制造商', purchaseDate: '购置日期',
+  id: '记录编号', terms: '付款条款', notes: '备注', sourceType: '来源类型', sourceId: '来源单据编号', relatedOrderId: '关联订单编号',
+  voucherId: '凭证编号', voucherNumber: '凭证号', voucherWord: '凭证字', voucherEntryNumber: '凭证流水号', voucherDisplayNumber: '凭证显示号',
+  createdBy: '创建人编号', updatedBy: '更新人编号', approvedBy: '审核人编号', approvedByName: '审核人', approvedAt: '审核时间',
+  customerId: '客户编号', customerInvoiceNumber: '客户发票号', supplierInvoiceNumber: '供应商发票号',
+  supplierId: '供应商编号', minStock: '最低库存', categoryId: '物料分类编号',
+  productCategoryId: '产品分类编号', unitId: '单位编号', materialSourceId: '物料来源编号',
+  inspectionMethodId: '检验方式编号', locationId: '库位编号', operatorName: '操作员',
+  startDate: '开始日期', endDate: '结束日期', receivables: '应收账款', payables: '应付账款',
 };
 const statuses = {
   draft: '草稿',
@@ -409,8 +540,12 @@ const statuses = {
   rejected: '已驳回',
   active: '启用',
   inactive: '停用',
+  in_progress: '进行中', allocated: '已分配', submitted: '待提交', normal: '正常', idle: '闲置',
+  offline: '离线', maintenance: '保养中', repair: '维修中', scrapped: '报废',
+  inspected: '已检验', preparing: '备料中', material_issued: '已发料', warehousing: '入库中', warehoused: '已入库', inspection: '检验中',
 };
 const titles = {
+  bom_details: 'BOM原始明细',
   bom: 'BOM累计用量',
   where_used: '直接父级BOM',
   bom_comparison: 'BOM用量对比',
@@ -430,6 +565,7 @@ const titles = {
   purchase_requisition_deleted: '采购申请删除结果',
 };
 const typeRoutes = {
+  bom_details: '/basedata/boms',
   bom: '/basedata/boms',
   where_used: '/basedata/boms',
   bom_comparison: '/basedata/boms',
@@ -447,6 +583,15 @@ const omitted = new Set([
   'materialId',
   'productId',
   'parentId',
+  'categoryId',
+  'productCategoryId',
+  'unitId',
+  'materialSourceId',
+  'inspectionMethodId',
+  'supplierId',
+  'locationId',
+  'productionGroupId',
+  'managerId',
   'deletedAt',
   'createdBy',
   'updatedBy',
@@ -455,11 +600,21 @@ const omitted = new Set([
   'confirmationToken',
   'operationId',
   'expiresAt',
+  'workbenchRevision',
+  'workbench_revision',
 ]);
 
-const fieldLabel = (key) => labels[key] || key;
+const camelKey = key => key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+const omittedField = key => omitted.has(camelKey(key));
+const fieldLabel = (key) => labels[key] || labels[camelKey(key)] || key;
+const collectionKeys = new Set(['items', 'list', 'rows', 'records', 'data', 'materials']);
+const collectionEntries = value => Object.entries(value).filter(([key, item], index, entries) =>
+  !(Array.isArray(item) && collectionKeys.has(key) && entries.slice(0, index).some(([previous, candidate]) =>
+    collectionKeys.has(previous) && Array.isArray(candidate) && JSON.stringify(candidate) === JSON.stringify(item))));
 const actionModes = { merged: '合并已有子件用量', added: '新增子件' };
 const tableFields = {
+  oldMaterials: ['code', 'name', 'specs', 'oldQuantity', 'replacementQuantity', 'baseQuantity', 'unit', 'level'],
+  replacementGroups: ['position', 'remark', 'isCritical', 'baseQuantity', 'unitQty', 'unit', 'level', 'mergedCount'],
   referenceChanges: [
     'detailId',
     'materialCode',
@@ -479,7 +634,13 @@ const cellValue = (value, key) =>
       ? value
         ? '是'
         : '否'
-      : ['status', 'approvalStatus'].includes(key)
+      : ['hasSubBom', 'hasBom', 'isCritical'].includes(camelKey(key || ''))
+        ? [1, '1', 'true'].includes(value)
+          ? '是'
+          : [0, '0', 'false'].includes(value)
+            ? '否'
+            : '—'
+      : ['status', 'bomStatus', 'approvalStatus', 'inspectionStatus', 'taskStatus'].includes(camelKey(key || ''))
         ? statuses[value] || String(value)
         : key === 'actionMode'
           ? actionModes[value] || String(value)
@@ -488,7 +649,7 @@ const cellValue = (value, key) =>
 function factsFrom(data, prefix = '', depth = 0) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || depth > 3) return [];
   return Object.entries(data).flatMap(([key, value]) => {
-    if (omitted.has(key) || Array.isArray(value)) return [];
+    if (omittedField(key) || Array.isArray(value)) return [];
     const field =
       key === 'removedCount' && prefix === labels.removedMaterial
         ? '移除明细数（含本行及子级）'
@@ -500,8 +661,29 @@ function factsFrom(data, prefix = '', depth = 0) {
   });
 }
 
-function destination(path, data = {}) {
+const isRecordId = (value) =>
+  ['string', 'number'].includes(typeof value) &&
+  (typeof value !== 'string' || /^\d+$/.test(value.trim())) &&
+  Number.isSafeInteger(Number(value)) && Number(value) > 0;
+const snakeKey = key => key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
+const businessField = (value, key) => value?.[key] ?? value?.[snakeKey(key)];
+const documentIdentity = (value, path) => {
+  const requisition = path === '/purchase/requisitions';
+  if (!requisition && !['/sales/orders', '/purchase/orders'].includes(path)) return null;
+  const explicitId = businessField(value, requisition ? 'requisitionId' : 'orderId');
+  const detailShape = ['materialId', 'materialCode', 'materialName', 'quantity', 'price', 'unitPrice', 'itemId', 'detailId']
+    .some(key => Object.hasOwn(value ?? {}, key) || Object.hasOwn(value ?? {}, snakeKey(key)));
+  const id = explicitId ?? (detailShape ? undefined : value?.id);
+  const numberKeys = requisition ? ['requisitionNumber', 'requisitionNo'] : ['orderNo', 'orderNumber'];
+  const number = numberKeys.map(key => businessField(value, key))
+    .find(item => typeof item === 'string' && item.trim());
+  return { id: isRecordId(id) ? id : undefined, number: number?.trim() || '' };
+};
+
+function destination(path, data = {}, args = {}, pagination = {}) {
+  data = data || {};
   const route = { path, query: {} };
+  const document = documentIdentity(data, path);
   if (path === '/basedata/boms') {
     const code = data.newMaterial?.code || data.product?.code || data.productCode;
     if (data.bomId) route.query.bomId = data.bomId;
@@ -510,13 +692,44 @@ function destination(path, data = {}) {
   } else if (path === '/basedata/materials' && data.code) {
     route.query.keyword = data.code;
   } else if (path === '/purchase/requisitions') {
-    if (data.requisitionId) route.query.requisitionId = data.requisitionId;
-    if (data.requisitionNumber) route.query.keyword = data.requisitionNumber;
+    if (document.id) route.query.requisitionId = document.id;
+    if (document.number) route.query.keyword = document.number;
   } else if (['/sales/orders', '/purchase/orders'].includes(path)) {
-    if (data.id) route.query.orderId = data.id;
-    if (data.orderNo || data.orderNumber) route.query.orderNo = data.orderNo || data.orderNumber;
+    if (document.id) route.query.orderId = document.id;
+    if (document.number) route.query.orderNo = document.number;
+  }
+  for (const key of ['keyword', 'status', 'operator', 'taskId', 'startDate', 'endDate']) {
+    if (['string', 'number'].includes(typeof args?.[key]) && String(args[key]).trim()) route.query[key] = String(args[key]).trim();
+  }
+  for (const key of ['page', 'pageSize']) {
+    const value = pagination?.[key] ?? args?.[key];
+    if (Number.isSafeInteger(Number(value)) && Number(value) > 0) route.query[key] = String(value);
   }
   return Object.keys(route.query).length ? route : path;
+}
+
+const businessColumnOrder = {
+  '/basedata/materials': ['code', 'materialCode', 'name', 'materialName', 'specs', 'specification',
+    'unitName', 'unit', 'materialSourceName', 'materialSource', 'locationName', 'location',
+    'stockQuantity', 'currentStock', 'price', 'costPrice', 'status', 'hasBom', 'bomId',
+    'categoryName', 'productCategoryName', 'productionGroupName', 'managerName', 'supplierName',
+    'inspectionMethodName', 'safetyStock', 'minStock', 'maxStock', 'remark', 'remarks'],
+  '/production/report': ['reportNo', 'taskCode', 'productCode', 'productName', 'processName', 'completedQuantity', 'reportQuantity',
+    'qualifiedQuantity', 'defectiveQuantity', 'actualHours', 'workHours', 'unit', 'operatorName', 'operator', 'reportTime'],
+  '/production/task': ['taskCode', 'code', 'planCode', 'productCode', 'productName', 'specification', 'unit', 'quantity', 'completedQuantity', 'progress', 'status', 'manager'],
+  '/production/plan': ['code', 'planCode', 'planNumber', 'planNo', 'name', 'productCode', 'productName', 'specification', 'unit', 'quantity', 'completedQuantity', 'progress', 'status', 'startDate', 'endDate'],
+  '/equipment/list': ['code', 'equipmentCode', 'name', 'equipmentName', 'model', 'location', 'responsiblePerson', 'status', 'inspectionDate', 'nextInspectionDate', 'manufacturer', 'purchaseDate'],
+  '/purchase/receipts': ['receiptNo', 'receiptNumber', 'orderNo', 'supplierName', 'warehouseName', 'receiptDate', 'qualifiedQuantity', 'totalAmount', 'status', 'receiver', 'inspectionNo', 'inspectionStatus'],
+  '/purchase/requisitions': ['requisitionNumber', 'requisitionNo', 'requestDate', 'requester', 'status', 'materialCode', 'materialName', 'specification', 'quantity', 'unitName', 'unit', 'totalAmount'],
+  '/purchase/orders': ['orderNo', 'orderNumber', 'supplierName', 'orderDate', 'expectedDeliveryDate', 'status', 'totalAmount', 'contactPerson', 'contactPhone', 'requisitionNumber'],
+  '/sales/orders': ['orderNo', 'orderNumber', 'customerName', 'contractCode', 'orderDate', 'deliveryDate', 'status', 'totalAmount', 'contactPerson', 'contactPhone', 'address'],
+  '/inventory/stock': ['materialCode', 'materialName', 'specification', 'specs', 'unitName', 'unit', 'locationName', 'quantity', 'availableQuantity', 'minStock', 'maxStock', 'unitPrice', 'totalAmount'],
+  '/finance/ar/invoices': ['invoiceNumber', 'invoiceNo', 'customerName', 'invoiceDate', 'dueDate', 'totalAmount', 'paidAmount', 'balanceAmount', 'currencyCode', 'status', 'relatedOrderNo'],
+  '/finance/ap/invoices': ['invoiceNumber', 'invoiceNo', 'supplierName', 'invoiceDate', 'dueDate', 'totalAmount', 'paidAmount', 'balanceAmount', 'currencyCode', 'status', 'relatedOrderNo'],
+};
+for (const path of ['/quality/incoming', '/quality/process', '/quality/final']) {
+  businessColumnOrder[path] = ['inspectionNo', 'itemCode', 'itemName', 'itemSpecs', 'inspectionType', 'quantity', 'sampleQuantity',
+    'qualifiedQuantity', 'unqualifiedQuantity', 'unit', 'status', 'inspectorName', 'plannedDate'];
 }
 
 function tableFrom(values, title, path, fields) {
@@ -526,30 +739,45 @@ function tableFrom(values, title, path, fields) {
       fields
         ? Object.fromEntries(Object.entries(value).filter(([key]) => fields.includes(key)))
         : value
-    );
-  const columns = [
+    )
+    .map(value => path === '/basedata/materials' && [0, 1, '0', '1', true, false].includes(value.status)
+      ? { ...value, status: Number(value.status) === 1 ? 'active' : 'inactive' }
+      : value);
+  let columns = [
     ...new Set(
       records.flatMap((row) =>
-        Object.keys(row).filter((key) => scalar(row[key]) && !omitted.has(key))
+        Object.keys(row).filter((key) => scalar(row[key]) && !omittedField(key))
       )
     ),
-  ].slice(0, 12);
+  ];
+  const priority = businessColumnOrder[path];
+  if (priority) {
+    const bomReferences = new Set(['bomId', 'refBomId', 'previousBomId', 'nextBomId']);
+    const primary = columns.filter(key => bomReferences.has(camelKey(key)) ||
+      (!camelKey(key).endsWith('Id') && records.some(row => row[key] !== null && row[key] !== undefined && row[key] !== '')));
+    const rank = key => priority.includes(camelKey(key)) ? priority.indexOf(camelKey(key)) : priority.length;
+    columns = (primary.length ? primary : columns).sort((left, right) => rank(left) - rank(right));
+  }
+  columns = columns.slice(0, 12);
   const rows = records.map((values) => {
     const nested =
       props.depth < 3
-        ? Object.entries(values)
-            .filter(([key, value]) => !omitted.has(key) && Array.isArray(value))
+        ? collectionEntries(values)
+            .filter(([key, value]) => !omittedField(key) && Array.isArray(value) && value.length > 0)
             .map(([key, value]) => ({ title: fieldLabel(key), values: value }))
         : [];
     const facts = factsFrom(values);
+    const document = documentIdentity(values, path);
     const action =
-      ['/sales/orders', '/purchase/orders'].includes(path) && values.id
+      document?.id && document.number
         ? destination(path, values)
         : path === '/basedata/boms' && values.bomId
           ? destination(path, values)
           : null;
     return {
       values,
+      identifier: businessIdentifier(values, path),
+      identifierLabel: path === '/equipment/list' ? '编号' : '单号',
       facts,
       nested,
       action,
@@ -572,25 +800,27 @@ function normalize(result, tool = '', title = '', args = {}) {
   if (!result || typeof result !== 'object') return [];
   if (Array.isArray(result))
     return result.flatMap((item) => normalize(item.result, item.tool, '', item.args));
-  if (result.type === 'finance_overview') {
+  if (result.type === 'finance_overview' || (tool === 'query_finance_overview' && result.data?.receivables)) {
+    const financeResult = value => value?.success !== undefined ? value : { success: result.success, data: value, pagination: value?.pagination };
     return [
       ...normalize(
         {
-          ...result.data?.receivables,
+          ...financeResult(result.data?.receivables),
           targetRoute: '/finance/ar/invoices',
           targetName: '应收发票',
         },
-        '',
-        '应收账款'
+        'query_finance_overview',
+        '应收账款', args
       ),
       ...normalize(
-        { ...result.data?.payables, targetRoute: '/finance/ap/invoices', targetName: '应付发票' },
-        '',
-        '应付账款'
+        { ...financeResult(result.data?.payables), targetRoute: '/finance/ap/invoices', targetName: '应付发票' },
+        'query_finance_overview',
+        '应付账款', args
       ),
     ];
   }
   const operationId = isAiOperationId(result.operationId) ? result.operationId : '';
+  const notExecuted = isAiOperationNotExecuted(result);
   const status = operationId ? props.operationStates[operationId] || {} : {};
   const preview =
     result.type === 'mutation_preview' && result.success === true && result.executed === false;
@@ -606,43 +836,78 @@ function normalize(result, tool = '', title = '', args = {}) {
     isAiOperationPreview(result) &&
     !expired &&
     !['unknown', 'rejected', 'unavailable'].includes(operationStatus.outcome);
-  const data = result.data;
+  const state = notExecuted
+    ? { code: 'failed', label: '未执行', tone: 'danger' }
+    : getToolExecutionState(result, operationId ? { [operationId]: operationStatus } : {});
+  const hasOperation = result.operationId !== undefined && result.operationId !== null && result.operationId !== '';
+  const workbenchHandoffAllowed =
+    !['mutation_preview', 'operation_recovery', 'operation_not_executed'].includes(result.type) &&
+    !notExecuted &&
+    (!hasOperation || (result.success === true && result.executed === true)) &&
+    (!isMutationTool(tool) || (result.success === true && [true, undefined].includes(result.executed))) &&
+    !['unknown', 'rejected', 'unavailable'].includes(operationStatus.outcome);
+  const bom = normalizeAiAgentBomResult(result, state, operationStatus, tool);
+  const replacementRows = (values, key) => values.map((row) =>
+    row && typeof row === 'object' && !Array.isArray(row)
+      ? { ...row, [key]: row.quantity ?? row.unitQuantity ?? row.unitQty } : row);
+  const data = result.type === 'bom_material_replaced' && result.data && !Array.isArray(result.data)
+    ? { ...result.data,
+      ...(Array.isArray(result.data.oldMaterials) ? { oldMaterials: replacementRows(result.data.oldMaterials, 'oldQuantity') } : {}),
+      ...(Array.isArray(result.data.replacementGroups) ? { replacementGroups: replacementRows(result.data.replacementGroups, 'unitQty') } : {}),
+    }
+    : result.type === 'material_created' &&
+    result.data && !Array.isArray(result.data) && [0, 1, '0', '1'].includes(result.data.status)
+    ? { ...result.data, status: Number(result.data.status) === 1 ? 'active' : 'inactive' }
+    : result.data;
   const path =
     getWebAiToolRoute(tool, args, result) ||
     (result.targetRoute === undefined ? typeRoutes[result.type] || '' : '');
   const tables = result.success === false ? [] : Array.isArray(data)
     ? [tableFrom(data, '明细', path)]
-    : Object.entries(data || {})
-        .filter(([key, value]) => !omitted.has(key) && Array.isArray(value))
+    : collectionEntries(data || {})
+        .filter(([key, value]) => !omittedField(key) && Array.isArray(value))
         .map(([key, value]) => tableFrom(value, fieldLabel(key), path, tableFields[key]));
   if (Array.isArray(result.candidates) && result.candidates.length) {
     tables.push({ ...tableFrom(result.candidates, '候选物料', '', ['code', 'name', 'specs', 'materialCode', 'materialName', 'materialSpecs', 'productCode', 'productName', 'productSpecs', 'unit']), candidates: true });
   }
-  const pagination = result.pagination || data?.pagination;
+  const pagination = result.pagination || data?.pagination ||
+    (data?.total !== undefined && data?.total !== null && Number.isFinite(Number(data.total)) ? data : undefined);
+  const returnedRows = tables[0]?.rows.length || 0;
   const note = [
     result.note,
     Array.isArray(result.candidates) && result.candidates.length
       ? `已展示本次返回的 ${result.candidates.length} 个候选${result.hasMoreCandidates || result.candidatesComplete === false ? '；仍可能有更多匹配，请使用准确编码核对' : ''}。`
       : '',
     pagination?.total !== undefined
-      ? `总计 ${pagination.total} 条；当前展示 ${tables[0]?.rows.length || 0} 条。`
+      ? returnedRows > TABLE_PAGE_SIZE
+        ? `总计 ${pagination.total} 条；本次返回 ${returnedRows} 条，表格分页展示。`
+        : `总计 ${pagination.total} 条；当前展示 ${returnedRows} 条。`
       : '',
-    data?.hasMore ? '当前结果已截取，请在业务页面查看完整明细。' : '',
+    result.hasMore || data?.hasMore ? '当前结果已截取，请在业务页面查看完整明细。' : '',
   ]
     .filter(Boolean)
     .join(' ');
-  const actions = path
+  let actions = path
     ? [
         {
           route: destination(
             path,
-            Array.isArray(data) || (preview && tool === 'create_material') ? {} : data
+            Array.isArray(data) || (preview && tool === 'create_material') ? {} : data,
+            typeof tool === 'string' && tool.startsWith('query_') ? args : {},
+            typeof tool === 'string' && tool.startsWith('query_') ? pagination || data : {}
           ),
           label: `前往${result.targetName || (path === '/basedata/boms' ? 'BOM管理' : '业务页面')}${result.type === 'mutation_preview' ? '查看' : result.requiresUserAction ? '核对并提交' : ''}`,
         },
       ]
     : [];
-  if (result.type === 'bom_comparison') {
+  if (bom && path === '/basedata/boms') {
+    actions = bom.kind === 'clone' && !bom.bomCloned
+      ? [{ route: destination('/basedata/materials', { code: bom.newMaterial.code }), label: '查看新物料' }]
+      : bom.targets.map((target) => ({ route: destination(path, target), label: target.label }));
+  } else if (bom?.kind === 'clone' && path === '/basedata/materials') {
+    actions = [{ route: destination(path, { code: bom.newMaterial.code }), label: '查看新物料' }];
+  }
+  if (!bom && result.type === 'bom_comparison' && path === '/basedata/boms') {
     for (const [key, name] of [
       ['productA', 'A'],
       ['productB', 'B'],
@@ -656,17 +921,24 @@ function normalize(result, tool = '', title = '', args = {}) {
   }
   return [
     {
-      title: title || titles[result.type] || (tool ? formatToolDisplayName(tool) : '业务查询结果'),
-      state: getToolExecutionState(result, operationId ? { [operationId]: operationStatus } : {}),
+      title: title || (notExecuted ? '业务操作未执行' : '') || bom?.title || titles[result.type] || (tool ? formatToolDisplayName(tool) : '业务查询结果'),
+      state,
+      bom,
+      identifier: result.success === true && result.executed === true ? businessIdentifier(data, path) : '',
+      identifierLabel: path === '/equipment/list' ? '编号' : '单号',
       error: result.success === false ? result.message || '查询未完成' : '',
       message: result.message,
-      facts: result.success === false ? [] : factsFrom(data),
+      facts: result.success === false ? [] : factsFrom(data).map((fact) =>
+        result.type === 'bom_material_replaced' && fact.label === fieldLabel('finalQuantity')
+          ? { ...fact, label: '替换后合计单台用量' } : fact),
       tables,
       actions,
+      workbenchHandoffAllowed,
       note,
       operation: operationId
         ? {
             id: operationId,
+            notExecuted,
             preview,
             confirmable,
             expired,
@@ -677,6 +949,48 @@ function normalize(result, tool = '', title = '', args = {}) {
   ];
 }
 const panels = computed(() => normalize(props.result, props.tool, props.title, props.args));
+
+const navigationKey = (route) => {
+  const path = typeof route === 'string' ? route : route?.path;
+  if (typeof path !== 'string' || !path) return '';
+  const beforeHash = path.split('#')[0];
+  const separator = beforeHash.indexOf('?');
+  const pathname = separator < 0 ? beforeHash : beforeHash.slice(0, separator);
+  const search = separator < 0 ? '' : beforeHash.slice(separator + 1);
+  const query = new URLSearchParams(search);
+  if (route && typeof route === 'object' && route.query) {
+    for (const [key, value] of Object.entries(route.query)) {
+      query.delete(key);
+      for (const item of Array.isArray(value) ? value : [value]) {
+        if (item !== undefined) query.append(key, item === null ? '' : String(item));
+      }
+    }
+  }
+  query.sort();
+  return `${pathname}?${query.toString()}`;
+};
+const workbenchFallbackActions = computed(() => {
+  if (props.mode !== 'workbench' || !props.showNavigation) return {};
+  const rowActions = panels.value.map((panel, panelIndex) =>
+    showRowActions.value && !panel.bom
+      ? panel.tables.flatMap((table, tableIndex) => visibleRows(table, panelIndex, tableIndex)
+        .map(row => row.action).filter(Boolean))
+      : []
+  );
+  const seen = new Set(rowActions.flat().map(navigationKey));
+  const actions = {};
+  for (const [panelIndex, panel] of panels.value.entries()) {
+    const action = panel.actions[0];
+    const key = navigationKey(action?.route);
+    const materialOnlyClone = panel.bom?.kind === 'clone' && panel.bom.bomCloned === false;
+    if (!panel.workbenchHandoffAllowed || (panel.bom && !materialOnlyClone) ||
+      (panel.error && !panel.tables.length) || rowActions[panelIndex].length || !key ||
+      key.split('?')[0] === '/basedata/boms' || seen.has(key)) continue;
+    seen.add(key);
+    actions[panelIndex] = action;
+  }
+  return actions;
+});
 </script>
 
 <style scoped>
@@ -685,7 +999,7 @@ const panels = computed(() => normalize(props.result, props.tool, props.title, p
   padding: 14px;
   border: 1px solid var(--color-border-base, #e2e8f0);
   border-radius: 8px;
-  background: var(--color-bg-card, #fff);
+  background: var(--color-bg-card, var(--color-bg-base, #fff));
   color: var(--color-text-primary, #1e293b);
   font-size: 13px;
   overflow: hidden;
@@ -708,9 +1022,15 @@ const panels = computed(() => normalize(props.result, props.tool, props.title, p
   justify-content: space-between;
   gap: 12px;
 }
+.ai-workbench-document-action {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 h4 {
   margin: 0;
   font-size: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 h5 {
   margin: 12px 0 8px;
@@ -800,6 +1120,45 @@ summary {
   background: transparent;
   cursor: pointer;
   font: inherit;
+}
+.ai-result-pagination {
+  align-items: center;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ai-result-pagination .ai-result-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  height: var(--el-component-size-small, 24px);
+  min-width: 0;
+  padding: 0 8px;
+  border-color: var(--color-border-base, #e2e8f0);
+  border-radius: var(--radius-sm, 4px);
+  color: var(--color-text-secondary, #64748b);
+  font-size: var(--font-size-xs, 12px);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.ai-result-pagination .ai-result-action:not(:disabled):hover {
+  border-color: var(--color-primary, #2563eb);
+  color: var(--color-primary, #2563eb);
+  background: var(--color-primary-light-9, #eff6ff);
+}
+.ai-result-pagination .ai-result-action:focus-visible {
+  outline: 2px solid var(--color-primary, #2563eb);
+  outline-offset: 2px;
+}
+.ai-result-pagination .ai-result-note {
+  min-width: 0;
+  margin: 0;
+  line-height: 1.4;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 .ai-workbench-action {
   margin-top: 12px;

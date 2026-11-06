@@ -35,7 +35,9 @@
         <!-- AI思考动画 -->
         <AiThinking v-if="loading.recommendation" text="AI正在分析历史数据并生成预算建议" @cancel="cancelAnalysis('recommendation')" />
 
-        <div v-if="recommendation && !loading.recommendation">
+        <el-alert v-if="recommendation?.aiSummary && !loading.recommendation" title="预算建议暂无数据" type="info"
+          :description="recommendation.aiSummary" show-icon :closable="false" />
+        <div v-if="recommendation?.recommendations?.length && !loading.recommendation">
           <!-- 汇总卡片 -->
           <el-row :gutter="20" class="summary-row">
             <el-col :span="6">
@@ -107,9 +109,10 @@
               </el-table-column>
               <el-table-column label="增长率" width="100">
                 <template #default="{ row }">
-                  <span :class="row.growthRate > 0 ? 'text-red' : 'text-green'">
+                  <span v-if="toNumberOrNull(row.growthRate) !== null" :class="row.growthRate > 0 ? 'text-red' : 'text-green'">
                     {{ row.growthRate > 0 ? '↑' : '↓' }}{{ Math.abs(row.growthRate) }}%
                   </span>
+                  <span v-else class="text-muted">不适用</span>
                 </template>
               </el-table-column>
               <el-table-column label="置信度" width="80">
@@ -135,7 +138,7 @@
             </el-col>
           </el-row>
         </div>
-        <EmptyState v-else-if="!loading.recommendation" description="请选择年度并点击生成建议" />
+        <EmptyState v-else-if="!loading.recommendation && !recommendation" description="请选择年度并点击生成建议" />
       </el-tab-pane>
 
       <!-- ==================== 异常检测 ==================== -->
@@ -158,7 +161,9 @@
 
         <AiThinking v-if="loading.anomalies" text="AI正在扫描预算数据，识别异常模式" @cancel="cancelAnalysis('anomalies')" />
 
-        <div v-if="anomalies && !loading.anomalies">
+        <el-alert v-if="anomalies?.aiSummary && !loading.anomalies" title="异常检测暂无数据" type="info"
+          :description="anomalies.aiSummary" show-icon :closable="false" />
+        <div v-if="anomalies && !loading.anomalies && !anomalies.aiSummary">
           <el-row :gutter="20" class="summary-row">
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card gradient-blue">
@@ -233,7 +238,7 @@
             <ul class="tip-list"><li v-for="(a, i) in anomalies.managementAdvice" :key="i">{{ a }}</li></ul>
           </el-card>
         </div>
-        <EmptyState v-else-if="!loading.anomalies" description="请选择预算并点击 AI 异常检测" />
+        <EmptyState v-else-if="!loading.anomalies && !anomalies" description="请选择预算并点击 AI 异常检测" />
       </el-tab-pane>
 
       <!-- ==================== 优化建议 ==================== -->
@@ -256,7 +261,9 @@
 
         <AiThinking v-if="loading.optimization" text="AI正在评估预算健康度并制定调配方案" @cancel="cancelAnalysis('optimization')" />
 
-        <div v-if="optimization && !loading.optimization">
+        <el-alert v-if="optimization?.aiAnalysis && !loading.optimization" title="优化分析暂无数据" type="info"
+          :description="optimization.aiAnalysis" show-icon :closable="false" />
+        <div v-if="optimization && !loading.optimization && !optimization.aiAnalysis">
           <el-row :gutter="20" class="summary-row">
             <el-col :span="6">
               <el-card shadow="hover" class="stat-card health-card">
@@ -295,9 +302,10 @@
           </el-card>
 
           <!-- 资金调配方案 -->
-          <el-card shadow="hover" class="mt-md"><template #header>资金调配方案</template>
+          <el-card shadow="hover" class="mt-md"><template #header>
+            <div class="flex-between"><span>资金调配方案</span><el-button size="small" @click="goToOptimizationBudget">查看预算明细</el-button></div>
+          </template>
             <el-table :data="optimization.adjustments" border stripe max-height="350">
-              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="优先级" width="70">
                 <template #default="{ row }"><el-tag :type="row.priority === '高' ? 'danger' : row.priority === '中' ? 'warning' : 'info'" size="small">{{ row.priority }}</el-tag></template>
               </el-table-column>
@@ -337,7 +345,7 @@
             </el-col>
           </el-row>
         </div>
-        <EmptyState v-else-if="!loading.optimization" description="请选择预算并点击 AI 优化分析" />
+        <EmptyState v-else-if="!loading.optimization && !optimization" description="请选择预算并点击 AI 优化分析" />
       </el-tab-pane>
 
       <!-- ==================== 年度对比 ==================== -->
@@ -433,7 +441,9 @@
 
         <AiThinking v-if="loading.report" text="AI正在全面分析预算数据并生成综合报告" @cancel="cancelAnalysis('report')" />
 
-        <div v-if="report && !loading.report" class="report-container">
+        <el-alert v-if="report?.report?.summary && !loading.report" title="综合报告暂无数据" type="info"
+          :description="report.report.summary" show-icon :closable="false" />
+        <div v-if="report && !loading.report && !report.report?.summary" class="report-container">
           <!-- 管理层摘要 -->
           <el-card shadow="hover" class="report-section">
             <template #header><span class="report-header"><el-icon class="icon-mid"><Stamp /></el-icon> 管理层摘要</span>
@@ -460,7 +470,6 @@
           <el-card v-if="report.report?.anomalies?.length" shadow="hover" class="report-section">
             <template #header><span class="report-header"><el-icon class="icon-mid-danger"><Warning /></el-icon> 异常项清单</span></template>
             <el-table :data="report.report.anomalies" border stripe size="small">
-              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column prop="account" label="科目" min-width="120" />
               <el-table-column label="严重度" width="80">
                 <template #default="{ row }"><el-tag :type="row.severity === '严重' ? 'danger' : row.severity === '警告' ? 'warning' : 'info'" size="small" effect="dark">{{ row.severity }}</el-tag></template>
@@ -474,7 +483,6 @@
           <el-card v-if="report.report?.actionPlan?.length" shadow="hover" class="report-section">
             <template #header><span class="report-header"><el-icon class="icon-mid"><List /></el-icon> 行动计划</span></template>
             <el-table :data="report.report.actionPlan" border stripe size="small">
-              <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="优先级" width="80">
                 <template #default="{ row }"><el-tag :type="row.priority === '紧急' ? 'danger' : row.priority === '重要' ? 'warning' : 'info'" size="small" effect="dark">{{ row.priority }}</el-tag></template>
               </el-table-column>
@@ -490,7 +498,7 @@
             <p class="report-text">{{ report.report.outlook }}</p>
           </el-card>
         </div>
-        <EmptyState v-else-if="!loading.report" description="请选择预算并点击一键生成综合报告" />
+        <EmptyState v-else-if="!loading.report && !report" description="请选择预算并点击一键生成综合报告" />
       </el-tab-pane>
     </el-tabs>
   </div>
@@ -595,6 +603,7 @@ const anomalyBudgetId = ref('')
 const anomalies = ref(null)
 const optBudgetId = ref('')
 const optimization = ref(null)
+const optimizationBudgetId = ref(null)
 const cmpYear1 = ref(String(new Date().getFullYear() - 1))
 const cmpYear2 = ref(String(new Date().getFullYear()))
 const comparison = ref(null)
@@ -662,7 +671,7 @@ const isBlankAmount = (val) => val === null || val === undefined || val === ''
 const toNumberOrNull = (val) => {
   if (isBlankAmount(val)) return null
   const number = Number(val)
-  return Number.isNaN(number) ? null : number
+  return Number.isFinite(number) ? number : null
 }
 const formatNum = (val) => {
   const number = toNumberOrNull(val)
@@ -835,6 +844,7 @@ const fetchRecommendation = async () => {
     const res = await financeApi.budgets.getAiRecommendation({ year }, { ...AI_TIMEOUT, signal: controller.signal })
     if (version !== recommendationVersion || year !== recYear.value) return
     recommendation.value = res.data
+    if (res.data?.aiSummary) { ElMessage.warning(res.data.aiSummary); return }
     recommendedYear.value = year
     ElMessage.success(`AI 已生成${res.data?.recommendations?.length || 0}个科目的预算建议`)
     renderRecCharts()
@@ -904,6 +914,7 @@ const fetchAnomalies = async () => {
     const res = await financeApi.budgets.getAiAnomalies(budgetId, { ...AI_TIMEOUT, signal: controller.signal })
     if (version !== analysisVersions.anomalies || budgetId !== anomalyBudgetId.value) return
     anomalies.value = res.data
+    if (res.data?.aiSummary) { ElMessage.warning(res.data.aiSummary); return }
     const count = res.data?.summary?.total || 0
     count > 0 ? ElMessage.warning(`AI 检测到${count}个异常项`) : ElMessage.success('AI 未检测到异常')
     renderAnomalyChart()
@@ -919,16 +930,25 @@ const fetchOptimization = async () => {
   const controller = beginAnalysisRequest('optimization')
   const budgetId = optBudgetId.value
   loading.value.optimization = true; optimization.value = null
+  optimizationBudgetId.value = null
   try {
     const res = await financeApi.budgets.getAiOptimization(budgetId, { ...AI_TIMEOUT, signal: controller.signal })
     if (version !== analysisVersions.optimization || budgetId !== optBudgetId.value) return
     optimization.value = res.data
+    optimizationBudgetId.value = budgetId
+    if (res.data?.aiAnalysis) { ElMessage.warning(res.data.aiAnalysis); return }
     ElMessage.success(`AI 评估完成: 健康度 ${res.data?.healthScore || 0}分 (${res.data?.healthLevel || ''})`)
     renderHealthGauge()
     renderSankeyChart()
     fetchUsageStats()
   } catch (e) { if (version === analysisVersions.optimization) ElMessage.error('AI 优化分析失败: ' + getApiErrorMessage(e, '未知错误')) }
   finally { if (version === analysisVersions.optimization) loading.value.optimization = false; releaseAnalysisRequest('optimization', controller) }
+}
+
+const goToOptimizationBudget = () => {
+  if (!canAnalyze.value || !optimization.value || String(optimizationBudgetId.value) !== String(optBudgetId.value)) return
+  const budgetId = Number(optimizationBudgetId.value)
+  if (Number.isSafeInteger(budgetId) && budgetId > 0) router.push(`/finance/budget/detail/${budgetId}`)
 }
 
 const fetchComparison = async () => {
@@ -942,6 +962,12 @@ const fetchComparison = async () => {
     const res = await financeApi.budgets.getAiYearComparison({ year1, year2 }, { ...AI_TIMEOUT, signal: controller.signal })
     if (version !== analysisVersions.comparison || year1 !== cmpYear1.value || year2 !== cmpYear2.value) return
     comparison.value = res.data
+    if (!res.data?.comparisonData?.length) { ElMessage.warning(res.data?.overallComparison || '没有可比较的已审批年度预算。'); return }
+    if (res.data?.fallback) {
+      ElMessage.warning('AI分析暂不可用，已根据系统数据生成年度对比。')
+      renderComparisonChart()
+      return
+    }
     ElMessage.success(`AI 已完成${cmpYear1.value}vs${cmpYear2.value}对比分析`)
     renderComparisonChart()
     fetchUsageStats()
@@ -960,6 +986,7 @@ const fetchReport = async () => {
     const res = await financeApi.budgets.getAiComprehensiveReport(budgetId, { ...AI_TIMEOUT, signal: controller.signal })
     if (version !== analysisVersions.report || budgetId !== reportBudgetId.value) return
     report.value = res.data
+    if (res.data?.report?.summary) { ElMessage.warning(res.data.report.summary); return }
     ElMessage.success('AI 综合报告已生成')
     fetchUsageStats()
   } catch (e) { if (version === analysisVersions.report) ElMessage.error('AI 综合报告失败: ' + getApiErrorMessage(e, '未知错误')) }

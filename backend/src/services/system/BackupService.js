@@ -1,11 +1,16 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const readline = require('readline');
 const mysql = require('mysql2');
 const { once } = require('events');
 const { finished } = require('stream/promises');
 const { pool } = require('../../config/db');
+const { MANIFEST_PREFIX, scanBackupSql } = require('../../utils/backupSql');
+const {
+  captureSchemaObjects,
+  writeSchemaObjects,
+  buildBackupManifest,
+} = require('./BackupSchemaObjects');
 const {
   getEncryptionMode,
   isEncryptedBackup,
@@ -72,76 +77,6 @@ async function sha256File(filePath) {
   });
 }
 
-function isStatementBalanced(sql) {
-  let quote = null;
-  let escaped = false;
-  let parenDepth = 0;
-
-  for (const char of sql) {
-    if (quote) {
-      if (escaped) {
-        escaped = false;
-      } else if (char === '\\') {
-        escaped = true;
-      } else if (char === quote) {
-        quote = null;
-      }
-      continue;
-    }
-
-    if (char === "'" || char === '"') {
-      quote = char;
-    } else if (char === '(') {
-      parenDepth += 1;
-    } else if (char === ')') {
-      parenDepth -= 1;
-      if (parenDepth < 0) return false;
-    }
-  }
-
-  return !quote && parenDepth === 0;
-}
-
-async function scanBackupSql(filePath) {
-  const checks = {
-    lineCount: 0,
-    statementCount: 0,
-    tableCount: 0,
-    insertCount: 0,
-    hasForeignKeyOff: false,
-    hasForeignKeyOn: false,
-    hasInvalidStatement: false,
-    hasUnterminatedStatement: false,
-  };
-  let statement = '';
-
-  const input = fs.createReadStream(filePath, { encoding: 'utf8' });
-  const rl = readline.createInterface({ input, crlfDelay: Infinity });
-
-  for await (const line of rl) {
-    checks.lineCount += 1;
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('--')) continue;
-
-    statement += `${line}\n`;
-    if (!trimmed.endsWith(';')) continue;
-
-    const normalized = statement.trim();
-    checks.statementCount += 1;
-    checks.hasForeignKeyOff =
-      checks.hasForeignKeyOff || /SET\s+FOREIGN_KEY_CHECKS\s*=\s*0/i.test(normalized);
-    checks.hasForeignKeyOn =
-      checks.hasForeignKeyOn || /SET\s+FOREIGN_KEY_CHECKS\s*=\s*1/i.test(normalized);
-    if (/^CREATE\s+TABLE/i.test(normalized)) checks.tableCount += 1;
-    if (/^INSERT\s+INTO/i.test(normalized)) checks.insertCount += 1;
-    if (!isStatementBalanced(normalized)) checks.hasInvalidStatement = true;
-    statement = '';
-  }
-
-  checks.hasUnterminatedStatement = statement.trim().length > 0;
-  return checks;
-}
-
 async function dumpTable(connection, stream, tableName) {
   const quotedTable = quoteIdentifier(tableName);
   const [[createRow]] = await connection.query(`SHOW CREATE TABLE ${quotedTable}`);
@@ -196,6 +131,7 @@ async function dumpTable(connection, stream, tableName) {
   }
 
   await writeLine(stream);
+  return { name: tableName, rows: offset };
 }
 
 class BackupService {
@@ -245,7 +181,10 @@ class BackupService {
     await ensureBackupTable();
     await fs.promises.mkdir(BACKUP_DIR, { recursive: true });
 
-    const timestamp = new Date().toISOString().replace(/\D/g, '').slice(0, 17);
+    const timestamp =
+      new Date().toISOString().replace(/\D/g, '').slice(0, 17) +
+      '_' +
+      crypto.randomBytes(6).toString('hex');
     const encryptionMode = getEncryptionMode();
     if (process.env.NODE_ENV === 'production' && encryptionMode !== 'required') {
       throw new Error('Production backups must use BACKUP_ENCRYPTION_MODE=required');
@@ -258,6 +197,7 @@ class BackupService {
     const checksumPath = `${filePath}.sha256`;
     const stream = fs.createWriteStream(plainPath, { encoding: 'utf8', mode: 0o600 });
     const streamFinished = finished(stream);
+    let manifest;
     // Observe early write failures while the database snapshot is still being read.
     streamFinished.catch(() => {});
 
@@ -265,6 +205,14 @@ class BackupService {
       await writeLine(stream, '-- ERP database backup');
       await writeLine(stream, `-- Created at: ${new Date().toISOString()}`);
       await writeLine(stream, 'SET FOREIGN_KEY_CHECKS=0;');
+      await writeLine(stream, 'SET @ERP_BACKUP_SQL_MODE=@@SESSION.sql_mode;');
+      await writeLine(stream, 'SET @ERP_BACKUP_TIME_ZONE=@@SESSION.time_zone;');
+      await writeLine(
+        stream,
+        'SET @ERP_BACKUP_COLLATION_CONNECTION=@@SESSION.collation_connection;'
+      );
+      await writeLine(stream, 'SET NAMES utf8mb4;');
+      await writeLine(stream, "SET SESSION SQL_MODE='NO_AUTO_VALUE_ON_ZERO';");
       await writeLine(stream);
 
       const connection = await pool.getConnection();
@@ -285,7 +233,27 @@ class BackupService {
         for (const table of tables) {
           await connection.query(`SELECT 1 FROM ${quoteIdentifier(table.table_name)} LIMIT 0`);
         }
-        for (const table of tables) await dumpTable(connection, stream, table.table_name);
+        const schemaSnapshot = await captureSchemaObjects(connection, { lockViews: true });
+        if (
+          JSON.stringify(schemaSnapshot.tableNames) !==
+          JSON.stringify(tables.map((table) => table.table_name))
+        ) {
+          throw new Error('Database tables changed during backup; please retry');
+        }
+        await writeLine(
+          stream,
+          'SET SESSION time_zone=' + mysql.escape(schemaSnapshot.timeZone) + ';'
+        );
+        const tableManifest = [];
+        for (const table of tables)
+          tableManifest.push(await dumpTable(connection, stream, table.table_name));
+        const currentSchema = await captureSchemaObjects(connection);
+        if (currentSchema.fingerprint !== schemaSnapshot.fingerprint) {
+          throw new Error('Database objects changed during backup; please retry');
+        }
+        await writeSchemaObjects(stream, schemaSnapshot, writeLine);
+        manifest = buildBackupManifest(schemaSnapshot, tableManifest);
+        await writeLine(stream, MANIFEST_PREFIX + JSON.stringify(manifest));
         await connection.commit();
       } catch (error) {
         await connection.rollback();
@@ -294,6 +262,9 @@ class BackupService {
         connection.release();
       }
 
+      await writeLine(stream, 'SET SESSION SQL_MODE=@ERP_BACKUP_SQL_MODE;');
+      await writeLine(stream, 'SET SESSION time_zone=@ERP_BACKUP_TIME_ZONE;');
+      await writeLine(stream, 'SET SESSION collation_connection=@ERP_BACKUP_COLLATION_CONNECTION;');
       await writeLine(stream, 'SET FOREIGN_KEY_CHECKS=1;');
       stream.end();
       await streamFinished;
@@ -342,6 +313,13 @@ class BackupService {
         checksum,
         encrypted,
         encryption_algorithm: encrypted ? 'aes-256-gcm' : null,
+        format_version: manifest.formatVersion,
+        object_counts: Object.fromEntries(
+          Object.entries(manifest.objects).map(([kind, objects]) => [
+            kind.toLowerCase(),
+            objects.length,
+          ])
+        ),
         retention,
       };
     } catch (error) {
@@ -431,8 +409,12 @@ class BackupService {
         };
       }
     }
-    const sqlScan = await scanBackupSql(scanPath);
-    if (temporaryPlainPath) await fs.promises.unlink(temporaryPlainPath).catch(() => {});
+    let sqlScan;
+    try {
+      sqlScan = await scanBackupSql(scanPath);
+    } finally {
+      if (temporaryPlainPath) await fs.promises.unlink(temporaryPlainPath).catch(() => {});
+    }
 
     const checks = [
       {
@@ -453,11 +435,11 @@ class BackupService {
       },
       {
         name: 'foreign_key_checks_disabled_before_restore',
-        ok: sqlScan.hasForeignKeyOff,
+        ok: sqlScan.hasForeignKeyOff && sqlScan.restoreGuardsInOrder,
       },
       {
         name: 'foreign_key_checks_reenabled_after_restore',
-        ok: sqlScan.hasForeignKeyOn,
+        ok: sqlScan.hasForeignKeyOn && sqlScan.restoreGuardsInOrder,
       },
       {
         name: 'contains_table_definitions',
@@ -472,6 +454,10 @@ class BackupService {
         name: 'statements_are_balanced',
         ok: !sqlScan.hasInvalidStatement,
       },
+      {
+        name: 'database_object_manifest_matches_sql',
+        ok: sqlScan.manifestMatches,
+      },
     ];
 
     return {
@@ -481,6 +467,14 @@ class BackupService {
       statement_count: sqlScan.statementCount,
       table_count: sqlScan.tableCount,
       insert_count: sqlScan.insertCount,
+      format_version: sqlScan.manifest?.formatVersion || 1,
+      coverage: sqlScan.manifest ? 'schema_data_and_objects' : 'legacy_tables_only',
+      object_counts: Object.fromEntries(
+        Object.entries(sqlScan.objectNames).map(([kind, objects]) => [
+          kind.toLowerCase(),
+          objects.length,
+        ])
+      ),
       valid: checks.every((check) => check.ok),
       checks,
     };

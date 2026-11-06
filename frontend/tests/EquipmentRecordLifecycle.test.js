@@ -140,6 +140,30 @@ describe('desktop equipment processing', () => {
     expect(mocks.updateMaintenance).not.toHaveBeenCalled()
     expect(mocks.error).toHaveBeenCalledWith('请填写执行人和处理结果')
   })
+  test('refuses a next maintenance date before the original plan when starting execution', async () => {
+    mount({ record: { ...record, status: 'pending', maintenanceDate: '2026-10-01' } })
+    wrapper.vm.form.nextMaintenanceDate = '2026-09-30'
+    await wrapper.vm.submit()
+    expect(mocks.updateMaintenance).not.toHaveBeenCalled()
+    expect(mocks.error).toHaveBeenCalledWith('下次保养日期不能早于本次保养日期')
+    expect(wrapper.vm.form.nextMaintenanceDate).toBe('2026-09-30')
+    expect(wrapper.emitted('saved')).toBeUndefined()
+  })
+  test('allows the next maintenance date to equal the original business date', async () => {
+    mount({ record: { ...record, status: 'pending', maintenanceDate: '2026-10-01T00:00:00.000Z' } })
+    wrapper.vm.form.nextMaintenanceDate = '2026-10-01'
+    await wrapper.vm.submit()
+    expect(mocks.updateMaintenance).toHaveBeenCalledExactlyOnceWith(31, expect.objectContaining({
+      status: 'in_progress', expectedStatus: 'pending', nextMaintenanceDate: '2026-10-01'
+    }))
+  })
+  test('refuses the next maintenance date before the recorded completion date', async () => {
+    mount()
+    Object.assign(wrapper.vm.form, { result: '保养执行完成', completedDate: '2026-10-02', nextMaintenanceDate: '2026-10-01' })
+    await wrapper.vm.submit()
+    expect(mocks.updateMaintenance).not.toHaveBeenCalled()
+    expect(mocks.error).toHaveBeenCalledWith('下次保养日期不能早于完成日期')
+  })
   test.each([
     ['readonly', false, 'in_progress'],
     ['terminal', true, 'completed'],

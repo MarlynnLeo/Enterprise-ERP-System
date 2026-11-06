@@ -167,6 +167,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Edit, Delete } from '@element-plus/icons-vue'
 import { employeeSkillApi } from '@/api/productionAssist'
+import dayjs from 'dayjs'
 
 const viewMode = ref('list')
 const loading = ref(false)
@@ -191,7 +192,7 @@ const form = ref({
 const levelLabel = { beginner: '初学', intermediate: '中级', advanced: '高级', expert: '专家' }
 const levelTag = { beginner: 'info', intermediate: 'primary', advanced: 'warning', expert: 'success' }
 
-const isExpired = (date) => date && new Date(date) < new Date()
+const isExpired = (date) => Boolean(date) && dayjs(date).isBefore(dayjs(), 'day')
 let listRequest = 0, matrixRequest = 0
 let disposed = false
 onBeforeUnmount(() => { disposed = true; listRequest++; matrixRequest++ })

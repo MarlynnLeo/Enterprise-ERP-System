@@ -18,6 +18,10 @@ const { softDelete } = require('../../../utils/softDelete');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const { desensitizeDataForUser } = require('../../../utils/desensitizer');
+const {
+  buildWorkbenchRevision,
+  assertWorkbenchRevision,
+} = require('../../../utils/workbenchRevision');
 const { calculateLines, normalizeTaxRate } = require('../../../utils/money');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
 
@@ -43,14 +47,17 @@ function assertSalesOrderItemPrices(items = []) {
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => {
       const rawPrice = item.unit_price ?? item.unitPrice ?? item.price;
-      if (rawPrice === null || rawPrice === undefined || rawPrice === '') return true;
+      if (rawPrice === null || rawPrice === undefined) return true;
+      if (typeof rawPrice === 'string' && rawPrice.trim() === '') return true;
       const price = Number(rawPrice);
-      return !Number.isFinite(price) || price <= 0;
+      return !Number.isFinite(price) || price < 0;
     })
     .map(({ index }) => index + 1);
 
   if (invalidRows.length > 0) {
-    const error = new Error(`第 ${invalidRows.join(', ')} 行销售单价缺失或无效，请先维护销售价格`);
+    const error = new Error(
+      `第 ${invalidRows.join(', ')} 行销售单价缺失或无效，请输入有效的非负价格`
+    );
     error.statusCode = 400;
     throw error;
   }
@@ -246,7 +253,7 @@ exports.getSalesOrders = async (req, res) => {
       }
 
       if (endDate) {
-        whereClause += ' AND so.created_at <= ?';
+        whereClause += ' AND so.created_at < DATE_ADD(?, INTERVAL 1 DAY)';
         params.push(endDate);
       }
 
@@ -362,7 +369,17 @@ exports.getSalesOrders = async (req, res) => {
       });
 
       // 返回分页格式
-      const total = orders.length > 0 ? orders[0].total_count : 0;
+      let total = orders.length > 0 ? Number(orders[0].total_count) : 0;
+      if (!orders.length) {
+        const [counts] = await connection.query(
+          `SELECT COUNT(*) AS total FROM sales_orders so
+           LEFT JOIN customers c ON so.customer_id = c.id
+           ${scopeClause.join}
+           WHERE so.deleted_at IS NULL${whereClause}`,
+          params
+        );
+        total = Number(counts[0]?.total || 0);
+      }
       await desensitizeDataForUser(formattedOrders, req.user, 'view', req.userPermissions);
 
       ResponseHandler.paginated(
@@ -425,8 +442,11 @@ exports.getSalesOrder = async (req, res) => {
   try {
     const { id } = req.params;
     const connection = await db.pool.getConnection();
+    let transactionStarted = false;
 
     try {
+      await connection.beginTransaction();
+      transactionStarted = true;
       // 查询订单主信息
       const [orderResults] = await connection.query(
         `
@@ -437,6 +457,7 @@ exports.getSalesOrder = async (req, res) => {
         LEFT JOIN customers c ON so.customer_id = c.id
         LEFT JOIN users creator ON creator.id = so.created_by
         WHERE so.deleted_at IS NULL AND (so.id = ? OR so.order_no = ?)
+        FOR SHARE
       `,
         [id, id]
       );
@@ -457,21 +478,23 @@ exports.getSalesOrder = async (req, res) => {
           soi.*,
           soi.product_code,
           soi.product_specs,
-          m.code as material_code,
-          m.name as material_name,
-          m.specs as specification,
-          u.name as unit_name,
+          m.code as resolved_material_code,
+          m.name as resolved_material_name,
+          m.specs as resolved_specification,
+          u.name as resolved_unit_name,
           soi.remark,
           COALESCE((
             SELECT SUM(quantity)
             FROM inventory_ledger
             WHERE material_id = soi.material_id
             GROUP BY material_id
-          ), 0) as stock_quantity
+          ), 0) as resolved_stock_quantity
         FROM sales_order_items soi
         LEFT JOIN materials m ON soi.material_id = m.id
         LEFT JOIN units u ON m.unit_id = u.id
         WHERE soi.order_id = ?
+        ORDER BY soi.id
+        FOR SHARE
       `,
         [order.id]
       );
@@ -480,12 +503,31 @@ exports.getSalesOrder = async (req, res) => {
       const { salesOrderMap } = require('../../../utils/sales/salesFieldMap');
       const payload = salesOrderMap.toApi({
         ...order,
-        items: itemResults,
+        items: itemResults.map((item) => ({
+          ...item,
+          material_code: Object.hasOwn(item, 'resolved_material_code')
+            ? item.resolved_material_code
+            : item.material_code,
+          material_name: Object.hasOwn(item, 'resolved_material_name')
+            ? item.resolved_material_name
+            : item.material_name,
+          specification: Object.hasOwn(item, 'resolved_specification')
+            ? item.resolved_specification
+            : item.specification,
+          unit_name: Object.hasOwn(item, 'resolved_unit_name')
+            ? item.resolved_unit_name
+            : item.unit_name,
+          stock_quantity: item.resolved_stock_quantity ?? item.stock_quantity,
+        })),
       });
+      payload.workbenchRevision = buildWorkbenchRevision('sales-order', order, itemResults);
+      await connection.commit();
+      transactionStarted = false;
       await desensitizeDataForUser(payload, req.user, 'view', req.userPermissions);
 
       return ResponseHandler.success(res, payload);
     } finally {
+      if (transactionStarted) await connection.rollback();
       connection.release();
     }
   } catch (error) {
@@ -1083,7 +1125,17 @@ exports.updateSalesOrder = async (req, res) => {
   let transactionStarted = false;
   try {
     const { id } = req.params;
-    const requestData = mapKeysToSnake(req.body || {});
+    const rawBody = req.body || {};
+    const revisionBody =
+      Object.hasOwn(rawBody, 'workbenchRevision') || Object.hasOwn(rawBody, 'workbench_revision')
+        ? rawBody
+        : rawBody.order || {};
+    const expectedRevision = Object.hasOwn(revisionBody, 'workbenchRevision')
+      ? revisionBody.workbenchRevision
+      : Object.hasOwn(revisionBody, 'workbench_revision')
+        ? revisionBody.workbench_revision
+        : undefined;
+    const requestData = mapKeysToSnake(rawBody);
 
     // 兼容两种数据格式：
     // 1. { order, items } - 旧格式
@@ -1144,6 +1196,9 @@ exports.updateSalesOrder = async (req, res) => {
       [id]
     );
     if (orderRows.length === 0) {
+      if (expectedRevision !== undefined) {
+        assertWorkbenchRevision('sales-order', expectedRevision, null, []);
+      }
       await connection.rollback();
       transactionStarted = false;
       return ResponseHandler.error(res, '销售订单不存在', 'NOT_FOUND', 404);
@@ -1154,6 +1209,23 @@ exports.updateSalesOrder = async (req, res) => {
       await connection.rollback();
       transactionStarted = false;
       return ResponseHandler.forbidden(res, 'No permission to modify this sales order');
+    }
+
+    if (expectedRevision !== undefined) {
+      const [currentRows] = await connection.execute(
+        'SELECT * FROM sales_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        [id]
+      );
+      const [currentItems] = await connection.execute(
+        'SELECT * FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE',
+        [id]
+      );
+      assertWorkbenchRevision(
+        'sales-order',
+        expectedRevision,
+        currentRows[0] ?? null,
+        currentItems
+      );
     }
 
     assertSalesOrderEditable(currentOrder);
@@ -1207,7 +1279,7 @@ exports.updateSalesOrder = async (req, res) => {
     order.status = currentOrder.status;
 
     // Keep the order update and reservation release in one transaction.
-    const updatedOrder = await SalesDao.updateSalesOrder(id, order, items, connection);
+    let updatedOrder = await SalesDao.updateSalesOrder(id, order, items, connection);
     await connection.commit();
     transactionStarted = false;
     connection.release();
@@ -1217,14 +1289,43 @@ exports.updateSalesOrder = async (req, res) => {
     // have been removed. This also permits deleting a line from a newly created
     // ready-to-ship order without leaving reservations for the deleted line.
     if (needsInventoryReconciliation || requestData.should_generate_plans) {
+      const followUp = {};
+      const savedRevision = updatedOrder.workbenchRevision;
+      const guardedFollowUp =
+        !!updatedOrder.workbenchRevisionSnapshot &&
+        typeof savedRevision === 'string' &&
+        /^[0-9a-f]{64}$/.test(savedRevision);
+      const useFollowUpSnapshot = () => {
+        const snapshot = followUp.workbenchRevisionSnapshot;
+        if (!snapshot?.record || !Array.isArray(snapshot.rows)) return false;
+        const { salesOrderMap } = require('../../../utils/sales/salesFieldMap');
+        updatedOrder = {
+          ...salesOrderMap.toApi({ ...snapshot.record, items: snapshot.rows }),
+          workbenchRevision: buildWorkbenchRevision('sales-order', snapshot.record, snapshot.rows),
+          followUp,
+        };
+        Object.defineProperty(updatedOrder, 'workbenchRevisionSnapshot', { value: snapshot });
+        return true;
+      };
       try {
         logger.info(`编辑订单 ${id}，重新核对库存及后续单据`);
         const userInfo = getAuthenticatedUserInfo(req);
 
-        const followUp = {};
-        const suggestedStatus = await autoGenerateFollowUpDocuments(id, items, userInfo, followUp);
+        const suggestedStatus = guardedFollowUp
+          ? await autoGenerateFollowUpDocuments(id, items, userInfo, followUp, {
+              workbenchRevision: savedRevision,
+            })
+          : await autoGenerateFollowUpDocuments(id, items, userInfo, followUp);
         updatedOrder.followUp = followUp;
-        if (suggestedStatus && suggestedStatus !== updatedOrder.status) {
+        if (guardedFollowUp) {
+          if (!useFollowUpSnapshot() && !['failed', 'superseded'].includes(followUp.status)) {
+            Object.assign(followUp, {
+              status: 'failed',
+              code: 'FOLLOW_UP_GENERATION_FAILED',
+              message: '订单已保存，但备货结果未返回完整单据，请重新读取最新明细核对。',
+            });
+          }
+        } else if (suggestedStatus && suggestedStatus !== updatedOrder.status) {
           await SalesDao.updateSalesOrderStatus(id, suggestedStatus);
           updatedOrder.status = suggestedStatus;
         }
@@ -1232,13 +1333,18 @@ exports.updateSalesOrder = async (req, res) => {
         logger.info(`订单 ${id} 的库存及生产/采购状态已重新计算: ${updatedOrder.status}`);
       } catch (planError) {
         logger.error('重新生成生产/采购计划失败:', planError);
-        updatedOrder.status = 'shortage';
-        updatedOrder.followUp = {
+        Object.assign(followUp, {
           status: 'failed',
           code: 'FOLLOW_UP_GENERATION_FAILED',
           message: `订单已保存，但备货处理失败：${planError.message}`,
-        };
-        await SalesDao.updateSalesOrderStatus(id, 'shortage');
+        });
+        updatedOrder.followUp = followUp;
+        if (guardedFollowUp) {
+          useFollowUpSnapshot();
+        } else {
+          updatedOrder.status = 'shortage';
+          await SalesDao.updateSalesOrderStatus(id, 'shortage');
+        }
       }
     }
 
@@ -1246,7 +1352,9 @@ exports.updateSalesOrder = async (req, res) => {
     ResponseHandler.success(
       res,
       updatedOrder,
-      updatedOrder.followUp?.status === 'failed' ? updatedOrder.followUp.message : '订单更新成功'
+      ['failed', 'superseded'].includes(updatedOrder.followUp?.status)
+        ? updatedOrder.followUp.message
+        : '订单更新成功'
     );
   } catch (error) {
     if (connection && transactionStarted) {

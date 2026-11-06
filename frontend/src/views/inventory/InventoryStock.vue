@@ -498,6 +498,8 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
+import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { parseListData, parseResponseData } from '@/utils/responseParser';
 import { ref, onMounted, onBeforeUnmount, onDeactivated, reactive, computed, watch } from 'vue'
@@ -551,6 +553,7 @@ const {
   getItemKey: stockRecordKey
 })
 const loading = ref(false)
+const stockListRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
 const tableRef = ref(null) // 表格引用
 const selectedRows = ref([]) // 选中的行
 const batchLoading = ref(false) // 批量操作加载状态
@@ -645,11 +648,22 @@ const pagination = reactive({
   pageSize: getThemeDefaultPageSize(10),
   total: 0
 })
+useAiBusinessHandoff((query, reload) => {
+  searchQuery.value = query.keyword
+  locationFilter.value = query.locationId
+  stockStatusFilter.value = query.stockStatus
+  dateRange.value = query.dateRange
+  pagination.currentPage = query.page
+  if (query.pageSize) pagination.pageSize = query.pageSize
+  if (reload) void fetchData()
+})
 
 const normalizeQuantityFilter = (value) => String(value ?? '').trim()
 
 // 获取数据
 const fetchData = async () => {
+  const isCurrent = stockListRequests.start('list')
+  if (!isCurrent()) return
   loading.value = true
   try {
     const params = {
@@ -669,6 +683,7 @@ const fetchData = async () => {
     }
 
     const response = await inventoryApi.getStocks(params)
+    if (!isCurrent()) return
     // 后端使用 ResponseHandler.paginated 格式返回，数据在 data.data.list 中
     const responseData = parseResponseData(response, {})
     tableData.value = responseData.list || responseData.items || []
@@ -677,13 +692,14 @@ const fetchData = async () => {
     // 更新统计数据
     updateStatistics()
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取库存数据失败:', error)
     const errorMessage = getApiErrorMessage(error, '获取库存数据失败')
     ElMessage.error(errorMessage)
     tableData.value = []
     pagination.total = 0
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

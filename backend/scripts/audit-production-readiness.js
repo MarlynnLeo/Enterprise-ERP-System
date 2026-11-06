@@ -539,7 +539,7 @@ function auditStaticGuards() {
   const restoreScript = fs.readFileSync(
     path.join(backendRoot, 'scripts/restore-backup.js'),
     'utf8'
-  );
+  ) + fs.readFileSync(path.join(srcRoot, 'services/system/BackupRestoreService.js'), 'utf8');
   const composeFile = fs.readFileSync(
     path.resolve(backendRoot, '..', 'docker-compose.yml'),
     'utf8'

@@ -2,8 +2,16 @@ const { pool } = require('../../config/db');
 const ScopeGuard = require('../../authorization/ScopeGuard');
 const { findMaterial } = require('./AIMaterialResolver');
 const { operationError } = require('../../utils/operationIdentity');
+const { parseBomQuantity } = require('../../utils/bomQuantity');
+const { normalizeId } = require('../../utils/safeParseId');
+const Decimal = require('decimal.js');
 const { loadWriteDependencies } = require('./AIMutationBomDependencies');
 const { resolveMaterialCreation } = require('./AIMaterialCreationResolver');
+const {
+  resolveCloneReference,
+  deriveCloneAdjustments,
+  loadCloneWireLengthContext,
+} = require('./AIMaterialCloneResolver');
 
 const materialView = (material) => ({
   id: material.id,
@@ -23,6 +31,8 @@ const lineView = (line) => ({
   unit: line.unit_name || '',
   parentId: Number(line.parent_id || 0),
   level: Number(line.level || 1),
+  hasSubBom: Number(line.has_sub_bom || 0),
+  refBomId: normalizeId(line.ref_bom_id),
 });
 
 function invalid(message, code = 'VALIDATION_ERROR', extra = {}) {
@@ -44,13 +54,19 @@ async function requireMaterial(keyword, connection = pool, lock = false) {
   return rows[0];
 }
 
-async function resolveProductWithBom(keyword, connection = pool, lock = false) {
+async function resolveProductWithBom(keyword, connection = pool, lock = false, bomId) {
+  const pinnedId = bomId === undefined ? undefined : normalizeId(bomId);
+  if (bomId !== undefined && pinnedId === null) invalid('请提供有效的BOM编号');
   const product = await requireMaterial(keyword, connection, lock);
   const [boms] = await connection.query(
-    `SELECT * FROM bom_masters WHERE product_id = ? AND status = 1 AND deleted_at IS NULL
-     ORDER BY id DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
-    [product.id]
+    pinnedId === undefined
+      ? `SELECT * FROM bom_masters WHERE product_id = ? AND status = 1 AND deleted_at IS NULL
+         ORDER BY id DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`
+      : `SELECT * FROM bom_masters WHERE id = ? AND product_id = ? AND status = 1 AND deleted_at IS NULL${lock ? ' FOR UPDATE' : ''}`,
+    pinnedId === undefined ? [product.id] : [pinnedId, product.id]
   );
+  if (!boms.length && pinnedId !== undefined)
+    invalid('指定的BOM不存在、已停用或不属于该成品', 'BOM_TARGET_NOT_FOUND');
   if (!boms.length) invalid(`成品【${product.code}】未维护启用状态的BOM`);
   return { product, bom: boms[0], bomId: boms[0].id };
 }
@@ -108,6 +124,170 @@ function withoutDetailTree(details, target) {
     }
   }
   return details.filter((line) => !removed.has(Number(line.id)));
+}
+
+// Preview and the locked writer use this same transformation so a multi-part
+// replacement is planned and committed as one BOM change.
+function replaceBomDetails(details, args, material) {
+  const keywords = args.oldMaterialKeywords ?? [args.oldMaterialKeyword];
+  if (
+    !Array.isArray(keywords) ||
+    keywords.length < 1 ||
+    keywords.length > 20 ||
+    keywords.some((keyword) => typeof keyword !== 'string' || !keyword.trim())
+  )
+    invalid('请提供 1 至 20 项原子物料编码或名称');
+  const originals = [
+    ...new Map(
+      keywords.flatMap((keyword) => {
+        if (args.allOccurrences === true) {
+          const code = keyword.trim().toLowerCase();
+          const matches = details.filter(
+            (line) =>
+              String(line.material_code || '')
+                .trim()
+                .toLowerCase() === code
+          );
+          if (!matches.length)
+            invalid(
+              '替换全部位置时，请使用BOM中的准确子物料编码',
+              'EXACT_BOM_MATERIAL_CODE_REQUIRED'
+            );
+          return matches.map((line) => [Number(line.id), line]);
+        }
+        const line = findBomDetailItem(details, keyword);
+        return [[Number(line.id), line]];
+      })
+    ).values(),
+  ];
+  const originalIds = new Set(originals.map((line) => Number(line.id)));
+  const byId = new Map(details.map((line) => [Number(line.id), line]));
+  const removedIds = new Set();
+  const replacements = new Map();
+  const oldMaterials = [];
+  for (const old of originals) {
+    const base = Number(old.base_quantity ?? 1);
+    const oldQuantity = parseBomQuantity(old.quantity, { allowZero: true });
+    if (oldQuantity === null || !Number.isFinite(base) || base <= 0)
+      invalid('原BOM子物料的用量或基数无效，不能据此替换');
+    if (Number(old.unit_id) !== Number(material.unit_id) && args.quantity === undefined)
+      invalid('替换物料的计量单位不同，请明确新的单台用量');
+    const quantity =
+      args.quantity === undefined ? new Decimal(oldQuantity).div(base) : new Decimal(args.quantity);
+    if (!quantity.isFinite() || quantity.isNegative()) invalid('替换物料用量无效');
+    const rawQuantity = quantity.times(base).toNumber();
+    if (parseBomQuantity(rawQuantity, { allowZero: oldQuantity === 0 }) === null)
+      invalid('替换后的BOM用量超出有效范围');
+    oldMaterials.push({
+      ...lineView(old),
+      code: old.material_code,
+      name: old.material_name,
+      quantity: new Decimal(oldQuantity).div(base).toNumber(),
+      replacementQuantity: quantity.toNumber(),
+    });
+    if (Number(old.material_id) !== Number(material.id)) {
+      const retainedIds = new Set(withoutDetailTree(details, old).map((line) => Number(line.id)));
+      for (const line of details) {
+        const id = Number(line.id);
+        if (!retainedIds.has(id) && id !== Number(old.id)) {
+          if (originalIds.has(id))
+            invalid('不能同时替换互为父子级的BOM明细', 'INCOMPATIBLE_BOM_REPLACEMENT');
+          removedIds.add(id);
+        }
+      }
+    }
+    replacements.set(Number(old.id), {
+      ...old,
+      material_id: material.id,
+      material_code: material.code,
+      material_name: material.name,
+      material_specs: material.specs || '',
+      unit_id: material.unit_id,
+      unit_name: material.unit_name || '',
+      quantity: rawQuantity,
+    });
+  }
+  let next = details
+    .filter((line) => !removedIds.has(Number(line.id)))
+    .map((line) => replacements.get(Number(line.id)) || { ...line });
+  const groups = new Map();
+  for (const line of next) {
+    if (Number(line.material_id) !== Number(material.id)) continue;
+    // Distinct engineering positions, notes and critical-part flags remain
+    // distinct rows. A shared material alone is never a reason to erase them.
+    const key = JSON.stringify([
+      Number(line.parent_id || 0),
+      Number(line.level || 1),
+      String(line.position ?? '').trim(),
+      String(line.remark ?? ''),
+      Number(line.is_critical ?? line.isCritical ?? 0) === 1 ? 1 : 0,
+    ]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(line);
+  }
+  let mergedCount = 0;
+  let finalQuantity = new Decimal(0);
+  const replacementGroups = [];
+  const mergedIds = new Set();
+  for (const lines of groups.values()) {
+    if (!lines.some((line) => originalIds.has(Number(line.id)))) continue;
+    if (lines.some((line) => Number(line.unit_id) !== Number(material.unit_id)))
+      invalid('同一位置的目标物料单位不同，不能自动合并', 'INCOMPATIBLE_BOM_REPLACEMENT');
+    if (
+      lines.length > 1 &&
+      lines.some((line) => {
+        const original = byId.get(Number(line.id));
+        return (
+          Number(original?.has_sub_bom) ||
+          original?.ref_bom_id ||
+          details.some((child) => Number(child.parent_id) === Number(line.id))
+        );
+      })
+    )
+      invalid('同一位置的替换明细包含子级或子BOM，不能自动合并', 'INCOMPATIBLE_BOM_REPLACEMENT');
+    const carrier = lines.find((line) => !originalIds.has(Number(line.id))) || lines[0];
+    const base = Number(carrier.base_quantity ?? 1);
+    let total = new Decimal(0);
+    for (const line of lines) {
+      const quantity = parseBomQuantity(line.quantity, { allowZero: true });
+      const lineBase = Number(line.base_quantity ?? 1);
+      if (quantity === null || !Number.isFinite(lineBase) || lineBase <= 0)
+        invalid('目标BOM子物料的用量或基数无效，不能自动合并');
+      total = total.plus(new Decimal(quantity).div(lineBase));
+      if (Number(line.id) !== Number(carrier.id)) mergedIds.add(Number(line.id));
+    }
+    carrier.quantity = total.times(base).toNumber();
+    if (parseBomQuantity(carrier.quantity, { allowZero: true }) === null)
+      invalid('合并后的BOM用量超出有效范围');
+    mergedCount += lines.length - 1;
+    finalQuantity = finalQuantity.plus(total);
+    replacementGroups.push({
+      parentId: Number(carrier.parent_id || 0),
+      level: Number(carrier.level || 1),
+      position: carrier.position || '',
+      remark: carrier.remark || '',
+      isCritical: Number(carrier.is_critical ?? carrier.isCritical ?? 0) === 1,
+      baseQuantity: base,
+      quantity: total.toNumber(),
+      unit: material.unit_name || '',
+      mergedCount: lines.length - 1,
+    });
+  }
+  next = next.filter((line) => !mergedIds.has(Number(line.id)));
+  return {
+    details: next,
+    receipt: {
+      ...(oldMaterials.length === 1 ? { oldMaterial: oldMaterials[0] } : {}),
+      oldMaterials,
+      newMaterial: { ...materialView(material), quantity: finalQuantity.toNumber() },
+      finalQuantity: finalQuantity.toNumber(),
+      replacementGroups,
+      replacedCount: oldMaterials.length,
+      removedCount: removedIds.size,
+      mergedCount,
+      actionMode: mergedCount ? 'merged' : 'replaced',
+    },
+  };
 }
 
 // Read every referenced structure using the same transaction as confirmation.
@@ -168,6 +348,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
   let targetName;
   let subBomMap;
   let materialDefinition;
+  let cloneReference;
   const material = async (field) => {
     const row = await requireMaterial(args[field], connection, lock);
     args[field] = row.code;
@@ -176,11 +357,14 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
   };
   const validateNewMaterial = async (name, specs, code, unitName) => {
     const [duplicates] = await connection.query(
-      `SELECT id, code FROM materials WHERE name = ? AND COALESCE(specs, '') = ?
+      `SELECT id, code, name, specs FROM materials WHERE name = ? AND COALESCE(specs, '') = ?
        AND deleted_at IS NULL ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
       [name, specs]
     );
-    if (duplicates.length) invalid(`同名同规格物料【${duplicates[0].code}】已存在`);
+    if (duplicates.length)
+      invalid(`同名同规格物料【${duplicates[0].code}】已存在`, 'MATERIAL_ALREADY_EXISTS', {
+        candidates: duplicates.map(materialView),
+      });
     snapshot.duplicates = duplicates;
     if (code) {
       const [codes] = await connection.query(
@@ -263,7 +447,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
     if (requisition.status !== 'draft') invalid('只能删除草稿状态的采购申请');
     const [orders] = await connection.query(
       `SELECT id FROM purchase_orders WHERE requisition_id = ? AND deleted_at IS NULL
-       AND status <> 'cancelled' ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
+       AND (status IS NULL OR status <> 'cancelled') ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
       [requisition.id]
     );
     if (orders.length) invalid('采购申请已关联采购订单，不能删除');
@@ -295,9 +479,18 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
   } else {
     const clone = tool === 'clone_material_and_bom';
     const field = clone ? 'sourceProductKeyword' : 'productKeyword';
-    const base = await resolveProductWithBom(args[field], connection, lock);
+    cloneReference = clone ? await resolveCloneReference(args, context, { lock }) : undefined;
+    if (cloneReference) Object.assign(args, cloneReference.args);
+    const base = cloneReference
+      ? { product: cloneReference.source, bom: cloneReference.bom, bomId: cloneReference.bomId }
+      : await resolveProductWithBom(args[field], connection, lock, args.bomId);
     args[field] = base.product.code;
     const details = await fetchBomDetails(base.bomId, connection, lock);
+    const zeroQuantityDetailIds = new Set(
+      details
+        .filter((line) => parseBomQuantity(line.quantity, { allowZero: true }) === 0)
+        .map((line) => Number(line.id))
+    );
     let writeDetails = details.map((line) => ({ ...line }));
     snapshot.product = base.product;
     snapshot.bom = base.bom;
@@ -316,31 +509,32 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
     };
     if (clone) {
       await validateNewMaterial(args.newName || base.product.name, args.newSpecs, args.newCode);
-      const adjustments = [];
-      if (args.customQuantity !== undefined) {
-        const selected = findBomDetailItem(details, args.customMaterialKeyword);
-        args.customMaterialKeyword = selected.material_code;
-        writeDetails.find((line) => Number(line.id) === Number(selected.id)).quantity =
-          args.customQuantity * Number(selected.base_quantity || 1);
-        adjustments.push({
-          materialCode: selected.material_code,
-          materialName: selected.material_name,
-          oldQty: Number(selected.quantity) / Number(selected.base_quantity || 1),
-          newQty: args.customQuantity,
-          unit: selected.unit_name || '',
-        });
-      }
+      const wireLengthContext = await loadCloneWireLengthContext(
+        cloneReference,
+        details,
+        args,
+        context
+      );
+      snapshot.wireLengthContext = wireLengthContext;
+      cloneReference.wireLengthContext = wireLengthContext;
+      const customized = deriveCloneAdjustments(details, args, wireLengthContext);
+      Object.assign(args, customized.args);
+      writeDetails = customized.details;
       data = {
         ...baseData,
         sourceMaterial: materialView(base.product),
+        sourceBomId: base.bomId,
+        referenceMother: { ...materialView(base.product), autoMatched: cloneReference.autoMatched },
         newMaterial: {
-          code: args.newCode || '确认后按编码规则分配',
+          code: args.newCode || '确认后沿母件编码前缀顺延',
           name: args.newName || base.product.name,
           specs: args.newSpecs,
           unit: base.product.unit_name || '',
         },
         detailsCount: details.length,
-        adjustments,
+        items: writeDetails.slice(0, 40).map(lineView),
+        adjustments: customized.adjustments,
+        adjustmentNote: wireLengthContext.reason,
       };
       message = `待确认：参照【${base.product.code}】创建物料【${args.newSpecs}】及待审核BOM草稿`;
     } else if (tool === 'add_bom_material') {
@@ -378,8 +572,6 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
       };
       message = `待确认：向【${base.product.code}】BOM添加【${selected.code}】，单台用量 ${oldQuantity} → ${data.finalQuantity} ${selected.unit_name || ''}`;
     } else if (tool === 'replace_bom_material') {
-      const old = findBomDetailItem(details, args.oldMaterialKeyword);
-      args.oldMaterialKeyword = old.material_code;
       const reference = args.referenceProductKeyword
         ? await findReferenceComponent(
             args.referenceProductKeyword,
@@ -395,43 +587,22 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
         args.referenceProductKeyword = reference.product.code;
         snapshot.reference = reference;
       }
-      if (
-        details.some(
-          (line) =>
-            Number(line.id) !== Number(old.id) && Number(line.material_id) === Number(selected.id)
-        )
-      )
-        invalid('目标物料已在BOM中使用，请在BOM页面核对位置与基数后合并');
-      if (Number(old.unit_id) !== Number(selected.unit_id) && args.quantity === undefined)
-        invalid('替换物料的计量单位不同，请明确新的单台用量');
-      const quantity = args.quantity ?? Number(old.quantity) / Number(old.base_quantity || 1);
-      const sameMaterial = Number(old.material_id) === Number(selected.id);
-      const remaining = sameMaterial ? details : withoutDetailTree(details, old);
-      const removedCount = sameMaterial ? 0 : details.length - remaining.length - 1;
-      const replacement = {
-        ...old,
-        material_id: selected.id,
-        unit_id: selected.unit_id,
-        quantity: quantity * Number(old.base_quantity || 1),
-      };
-      writeDetails = sameMaterial
-        ? remaining.map((line) => (Number(line.id) === Number(old.id) ? replacement : { ...line }))
-        : [...remaining.map((line) => ({ ...line })), replacement];
+      const replacement = replaceBomDetails(details, args, selected);
+      if (args.oldMaterialKeywords !== undefined)
+        args.oldMaterialKeywords = [
+          ...new Set(replacement.receipt.oldMaterials.map((line) => line.code)),
+        ];
+      else args.oldMaterialKeyword = replacement.receipt.oldMaterials[0].code;
+      writeDetails = replacement.details;
       data = {
         ...baseData,
-        oldMaterial: {
-          ...lineView(old),
-          code: old.material_code,
-          name: old.material_name,
-          quantity: Number(old.quantity) / Number(old.base_quantity || 1),
-        },
-        newMaterial: { ...materialView(selected), quantity },
-        finalQuantity: quantity,
+        ...replacement.receipt,
         referenceProduct: reference ? materialView(reference.product) : null,
-        removedCount,
       };
-      message = `待确认：将【${base.product.code}】BOM中的【${old.material_code}】替换为【${selected.code}】，单台用量 ${quantity} ${selected.unit_name || ''}`;
-      if (removedCount) message += `；同时移除原物料的 ${removedCount} 项子级`;
+      const oldCodes = data.oldMaterials.map((line) => line.code).join('、');
+      message = `待确认：将【${base.product.code}】BOM中的【${oldCodes}】替换为【${selected.code}】，明细用量合计 ${data.finalQuantity} ${selected.unit_name || ''}`;
+      if (data.removedCount) message += `；同时移除原物料的 ${data.removedCount} 项子级`;
+      if (data.mergedCount) message += `；合并 ${data.mergedCount} 项同位置、同单位明细`;
     } else if (tool === 'update_bom_material_quantity' || tool === 'delete_bom_material') {
       const selected = findBomDetailItem(details, args.materialKeyword);
       args.materialKeyword = selected.material_code;
@@ -473,7 +644,13 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
     } else {
       invalid('不支持的写操作', 'UNKNOWN_TOOL');
     }
-    const dependencies = await loadWriteDependencies(writeDetails, connection, { lock });
+    const dependencies = await loadWriteDependencies(writeDetails, connection, {
+      lock,
+      // Clones copy source rows; edits may retain only the original zero row IDs.
+      allowZeroQuantity: clone,
+      zeroQuantityDetailIds,
+    });
+    if (cloneReference) cloneReference.zeroQuantityCount = dependencies.zeroQuantityCount;
     snapshot.writeDependencies = dependencies.snapshot;
     subBomMap = dependencies.subBomMap;
     if (dependencies.referenceChanges.length) {
@@ -495,6 +672,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
     targetName,
     subBomMap,
     materialDefinition,
+    cloneReference,
   };
 }
 
@@ -506,6 +684,7 @@ module.exports = {
   fetchBomDetails,
   findReferenceComponent,
   withoutDetailTree,
+  replaceBomDetails,
   materialView,
   lineView,
   invalid,

@@ -2,6 +2,9 @@ const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
 const { softDelete } = require('../utils/softDelete');
 const DLQService = require('./business/DLQService');
+const { parseBomQuantity } = require('../utils/bomQuantity');
+const { normalizeId } = require('../utils/safeParseId');
+const { buildWorkbenchRevision, assertWorkbenchRevision } = require('../utils/workbenchRevision');
 
 const BOM_TREE_MAX_DEPTH = 20;
 const invalidBom = (message) =>
@@ -40,6 +43,70 @@ function formatBomDetail(detail = {}) {
     parent_id: Number.isFinite(parentId) && parentId > 0 ? parentId : 0,
     has_sub_bom: Number(detail.has_sub_bom) ? 1 : 0,
     ref_bom_id: Number.isFinite(refBomId) && refBomId > 0 ? refBomId : null,
+  };
+}
+
+async function readBomSnapshot(
+  connection,
+  id,
+  { lock = false, includeWorkbenchRevision = false } = {}
+) {
+  const [masters] = await connection.query(
+    `SELECT bm.*, CAST(bm.status AS SIGNED) AS status,
+            m.name AS product_name, m.code AS product_code,
+            m.specs AS product_specs,
+            CAST(CASE WHEN bm.approved_by IS NOT NULL THEN 1 ELSE 0 END AS SIGNED) AS approved
+     FROM bom_masters bm LEFT JOIN materials m ON bm.product_id = m.id
+     WHERE bm.id = ? AND bm.deleted_at IS NULL${lock ? ' FOR SHARE' : ''}`,
+    [id]
+  );
+  const bomMaster = masters[0];
+  if (!bomMaster) return null;
+  const [detailRows] = await connection.query(
+    `SELECT bd.*, m.name AS material_name, m.code AS material_code,
+            m.specs AS material_specs, u.name AS unit_name
+     FROM bom_details bd LEFT JOIN materials m ON bd.material_id = m.id
+     LEFT JOIN units u ON bd.unit_id = u.id
+     WHERE bd.bom_id = ? ORDER BY bd.level ASC, m.code ASC, bd.id ASC${lock ? ' FOR SHARE' : ''}`,
+    [id]
+  );
+  return {
+    bomMaster,
+    detailRows,
+    ...(includeWorkbenchRevision
+      ? { workbenchRevision: buildWorkbenchRevision('bom', bomMaster, detailRows) }
+      : {}),
+  };
+}
+
+async function readStableBomSnapshot(id) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    // Keep the master and owned rows locked until their complete response
+    // and matching revision have been captured.
+    const snapshot = await readBomSnapshot(connection, id, {
+      lock: true,
+      includeWorkbenchRevision: true,
+    });
+    await connection.commit();
+    return snapshot;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+async function savedBomResponse(connection, id, draftDerived) {
+  const snapshot = await readBomSnapshot(connection, id, { includeWorkbenchRevision: true });
+  if (!snapshot) throw new Error('未能读取保存后的BOM快照');
+  return {
+    ...snapshot.bomMaster,
+    details: snapshot.detailRows.map(formatBomDetail),
+    workbenchRevision: snapshot.workbenchRevision,
+    draftDerived,
   };
 }
 
@@ -94,7 +161,7 @@ const bomService = {
           SELECT
             bm.id,
             bm.version,
-            bm.status,
+            CAST(bm.status AS SIGNED) AS status,
             m.code AS product_code,
             m.name AS product_name,
             m.specs AS product_specs
@@ -203,6 +270,7 @@ const bomService = {
       const dataSql = `
         SELECT
           bm.*,
+          CAST(bm.status AS SIGNED) AS status,
           m.name as product_name,
           m.code as product_code,
           m.specs as product_specs,
@@ -276,53 +344,17 @@ const bomService = {
     }
   },
 
-  async getBomById(id) {
+  async getBomById(id, { includeWorkbenchRevision = false } = {}) {
     try {
-      // 获取BOM主表信息，并计算approved字段
-      const [bomMasters] = await pool.query(
-        `
-        SELECT
-          bm.*,
-          m.name as product_name,
-          m.code as product_code,
-          m.specs as product_specs,
-          CAST(CASE WHEN bm.approved_by IS NOT NULL THEN 1 ELSE 0 END AS SIGNED) as approved
-        FROM bom_masters bm
-        LEFT JOIN materials m ON bm.product_id = m.id
-        WHERE bm.id = ? AND bm.deleted_at IS NULL
-      `,
-        [id]
-      );
-
-      const bomMaster = bomMasters[0];
-
-      if (!bomMaster) {
-        return null;
-      }
-
-      // 获取BOM明细（支持多级），包含has_sub_bom字段
-      const [detailRows] = await pool.query(
-        `
-        SELECT
-          bd.*,
-          m.name as material_name,
-          m.code as material_code,
-          m.specs as material_specs,
-          u.name as unit_name,
-          COALESCE(bd.level, 1) as level,
-          COALESCE(bd.parent_id, 0) as parent_id,
-          COALESCE(bd.has_sub_bom, 0) as has_sub_bom
-        FROM bom_details bd
-        LEFT JOIN materials m ON bd.material_id = m.id
-        LEFT JOIN units u ON bd.unit_id = u.id
-        WHERE bd.bom_id = ?
-        ORDER BY bd.level ASC, m.code ASC, bd.id ASC
-      `,
-        [id]
-      );
+      const snapshot = includeWorkbenchRevision
+        ? await readStableBomSnapshot(id)
+        : await readBomSnapshot(pool, id);
+      if (!snapshot) return null;
+      const { bomMaster, detailRows } = snapshot;
 
       // 对明细进行层次排序，确保子级紧跟在父级后面，且同级按物料编码自然升序
       const details = [];
+      const seen = new Set();
 
       const compareCode = (a, b) =>
         String(a.material_code || '').localeCompare(String(b.material_code || ''), undefined, {
@@ -332,6 +364,9 @@ const bomService = {
 
       // 递归添加明细及其子级
       const addDetailWithChildren = (detail) => {
+        const key = String(detail.id);
+        if (seen.has(key)) return;
+        seen.add(key);
         details.push(detail);
         // 查找该明细的所有子级，按物料编码升序
         const children = detailRows
@@ -349,10 +384,11 @@ const bomService = {
         .sort(compareCode);
 
       topLevelDetails.forEach((detail) => {
-        if (!details.find((d) => d.id === detail.id)) {
-          addDetailWithChildren(detail);
-        }
+        addDetailWithChildren(detail);
       });
+      // Legacy orphan/cyclic rows must remain in the full edit baseline.
+      // Omitting them here would silently delete persisted rows on save.
+      detailRows.forEach(addDetailWithChildren);
 
       const actorLabels = await resolveStoredUserLabels([
         bomMaster.created_by,
@@ -379,6 +415,7 @@ const bomService = {
           actorLabels.get(String(bomMaster.created_by || '').trim()) || bomMaster.created_by || '',
         updated_by:
           actorLabels.get(String(bomMaster.updated_by || '').trim()) || bomMaster.updated_by || '',
+        ...(includeWorkbenchRevision ? { workbenchRevision: snapshot.workbenchRevision } : {}),
         details: formattedDetails,
         // 查看树同时展开 ref_bom_id 指向的已审核子 BOM；编辑仍只使用直属 details。
         detailsTree: await this.buildReferencedBomTree(formattedDetails, bomMaster.id),
@@ -621,7 +658,12 @@ const bomService = {
   },
 
   // 验证和规范化明细数据
-  validateAndNormalizeDetail(detail, unitMap = null, defaultUnitId = null) {
+  validateAndNormalizeDetail(
+    detail,
+    unitMap = null,
+    defaultUnitId = null,
+    { allowZeroQuantity = false } = {}
+  ) {
     if (!detail.material_id) {
       throw invalidBom('请选择物料');
     }
@@ -640,9 +682,11 @@ const bomService = {
 
     const rawBaseQty = detail.base_quantity ?? detail.baseQuantity ?? 1;
     const baseQuantity = Number(rawBaseQty);
-    const quantity = Number(detail.quantity);
-    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 99999999999)
-      throw invalidBom('BOM明细数量必须为有效的正数');
+    const quantity = parseBomQuantity(detail.quantity, { allowZero: allowZeroQuantity });
+    if (quantity === null)
+      throw invalidBom(
+        `BOM明细数量必须为有效的${allowZeroQuantity === true ? '非负数' : '正数'}（物料 ${detail.material_code || materialId}）`
+      );
     if (!Number.isFinite(baseQuantity) || baseQuantity <= 0)
       throw invalidBom('BOM基数必须为有效的正数');
 
@@ -669,7 +713,11 @@ const bomService = {
     bomId,
     details,
     productId,
-    { subBomMap: confirmedSubBomMap } = {}
+    {
+      subBomMap: confirmedSubBomMap,
+      allowZeroQuantity = false,
+      zeroQuantityDetailIds = new Set(),
+    } = {}
   ) {
     if (!Array.isArray(details) || details.length === 0) {
       throw invalidBom('BOM明细不能为空');
@@ -755,7 +803,14 @@ const bomService = {
       }
     }
     const normalizedDetails = sortedDetails.map((detail) =>
-      this.validateAndNormalizeDetail(detail, unitMap, defaultUnitId)
+      this.validateAndNormalizeDetail(detail, unitMap, defaultUnitId, {
+        allowZeroQuantity:
+          allowZeroQuantity === true ||
+          (Number.isSafeInteger(Number(detail.id)) &&
+            Number(detail.id) > 0 &&
+            zeroQuantityDetailIds instanceof Set &&
+            zeroQuantityDetailIds.has(Number(detail.id))),
+      })
     );
     const unitIds = [...new Set(normalizedDetails.map((detail) => detail.unit_id))];
     const [activeUnits] = await connection.execute(
@@ -851,7 +906,11 @@ const bomService = {
 
   // A caller composing material + BOM creation owns its transaction and invokes
   // afterCreateBom only after the shared transaction has committed.
-  async createBom(bomData, details, { connection: externalConnection, subBomMap } = {}) {
+  async createBom(
+    bomData,
+    details,
+    { connection: externalConnection, subBomMap, allowZeroQuantity = false } = {}
+  ) {
     const connection = externalConnection || (await pool.getConnection());
     const ownsTransaction = !externalConnection;
     try {
@@ -890,7 +949,7 @@ const bomService = {
         result.insertId,
         details,
         normalizedBomData.product_id,
-        { subBomMap }
+        { subBomMap, allowZeroQuantity }
       );
       const bom = {
         id: result.insertId,
@@ -917,7 +976,7 @@ const bomService = {
     id,
     bomData,
     details,
-    { mutate, connection: externalConnection, subBomMap } = {}
+    { mutate, connection: externalConnection, subBomMap, includeWorkbenchRevision = false } = {}
   ) {
     const connection = externalConnection || (await pool.getConnection());
     const ownsTransaction = !externalConnection;
@@ -926,13 +985,38 @@ const bomService = {
 
       // ① 查询旧 BOM 是否存在
       const [oldBomRows] = await connection.query(
-        'SELECT id, product_id, version, status, remark, created_at, created_by, updated_at, updated_by, attachment, approved_by, approved_at, deleted_at FROM bom_masters WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        'SELECT id, product_id, version, CAST(status AS SIGNED) AS status, remark, created_at, created_by, updated_at, updated_by, attachment, approved_by, approved_at, deleted_at FROM bom_masters WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
         [id]
       );
+      const expectedRevision = Object.hasOwn(bomData || {}, 'workbenchRevision')
+        ? bomData.workbenchRevision
+        : bomData?.workbench_revision;
       if (!oldBomRows || oldBomRows.length === 0) {
+        if (expectedRevision !== undefined)
+          assertWorkbenchRevision('bom', expectedRevision, null, []);
         throw new Error('BOM不存在');
       }
       const oldBom = oldBomRows[0];
+      if (expectedRevision !== undefined) {
+        const [currentDetails] = await connection.query(
+          'SELECT bd.* FROM bom_details bd WHERE bd.bom_id = ? ORDER BY bd.id FOR UPDATE',
+          [id]
+        );
+        // Check the complete locked persistence state before archiving,
+        // replacing rows, or invoking any mutation callback.
+        assertWorkbenchRevision('bom', expectedRevision, oldBom, currentDetails);
+      }
+      if (Number(oldBom.status) === 2) {
+        throw invalidBom('历史BOM不能编辑，请编辑当前版本。');
+      }
+      let zeroQuantityDetailIds = new Set();
+      const originalZeroIds = (rows) =>
+        new Set(
+          rows
+            .filter((line) => parseBomQuantity(line.quantity, { allowZero: true }) === 0)
+            .map((line) => normalizeId(line.id))
+            .filter((detailId) => detailId !== null)
+        );
       if (mutate) {
         if (Number(oldBom.status) !== 1) throw invalidBom('只能修改启用状态的BOM');
         const [storedDetails] = await connection.execute(
@@ -943,8 +1027,33 @@ const bomService = {
            WHERE bd.bom_id = ? ORDER BY bd.level, bd.id`,
           [id]
         );
+        // Capture zero rows before the callback mutates the stored objects.
+        zeroQuantityDetailIds = originalZeroIds(storedDetails);
         details = await mutate(storedDetails, oldBom);
         bomData = { ...oldBom, ...bomData };
+      } else if (
+        Array.isArray(details) &&
+        details.some((line) => parseBomQuantity(line?.quantity, { allowZero: true }) === 0)
+      ) {
+        // Ordinary editing has the same inherited-zero contract as AI editing.
+        // Read the current BOM's IDs before deleting or revising its details.
+        const [storedDetails] = await connection.execute(
+          'SELECT id, quantity FROM bom_details WHERE bom_id = ? FOR UPDATE',
+          [id]
+        );
+        zeroQuantityDetailIds = originalZeroIds(storedDetails);
+      }
+      if (zeroQuantityDetailIds.size) {
+        const submittedIdCounts = new Map();
+        for (const detail of Array.isArray(details) ? details : []) {
+          const detailId = normalizeId(detail?.id);
+          if (detailId !== null)
+            submittedIdCounts.set(detailId, (submittedIdCounts.get(detailId) || 0) + 1);
+        }
+        // One existing zero row cannot authorize multiple submitted zero rows.
+        zeroQuantityDetailIds = new Set(
+          [...zeroQuantityDetailIds].filter((detailId) => submittedIdCounts.get(detailId) === 1)
+        );
       }
 
       const isApproved = oldBom.approved_by !== null && oldBom.approved_by !== undefined;
@@ -999,9 +1108,13 @@ const bomService = {
         // 5. 插入新版本明细
         await this._insertBomDetails(connection, newBomId, details, oldBom.product_id, {
           subBomMap,
+          zeroQuantityDetailIds,
         });
 
         await require('./BomExplosionService').invalidateCache(id, connection);
+        const saved = includeWorkbenchRevision
+          ? await savedBomResponse(connection, newBomId, true)
+          : null;
         if (ownsTransaction) {
           await connection.commit();
           this._asyncRecalcStandardCost(normalizedBomData.product_id);
@@ -1010,13 +1123,15 @@ const bomService = {
         logger.info(
           `[BOM升版] 历史版本 #${id}(${oldBom.version}) → 新版草稿 #${newBomId}(${newVersion})`
         );
-        return {
-          id: newBomId,
-          ...normalizedBomData,
-          version: newVersion,
-          details,
-          draftDerived: true,
-        };
+        return (
+          saved || {
+            id: newBomId,
+            ...normalizedBomData,
+            version: newVersion,
+            details,
+            draftDerived: true,
+          }
+        );
       } else {
         // ==========================
         // 分支 B: 未审核草稿 BOM -> 原地更新 (In-Place Edit)
@@ -1041,16 +1156,22 @@ const bomService = {
 
         // 覆盖更新所有明细
         await connection.execute('DELETE FROM bom_details WHERE bom_id = ?', [id]);
-        await this._insertBomDetails(connection, id, details, oldBom.product_id, { subBomMap });
+        await this._insertBomDetails(connection, id, details, oldBom.product_id, {
+          subBomMap,
+          zeroQuantityDetailIds,
+        });
 
         await require('./BomExplosionService').invalidateCache(id, connection);
+        const saved = includeWorkbenchRevision
+          ? await savedBomResponse(connection, id, false)
+          : null;
         if (ownsTransaction) {
           await connection.commit();
           this._asyncRecalcStandardCost(normalizedBomData.product_id);
         }
 
         logger.info(`[BOM编辑] 原地更新草稿BOM #${id} (${normalizedBomData.version})`);
-        return { id: Number(id), ...normalizedBomData, details, draftDerived: false };
+        return saved || { id: Number(id), ...normalizedBomData, details, draftDerived: false };
       }
     } catch (error) {
       if (ownsTransaction) await connection.rollback();
@@ -1132,7 +1253,8 @@ const bomService = {
 
       const [bomMasters] = await pool.query(
         `
-        SELECT bm.*, m.name as product_name, m.code as product_code, m.specs as product_specs
+        SELECT bm.*, CAST(bm.status AS SIGNED) AS status,
+               m.name as product_name, m.code as product_code, m.specs as product_specs
         FROM bom_masters bm
         LEFT JOIN materials m ON bm.product_id = m.id
         WHERE ${condition}

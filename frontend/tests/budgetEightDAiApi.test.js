@@ -18,6 +18,11 @@ const budgetCases = [
 ]
 
 describe('预算与8D AI 超时/取消API契约 F7', () => {
+  test('8D detail loads preserve the existing endpoint and forward optional cancellation', async () => {
+    const config = { signal: new AbortController().signal }
+    await eightDReportApi.getReportById(81, config)
+    expect(api.get).toHaveBeenCalledWith('/quality/eight-d-reports/81', config)
+  })
   test.each(budgetCases)('%s uses a shared total-time budget and forwards caller cancellation', async (method, argument, endpoint) => {
     const controller = new AbortController()
     await financeApi.budgets[method](argument, { signal: controller.signal })

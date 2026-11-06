@@ -1,8 +1,9 @@
 <template>
-  <div class="create-page" :inert="submitting" :aria-busy="submitting">
-    <NavBar title="新建付款" left-arrow @click-left="router.back()" />
+  <div class="create-page" :inert="submitting" :aria-busy="submitting || prefilling">
+    <NavBar :title="approvalMode ? '申请付款审批' : '新建付款'" left-arrow @click-left="router.back()" />
 
-    <VanForm class="form-body" @submit="submitForm" :disabled="submitting || submitted" :inert="submitting || submitted">
+    <VanForm class="form-body" @submit="submitForm" :disabled="submitting || submitted || prefilling" :inert="submitting || submitted || prefilling">
+      <p v-if="prefilling" class="approval-feedback" role="status">正在加载关联发票与审批…</p>
       <CellGroup inset title="关联发票">
         <Field
           :model-value="selectedInvoiceText"
@@ -15,26 +16,45 @@
         />
       </CellGroup>
 
-      <CellGroup inset title="付款信息">
-        <Field v-model="form.paymentDate" label="付款日期" type="date" :rules="[{ required: true, message: '请选择付款日期' }]" />
+      <CellGroup inset :title="approvalMode ? '申请信息' : '付款信息'">
+        <Field v-if="approvalMode" v-model="form.approvalNo" label="审批单号" placeholder="留空自动生成" maxlength="100" />
+        <Field v-if="!approvalMode" v-model="form.paymentDate" label="付款日期" type="date" :rules="[{ required: true, message: '请选择付款日期' }]" />
         <Field :model-value="form.currencyCode" label="结算币种" readonly />
-        <Field v-model="form.amount" label="付款金额" type="number" placeholder="请输入付款金额" :rules="[{ required: true, message: '请输入付款金额' }]" />
+        <Field v-model="form.amount" :label="approvalMode ? '申请金额' : '付款金额'" type="number" placeholder="请输入金额" :rules="[{ required: true, message: '请输入金额' }]" />
         <Field v-if="form.currencyCode === 'USD'" :model-value="invoiceRateText" label="发票确认汇率" readonly />
         <Field v-if="form.currencyCode === 'USD'" :model-value="baseAmountText" label="本位币参考金额" readonly />
         <div v-if="form.currencyCode === 'USD'" class="rate-confirmation">
           <Checkbox v-model="form.rateConfirmed">已核对并确认按此发票汇率付款</Checkbox>
-          <p>金额按美元填写，须选择美元银行账户；仅支持发票确认汇率。</p>
+          <p>{{ approvalMode ? '金额按美元填写，审批使用服务端核定的人民币金额。' : '金额按美元填写，须选择美元银行账户；仅支持发票确认汇率。' }}</p>
         </div>
-        <Field :model-value="paymentMethodText" label="支付方式" readonly is-link @click="showMethodSheet = true" />
-        <Field v-if="form.paymentMethod !== 'cash'" :model-value="selectedAccountText" label="付款账户"
+        <Field v-if="!approvalMode" :model-value="paymentMethodText" label="支付方式" readonly is-link @click="showMethodSheet = true" />
+        <Field v-if="!approvalMode && form.paymentMethod !== 'cash'" :model-value="selectedAccountText" label="付款账户"
           placeholder="请选择付款账户" readonly is-link @click="openAccountSheet"
           :rules="[{ required: true, message: '请选择付款账户' }]" />
-        <Field v-model="form.referenceNumber" label="参考号" placeholder="选填" />
+        <Field v-if="!approvalMode" v-model="form.referenceNumber" label="参考号" placeholder="选填" />
         <Field v-model="form.notes" label="备注" type="textarea" rows="3" autosize placeholder="选填" />
       </CellGroup>
 
+      <CellGroup inset title="付款审批">
+        <p v-if="approvalLoading" class="approval-feedback" role="status">正在核对付款审批条件…</p>
+        <div v-else-if="approvalError" class="approval-feedback" role="alert">
+          <p>{{ approvalError }}</p>
+          <VanButton plain size="small" @click="refreshApproval">重新核对</VanButton>
+        </div>
+        <template v-else-if="approvalContext">
+          <Field :model-value="formatMoney(approvalContext.baseAmount, 'CNY')" label="核定人民币金额" readonly />
+          <p class="approval-feedback">{{ approvalContext.required ? `本次付款需要独立审核；审批阈值为 ${formatMoney(approvalContext.threshold, 'CNY')}。` : '本次付款无需大额付款审批。' }}</p>
+          <Field v-if="!approvalMode && approvalContext.required" :model-value="selectedApprovalText" label="已审核审批"
+            placeholder="请选择同发票、同金额且未使用的审批" readonly is-link @click="openApprovalSheet" />
+          <VanButton v-if="!approvalMode && approvalContext.required && auth.hasPermission(apApprovalCreatePermissions)"
+            plain size="small" class="approval-link" @click="openApprovalCreate">申请付款审批</VanButton>
+          <p v-if="approvalMode" class="approval-feedback">提交后为待审核申请；申请人与审核人必须不同。</p>
+        </template>
+        <p v-else class="approval-feedback">请选择有效发票并填写金额，核对审批条件。</p>
+      </CellGroup>
+
       <div class="submit-bar">
-        <VanButton round block type="primary" native-type="submit" :loading="submitting" :disabled="submitted" v-permission="'finance:ap:pay'">保存付款</VanButton>
+        <VanButton round block type="primary" native-type="submit" :loading="submitting" :disabled="submitted || prefilling" v-permission="submitPermission">{{ approvalMode ? '提交审批申请' : '保存付款' }}</VanButton>
       </div>
     </VanForm>
 
@@ -47,6 +67,17 @@
         <Empty v-if="invoicesInitialized && !invoicesLoading && !invoices.length && !invoicesError" description="暂无匹配的待付款发票" />
         <VanButton v-if="invoicesError" block plain @click="loadMoreInvoices()">加载失败，点击重试</VanButton>
         <VanButton v-else-if="!invoicesFinished" block plain :loading="invoicesLoading" @click="loadMoreInvoices()">加载更多</VanButton>
+      </div>
+    </Popup>
+    <Popup v-model:show="showApprovalSheet" position="bottom" round class="selection-picker">
+      <NavBar title="选择已审核付款审批" right-text="关闭" @click-right="showApprovalSheet = false" />
+      <Search v-model="approvalKeyword" placeholder="搜索审批单号" @search="searchApprovals" @clear="searchApprovals" />
+      <div class="selection-options">
+        <Cell v-for="item in approvalChoices" :key="item.id" :title="item.approvalNo || `审批 ${item.id}`"
+          :label="item.supplierName || '供应商'" :value="formatMoney(item.amount, 'CNY')" is-link @click="selectApproval(item)" />
+        <Empty v-if="!approvalLoading && !approvalChoices.length && !approvalError" description="暂无匹配的已审核且未使用审批" />
+        <VanButton v-if="approvalError" block plain @click="refreshApproval">加载失败，点击重试</VanButton>
+        <VanButton v-else-if="!approvalsFinished" block plain :loading="approvalLoading" @click="loadMoreApprovals">加载更多</VanButton>
       </div>
     </Popup>
     <Popup v-model:show="showAccountSheet" position="bottom" round class="selection-picker">
@@ -65,7 +96,7 @@
 </template>
 
 <script setup>
-  import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+  import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
   import { useRouter } from 'vue-router'
   import { ActionSheet, Button as VanButton, Cell, CellGroup, Checkbox, Empty, Field, Form as VanForm, NavBar, Popup, Search, showToast } from 'vant'
   import { financeApi } from '@/api'
@@ -76,20 +107,28 @@
   import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
   import dayjs from 'dayjs'
   import { financeCurrency, formatFinanceMoney, settlementAccountMatches, validInvoiceRate, validSettlementAmount } from '@/utils/financeCurrency'
+  import { apApprovalCreatePermissions, matchesAPApproval, positiveApprovalId } from '@/utils/apPaymentApproval'
+  import { useAPPaymentApprovalContext } from './useAPPaymentApprovalContext'
 
+  const props = defineProps({ approvalMode: { type: Boolean, default: false } })
+  const approvalMode = computed(() => props.approvalMode)
   const router = useRouter()
   const auth = useAuthStore()
+  const submitPermission = computed(() => approvalMode.value ? apApprovalCreatePermissions : 'finance:ap:pay')
   const submitting = ref(false)
   const submitted = ref(false)
+  const prefilling = ref(false)
   let disposed = false
   onBeforeUnmount(() => { disposed = true })
   const showInvoiceSheet = ref(false)
   const showMethodSheet = ref(false)
   const showAccountSheet = ref(false)
+  const showApprovalSheet = ref(false)
   const selectedInvoice = ref(null)
   const selectedAccount = ref(null)
   const invoiceKeyword = ref('')
   const accountKeyword = ref('')
+  const approvalKeyword = ref('')
   const {
     list: invoices, loading: invoicesLoading, finished: invoicesFinished,
     error: invoicesError, initialized: invoicesInitialized,
@@ -111,9 +150,36 @@
     paymentMethod: 'cash',
     bankAccountId: '',
     referenceNumber: '',
-    notes: ''
+    notes: '',
+    approvalNo: ''
   })
   const { markSaved } = useUnsavedChanges(form, { busy: submitting })
+  const sessionKey = () => `${auth.userId ?? auth.user?.id ?? ''}:${auth.getSessionGeneration?.() ?? ''}`
+  const pagePath = () => router.currentRoute?.value?.path || ''
+  const active = () => !disposed && !submitted.value && auth.hasPermission(submitPermission.value)
+    && (!pagePath() || pagePath() === (approvalMode.value ? '/finance/ap/payment-approvals/create' : '/finance/ap/payments/create'))
+  const approval = useAPPaymentApprovalContext({ form, selectedInvoice, auth, active })
+  const { context: approvalContext, choices: approvalChoices, selected: selectedApproval,
+    loading: approvalLoading, error: approvalError, finished: approvalsFinished,
+    refresh: refreshApproval, loadMore: loadMoreApprovals } = approval
+  const selectedApprovalText = computed(() => selectedApproval.value
+    ? `${selectedApproval.value.approvalNo || `审批 ${selectedApproval.value.id}`} · ${formatFinanceMoney(selectedApproval.value.amount, 'CNY')}` : '')
+  const searchApprovals = () => approval.search(approvalKeyword.value)
+  const openApprovalSheet = () => {
+    if (submitting.value || submitted.value || prefilling.value || !active() || !approvalContext.value?.required) return
+    approvalKeyword.value = ''
+    showApprovalSheet.value = true
+    approval.search('')
+  }
+  const selectApproval = item => {
+    if (submitting.value || submitted.value || prefilling.value || !active()) return
+    approval.select(item)
+    if (Number(selectedApproval.value?.id) === Number(item.id)) showApprovalSheet.value = false
+  }
+  const openApprovalCreate = () => {
+    if (submitting.value || submitted.value || prefilling.value || !active() || !auth.hasPermission(apApprovalCreatePermissions)) return
+    router.push({ path: '/finance/ap/payment-approvals/create', query: { invoiceId: String(form.invoiceId), amount: String(form.amount) } })
+  }
 
   const paymentMethods = [
     { name: '现金', value: 'cash' },
@@ -142,13 +208,12 @@
   const searchAccounts = () => refreshAccounts({ keyword: accountKeyword.value.trim() || undefined, currencyCode: form.currencyCode })
 
   const openInvoiceSheet = () => {
-    if (submitting.value || submitted.value || disposed) return
+    if (submitting.value || submitted.value || prefilling.value || !active()) return
     showInvoiceSheet.value = true
     searchInvoices()
   }
 
-  const selectInvoice = (invoice) => {
-    if (submitting.value || submitted.value || disposed) return
+  const applyInvoice = (invoice) => {
     const currency = financeCurrency(invoice)
     if (!['CNY', 'USD'].includes(currency)) return showToast('目前仅支持人民币或美元付款')
     selectedInvoice.value = invoice
@@ -164,13 +229,17 @@
     }
     showInvoiceSheet.value = false
   }
+  const selectInvoice = invoice => {
+    if (submitting.value || submitted.value || prefilling.value || !active()) return
+    applyInvoice(invoice)
+  }
   const openAccountSheet = () => {
-    if (submitting.value || submitted.value || disposed) return
+    if (submitting.value || submitted.value || prefilling.value || !active()) return
     showAccountSheet.value = true
     searchAccounts()
   }
   const selectAccount = (account) => {
-    if (submitting.value || submitted.value || disposed) return
+    if (submitting.value || submitted.value || prefilling.value || !active()) return
     if (!settlementAccountMatches(account, form.currencyCode)) return showToast(`请选择可用的 ${form.currencyCode} 付款账户`)
     selectedAccount.value = account
     form.bankAccountId = account.id
@@ -178,7 +247,7 @@
   }
 
   const selectMethod = (action) => {
-    if (submitting.value || submitted.value || disposed) return
+    if (submitting.value || submitted.value || prefilling.value || !active()) return
     if (form.currencyCode === 'USD' && action.value === 'cash') return showToast('美元付款须使用美元银行账户')
     form.paymentMethod = action.value
     if (action.value === 'cash') {
@@ -188,8 +257,9 @@
   }
 
   const submitForm = async () => {
-    if (submitting.value || submitted.value || disposed) return
-    if (!auth.hasPermission('finance:ap:pay')) return showToast('当前账号无权创建付款')
+    if (submitting.value || submitted.value || prefilling.value || disposed) return
+    if (!auth.hasPermission(submitPermission.value)) return showToast(approvalMode.value ? '当前账号无权申请付款审批' : '当前账号无权创建付款')
+    if (!active()) return
     if (!form.invoiceId) return showToast('请选择或填写应付发票')
     if (!validSettlementAmount(form.amount)) return showToast('付款金额必须大于0且最多保留两位小数')
     const balance = Number(selectedInvoice.value?.balanceAmount)
@@ -197,17 +267,33 @@
     if (Number(form.amount) > balance) return showToast('付款金额不能超过发票未付余额')
     if (form.currencyCode === 'USD' && (!form.exchangeRate || Number(form.exchangeRate) !== validInvoiceRate(selectedInvoice.value))) return showToast('发票确认汇率无效，请先核对发票')
     if (form.currencyCode === 'USD' && !form.rateConfirmed) return showToast('请核对并确认发票汇率')
-    if (form.currencyCode === 'USD' && form.paymentMethod === 'cash') return showToast('美元付款须使用美元银行账户')
-    if (form.paymentMethod !== 'cash' && !form.bankAccountId) return showToast('请选择付款账户')
-    if (form.paymentMethod !== 'cash' && !settlementAccountMatches(selectedAccount.value, form.currencyCode)) return showToast(`请选择可用的 ${form.currencyCode} 付款账户`)
+    if (!approvalMode.value && form.currencyCode === 'USD' && form.paymentMethod === 'cash') return showToast('美元付款须使用美元银行账户')
+    if (!approvalMode.value && form.paymentMethod !== 'cash' && !form.bankAccountId) return showToast('请选择付款账户')
+    if (!approvalMode.value && form.paymentMethod !== 'cash' && !settlementAccountMatches(selectedAccount.value, form.currencyCode)) return showToast(`请选择可用的 ${form.currencyCode} 付款账户`)
+    if (approvalMode.value && form.approvalNo.trim().length > 100) return showToast('审批单号最多100个字符')
 
     submitting.value = true
     showInvoiceSheet.value = false
     showAccountSheet.value = false
     showMethodSheet.value = false
+    showApprovalSheet.value = false
     const submittedForm = JSON.parse(JSON.stringify(form))
+    const session = sessionKey()
+    const path = pagePath()
+    const current = () => !disposed && session === sessionKey() && path === pagePath()
+      && auth.hasPermission(submitPermission.value)
+    const kind = approvalMode.value ? '付款审批申请' : '付款'
     try {
-      const response = await financeApi.createAPPayment({
+      const checked = approvalMode.value ? { context: await refreshApproval() } : await approval.verify()
+      if (!current() || JSON.stringify(form) !== JSON.stringify(submittedForm)) return
+      if (!checked.context) throw new Error(approvalError.value || '付款审批校验失败，请重新核对')
+      const response = approvalMode.value ? await financeApi.createAPPaymentApproval({
+        approvalNo: submittedForm.approvalNo.trim() || undefined,
+        invoiceIds: [Number(submittedForm.invoiceId)],
+        supplierId: checked.context.supplierId,
+        amount: checked.context.baseAmount,
+        remark: submittedForm.notes.trim() || undefined
+      }) : await financeApi.createAPPayment({
         invoiceId: Number(submittedForm.invoiceId),
         paymentDate: submittedForm.paymentDate,
         amount: Number(submittedForm.amount),
@@ -216,24 +302,55 @@
         paymentMethod: submittedForm.paymentMethod,
         bankAccountId: submittedForm.paymentMethod === 'cash' ? undefined : Number(submittedForm.bankAccountId),
         referenceNumber: submittedForm.referenceNumber || undefined,
-        notes: submittedForm.notes || undefined
+        notes: submittedForm.notes || undefined,
+        approvalId: checked.approvalId
       })
-      if (disposed) return
+      if (!current()) return
       const id = extractApiData(response, {})?.id
       submitted.value = true
-      showToast({ type: 'success', message: '付款已创建' })
+      showToast({ type: 'success', message: approvalMode.value ? '付款审批申请已提交，等待独立审核' : '付款已创建' })
       markSaved(submittedForm)
       submitting.value = false
-      if (auth.hasPermission('finance:ap:view')) await router.replace(id ? `/finance/ap/payments/${id}` : '/finance/ap/payments')
+      if (approvalMode.value) await router.replace(id ? `/finance/ap/payment-approvals/${id}` : '/finance/ap/payment-approvals')
+      else if (auth.hasPermission('finance:ap:view')) await router.replace(id ? `/finance/ap/payments/${id}` : '/finance/ap/payments')
       else await router.replace('/finance')
     } catch (error) {
-      if (!disposed) showToast(submitted.value
-        ? '付款已创建，页面跳转失败，请从付款列表查看'
-        : getApiErrorMessage(error, '创建付款失败'))
+      if (current()) showToast(submitted.value
+        ? approvalMode.value ? `${kind}已创建，页面跳转失败，请从审批列表查看` : '付款已创建，页面跳转失败，请从付款列表查看'
+        : getApiErrorMessage(error, approvalMode.value ? '提交付款审批失败' : '创建付款失败'))
     } finally {
       submitting.value = false
     }
   }
+
+  onMounted(async () => {
+    const query = router.currentRoute?.value?.query || {}
+    if (!positiveApprovalId(query.invoiceId) || !active()) return
+    const session = sessionKey()
+    const path = pagePath()
+    const current = () => active() && session === sessionKey() && path === pagePath()
+    prefilling.value = true
+    try {
+      const response = await financeApi.getAPInvoice(query.invoiceId)
+      if (!current()) return
+      const invoice = extractApiData(response, null)
+      if (Number(invoice?.id) !== Number(query.invoiceId)) throw new Error('关联发票不存在或数据不完整')
+      applyInvoice(invoice)
+      if (validSettlementAmount(query.amount) && Number(query.amount) <= Number(invoice.balanceAmount)) form.amount = String(query.amount)
+      const value = await refreshApproval()
+      if (!current()) return
+      if (!value) throw new Error(approvalError.value || '付款审批条件加载失败')
+      if (!approvalMode.value && positiveApprovalId(query.approvalId) && value.required) {
+        const approvalResponse = await financeApi.getAPPaymentApprovalById(query.approvalId)
+        if (!current()) return
+        const record = extractApiData(approvalResponse, null)
+        if (Number(record?.id) !== Number(query.approvalId) || !matchesAPApproval(record, value)) throw new Error('关联审批与当前付款不匹配，请核对付款金额后重新选择')
+        approval.select(record)
+      }
+      markSaved(form)
+    } catch (error) { if (current()) showToast(getApiErrorMessage(error, '关联发票或审批加载失败，请重新选择')) }
+    finally { if (!disposed) prefilling.value = false }
+  })
 
 </script>
 
@@ -251,6 +368,9 @@
   .selection-options { overflow-y: auto; flex: 1; padding-bottom: var(--app-fixed-control-padding-bottom); }
   .rate-confirmation { padding: 12px 16px; font-size: 13px; }
   .rate-confirmation p { color: var(--text-secondary); margin: 8px 0 0; }
+  .approval-feedback { color: var(--text-secondary); padding: 10px 16px; margin: 0; font-size: 13px; line-height: 1.6; }
+  .approval-feedback p { margin: 0 0 8px; }
+  .approval-link { margin: 0 16px 12px; }
 
   .submit-bar {
     position: fixed;

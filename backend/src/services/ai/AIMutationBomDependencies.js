@@ -1,5 +1,6 @@
 const BomExplosionService = require('../BomExplosionService');
 const { operationError } = require('../../utils/operationIdentity');
+const { parseBomQuantity } = require('../../utils/bomQuantity');
 
 const MAX_DEPTH = 20;
 const BOM_COLUMNS =
@@ -20,7 +21,11 @@ const invalid = (message) => {
  * retain their stored explicit references or use the expansion service's
  * implicit latest-approved rule. No shared expansion cache is used.
  */
-async function loadWriteDependencies(details, connection, { lock = false } = {}) {
+async function loadWriteDependencies(
+  details,
+  connection,
+  { lock = false, allowZeroQuantity = false, zeroQuantityDetailIds = new Set() } = {}
+) {
   if (!Array.isArray(details) || !details.length) invalid('BOM明细不能为空');
   if (!connection || typeof connection.query !== 'function')
     throw new TypeError('BOM依赖查询需要当前事务连接');
@@ -34,6 +39,7 @@ async function loadWriteDependencies(details, connection, { lock = false } = {})
   const bomRows = new Map();
   const structures = new Map();
   const completed = new Map();
+  const zeroQuantityLines = new Set();
   let defaultUnit;
 
   async function loadMaterials(lines) {
@@ -129,7 +135,7 @@ async function loadWriteDependencies(details, connection, { lock = false } = {})
     return resolved;
   }
 
-  function validateTree(lines) {
+  function validateTree(lines, storedStructure = false) {
     const byId = new Map();
     for (const line of lines) {
       if (line.ref_bom_id && !validId(line.ref_bom_id)) invalid('参考子BOM标识无效');
@@ -138,10 +144,21 @@ async function loadWriteDependencies(details, connection, { lock = false } = {})
         if (byId.has(id)) invalid('BOM明细标识重复');
         byId.set(id, line);
       }
-      const quantity = Number(line.quantity);
+      const retainedZero =
+        id !== null && zeroQuantityDetailIds instanceof Set && zeroQuantityDetailIds.has(id);
+      const allowZero = storedStructure || allowZeroQuantity === true || retainedZero;
+      const quantity = parseBomQuantity(line.quantity, { allowZero });
       const base = Number(line.base_quantity ?? line.baseQuantity ?? 1);
-      if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 99999999999)
-        invalid('BOM明细数量必须为有效的正数');
+      if (quantity === null) {
+        const material = materials.get(Number(line.material_id));
+        const label = material?.code || line.material_code || line.material_id;
+        const value =
+          line.quantity == null ? '未维护' : String(line.quantity).trim().slice(0, 60) || '空白';
+        invalid(
+          `BOM明细数量必须为有效的${allowZero ? '非负数' : '正数'}（物料 ${label}，用量：${value}）`
+        );
+      }
+      if (quantity === 0) zeroQuantityLines.add(`${line.bom_id || 'root'}:${line.id}`);
       if (!Number.isFinite(base) || base <= 0) invalid('BOM基数必须为有效的正数');
     }
     const depths = new Map();
@@ -177,7 +194,8 @@ async function loadWriteDependencies(details, connection, { lock = false } = {})
     if (!lines.length) invalid('参考子BOM明细为空');
     await loadMaterials(lines);
     const resolvedUnits = await resolveUnits(lines, false);
-    const depths = validateTree(lines);
+    // Referenced structures are existing database records, never new input rows.
+    const depths = validateTree(lines, true);
     const ancestors = [...path, productId];
     const materialIds = new Set([productId, ...lines.map((line) => Number(line.material_id))]);
     if (lines.some((line) => ancestors.includes(Number(line.material_id))))
@@ -277,6 +295,7 @@ async function loadWriteDependencies(details, connection, { lock = false } = {})
     },
     subBomMap,
     referenceChanges,
+    zeroQuantityCount: zeroQuantityLines.size,
   };
 }
 

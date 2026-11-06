@@ -1688,9 +1688,17 @@ const systemController = {
 
       return ResponseHandler.success(res, null, '错误已记录');
     } catch (error) {
-      // 错误上报接口本身不应抛出异常给客户端
-      logger.error('记录前端错误失败:', error);
-      return ResponseHandler.success(res, null, 'ok');
+      try {
+        logger.error('记录前端错误失败:', error);
+      } catch {
+        // The response must still describe reception failure if logging fails too.
+      }
+      return ResponseHandler.error(
+        res,
+        '错误反馈接收失败，请稍后重试',
+        'CLIENT_ERROR_REPORT_FAILED',
+        500
+      );
     }
   },
 };

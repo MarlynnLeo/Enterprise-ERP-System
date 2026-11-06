@@ -21,6 +21,10 @@ vi.mock('vue-router', () => ({
   useRoute: () => route,
   useRouter: () => router
 }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
+  isAuthenticated: true, profileLoaded: true, getSessionGeneration: () => 0,
+  hasPermission: () => true, hasChildPermission: () => false
+}) }))
 vi.mock('vant', () => ({
   showToast: vi.fn(), showLoadingToast: vi.fn(), closeToast: vi.fn()
 }))

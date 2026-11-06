@@ -173,3 +173,59 @@ describe('inventory check document input', () => {
     expect(vm.checkForm.items).toEqual([])
   })
 })
+
+describe('inventory check statistics truthfulness', () => {
+  test('a failed global statistics query cannot fabricate page counts or an accuracy rate', async () => {
+    const vm = await open()
+    const prior = { total: 200, inProgressCount: 60, completedCount: 140, accuracyRate: 0.8, profitLossAmount: 123 }
+    vm.checkStats = prior
+    vm.checkList = [{ id: 1, status: 'completed', profitLoss: 999 }]
+    mocks.stats.mockRejectedValueOnce(new Error('统计不可用'))
+    await vm.loadCheckStats()
+    expect(vm.checkStats).toEqual(prior)
+    expect(vm.statisticsError).toBeTruthy()
+    await flushPromises()
+    expect(wrapper.findAll('.stat-value').map(card => card.text())).toEqual(['—', '—', '—', '—', '—'])
+  })
+
+  test('successful zero statistics recover the unavailable cards without using a page estimate', async () => {
+    const vm = await open()
+    mocks.stats.mockRejectedValueOnce(new Error('统计不可用'))
+    await vm.loadCheckStats()
+    // This is the controller's real aggregate contract: it reports document
+    // states and does not report an accuracy rate or profit/loss amount.
+    const actual = { total: 0, draft: 0, pendingCount: 0, inProgressCount: 0, completedCount: 0, cancelledCount: 0 }
+    mocks.stats.mockResolvedValueOnce({ data: actual })
+    await vm.loadCheckStats()
+    expect(vm.statisticsError).toBe('')
+    expect(vm.checkStats).toEqual(actual)
+    await flushPromises()
+    expect(wrapper.findAll('.stat-value').map(card => card.text())).toEqual(['0', '0', '0', '—', '—'])
+  })
+
+  test('uses in-progress and completed counts from the HTTP contract rather than pending and complete aliases', async () => {
+    const vm = await open()
+    mocks.stats.mockResolvedValueOnce({ data: {
+      total: 10, draft: 2, pendingCount: 3, inProgressCount: 1, completedCount: 4, cancelledCount: 0
+    } })
+    await vm.loadCheckStats()
+    await flushPromises()
+    expect(wrapper.findAll('.stat-value').map(card => card.text())).toEqual(['10', '1', '4', '—', '—'])
+  })
+
+  test('preserves explicitly reported zero metrics while rejecting malformed or absent metrics', async () => {
+    const vm = await open()
+    mocks.stats.mockResolvedValueOnce({ data: {
+      total: 1, inProgressCount: 0, completedCount: 1, accuracyRate: 0, profitLossAmount: '0.00'
+    } })
+    await vm.loadCheckStats()
+    await flushPromises()
+    expect(wrapper.findAll('.stat-value').map(card => card.text())).toEqual(['1', '0', '1', '0.00%', '0'])
+    mocks.stats.mockResolvedValueOnce({ data: {
+      total: 1, inProgressCount: 0, completedCount: 1, accuracyRate: 'invalid', profitLossAmount: null
+    } })
+    await vm.loadCheckStats()
+    await flushPromises()
+    expect(wrapper.findAll('.stat-value').map(card => card.text())).toEqual(['1', '0', '1', '—', '—'])
+  })
+})

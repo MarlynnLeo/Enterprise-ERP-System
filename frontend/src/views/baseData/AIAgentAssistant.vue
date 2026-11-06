@@ -1,5 +1,8 @@
 <template>
-  <div class="module-page openmuse-agent-layout">
+  <div
+    class="module-page openmuse-agent-layout"
+    :class="{ 'is-editing-details': workbenchEditing && activeTab === 'workbench' }"
+  >
     <!-- ==================== 左侧：Chat 对话流 ==================== -->
     <div class="chat-surface">
       <!-- 头部状态栏 -->
@@ -12,7 +15,7 @@
 
               <span class="db-badge">业务数据</span>
             </div>
-            <div class="model-sub">查询业务数据、核对结果和处理授权操作</div>
+            <div class="model-sub">查询业务数据、编辑单据明细和处理授权操作</div>
           </div>
         </div>
         <div class="header-actions">
@@ -21,7 +24,9 @@
               type="button"
               class="icon-pill-btn"
               @click="handleClearChat"
-              :disabled="clearingHistory || historyLoading || (messages.length === 0 && !historyHasMore)"
+              :disabled="
+                clearingHistory || historyLoading || (messages.length === 0 && !historyHasMore)
+              "
             >
               <el-icon><Delete /></el-icon>
             </button>
@@ -31,10 +36,20 @@
 
       <!-- 消息流动展示区 -->
       <div class="surface-messages" ref="chatScrollRef" @scroll="handleUserScroll">
-        <AiHistoryStatus :loading="historyLoading" :error="historyError" :has-more="historyHasMore"
-          :clearing="clearingHistory" @refresh="reloadHistory" @more="loadMoreHistory" />
+        <AiHistoryStatus
+          :loading="historyLoading"
+          :error="historyError"
+          :has-more="historyHasMore"
+          :clearing="clearingHistory"
+          @refresh="reloadHistory"
+          @more="loadMoreHistory"
+        />
         <!-- 欢迎看板 -->
-        <div v-if="messages.length === 0 && !historyLoading && !historyError" class="empty-welcome" ref="welcomeContainerRef">
+        <div
+          v-if="messages.length === 0 && !historyLoading && !historyError"
+          class="empty-welcome"
+          ref="welcomeContainerRef"
+        >
           <div class="welcome-badge">
             <span class="badge-dot"></span>
             <span>ENTERPRISE INDUSTRIAL KOPILOT</span>
@@ -112,6 +127,7 @@
                   :args="msg.toolArgs"
                   :operation-states="operationStates"
                   :can-operate="canOperate"
+                  :show-navigation="false"
                   @confirm="confirmOperation"
                   @recover="recoverOperation"
                   @select-candidate="selectCandidate"
@@ -180,7 +196,7 @@
             </div>
           </div>
         </div>
-        <div class="footer-tip">请核对查询范围和业务参数，草稿需在业务页面提交审核。</div>
+        <div class="footer-tip">可在右侧工作台修改明细，保存后仍按业务流程审核。</div>
       </div>
     </div>
 
@@ -236,8 +252,8 @@
 
       <div class="inspector-body">
         <!-- ==================== 视窗 1：全域业务看板 ==================== -->
-        <div v-if="activeTab === 'workbench'" class="tab-content">
-          <div v-if="!currentWorkbenchData" class="empty-workbench-guide">
+        <div v-show="activeTab === 'workbench'" class="tab-content">
+          <div v-if="!currentWorkbenchData && !workbenchEditing" class="empty-workbench-guide">
             <div class="guide-header">
               <div class="guide-badge">ERP / MES 业务助手</div>
               <h3 class="guide-title">业务查询与操作工作台</h3>
@@ -260,26 +276,19 @@
               </button>
             </div>
           </div>
-          <div v-else class="inspector-card">
-            <div class="card-hero">
-              <div class="hero-left">
-                <div class="hero-title">{{ currentWorkbenchData.title }}</div>
-                <div class="hero-code">结果时间：{{ currentWorkbenchData.timestamp }}</div>
-              </div>
-            </div>
-            <AiAgentResult
-              :result="currentWorkbenchData.result"
-              :tool="currentWorkbenchData.toolUsed"
-              :args="currentWorkbenchData.toolArgs"
-              :operation-states="operationStates"
-              :can-operate="canOperate"
-              @confirm="confirmOperation"
-              @recover="recoverOperation"
-              @select-candidate="selectCandidate"
-              mode="workbench"
-              @navigate="goToRoute"
-            />
-          </div>
+          <AiBusinessWorkbench
+            v-show="currentWorkbenchData || workbenchEditing"
+            class="inspector-card"
+            :workbench="currentWorkbenchData"
+            :owner="aiAgent.owner"
+            :operation-states="operationStates"
+            :can-operate="canOperate"
+            @editing="workbenchEditing = $event"
+            @confirm="confirmOperation"
+            @recover="recoverOperation"
+            @select-candidate="selectCandidate"
+            @navigate="goToRoute"
+          />
         </div>
 
         <!-- ==================== 视窗 2：操作留痕与审计收据 (当前会话) ==================== -->
@@ -399,6 +408,7 @@ import {
   DataAnalysis,
 } from '@element-plus/icons-vue';
 import AiAgentResult from '@/components/common/AiAgentResult.vue';
+import AiBusinessWorkbench from '@/components/common/AiBusinessWorkbench.vue';
 import AiAgentToolReceipt from '@/components/common/AiAgentToolReceipt.vue';
 import { useAiChatSurface } from '@/composables/useAiChatSurface';
 import AiHistoryStatus from '@/components/common/AiHistoryStatus.vue';
@@ -446,6 +456,7 @@ const {
 const { receiptLogs, currentWorkbenchData } = storeToRefs(aiAgent);
 const quickPrompts = AI_QUICK_PROMPTS;
 const activeTab = ref('workbench');
+const workbenchEditing = ref(false);
 const receiptFilter = ref('all');
 const filteredReceiptLogs = computed(() =>
   receiptLogs.value.filter(
@@ -484,11 +495,15 @@ function handleBubbleClick(event) {
 
 async function handleClearChat() {
   try {
-    await ElMessageBox.confirm('清空此账号在电脑和手机上的 AI 对话历史及回执展示吗？', '清空 AI 历史', {
-      confirmButtonText: '清空',
-      cancelButtonText: '取消',
-      type: 'warning',
-    });
+    await ElMessageBox.confirm(
+      '清空此账号在电脑和手机上的 AI 对话历史及回执展示吗？',
+      '清空 AI 历史',
+      {
+        confirmButtonText: '清空',
+        cancelButtonText: '取消',
+        type: 'warning',
+      }
+    );
   } catch {
     return;
   }
@@ -514,6 +529,7 @@ async function handleClearChat() {
 }
 .chat-surface {
   flex: 1.25;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: #ffffff;
@@ -767,6 +783,7 @@ async function handleClearChat() {
 }
 
 .message-body {
+  min-width: 0;
   max-width: 86%;
   display: flex;
   flex-direction: column;
@@ -1012,9 +1029,47 @@ textarea.composer-textarea:focus-visible {
 }
 .inspector-surface {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: #f8fafc;
+}
+
+.is-editing-details .chat-surface {
+  flex: 0.6;
+  min-width: 320px;
+}
+
+.is-editing-details .inspector-surface {
+  flex: 1.8;
+}
+
+@media (max-width: 1550px) {
+  .is-editing-details .chat-surface {
+    display: none;
+  }
+
+  .is-editing-details .inspector-surface {
+    flex: 1;
+  }
+}
+
+@media (max-width: 900px) {
+  .is-editing-details .inspector-header {
+    height: auto;
+    min-height: 64px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .is-editing-details .inspector-body {
+    padding: 12px;
+  }
+
+  .is-editing-details .inspector-tabs {
+    flex-wrap: wrap;
+  }
 }
 
 .inspector-header {

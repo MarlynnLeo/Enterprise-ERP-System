@@ -45,6 +45,7 @@ const registry = require('../../src/services/PermissionRegistry');
 const revoke = require('../../src/utils/sessionRevocation');
 const controller = require('../../src/controllers/system/systemController');
 const DLQService = require('../../src/services/business/DLQService');
+const { logger } = require('../../src/utils/logger');
 const { DatabaseSync } = require('node:sqlite');
 let connection;
 let res;
@@ -118,6 +119,22 @@ test('system failed-job resolution still reports successful completed jobs', asy
   DLQService.markResolved.mockResolvedValue(true);
   await controller.resolveFailedJob(req(), res);
   expect(res.status).toHaveBeenCalledWith(200);
+});
+
+test('client error reception returns failure when recording fails', async () => {
+  logger.warn.mockImplementationOnce(() => { throw new Error('log unavailable'); });
+  await controller.receiveClientError(req({ type: 'error_boundary', message: 'Page failed' }), res);
+  expect(res.status).toHaveBeenCalledWith(500);
+  expect(res.json.mock.calls[0][0]).toMatchObject({ success: false, code: 'CLIENT_ERROR_REPORT_FAILED' });
+});
+
+test('client error reception remains successful for accepted reports and ignored benign notifications', async () => {
+  await controller.receiveClientError(req({ type: 'error_boundary', message: 'Page failed' }), res);
+  expect(res.status).toHaveBeenCalledWith(200);
+  res.status.mockClear();
+  await controller.receiveClientError(req({ type: 'error', message: 'ResizeObserver loop completed' }), res);
+  expect(res.status).toHaveBeenCalledWith(200);
+  expect(logger.warn).toHaveBeenCalledTimes(1);
 });
 
 test('profile reset revokes authorization within its transaction and sockets after commit', async () => {

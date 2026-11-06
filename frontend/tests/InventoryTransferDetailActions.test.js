@@ -8,12 +8,14 @@ import AppDialog from '@/components/ui/AppDialog.vue'
 const mocks = vi.hoisted(() => ({
   transferList: vi.fn(), transferDetail: vi.fn(), transferStats: vi.fn(), updateTransfer: vi.fn(),
   deleteTransfer: vi.fn(), saveTransfer: vi.fn(), transactions: vi.fn(), confirm: vi.fn(), success: vi.fn(), error: vi.fn(),
+  createTransfer: vi.fn(), materialStock: vi.fn(), batchStock: vi.fn(), warning: vi.fn(),
   generatePrint: vi.fn(), previewPrint: vi.fn()
 }))
 vi.mock('@/api', () => ({ inventoryApi: {
   getTransferList: mocks.transferList, getTransferDetail: mocks.transferDetail,
   getTransferStatistics: mocks.transferStats, updateTransferStatus: mocks.updateTransfer,
-  deleteTransfer: mocks.deleteTransfer, updateTransfer: mocks.saveTransfer, getLocations: async () => ({ data: [] })
+  deleteTransfer: mocks.deleteTransfer, updateTransfer: mocks.saveTransfer, createTransfer: mocks.createTransfer,
+  getMaterialStock: mocks.materialStock, getBatchMaterialStock: mocks.batchStock, getLocations: async () => ({ data: [] })
 } }))
 vi.mock('@/api/inventory', () => ({ inventoryApi: { getTransactions: mocks.transactions } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: {}, realName: '经办人', hasPermission: () => true }) }))
@@ -85,6 +87,9 @@ beforeEach(() => {
   mocks.transferList.mockImplementation(async () => ({ data: { list: structuredClone(records), total: records.length } }))
   mocks.transferDetail.mockImplementation(async id => ({ data: structuredClone(records.find(row => row.id === id)) }))
   mocks.transferStats.mockResolvedValue({ data: {} })
+  mocks.createTransfer.mockResolvedValue({ data: {} })
+  mocks.materialStock.mockResolvedValue({ data: { quantity: 5 } })
+  mocks.batchStock.mockResolvedValue({ data: [] })
   mocks.transactions.mockResolvedValue({ data: { list: [
     { transactionNo: 'IT-1', transactionType: 'inbound', quantity: 2, beforeQuantity: 0, afterQuantity: 2 },
     { transactionNo: 'IT-2', transactionType: 'outbound', quantity: 1, beforeQuantity: 2, afterQuantity: 1 }
@@ -236,6 +241,133 @@ describe('transfer current record actions', () => {
     await request
     expect(vm.transferDetail.id).toBeUndefined()
     expect(vm.viewDialogVisible).toBe(false)
+  })
+})
+
+describe('transfer form and list workflow integrity', () => {
+  const open = async () => {
+    wrapper = mount(InventoryTransfer, { global })
+    await flushPromises()
+  }
+  const prepareForm = async () => {
+    await wrapper.vm.openTransferDialog()
+    await nextTick()
+    Object.assign(wrapper.vm.transferForm, {
+      from_location_id: 1, to_location_id: 2,
+      items: [{ materialId: 8, materialName: '部件甲', quantity: 1, availableStock: 5 }]
+    })
+    wrapper.vm.materialOptions = [{ id: 8, code: 'MAT-8', name: '部件甲', unitId: 3, unitName: '个' }]
+  }
+
+  test('material selection carries the canonical stock and unit into a saved transfer', async () => {
+    await open()
+    await prepareForm()
+    wrapper.vm.transferForm.items[0].availableStock = 0
+    await wrapper.vm.handleMaterialChange(8, 0)
+    expect(wrapper.vm.transferForm.items[0]).toMatchObject({ availableStock: 5, unitId: 3, unitName: '个' })
+    await wrapper.vm.submitTransferForm()
+    expect(mocks.createTransfer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      items: [expect.objectContaining({ materialId: 8, quantity: 1, unitId: 3 })]
+    }))
+  })
+
+  test.each(['removed', 'material', 'location', 'closed'])('late single-material stock does not alter a %s row session', async mode => {
+    await open()
+    await prepareForm()
+    const old = deferred()
+    mocks.materialStock.mockReturnValueOnce(old.promise)
+    const request = wrapper.vm.handleMaterialChange(8, 0)
+    const row = wrapper.vm.transferForm.items[0]
+    if (mode === 'removed') wrapper.vm.removeTransferItem(0)
+    if (mode === 'material') row.materialId = 9
+    if (mode === 'location') wrapper.vm.transferForm.from_location_id = 2
+    if (mode === 'closed') wrapper.vm.transferDialogVisible = false
+    old.resolve({ data: { quantity: 99 } })
+    await expect(request).resolves.toBeUndefined()
+    expect(row.availableStock).toBe(0)
+    expect(mocks.error).not.toHaveBeenCalled()
+    expect(mocks.warning).not.toHaveBeenCalled()
+  })
+
+  test.each(['resolve', 'reject'])('a cancelled duplicate cannot overwrite or close the next editor on %s', async settle => {
+    await open()
+    const old = deferred()
+    mocks.transferDetail.mockReturnValueOnce(old.promise)
+    const duplicate = wrapper.vm.duplicateTransfer(1)
+    await flushPromises()
+    wrapper.vm.transferDialogVisible = false
+    await wrapper.vm.openTransferDialog()
+    wrapper.vm.transferForm.remark = '下一次新建'
+    old[settle](settle === 'resolve' ? { data: { ...records[0], remarks: '旧副本' } } : new Error('旧副本失败'))
+    await duplicate
+    expect(wrapper.vm.transferForm.remark).toBe('下一次新建')
+    expect(wrapper.vm.transferDialogVisible).toBe(true)
+    expect(wrapper.vm.editLoading).toBe(false)
+    expect(mocks.error).not.toHaveBeenCalled()
+    expect(mocks.success).not.toHaveBeenCalled()
+  })
+
+  test('only the newest query changes the list and clears its loading state', async () => {
+    await open()
+    const old = deferred(), current = deferred()
+    mocks.transferList.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+    const first = wrapper.vm.loadTransferList()
+    wrapper.vm.pagination.current = 2
+    const second = wrapper.vm.loadTransferList()
+    old.resolve({ data: { list: [{ id: 90, transferNo: '旧页' }], total: 90 } })
+    await first
+    expect(wrapper.vm.loading).toBe(true)
+    expect(wrapper.vm.transferList).toEqual(records)
+    current.resolve({ data: { list: [{ id: 91, transferNo: '第二页' }], total: 91 } })
+    await second
+    expect(wrapper.vm.transferList[0].id).toBe(91)
+    expect(wrapper.vm.pagination.total).toBe(91)
+    expect(wrapper.vm.loading).toBe(false)
+  })
+
+  test.each([0, -1, '', Number.NaN, Number.POSITIVE_INFINITY])('refuses invalid transfer quantity %s before writing', async quantity => {
+    await open()
+    await prepareForm()
+    wrapper.vm.transferForm.items[0].quantity = quantity
+    await wrapper.vm.submitTransferForm()
+    expect(mocks.createTransfer).not.toHaveBeenCalled()
+    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('有效的正数'))
+    expect(wrapper.vm.submitting).toBe(false)
+  })
+
+  test('locks a submission before asynchronous validation to prevent two creates', async () => {
+    await open()
+    await prepareForm()
+    const validation = deferred()
+    wrapper.vm.transferFormRef.validate = vi.fn(() => validation.promise)
+    const first = wrapper.vm.submitTransferForm()
+    const second = wrapper.vm.submitTransferForm()
+    validation.resolve(true)
+    await Promise.all([first, second])
+    expect(mocks.createTransfer).toHaveBeenCalledTimes(1)
+  })
+
+  test('a rejected required-field validation sends no write or misleading server failure toast', async () => {
+    await open()
+    await prepareForm()
+    wrapper.vm.transferFormRef.validate = vi.fn().mockRejectedValue({ from_location_id: [{ message: '请选择源库位' }] })
+    await wrapper.vm.submitTransferForm()
+    expect(mocks.createTransfer).not.toHaveBeenCalled()
+    expect(mocks.error).not.toHaveBeenCalled()
+    expect(wrapper.vm.transferDialogVisible).toBe(true)
+    expect(wrapper.vm.submitting).toBe(false)
+  })
+
+  test('a failed statistics request never invents global counts from the current page', async () => {
+    await open()
+    const prior = { total: 400, draft: 50, pendingCount: 25, approvedCount: 15, completedCount: 300, cancelledCount: 10 }
+    wrapper.vm.transferStats = prior
+    mocks.transferStats.mockRejectedValueOnce(new Error('统计不可用'))
+    await wrapper.vm.loadTransferStats()
+    expect(wrapper.vm.transferStats).toEqual(prior)
+    expect(wrapper.vm.statisticsError).toBeTruthy()
+    await nextTick()
+    expect(wrapper.findAll('.stat-value').every(card => card.text() === '—')).toBe(true)
   })
 })
 

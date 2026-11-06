@@ -323,9 +323,23 @@ describe('PC AI entry points', () => {
     expect(results).toHaveLength(3);
     for (const result of results) {
       expect(result.props('args')).toEqual({ type });
-      await result.get('.ai-result-actions button').trigger('click');
     }
-    expect(mocks.push.mock.calls).toEqual([[`/quality/${type}`], [`/quality/${type}`], [`/quality/${type}`]]);
+    const inspector = results.find((result) => result.props('mode') === 'workbench');
+    await inspector.get('.ai-workbench-document-action').trigger('click');
+    for (const surface of [workbench, drawer]) {
+      const conversation = surface.findAllComponents(AiAgentResult)
+        .find((result) => result.props('mode') === 'message');
+      expect(conversation.find('.ai-result-actions button').exists()).toBe(false);
+      await conversation.get('.ai-workbench-action').trigger('click');
+      await flushPromises();
+      const selected = workbench.findAllComponents(AiAgentResult)
+        .find((result) => result.props('mode') === 'workbench');
+      expect(selected.props('args')).toEqual({ type });
+      await selected.get('.ai-workbench-document-action').trigger('click');
+    }
+    expect(mocks.push).toHaveBeenCalledWith('/basedata/ai-agent');
+    const businessRoutes = mocks.push.mock.calls.filter(([target]) => target !== '/basedata/ai-agent');
+    expect(businessRoutes).toEqual([[`/quality/${type}`], [`/quality/${type}`], [`/quality/${type}`]]);
     expect(mocks.chat).toHaveBeenCalledTimes(1);
   });
 

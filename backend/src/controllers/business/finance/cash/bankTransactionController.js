@@ -26,6 +26,8 @@ const { currentDateString, toLocalDateString } = require('../../../../utils/date
 const { safeParseId } = require('../../../../utils/safeParseId');
 const ScopeGuard = require('../../../../authorization/ScopeGuard');
 const db = require('../../../../config/db');
+const { normalizeBankTransactionType } = require('../../../../utils/finance/bankTransactionTypes');
+const BankStatementService = require('../../../../services/business/BankStatementService');
 
 /**
  * 安全的 parseFloat，返回 NaN 时抛出明确错误
@@ -132,26 +134,26 @@ const bankTransactionController = {
   },
 
   /**
-   * 获取单笔银行交易详情
+   * 获取完整银行打印数据及明确的期间余额口径
    */
   getBankTransactionsForPrint: async (req, res) => {
     try {
       const isReconciled =
         req.query.isReconciled !== undefined
-          ? ['true', '1', true, 1].includes(req.query.isReconciled)
+          ? req.query.isReconciled
           : req.query.is_reconciled !== undefined
-            ? ['true', '1', true, 1].includes(req.query.is_reconciled)
+            ? req.query.is_reconciled
             : undefined;
 
       const filters = {
         startDate: req.query.startDate,
         endDate: req.query.endDate,
         transaction_type: normalizeBankTransactionTypeFilter(req.query.transactionType),
-        bank_account_id: req.query.accountId ? parseInt(req.query.accountId) : null,
-        minAmount: req.query.minAmount ? parseFloat(req.query.minAmount) : null,
-        maxAmount: req.query.maxAmount ? parseFloat(req.query.maxAmount) : null,
+        bank_account_id: req.query.accountId,
+        minAmount: req.query.minAmount,
+        maxAmount: req.query.maxAmount,
         is_reconciled: isReconciled,
-        status: req.query.status || null,
+        status: req.query.status,
         noPagination: true,
       };
       filters.scopeClause = await ScopeGuard.applyListScope(req, 'bank_transaction', {
@@ -159,12 +161,11 @@ const bankTransactionController = {
         ownerAlias: 'bank_txn_owner_scope',
       });
 
-      const result = await BankTransactionModel.getBankTransactions(filters);
-      const list = (result.transactions || []).map((t) => toBankTransactionApi(t));
-      ResponseHandler.success(res, { list }, '获取银行交易打印数据成功');
+      const result = await BankStatementService.getPrintData(filters);
+      ResponseHandler.success(res, result, '获取银行交易打印数据成功');
     } catch (error) {
       logger.error('Error fetching bank transaction print data:', error);
-      ResponseHandler.error(res, '获取银行交易打印数据失败', 'SERVER_ERROR', 500, error);
+      return sendCashBusinessError(res, error, '获取银行交易打印数据失败');
     }
   },
 
@@ -216,7 +217,7 @@ const bankTransactionController = {
       const transactionData = {
         bank_account_id: safeParseId(body.bank_account_id, '银行账户ID'),
         transaction_date: body.transaction_date,
-        transaction_type: body.transaction_type,
+        transaction_type: normalizeBankTransactionType(body.transaction_type),
         amount: body.amount,
         description: body.description,
         reference_number: body.reference_number,
@@ -291,7 +292,10 @@ const bankTransactionController = {
             ? undefined
             : safeParseId(body.bank_account_id, '银行账户ID'),
         transaction_date: body.transaction_date,
-        transaction_type: body.transaction_type,
+        transaction_type:
+          body.transaction_type === undefined
+            ? undefined
+            : normalizeBankTransactionType(body.transaction_type),
         amount: body.amount,
         description: body.description,
         reference_number: body.reference_number,
@@ -312,6 +316,7 @@ const bankTransactionController = {
           id: result.transactionId,
           newBalance: result.newBalance,
           ...transactionData,
+          transaction_type: result.transactionType ?? transactionData.transaction_type,
         },
         '银行交易更新成功'
       );

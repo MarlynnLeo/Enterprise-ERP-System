@@ -308,10 +308,11 @@ class SalaryService {
    * 借：管理费用(ADMIN_EXPENSE)  贷：应付职工薪酬(EMPLOYEE_PAYABLE)
    * 幂等：同一 salary 记录 document_number=SAL-{id} 已存在则跳过
    */
-  static async confirmAndPostSalary(salaryId, userId = null) {
-    const connection = await pool.getConnection();
+  static async confirmAndPostSalary(salaryId, userId = null, externalConnection = null) {
+    const ownsTransaction = !externalConnection;
+    const connection = externalConnection || (await pool.getConnection());
     try {
-      await connection.beginTransaction();
+      if (ownsTransaction) await connection.beginTransaction();
 
       const [rows] = await connection.execute(
         `SELECT s.*, e.name AS employee_name, e.employee_no, e.department_id AS employee_department_id
@@ -354,8 +355,9 @@ class SalaryService {
              approved_by = COALESCE(approved_by, ?), approved_at = COALESCE(approved_at, NOW()) WHERE id = ?`,
           [existing[0].id, approverId, salaryId]
         );
-        await connection.commit();
+        if (ownsTransaction) await connection.commit();
         return {
+          salaryId: Number(salaryId),
           skipped: true,
           entryId: existing[0].id,
           entryNumber: existing[0].entry_number,
@@ -426,29 +428,43 @@ class SalaryService {
         [entryId, approverId, salaryId]
       );
 
+      if (ownsTransaction) await connection.commit();
+      if (ownsTransaction)
+        logger.info(`[薪酬] 工资单 ${salaryId} 已确认并生成凭证 entryId=${entryId}`);
+      return { salaryId: Number(salaryId), entryId, documentNumber: docNumber, amount: gross };
+    } catch (error) {
+      if (ownsTransaction) await connection.rollback();
+      throw error;
+    } finally {
+      if (ownsTransaction) connection.release();
+    }
+  }
+
+  static async batchConfirmAndPost(period, userId = null) {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [drafts] = await connection.execute(
+        "SELECT id FROM hr_salary_records WHERE period = ? AND status = 'draft' ORDER BY id FOR UPDATE",
+        [period]
+      );
+      const results = [];
+      for (const row of drafts) {
+        results.push(await this.confirmAndPostSalary(row.id, userId, connection));
+      }
       await connection.commit();
-      logger.info(`[薪酬] 工资单 ${salaryId} 已确认并生成凭证 entryId=${entryId}`);
-      return { entryId, documentNumber: docNumber, amount: gross };
+      logger.info('[薪酬] 批量确认已提交', {
+        period,
+        count: results.length,
+        salaryIds: drafts.map((row) => row.id),
+      });
+      return { count: results.length, results };
     } catch (error) {
       await connection.rollback();
       throw error;
     } finally {
       connection.release();
     }
-  }
-
-  static async batchConfirmAndPost(period, userId = null) {
-    const [drafts] = await pool.execute(
-      `SELECT id FROM hr_salary_records WHERE period = ? AND status = 'draft'`,
-      [period]
-    );
-    const results = [];
-    for (const row of drafts) {
-      // 每条独立事务
-
-      results.push(await this.confirmAndPostSalary(row.id, userId));
-    }
-    return { count: results.length, results };
   }
 }
 

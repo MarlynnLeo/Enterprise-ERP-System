@@ -314,3 +314,123 @@ describe('account locks precede all bank journal mutations', () => {
     }
   );
 });
+
+describe('manual bank journal aliases use the existing storage enum', () => {
+  const aliases = [
+    ['income', '存款'],
+    ['deposit', '存款'],
+    ['收入', '存款'],
+    ['expense', '取款'],
+    ['withdrawal', '取款'],
+    ['支出', '取款'],
+    ['transfer_in', '转入'],
+    ['transfer_out', '转出'],
+    ['interest', '利息'],
+    ['fee', '费用'],
+    [' INCOME ', '存款'],
+  ];
+  const base = {
+    bank_account_id: 2,
+    created_by: 1,
+    updated_by: 2,
+    transaction_number: 'BANK-ALIAS',
+    transaction_date: '2026-11-06',
+    amount: 100,
+  };
+  test.each(aliases)(
+    'create %s stores %s as a draft without changing balance',
+    async (alias, expected) => {
+      const { connection, accounts } = scenario({ status: 'draft', gl_entry_id: null });
+      const result = await BankTransaction.createBankTransaction({
+        ...base,
+        transaction_type: alias,
+      });
+      expect(result).toMatchObject({ transactionType: expected, newBalance: 900 });
+      const insert = connection.execute.mock.calls.find(([sql]) =>
+        sql.includes('INSERT INTO bank_transactions')
+      );
+      expect(insert[1][3]).toBe(expected);
+      expect(insert[1][13]).toBe('draft');
+      expect(accounts.get(2).current_balance).toBe(900);
+      expect(finance.createEntry).not.toHaveBeenCalled();
+    }
+  );
+  test.each(aliases)(
+    'update %s stores %s without changing unposted balance',
+    async (alias, expected) => {
+      const { connection } = scenario({ status: 'draft' });
+      const result = await BankTransaction.updateBankTransaction(701, {
+        ...base,
+        transaction_type: alias,
+      });
+      expect(result.transactionType).toBe(expected);
+      const update = connection.execute.mock.calls.find(([sql]) =>
+        /^UPDATE bank_transactions SET/.test(sql)
+      );
+      expect(update[1][2]).toBe(expected);
+      expect(finance.createEntry).not.toHaveBeenCalled();
+    }
+  );
+  test.each(['transfer', 'other', '其他', 'fake', '', null, ['income']])(
+    'invalid type %j is a 400 before any journal write',
+    async (type) => {
+      const { connection } = scenario({ status: 'draft' });
+      await expect(
+        BankTransaction.createBankTransaction({ ...base, transaction_type: type })
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 });
+      expect(writes(connection)).toEqual([]);
+      expect(connection.commit).not.toHaveBeenCalled();
+    }
+  );
+  test.each(['update', 'submit', 'approve'])(
+    '%s rejects an existing directionless journal before any write',
+    async (action) => {
+      const { connection } = scenario({
+        transaction_type: '其他',
+        status: action === 'approve' ? 'pending' : 'draft',
+        gl_entry_id: null,
+      });
+      const run =
+        action === 'update'
+          ? () => BankTransaction.updateBankTransaction(701, { ...base, transaction_type: '其他' })
+          : action === 'submit'
+            ? () => BankTransaction.submitForAudit(701)
+            : () => BankTransaction.approveTransaction(701, 2);
+      await expect(run()).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 });
+      expect(writes(connection)).toEqual([]);
+      expect(connection.commit).not.toHaveBeenCalled();
+      expect(connection.rollback).toHaveBeenCalledTimes(1);
+      expect(finance.createEntry).not.toHaveBeenCalled();
+    }
+  );
+  test('an existing directionless draft can be corrected to a valid inflow', async () => {
+    const { connection } = scenario({
+      transaction_type: '其他',
+      status: 'draft',
+      gl_entry_id: null,
+    });
+    const result = await BankTransaction.updateBankTransaction(701, {
+      ...base,
+      transaction_type: '存款',
+    });
+    expect(result.transactionType).toBe('存款');
+    expect(connection.commit).toHaveBeenCalledTimes(1);
+  });
+  test.each(['update', 'approve'])(
+    '%s cannot put a manual journal on a USD bank account',
+    async (action) => {
+      const { connection, accounts } = scenario({
+        status: action === 'update' ? 'draft' : 'pending',
+        gl_entry_id: null,
+      });
+      accounts.get(2).currency_code = 'USD';
+      await expect(
+        action === 'update'
+          ? BankTransaction.updateBankTransaction(701, { ...base, transaction_type: 'income' })
+          : BankTransaction.approveTransaction(701, 2)
+      ).rejects.toMatchObject({ code: 'NON_CNY_BANK_ACCOUNT', statusCode: 400 });
+      expect(writes(connection)).toEqual([]);
+      expect(finance.createEntry).not.toHaveBeenCalled();
+    }
+  );
+});

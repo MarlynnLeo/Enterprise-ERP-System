@@ -9,6 +9,7 @@ export function useFinanceAction(route, detail, permission, stateAllowed) {
   let sequence = 0
   let disposed = false
   const key = () => `${route.path || ''}:${route.params.id || ''}`
+  const sessionKey = () => `${auth.userId ?? auth.user?.id ?? ''}:${auth.getSessionGeneration?.() ?? ''}`
   const eligible = () => !disposed && !detail.loading.value && auth.hasPermission(toValue(permission))
     && detail.isCurrent(detail.record.value?.id) && stateAllowed(detail.record.value)
   const canAct = computed(() => !busy.value && eligible())
@@ -18,8 +19,9 @@ export function useFinanceAction(route, detail, permission, stateAllowed) {
     if (!canAct.value) return
     const token = ++sequence
     const routeKey = key()
+    const session = sessionKey()
     const id = detail.record.value.id
-    const current = () => !disposed && token === sequence && key() === routeKey
+    const current = () => !disposed && token === sequence && key() === routeKey && session === sessionKey()
     busy.value = true
     try {
       await showConfirmDialog({ title, message })

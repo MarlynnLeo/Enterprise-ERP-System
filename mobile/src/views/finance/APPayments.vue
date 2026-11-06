@@ -22,6 +22,7 @@
   import { financeApi } from '@/api'
   import { useAuthStore } from '@/stores/auth'
   import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
+  import { apApprovalReadPermissions } from '@/utils/apPaymentApproval'
 
   const router = useRouter()
   const auth = useAuthStore()
@@ -31,7 +32,10 @@
 
   const pageConfig = computed(() => ({
     title: '付款管理',
-    headerActions: [{ icon: 'plus', label: '新建付款', action: 'add', permission: 'finance:ap:pay' }],
+    headerActions: [
+      { icon: 'plus', label: '新建付款', action: 'add', permission: 'finance:ap:pay' },
+      { icon: 'receipt', label: '付款审批', path: '/finance/ap/payment-approvals', permission: apApprovalReadPermissions }
+    ],
     searchPlaceholder: '搜索付款单号或供应商',
     fields: {
       id: 'id',

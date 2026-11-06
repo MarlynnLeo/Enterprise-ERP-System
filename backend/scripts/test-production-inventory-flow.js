@@ -4,8 +4,8 @@
  * 覆盖：
  * 1. 架构守卫：任务禁止 PUT completed；出库/入库创建禁止 completed 直接扣库
  * 2. 生产发料：业务完成→独立财务审核才扣库；第三人审批冲销后回库
- * 3. 任务生命周期：in_progress → completeTask → inspection（非 PUT completed）
- * 4. 独立库存入库财务审核写库存；反审核审批冲销
+ * 3. 任务生命周期：in_progress → 工序执行 → 首检/过程检 → inspection
+ * 4. 成品检验合格生成生产入库，独立财务审核及成本冲销
  * 5. 销售发货核销预留
  *
  * 用法：node scripts/test-production-inventory-flow.js
@@ -34,6 +34,9 @@ const InventoryReservationService = require('../src/services/InventoryReservatio
 const { createFinanceActor, approveInventoryPosting } = require('./lib/live-flow-client');
 
 const app = require('../src/app');
+// The production runtime registers this subscriber before serving requests.
+// The isolated flow must exercise the same deferred financial integration.
+require('../src/events/subscribers/FinanceSubscriber');
 
 const results = [];
 let pass = 0;
@@ -66,6 +69,21 @@ async function step(name, fn, { fatal = false } = {}) {
 async function q(sql, params = []) {
   const [rows] = await db.pool.execute(sql, params);
   return rows;
+}
+
+async function waitForPostingEvent(postingDocumentId) {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    const [event] = await q(
+      `SELECT status, error_message FROM domain_events
+       WHERE dedup_key = ?`,
+      [`INVENTORY_POSTING_APPROVED:${postingDocumentId}`]
+    );
+    if (event?.status === 'processed') return;
+    if (event?.status === 'failed') throw new Error(`测试种子财务事件失败: ${event.error_message}`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('测试种子财务事件尚未结束，不能开始生产流程');
 }
 
 function dataOf(res) {
@@ -325,6 +343,12 @@ async function main() {
   let financeApi;
   let reversalFinanceApi;
 
+  async function approveAndWait(sourceNo, options = {}) {
+    const postingIds = await approveInventoryPosting(db, financeApi, sourceNo, options);
+    for (const postingId of postingIds) await waitForPostingEvent(postingId);
+    return postingIds;
+  }
+
   async function approveReversal(sourceNo) {
     const rows = await q(
       `SELECT r.id, r.source_no, r.original_posting_document_id
@@ -345,6 +369,7 @@ async function main() {
 
   await step('数据库可连接', async () => {
     await q('SELECT 1 AS ok');
+    await require('../src/config/globalConfig').init();
     return 'ok';
   }, { fatal: true });
 
@@ -374,7 +399,8 @@ async function main() {
       `${prefix}-RM-BATCH`,
       'smoke'
     );
-    await approveInventoryPosting(db, financeApi, `SMOKE-SEED-${prefix}-RM-BATCH`);
+    const postingIds = await approveInventoryPosting(db, financeApi, `SMOKE-SEED-${prefix}-RM-BATCH`);
+    for (const postingId of postingIds) await waitForPostingEvent(postingId);
     const qty = await stockOf(ctx.rawMaterialId, ctx.rawLocationId);
     if (qty < 100) throw new Error(`原料库存不足: ${qty}`);
     return `qty=${qty}`;
@@ -513,7 +539,8 @@ async function main() {
     });
     assertStatus(comp, 200, 'complete outbound');
     assert.equal(await stockOf(ctx.rawMaterialId, ctx.rawLocationId), before, 'Business completion must not write formal stock');
-    await approveInventoryPosting(db, financeApi, outboundNo, { businessApi: api });
+    const postingIds = await approveInventoryPosting(db, financeApi, outboundNo, { businessApi: api });
+    for (const postingId of postingIds) await waitForPostingEvent(postingId);
     const after = await stockOf(ctx.rawMaterialId, ctx.rawLocationId);
     const expected = before - ctx.rawUsageQty;
     if (Math.abs(after - expected) > 0.001) {
@@ -574,16 +601,52 @@ async function main() {
       newStatus: 'completed',
     });
     assertStatus(comp, 200, 're-complete outbound');
-    await approveInventoryPosting(db, financeApi, created.outboundNo || created.outbound_no, { businessApi: api });
+    await approveAndWait(created.outboundNo || created.outbound_no, { businessApi: api });
     return `outbound=${oid}`;
   }, { fatal: true });
 
-  await step('任务进入生产中并关闭首检/过程检', async () => {
+  await step('任务进入生产中', async () => {
     const start = await api.put(`/api/production/tasks/${taskId}/status`, {
       status: 'in_progress',
     });
     assertStatus(start, 200, 'start task');
+    return `task=${taskId}`;
+  }, { fatal: true });
 
+  await step('守卫: 未完成工序不能整单完工', async () => {
+    const res = await api.post(`/api/production/tasks/${taskId}/complete`, {
+      quantity: ctx.productionQty,
+      remark: 'smoke premature completion',
+    });
+    assertStatus(res, 409, 'prevent completion before processes');
+    assert.equal(res.body.errorCode, 'PRODUCTION_PROCESSES_REQUIRED');
+    const [task] = await q(
+      'SELECT status, completed_quantity FROM production_tasks WHERE id = ?', [taskId]
+    );
+    assert.equal(task.status, 'in_progress');
+    assert.equal(Number(task.completed_quantity), 0, 'Rejected completion must not change quantity');
+    return 'HTTP 409, task quantity unchanged';
+  }, { fatal: true });
+
+  await step('按工序执行开始与完工', async () => {
+    const response = await api.get(`/api/production/assembly/tasks/${taskId}/steps`);
+    assertStatus(response, 200, 'load process snapshots');
+    const steps = dataOf(response).steps;
+    assert.ok(Array.isArray(steps) && steps.length > 0, 'Process snapshots are required');
+    for (const process of steps) {
+      assertStatus(
+        await api.post(`/api/production/assembly/steps/${process.id}/start`, {}),
+        200, `start process ${process.id}`
+      );
+      assertStatus(
+        await api.post(`/api/production/assembly/steps/${process.id}/complete`, {}),
+        200, `complete process ${process.id}`
+      );
+    }
+    return `completed processes=${steps.length}`;
+  }, { fatal: true });
+
+  await step('完成首检和过程检', async () => {
     const inspections = await q(
       `SELECT id, inspection_no, inspection_type, quantity, status
        FROM quality_inspections
@@ -600,12 +663,7 @@ async function main() {
     return `inspections=${inspections.length}`;
   }, { fatal: true });
 
-  await step('completeTask 满产 → inspection', async () => {
-    const res = await api.post(`/api/production/tasks/${taskId}/complete`, {
-      quantity: ctx.productionQty,
-      remark: 'smoke complete',
-    });
-    assertStatus(res, 200, 'completeTask');
+  await step('工序与检验闭环自动进入待检', async () => {
     const tasks = await q(
       'SELECT status, completed_quantity FROM production_tasks WHERE id = ?',
       [taskId]
@@ -619,23 +677,69 @@ async function main() {
     return `status=${tasks[0].status} qty=${tasks[0].completed_quantity}`;
   }, { fatal: true });
 
+  await step('完成成品检验', async () => {
+    const inspections = await q(
+      `SELECT id, inspection_no, inspection_type, quantity, status
+       FROM quality_inspections WHERE task_id = ? AND inspection_type = 'final'
+       AND deleted_at IS NULL ORDER BY id DESC LIMIT 1`, [taskId]
+    );
+    assert.equal(inspections.length, 1, 'Final inspection is required');
+    await passInspection(api, inspections[0]);
+    ctx.finalInspectionId = inspections[0].id;
+    ctx.finalInspectionNo = inspections[0].inspection_no;
+    const [released] = await q('SELECT batch_no FROM quality_inspections WHERE id = ?', [ctx.finalInspectionId]);
+    assert.ok(released.batch_no, 'Final inspection must identify its released batch');
+    ctx.finalBatchNo = released.batch_no;
+    return `inspection=${ctx.finalInspectionNo}`;
+  }, { fatal: true });
+
+  await step('守卫: 无财务来源的其他入库只存草稿', async () => {
+    const stockBefore = await stockOf(ctx.productId, ctx.fgLocationId);
+    const draft = await api.post('/api/inventory/inbound', {
+      inbound_date: today,
+      location_id: ctx.fgLocationId,
+      status: 'draft',
+      inbound_type: 'other',
+      operator: 'smoke',
+      remark: `${prefix} unknown finance source`,
+      items: [{ material_id: ctx.productId, quantity: 1, unit_id: ctx.unitId,
+        batch_number: `${prefix}-NO-SOURCE`, location_id: ctx.fgLocationId }],
+    });
+    assertStatus(draft, [200, 201], 'retain other inbound draft');
+    const id = dataOf(draft).id;
+    const confirmation = await api.put(`/api/inventory/inbound/status/${id}`, {
+      newStatus: 'confirmed',
+    });
+    assertStatus(confirmation, 400, 'prevent untraceable finance source');
+    assert.equal(confirmation.body.errorCode, 'INBOUND_FINANCE_SOURCE_REQUIRED');
+    const [record] = await q('SELECT status FROM inventory_inbound WHERE id = ?', [id]);
+    assert.equal(record.status, 'draft');
+    const [posting] = await q(
+      "SELECT COUNT(*) AS count FROM inventory_posting_documents WHERE source_type = 'inbound' AND source_id = ?", [id]
+    );
+    assert.equal(Number(posting.count), 0, 'Rejected confirmation must not create inventory posting');
+    assert.equal(await stockOf(ctx.productId, ctx.fgLocationId), stockBefore);
+    return 'HTTP 400, draft retained, posting and stock unchanged';
+  }, { fatal: true });
+
   // ---------- 成品入库 + 冲销 ----------
   let inboundId;
   let inboundNo;
   await step('成品入库确认完成写库存', async () => {
     const before = await stockOf(ctx.productId, ctx.fgLocationId);
-    const createRes = await api.post('/api/inventory/inbound', {
+    const createRes = await api.post('/api/inventory/inbound/from-quality', {
       inbound_date: today,
       location_id: ctx.fgLocationId,
       status: 'draft',
       operator: 'smoke',
-      inbound_type: 'other',
+      inspection_id: ctx.finalInspectionId,
+      inspection_no: ctx.finalInspectionNo,
       items: [
         {
           material_id: ctx.productId,
           quantity: ctx.productionQty,
           unit_id: ctx.unitId,
-          batch_number: `${prefix}-FG-BATCH`,
+          batch_no: ctx.finalBatchNo,
           location_id: ctx.fgLocationId,
         },
       ],
@@ -666,7 +770,7 @@ async function main() {
     });
     assertStatus(comp, 200, 'complete inbound');
     assert.equal(await stockOf(ctx.productId, ctx.fgLocationId), before, 'Business completion must not write formal stock');
-    await approveInventoryPosting(db, financeApi, inboundNo, { businessApi: api });
+    await approveAndWait(inboundNo, { businessApi: api });
     const after = await stockOf(ctx.productId, ctx.fgLocationId);
     if (Math.abs(after - (before + ctx.productionQty)) > 0.001) {
       throw new Error(`入库后库存 expect=${before + ctx.productionQty} actual=${after}`);
@@ -695,18 +799,19 @@ async function main() {
 
   // 再入一次成品供销售
   await step('重新成品入库供销售', async () => {
-    const createRes = await api.post('/api/inventory/inbound', {
+    const createRes = await api.post('/api/inventory/inbound/from-quality', {
       inbound_date: today,
       location_id: ctx.fgLocationId,
       status: 'draft',
       operator: 'smoke',
-      inbound_type: 'other',
+      inspection_id: ctx.finalInspectionId,
+      inspection_no: ctx.finalInspectionNo,
       items: [
         {
           material_id: ctx.productId,
           quantity: ctx.productionQty,
           unit_id: ctx.unitId,
-          batch_number: `${prefix}-FG-BATCH2`,
+          batch_no: ctx.finalBatchNo,
           location_id: ctx.fgLocationId,
         },
       ],
@@ -718,7 +823,7 @@ async function main() {
       newStatus: 'completed',
     });
     assertStatus(comp, 200, 're-complete inbound');
-    await approveInventoryPosting(db, financeApi, dataOf(createRes).inboundNo || dataOf(createRes).inbound_no, { businessApi: api });
+    await approveAndWait(dataOf(createRes).inboundNo || dataOf(createRes).inbound_no, { businessApi: api });
     return `inbound=${id}`;
   }, { fatal: true });
 
@@ -761,17 +866,17 @@ async function main() {
     );
 
     const outRes = await api.post('/api/sales/outbound', {
-      order_id: orderId,
-      delivery_date: today,
+      orderId,
+      deliveryDate: today,
       status: 'draft',
       remarks: `${prefix} SO out`,
       items: [
         {
-          material_id: ctx.productId,
+          materialId: ctx.productId,
           quantity: ctx.salesQty,
-          unit_price: 30,
-          source_order_id: orderId,
-          source_order_no: orderNo,
+          unitPrice: 30,
+          sourceOrderId: orderId,
+          sourceOrderNo: orderNo,
         },
       ],
     });
@@ -779,39 +884,40 @@ async function main() {
     const outId = dataOf(outRes).id;
     const salesOutboundNo = dataOf(outRes).outboundNo || dataOf(outRes).outbound_no;
 
-    await api.put(`/api/sales/outbound/${outId}`, {
-      order_id: orderId,
-      delivery_date: today,
+    const processing = await api.put(`/api/sales/outbound/${outId}`, {
+      orderId,
+      deliveryDate: today,
       status: 'processing',
       items: [
         {
-          material_id: ctx.productId,
+          materialId: ctx.productId,
           quantity: ctx.salesQty,
-          unit_price: 30,
-          source_order_id: orderId,
-          source_order_no: orderNo,
+          unitPrice: 30,
+          sourceOrderId: orderId,
+          sourceOrderNo: orderNo,
         },
       ],
     });
+    assertStatus(processing, 200, 'process sales outbound');
 
     const beforeFg = await stockOf(ctx.productId, ctx.fgLocationId);
     const complete = await api.put(`/api/sales/outbound/${outId}`, {
-      order_id: orderId,
-      delivery_date: today,
+      orderId,
+      deliveryDate: today,
       status: 'completed',
       items: [
         {
-          material_id: ctx.productId,
+          materialId: ctx.productId,
           quantity: ctx.salesQty,
-          unit_price: 30,
-          source_order_id: orderId,
-          source_order_no: orderNo,
+          unitPrice: 30,
+          sourceOrderId: orderId,
+          sourceOrderNo: orderNo,
         },
       ],
     });
     assertStatus(complete, 200, 'complete sales outbound');
     assert.equal(await stockOf(ctx.productId, ctx.fgLocationId), beforeFg, 'Business completion must not write formal stock');
-    await approveInventoryPosting(db, financeApi, salesOutboundNo, { businessApi: api });
+    await approveAndWait(salesOutboundNo, { businessApi: api });
     const afterFg = await stockOf(ctx.productId, ctx.fgLocationId);
     if (Math.abs(afterFg - (beforeFg - ctx.salesQty)) > 0.001) {
       throw new Error(`销售扣库 expect=${beforeFg - ctx.salesQty} actual=${afterFg}`);
@@ -893,7 +999,7 @@ async function main() {
     const srcQty = await stockOf(ctx.productId, ctx.fgLocationId);
     if (srcQty < 1) {
       await seedStock(ctx.productId, ctx.fgLocationId, 2, `${prefix}-TR-FG`, 'smoke');
-      await approveInventoryPosting(db, financeApi, `SMOKE-SEED-${prefix}-TR-FG`);
+      await approveAndWait(`SMOKE-SEED-${prefix}-TR-FG`);
     }
     const locations = await q(
       'SELECT id FROM locations WHERE deleted_at IS NULL AND id != ? ORDER BY id LIMIT 1',
@@ -928,8 +1034,8 @@ async function main() {
     const fromBefore = await stockOf(ctx.productId, ctx.fgLocationId);
     const toBefore = await stockOf(ctx.productId, toLoc);
 
-    // draft → pending → approved → completed
-    for (const st of ['pending', 'approved', 'completed']) {
+    // Current transfer workflow: draft → pending → completed.
+    for (const st of ['pending', 'completed']) {
       const r = await api.put(`/api/inventory/transfer/${transferId}/status`, {
         newStatus: st,
       });
@@ -937,7 +1043,7 @@ async function main() {
     }
 
     assert.equal(await stockOf(ctx.productId, ctx.fgLocationId), fromBefore, 'Business completion must not write formal stock');
-    await approveInventoryPosting(db, financeApi, transfer.transfer_no, { businessApi: api });
+    await approveAndWait(transfer.transfer_no, { businessApi: api });
     const fromAfterComplete = await stockOf(ctx.productId, ctx.fgLocationId);
     const toAfterComplete = await stockOf(ctx.productId, toLoc);
     if (Math.abs(fromAfterComplete - (fromBefore - transferQty)) > 0.001) {

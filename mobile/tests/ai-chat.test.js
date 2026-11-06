@@ -5,7 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { showConfirmDialog, showToast } from 'vant'
 import { useAuthStore } from '../src/stores/auth'
 import { parseMarkdownToHtml } from '../src/utils/markdownRenderer'
-import { AI_TOOL_LABELS, resolveMobileAiRoute } from '../src/constants/aiConstants'
+import { AI_TOOL_LABELS, getMobileAiOperationFailure, normalizeMobileAiReceipts, resolveMobileAiRoute } from '../src/constants/aiConstants'
 import { aiAgentApi } from '../src/api'
 import AiChatDialog from '../src/components/AiChatDialog.vue'
 
@@ -378,6 +378,12 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     toolResult: { success: true, executed: true, type: 'purchase_requisition_created', requiresUserAction: true,
       operationId: OPERATION_ID, data: { requisitionId: 91, requisitionNumber: 'PR-91', status: 'draft' },
       targetRoute: '/purchase/requisitions', targetName: '采购申请', message: '已保存草稿，等待提交' }
+  })
+  const notExecuted = () => ({
+    reply: '原操作未执行，请重新发送新增或修改请求。', toolUsed: 'create_purchase_requisition',
+    toolResult: { success: false, executed: false, type: 'operation_not_executed', requiresUserAction: false,
+      transactionCommitted: false, code: 'OPERATION_NOT_EXECUTED', operationId: OPERATION_ID,
+      message: '原操作未执行，请重新发送新增或修改请求。' }
   })
 
   const historyPage = (messages, generation = 0, hasMore = false, nextCursor = null, total = null) => ({
@@ -855,6 +861,63 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     expect(wrapper.text()).not.toContain('已执行')
     expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
     expect(wrapper.html()).not.toContain(CONFIRMATION_TOKEN)
+  })
+
+  it('shows each automatically saved finished model and its BOM details without another confirmation', async () => {
+    const products = [
+      ['100302002', 'KTC-50 BF06'], ['100201002', 'HRF-M5B 3M HD01'], ['100202002', 'HRF-HD6 BF01']
+    ]
+    aiAgentApi.chat.mockResolvedValueOnce({ data: {
+      reply: '三个成品物料及BOM草稿均已保存。',
+      toolUsed: products.map(() => 'clone_material_and_bom').join(', '),
+      toolResult: products.map(([code, specs], index) => ({ tool: 'clone_material_and_bom', result: {
+        success: true, executed: true, requiresUserAction: true, type: 'material_cloned',
+        data: { newMaterial: { id: 41 + index, code, name: '测试成品', specs, unit: '个' },
+          referenceMother: { code: `SOURCE-${index}`, name: '参考成品', autoMatched: true },
+          bomId: 81 + index, bomCloned: true, status: 'draft', approvalStatus: 'unapproved', clonedDetailsCount: 2,
+          items: [{ materialCode: 'PART-ZERO', quantity: 0, baseQuantity: 1, unit: '个' },
+            { materialCode: 'PART-WIRE', quantity: 6, baseQuantity: 2, unit: '米' }] }
+      } }))
+    } })
+    mountDialog()
+    await send('新增三个成品型号并复制BOM')
+    expect(wrapper.findAll('.tool-mutation-summary')).toHaveLength(3)
+    expect(wrapper.findAll('.tool-mutation-row')).toHaveLength(6)
+    for (const [code, specs] of products) expect(wrapper.text()).toContain(`${code}名称测试成品规格${specs}`)
+    expect(wrapper.findAll('.tool-state').every(state => state.text() === '已保存草稿，待审核')).toBe(true)
+    expect(wrapper.find('.tool-confirm-btn').exists()).toBe(false)
+    await wrapper.get('[aria-label="填入下一问 100302002"]').trigger('click')
+    expect(wrapper.find('.chat-textarea').element.value).toBe('100302002')
+    expect(aiAgentApi.chat).toHaveBeenCalledTimes(1)
+    expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
+  })
+
+  it('keeps structured standalone material receipts available when saved history is reopened', async () => {
+    const materials = [
+      ['30010110012502', 'PVC-CAP BF01', '个'], ['300201002', 'RVV-4C 5M', '米'], ['300301002', 'TEST-SCREW-M4 SS', '个']
+    ]
+    aiAgentApi.getHistory.mockResolvedValue(historyPage([{ id: '201', role: 'assistant', content: '三个零部件均已保存。',
+      toolUsed: materials.map(() => 'create_material').join(', '),
+      toolResult: materials.map(([code, specs, unit], index) => ({ tool: 'create_material', result: {
+        success: true, executed: true, requiresUserAction: false, type: 'material_created',
+        data: { id: 91 + index, code, name: '测试零部件', specs, unit, status: 1, safetyStock: 0,
+          category: '零件分类', materialSource: '外购', location: '零件库',
+          referenceMaterial: { code: `SOURCE-${index}`, specs: '参考型号', unit } }
+      } }))
+    }]))
+    mountDialog()
+    await flushPromises()
+    expect(wrapper.findAll('.tool-mutation-summary')).toHaveLength(3)
+    for (const [code, specs] of materials) {
+      expect(wrapper.text()).toContain(code)
+      expect(wrapper.text()).toContain(specs)
+    }
+    expect(wrapper.text()).toContain('外购')
+    expect(wrapper.text()).toContain('零件库')
+    expect(wrapper.find('.tool-mutation-items').exists()).toBe(false)
+    expect(wrapper.find('.tool-confirm-btn').exists()).toBe(false)
+    expect(aiAgentApi.chat).not.toHaveBeenCalled()
+    expect(aiAgentApi.getOperation).not.toHaveBeenCalled()
   })
 
   it('shows failed tools as unfinished and preserves every tool receipt and navigation in an array', async () => {
@@ -1371,6 +1434,104 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     expect(wrapper.get('.tool-state').text()).toBe('已保存草稿，待提交')
     expect(wrapper.find('.tool-receipt-error').exists()).toBe(false)
     expect(aiAgentApi.confirmOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends recovery immediately when chat returns a durable unexecuted operation receipt', async () => {
+    aiAgentApi.chat.mockResolvedValueOnce({ data: notExecuted() })
+    mountDialog()
+    await send('创建采购申请')
+    expect(wrapper.get('.tool-state').text()).toBe('未执行')
+    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(true)
+    expect(wrapper.find('.tool-confirm-btn').exists()).toBe(false)
+    await wrapper.get('.tool-recover-btn').trigger('click')
+    expect(aiAgentApi.getOperation).not.toHaveBeenCalled()
+    expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
+  })
+
+  it('does not turn a verified unexecuted receipt back into an unknown outcome after confirmation fails', async () => {
+    aiAgentApi.chat.mockResolvedValueOnce({ data: preview() })
+    aiAgentApi.confirmOperation.mockRejectedValueOnce(new Error('Network Error'))
+    aiAgentApi.getOperation.mockResolvedValueOnce({ data: notExecuted() })
+    mountDialog()
+    await send('创建采购申请')
+    await wrapper.get('.tool-confirm-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.tool-state').text()).toBe('未执行')
+    expect(wrapper.text()).not.toContain('执行结果待核实')
+    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(true)
+    expect(wrapper.find('.tool-confirm-btn').exists()).toBe(false)
+    await wrapper.get('.tool-recover-btn').trigger('click')
+    expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1)
+    expect(aiAgentApi.confirmOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a retired operation terminal when older preview history is refreshed', async () => {
+    const initial = preview()
+    aiAgentApi.chat.mockResolvedValueOnce({ data: initial })
+    aiAgentApi.getOperation.mockResolvedValueOnce({ data: notExecuted() })
+    mountDialog()
+    await send('创建采购申请')
+    await wrapper.get('.tool-recover-btn').trigger('click')
+    await flushPromises()
+    const clientMessageId = aiAgentApi.chat.mock.calls[0][0].clientMessageId
+    const persisted = { ...initial.toolResult }
+    delete persisted.confirmationToken
+    aiAgentApi.getHistory.mockResolvedValue(historyPage([
+      { id: '1', role: 'user', content: '创建采购申请', clientMessageId },
+      { id: '2', role: 'assistant', content: initial.reply, clientMessageId,
+        toolUsed: initial.toolUsed, toolArgs: initial.toolArgs, toolResult: persisted }
+    ]))
+    await wrapper.vm.loadHistory()
+    await flushPromises()
+    expect(wrapper.get('.tool-state').text()).toBe('未执行')
+    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(true)
+    expect(wrapper.find('.tool-confirm-btn').exists()).toBe(false)
+    expect(wrapper.text()).toContain('原操作未执行')
+    expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it('accepts durable unexecuted history to end a previously unknown outcome without another GET', async () => {
+    aiAgentApi.chat.mockResolvedValueOnce({ data: preview() })
+    aiAgentApi.confirmOperation.mockRejectedValueOnce(new Error('Network Error'))
+    aiAgentApi.getOperation.mockRejectedValueOnce(new Error('Network Error'))
+    mountDialog()
+    await send('创建采购申请')
+    await wrapper.get('.tool-confirm-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.tool-state').text()).toBe('执行结果待核实')
+    const clientMessageId = aiAgentApi.chat.mock.calls[0][0].clientMessageId
+    const final = notExecuted()
+    aiAgentApi.getHistory.mockResolvedValue(historyPage([
+      { id: '1', role: 'user', content: '创建采购申请', clientMessageId },
+      { id: '2', role: 'assistant', content: final.reply, clientMessageId,
+        toolUsed: final.toolUsed, toolResult: final.toolResult }
+    ]))
+    await wrapper.vm.loadHistory()
+    await flushPromises()
+    expect(wrapper.get('.tool-state').text()).toBe('未执行')
+    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(true)
+    expect(wrapper.find('.tool-receipt-error').text()).not.toContain('Network Error')
+    expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it('recognizes the strict unexecuted contract in HTTP failures and strips obsolete confirmation credentials', () => {
+    const result = { ...notExecuted().toolResult, confirmationToken: CONFIRMATION_TOKEN,
+      expiresAt: new Date(Date.now() + 60000).toISOString() }
+    const receipt = normalizeMobileAiReceipts({ toolUsed: 'create_purchase_requisition', toolResult: result })[0]
+    expect(receipt).toMatchObject({ terminal: true, outcomeUnknown: false, confirmationToken: '', expiresAt: '',
+      state: { code: 'failed', label: '未执行' } })
+    expect(getMobileAiOperationFailure({ response: { status: 409, data: { data: { toolResult: result } } } }))
+      .toMatchObject({ terminal: true, code: 'OPERATION_NOT_EXECUTED', state: { code: 'failed', label: '未执行' } })
+  })
+
+  it.each([
+    { transactionCommitted: null }, { transactionCommitted: undefined }, { success: true },
+    { executed: true }, { requiresUserAction: true }, { type: 'mutation_preview' },
+    { code: 'OPERATION_FAILED' }, { operationId: 'invalid' }
+  ])('keeps an incomplete or contradictory unexecuted contract recoverable: %j', overrides => {
+    const result = { ...notExecuted().toolResult, ...overrides }
+    const receipt = normalizeMobileAiReceipts({ toolUsed: 'create_purchase_requisition', toolResult: result })[0]
+    expect(receipt.terminal).toBe(false)
   })
 
   it('an expired preview cannot be submitted', async () => {

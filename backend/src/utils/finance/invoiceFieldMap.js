@@ -369,6 +369,7 @@ function toPaymentApi(row) {
     referenceNumber: row.reference_number ?? row.referenceNumber ?? null,
     bankAccountId: row.bank_account_id ?? row.bankAccountId ?? null,
     bankAccountName: row.bank_account_name ?? row.bankAccountName ?? null,
+    approvalId: row.approval_id ?? row.approvalId ?? null,
     status: row.status ?? 'normal',
     notes: row.notes ?? null,
     invoiceNumber:

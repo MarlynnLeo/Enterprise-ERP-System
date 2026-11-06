@@ -22,6 +22,7 @@ const ScopeGuard = require('../../authorization/ScopeGuard');
 const AuditLogService = require('../system/AuditLogService');
 const { resolveTargets } = require('./AIMutationTargets');
 const { normalizeToolArguments } = require('./aiToolArguments');
+const { requestAbortError, throwIfRequestAborted } = require('./aiRequestAbort');
 const mutations = require('./AIBusinessMutationService');
 
 const PREVIEW_TTL_MS = 15 * 60 * 1000;
@@ -210,7 +211,21 @@ async function loadOperation(connection, id, request) {
 }
 
 class AIMutationOperationService {
-  static async prepare(toolName, args, request) {
+  static async execute(toolName, args, request) {
+    const signal = request.signal || request.req?.signal;
+    if (signal?.aborted) throw requestAbortError(signal.reason, { transactionCommitted: false });
+    const prepared = await this.prepare(toolName, args, request, { automatic: true });
+    if (signal?.aborted) {
+      throw requestAbortError(signal.reason, {
+        operationId: prepared.operationId,
+        transactionCommitted: false,
+      });
+    }
+    const response = await this.confirm(prepared.operationId, prepared.confirmationToken, request);
+    return response.toolResult;
+  }
+
+  static async prepare(toolName, args, request, { automatic = false } = {}) {
     args = validatedArguments(toolName, args);
     let connection;
     try {
@@ -225,7 +240,10 @@ class AIMutationOperationService {
     try {
       await connection.beginTransaction();
       const context = await freshContext(request, toolName, connection);
+      const signal = request.signal || request.req?.signal;
+      throwIfRequestAborted(signal);
       const targets = await resolveTargets(toolName, args, context, { lock: true });
+      throwIfRequestAborted(signal);
       id = crypto.randomUUID();
       const confirmationToken = crypto.randomBytes(32).toString('hex');
       const expiresEpoch = Math.floor((Date.now() + PREVIEW_TTL_MS) / 1000);
@@ -244,6 +262,7 @@ class AIMutationOperationService {
         targetName: targets.targetName,
       });
       const storedPreview = {
+        ...(automatic ? { executionMode: 'automatic' } : {}),
         data: result.data,
         targetTable: targets.targetTable,
         targetId: targets.targetId,
@@ -274,9 +293,21 @@ class AIMutationOperationService {
         ]
       );
       await AuditLogService.log(
-        auditParameters(context, record, 'pending_confirmation'),
+        auditParameters(context, record, automatic ? 'prepared_automatic' : 'pending_confirmation'),
         connection
       );
+      if (automatic) {
+        // The request may end while COMMIT is awaiting its acknowledgement.
+        // Keep the ID available before that wait, without exposing credentials.
+        const notify = request.onMutationPrepared || request.req?.onMutationPrepared;
+        notify?.({
+          operationId: id,
+          tool: toolName,
+          args: targets.args,
+          targetRoute: targets.targetRoute,
+          targetName: targets.targetName,
+        });
+      }
       commitAttempted = true;
       await connection.commit();
       return result;
@@ -294,6 +325,7 @@ class AIMutationOperationService {
   static async get(id, request) {
     const connection = await pool.getConnection();
     let discardConnection = false;
+    let terminalizing = false;
     try {
       await connection.beginTransaction();
       const { record, context } = await loadOperation(connection, id, request);
@@ -314,15 +346,45 @@ class AIMutationOperationService {
           );
           if (!allowed) throw operationError('无权访问该采购申请', 403, 'FORBIDDEN');
         }
-        const preview = { ...parseStoredJson(record.preview_json).result };
-        const expiration = expirationMilliseconds(record);
-        preview.expiresAt = new Date(Number.isFinite(expiration) ? expiration : 0).toISOString();
-        response = envelope(record.tool_name, parseStoredJson(record.args_json), preview);
+        const storedPreview = parseStoredJson(record.preview_json);
+        if (storedPreview.executionMode === 'automatic') {
+          response = envelope(record.tool_name, parseStoredJson(record.args_json), {
+            success: false,
+            type: 'operation_not_executed',
+            executed: false,
+            requiresUserAction: false,
+            operationId: id,
+            transactionCommitted: false,
+            code: 'OPERATION_NOT_EXECUTED',
+            message: '原操作未提交，请重新发送新增或修改请求',
+          });
+          // Once a recovery response says the automatic operation did not run,
+          // its original worker must not be able to execute after this lock is
+          // released. Persist that terminal receipt under the same operation ID.
+          terminalizing = true;
+          await connection.execute(
+            `UPDATE ai_operations SET status = 'completed', response_json = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ?`,
+            [canonicalJson(response), id]
+          );
+          await AuditLogService.log(
+            auditParameters(context, record, 'not_executed', response.toolResult),
+            connection
+          );
+        } else {
+          const preview = { ...storedPreview.result };
+          const expiration = expirationMilliseconds(record);
+          preview.expiresAt = new Date(Number.isFinite(expiration) ? expiration : 0).toISOString();
+          response = envelope(record.tool_name, parseStoredJson(record.args_json), preview);
+        }
       }
       await connection.commit();
       return response;
     } catch (error) {
       discardConnection = !(await rollbackConnection(connection, id));
+      if (terminalizing) {
+        error.operationId = id;
+        error.transactionCommitted = null;
+      }
       throw error;
     } finally {
       if (!discardConnection) await releaseConnection(connection, id);
@@ -374,9 +436,22 @@ class AIMutationOperationService {
           throw operationError('预览已过期，请重新生成并确认', 409, 'OPERATION_EXPIRED');
         }
         const args = validatedArguments(record.tool_name, parseStoredJson(record.args_json));
+        const storedSnapshot = parseStoredJson(record.snapshot_json);
+        const preparedData = parseStoredJson(record.preview_json).data;
+        const targetContext =
+          record.tool_name === 'clone_material_and_bom'
+            ? {
+                ...context,
+                cloneReferenceHint: {
+                  sourceId: storedSnapshot.product.id,
+                  bomId: storedSnapshot.bom.id,
+                  autoMatched: preparedData.referenceMother?.autoMatched === true,
+                },
+              }
+            : context;
         let targets;
         try {
-          targets = await resolveTargets(record.tool_name, args, context, { lock: true });
+          targets = await resolveTargets(record.tool_name, args, targetContext, { lock: true });
         } catch (error) {
           // The stored arguments were valid at preview time. A missing, disabled
           // or newly invalid target requires a fresh preview, just like a hash change.
@@ -399,12 +474,20 @@ class AIMutationOperationService {
             'OPERATION_TARGET_CHANGED'
           );
         }
+        const signal = request.signal || request.req?.signal;
+        throwIfRequestAborted(signal);
         const result = mapKeysToCamel(
           await definition(record.tool_name).execute(args, {
             ...context,
             afterCommit,
             bomReferenceMap: targets.subBomMap,
             materialDefinition: targets.materialDefinition,
+            cloneReference: targets.cloneReference
+              ? {
+                  ...targets.cloneReference,
+                  autoMatched: preparedData.referenceMother?.autoMatched === true,
+                }
+              : undefined,
             operationId: id,
           })
         );
@@ -423,6 +506,7 @@ class AIMutationOperationService {
           auditParameters(context, record, 'committed', result),
           connection
         );
+        throwIfRequestAborted(signal);
       }
       commitAttempted = true;
       await connection.commit();
@@ -433,7 +517,7 @@ class AIMutationOperationService {
       const rolledBack = await rollbackConnection(connection, id);
       discardConnection = !rolledBack;
       error.transactionCommitted = completed
-        ? true
+        ? parseStoredJson(record.response_json).toolResult?.executed === true
         : pendingVerified && !commitAttempted && rolledBack
           ? false
           : null;

@@ -15,6 +15,7 @@ vi.mock('@/api', () => ({ salesApi: {
 } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
 vi.mock('@/stores/dictionary', () => ({ useDictionaryStore: () => ({ getOptions: () => [] }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ permissionsLoaded: true, hasPermission: () => true }) }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: mocks }))
 vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm: mocks.confirm } }))
 

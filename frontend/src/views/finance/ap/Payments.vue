@@ -16,6 +16,7 @@
     />
     <PageHeader title="付款管理" subtitle="从应付发票发起付款，手工录入仅用于例外付款">
       <template #actions>
+        <el-button v-if="canReadPaymentApprovals" :disabled="saveLoading" @click="approvalCenterVisible = true">付款审批</el-button>
         <el-button
           v-permission="'finance:ap:pay'"
           type="info"
@@ -343,6 +344,9 @@
           ></el-input-number>
         </el-form-item>
         <SettlementCurrencyInfo :form="paymentForm" :retry-notice="settlementRetryNotice" />
+        <PaymentApprovalField v-model="paymentForm.approvalId" :invoice-id="paymentForm.invoiceId"
+          :amount="paymentForm.amount" :currency-code="paymentForm.currencyCode" :exchange-rate="paymentForm.exchangeRate"
+          :active="dialogVisible" :disabled="saveLoading" />
         <el-form-item label="付款方式" prop="paymentMethod">
           <el-select
             v-model="paymentForm.paymentMethod"
@@ -409,6 +413,8 @@
         </span>
       </template>
     </AppDialog>
+
+    <PaymentApprovalCenter v-model="approvalCenterVisible" />
 
     <!-- 查看详情对话框（操作内置在单据内部） -->
     <AppDialog
@@ -606,6 +612,8 @@ import { createFinanceBatchActions } from '@/views/finance/composables/financeBa
 import BankAccountFeedback from '../components/BankAccountFeedback.vue';
 import { loadSettlementBankAccounts } from '../components/loadSettlementBankAccounts';
 import SettlementCurrencyInfo from '../components/SettlementCurrencyInfo.vue';
+import PaymentApprovalField from '../components/PaymentApprovalField.vue';
+import PaymentApprovalCenter from '../components/PaymentApprovalCenter.vue';
 import { useSettlementRequest } from '../components/useSettlementRequest';
 import SettlementRecoveryDialog from '../components/SettlementRecoveryDialog.vue';
 import { formatSettlementAmount, matchingSettlementBanks, settlementCurrency, settlementCurrencyFields, settlementValidationError } from '../components/settlementCurrency';
@@ -623,9 +631,13 @@ import { financeApi } from '@/api/finance';
 import { parsePaginatedData, parseListData } from '@/utils/responseParser';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { useAuthStore } from '@/stores/auth';
 
 const route = useRoute();
 const router = useRouter();
+const authStore = useAuthStore();
+const approvalCenterVisible = ref(false);
+const canReadPaymentApprovals = computed(() => ['finance:ap:view', 'finance:ap:pay', 'finance:ap:create', 'finance:ap:approve'].some(permission => authStore.hasPermission(permission)));
 
 // 发票过滤状态
 const currentInvoiceFilter = ref('');
@@ -782,6 +794,7 @@ const paymentForm = reactive({
   balanceValue: 0,
   paymentDate: formatLocalDate(new Date()),
   amount: 0,
+  approvalId: null,
   paymentMethod: 'bank_transfer',
   bankAccountId: null,
   referenceNumber: '',
@@ -929,6 +942,7 @@ const loadBankAccountOptions = async () => {
 };
 
 const handleInvoiceChange = async () => {
+  paymentForm.approvalId = null;
   const request = ++invoiceRequest;
   const invoiceId = paymentForm.invoiceId;
   loadedInvoiceId.value = null;
@@ -1141,6 +1155,7 @@ const savePayment = async () => {
       notes: paymentForm.notes,
       bankAccountId: paymentForm.bankAccountId,
       referenceNumber: paymentForm.referenceNumber,
+      ...(paymentForm.approvalId ? { approvalId: paymentForm.approvalId } : {}),
     };
 
     await settlementRequest.submit(data, financeApi.createPayment, paymentForm, bankAccountOptions.value);
@@ -1170,6 +1185,7 @@ const resetPaymentForm = () => {
   paymentForm.balanceValue = 0;
   paymentForm.paymentDate = formatLocalDate(new Date());
   paymentForm.amount = 0;
+  paymentForm.approvalId = null;
   Object.assign(paymentForm, { currencyCode: 'CNY', exchangeRate: 1, bankAccountId: null });
   paymentForm.paymentMethod = 'bank_transfer';
   paymentForm.notes = '';

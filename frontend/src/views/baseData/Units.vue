@@ -44,16 +44,16 @@
     <!-- 统计信息 -->
     <div class="statistics-row">
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ stats.total || 0 }}</div>
-        <div class="stat-label">单位总数</div>
+        <div class="stat-value" :title="statsAvailable ? '' : $t('common.statisticsUnavailable')">{{ statsAvailable ? stats.total : '—' }}</div>
+        <div class="stat-label">单位总数（{{ $t('common.allDataScope') }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ stats.active || 0 }}</div>
-        <div class="stat-label">启用状态</div>
+        <div class="stat-value" :title="statsAvailable ? '' : $t('common.statisticsUnavailable')">{{ statsAvailable ? stats.active : '—' }}</div>
+        <div class="stat-label">启用状态（{{ $t('common.allDataScope') }}）</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ stats.inactive || 0 }}</div>
-        <div class="stat-label">禁用状态</div>
+        <div class="stat-value" :title="statsAvailable ? '' : $t('common.statisticsUnavailable')">{{ statsAvailable ? stats.inactive : '—' }}</div>
+        <div class="stat-label">禁用状态（{{ $t('common.allDataScope') }}）</div>
       </el-card>
     </div>
 
@@ -200,6 +200,7 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import { parsePaginatedData, parseResponseData } from '@/utils/responseParser';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { ref, reactive, onMounted, computed } from 'vue';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { baseDataApi } from '@/api/baseData';
 import { Plus, Edit, Delete, Download, Check, Close } from '@element-plus/icons-vue';
@@ -234,6 +235,8 @@ const {
 } = useListDetailNavigation(tableData);
 
 // 统计数据
+const statsAvailable = ref(false);
+const pageRequests = usePageRequestScope({ onResume: () => Promise.allSettled([fetchStats(), fetchData()]) });
 const stats = reactive({
   total: 0,
   active: 0,
@@ -296,13 +299,19 @@ const handleExport = async () => {
 
 // 获取全量统计数据
 const fetchStats = async () => {
+  const isCurrent = pageRequests.start('stats');
+  if (!isCurrent()) return;
+  statsAvailable.value = false;
   try {
     const response = await baseDataApi.getUnitStats();
+    if (!isCurrent()) return;
     const statsData = parseResponseData(response, {});
     stats.total = Number(statsData.total) || 0;
     stats.active = Number(statsData.active) || 0;
     stats.inactive = Number(statsData.inactive) || 0;
+    statsAvailable.value = true;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取单位统计数据失败:', error);
   }
 };

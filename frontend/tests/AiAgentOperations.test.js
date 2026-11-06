@@ -3,6 +3,9 @@ import { reactive } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { useAiAgentStore } from '@/stores/aiAgent';
 import aiAgentApi from '@/api/aiAgent';
+import { isAiOperationNotExecuted, isAiOperationReceipt } from '@/utils/aiOperationProtocol';
+import { mergeAiHistoryMessages } from '@/utils/aiHistory';
+import { getToolExecutionState } from '@/utils/aiAgentPresentation';
 
 const state = vi.hoisted(() => ({ auth: null, generation: 1 }));
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => state.auth }));
@@ -54,6 +57,16 @@ const finalReceipt = (operationId = A) => ({
     items: [{ quantity: 3 }],
   },
 });
+const notExecutedReceipt = (operationId = A) => ({
+  success: false,
+  type: 'operation_not_executed',
+  code: 'OPERATION_NOT_EXECUTED',
+  executed: false,
+  requiresUserAction: false,
+  transactionCommitted: false,
+  operationId,
+  message: '原操作未提交，请重新发送新增或修改请求',
+});
 const response = (result) => ({
   data: {
     reply: result.message,
@@ -98,6 +111,100 @@ beforeEach(() => {
 afterEach(() => useAiAgentStore().$dispose());
 
 describe('desktop AI mutation lifecycle', () => {
+  test('a completed automatic draft updates the conversation without a confirmation request', async () => {
+    aiAgentApi.chat.mockResolvedValueOnce(response(finalReceipt()));
+    const store = useAiAgentStore();
+    await store.send('创建申请');
+    expect(store.messages[1].toolResult).toEqual(finalReceipt());
+    expect(store.receiptLogs[0].statusLabel).toBe('已保存，待提交');
+    expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled();
+    expect(aiAgentApi.getOperation).not.toHaveBeenCalled();
+  });
+
+  test('a definite nonexecution receipt ends automatic recovery and prevents confirmation', async () => {
+    aiAgentApi.getOperation.mockResolvedValueOnce(response(notExecutedReceipt()));
+    const store = useAiAgentStore();
+    store.messages = [historyMessage()];
+    await store.restoreOperations();
+    expect(store.messages[0].toolResult).toEqual(notExecutedReceipt());
+    expect(store.operationStates[A]).toMatchObject({
+      outcome: 'rejected',
+      errorCode: 'OPERATION_NOT_EXECUTED',
+      busy: false,
+    });
+    expect(store.messages[0].content).toContain('原操作未提交');
+    expect(JSON.stringify(store.messages)).not.toContain(TOKEN);
+    await store.restoreOperations();
+    expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1);
+    await expect(store.confirmOperation(A)).rejects.toThrow('原操作未提交');
+    expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled();
+    expect(aiAgentApi.chat).not.toHaveBeenCalled();
+  });
+
+  test('a final nonexecution loaded from history does not schedule operation recovery', async () => {
+    const store = useAiAgentStore();
+    store.messages = [
+      {
+        ...historyMessage(),
+        content: notExecutedReceipt().message,
+        toolResult: notExecutedReceipt(),
+      },
+    ];
+    await store.restoreOperations();
+    expect(aiAgentApi.getOperation).not.toHaveBeenCalled();
+    expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    { success: true },
+    { executed: true },
+    { transactionCommitted: null },
+    { requiresUserAction: true },
+    { operationId: B },
+    { type: 'mutation_preview' },
+    { code: 'OPERATION_FAILED' },
+    { confirmationToken: TOKEN },
+    { expiresAt: new Date().toISOString() },
+  ])('rejects an inconsistent terminal nonexecution credential or identity: %p', (override) => {
+    const result = { ...notExecutedReceipt(), ...override };
+    expect(isAiOperationNotExecuted(result, A)).toBe(false);
+    expect(isAiOperationReceipt(result, A)).toBe(false);
+  });
+
+  test('stale unknown history cannot replace a durable nonexecution result', () => {
+    const final = {
+      ...historyMessage(),
+      pending: false,
+      toolResult: notExecutedReceipt(),
+      content: notExecutedReceipt().message,
+    };
+    expect(mergeAiHistoryMessages([final], [historyMessage()])).toEqual([final]);
+    expect(
+      mergeAiHistoryMessages([final], [{ ...historyMessage(), toolResult: undefined }])
+    ).toEqual([final]);
+    const restricted = {
+      ...historyMessage(),
+      restricted: true,
+      toolResult: undefined,
+      content: '无权查看',
+    };
+    expect(mergeAiHistoryMessages([final], [restricted])).toEqual([restricted]);
+  });
+
+  test('distinguishes uncertain automatic outcomes from durable nonexecution', () => {
+    expect(
+      getToolExecutionState({
+        success: false,
+        code: 'ECONNRESET',
+        operationId: A,
+        transactionCommitted: null,
+      })
+    ).toMatchObject({ code: 'returned', label: '执行结果待核实' });
+    expect(
+      getToolExecutionState(notExecutedReceipt(), { [A]: { outcome: 'unknown' } })
+    ).toMatchObject({ code: 'failed', label: '未执行' });
+  });
+
   test('keeps previews in the live session and excludes credentials and client history from chat requests', async () => {
     const store = useAiAgentStore();
     await store.send('创建申请');
@@ -180,19 +287,47 @@ describe('desktop AI mutation lifecycle', () => {
   });
 
   test('uses the complete saved reply for mixed results without revoking another preview token', async () => {
-    const stock = { tool: 'query_inventory_stock', result: { success: true,
-      data: [{ materialCode: 'PART', quantity: 42, unit: '米' }] } };
-    aiAgentApi.chat.mockResolvedValueOnce({ data: { reply: 'PART 库存 42 米，两项旧预览待确认',
-      toolUsed: 'query_inventory_stock, create_purchase_requisition, create_purchase_requisition',
-      toolResult: [stock, ...[A, B].map((id) => ({ tool: 'create_purchase_requisition', result: preview(id) }))] } });
+    const stock = {
+      tool: 'query_inventory_stock',
+      result: { success: true, data: [{ materialCode: 'PART', quantity: 42, unit: '米' }] },
+    };
+    aiAgentApi.chat.mockResolvedValueOnce({
+      data: {
+        reply: 'PART 库存 42 米，两项旧预览待确认',
+        toolUsed: 'query_inventory_stock, create_purchase_requisition, create_purchase_requisition',
+        toolResult: [
+          stock,
+          ...[A, B].map((id) => ({ tool: 'create_purchase_requisition', result: preview(id) })),
+        ],
+      },
+    });
     const store = useAiAgentStore();
     await store.send('查库存并创建两项申请');
     const savedReply = 'PART 库存 42 米。PR-42 已保存草稿，第二项申请仍待确认。';
-    aiAgentApi.confirmOperation.mockResolvedValueOnce({ data: { ...response(finalReceipt()).data,
-      historyUpdate: { generation: 0, messages: [{ id: '72', role: 'assistant',
-        clientMessageId: store.messages[1].clientMessageId, content: savedReply,
-        toolResult: [stock, { tool: 'create_purchase_requisition', result: finalReceipt() },
-          { tool: 'create_purchase_requisition', result: { ...preview(B), confirmationToken: undefined } }] }] } } });
+    aiAgentApi.confirmOperation.mockResolvedValueOnce({
+      data: {
+        ...response(finalReceipt()).data,
+        historyUpdate: {
+          generation: 0,
+          messages: [
+            {
+              id: '72',
+              role: 'assistant',
+              clientMessageId: store.messages[1].clientMessageId,
+              content: savedReply,
+              toolResult: [
+                stock,
+                { tool: 'create_purchase_requisition', result: finalReceipt() },
+                {
+                  tool: 'create_purchase_requisition',
+                  result: { ...preview(B), confirmationToken: undefined },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
     await store.confirmOperation(A);
     expect(store.messages[1].content).toBe(savedReply);
     expect(store.messages[1].toolResult[1].result.executed).toBe(true);
@@ -202,15 +337,30 @@ describe('desktop AI mutation lifecycle', () => {
   });
 
   test.each([undefined, { generation: 0, messages: null }])(
-    'retains query facts when the receipt has no usable history projection (%j)', async (historyUpdate) => {
-      aiAgentApi.chat.mockResolvedValueOnce({ data: { reply: 'PART 库存 42 米，采购申请原预览',
-        toolUsed: 'query_inventory_stock, create_purchase_requisition', toolResult: [
-          { tool: 'query_inventory_stock', result: { success: true, data: [{ quantity: 42, unit: '米' }] } },
-          { tool: 'create_purchase_requisition', result: preview() } ] } });
+    'retains query facts when the receipt has no usable history projection (%j)',
+    async (historyUpdate) => {
+      aiAgentApi.chat.mockResolvedValueOnce({
+        data: {
+          reply: 'PART 库存 42 米，采购申请原预览',
+          toolUsed: 'query_inventory_stock, create_purchase_requisition',
+          toolResult: [
+            {
+              tool: 'query_inventory_stock',
+              result: { success: true, data: [{ quantity: 42, unit: '米' }] },
+            },
+            { tool: 'create_purchase_requisition', result: preview() },
+          ],
+        },
+      });
       const store = useAiAgentStore();
       await store.send('查询并创建申请');
-      const receipt = { data: { ...response(finalReceipt()).data,
-        reply: '采购申请 PR-42 已保存为草稿', historyUpdate } };
+      const receipt = {
+        data: {
+          ...response(finalReceipt()).data,
+          reply: '采购申请 PR-42 已保存为草稿',
+          historyUpdate,
+        },
+      };
       aiAgentApi.confirmOperation.mockResolvedValueOnce(receipt);
       aiAgentApi.getOperation.mockResolvedValueOnce(receipt);
       await store.confirmOperation(A);
@@ -223,23 +373,65 @@ describe('desktop AI mutation lifecycle', () => {
   );
 
   test('does not regress a completed sibling when confirmation projections arrive out of order', async () => {
-    const stock = { tool: 'query_inventory_stock', result: { success: true, data: [{ quantity: 42 }] } };
-    aiAgentApi.chat.mockResolvedValueOnce({ data: { reply: 'PART 库存 42，两项待确认',
-      toolUsed: 'query_inventory_stock, create_purchase_requisition, create_purchase_requisition',
-      toolResult: [stock, ...[A, B].map((id) => ({ tool: 'create_purchase_requisition', result: preview(id) }))] } });
+    const stock = {
+      tool: 'query_inventory_stock',
+      result: { success: true, data: [{ quantity: 42 }] },
+    };
+    aiAgentApi.chat.mockResolvedValueOnce({
+      data: {
+        reply: 'PART 库存 42，两项待确认',
+        toolUsed: 'query_inventory_stock, create_purchase_requisition, create_purchase_requisition',
+        toolResult: [
+          stock,
+          ...[A, B].map((id) => ({ tool: 'create_purchase_requisition', result: preview(id) })),
+        ],
+      },
+    });
     const store = useAiAgentStore();
     await store.send('查询并创建两项');
-    const first = deferred(), second = deferred();
-    aiAgentApi.confirmOperation.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    const a = store.confirmOperation(A), b = store.confirmOperation(B);
-    const projection = (content, results) => ({ generation: 0, messages: [{ id: '2', role: 'assistant',
-      clientMessageId: store.messages[1].clientMessageId, content, toolResult: [stock, ...results.map((result) =>
-        ({ tool: 'create_purchase_requisition', result }))] }] });
-    second.resolve({ data: { ...response(finalReceipt(B)).data, reply: 'B 已保存',
-      historyUpdate: projection('PART 库存 42；A 与 B 均已保存', [finalReceipt(A), finalReceipt(B)]) } });
+    const first = deferred(),
+      second = deferred();
+    aiAgentApi.confirmOperation
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const a = store.confirmOperation(A),
+      b = store.confirmOperation(B);
+    const projection = (content, results) => ({
+      generation: 0,
+      messages: [
+        {
+          id: '2',
+          role: 'assistant',
+          clientMessageId: store.messages[1].clientMessageId,
+          content,
+          toolResult: [
+            stock,
+            ...results.map((result) => ({ tool: 'create_purchase_requisition', result })),
+          ],
+        },
+      ],
+    });
+    second.resolve({
+      data: {
+        ...response(finalReceipt(B)).data,
+        reply: 'B 已保存',
+        historyUpdate: projection('PART 库存 42；A 与 B 均已保存', [
+          finalReceipt(A),
+          finalReceipt(B),
+        ]),
+      },
+    });
     await b;
-    first.resolve({ data: { ...response(finalReceipt(A)).data, reply: 'A 已保存',
-      historyUpdate: projection('PART 库存 42；A 已保存，B 旧预览待确认', [finalReceipt(A), preview(B)]) } });
+    first.resolve({
+      data: {
+        ...response(finalReceipt(A)).data,
+        reply: 'A 已保存',
+        historyUpdate: projection('PART 库存 42；A 已保存，B 旧预览待确认', [
+          finalReceipt(A),
+          preview(B),
+        ]),
+      },
+    });
     await a;
     expect(store.messages[1].content).toContain('PART 库存 42');
     expect(store.messages[1].content).not.toContain('B 旧预览待确认');
@@ -250,10 +442,17 @@ describe('desktop AI mutation lifecycle', () => {
     const store = useAiAgentStore();
     await store.loadHistory();
     await store.send('创建旧申请');
-    aiAgentApi.getHistory.mockResolvedValueOnce({ data: { generation: 1, hasMore: false, nextCursor: null,
-      messages: [{ id: '91', role: 'assistant', content: '另一端清空后保存的新答复' }] } });
-    aiAgentApi.confirmOperation.mockResolvedValueOnce({ data: { ...response(finalReceipt()).data,
-      historyUpdate: { generation: 1, messages: [] } } });
+    aiAgentApi.getHistory.mockResolvedValueOnce({
+      data: {
+        generation: 1,
+        hasMore: false,
+        nextCursor: null,
+        messages: [{ id: '91', role: 'assistant', content: '另一端清空后保存的新答复' }],
+      },
+    });
+    aiAgentApi.confirmOperation.mockResolvedValueOnce({
+      data: { ...response(finalReceipt()).data, historyUpdate: { generation: 1, messages: [] } },
+    });
     await store.confirmOperation(A);
     await store.loadHistory();
     expect(store.messages).toHaveLength(1);
@@ -268,8 +467,9 @@ describe('desktop AI mutation lifecycle', () => {
     await store.send('创建旧申请');
     const refresh = deferred();
     aiAgentApi.getHistory.mockReturnValueOnce(refresh.promise);
-    aiAgentApi.confirmOperation.mockResolvedValueOnce({ data: { ...response(finalReceipt()).data,
-      historyUpdate: { generation: 1, messages: [] } } });
+    aiAgentApi.confirmOperation.mockResolvedValueOnce({
+      data: { ...response(finalReceipt()).data, historyUpdate: { generation: 1, messages: [] } },
+    });
     await store.confirmOperation(A);
     const current = store.loadHistory();
     refresh.reject(new Error('历史暂时不可用'));

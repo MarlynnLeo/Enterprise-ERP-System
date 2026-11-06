@@ -35,7 +35,7 @@
   import { NavBar, CellGroup, Cell, Field, Button, Popup, Search, Empty, showToast } from 'vant'
   import { useRouter } from 'vue-router'
   import { equipmentApi } from '@/api'
-  import { extractApiList } from '@/utils/apiHelper'
+  import { collectApiPages } from '@/utils/apiHelper'
   import { useAuthStore } from '@/stores/auth'
 
   const router = useRouter()
@@ -66,9 +66,9 @@
     equipmentLoading.value = true
     equipmentError.value = ''
     try {
-      const res = await equipmentApi.getList({ keyword: eqKeyword.value, pageSize: 50 })
+      const rows = await collectApiPages(params => equipmentApi.getList(params), { keyword: eqKeyword.value, pageSize: 50 }, () => active && request === equipmentRequest)
       if (!active || request !== equipmentRequest) return
-      equipments.value = extractApiList(res)
+      equipments.value = rows
     } catch {
       if (!active || request !== equipmentRequest) return
       equipments.value = []

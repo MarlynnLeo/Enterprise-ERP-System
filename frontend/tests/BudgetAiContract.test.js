@@ -8,12 +8,12 @@ import { clickButton, fillField, financeDirectives, financeStubs } from './helpe
 const state = vi.hoisted(() => ({
   budgets: Object.fromEntries(['getList', 'getAiUsageStats', 'getAiRecommendation', 'createFromAi',
     'getAiAnomalies', 'getAiOptimization', 'getAiYearComparison', 'getAiComprehensiveReport'].map(name => [name, vi.fn()])),
-  auth: null, charts: [], confirm: vi.fn(),
+  auth: null, charts: [], confirm: vi.fn(), push: vi.fn(),
   message: Object.fromEntries(['success', 'error', 'warning'].map(name => [name, vi.fn()])),
 }))
 vi.mock('@/api/finance', () => ({ financeApi: { budgets: state.budgets } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: code => state.auth.permissions.includes(code) }) }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: state.push }) }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: state.message }))
 vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm: state.confirm } }))
 vi.mock('@/utils/echartsCore', () => ({ echarts: {
@@ -40,12 +40,63 @@ let wrapper
 beforeEach(() => {
   state.auth = reactive({ permissions: [...analysisPermissions] })
   state.charts = []
+  state.push.mockReset()
   for (const mock of Object.values(state.budgets)) mock.mockReset()
   for (const mock of Object.values(state.message)) mock.mockReset()
   state.confirm.mockReset().mockResolvedValue('confirm')
   state.budgets.getList.mockResolvedValue(backendApiResponse({ list: [{ id: 21, budget_name: '年度费用预算' }], total: 1 }))
   state.budgets.getAiUsageStats.mockResolvedValue(backendApiResponse({ call_count: 7, total_tokens: 735 }))
   state.budgets.getAiRecommendation.mockResolvedValue(recommendation())
+})
+
+describe('预算 AI 无数据说明与业务处理入口', () => {
+  test('no history explains unavailable analysis instead of claiming zero recommendations were generated', async () => {
+    state.budgets.getAiRecommendation.mockResolvedValue(backendApiResponse({ recommendations: [], ai_model: null,
+      ai_summary: '没有找到历史支出数据，无法生成预算建议。', data_source: '无可用数据' }))
+    await open()
+    await generate('生成预算建议')
+    expect(wrapper.text()).toContain('没有找到历史支出数据，无法生成预算建议。')
+    expect(state.message.success).not.toHaveBeenCalled()
+    expect(state.message.warning).toHaveBeenCalledWith('没有找到历史支出数据，无法生成预算建议。')
+    expect(state.charts).toEqual([])
+  })
+
+  test.each([
+    ['异常检测', 'AI 异常检测', 'getAiAnomalies', { ai_summary: '该预算没有明细数据，无法进行异常检测。', anomalies: [], summary: { total: 0 } }],
+    ['优化建议', 'AI 优化分析', 'getAiOptimization', { ai_analysis: '该预算没有明细数据，无法进行优化分析。', adjustments: [], health_level: '无数据' }],
+    ['综合报告', '一键生成综合报告', 'getAiComprehensiveReport', { report: { summary: '该预算没有明细数据，无法生成综合报告。' } }],
+  ])('%s shows the server explanation and suppresses a successful analysis toast', async (tab, button, method, result) => {
+    const explanation = result.ai_summary || result.ai_analysis || result.report.summary
+    state.budgets[method].mockResolvedValue(backendApiResponse({ ai_model: null, ...result }))
+    await open()
+    await selectBudget(tab)
+    await generate(button)
+    expect(wrapper.text()).toContain(explanation)
+    expect(state.message.success).not.toHaveBeenCalled()
+    expect(state.message.warning).toHaveBeenCalledWith(explanation)
+    expect(state.charts).toEqual([])
+  })
+
+  test('unknown historical growth is displayed as inapplicable without a fabricated zero decline', async () => {
+    const response = recommendation()
+    response.data.recommendations[0].growthRate = null
+    state.budgets.getAiRecommendation.mockResolvedValue(response)
+    await open()
+    await generate('生成预算建议')
+    expect(wrapper.get('[data-column="增长率"]').text()).toContain('不适用')
+    expect(wrapper.get('[data-column="增长率"]').text()).not.toContain('↓0%')
+  })
+
+  test('allocation review opens the existing budget detail and provides no inert row selection', async () => {
+    state.budgets.getAiOptimization.mockResolvedValue(backendApiResponse({ health_score: 70, health_level: '良好',
+      overall_analysis: '依据实际金额核对资金调配建议。', adjustments: [{ account_code: '6602', account_name: '办公费', suggested_amount: -10 }] }))
+    await open()
+    await selectBudget('优化建议')
+    await generate('AI 优化分析')
+    await clickButton(wrapper, '查看预算明细')
+    expect(state.push).toHaveBeenCalledWith('/finance/budget/detail/21')
+    expect(wrapper.find('[data-column="selection"]').exists()).toBe(false)
+  })
 })
 afterEach(() => wrapper?.unmount())
 const open = async () => {

@@ -220,7 +220,10 @@ const handleBatchConfirm = async () => {
     ElMessage.success(res._message || res.data?.message || '批量确认成功');
     await fetchData();
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '批量确认失败'));
+    if (error !== 'cancel' && error !== 'close') {
+      await fetchData();
+      ElMessage.error(`批量确认未全部完成：${getApiErrorMessage(error, '请核对工资单状态')}。请核对已确认项目后重试。`);
+    }
   } finally {
     confirmLoading.value = false;
   }

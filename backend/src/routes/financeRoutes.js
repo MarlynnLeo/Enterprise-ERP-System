@@ -380,9 +380,29 @@ router.put(
   requirePermission('finance:ap:approve'),
   apController.updateInvoiceStatus
 );
+router.get(
+  '/ap/payment-approvals',
+  requirePermission([
+    'finance:ap:view',
+    'finance:ap:pay',
+    'finance:ap:create',
+    'finance:ap:approve',
+  ]),
+  apController.getPaymentApprovals
+);
+router.get(
+  '/ap/payment-approvals/:id',
+  requirePermission([
+    'finance:ap:view',
+    'finance:ap:pay',
+    'finance:ap:create',
+    'finance:ap:approve',
+  ]),
+  apController.getPaymentApprovalById
+);
 router.post(
   '/ap/payment-approvals',
-  requirePermission('finance:ap:create'),
+  requirePermission(['finance:ap:create', 'finance:ap:pay']),
   apController.createPaymentApproval
 );
 router.post(

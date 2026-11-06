@@ -730,7 +730,10 @@ export const SCAN_PERMISSIONS = Object.freeze([
   'quality:incoming:view',
   'quality:process:view',
   'quality:final:view',
-  'basedata:materials:view'
+  'basedata:materials:view',
+  'basedata:locations:view',
+  'sales:orders:view',
+  'inventory:report:view'
 ])
 
 // ==================== 导出默认对象 ====================

@@ -6,6 +6,9 @@ jest.mock('../../src/utils/httpClient', () => ({
 jest.mock('../../src/services/ai/AiSettingsService', () => ({
   getRuntimeConfig: jest.fn(async () => require('../../src/config/aiConfig').getAIConfig()),
 }));
+jest.mock('../../src/utils/logger', () => ({
+  logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+}));
 
 const AI_ENV_KEYS = [
   'AI_PROVIDER',

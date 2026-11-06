@@ -6,6 +6,7 @@ const { logger } = require('../../../utils/logger');
 const { getCurrentUserName } = require('../../../utils/userHelper');
 const CodeGeneratorService = require('../../../services/business/CodeGeneratorService');
 const BusinessError = require('../../../utils/BusinessError');
+const { calculateMaterialCosts } = require('../../../services/business/BomCostValuationService');
 
 /**
  * 标准成本版本状态常量
@@ -51,9 +52,106 @@ function isBusinessError(error) {
   );
 }
 
+function handleVersionError(res, error, fallback) {
+  const business = isBusinessError(error);
+  return ResponseHandler.error(
+    res,
+    business ? error.message : fallback,
+    business ? BusinessError.codeOf(error, 'VALIDATION_ERROR') : 'SERVER_ERROR',
+    BusinessError.statusCodeOf(error, business ? 400 : 500)
+  );
+}
+
+async function attachDraftCostSummaries(versions) {
+  const drafts = versions.filter((version) =>
+    [COST_VERSION_STATUS.DRAFT, COST_VERSION_STATUS.PENDING].includes(version.status)
+  );
+  if (!drafts.length) return;
+  const versionIds = drafts.map((version) => version.id);
+  const [[materials], [costs]] = await Promise.all([
+    db.pool.execute(
+      'SELECT id, code, name, specs FROM materials WHERE status = 1 AND deleted_at IS NULL ORDER BY code, id'
+    ),
+    db.pool.execute(
+      `SELECT sc.version_id, sc.material_id, SUM(sc.standard_price) AS standard_price,
+        COUNT(sc.id) AS cost_count, MAX(sc.source_type) AS source_type
+       FROM standard_costs sc JOIN materials m ON m.id = sc.material_id
+       WHERE sc.version_id IN (${versionIds.map(() => '?').join(',')})
+         AND m.status = 1 AND m.deleted_at IS NULL
+       GROUP BY sc.version_id, sc.material_id`,
+      versionIds
+    ),
+  ]);
+  const byVersion = new Map();
+  for (const cost of costs) {
+    const id = Number(cost.version_id);
+    if (!byVersion.has(id)) byVersion.set(id, new Map());
+    byVersion.get(id).set(Number(cost.material_id), cost);
+  }
+  for (const version of drafts) {
+    const saved = byVersion.get(Number(version.id)) || new Map();
+    const missingMaterials = [];
+    let pricedCount = 0;
+    let missingCount = 0;
+    for (const material of materials) {
+      const cost = saved.get(Number(material.id));
+      const price = Number(cost?.standard_price);
+      if (Number(cost?.cost_count) > 0 && Number.isFinite(price) && price > 0) {
+        pricedCount++;
+        continue;
+      }
+      missingCount++;
+      if (missingMaterials.length >= 100) continue;
+      missingMaterials.push({
+        ...material,
+        reason: !cost
+          ? '尚未生成标准成本'
+          : cost.source_type === 'rollup'
+            ? 'BOM成本不完整，请核对BOM和子件单价后重新取价'
+            : '标准成本缺价或不完整，请补价后重新取价',
+      });
+    }
+    Object.assign(version, {
+      costGenerated: saved.size > 0,
+      complete: materials.length > 0 && missingCount === 0,
+      materialCount: materials.length,
+      insertedCount: saved.size,
+      pricedCount,
+      missingCount,
+      missingMaterials,
+    });
+  }
+}
+
+async function assertVersionComplete(connection, id) {
+  const [rows] = await connection.execute(
+    `SELECT m.id, m.code, m.name, SUM(sc.standard_price) AS standard_price, COUNT(sc.id) AS cost_count
+     FROM materials m LEFT JOIN standard_costs sc ON sc.material_id = m.id AND sc.version_id = ?
+     WHERE m.status = 1 AND m.deleted_at IS NULL GROUP BY m.id, m.code, m.name`,
+    [id]
+  );
+  if (!rows.length)
+    throw new BusinessError('成本版本没有有效物料或成本明细', null, 'VALIDATION_ERROR');
+  const missing = rows.filter(
+    (row) =>
+      !Number(row.cost_count) ||
+      !Number.isFinite(Number(row.standard_price)) ||
+      Number(row.standard_price) <= 0
+  );
+  if (missing.length)
+    throw new BusinessError(
+      `成本版本存在缺价或不完整物料（${missing
+        .slice(0, 8)
+        .map((row) => row.code)
+        .join('、')}），请补齐成本后重新生成并提交`,
+      null,
+      'INCOMPLETE_STANDARD_COST'
+    );
+}
+
 const standardCostVersionController = {
   /**
-   * ????????
+   * 获取成本版本列表
    */
   getVersions: async (req, res) => {
     try {
@@ -82,6 +180,8 @@ const standardCostVersionController = {
         params
       );
 
+      await attachDraftCostSummaries(list);
+
       ResponseHandler.success(res, {
         list,
         total: countResult[0].total,
@@ -95,7 +195,7 @@ const standardCostVersionController = {
   },
 
   /**
-   * ?????
+   * 新建成本版本草稿
    */
   createVersion: async (req, res) => {
     try {
@@ -134,17 +234,12 @@ const standardCostVersionController = {
       });
     } catch (error) {
       logger.error('创建成本版本失败:', error);
-      ResponseHandler.error(
-        res,
-        error.message || '创建成本版本失败',
-        isBusinessError(error) ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
-        isBusinessError(error) ? 400 : 500
-      );
+      handleVersionError(res, error, '创建成本版本失败，请稍后重试');
     }
   },
 
   /**
-   * ????????
+   * 提交完整成本草稿进行审批
    */
   submitVersion: async (req, res) => {
     const connection = await db.pool.getConnection();
@@ -168,6 +263,7 @@ const standardCostVersionController = {
           400
         );
       }
+      await assertVersionComplete(connection, id);
       await connection.execute('UPDATE standard_cost_versions SET status = ? WHERE id = ?', [
         COST_VERSION_STATUS.PENDING,
         id,
@@ -177,14 +273,14 @@ const standardCostVersionController = {
     } catch (error) {
       await connection.rollback();
       logger.error('提交成本版本审批失败:', error);
-      ResponseHandler.error(res, '提交成本版本审批失败，请稍后重试', 'SERVER_ERROR', 500);
+      handleVersionError(res, error, '提交成本版本审批失败，请稍后重试');
     } finally {
       connection.release();
     }
   },
 
   /**
-   * ???????????????????????
+   * 独立审核并启用成本版本
    */
   approveVersion: async (req, res) => {
     const connection = await db.pool.getConnection();
@@ -201,18 +297,12 @@ const standardCostVersionController = {
       if (version[0].status !== COST_VERSION_STATUS.PENDING)
         throw new Error('成本版本当前不是待审批状态');
       if (String(version[0].created_by || '') === String(approved_by || '')) {
-        throw new Error('标准成本版本制单人与审批人必须分离');
+        throw new BusinessError('标准成本版本制单人与审批人必须分离', null, 'VALIDATION_ERROR');
       }
 
-      const [[costCount]] = await connection.execute(
-        'SELECT COUNT(*) as count FROM standard_costs WHERE version_id = ?',
-        [id]
-      );
-      if (costCount.count === 0) {
-        throw new Error('成本版本没有成本明细，无法审批');
-      }
+      await assertVersionComplete(connection, id);
 
-      // ?????? active ??????????
+      // 锁定并归档当前生效版本。
       await connection.execute(
         'SELECT id FROM standard_cost_versions WHERE status = ? FOR UPDATE',
         [COST_VERSION_STATUS.ACTIVE]
@@ -245,19 +335,14 @@ const standardCostVersionController = {
     } catch (error) {
       await connection.rollback();
       logger.error('审批成本版本失败:', error);
-      ResponseHandler.error(
-        res,
-        error.message || '审批成本版本失败',
-        isBusinessError(error) ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
-        isBusinessError(error) ? 400 : 500
-      );
+      handleVersionError(res, error, '审批成本版本失败，请稍后重试');
     } finally {
       connection.release();
     }
   },
 
   /**
-   * ?????????????????
+   * 按已完成采购价和已审核BOM生成成本草稿
    */
   generateCostsFromPurchase: async (req, res) => {
     const connection = await db.pool.getConnection();
@@ -274,116 +359,87 @@ const standardCostVersionController = {
       if (version[0].status !== COST_VERSION_STATUS.DRAFT)
         throw new Error('只有草稿状态的成本版本可以生成成本明细');
 
-      // 1. ????????????
-      await connection.execute('DELETE FROM standard_costs WHERE version_id = ?', [id]);
-
-      // 2. ???????????????
+      // 采购单价按实际采购数量加权；没有采购历史时使用主数据成本/价格。
       const [materials] = await connection.execute(`
-        SELECT m.id, m.code, m.name, COALESCE(
-          (SELECT AVG(poi.price) FROM purchase_order_items poi
+        SELECT m.id, m.code, m.name, m.specs, COALESCE(
+          (SELECT SUM(poi.price * poi.quantity) / NULLIF(SUM(poi.quantity), 0) FROM purchase_order_items poi
            JOIN purchase_orders po ON poi.order_id = po.id
            WHERE poi.material_id = m.id AND po.status = 'completed'
+           AND po.deleted_at IS NULL AND poi.quantity > 0 AND poi.price > 0
            AND po.created_at >= DATE_SUB(NOW(), INTERVAL 3 MONTH)),
-          m.cost_price,
-          m.price,
+          NULLIF(m.cost_price, 0),
+          NULLIF(m.price, 0),
           0
         ) as suggested_price
-        FROM materials m WHERE m.status = 1
+        FROM materials m WHERE m.status = 1 AND m.deleted_at IS NULL
       `);
-
-      const materialGraph = new Map();
-      materials.forEach((m) => {
-        materialGraph.set(m.id, {
-          id: m.id,
-          code: m.code,
-          basePrice: parseFloat(m.suggested_price) || 0,
-          calculatedPrice: null,
-          components: [],
-          isCalculating: false,
-        });
-      });
-
-      // 3. ??????? BOM???? 1 ??????
-      const [boms] = await connection.execute(`
-        SELECT bm.id as bom_id, bm.product_id, bd.material_id as component_id, bd.quantity
-        FROM bom_masters bm
-        JOIN bom_details bd ON bm.id = bd.bom_id
-        WHERE bm.status = 1 OR bm.approved_by IS NOT NULL
-      `);
-
-      // ?? BOM ???
-      boms.forEach((row) => {
-        const parent = materialGraph.get(row.product_id);
-        if (parent) {
-          parent.components.push({
-            id: row.component_id,
-            quantity: parseFloat(row.quantity) || 0,
+      if (!materials.length)
+        throw new BusinessError('没有有效物料可生成成本明细', null, 'VALIDATION_ERROR');
+      const values = await calculateMaterialCosts(
+        connection,
+        materials.map((material) => material.id),
+        { materialPrices: materials }
+      );
+      const missingMaterials = new Map();
+      const incompleteMaterials = [];
+      await connection.execute('DELETE FROM standard_costs WHERE version_id = ?', [id]);
+      let pricedCount = 0;
+      for (const material of materials) {
+        const valuation = values.get(Number(material.id));
+        const complete = valuation.complete && valuation.cost > 0;
+        valuation.missingMaterials.forEach((item) =>
+          missingMaterials.set(`${item.id}:${item.reason}`, item)
+        );
+        if (!complete && !valuation.missingMaterials.length)
+          missingMaterials.set(String(material.id), {
+            id: material.id,
+            code: material.code,
+            name: material.name,
+            reason: '成本不大于0',
+          });
+        if (!complete) {
+          incompleteMaterials.push({
+            id: material.id,
+            code: material.code,
+            name: material.name,
+            specs: material.specs,
+            reason:
+              valuation.missingMaterials
+                .slice(0, 8)
+                .map((item) => `${item.code}：${item.reason}`)
+                .join('；') || '成本不大于0',
           });
         }
-      });
-
-      // 4. ???????????
-      const calculateCost = (matId) => {
-        const mat = materialGraph.get(matId);
-        if (!mat) return 0; // ?????????
-        if (mat.calculatedPrice !== null) return mat.calculatedPrice; // ??????
-        if (mat.isCalculating) {
-          // ????????????????????
-          logger.warn(`??? BOM ????: ?? ID ${matId}`);
-          return mat.basePrice;
-        }
-
-        mat.isCalculating = true;
-
-        if (mat.components.length === 0) {
-          // ??????
-          mat.calculatedPrice = mat.basePrice;
-        } else {
-          // ???????????????
-          let totalCost = 0;
-          for (const comp of mat.components) {
-            const compCost = calculateCost(comp.id);
-            totalCost += compCost * comp.quantity;
-          }
-          mat.calculatedPrice = totalCost;
-        }
-
-        mat.isCalculating = false;
-        return mat.calculatedPrice;
-      };
-
-      // 5. ????????????????
-      let inserted = 0;
-      for (const [matId, mat] of materialGraph.entries()) {
-        const finalCost = calculateCost(matId);
-
-        // ???????????
-        if (finalCost <= 0) continue;
-
-        const sourceType = mat.components.length > 0 ? 'rollup' : 'purchase_average';
+        const finalCost = complete ? valuation.cost : 0;
 
         await connection.execute(
           `
           INSERT INTO standard_costs (version_id, material_id, cost_element, standard_price, effective_date, status, is_active, source_type, operator)
           VALUES (?, ?, 'material', ?, CURDATE(), 'draft', 0, ?, ?)
         `,
-          [id, matId, finalCost, sourceType, operator]
+          [id, material.id, finalCost, valuation.sourceType || 'purchase_average', operator]
         );
-
-        inserted++;
+        if (complete) pricedCount++;
       }
 
       await connection.commit();
-      ResponseHandler.success(res, { message: `已生成${inserted}条标准成本明细` });
+      const complete = materials.length > 0 && missingMaterials.size === 0;
+      ResponseHandler.success(res, {
+        message: complete
+          ? `已生成${materials.length}条标准成本明细`
+          : `已保存成本草稿，${incompleteMaterials.length}项物料缺价或不完整，请补齐后重新取价`,
+        complete,
+        insertedCount: materials.length,
+        materialCount: materials.length,
+        pricedCount,
+        missingCount: incompleteMaterials.length,
+        incompleteMaterials: incompleteMaterials.slice(0, 100),
+        missingMaterials: [...missingMaterials.values()],
+      });
     } catch (error) {
       await connection.rollback();
       logger.error('生成标准成本明细失败:', error);
-      ResponseHandler.error(
-        res,
-        error.message || '生成标准成本明细失败',
-        isBusinessError(error) ? 'VALIDATION_ERROR' : 'SERVER_ERROR',
-        isBusinessError(error) ? 400 : 500
-      );
+      handleVersionError(res, error, '生成标准成本明细失败，请稍后重试');
     } finally {
       connection.release();
     }

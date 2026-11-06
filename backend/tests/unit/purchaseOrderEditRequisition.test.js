@@ -129,6 +129,17 @@ const request = (requisitionId = '4') => ({
   userPermissions: ['purchase:orders:update'],
 });
 
+function setOrderConnection(connection) {
+  db.pool.getConnection.mockReset().mockResolvedValueOnce(connection).mockResolvedValue({
+    // Detail GET now owns a separate shared-lock transaction after the write.
+    query: db.pool.query,
+    beginTransaction: jest.fn(),
+    commit: jest.fn(),
+    rollback: jest.fn(),
+    release: jest.fn(),
+  });
+}
+
 function orderConnection({ status = 'draft', requisitionId = 4 } = {}) {
   const state = { requisitionQuantity: 3663, orderQuantity: 3663 };
   let snapshot;
@@ -190,7 +201,7 @@ describe('purchase order editing synchronizes its existing requisition in one tr
 
   test('same-source edits synchronize the submitted quantities before allocation validation', async () => {
     const connection = orderConnection();
-    db.pool.getConnection.mockResolvedValue(connection);
+    setOrderConnection(connection);
     const res = response();
 
     await controller.updateOrder(request(), res);
@@ -230,7 +241,7 @@ describe('purchase order editing synchronizes its existing requisition in one tr
     '%s retains allocation checks without changing requested quantities',
     async (_label, previousRequisitionId, nextRequisitionId, affectedIds) => {
       const connection = orderConnection({ requisitionId: previousRequisitionId });
-      db.pool.getConnection.mockResolvedValue(connection);
+      setOrderConnection(connection);
       const res = response();
 
       await controller.updateOrder(request(nextRequisitionId), res);
@@ -253,7 +264,7 @@ describe('purchase order editing synchronizes its existing requisition in one tr
 
   test('a later order-item save failure rolls back both order and requisition quantities', async () => {
     const connection = orderConnection();
-    db.pool.getConnection.mockResolvedValue(connection);
+    setOrderConnection(connection);
     PurchaseOrderService.insertOrderItems.mockImplementationOnce(
       async (client, _orderId, items) => {
         client.state.orderQuantity = Number(items[0].quantity);
@@ -277,7 +288,7 @@ describe('purchase order editing synchronizes its existing requisition in one tr
     '%s orders remain uneditable and cannot mutate their requisitions',
     async (status) => {
       const connection = orderConnection({ status });
-      db.pool.getConnection.mockResolvedValue(connection);
+      setOrderConnection(connection);
       const res = response();
 
       await controller.updateOrder(request(), res);

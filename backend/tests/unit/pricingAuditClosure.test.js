@@ -1,7 +1,7 @@
 jest.mock('../../src/config/db', () => ({ getConnection: jest.fn() }));
 jest.mock('../../src/utils/dateUtils', () => ({ currentDateString: () => '2026-10-13' }));
 jest.mock('../../src/services/AuditService', () => ({
-  AuditService: { logFromRequest: jest.fn() },
+  AuditService: { log: jest.fn(), logFromRequest: jest.fn() },
   AuditAction: { UPDATE: 'update' },
   AuditModule: { PRICING: 'pricing' },
 }));
@@ -27,6 +27,7 @@ function pricingConnection({ cost = 10, sale = 20, adjustment = null } = {}) {
     release: jest.fn(),
     query: jest.fn(async (sql, values = []) => {
       if (sql.includes('FROM user_pricing_settings')) return [[]];
+      if (sql.includes('SELECT pps.field_id')) return [[]];
       if (sql.startsWith('SELECT id FROM materials')) return [[{ id: 1 }]];
       if (sql.includes('SELECT MAX(version)')) return [[{ max_ver: 1 }]];
       if (sql.includes('UPDATE product_pricing')) {
@@ -42,7 +43,21 @@ function pricingConnection({ cost = 10, sale = 20, adjustment = null } = {}) {
         return [{ affectedRows: 1 }];
       }
       if (sql.includes('FROM bom_masters'))
-        return [[{ id: 5, product_id: 1, version: 2, approved_by: 3 }]];
+        return [
+          Array.isArray(values[0]) && !values[0].includes(1)
+            ? []
+            : [{ id: 5, product_id: 1, version: 2, approved_by: 3, approved_at: '2026-10-13' }],
+        ];
+      if (sql.includes('FROM materials m WHERE m.id IN'))
+        return [
+          values[0].map((id) => ({
+            id,
+            code: `M-${id}`,
+            name: `Material ${id}`,
+            unit_price: id === 42 ? cost : 0,
+            frozen_price: 0,
+          })),
+        ];
       if (sql.includes('FROM standard_costs') && !sql.includes('bom_details'))
         return [[{ standard_price: 0 }]];
       if (sql.includes('FROM bom_details')) {
@@ -56,6 +71,7 @@ function pricingConnection({ cost = 10, sale = 20, adjustment = null } = {}) {
                 id: 9,
                 material_id: 42,
                 quantity: 2,
+                base_quantity: 1,
                 current_price: current,
                 purchase_price: 10,
                 sale_price: sale,
@@ -63,7 +79,19 @@ function pricingConnection({ cost = 10, sale = 20, adjustment = null } = {}) {
             ],
           ];
         }
-        return [[{ quantity: 2, unit_price: cost }]];
+        return [
+          [
+            {
+              id: 9,
+              bom_id: 5,
+              material_id: 42,
+              quantity: 2,
+              base_quantity: 1,
+              parent_id: 0,
+              has_sub_bom: 0,
+            },
+          ],
+        ];
       }
       if (sql.includes('FROM bom_material_price_adjustments')) {
         return [
@@ -93,7 +121,7 @@ test.each(['2026-11-01', '2026-02-30', 'not-a-date'])(
           productId: 1,
           costPrice: 10,
           suggestedPrice: 30,
-          profitMargin: 66.67,
+          profitMargin: 200,
           effectiveDate,
         },
       },
@@ -119,7 +147,7 @@ test.each(['2026-10-13', '2026-10-12', undefined])(
           productId: 1,
           costPrice: 10,
           suggestedPrice: 30,
-          profitMargin: 66.67,
+          profitMargin: 200,
           effectiveDate,
         },
       },
@@ -161,7 +189,7 @@ test.each([10, 8])(
     expect(previewSql).toMatch(/FROM standard_costs/);
     expect(previewSql).toMatch(/effective_date <= CURDATE\(\)/);
     expect(previewSql).toMatch(/expiry_date > CURDATE\(\)/);
-    expect(previewSql).toMatch(/m\.cost_price, m\.price, 0/);
+    expect(previewSql).toMatch(/NULLIF\(m\.cost_price, 0\), NULLIF\(m\.price, 0\), 0/);
   }
 );
 

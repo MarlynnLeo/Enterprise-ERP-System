@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => {
       tax: methods(['getRedLetterOriginals', 'createRedLetter', 'getInvoices', 'getReturns', 'payReturn']), accounts: methods(['getOptions']),
       budgets: methods(['getList']),
       integration: methods(['getEligiblePurchaseReceipts', 'getEligibleSalesOutbounds', 'batchPreviewFromOrders', 'batchGenerateFromOrders']),
-      bankTransactions: methods(['getList', 'getDetail', 'getTransferRequests', 'update', 'create', 'createTransfer']),
+      bankTransactions: methods(['getList', 'getDetail', 'getTransferRequests', 'getPrintData', 'update', 'create', 'createTransfer']),
       reconciliation: methods(['getStatementItems', 'getPossibleMatches', 'getMatchedTransaction', 'confirmMatch']),
       periods: methods(['getList']),
       glClosing: methods(['preview', 'execute', 'history', 'getUnpostedEntries', 'updateUnpostedEntryDates']),
@@ -504,6 +504,146 @@ describe('银行和现金交易编辑', () => {
     expect(form.get('[data-field="category"] select').element.value).toBe('office_expense')
     await fillField(form, 'amount', 20); await clickButton(form, '确认')
     expect(mocks.api.bankTransactions.update).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ amount: 20, category: 'office_expense', paymentMethod: 'electronic_payment', transactionNumber: 'TX-1' }))
+  })
+  test.each([
+    ['转入', '转入'], ['transfer_in', '转入'], ['转出', '转出'], ['transfer_out', '转出'],
+    ['利息', '利息'], ['interest', '利息'], ['费用', '费用'], ['fee', '费用'],
+  ])('银行编辑说明保留 %s 的业务类型为 %s', async (original, canonical) => {
+    const category = ['转出', '费用'].includes(canonical) ? 'office_expense' : 'other_income'
+    const tx = { id: 1, transactionNumber: 'TX-1', transactionDate: '2026-09-16', bankAccountId: 3, transactionType: original, amount: 19, transactionCategory: category, paymentMethod: 'electronic_payment', relatedParty: '业务对方', description: '原说明', status: 'draft' }
+    mocks.api.bankTransactions.getList.mockResolvedValue({ data: { list: [tx], total: 1 } })
+    mocks.api.bankTransactions.getDetail.mockResolvedValue({ data: tx })
+    await open(BankTransactions); await journalAction('编辑')
+    const form = wrapper.get('[data-dialog="编辑交易"]')
+    await fillField(form, 'description', '补充说明'); await clickButton(form, '确认')
+    expect(mocks.api.bankTransactions.update).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({
+      transactionType: canonical, amount: 19, category, description: '补充说明'
+    }))
+  })
+  test('未知银行类型不会默认改成收入，明确选择收支后才能保存', async () => {
+    const tx = { id: 1, transactionNumber: 'TX-1', transactionDate: '2026-09-16', bankAccountId: 3, transactionType: '其他', amount: 19, transactionCategory: 'office_expense', paymentMethod: 'electronic_payment', relatedParty: '业务对方', description: '原说明', status: 'draft' }
+    mocks.api.bankTransactions.getList.mockResolvedValue({ data: { list: [tx], total: 1 } })
+    mocks.api.bankTransactions.getDetail.mockResolvedValue({ data: tx })
+    await open(BankTransactions); await journalAction('编辑')
+    const form = wrapper.get('[data-dialog="编辑交易"]')
+    expect(form.get('input[value="income"]').element.checked).toBe(false)
+    await clickButton(form, '确认')
+    expect(mocks.api.bankTransactions.update).not.toHaveBeenCalled()
+    expect(mocks.message.warning).toHaveBeenCalledWith('请选择明确的银行收支类型')
+    await form.get('input[value="expense"]').setValue(true)
+    await fillField(form, 'category', 'office_expense'); await clickButton(form, '确认')
+    expect(mocks.api.bankTransactions.update).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ transactionType: '取款' }))
+  })
+  test('资金调拨仍使用双账户草稿审核接口', async () => {
+    await open(BankTransactions)
+    await clickButton(wrapper.get('.journal-card .journal-actions'), '新增交易')
+    const form = wrapper.get('[data-dialog="新增交易"]')
+    await form.get('input[value="transfer"]').setValue(true)
+    await fillField(form, 'accountId', 3); await fillField(form, 'targetAccountId', 4)
+    await fillField(form, 'amount', 20); await fillField(form, 'category', 'fund_allocation')
+    await fillField(form, 'counterparty', '内部资金调拨'); await clickButton(form, '确认')
+    expect(mocks.api.bankTransactions.createTransfer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      fromAccountId: 3, toAccountId: 4, amount: 20
+    }))
+    expect(mocks.api.bankTransactions.create).not.toHaveBeenCalled()
+    expect(mocks.message.success).toHaveBeenCalledWith('资金调拨已提交，待独立审核')
+  })
+  test.each([
+    ['中文类型', ['存款', '利息', '转入', '费用', '转出', '取款']],
+    ['英文别名', ['deposit', 'interest', 'transfer_in', 'fee', 'transfer_out', 'withdrawal']],
+  ])('银行日记账打印按%s展示服务端非零期初、逐笔余额和汇总', async (_label, types) => {
+    const amounts = [100, 8, 30, 11, 4, 20]
+    const balances = [1100, 1108, 1138, 1127, 1123, 1103]
+    const list = types.map((transactionType, index) => ({
+      id: index + 1, transactionType, amount: amounts[index],
+      transactionDate: `2026-09-${String(index + 1).padStart(2, '0')}`,
+      relatedParty: '业务对方', description: `流水${index + 1}`,
+      currencyCode: 'CNY', direction: index < 3 ? 'income' : 'expense',
+      incomeAmount: index < 3 ? amounts[index] : 0,
+      expenseAmount: index >= 3 ? amounts[index] : 0,
+      balance: balances[index],
+    }))
+    mocks.api.bankTransactions.getPrintData.mockResolvedValue({ data: {
+      list, balanceMode: 'account_balance',
+      account: { id: 3, accountName: '银行A', accountNumber: '62220001', currencyCode: 'CNY' },
+      summary: {
+        startDate: '2026-09-01', endDate: '2026-09-30', status: 'approved', recordCount: 6,
+        currencyCode: 'CNY', openingBalance: 1000, closingBalance: 1103,
+        totalIncome: 138, totalExpense: 35, selectedNetAmount: 103,
+        totalsByCurrency: [{ currencyCode: 'CNY', recordCount: 6, totalIncome: 138, totalExpense: 35, selectedNetAmount: 103, unknownDirectionCount: 0 }],
+      },
+    } })
+    mocks.print.generateByDefaultTemplate.mockResolvedValue('<html>银行日记账</html>')
+    await open(BankTransactions); await clickButton(wrapper, '打印')
+    expect(mocks.print.generateByDefaultTemplate).toHaveBeenCalledExactlyOnceWith('finance', 'bank_statement', expect.objectContaining({
+      accountName: expect.stringContaining('期初余额：1,000.00'), accountNumber: '62220001',
+      totalIncome: 'CNY 138.00', totalExpense: 'CNY 35.00', finalBalance: '1,103.00', openingBalance: '1,000.00',
+      startDate: '2026-09-01', endDate: '2026-09-30',
+      items: [
+        expect.objectContaining({ incomeAmount: '100.00', expenseAmount: '-', balance: '1,100.00' }),
+        expect.objectContaining({ incomeAmount: '8.00', expenseAmount: '-', balance: '1,108.00' }),
+        expect.objectContaining({ incomeAmount: '30.00', expenseAmount: '-', balance: '1,138.00' }),
+        expect.objectContaining({ incomeAmount: '-', expenseAmount: '11.00', balance: '1,127.00' }),
+        expect.objectContaining({ incomeAmount: '-', expenseAmount: '4.00', balance: '1,123.00' }),
+        expect.objectContaining({ incomeAmount: '-', expenseAmount: '20.00', balance: '1,103.00' }),
+      ],
+    }))
+    expect(mocks.print.previewDocument).toHaveBeenCalledExactlyOnceWith('<html>银行日记账</html>')
+  })
+  test('未知银行流水类型保留未分类说明，金额不会默认减为支出', async () => {
+    mocks.api.bankTransactions.getPrintData.mockResolvedValue({ data: {
+      list: [{ id: 1, transactionType: '其他', direction: 'unknown', amount: 10, currencyCode: 'CNY', transactionDate: '2026-09-01', incomeAmount: null, expenseAmount: null, balance: null }],
+      balanceMode: 'selected_net', account: null,
+      summary: { currencyCode: 'CNY', openingBalance: null, closingBalance: null, totalsByCurrency: [
+        { currencyCode: 'CNY', recordCount: 1, totalIncome: 0, totalExpense: 0, selectedNetAmount: 0, unknownDirectionCount: 1 },
+      ] },
+    } })
+    mocks.print.generateByDefaultTemplate.mockResolvedValue('<html>未分类流水</html>')
+    await open(BankTransactions); await clickButton(wrapper, '打印')
+    expect(mocks.print.generateByDefaultTemplate).toHaveBeenCalledExactlyOnceWith('finance', 'bank_statement', expect.objectContaining({
+      accountName: expect.stringContaining('含1笔未识别收支'),
+      totalExpense: 'CNY 0.00', finalBalance: '—（筛选净额：CNY 0.00）',
+      items: [expect.objectContaining({ incomeAmount: '-', expenseAmount: '-', balance: '—', description: expect.stringContaining('未识别收支：其他；原金额：CNY 10.00') })],
+    }))
+    expect(mocks.print.previewDocument).toHaveBeenCalledExactlyOnceWith('<html>未分类流水</html>')
+  })
+  test('筛选净额不显示为账户期末余额，也不接收行上的残留余额', async () => {
+    mocks.api.bankTransactions.getPrintData.mockResolvedValue({ data: {
+      list: [{ id: 1, transactionType: '利息', direction: 'income', amount: 8, currencyCode: 'CNY', transactionDate: '2026-09-01', incomeAmount: 8, expenseAmount: 0, balance: 999 }],
+      balanceMode: 'selected_net', account: null,
+      summary: { currencyCode: 'CNY', openingBalance: 900, closingBalance: 999, totalsByCurrency: [
+        { currencyCode: 'CNY', recordCount: 1, totalIncome: 8, totalExpense: 0, selectedNetAmount: 8, unknownDirectionCount: 0 },
+      ] },
+    } })
+    await open(BankTransactions); await clickButton(wrapper, '打印')
+    expect(mocks.print.generateByDefaultTemplate).toHaveBeenCalledExactlyOnceWith('finance', 'bank_statement', expect.objectContaining({
+      accountName: expect.stringContaining('当前筛选流水；账户余额暂不可用'),
+      totalIncome: 'CNY 8.00', finalBalance: '—（筛选净额：CNY 8.00）', openingBalance: '—',
+      items: [expect.objectContaining({ incomeAmount: '8.00', expenseAmount: '-', balance: '—' })],
+    }))
+  })
+  test('不同币种的打印金额分别列出，不生成跨币种合计或账户余额', async () => {
+    mocks.api.bankTransactions.getPrintData.mockResolvedValue({ data: {
+      list: ['CNY', 'USD'].map((currencyCode, index) => ({ id: index + 1, transactionType: '存款', direction: 'income', amount: index ? 20 : 100, currencyCode, transactionDate: '2026-09-01', incomeAmount: index ? 20 : 100, expenseAmount: 0, balance: null })),
+      balanceMode: 'selected_net', account: null,
+      summary: { currencyCode: null, openingBalance: null, closingBalance: null, totalIncome: null, totalExpense: null, selectedNetAmount: null, totalsByCurrency: [
+        { currencyCode: 'CNY', recordCount: 1, totalIncome: 100, totalExpense: 0, selectedNetAmount: 100, unknownDirectionCount: 0 },
+        { currencyCode: 'USD', recordCount: 1, totalIncome: 20, totalExpense: 0, selectedNetAmount: 20, unknownDirectionCount: 0 },
+      ] },
+    } })
+    await open(BankTransactions); await clickButton(wrapper, '打印')
+    expect(mocks.print.generateByDefaultTemplate).toHaveBeenCalledExactlyOnceWith('finance', 'bank_statement', expect.objectContaining({
+      totalIncome: 'CNY 100.00；USD 20.00', totalExpense: 'CNY 0.00；USD 0.00',
+      finalBalance: '—（筛选净额：CNY 100.00；USD 20.00）',
+      items: [expect.objectContaining({ incomeAmount: 'CNY 100.00', balance: '—' }), expect.objectContaining({ incomeAmount: 'USD 20.00', balance: '—' })],
+    }))
+  })
+  test('打印接口没有汇总契约时显示明确失败，不再从零推算账户余额', async () => {
+    mocks.api.bankTransactions.getPrintData.mockResolvedValue({ data: { list: [{ id: 1, transactionType: '存款', amount: 10, transactionDate: '2026-09-01' }] } })
+    await open(BankTransactions); await clickButton(wrapper, '打印')
+    expect(mocks.print.generateByDefaultTemplate).not.toHaveBeenCalled()
+    expect(mocks.print.previewDocument).not.toHaveBeenCalled()
+    expect(mocks.message.error).toHaveBeenCalledWith(expect.stringContaining('银行打印数据未提供有效汇总'))
   })
   test('现金支出编辑不清空分类且输入0时不发送更新', async () => {
     mocks.api.cashTransactions.getList.mockResolvedValue({ data: { transactions: [{ id: 1, transactionNumber: 'CASH1', transactionDate: '2026-09-16', type: 'expense', category: 'office', amount: 19, description: '纸张', status: 'draft' }], total: 1 } })

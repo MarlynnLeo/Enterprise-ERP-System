@@ -153,7 +153,7 @@
         </el-table-column>
         <template #actions="{ row, detail }">
             <el-button
-              v-if="canShip(row)"
+              v-if="canCreateOutbound && canShip(row)"
               type="success"
               size="small"
               @click="handleSingleShipping(row)"
@@ -334,6 +334,7 @@
         <span class="dialog-footer">
           <el-button @click="shippingDialogVisible = false">取消</el-button>
           <el-button
+            v-if="canCreateOutbound"
             type="primary"
             @click="confirmShipping"
             :loading="shippingLoading"
@@ -352,6 +353,7 @@
         </div>
         <div class="batch-buttons">
           <el-button
+            v-if="canCreateOutbound"
             type="success"
             @click="handleBatchShipping"
             :loading="shippingLoading"
@@ -376,6 +378,7 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { useDictionaryStore } from '@/stores/dictionary'
+import { useAuthStore } from '@/stores/auth'
 import { parseListData } from '@/utils/responseParser'
 import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants'
 import { computed, ref, reactive, watch, onMounted, onDeactivated, onBeforeUnmount } from 'vue'
@@ -388,6 +391,8 @@ import { formatDate } from '@/utils/helpers/dateUtils'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 
 const dictStore = useDictionaryStore()
+const authStore = useAuthStore()
+const canCreateOutbound = computed(() => authStore.hasPermission('sales:outbound:create'))
 const route = useRoute()
 // 常量定义
 const DEFAULT_PAGE_SIZE = 10
@@ -635,6 +640,7 @@ const checkSelectable = (row) => {
 }
 // 检查是否可以发货
 const canShip = (row) => {
+  if (!canCreateOutbound.value) return false
   // 如果有待处理的出库单（草稿状态），禁用按钮
   // 注意：has_pending_outbound 可能是数字 0/1 或布尔值 false/true
   const hasPending = Number(row.hasPendingOutbound) === 1 || row.hasPendingOutbound === true
@@ -654,6 +660,7 @@ const canShip = (row) => {
 }
 // 单个发货
 const handleSingleShipping = (row) => {
+  if (!canCreateOutbound.value) return
   // 防止重复打开对话框
   if (shippingDialogVisible.value || shippingLoading.value) {
     ElMessage.warning('请先完成当前发货操作')
@@ -672,6 +679,7 @@ const handleSingleShipping = (row) => {
 }
 // 批量发货
 const handleBatchShipping = () => {
+  if (!canCreateOutbound.value) return
   // 防止重复打开对话框
   if (shippingDialogVisible.value || shippingLoading.value) {
     ElMessage.warning('请先完成当前发货操作')
@@ -726,6 +734,7 @@ const formatDateForDB = (date) => {
 }
 // 确认发货
 const confirmShipping = async () => {
+  if (!canCreateOutbound.value) return
   // 🔒 第一层防护：防止重复提交（在确认对话框之前检查）
   if (shippingLoading.value) {
     ElMessage.warning('正在处理中，请勿重复操作')
@@ -751,6 +760,7 @@ const confirmShipping = async () => {
         type: 'warning'
       }
     )
+    if (!canCreateOutbound.value) return
     // 构建出库单数据（批量和单个使用统一结构）
     const orderIds = [...new Set(validItems.map(item => item.orderId))]
     const outboundData = {

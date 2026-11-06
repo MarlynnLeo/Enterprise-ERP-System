@@ -93,10 +93,17 @@ const redirectToLogin = () => {
   window.location.replace(getLoginUrlWithRedirect())
 }
 
+const scheduleLoginRedirect = () => {
+  const generation = authGeneration
+  setTimeout(() => {
+    if (generation === authGeneration) redirectToLogin()
+  }, API_CONFIG.redirectDelayMs)
+}
+
 const resolveCsrfTokenUrl = () => {
   const base = String(api.defaults.baseURL || '/api').replace(/\/+$/, '')
   if (!base || base === '/') return '/api/csrf-token'
-  return base.endsWith('/api') ? `${base}/csrf-token` : `${base}/csrf-token`
+  return `${base}/csrf-token`
 }
 
 const fetchCsrfToken = async () => {
@@ -256,9 +263,7 @@ api.interceptors.response.use(
           })
 
           // 延迟跳转，确保toast显示
-          setTimeout(() => {
-            redirectToLogin()
-          }, API_CONFIG.redirectDelayMs)
+          scheduleLoginRedirect()
 
           return Promise.reject(refreshError)
         } finally {
@@ -280,9 +285,7 @@ api.interceptors.response.use(
               duration: API_CONFIG.toastDurationMs
             })
 
-            setTimeout(() => {
-              redirectToLogin()
-            }, API_CONFIG.redirectDelayMs)
+            scheduleLoginRedirect()
           }
         }
       } else if (status === 403) {

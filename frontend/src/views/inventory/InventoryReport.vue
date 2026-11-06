@@ -724,6 +724,8 @@ import dayjs from 'dayjs'
 import { baseDataApi } from '@/api'
 import { inventoryApi } from '@/api/inventory'
 import { parseListData } from '@/utils/responseParser'
+import { fetchAllOptionPages } from '@/utils/optionLoaders'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 // 页面数据
 const loading = ref(false)
 const reportData = ref([])
@@ -743,6 +745,7 @@ const statistics = ref({
 // 基础数据
 const categoryOptions = ref([])
 const locationOptions = ref([])
+const baseDataRequests = usePageRequestScope({ onResume: () => fetchBaseData() })
 // 搜索表单
 const searchForm = ref({
   reportType: 'summary',
@@ -912,16 +915,31 @@ const fetchReportData = async () => {
 }
 // 获取基础数据
 const fetchBaseData = async () => {
-  try {
-    // 获取物料类别（大页码确保获取全部）
-    const categoryResponse = await baseDataApi.getCategories({ page: 1, pageSize: 200, limit: 200 })
-    categoryOptions.value = parseListData(categoryResponse, { enableLog: false })
-
-    // 获取仓库位置
-    const locationResponse = await inventoryApi.getWarehouseLocations({ page: 1, pageSize: 200, limit: 200 })
-    locationOptions.value = parseListData(locationResponse, { enableLog: false })
-  } catch (error) {
-    console.error('获取基础数据失败:', error)
+  const onPage = baseDataRequests.start('options')
+  const userId = String(window.__erpUserId ?? '')
+  const isCurrent = () => onPage() && userId === String(window.__erpUserId ?? '')
+  if (!isCurrent()) return
+  const assertCurrent = () => {
+    if (!isCurrent()) throw new Error('当前页面或登录状态已变更')
+  }
+  const [categories, locations] = await Promise.allSettled([
+    baseDataApi.getCategories({ page: 1, pageSize: 200, limit: 200 }),
+    fetchAllOptionPages(inventoryApi.getWarehouseLocations, {}, assertCurrent)
+  ])
+  if (!isCurrent()) return
+  if (categories.status === 'fulfilled') {
+    categoryOptions.value = parseListData(categories.value, { enableLog: false })
+  } else {
+    categoryOptions.value = []
+    console.error('获取物料类别失败:', categories.reason)
+    ElMessage.error('物料类别加载失败，请重新进入页面重试')
+  }
+  if (locations.status === 'fulfilled') {
+    locationOptions.value = locations.value
+  } else {
+    locationOptions.value = []
+    console.error('获取库位选项失败:', locations.reason)
+    ElMessage.error('库位选项加载失败，请重新进入页面重试')
   }
 }
 // 导出报表

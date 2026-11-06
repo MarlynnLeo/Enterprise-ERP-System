@@ -104,6 +104,38 @@ describe('inventory cost voucher ownership', () => {
     ).resolves.toEqual([{ id: 11 }]);
   });
 
+  test('an approved inbound without its cost voucher returns a business conflict and writes nothing', async () => {
+    addPosting(1, 'IN-NO-GL', [11]);
+    await expect(
+      Closure.reverseRelatedVouchers(connection, {
+        sourceType: 'inbound',
+        sourceId: 1,
+        sourceNo: 'IN-NO-GL',
+        originalPostingDocumentId: 1,
+      })
+    ).rejects.toMatchObject({ code: 'INVENTORY_COST_VOUCHER_REQUIRED', statusCode: 409 });
+    expect(
+      database.prepare('SELECT finance_status FROM inventory_posting_documents WHERE id = 1').get()
+        .finance_status
+    ).toBe('approved');
+    expect(database.prepare('SELECT COUNT(*) AS total FROM gl_entries').get().total).toBe(0);
+    expect(finance.reverseEntry).not.toHaveBeenCalled();
+  });
+
+  test('an internal transfer still explicitly permits the absence of a cost voucher', async () => {
+    addPosting(1, 'TR-NO-GL', [11], 'transfer');
+    await expect(
+      Closure.reverseRelatedVouchers(connection, {
+        sourceType: 'transfer',
+        sourceId: 1,
+        sourceNo: 'TR-NO-GL',
+        originalPostingDocumentId: 1,
+        requireExisting: false,
+      })
+    ).resolves.toMatchObject({ reversedCount: 0, entries: [] });
+    expect(finance.reverseEntry).not.toHaveBeenCalled();
+  });
+
   test('sales legacy fallback accepts only missing document types and cannot reverse same-number invoices', async () => {
     addVoucher(21, 'SO-1', 'invoice');
     addVoucher(22, 'SO-1', null);

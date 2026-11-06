@@ -179,6 +179,13 @@ const RESOURCE_POLICIES = Object.freeze({
     deletedAtColumn: false,
     financeShared: true,
   }),
+  ap_payment_approval: Object.freeze({
+    key: 'ap_payment_approval',
+    table: 'finance_payment_approvals',
+    ownerColumn: 'created_by',
+    deletedAtColumn: false,
+    financeShared: true,
+  }),
   gl_entry: Object.freeze({
     key: 'gl_entry',
     table: 'gl_entries',
