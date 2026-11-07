@@ -30,7 +30,12 @@ const REJECTED_OPERATION_CODES = new Set([
   'OPERATION_CONFLICT',
   'OPERATION_NOT_EXECUTED',
 ]);
-const REVOKED_SESSION_CODES = new Set(['FORBIDDEN', 'UNAUTHORIZED', 'OPERATION_SESSION_CHANGED']);
+const REVOKED_SESSION_CODES = new Set(['UNAUTHORIZED']);
+const UNAVAILABLE_OPERATION_CODES = new Set([
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'OPERATION_SESSION_CHANGED',
+]);
 
 function operationFailure(error, operationId) {
   const payload = error.response?.data;
@@ -440,8 +445,10 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     ];
   }
 
-  function showUnavailableOperation(operationId) {
-    const message = '操作记录不可用，请重新生成并核对业务预览。';
+  function showUnavailableOperation(
+    operationId,
+    message = '操作记录不可用，请重新生成并核对业务预览。'
+  ) {
     updateOperationResult(operationId, {
       reply: message,
       toolUsed: '',
@@ -451,6 +458,30 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     receiptLogs.value = receiptLogs.value.map((entry) =>
       entry.operationId === operationId ? { ...entry, args: {}, mutationDetail: null } : entry
     );
+  }
+
+  function hideForbiddenOperation(operationId) {
+    const affectedMessages = new Set();
+    messages.value = messages.value.map((message) => {
+      if (!operationIds(message.toolResult).includes(operationId)) return message;
+      affectedMessages.add(message.id);
+      return {
+        ...message,
+        content: '该记录涉及的业务权限或数据范围已变化，内容已隐藏。可按当前权限重新提问。',
+        restricted: true,
+        toolUsed: undefined,
+        toolArgs: undefined,
+        toolResult: undefined,
+        operationReplyBase: undefined,
+        operationReplies: undefined,
+      };
+    });
+    if (
+      affectedMessages.has(currentWorkbenchData.value?.messageId) ||
+      operationIds(currentWorkbenchData.value?.result).includes(operationId)
+    )
+      currentWorkbenchData.value = null;
+    rebuildReceipts();
   }
 
   function runOperation(operationId, confirm = false) {
@@ -523,7 +554,7 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
             confirmationFailure = operationFailure(error, operationId);
             if (
               REVOKED_SESSION_CODES.has(confirmationFailure.code) ||
-              confirmationFailure.code === 'NOT_FOUND'
+              UNAVAILABLE_OPERATION_CODES.has(confirmationFailure.code)
             )
               throw error;
             const rejected = REJECTED_OPERATION_CODES.has(confirmationFailure.code);
@@ -582,10 +613,26 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
           clearSession();
           throw error;
         }
-        if (failure.code === 'NOT_FOUND') {
-          showUnavailableOperation(operationId);
+        if (failure.code === 'FORBIDDEN') {
+          hideForbiddenOperation(operationId);
           setOperationState(operationId, {
             outcome: 'unavailable',
+            errorCode: failure.code,
+            error: failure.message,
+          });
+        } else if (UNAVAILABLE_OPERATION_CODES.has(failure.code)) {
+          // An old operation belongs to an earlier authorization version. The
+          // current login and its saved conversation remain valid.
+          const completed =
+            failure.code === 'OPERATION_SESSION_CHANGED' &&
+            findOperation(operationId)?.executed === true;
+          if (!completed)
+            showUnavailableOperation(
+              operationId,
+              failure.code === 'OPERATION_SESSION_CHANGED' ? failure.message : undefined
+            );
+          setOperationState(operationId, {
+            outcome: completed ? 'completed' : 'unavailable',
             errorCode: failure.code,
             error: failure.message,
           });

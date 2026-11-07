@@ -720,7 +720,7 @@ describe('desktop AI mutation lifecycle', () => {
     expect(aiAgentApi.chat).toHaveBeenCalledTimes(1);
   });
 
-  test.each(['FORBIDDEN', 'UNAUTHORIZED', 'OPERATION_SESSION_CHANGED'])(
+  test.each(['UNAUTHORIZED'])(
     'clears in-memory history when confirmation reports %s',
     async (code) => {
       const store = useAiAgentStore();
@@ -737,10 +737,33 @@ describe('desktop AI mutation lifecycle', () => {
     }
   );
 
-  test('a denied recovery cancels concurrent recovery and prevents its late business receipt', async () => {
+  test.each(['FORBIDDEN', 'OPERATION_SESSION_CHANGED'])(
+    'keeps this account history and disables only the operation when confirmation reports %s',
+    async (code) => {
+      const store = useAiAgentStore();
+      await store.send('创建申请');
+      aiAgentApi.confirmOperation.mockRejectedValueOnce(operationError(code, A, null));
+      await expect(store.confirmOperation(A)).rejects.toThrow(code);
+      expect(store.messages).toHaveLength(2);
+      expect(store.messages[0].content).toBe('创建申请');
+      expect(JSON.stringify(store.messages)).not.toContain(TOKEN);
+      expect(store.operationStates[A]).toMatchObject({
+        outcome: 'unavailable',
+        errorCode: code,
+        busy: false,
+      });
+      expect(aiAgentApi.getOperation).not.toHaveBeenCalled();
+      expect(aiAgentApi.clearHistory).not.toHaveBeenCalled();
+      expect(state.auth.isAuthenticated).toBe(true);
+      await expect(store.confirmOperation(A)).rejects.toThrow('操作记录不可用');
+      expect(aiAgentApi.confirmOperation).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test('an authentication failure cancels concurrent recovery and prevents its late business receipt', async () => {
     const pending = deferred();
     aiAgentApi.getOperation
-      .mockRejectedValueOnce(operationError('FORBIDDEN', A, null))
+      .mockRejectedValueOnce(operationError('UNAUTHORIZED', A, null))
       .mockReturnValueOnce(pending.promise);
     const store = useAiAgentStore();
     store.messages = [historyMessage(A), historyMessage(B)];
@@ -753,6 +776,26 @@ describe('desktop AI mutation lifecycle', () => {
     expect(store.messages).toEqual([]);
     expect(store.receiptLogs).toEqual([]);
     expect(sessionStorage.getItem('erp-ai-operation:session')).toBeNull();
+  });
+
+  test('a business denial keeps other authorized operation recovery alive', async () => {
+    const pending = deferred();
+    aiAgentApi.getOperation
+      .mockRejectedValueOnce(operationError('FORBIDDEN', A, null))
+      .mockReturnValueOnce(pending.promise);
+    const store = useAiAgentStore();
+    store.messages = [historyMessage(A), historyMessage(B)];
+    const restoring = store.restoreOperations();
+    await vi.waitFor(() => expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(2));
+    expect(aiAgentApi.getOperation.mock.calls[1][1].signal.aborted).toBe(false);
+    pending.resolve(response(finalReceipt(B)));
+    await restoring;
+    expect(store.messages).toHaveLength(2);
+    expect(store.messages[0]).toMatchObject({ restricted: true, toolResult: undefined });
+    expect(store.messages[1].toolResult).toEqual(finalReceipt(B));
+    expect(store.operationStates[B]).toMatchObject({ outcome: 'completed', busy: false });
+    expect(store.receiptLogs.map((entry) => entry.operationId)).toEqual([B]);
+    expect(aiAgentApi.clearHistory).not.toHaveBeenCalled();
   });
 
   test('removes only a missing operation and keeps other multi-tool previews intact', async () => {

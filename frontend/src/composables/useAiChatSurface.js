@@ -7,8 +7,16 @@ import { AI_MESSAGE_LIMIT, useAiAgentStore } from '@/stores/aiAgent';
 export function useAiChatSurface(visible = ref(true)) {
   const auth = useAuthStore();
   const aiAgent = useAiAgentStore();
-  const { messages, loading, operationStates, historyLoading, historyLoaded, historyError,
-    historyHasMore, clearingHistory } = storeToRefs(aiAgent);
+  const {
+    messages,
+    loading,
+    operationStates,
+    historyLoading,
+    historyLoaded,
+    historyError,
+    historyHasMore,
+    clearingHistory,
+  } = storeToRefs(aiAgent);
   const input = ref('');
   const focused = ref(false);
   const scrollRef = ref(null);
@@ -22,9 +30,12 @@ export function useAiChatSurface(visible = ref(true)) {
   );
   const userAvatar = computed(() => auth.user?.avatar || '');
   const userInitial = computed(() => userName.value.slice(0, 1).toUpperCase());
-  const canOperate = computed(() => auth.isAuthenticated && auth.permissionsLoaded && !clearingHistory.value);
-  const canSend = computed(() => canOperate.value && !loading.value &&
-    (!historyLoading.value || historyLoaded.value));
+  const canOperate = computed(
+    () => auth.isAuthenticated && auth.permissionsLoaded && !clearingHistory.value
+  );
+  const canSend = computed(
+    () => canOperate.value && !loading.value && (!historyLoading.value || historyLoaded.value)
+  );
   let observer;
   let mounted = false;
   let detachSurface;
@@ -142,7 +153,9 @@ export function useAiChatSurface(visible = ref(true)) {
 
   watch([messages, loading, visible], syncContent, { flush: 'post' });
   watch(
-    [visible, () => aiAgent.owner],
+    // The store clears synchronously during readiness changes. A fresh snapshot
+    // also reloads when that owner returns to its prior value in the same tick.
+    () => [visible.value, aiAgent.owner],
     () => {
       if (mounted && visible.value) aiAgent.loadHistory();
     },
