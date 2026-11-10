@@ -135,6 +135,80 @@ test('a repeated submit while saving does not create a second business document'
   expect(onSuccess).toHaveBeenCalledTimes(1);
 });
 
+describe('form submission ownership', () => {
+  test('disposing a page during validation prevents a later business write', async () => {
+    const validation = deferred();
+    const write = vi.fn();
+    const form = scoped(() => useFormSubmit(write));
+    const request = form.submit({ quantity: 1 }, { validate: () => validation.promise });
+    scopes.at(-1).stop();
+    validation.resolve(true);
+    expect(await request).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  test('returning to a cached page does not revive validation from its previous visit', async () => {
+    const validation = deferred();
+    const write = vi.fn();
+    const page = keptAlive(() => useFormSubmit(write));
+    const request = page.state.submit({ quantity: 1 }, { validate: () => validation.promise });
+    await page.leave();
+    await page.resume();
+    validation.resolve(true);
+    expect(await request).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    expect(page.state.loading.value).toBe(false);
+  });
+
+  test('an old committed write cannot close a form opened after reactivation', async () => {
+    const saved = deferred();
+    const write = vi.fn(() => saved.promise);
+    const onSuccess = vi.fn();
+    const page = keptAlive(() => useFormSubmit(write, { onSuccess }));
+    const request = page.state.submit({ quantity: 1 });
+    await page.leave();
+    await page.resume();
+    saved.resolve({ id: 7 });
+    expect(await request).toEqual({ id: 7 });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(ElMessage.success).not.toHaveBeenCalled();
+    expect(page.state.loading.value).toBe(false);
+  });
+
+  test('closing and reopening a dialog during validation does not save the new record', async () => {
+    const validation = deferred();
+    const record = ref(1);
+    const write = vi.fn();
+    const form = scoped(() => useFormSubmit(write, {
+      captureSession: () => {
+        const submittedRecord = record.value;
+        return () => record.value === submittedRecord;
+      },
+    }));
+    const request = form.submit({ id: 1 }, { validate: () => validation.promise });
+    record.value = 2;
+    validation.resolve(true);
+    expect(await request).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  test('a stale failure does not overwrite the active form or display an old error', async () => {
+    const saved = deferred();
+    const failure = new Error('old write failed');
+    const onError = vi.fn();
+    const page = keptAlive(() => useFormSubmit(() => saved.promise, { onError }));
+    const request = page.state.submit({ quantity: 1 }).catch(error => error);
+    await page.leave();
+    await page.resume();
+    saved.reject(failure);
+    expect(await request).toBe(failure);
+    expect(page.state.error.value).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+    expect(ElMessage.error).not.toHaveBeenCalled();
+  });
+});
+
 describe('shared page request ownership', () => {
   test('an inactive start never becomes current after real KeepAlive reactivation', async () => {
     const onLeave = vi.fn(),

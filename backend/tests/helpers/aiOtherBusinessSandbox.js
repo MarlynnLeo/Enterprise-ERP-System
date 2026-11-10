@@ -98,10 +98,17 @@ function createAiOtherBusinessSandbox() {
   schema('purchase_orders', {
     supplier_id: 'INTEGER',
     total_amount: 'REAL',
-    ...columnTypes('order_no order_date contract_code remarks'),
+    ...columnTypes(
+      'order_no order_date supplier_name expected_delivery_date delivery_date contract_code remarks'
+    ),
     ...auditFields,
   });
-  schema('purchase_requisition_items', { created_at: 'TEXT', updated_at: 'TEXT' });
+  schema('purchase_requisition_items', {
+    estimated_price: 'REAL',
+    remarks: 'TEXT',
+    created_at: 'TEXT',
+    updated_at: 'TEXT',
+  });
   schema('purchase_order_items', {
     order_id: 'INTEGER',
     material_id: 'INTEGER',

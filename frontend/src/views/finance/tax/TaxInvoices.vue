@@ -78,140 +78,139 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>税务发票序时台账</strong>
-          <span class="journal-hint">序时管理进项与销项税务发票、认证与抵扣全生命周期，单击选中行办理业务</span>
+          <TableInteractionHelp content="序时管理进项与销项税务发票、认证与抵扣全生命周期。单击行选中发票，双击查看发票详情并办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            v-if="canCreateTaxInvoice"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="handleCreate"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              v-if="canCreateTaxInvoice"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="handleCreate"
+            >
+              例外发票录入
+            </el-button>
+            <el-button
+              v-if="selectedTaxInvoice"
+              size="small"
+              :icon="View"
+              @click="handleCommand('view', selectedTaxInvoice)"
+            >
+              查看详情
+            </el-button>
+            <el-button
+              v-if="selectedTaxInvoice && canUpdateTaxInvoice && selectedTaxInvoice.status === '未认证'"
+              type="success"
+              plain
+              size="small"
+              :icon="Check"
+              :disabled="actionPending"
+              @click="handleCommand('certify', selectedTaxInvoice)"
+            >
+              认证发票
+            </el-button>
+            <el-button
+              v-if="selectedTaxInvoice && canUpdateTaxInvoice && selectedTaxInvoice.status === '已认证' && selectedTaxInvoice.invoiceType === '进项'"
+              type="primary"
+              plain
+              size="small"
+              :icon="Discount"
+              :disabled="actionPending"
+              @click="handleCommand('deduct', selectedTaxInvoice)"
+            >
+              抵扣发票
+            </el-button>
+            <el-button
+              v-if="selectedTaxInvoice && canUpdateTaxInvoice && selectedTaxInvoice.status === '未认证' && !selectedTaxInvoice.glEntryId"
+              type="warning"
+              plain
+              size="small"
+              :icon="EditPen"
+              :disabled="actionPending"
+              @click="handleCommand('editNumber', selectedTaxInvoice)"
+            >
+              补录/修改票号
+            </el-button>
+            <el-button
+              v-if="selectedTaxInvoice && canUpdateTaxInvoice && canChangeDocumentLink(selectedTaxInvoice) && !selectedTaxInvoice.linkedDocumentNumber"
+              type="info"
+              plain
+              size="small"
+              :icon="Link"
+              :disabled="actionPending"
+              @click="handleCommand('link', selectedTaxInvoice)"
+            >
+              关联单据
+            </el-button>
+            <el-button
+              v-if="selectedTaxInvoice && canUpdateTaxInvoice && canChangeDocumentLink(selectedTaxInvoice) && selectedTaxInvoice.linkedDocumentNumber"
+              type="info"
+              plain
+              size="small"
+              :icon="Unlink"
+              :disabled="actionPending"
+              @click="handleCommand('unlink', selectedTaxInvoice)"
+            >
+              取消关联
+            </el-button>
+            <el-button
+              v-if="selectedTaxInvoice && canUpdateTaxInvoice && ['未认证', '已认证', '已抵扣'].includes(selectedTaxInvoice.status)"
+              type="danger"
+              plain
+              size="small"
+              :icon="Delete"
+              :disabled="actionPending"
+              @click="handleCommand('void', selectedTaxInvoice)"
+            >
+              作废发票
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadData"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadData"
+            :loading="loading || actionPending || submitting || editNumberSubmitting || linkSubmitting"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            例外发票录入
-          </el-button>
-          <el-button
-            v-if="selectedTaxInvoice"
-            size="small"
-            :icon="View"
-            @click="handleCommand('view', selectedTaxInvoice)"
-          >
-            查看详情
-          </el-button>
-          <el-button
-            v-if="selectedTaxInvoice && canUpdateTaxInvoice && selectedTaxInvoice.status === '未认证'"
-            type="success"
-            plain
-            size="small"
-            :icon="Check"
-            :disabled="actionPending"
-            @click="handleCommand('certify', selectedTaxInvoice)"
-          >
-            认证发票
-          </el-button>
-          <el-button
-            v-if="selectedTaxInvoice && canUpdateTaxInvoice && selectedTaxInvoice.status === '已认证' && selectedTaxInvoice.invoiceType === '进项'"
-            type="primary"
-            plain
-            size="small"
-            :icon="Discount"
-            :disabled="actionPending"
-            @click="handleCommand('deduct', selectedTaxInvoice)"
-          >
-            抵扣发票
-          </el-button>
-          <el-button
-            v-if="selectedTaxInvoice && canUpdateTaxInvoice && selectedTaxInvoice.status === '未认证' && !selectedTaxInvoice.glEntryId"
-            type="warning"
-            plain
-            size="small"
-            :icon="EditPen"
-            :disabled="actionPending"
-            @click="handleCommand('editNumber', selectedTaxInvoice)"
-          >
-            补录/修改票号
-          </el-button>
-          <el-button
-            v-if="selectedTaxInvoice && canUpdateTaxInvoice && canChangeDocumentLink(selectedTaxInvoice) && !selectedTaxInvoice.linkedDocumentNumber"
-            type="info"
-            plain
-            size="small"
-            :icon="Link"
-            :disabled="actionPending"
-            @click="handleCommand('link', selectedTaxInvoice)"
-          >
-            关联单据
-          </el-button>
-          <el-button
-            v-if="selectedTaxInvoice && canUpdateTaxInvoice && canChangeDocumentLink(selectedTaxInvoice) && selectedTaxInvoice.linkedDocumentNumber"
-            type="info"
-            plain
-            size="small"
-            :icon="Unlink"
-            :disabled="actionPending"
-            @click="handleCommand('unlink', selectedTaxInvoice)"
-          >
-            取消关联
-          </el-button>
-          <el-button
-            v-if="selectedTaxInvoice && canUpdateTaxInvoice && ['未认证', '已认证', '已抵扣'].includes(selectedTaxInvoice.status)"
-            type="danger"
-            plain
-            size="small"
-            :icon="Delete"
-            :disabled="actionPending"
-            @click="handleCommand('void', selectedTaxInvoice)"
-          >
-            作废发票
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadData"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || actionPending || submitting || editNumberSubmitting || linkSubmitting) || busy" @click="loadData">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadData"
-          :loading="loading || actionPending || submitting || editNumberSubmitting || linkSubmitting"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || actionPending || submitting || editNumberSubmitting || linkSubmitting) || busy" @click="loadData">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedTaxInvoice">
+            <span>已选发票：<strong>{{ selectedTaxInvoice.invoiceNumber }}</strong></span>
+            <span>
+              类型：
+              <el-tag :type="selectedTaxInvoice.invoiceType === '进项' ? 'success' : 'warning'" size="small">
+                {{ selectedTaxInvoice.invoiceType }}
+              </el-tag>
+            </span>
+            <span>往来单位：<strong>{{ selectedTaxInvoice.supplierOrCustomerName || '-' }}</strong></span>
+            <span>不含税：<strong>{{ formatAmount(selectedTaxInvoice.amountExcludingTax) }}</strong></span>
+            <span>税额：<strong class="text-warning">{{ formatAmount(selectedTaxInvoice.taxAmount) }}</strong></span>
+            <span>价税合计：<strong class="text-danger">{{ formatAmount(selectedTaxInvoice.totalAmount) }}</strong></span>
+            <span>
+              状态：
+              <el-tag :type="getStatusType(selectedTaxInvoice.status)" size="small">
+                {{ selectedTaxInvoice.status }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedTaxInvoice">
-          <span>已选发票：<strong>{{ selectedTaxInvoice.invoiceNumber }}</strong></span>
-          <span>
-            类型：
-            <el-tag :type="selectedTaxInvoice.invoiceType === '进项' ? 'success' : 'warning'" size="small">
-              {{ selectedTaxInvoice.invoiceType }}
-            </el-tag>
-          </span>
-          <span>往来单位：<strong>{{ selectedTaxInvoice.supplierOrCustomerName || '-' }}</strong></span>
-          <span>不含税：<strong>{{ formatAmount(selectedTaxInvoice.amountExcludingTax) }}</strong></span>
-          <span>税额：<strong class="text-warning">{{ formatAmount(selectedTaxInvoice.taxAmount) }}</strong></span>
-          <span>价税合计：<strong class="text-danger">{{ formatAmount(selectedTaxInvoice.totalAmount) }}</strong></span>
-          <span>
-            状态：
-            <el-tag :type="getStatusType(selectedTaxInvoice.status)" size="small">
-              {{ selectedTaxInvoice.status }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一张税务发票办理业务</span>
-        <span class="journal-count">共 {{ pagination.total }} 张发票</span>
+          <span class="journal-count">共 {{ pagination.total }} 张发票</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -300,7 +299,6 @@
         <span>不含税金额 <strong>{{ formatAmount(pageTotals.amountExcludingTax) }}</strong></span>
         <span>税额合计 <strong>{{ formatAmount(pageTotals.taxAmount) }}</strong></span>
         <span>价税合计 <strong>{{ formatAmount(pageTotals.totalAmount) }}</strong></span>
-        <span class="journal-pagination-note">单击行选中发票，双击查看发票详情并办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -622,6 +620,7 @@
 
 <script setup>
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'

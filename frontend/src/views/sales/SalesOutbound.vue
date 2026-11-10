@@ -532,7 +532,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button type="primary" v-permission="dialogType === 'create' ? 'sales:outbound:create' : 'sales:outbound:update'" :loading="submittingOutbound" @click="submitOutbound">确认</el-button>
+          <el-button type="primary" v-permission="dialogType === 'create' ? 'sales:outbound:create' : 'sales:outbound:update'" :loading="submittingOutbound || validatingOutbound" @click="submitOutbound">确认</el-button>
         </span>
       </template>
         </AppDialog>
@@ -666,6 +666,7 @@
 </template>
 <script setup>
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
+import { useDialogFormSession } from '@/composables/useDialogFormSession'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
@@ -1044,6 +1045,14 @@ const removeItem = (index) => {
   outboundForm.value.items.splice(index, 1)
 }
 // 使用统一的表单提交Hook
+const {
+  submitting: validatingOutbound,
+  beginSubmission: beginOutboundSubmission,
+  captureSession: captureOutboundSubmission,
+} = useDialogFormSession({
+  get modelValue() { return dialogVisible.value },
+  get editData() { return `${dialogType.value}:${outboundForm.value.id ?? ''}` },
+});
 const { loading: submittingOutbound, submit: submitOutboundForm } = useFormSubmit(
   async (formData) => {
     if (dialogType.value === 'create') {
@@ -1053,6 +1062,7 @@ const { loading: submittingOutbound, submit: submitOutboundForm } = useFormSubmi
     }
   },
   {
+    captureSession: captureOutboundSubmission,
     successMessage: () => dialogType.value === 'create' ? '出库单创建成功' : '出库单更新成功',
     onSuccess: async () => {
       dialogVisible.value = false;
@@ -1062,74 +1072,76 @@ const { loading: submittingOutbound, submit: submitOutboundForm } = useFormSubmi
 );
 // 提交出库单
 const submitOutbound = async () => {
-  if (!outboundFormRef.value) return;
-
-  const valid = await new Promise((resolve) => {
-    outboundFormRef.value.validate((valid) => resolve(valid));
-  });
-
-  if (!valid) return;
-  // 过滤掉无效的物料项（数量为0或没有ID的项）
-  const validItems = outboundForm.value.items.filter(item =>
-    (item.materialId || item.productId) &&
-    item.quantity > 0 &&
-    !isNaN(item.quantity)
-  );
-
-  if (validItems.length === 0) {
-    ElMessage.warning('请至少添加一个有效的物料项（数量大于0）');
-    return;
-  }
-
-  if (outboundForm.value.relatedOrders.length === 0) {
-    ElMessage.warning('请至少添加一个关联订单');
-    return;
-  }
-
-  if (validItems.some(item => !Number.isSafeInteger(Number(item.quantity)))) {
-    ElMessage.warning('发货数量必须为正整数');
-    return;
-  }
-  // 同一来源订单的同一物料可能有多行，提交前合计验证。
-  const quantityGroups = new Map();
-  for (const item of validItems) {
-    const sourceId = item.sourceOrderId || item.orderId || outboundForm.value.relatedOrders[0]?.id;
-    const key = `${sourceId}:${item.materialId || item.productId}`;
-    const group = quantityGroups.get(key) || { quantity: 0, remaining: Number(item.remainingQuantity ?? item.orderQuantity), code: item.materialCode };
-    group.quantity += Number(item.quantity);
-    quantityGroups.set(key, group);
-  }
-  const excessiveGroups = [...quantityGroups.values()].filter(group => group.quantity > group.remaining);
-  if (excessiveGroups.length > 0) {
-    ElMessage.warning(
-      `同一订单物料的发货合计超过剩余数量：${excessiveGroups.map(group => group.code).join(', ')}`
+  if (!outboundFormRef.value || submittingOutbound.value) return;
+  const session = beginOutboundSubmission();
+  if (!session) return;
+  try {
+    const valid = await new Promise((resolve) => {
+      outboundFormRef.value.validate((valid) => resolve(valid));
+    });
+    if (!valid || !session.isCurrent()) return;
+    // 过滤掉无效的物料项（数量为0或没有ID的项）
+    const validItems = outboundForm.value.items.filter(item =>
+      (item.materialId || item.productId) &&
+      item.quantity > 0 &&
+      !isNaN(item.quantity)
     );
-    return;
+    if (validItems.length === 0) {
+      ElMessage.warning('请至少添加一个有效的物料项（数量大于0）');
+      return;
+    }
+    if (outboundForm.value.relatedOrders.length === 0) {
+      ElMessage.warning('请至少添加一个关联订单');
+      return;
+    }
+    if (validItems.some(item => !Number.isSafeInteger(Number(item.quantity)))) {
+      ElMessage.warning('发货数量必须为正整数');
+      return;
+    }
+    // 同一来源订单的同一物料可能有多行，提交前合计验证。
+    const quantityGroups = new Map();
+    for (const item of validItems) {
+      const sourceId = item.sourceOrderId || item.orderId || outboundForm.value.relatedOrders[0]?.id;
+      const key = `${sourceId}:${item.materialId || item.productId}`;
+      const group = quantityGroups.get(key) || { quantity: 0, remaining: Number(item.remainingQuantity ?? item.orderQuantity), code: item.materialCode };
+      group.quantity += Number(item.quantity);
+      quantityGroups.set(key, group);
+    }
+    const excessiveGroups = [...quantityGroups.values()].filter(group => group.quantity > group.remaining);
+    if (excessiveGroups.length > 0) {
+      ElMessage.warning(
+        `同一订单物料的发货合计超过剩余数量：${excessiveGroups.map(group => group.code).join(', ')}`
+      );
+      return;
+    }
+    // 构建提交数据（仅 camel，与 salesOutboundMap.fromApi 对齐）
+    const submitData = {
+      deliveryDate: outboundForm.value.deliveryDate,
+      orderId:
+        outboundForm.value.relatedOrders.length === 1
+          ? outboundForm.value.relatedOrders[0].id
+          : null,
+      relatedOrders: outboundForm.value.relatedOrders.map((order) => order.id),
+      isMultiOrder: outboundForm.value.relatedOrders.length > 1,
+      status: outboundForm.value.status || 'draft',
+      remarks: outboundForm.value.remarks || '',
+      items: validItems.map((item) => ({
+        productId: item.productId || item.materialId,
+        materialId: item.materialId || item.productId,
+        unitId: item.unitId,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice ?? 0,
+        remarks: item.remarks || '',
+        sourceOrderId: item.sourceOrderId || item.orderId || (outboundForm.value.relatedOrders.length === 1 ? outboundForm.value.relatedOrders[0].id : null),
+        sourceOrderNo: item.orderNo
+      }))
+    };
+    await submitOutboundForm(submitData);
+  } catch {
+    /* Validation displays field errors; the shared submit handler reports write failures. */
+  } finally {
+    session.finish();
   }
-  // 构建提交数据（仅 camel，与 salesOutboundMap.fromApi 对齐）
-  const submitData = {
-    deliveryDate: outboundForm.value.deliveryDate,
-    orderId:
-      outboundForm.value.relatedOrders.length === 1
-        ? outboundForm.value.relatedOrders[0].id
-        : null,
-    relatedOrders: outboundForm.value.relatedOrders.map((order) => order.id),
-    isMultiOrder: outboundForm.value.relatedOrders.length > 1,
-    status: outboundForm.value.status || 'draft',
-    remarks: outboundForm.value.remarks || '',
-    items: validItems.map((item) => ({
-      productId: item.productId || item.materialId,
-      materialId: item.materialId || item.productId,
-      unitId: item.unitId,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice ?? 0,
-      remarks: item.remarks || '',
-      sourceOrderId: item.sourceOrderId || item.orderId || (outboundForm.value.relatedOrders.length === 1 ? outboundForm.value.relatedOrders[0].id : null),
-      sourceOrderNo: item.orderNo
-    }))
-  };
-  // 使用统一的表单提交Hook
-  await submitOutboundForm(submitData, outboundFormRef.value);
 };
 // 处理删除
 const handleDelete = (row) => {

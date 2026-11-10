@@ -669,7 +669,11 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     if (restoreRequest) return restoreRequest.promise;
     if (!auth.isAuthenticated || !auth.permissionsLoaded) return Promise.resolve();
     const ids = [
-      ...new Set(messages.value.flatMap((message) => operationIds(message.toolResult))),
+      ...new Set(
+        messages.value
+          .filter((message) => !message.pending)
+          .flatMap((message) => operationIds(message.toolResult))
+      ),
     ].filter((id) => {
       const result = findOperation(id);
       const state = operationStates.value[id];
@@ -923,6 +927,16 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     }
   }
 
+  function discardClearedChat(clientMessageId) {
+    const removed = new Set(
+      messages.value.filter((message) => message.clientMessageId === clientMessageId).map((message) => message.id)
+    );
+    messages.value = messages.value.filter((message) => message.clientMessageId !== clientMessageId);
+    if (removed.has(currentWorkbenchData.value?.messageId)) currentWorkbenchData.value = null;
+    pruneOperationStates();
+    rebuildReceipts();
+  }
+
   async function send(message, sender = '当前用户') {
     const query = String(message ?? '').trim();
     if (
@@ -969,6 +983,14 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
       }
       const data = response.data || response;
       if (typeof data.reply !== 'string') throw new Error('AI 服务未返回有效回复');
+      if (
+        historyGeneration !== null &&
+        Number.isSafeInteger(data.historyGeneration) &&
+        data.historyGeneration < historyGeneration
+      ) {
+        discardClearedChat(clientMessageId);
+        return;
+      }
       const assistant = {
         id: `${clientMessageId}:assistant`,
         clientMessageId,
@@ -1027,6 +1049,11 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
         return;
       }
       const recovery = error.response?.data?.data;
+      if ((error.response?.data?.code || error.code) === 'AI_HISTORY_CLEARED') {
+        discardClearedChat(clientMessageId);
+        void loadHistory();
+        return;
+      }
       const operationId =
         recovery?.transactionCommitted !== false && isAiOperationId(recovery?.operationId)
           ? recovery.operationId

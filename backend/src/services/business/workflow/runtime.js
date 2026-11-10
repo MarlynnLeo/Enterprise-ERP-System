@@ -7,6 +7,17 @@ const { logger } = require('../../../utils/logger');
 const { softDelete } = require('../../../utils/softDelete');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const PermissionService = require('../../PermissionService');
+const { releaseTransactionConnection } = require('../../../utils/transactionConnection');
+
+async function rollbackWorkflowTransaction(connection) {
+  try {
+    await connection.rollback();
+    return false;
+  } catch (error) {
+    logger.warn('工作流事务回滚未确认', { code: error.code || 'ROLLBACK_FAILED' });
+    return true;
+  }
+}
 
 const BUSINESS_STATUS_MAP = {
   purchase_order: {
@@ -65,5 +76,7 @@ module.exports = {
   parsePagination,
   appendPaginationSQL,
   PermissionService,
+  releaseTransactionConnection,
+  rollbackWorkflowTransaction,
   BUSINESS_STATUS_MAP,
 };

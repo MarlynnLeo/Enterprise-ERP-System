@@ -48,10 +48,10 @@ const CURRENT_OPERATION = '64708927-2a73-41d7-968b-d67e1632e164'
 const SAVED_REPLY = '当前物料已保存，BOM 草稿待业务审核'
 const NEXT_QUESTION = '测试历史记录保留'
 const NEXT_REPLY = '历史测试回复保留'
-const historyPage = (messages) => ({
+const historyPage = (messages, generation = 1) => ({
   data: {
     messages: structuredClone(messages),
-    generation: 1,
+    generation,
     total: messages.length,
     hasMore: false,
     nextCursor: null
@@ -98,11 +98,18 @@ const oldSessionFailure = () => ({
 })
 const deferred = () => {
   let resolve
-  const promise = new Promise((accept) => {
+  let reject
+  const promise = new Promise((accept, fail) => {
     resolve = accept
+    reject = fail
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
+
+const refreshedHistory = () => [
+  { id: '101', role: 'user', content: '清空后保存的新问题', clientMessageId: 'generation-2-pair' },
+  { id: '102', role: 'assistant', content: '清空后保存的新回答', clientMessageId: 'generation-2-pair' }
+]
 
 function sevenSavedPairs() {
   return Array.from({ length: 7 }, (_, index) => {
@@ -289,6 +296,119 @@ describe('cxp finite-permission mobile saved chat reopening', () => {
     expect(receiptFor(CURRENT_OPERATION).result.executed).toBe(true)
     expect(wrapper.find('.history-error').exists()).toBe(false)
     expect(aiAgentApi.clearHistory).not.toHaveBeenCalled()
+  })
+
+  it.each(['old-generation reply', 'AI_HISTORY_CLEARED rejection'])(
+    'drops the optimistic question on a late %s after the first history read learns a newer generation',
+    async (outcome) => {
+      const firstHistory = deferred()
+      const pendingChat = deferred()
+      const currentRows = refreshedHistory()
+      aiAgentApi.getHistory.mockReturnValueOnce(firstHistory.promise)
+        .mockResolvedValue(historyPage(currentRows, 2))
+      aiAgentApi.chat.mockReturnValueOnce(pendingChat.promise)
+      await mountDialog()
+      expect(wrapper.vm.historyLoading).toBe(true)
+      await sendNextQuestion()
+      const clientMessageId = aiAgentApi.chat.mock.calls[0][0].clientMessageId
+      expect(renderedQuestions()).toEqual([NEXT_QUESTION])
+      expect(wrapper.vm.loading).toBe(true)
+
+      firstHistory.resolve(historyPage(currentRows, 2))
+      await flushPromises()
+      expect(wrapper.vm.historyLoading).toBe(false)
+      expect(renderedQuestions()).toContain(NEXT_QUESTION)
+      expect(renderedQuestions()).toContain(currentRows[0].content)
+      expect(wrapper.vm.loading).toBe(true)
+      if (outcome === 'old-generation reply') {
+        pendingChat.resolve({ data: {
+          reply: NEXT_REPLY,
+          historyGeneration: 1,
+          historyMessages: [
+            { id: '15', role: 'user', content: NEXT_QUESTION, clientMessageId },
+            { id: '16', role: 'assistant', content: NEXT_REPLY, clientMessageId }
+          ]
+        } })
+      } else {
+        pendingChat.reject({ response: { status: 409, data: {
+          code: 'AI_HISTORY_CLEARED', message: '对话已在另一设备清空'
+        } } })
+      }
+      await flushPromises()
+
+      expect(renderedQuestions()).toEqual([currentRows[0].content])
+      expect(renderedAnswers()).toEqual([currentRows[1].content])
+      expect(wrapper.vm.messages.some(message => message.clientMessageId === clientMessageId)).toBe(false)
+      expect(wrapper.vm.messages.some(message => message.isError)).toBe(false)
+      expect(wrapper.vm.loading).toBe(false)
+      expect(wrapper.vm.historyLoading).toBe(false)
+      expect(wrapper.get('.send-btn').element.disabled).toBe(true)
+      await wrapper.get('.chat-textarea').setValue('下一条仍可正常发送的问题')
+      expect(wrapper.get('.send-btn').element.disabled).toBe(false)
+      expect(aiAgentApi.getHistory).toHaveBeenCalledTimes(2)
+      expect(aiAgentApi.chat).toHaveBeenCalledTimes(1)
+      expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
+      expect(aiAgentApi.clearHistory).not.toHaveBeenCalled()
+    }
+  )
+
+  it('keeps a successful same-generation pair when the first history read completes during the chat', async () => {
+    const firstHistory = deferred()
+    const pendingChat = deferred()
+    const currentRows = refreshedHistory()
+    aiAgentApi.getHistory.mockReturnValueOnce(firstHistory.promise)
+    aiAgentApi.chat.mockReturnValueOnce(pendingChat.promise)
+    await mountDialog()
+    expect(wrapper.vm.historyLoading).toBe(true)
+    await sendNextQuestion()
+    const clientMessageId = aiAgentApi.chat.mock.calls[0][0].clientMessageId
+    firstHistory.resolve(historyPage(currentRows, 2))
+    await flushPromises()
+    expect(wrapper.vm.loading).toBe(true)
+    pendingChat.resolve({ data: {
+      reply: NEXT_REPLY,
+      historyGeneration: 2,
+      historyMessages: [
+        { id: '103', role: 'user', content: NEXT_QUESTION, clientMessageId },
+        { id: '104', role: 'assistant', content: NEXT_REPLY, clientMessageId }
+      ]
+    } })
+    await flushPromises()
+
+    expect(wrapper.findAll('.message-row')).toHaveLength(4)
+    expect(renderedQuestions()).toEqual([currentRows[0].content, NEXT_QUESTION])
+    expect(renderedAnswers()).toEqual([currentRows[1].content, NEXT_REPLY])
+    expect(wrapper.vm.messages.filter(message => message.clientMessageId === clientMessageId)).toHaveLength(2)
+    expect(wrapper.vm.loading).toBe(false)
+    expect(wrapper.vm.historyLoading).toBe(false)
+    expect(aiAgentApi.getHistory).toHaveBeenCalledTimes(1)
+    expect(aiAgentApi.chat).toHaveBeenCalledTimes(1)
+    expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
+    expect(aiAgentApi.clearHistory).not.toHaveBeenCalled()
+  })
+
+  it('keeps a live pending chat from automatically recovering or manually submitting its operation', async () => {
+    savedHistory = [
+      { id: '1', role: 'user', content: '正在新增物料的提问' },
+      { id: '2', role: 'assistant', content: 'AI正在处理这条提问', pending: true,
+        toolUsed: 'clone_material_and_bom', toolResult: thinPreview(CURRENT_OPERATION) }
+    ]
+    await mountDialog()
+    expect(aiAgentApi.getOperation).not.toHaveBeenCalled()
+    expect(receiptFor(CURRENT_OPERATION).result.executed).toBe(false)
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
+    const activePreview = savedHistory[1]
+    savedHistory[1] = { ...activePreview, toolResult: { type: 'operation_pending', success: false, executed: false } }
+    await closeAndReopen()
+    expect(wrapper.get('.tool-state').text()).toBe('处理中')
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
+    expect(aiAgentApi.getOperation).not.toHaveBeenCalled()
+    savedHistory[1] = { ...activePreview, pending: false, failed: true }
+    await closeAndReopen()
+    expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1)
+    expect(receiptFor(CURRENT_OPERATION).result.executed).toBe(true)
+    expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
+    expect(aiAgentApi.chat).not.toHaveBeenCalled()
   })
 
   it('discards late old-account history and operation results after an account switch', async () => {

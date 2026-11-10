@@ -52,6 +52,26 @@ test.each([[Tasks, 'getTasks'], [Requisitions, 'getRequisitions'], [Receipts, 'g
   wrapper.unmount()
 })
 
+test('exact stock navigation keeps the code and allows a later manual search', async () => {
+  routeState.path = '/inventory/stock'
+  routeState.query = { materialCode: '03001023004', locationId: '3', page: '2', pageSize: '8' }
+  const wrapper = shallow(Stock)
+  await wrapper.vm.onLoad()
+  expect(mocks.getStock.mock.calls.at(-1)[0]).toMatchObject({ materialCode: '03001023004', search: '03001023004', locationId: '3', page: 2 })
+  wrapper.vm.searchValue = '踏板'
+  wrapper.vm.onSearch()
+  await flushPromises()
+  expect(mocks.getStock.mock.calls.at(-1)[0]).toMatchObject({ search: '踏板', page: 1 })
+  expect(mocks.getStock.mock.calls.at(-1)[0].materialCode).toBeUndefined()
+  routeState.query = { materialCode: '300102300440', page: '1' }
+  await flushPromises()
+  expect(mocks.getStock.mock.calls.at(-1)[0]).toMatchObject({ materialCode: '300102300440', search: '300102300440' })
+  routeState.query = {}
+  await flushPromises()
+  expect(mocks.getStock.mock.calls.at(-1)[0].materialCode).toBeUndefined()
+  wrapper.unmount()
+})
+
 test('stock sends the same keyword, warehouse, date and page on its first load', async () => {
   mocks.query.locationId = '3'
   routeState.query = { ...mocks.query, stockStatus: 'low' }

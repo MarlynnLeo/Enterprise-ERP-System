@@ -1,5 +1,6 @@
 jest.mock('../../src/config/db', () => ({ pool: { query: jest.fn(), getConnection: jest.fn() } }));
 jest.mock('../../src/utils/httpClient', () => ({ httpGet: jest.fn(), httpPost: jest.fn() }));
+jest.mock('../../src/utils/logger', () => ({ logger: { warn: jest.fn() } }));
 const { pool } = require('../../src/config/db');
 const { httpGet, httpPost } = require('../../src/utils/httpClient');
 const Settings = require('../../src/services/ai/AiSettingsService');
@@ -23,6 +24,7 @@ beforeEach(() => {
     commit: jest.fn(),
     rollback: jest.fn(),
     release: jest.fn(),
+    destroy: jest.fn(),
   };
   pool.getConnection.mockResolvedValue(connection);
 });
@@ -67,6 +69,36 @@ test('persistence failure rolls back and never claims success', async () => {
   expect(connection.rollback).toHaveBeenCalled();
   expect(connection.commit).not.toHaveBeenCalled();
   expect(connection.release).toHaveBeenCalled();
+});
+
+test('a failed rollback discards the connection and preserves the original save error', async () => {
+  const original = new Error('write failed');
+  connection.query.mockResolvedValueOnce([rows()]).mockRejectedValueOnce(original);
+  connection.rollback.mockRejectedValueOnce(new Error('rollback disconnected'));
+  await expect(Settings.saveConfig({ model: 'other-model' })).rejects.toBe(original);
+  expect(connection.release).not.toHaveBeenCalled();
+  expect(connection.destroy).toHaveBeenCalledTimes(1);
+  expect(connection.commit).not.toHaveBeenCalled();
+});
+
+test('connection cleanup cannot report a committed configuration as unsaved', async () => {
+  connection.release.mockImplementationOnce(() => {
+    throw new Error('release failed');
+  });
+  const result = await Settings.saveConfig({ model: 'saved-model' });
+  expect(result).toMatchObject({ success: true, data: { model: 'saved-model' } });
+  expect(connection.commit).toHaveBeenCalledTimes(1);
+  expect(connection.rollback).not.toHaveBeenCalled();
+  expect(connection.destroy).toHaveBeenCalledTimes(1);
+});
+
+test('an unacknowledged commit remains an error even when rollback also fails', async () => {
+  const original = new Error('commit response lost');
+  connection.commit.mockRejectedValueOnce(original);
+  connection.rollback.mockRejectedValueOnce(new Error('rollback disconnected'));
+  await expect(Settings.saveConfig({ model: 'other-model' })).rejects.toBe(original);
+  expect(connection.destroy).toHaveBeenCalledTimes(1);
+  expect(connection.release).not.toHaveBeenCalled();
 });
 
 test.each([

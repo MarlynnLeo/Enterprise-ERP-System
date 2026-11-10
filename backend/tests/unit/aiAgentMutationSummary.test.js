@@ -102,6 +102,33 @@ test('a direct committed clone follows model planning, one write and a tool-free
   expect(mutations.execute).toHaveBeenCalledTimes(1);
 });
 
+test('a model summary that changes the executed 4M target to 10M falls back without repeating the write', async () => {
+  const actual = receipt();
+  actual.data.newMaterial.specs = 'HRF-HD62YB2-4M YYW';
+  mutations.execute.mockResolvedValue(actual);
+  client.createChatCompletion
+    .mockResolvedValueOnce(
+      selected(call('clone_material_and_bom', { newSpecs: 'HRF-HD62YB2-4M YYW' }))
+    )
+    .mockResolvedValueOnce({
+      content:
+        '新编码 105224368 已创建，规格型号为 HRF-HD62YB2-10M YYW，新 BOM 编号 5124 是未审核草稿。',
+      toolCalls: [],
+    });
+
+  const response = await Agent.run({
+    userPrompt: '帮我加个编码，型号是 HRF-HD62YB2-4M YYW',
+    request: actor,
+  });
+
+  expect(response.reply).toBe(
+    Agent.renderBusinessResultFallback([{ tool: 'clone_material_and_bom', result: actual }])
+  );
+  expect(response.toolResult.data.newMaterial.specs).toBe('HRF-HD62YB2-4M YYW');
+  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+});
+
 test('read-then-clone planning also reaches a natural summary without repeating the write', async () => {
   client.createChatCompletion
     .mockResolvedValueOnce(selected(call('query_materials', { keyword: '105224001' })))

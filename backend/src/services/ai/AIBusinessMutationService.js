@@ -13,6 +13,7 @@ const {
   loadCloneWireLengthContext,
   nextCloneCode,
 } = require('./AIMaterialCloneResolver');
+const { buildCloneSpecificationReview } = require('./aiMaterialModelFeatures');
 const {
   requireMaterial,
   resolveProductWithBom,
@@ -100,6 +101,10 @@ const mutations = {
       reference.wireLengthContext ||
       (await loadCloneWireLengthContext(reference, sourceDetails, args, context));
     const { details, adjustments } = deriveCloneAdjustments(sourceDetails, args, wireLengthContext);
+    const specificationReview =
+      reference.specificationReview ||
+      buildCloneSpecificationReview(args.newSpecs, sourceMaterial.specs, details);
+    const reviewRemark = specificationReview ? `；${specificationReview.message}` : '';
     const code = await nextCloneCode(sourceMaterial, connection, args.newCode);
     const material = await materialService.createMaterial(
       {
@@ -107,7 +112,7 @@ const mutations = {
         code,
         name: args.newName || sourceMaterial.name,
         specs: args.newSpecs,
-        remark: `参照物料 ${sourceMaterial.code} 创建`,
+        remark: `参照物料 ${sourceMaterial.code} 创建${reviewRemark}`,
         status: 1,
       },
       { connection }
@@ -120,7 +125,7 @@ const mutations = {
         status: 1,
         created_by: actor,
         updated_by: actor,
-        remark: `参照BOM ${boms[0].id} 创建`,
+        remark: `参照BOM ${boms[0].id} 创建${reviewRemark}`,
       },
       details,
       { connection, subBomMap: context.bomReferenceMap, allowZeroQuantity: true }
@@ -136,7 +141,8 @@ const mutations = {
         `已参照【${sourceMaterial.code}】创建物料【${material.code}】及BOM草稿，请审核后生效` +
         (reference.zeroQuantityCount
           ? `；原BOM中有 ${reference.zeroQuantityCount} 条零用量明细，已原样保留，请在业务审核时核对`
-          : ''),
+          : '') +
+        reviewRemark,
       data: {
         newMaterial: { ...materialView(material), unit: source.unit_name || '' },
         sourceMaterial: materialView(sourceMaterial),
@@ -153,6 +159,7 @@ const mutations = {
         items: items.slice(0, 40),
         adjustments,
         adjustmentNote: wireLengthContext.reason,
+        ...(specificationReview ? { specificationReview } : {}),
       },
       targetRoute: '/basedata/boms',
       targetName: 'BOM管理',

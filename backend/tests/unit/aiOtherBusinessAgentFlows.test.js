@@ -30,6 +30,12 @@ jest.mock('../../src/controllers/business/finance/arController', () => ({
 jest.mock('../../src/controllers/business/finance/apController', () => ({
   getInvoices: jest.fn(),
 }));
+jest.mock('../../src/controllers/business/sales/salesOrderController', () => ({
+  getSalesOrders: jest.fn(),
+}));
+jest.mock('../../src/controllers/business/purchase/purchaseOrderController', () => ({
+  getOrders: jest.fn(),
+}));
 
 const Agent = require('../../src/services/ai/AIAgentService');
 const client = require('../../src/services/ai/UnifiedAIClient');
@@ -41,6 +47,12 @@ const requisitions = require('../../src/controllers/business/purchase/purchaseRe
 const reporting = require('../../src/controllers/business/production/reportController');
 const receivables = require('../../src/controllers/business/finance/arController');
 const payables = require('../../src/controllers/business/finance/apController');
+const sales = require('../../src/controllers/business/sales/salesOrderController');
+const purchase = require('../../src/controllers/business/purchase/purchaseOrderController');
+const {
+  isBusinessMutationCommand,
+  hasUnverifiedBusinessWrite,
+} = require('../../src/services/ai/aiBusinessExecutionFacts');
 const actor = { user: { id: 7, username: '测试采购员' } };
 const call = (name, args = {}, id = name) => ({
   id,
@@ -105,7 +117,53 @@ beforeEach(() => {
       data: [{ id: 101, requisitionNumber: 'PR-TEST-001', status: 'draft' }],
     })
   );
+  sales.getSalesOrders.mockImplementation(async (_request, response) =>
+    response.json({
+      success: true,
+      data: {
+        list: [{ id: 33, orderNo: 'SO-TEST-001', status: 'in_production', items: [] }],
+        total: 1,
+        page: 1,
+        pageSize: 8,
+      },
+    })
+  );
   mutations.execute.mockResolvedValue(created());
+});
+
+test('changing purchase filters to an approved status remains a query with a truthful empty result', async () => {
+  purchase.getOrders.mockImplementation(async (_request, response) =>
+    response.json({
+      success: true,
+      data: { list: [], total: 0, statistics: { total: 0, overdueCount: 0 } },
+      pagination: { total: 0, page: 1, pageSize: 3 },
+    })
+  );
+  client.createChatCompletion
+    .mockResolvedValueOnce(
+      selected(
+        call('query_purchase_orders', {
+          startDate: '2026-10-01',
+          endDate: '2026-10-31',
+          status: 'approved',
+          pageSize: 3,
+        })
+      )
+    )
+    .mockResolvedValueOnce({
+      content: '2026年10月下单且状态为已审核的采购订单共0张。',
+      toolCalls: [],
+    });
+  const response = await Agent.run({
+    userPrompt: '改查全部供应商2026年10月下单、已审核的采购订单，第一页每页3条',
+    request: actor,
+  });
+  expect(response.toolUsed).toBe('query_purchase_orders');
+  expect(response.toolResult.success).toBe(true);
+  expect(response.reply).toContain('0张');
+  expect(response.reply).not.toContain('本次尚未执行业务操作');
+  expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+  expect(mutations.execute).not.toHaveBeenCalled();
 });
 
 test('stock lookup continues into the explicitly requested purchase draft with the same deadline', async () => {
@@ -264,6 +322,55 @@ test('a direct quantity after reading stock retains the requested purchase quant
   expect(mutations.execute.mock.calls[0][1].quantity).toBe(20);
   expect(response.toolResult.at(-1).args.quantity).toBe(20);
   expect(stock.getStockList).toHaveBeenCalledTimes(1);
+});
+
+test('an explicit purchase quantity after material lookup is not blocked by sufficient stock', async () => {
+  materials.getAllMaterials.mockImplementation(async (_request, response) =>
+    response.json({
+      success: true,
+      data: [{ code: '3001023004', name: '灰色踏板', unitName: '个', stockQuantity: 1816 }],
+      pagination: { total: 1, page: 1, pageSize: 8 },
+    })
+  );
+  const receipt = created();
+  receipt.data.items = [
+    { materialCode: '3001023004', materialName: '灰色踏板', quantity: 12, unit: '个' },
+  ];
+  mutations.execute.mockResolvedValue(receipt);
+  client.createChatCompletion
+    .mockResolvedValueOnce(selected(call('query_materials', { keyword: '3001023004' })))
+    .mockResolvedValueOnce(
+      selected(
+        call('create_purchase_requisition', {
+          materialKeyword: '3001023004',
+          quantity: 12,
+          remarks: 'AI流程隔离测试',
+        })
+      )
+    )
+    .mockResolvedValueOnce({
+      content: '已创建采购申请 PR-TEST-001，数量12个，草稿保留业务审核。',
+      toolCalls: [],
+    });
+  const response = await Agent.run({
+    userPrompt: '给物料3001023004直接创建采购申请，数量12个，备注为AI流程隔离测试，请保留业务审核',
+    request: actor,
+  });
+  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.execute.mock.calls[0][1]).toEqual({
+    materialKeyword: '3001023004',
+    quantity: 12,
+    remarks: 'AI流程隔离测试',
+  });
+  expect(stock.getStockList).not.toHaveBeenCalled();
+  expect(response.toolResult.at(-1).result.data).toMatchObject({
+    status: 'draft',
+    items: [{ materialCode: '3001023004', quantity: 12, unit: '个' }],
+  });
+  const planning = client.createChatCompletion.mock.calls[1][0];
+  expect(planning.messages.at(-1).content).not.toMatch(/无缺口不创建/);
+  expect(planning.messages.at(-1).content).toContain('按用户指定的申购数量');
+  expect(response.reply).not.toMatch(/允许无缺口创建|额外确认/);
 });
 
 test('inventory shortage replaces an incorrect model remark with the verified calculation', async () => {
@@ -850,6 +957,125 @@ test('an unsupported sales write gives a truthful business handoff', async () =>
   expect(response.reply).toMatch(/尚未执行|未执行/);
   expect(response.reply).toContain('/sales/orders');
   expect(mutations.execute).not.toHaveBeenCalled();
+});
+
+test.each([
+  '帮我取消销售订单SO-TEST-001',
+  '关闭销售订单SO-TEST-001',
+  '幫我取消銷售訂單SO-TEST-001',
+  'Cancel sales order SO-TEST-001',
+])(
+  'a sales state-change request continues from its read to real navigation: %s',
+  async (userPrompt) => {
+    client.createChatCompletion
+      .mockResolvedValueOnce(selected(call('query_sales_orders', { keyword: 'SO-TEST-001' })))
+      .mockResolvedValueOnce(selected(call('system_navigation', { pageName: '销售订单' })));
+    const response = await Agent.run({ userPrompt, request: actor });
+    expect(response.toolResult).toEqual([
+      expect.objectContaining({
+        tool: 'query_sales_orders',
+        result: expect.objectContaining({ success: true }),
+      }),
+      expect.objectContaining({
+        tool: 'system_navigation',
+        result: expect.objectContaining({
+          success: true,
+          type: 'navigation',
+          targetRoute: '/sales/orders',
+          executed: false,
+          requiresUserAction: true,
+        }),
+      }),
+    ]);
+    expect(response.reply).toMatch(/尚未执行|未执行/);
+    expect(response.reply).toContain('/sales/orders');
+    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+    const [initial, navigationPlan] = client.createChatCompletion.mock.calls.map(
+      ([options]) => options
+    );
+    expect(navigationPlan.tools.map(({ function: definition }) => definition.name)).toEqual([
+      'system_navigation',
+    ]);
+    expect(navigationPlan.deadline).toBe(initial.deadline);
+    expect(navigationPlan.signal).toBe(initial.signal);
+  }
+);
+
+test('navigation permission is checked again after a sales lookup', async () => {
+  permissions.getUserPermissions
+    .mockResolvedValueOnce(['*'])
+    .mockResolvedValueOnce(['*'])
+    .mockResolvedValue([]);
+  client.createChatCompletion
+    .mockResolvedValueOnce(selected(call('query_sales_orders', { keyword: 'SO-TEST-001' })))
+    .mockResolvedValueOnce(selected(call('system_navigation', { pageName: '销售订单' })));
+  const response = await Agent.run({ userPrompt: '帮我取消销售订单SO-TEST-001', request: actor });
+  expect(response.toolResult[1].result).toMatchObject({ success: false, code: 'FORBIDDEN' });
+  expect(response.reply).toMatch(/权限/);
+  expect(mutations.execute).not.toHaveBeenCalled();
+});
+
+test('a tool-free cancellation claim is replaced by the actual navigation receipt', async () => {
+  client.createChatCompletion
+    .mockResolvedValueOnce({ content: '已取消销售订单SO-FAKE-999。', toolCalls: [] })
+    .mockResolvedValueOnce(selected(call('system_navigation', { pageName: '销售订单' })));
+  const response = await Agent.run({ userPrompt: '帮我取消销售订单SO-TEST-001', request: actor });
+  expect(response.toolResult).toMatchObject({
+    type: 'navigation',
+    executed: false,
+    requiresUserAction: true,
+  });
+  expect(response.reply).not.toContain('SO-FAKE-999');
+  expect(response.reply).toMatch(/未执行/);
+  expect(mutations.execute).not.toHaveBeenCalled();
+});
+
+test('a navigation-only continuation cannot substitute a purchase write', async () => {
+  client.createChatCompletion
+    .mockResolvedValueOnce(selected(call('query_sales_orders', { keyword: 'SO-TEST-001' })))
+    .mockResolvedValueOnce(
+      selected(call('create_purchase_requisition', { materialKeyword: 'TEST-WIRE', quantity: 15 }))
+    );
+  const response = await Agent.run({ userPrompt: '帮我取消销售订单SO-TEST-001', request: actor });
+  expect(response.reply).toMatch(/尚未执行|未执行/);
+  expect(response.toolUsed).toBe('query_sales_orders');
+  expect(mutations.execute).not.toHaveBeenCalled();
+});
+
+test.each([
+  '不要取消销售订单SO-TEST-001',
+  '请别关闭销售订单SO-TEST-001',
+  '销售订单如何取消？',
+  '查一下已取消的销售订单',
+  '你好',
+])(
+  'a negation, question, query or greeting does not initiate a new handoff: %s',
+  async (userPrompt) => {
+    const content = '可以按实际业务流程核对，当前未执行修改。';
+    client.createChatCompletion.mockResolvedValue({ content, toolCalls: [] });
+    const response = await Agent.run({ userPrompt, request: actor });
+    expect(response.reply).toBe(content);
+    expect(isBusinessMutationCommand(userPrompt)).toBe(false);
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+    expect(mutations.execute).not.toHaveBeenCalled();
+  }
+);
+
+test.each([
+  '已为你取消销售订单SO-TEST-001。',
+  '已关闭销售订单SO-TEST-001。',
+  'Sales order SO-TEST-001 cancelled successfully.',
+])('an unsupported cancellation completion is not treated as a query fact: %s', (reply) => {
+  expect(hasUnverifiedBusinessWrite(reply)).toBe(true);
+});
+
+test.each([
+  '销售订单当前状态为已取消。',
+  '销售订单当前显示为已关闭状态。',
+  '| 销售订单 | 状态 |\n|---|---|\n| SO-TEST-001 | 已取消 |',
+])('existing cancellation state is still a descriptive query fact: %s', (reply) => {
+  expect(hasUnverifiedBusinessWrite(reply)).toBe(false);
 });
 
 test('a failed stock read stops purchase planning and retains its error', async () => {

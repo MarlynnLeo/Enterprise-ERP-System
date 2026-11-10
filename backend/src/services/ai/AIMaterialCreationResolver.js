@@ -177,16 +177,31 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
     ];
     for (const [field, table, label, display, target] of dependencies) {
       if (!reference[field]) continue;
+      // Existing imports still reference historical inspection methods. Their
+      // undeleted identity can be inherited from this exact reference without
+      // inventing a replacement inspection rule. Explicit selections retain
+      // the active-record requirement, as do the other reference dictionaries.
+      const inheritedInspection =
+        field === 'inspection_method_id' &&
+        !Object.hasOwn(args, 'inspectionMethodId') &&
+        !Object.hasOwn(args, 'inspection_method_id');
       // Tables and field names are from the fixed list above, never tool input.
       const [rows] = await connection.query(
-        `SELECT * FROM ${table} WHERE id = ? AND status = 1${suffix}`,
+        `SELECT * FROM ${table} WHERE id = ?${inheritedInspection ? '' : ' AND status = 1'}${suffix}`,
         [reference[field]]
       );
-      if (rows.length !== 1 || rows[0].deleted_at != null)
+      if (
+        rows.length !== 1 ||
+        rows[0].deleted_at != null ||
+        (inheritedInspection && ![0, 1].includes(Number(rows[0].status)))
+      )
         invalid(`参考物料的${label}不存在或已停用，请先维护基础资料`);
       snapshot[display] = rows[0];
       materialDefinition[target] = rows[0].id;
       presentation[display] = rows[0].name;
+      if (inheritedInspection && Number(rows[0].status) === 0) {
+        presentation.inspectionMethodWarning = `沿用参考物料【${reference.code}】的历史检验方式【${rows[0].name}】（已停用），未改变原检验规则，请核对该档案的检验设置`;
+      }
       if (field === 'category_id') {
         if (Number(rows[0].level) < 2 || !rows[0].parent_id) {
           invalid('参考物料须归属具体的二级或下级分类，请先维护物料分类');

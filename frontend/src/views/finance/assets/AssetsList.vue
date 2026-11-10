@@ -79,148 +79,147 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>固定资产序时台账</strong>
-          <span class="journal-hint">序时管理固定资产卡片与生命周期变动，单击选中行，双击查看资产详情并办理业务</span>
+          <TableInteractionHelp content="序时管理固定资产卡片与生命周期变动，单击选中行，双击查看资产详情并办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            type="primary"
-            size="small"
-            :icon="Plus"
-            v-permission="'finance:assets:create'"
-            @click="showAddDialog"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              type="primary"
+              size="small"
+              :icon="Plus"
+              v-permission="'finance:assets:create'"
+              @click="showAddDialog"
+            >
+              新增资产
+            </el-button>
+            <el-button
+              size="small"
+              :disabled="!selectedAsset"
+              @click="goToDetail(selectedAsset.id)"
+            >
+              查看详情
+            </el-button>
+            <el-button
+              v-if="selectedAsset && !isDisposed(selectedAsset.status) && selectedAsset.auditStatus !== 'approved'"
+              v-permission="'finance:assets:update'"
+              size="small"
+              type="warning"
+              plain
+              :icon="Edit"
+              @click="handleEdit(selectedAsset)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="selectedAsset && selectedAsset.auditStatus !== 'approved' && !isDisposed(selectedAsset.status)"
+              v-permission="'finance:assets:update'"
+              :loading="auditLoading"
+              size="small"
+              type="success"
+              plain
+              :icon="Check"
+              @click="handleAudit(selectedAsset, 'approve')"
+            >
+              审核
+            </el-button>
+            <el-button
+              v-if="selectedAsset && canUnauditAsset(selectedAsset)"
+              v-permission="'finance:assets:update'"
+              :loading="auditLoading"
+              size="small"
+              type="info"
+              plain
+              @click="handleMoreCommand('unaudit', selectedAsset)"
+            >
+              反审核
+            </el-button>
+            <el-button
+              v-if="selectedAsset && canImpairAsset(selectedAsset)"
+              v-permission="'finance:assets:update'"
+              size="small"
+              type="danger"
+              plain
+              @click="handleMoreCommand('impairment', selectedAsset)"
+            >
+              资产减值
+            </el-button>
+            <el-button
+              v-if="selectedAsset && canFinanceOperateAsset(selectedAsset)"
+              v-permission="'finance:assets:update'"
+              size="small"
+              type="primary"
+              plain
+              @click="handleMoreCommand('transfer', selectedAsset)"
+            >
+              资产调拨
+            </el-button>
+            <el-button
+              v-if="selectedAsset && canFinanceOperateAsset(selectedAsset)"
+              v-permission="'finance:assets:update'"
+              size="small"
+              type="warning"
+              plain
+              @click="handleMoreCommand('split', selectedAsset)"
+            >
+              资产拆分
+            </el-button>
+            <el-button
+              v-if="selectedAsset && canFinanceOperateAsset(selectedAsset)"
+              v-permission="'finance:assets:execute'"
+              size="small"
+              type="danger"
+              plain
+              @click="handleMoreCommand('dispose', selectedAsset)"
+            >
+              资产处置
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadAssets"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadAssets"
+            :loading="loading || mutationBusy"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新增资产
-          </el-button>
-          <el-button
-            size="small"
-            :disabled="!selectedAsset"
-            @click="goToDetail(selectedAsset.id)"
-          >
-            查看详情
-          </el-button>
-          <el-button
-            v-if="selectedAsset && !isDisposed(selectedAsset.status) && selectedAsset.auditStatus !== 'approved'"
-            v-permission="'finance:assets:update'"
-            size="small"
-            type="warning"
-            plain
-            :icon="Edit"
-            @click="handleEdit(selectedAsset)"
-          >
-            编辑
-          </el-button>
-          <el-button
-            v-if="selectedAsset && selectedAsset.auditStatus !== 'approved' && !isDisposed(selectedAsset.status)"
-            v-permission="'finance:assets:update'"
-            :loading="auditLoading"
-            size="small"
-            type="success"
-            plain
-            :icon="Check"
-            @click="handleAudit(selectedAsset, 'approve')"
-          >
-            审核
-          </el-button>
-          <el-button
-            v-if="selectedAsset && canUnauditAsset(selectedAsset)"
-            v-permission="'finance:assets:update'"
-            :loading="auditLoading"
-            size="small"
-            type="info"
-            plain
-            @click="handleMoreCommand('unaudit', selectedAsset)"
-          >
-            反审核
-          </el-button>
-          <el-button
-            v-if="selectedAsset && canImpairAsset(selectedAsset)"
-            v-permission="'finance:assets:update'"
-            size="small"
-            type="danger"
-            plain
-            @click="handleMoreCommand('impairment', selectedAsset)"
-          >
-            资产减值
-          </el-button>
-          <el-button
-            v-if="selectedAsset && canFinanceOperateAsset(selectedAsset)"
-            v-permission="'finance:assets:update'"
-            size="small"
-            type="primary"
-            plain
-            @click="handleMoreCommand('transfer', selectedAsset)"
-          >
-            资产调拨
-          </el-button>
-          <el-button
-            v-if="selectedAsset && canFinanceOperateAsset(selectedAsset)"
-            v-permission="'finance:assets:update'"
-            size="small"
-            type="warning"
-            plain
-            @click="handleMoreCommand('split', selectedAsset)"
-          >
-            资产拆分
-          </el-button>
-          <el-button
-            v-if="selectedAsset && canFinanceOperateAsset(selectedAsset)"
-            v-permission="'finance:assets:execute'"
-            size="small"
-            type="danger"
-            plain
-            @click="handleMoreCommand('dispose', selectedAsset)"
-          >
-            资产处置
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadAssets"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || mutationBusy) || busy" @click="loadAssets">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadAssets"
-          :loading="loading || mutationBusy"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || mutationBusy) || busy" @click="loadAssets">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedAsset">
+            <span>已选资产：<strong>{{ selectedAsset.assetCode }}</strong></span>
+            <span>名称：<strong>{{ selectedAsset.assetName }}</strong></span>
+            <span>类别：{{ selectedAsset.categoryName || '-' }}</span>
+            <span>原值：<strong>{{ formatCurrency(selectedAsset.originalValue) }}</strong></span>
+            <span>净值：<strong class="value-text">{{ formatCurrency(selectedAsset.netValue) }}</strong></span>
+            <span v-if="selectedAsset.department">部门：{{ selectedAsset.department }}</span>
+            <span>
+              状态：
+              <el-tag :type="getStatusType(selectedAsset.status)" size="small">
+                {{ getStatusText(selectedAsset.status) }}
+              </el-tag>
+            </span>
+            <span>
+              审核状态：
+              <el-tag :type="selectedAsset.auditStatus === 'approved' ? 'success' : 'info'" size="small">
+                {{ selectedAsset.auditStatus === 'approved' ? '已审核' : '待审核' }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedAsset">
-          <span>已选资产：<strong>{{ selectedAsset.assetCode }}</strong></span>
-          <span>名称：<strong>{{ selectedAsset.assetName }}</strong></span>
-          <span>类别：{{ selectedAsset.categoryName || '-' }}</span>
-          <span>原值：<strong>{{ formatCurrency(selectedAsset.originalValue) }}</strong></span>
-          <span>净值：<strong class="value-text">{{ formatCurrency(selectedAsset.netValue) }}</strong></span>
-          <span v-if="selectedAsset.department">部门：{{ selectedAsset.department }}</span>
-          <span>
-            状态：
-            <el-tag :type="getStatusType(selectedAsset.status)" size="small">
-              {{ getStatusText(selectedAsset.status) }}
-            </el-tag>
-          </span>
-          <span>
-            审核状态：
-            <el-tag :type="selectedAsset.auditStatus === 'approved' ? 'success' : 'info'" size="small">
-              {{ selectedAsset.auditStatus === 'approved' ? '已审核' : '待审核' }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一项固定资产</span>
-        <span class="journal-count">共 {{ total }} 项固定资产</span>
+          <span class="journal-count">共 {{ total }} 项固定资产</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -291,7 +290,6 @@
         <span>本页资产 <strong>{{ pageTotals.count }} 项</strong></span>
         <span>原值合计 <strong>{{ formatCurrency(pageTotals.original) }}</strong></span>
         <span>净值合计 <strong class="value-text">{{ formatCurrency(pageTotals.net) }}</strong></span>
-        <span class="journal-pagination-note">单击行选中资产，双击卡片跳转资产明细台账</span>
       </div>
 
       <!-- 分页 -->
@@ -689,6 +687,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

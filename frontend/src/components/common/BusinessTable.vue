@@ -3,7 +3,7 @@
     <div class="journal-toolbar">
       <div class="journal-heading">
         <strong>{{ title }}</strong>
-        <span class="journal-hint">{{ canOpen() ? '单击选中记录，双击查看详情' : '单击选中记录后操作' }}</span>
+        <TableInteractionHelp :content="canOpen() ? '单击选择记录，双击查看详情；勾选可多选。' : '单击选择记录后操作；勾选可多选。'" />
       </div>
       <div class="journal-actions business-table__toolbar-actions" role="toolbar" :aria-label="`${title}操作`" tabindex="0" @click.stop @dblclick.stop @keydown.stop>
         <ElButton
@@ -32,15 +32,13 @@
           @complete="handleBatchComplete"
         />
       </div>
-    </div>
-
-    <div class="journal-selection" aria-live="polite">
-      <span v-if="selectedRows.length" class="business-table__checked-label">已勾选 <strong>{{ selectedRows.length }}</strong> 条</span>
-      <ElButton v-if="selectedRows.length" size="small" text :disabled="tableBusy" @click="clearCheckedRows">取消选择</ElButton>
-      <span v-if="isBatchMode" class="business-table__selection-label">{{ batchActions.length || $slots['batch-actions'] ? '批量操作仅处理符合条件的勾选记录' : '此列表不提供批量操作，请选择单条记录处理' }}</span>
-      <span v-else-if="actionRow" class="business-table__selection-label" :title="selectedLabel">已选记录：<strong>{{ selectedLabel }}</strong></span>
-      <span v-else-if="!selectedRows.length" class="business-table__selection-label">勾选可多选，单击行选择记录后操作</span>
-      <span class="journal-count">本页 {{ currentRows.length }} 条记录</span>
+      <div class="journal-selection" aria-live="polite">
+        <span v-if="selectedRows.length" class="business-table__checked-label">已勾选 <strong>{{ selectedRows.length }}</strong> 条</span>
+        <ElButton v-if="selectedRows.length" size="small" text :disabled="tableBusy" @click="clearCheckedRows">取消选择</ElButton>
+        <span v-if="isBatchMode" class="business-table__selection-label" :title="batchSelectionHint()">{{ batchSelectionHint() }}</span>
+        <span v-else-if="actionRow" class="business-table__selection-label" :title="selectedLabel">已选记录：<strong>{{ selectedLabel }}</strong></span>
+        <span class="journal-count">本页 {{ currentRows.length }} 条记录</span>
+      </div>
     </div>
 
     <ElTable
@@ -75,6 +73,7 @@ import { View } from '@element-plus/icons-vue'
 import { isOperationRowClick } from '@/utils/tableRowView'
 import { useJournalTableFit } from '@/plugins/journalTableFit'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -154,6 +153,8 @@ const selectedIndex = computed(() => selectedKey.value === noSelection
   : currentRows.value.findIndex(row => tableRowKey(row) === selectedKey.value))
 const selectedRow = computed(() => currentRows.value[selectedIndex.value] || null)
 const isBatchMode = computed(() => selectedRows.value.length > 1)
+const batchSelectionHint = () => props.batchActions.length || slots['batch-actions']
+  ? '批量操作仅处理符合条件的勾选记录' : '此列表不提供批量操作，请选择单条记录处理'
 const actionRow = computed(() => selectedRows.value.length === 1 ? selectedRows.value[0] : selectedRow.value)
 const actionIndex = computed(() => actionRow.value ? currentRows.value.indexOf(actionRow.value) : -1)
 const selectedLabel = computed(() => {
@@ -430,7 +431,10 @@ defineExpose(publicApi)
   flex-shrink: 0;
 }
 
-.business-table > .journal-selection {
+.business-table > .journal-toolbar > .journal-selection {
+  flex: 0 1 auto;
+  max-width: 50%;
+  min-width: 0;
   flex-wrap: nowrap;
   line-height: 20px;
 }
@@ -444,5 +448,10 @@ defineExpose(publicApi)
 
 .business-table .journal-count {
   flex-shrink: 0;
+}
+
+.business-table .business-table__checked-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 </style>

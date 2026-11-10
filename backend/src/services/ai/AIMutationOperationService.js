@@ -300,13 +300,16 @@ class AIMutationOperationService {
         // The request may end while COMMIT is awaiting its acknowledgement.
         // Keep the ID available before that wait, without exposing credentials.
         const notify = request.onMutationPrepared || request.req?.onMutationPrepared;
-        notify?.({
-          operationId: id,
-          tool: toolName,
-          args: targets.args,
-          targetRoute: targets.targetRoute,
-          targetName: targets.targetName,
-        });
+        await notify?.(
+          {
+            operationId: id,
+            tool: toolName,
+            args: targets.args,
+            targetRoute: targets.targetRoute,
+            targetName: targets.targetName,
+          },
+          connection
+        );
       }
       commitAttempted = true;
       await connection.commit();

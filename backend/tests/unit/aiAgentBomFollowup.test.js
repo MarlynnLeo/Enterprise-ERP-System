@@ -205,6 +205,218 @@ test('the model reads the created draft, queries an applicable component, and pe
   });
 });
 
+test('the exact created-BOM replacement request can refine voltage candidates before its one write', async () => {
+  const oldLamp = {
+    code: 'TEST-LAMP-380',
+    name: '灯座',
+    specs: 'PL380VAC',
+    quantity: 1,
+    unit: '个',
+  };
+  const newLamp = {
+    id: 18001,
+    code: 'TEST-LAMP-440',
+    name: '灯座',
+    specs: 'PL440VAC',
+    quantity: 1,
+    unit: '个',
+  };
+  bom.queryBomDetails.mockImplementation(async () => {
+    events.push('read-bom');
+    return {
+      success: true,
+      type: 'bom_details',
+      data: {
+        ...context,
+        status: 1,
+        bomStatus: 'draft',
+        isDraft: true,
+        totalItems: 1,
+        items: [{ ...oldLamp, materialCode: oldLamp.code, baseQuantity: 1, unitQuantity: 1 }],
+      },
+    };
+  });
+  materials.getAllMaterials.mockImplementation(async (_req, res) => {
+    events.push('read-materials');
+    res.json({ success: true, data: [newLamp], pagination: { total: 1, page: 1, pageSize: 8 } });
+  });
+  mutations.execute.mockImplementation(async () => {
+    events.push('write');
+    const result = receipt();
+    return {
+      ...result,
+      message: '灯座已替换并保存为BOM草稿',
+      data: {
+        ...result.data,
+        oldMaterials: [oldLamp],
+        newMaterial: newLamp,
+        finalQuantity: 1,
+        replacedCount: 1,
+        replacementGroups: [{ remark: 'line:1', quantity: 1, unit: '个' }],
+      },
+    };
+  });
+  const replacementArgs = {
+    productKeyword: product.code,
+    oldMaterialKeyword: oldLamp.code,
+    newMaterialKeyword: newLamp.code,
+  };
+  client.createChatCompletion
+    .mockResolvedValueOnce(planned(call('query_materials', { keyword: '440VAC' })))
+    .mockResolvedValueOnce(
+      planned(call('query_product_bom_details', { productKeyword: product.code, bomId: 5127 }))
+    )
+    .mockResolvedValueOnce(planned(call('query_materials', { keyword: '灯座 440VAC' })))
+    .mockResolvedValueOnce(planned(call('replace_bom_material', replacementArgs)))
+    .mockResolvedValueOnce({
+      content: '灯座已替换为440VAC灯座，用量仍为1个；BOM 5127已保存为待审核草稿。',
+      toolCalls: [],
+    });
+  const response = await Agent.run({
+    userPrompt: '把刚才新增的这个BOM里的灯座换成440VAC的灯座，数量不变',
+    bomConversationContext: context,
+    request,
+  });
+  expect(events).toEqual(['read-materials', 'read-bom', 'read-materials', 'write']);
+  expect(client.createChatCompletion).toHaveBeenCalledTimes(5);
+  for (const [options] of client.createChatCompletion.mock.calls.slice(1, 4)) {
+    expect(options.serviceName).toBe('ERP Agent BOM planning');
+    const offered = options.tools.map((tool) => tool.function.name);
+    expect(offered).toEqual(
+      expect.arrayContaining([
+        'query_product_bom_details',
+        'query_materials',
+        'replace_bom_material',
+      ])
+    );
+    for (const name of ['clone_material_and_bom', 'create_material', 'add_bom_material'])
+      expect(offered).not.toContain(name);
+  }
+  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.execute.mock.calls[0][0]).toBe('replace_bom_material');
+  expect(mutations.execute.mock.calls[0][1]).toEqual({ ...replacementArgs, bomId: 5127 });
+  expect(mutations.execute.mock.calls[0][1]).not.toHaveProperty('quantity');
+  expect(response.toolResult).toMatchObject({
+    executed: true,
+    transactionCommitted: true,
+    data: { bomId: 5127, finalQuantity: 1, approvalStatus: 'unapproved' },
+  });
+});
+
+test.each([
+  '把已经创建的BOM里的嫩黄和嫩蓝踏板换成灰色，数量不变',
+  '把先前新增的BOM里的嫩黄和嫩蓝踏板换成灰色，数量不变',
+  '把创建好的BOM里的嫩黄和嫩蓝踏板换成灰色，数量不变',
+])('existing-object qualifier keeps ordinary BOM query continuation: %s', async (userPrompt) => {
+  client.createChatCompletion
+    .mockResolvedValueOnce(planned(call('query_materials', { keyword: '灰色踏板' })))
+    .mockResolvedValueOnce(
+      planned(call('query_product_bom_details', { productKeyword: product.code }))
+    )
+    .mockResolvedValueOnce(planned(call('replace_bom_material', args)))
+    .mockResolvedValueOnce(summary);
+  const response = await Agent.run({ userPrompt, bomConversationContext: context, request });
+  expect(client.createChatCompletion.mock.calls[1][0].serviceName).toBe('ERP Agent BOM planning');
+  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.execute.mock.calls[0][0]).toBe('replace_bom_material');
+  expect(mutations.execute.mock.calls[0][1]).toEqual({ ...args, bomId: 5127 });
+  expect(response.toolResult.executed).toBe(true);
+});
+
+test.each(['给刚才新增的BOM再新增一个子件', '帮我给先前创建的BOM再添加一个子物料'])(
+  'a real addition to an existing draft retains only BOM addition intent: %s',
+  async (userPrompt) => {
+    const additionArgs = { productKeyword: product.code, materialKeyword: gray.code, quantity: 1 };
+    const result = receipt();
+    mutations.execute.mockResolvedValue({
+      ...result,
+      type: 'bom_material_added',
+      message: '灰色踏板已添加并保存为BOM草稿',
+      data: { ...result.data, material: { ...gray, quantity: 1 }, quantity: 1 },
+    });
+    client.createChatCompletion
+      .mockResolvedValueOnce(
+        planned(call('query_product_bom_details', { productKeyword: product.code }))
+      )
+      .mockResolvedValueOnce(planned(call('query_materials', { keyword: '灰色踏板' })))
+      .mockResolvedValueOnce(planned(call('add_bom_material', additionArgs)))
+      .mockResolvedValueOnce({
+        content: '灰色踏板已添加，用量1个；BOM已保存为待审核草稿。',
+        toolCalls: [],
+      });
+    const response = await Agent.run({ userPrompt, bomConversationContext: context, request });
+    expect(client.createChatCompletion.mock.calls[1][0].serviceName).toBe('ERP Agent BOM planning');
+    const offered = client.createChatCompletion.mock.calls[0][0].tools.map(
+      (tool) => tool.function.name
+    );
+    expect(offered).toContain('add_bom_material');
+    expect(offered).not.toContain('clone_material_and_bom');
+    expect(offered).not.toContain('create_material');
+    expect(mutations.execute).toHaveBeenCalledTimes(1);
+    expect(mutations.execute.mock.calls[0][0]).toBe('add_bom_material');
+    expect(mutations.execute.mock.calls[0][1]).toEqual({ ...additionArgs, bomId: 5127 });
+    expect(response.toolResult.executed).toBe(true);
+  }
+);
+
+test('reading a previously created draft offers no write tool despite creation history', async () => {
+  client.createChatCompletion
+    .mockResolvedValueOnce(
+      planned(call('query_product_bom_details', { productKeyword: product.code, bomId: 5127 }))
+    )
+    .mockResolvedValueOnce({ content: '这是之前创建的BOM草稿及真实子件明细。', toolCalls: [] });
+  await Agent.run({
+    userPrompt: '查询刚才新增的这个BOM及子件',
+    history: [{ role: 'user', content: '新增编码 型号 TEST-17W 440VAC' }],
+    bomConversationContext: context,
+    request,
+  });
+  const offered = client.createChatCompletion.mock.calls[0][0].tools.map(
+    (tool) => tool.function.name
+  );
+  for (const name of [
+    'clone_material_and_bom',
+    'create_material',
+    'add_bom_material',
+    'replace_bom_material',
+  ])
+    expect(offered).not.toContain(name);
+  expect(mutations.execute).not.toHaveBeenCalled();
+});
+
+test('the latest verified BOM context follows historical models when the user says this new code', async () => {
+  client.createChatCompletion
+    .mockResolvedValueOnce(
+      planned(call('query_product_bom_details', { productKeyword: product.code }))
+    )
+    .mockResolvedValueOnce({
+      content: `当前物料 ${product.code} 的BOM为待审核草稿。`,
+      toolCalls: [],
+    });
+  await Agent.run({
+    userPrompt: '现在查看这个新编码的完整BOM明细',
+    history: [
+      { role: 'user', content: '新增另一个成品编码 型号 OLD-25B 48VDC' },
+      { role: 'assistant', content: '此前新建的编码是 OLD-BOM-100，BOM编号99。' },
+    ],
+    bomConversationContext: context,
+    request,
+  });
+
+  const messages = client.createChatCompletion.mock.calls[0][0].messages;
+  const latestContext = messages.findIndex(
+    (message) => message.role === 'system' && message.content.includes(JSON.stringify(context))
+  );
+  const oldModel = messages.findIndex((message) => message.content.includes('OLD-BOM-100'));
+  expect(latestContext).toBeGreaterThan(oldModel);
+  expect(messages[latestContext].content).toContain('这个新编码');
+  expect(messages.at(-1)).toMatchObject({
+    role: 'user',
+    content: '现在查看这个新编码的完整BOM明细',
+  });
+  expect(mutations.execute).not.toHaveBeenCalled();
+});
+
 test('an approved-only lookup failure can be corrected by the model before saving the draft', async () => {
   bom.queryBom.mockResolvedValue({
     success: false,

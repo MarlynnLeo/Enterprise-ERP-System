@@ -67,142 +67,141 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>纳税申报序时台账</strong>
-          <span class="journal-hint">序时管理企业增值税、所得税申报记录与税款缴纳流转，单击行选中申报单办理业务</span>
+          <TableInteractionHelp content="序时管理企业增值税、所得税申报记录与税款缴纳流转。单击行选中申报单，双击查看申报详情并办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            v-permission="'finance:tax:create'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="handleCreate"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              v-permission="'finance:tax:create'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="handleCreate"
+            >
+              新增申报
+            </el-button>
+            <el-button
+              v-if="selectedReturn"
+              size="small"
+              :icon="View"
+              @click="handleView(selectedReturn)"
+            >
+              查看详情
+            </el-button>
+            <el-button
+              v-if="selectedReturn && selectedReturn.status === '草稿'"
+              v-permission="'finance:tax:update'"
+              type="success"
+              plain
+              size="small"
+              :icon="Check"
+              :disabled="operationBusy"
+              @click="handleSubmit(selectedReturn)"
+            >
+              提交申报
+            </el-button>
+            <el-button
+              v-if="selectedReturn && selectedReturn.status === '已申报' && Number(selectedReturn.taxPaid || 0) === 0"
+              v-permission="'finance:tax:update'"
+              type="info"
+              plain
+              size="small"
+              :icon="RefreshLeft"
+              :disabled="operationBusy"
+              @click="handleReopen(selectedReturn)"
+            >
+              撤回申报
+            </el-button>
+            <el-button
+              v-if="selectedReturn && selectedReturn.status === '已申报'"
+              v-permission="'finance:tax:pay'"
+              type="warning"
+              plain
+              size="small"
+              :icon="Money"
+              :disabled="operationBusy || !!getPaymentUnavailableReason(selectedReturn)"
+              :title="getPaymentUnavailableReason(selectedReturn)"
+              @click="handlePay(selectedReturn)"
+            >
+              缴纳税款
+            </el-button>
+            <el-button
+              v-if="selectedReturn && selectedReturn.status === '已缴纳'"
+              v-permission="'finance:tax:pay'"
+              type="danger"
+              plain
+              size="small"
+              :icon="CircleClose"
+              :disabled="operationBusy"
+              @click="handleVoidPayment(selectedReturn)"
+            >
+              作废缴纳
+            </el-button>
+            <el-button
+              v-if="selectedReturn && selectedReturn.status === '草稿'"
+              v-permission="'finance:tax:delete'"
+              type="danger"
+              plain
+              size="small"
+              :icon="Delete"
+              :disabled="operationBusy"
+              @click="handleDelete(selectedReturn)"
+            >
+              删除
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadData"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadData"
+            :loading="loading || operationBusy"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新增申报
-          </el-button>
-          <el-button
-            v-if="selectedReturn"
-            size="small"
-            :icon="View"
-            @click="handleView(selectedReturn)"
-          >
-            查看详情
-          </el-button>
-          <el-button
-            v-if="selectedReturn && selectedReturn.status === '草稿'"
-            v-permission="'finance:tax:update'"
-            type="success"
-            plain
-            size="small"
-            :icon="Check"
-            :disabled="operationBusy"
-            @click="handleSubmit(selectedReturn)"
-          >
-            提交申报
-          </el-button>
-          <el-button
-            v-if="selectedReturn && selectedReturn.status === '已申报' && Number(selectedReturn.taxPaid || 0) === 0"
-            v-permission="'finance:tax:update'"
-            type="info"
-            plain
-            size="small"
-            :icon="RefreshLeft"
-            :disabled="operationBusy"
-            @click="handleReopen(selectedReturn)"
-          >
-            撤回申报
-          </el-button>
-          <el-button
-            v-if="selectedReturn && selectedReturn.status === '已申报'"
-            v-permission="'finance:tax:pay'"
-            type="warning"
-            plain
-            size="small"
-            :icon="Money"
-            :disabled="operationBusy || !!getPaymentUnavailableReason(selectedReturn)"
-            :title="getPaymentUnavailableReason(selectedReturn)"
-            @click="handlePay(selectedReturn)"
-          >
-            缴纳税款
-          </el-button>
-          <el-button
-            v-if="selectedReturn && selectedReturn.status === '已缴纳'"
-            v-permission="'finance:tax:pay'"
-            type="danger"
-            plain
-            size="small"
-            :icon="CircleClose"
-            :disabled="operationBusy"
-            @click="handleVoidPayment(selectedReturn)"
-          >
-            作废缴纳
-          </el-button>
-          <el-button
-            v-if="selectedReturn && selectedReturn.status === '草稿'"
-            v-permission="'finance:tax:delete'"
-            type="danger"
-            plain
-            size="small"
-            :icon="Delete"
-            :disabled="operationBusy"
-            @click="handleDelete(selectedReturn)"
-          >
-            删除
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadData"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || operationBusy) || busy" @click="loadData">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadData"
-          :loading="loading || operationBusy"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || operationBusy) || busy" @click="loadData">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedReturn">
+            <span>期间：<strong>{{ selectedReturn.returnPeriod }}</strong></span>
+            <span>
+              类型：
+              <el-tag :type="getReturnTypeColor(selectedReturn.returnType)" size="small">
+                {{ selectedReturn.returnType }}
+              </el-tag>
+            </span>
+            <span>
+              应纳税额：
+              <strong class="text-danger">
+                {{ formatAmount(selectedReturn.returnType === '增值税' ? selectedReturn.taxPayable : selectedReturn.incomeTaxPayable) }}
+              </strong>
+            </span>
+            <span>已缴税额：<strong class="text-success">{{ formatAmount(selectedReturn.taxPaid || 0) }}</strong></span>
+            <span>缴纳日期：<strong>{{ selectedReturn.paymentDate || '未缴纳' }}</strong></span>
+            <span>
+              状态：
+              <el-tag :type="getStatusType(selectedReturn.status)" size="small">
+                {{ selectedReturn.status }}
+              </el-tag>
+            </span>
+            <span v-if="selectedReturn.status === '已申报' && getPaymentUnavailableReason(selectedReturn)" class="journal-hint text-warning">
+              {{ getPaymentUnavailableReason(selectedReturn) }}
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedReturn">
-          <span>期间：<strong>{{ selectedReturn.returnPeriod }}</strong></span>
-          <span>
-            类型：
-            <el-tag :type="getReturnTypeColor(selectedReturn.returnType)" size="small">
-              {{ selectedReturn.returnType }}
-            </el-tag>
-          </span>
-          <span>
-            应纳税额：
-            <strong class="text-danger">
-              {{ formatAmount(selectedReturn.returnType === '增值税' ? selectedReturn.taxPayable : selectedReturn.incomeTaxPayable) }}
-            </strong>
-          </span>
-          <span>已缴税额：<strong class="text-success">{{ formatAmount(selectedReturn.taxPaid || 0) }}</strong></span>
-          <span>缴纳日期：<strong>{{ selectedReturn.paymentDate || '未缴纳' }}</strong></span>
-          <span>
-            状态：
-            <el-tag :type="getStatusType(selectedReturn.status)" size="small">
-              {{ selectedReturn.status }}
-            </el-tag>
-          </span>
-          <span v-if="selectedReturn.status === '已申报' && getPaymentUnavailableReason(selectedReturn)" class="journal-hint text-warning">
-            {{ getPaymentUnavailableReason(selectedReturn) }}
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一项纳税申报记录办理业务</span>
-        <span class="journal-count">共 {{ pagination.total }} 条申报记录</span>
+          <span class="journal-count">共 {{ pagination.total }} 条申报记录</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -291,7 +290,6 @@
         <span>本页记录 <strong>{{ pageTotals.count }} 条</strong></span>
         <span>应纳税额合计 <strong>{{ formatAmount(pageTotals.totalPayable) }}</strong></span>
         <span>已缴税额合计 <strong>{{ formatAmount(pageTotals.totalPaid) }}</strong></span>
-        <span class="journal-pagination-note">单击行选中申报单，双击查看申报详情并办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -564,6 +562,7 @@
 
 <script setup>
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'

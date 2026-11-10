@@ -57,114 +57,113 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>在建工程序时台账</strong>
-          <span class="journal-hint">序时归集在建工程成本，监控预算执行率并实施资产转固，单击选中行办理业务</span>
+          <TableInteractionHelp content="序时归集在建工程成本，监控预算执行率并实施资产转固。单击行选中工程，双击卡片办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            v-permission="'finance:assets:create'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="handleCreate"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              v-permission="'finance:assets:create'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="handleCreate"
+            >
+              新建在建工程
+            </el-button>
+            <el-button
+              v-if="selectedCIP && selectedCIP.status === '建设中'"
+              v-permission="'finance:assets:update'"
+              type="primary"
+              plain
+              size="small"
+              :icon="Coin"
+              @click="handleAddCost(selectedCIP)"
+            >
+              归集成本
+            </el-button>
+            <el-button
+              v-if="selectedCIP && selectedCIP.status === '建设中'"
+              v-permission="'finance:assets:update'"
+              type="success"
+              plain
+              size="small"
+              :icon="Finished"
+              @click="handleTransfer(selectedCIP)"
+            >
+              转固
+            </el-button>
+            <el-button
+              v-if="selectedCIP && selectedCIP.status === '建设中'"
+              v-permission="'finance:assets:update'"
+              type="warning"
+              plain
+              size="small"
+              :icon="Edit"
+              @click="handleEdit(selectedCIP)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="selectedCIP && selectedCIP.status === '建设中'"
+              v-permission="'finance:assets:delete'"
+              type="danger"
+              plain
+              size="small"
+              :icon="Delete"
+              :disabled="parseFloat(selectedCIP.accumulatedAmount) > 0 || submitting"
+              @click="handleDelete(selectedCIP)"
+            >
+              删除
+            </el-button>
+            <el-button
+              v-if="selectedCIP"
+              size="small"
+              type="primary"
+              plain
+              @click="handleAddCost(selectedCIP)"
+            >
+              成本来源
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadData"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadData"
+            :loading="loading || submitting"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新建在建工程
-          </el-button>
-          <el-button
-            v-if="selectedCIP && selectedCIP.status === '建设中'"
-            v-permission="'finance:assets:update'"
-            type="primary"
-            plain
-            size="small"
-            :icon="Coin"
-            @click="handleAddCost(selectedCIP)"
-          >
-            归集成本
-          </el-button>
-          <el-button
-            v-if="selectedCIP && selectedCIP.status === '建设中'"
-            v-permission="'finance:assets:update'"
-            type="success"
-            plain
-            size="small"
-            :icon="Finished"
-            @click="handleTransfer(selectedCIP)"
-          >
-            转固
-          </el-button>
-          <el-button
-            v-if="selectedCIP && selectedCIP.status === '建设中'"
-            v-permission="'finance:assets:update'"
-            type="warning"
-            plain
-            size="small"
-            :icon="Edit"
-            @click="handleEdit(selectedCIP)"
-          >
-            编辑
-          </el-button>
-          <el-button
-            v-if="selectedCIP && selectedCIP.status === '建设中'"
-            v-permission="'finance:assets:delete'"
-            type="danger"
-            plain
-            size="small"
-            :icon="Delete"
-            :disabled="parseFloat(selectedCIP.accumulatedAmount) > 0 || submitting"
-            @click="handleDelete(selectedCIP)"
-          >
-            删除
-          </el-button>
-          <el-button
-            v-if="selectedCIP"
-            size="small"
-            type="primary"
-            plain
-            @click="handleAddCost(selectedCIP)"
-          >
-            成本来源
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadData"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || submitting) || busy" @click="loadData">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadData"
-          :loading="loading || submitting"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || submitting) || busy" @click="loadData">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedCIP">
+            <span>已选工程：<strong>{{ selectedCIP.projectCode }}</strong></span>
+            <span>名称：<strong>{{ selectedCIP.projectName }}</strong></span>
+            <span>预算：<strong>{{ formatMoney(selectedCIP.budget) }}</strong></span>
+            <span>已归集：<strong class="text-primary">{{ formatMoney(selectedCIP.accumulatedAmount) }}</strong></span>
+            <span>执行率：<strong>{{ getProgressPercent(selectedCIP) }}%</strong></span>
+            <span>
+              状态：
+              <el-tag :type="selectedCIP.status === '建设中' ? 'primary' : 'success'" size="small">
+                {{ selectedCIP.status }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedCIP">
-          <span>已选工程：<strong>{{ selectedCIP.projectCode }}</strong></span>
-          <span>名称：<strong>{{ selectedCIP.projectName }}</strong></span>
-          <span>预算：<strong>{{ formatMoney(selectedCIP.budget) }}</strong></span>
-          <span>已归集：<strong class="text-primary">{{ formatMoney(selectedCIP.accumulatedAmount) }}</strong></span>
-          <span>执行率：<strong>{{ getProgressPercent(selectedCIP) }}%</strong></span>
-          <span>
-            状态：
-            <el-tag :type="selectedCIP.status === '建设中' ? 'primary' : 'success'" size="small">
-              {{ selectedCIP.status }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一项在建工程记录</span>
-        <span class="journal-count">共 {{ pagination.total }} 项在建工程</span>
+          <span class="journal-count">共 {{ pagination.total }} 项在建工程</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -236,7 +235,6 @@
         <span>本页工程 <strong>{{ pageTotals.count }} 项</strong></span>
         <span>预算总计 <strong>{{ formatMoney(pageTotals.budget) }}</strong></span>
         <span>已归集成本 <strong>{{ formatMoney(pageTotals.accumulated) }}</strong></span>
-        <span class="journal-pagination-note">单击行选中工程，双击卡片办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -407,6 +405,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

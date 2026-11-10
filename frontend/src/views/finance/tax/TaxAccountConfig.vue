@@ -43,76 +43,75 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>税务科目配置序时台账</strong>
-          <span class="journal-hint">维护进销项税与总账科目绑定规则，单击选中行办理业务</span>
+          <TableInteractionHelp content="维护进销项税与总账科目绑定规则。单击行选中配置，双击快速打开编辑对话框" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            v-permission="'finance:tax:create'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            :disabled="submitLoading || deletingId !== null || batchBusy" @click="handleAdd"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              v-permission="'finance:tax:create'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              :disabled="submitLoading || deletingId !== null || batchBusy" @click="handleAdd"
+            >
+              新增配置
+            </el-button>
+            <el-button
+              v-if="selectedConfig"
+              v-permission="'finance:tax:update'"
+              size="small"
+              :icon="Edit"
+              :disabled="submitLoading || deletingId !== null" @click="handleEdit(selectedConfig)"
+            >
+              编辑配置
+            </el-button>
+            <el-button
+              v-if="selectedConfig"
+              v-permission="'finance:tax:delete'"
+              type="danger"
+              plain
+              size="small"
+              :icon="Delete"
+              :disabled="submitLoading || deletingId !== null"
+              :loading="deletingId === selectedConfig.id"
+              @click="handleDelete(selectedConfig)"
+            >
+              删除
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadData"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadData"
+            :loading="loading || submitLoading || deletingId !== null"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新增配置
-          </el-button>
-          <el-button
-            v-if="selectedConfig"
-            v-permission="'finance:tax:update'"
-            size="small"
-            :icon="Edit"
-            :disabled="submitLoading || deletingId !== null" @click="handleEdit(selectedConfig)"
-          >
-            编辑配置
-          </el-button>
-          <el-button
-            v-if="selectedConfig"
-            v-permission="'finance:tax:delete'"
-            type="danger"
-            plain
-            size="small"
-            :icon="Delete"
-            :disabled="submitLoading || deletingId !== null"
-            :loading="deletingId === selectedConfig.id"
-            @click="handleDelete(selectedConfig)"
-          >
-            删除
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadData"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || submitLoading || deletingId !== null) || busy" @click="loadData">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadData"
-          :loading="loading || submitLoading || deletingId !== null"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || submitLoading || deletingId !== null) || busy" @click="loadData">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedConfig">
+            <span>配置键：<strong>{{ selectedConfig.configKey }}</strong></span>
+            <span>配置名称：<strong>{{ selectedConfig.configName }}</strong></span>
+            <span>科目代码：<strong>{{ selectedConfig.accountCode || '-' }}</strong></span>
+            <span>科目名称：<strong>{{ selectedConfig.accountName || '-' }}</strong></span>
+            <span>说明：{{ selectedConfig.description || '-' }}</span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedConfig">
-          <span>配置键：<strong>{{ selectedConfig.configKey }}</strong></span>
-          <span>配置名称：<strong>{{ selectedConfig.configName }}</strong></span>
-          <span>科目代码：<strong>{{ selectedConfig.accountCode || '-' }}</strong></span>
-          <span>科目名称：<strong>{{ selectedConfig.accountName || '-' }}</strong></span>
-          <span>说明：{{ selectedConfig.description || '-' }}</span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一条税务科目配置办理业务</span>
-        <span class="journal-count">共 {{ configs.length }} 条规则</span>
+          <span class="journal-count">共 {{ configs.length }} 条规则</span>
+        </div>
       </div>
 
       <!-- 主表格（彻底移除可见操作列） -->
@@ -147,7 +146,6 @@
       <div class="journal-totals">
         <span>当前配置规则：<strong>{{ pageTotals.count }} 项</strong></span>
         <span>已绑定总账科目：<strong>{{ pageTotals.boundCount }} 项</strong></span>
-        <span class="journal-pagination-note">单击行选中配置，双击快速打开编辑对话框</span>
       </div>
     </el-card>
 
@@ -215,6 +213,7 @@
 
 <script setup>
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { getApiErrorMessage } from '@/utils/errorHandler'

@@ -54,6 +54,7 @@ class InventoryAlertService {
         ) stock ON m.id = stock.material_id
         WHERE m.min_stock > 0
           AND m.status = 1
+          AND m.deleted_at IS NULL
           AND (COALESCE(stock.current_quantity, 0) < m.min_stock)
         ORDER BY (m.min_stock - COALESCE(stock.current_quantity, 0)) DESC
       `);

@@ -116,74 +116,74 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>供应商付款序时簿</strong>
-          <span class="journal-hint">单击选中单据，双击查看单据并办理业务</span>
+          <TableInteractionHelp content="单击选中单据，双击查看单据并办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            size="small"
-            :icon="View"
-            :disabled="!selectedPayment || loading"
-            @click="handleViewDetail(selectedPayment)"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              size="small"
+              :icon="View"
+              :disabled="!selectedPayment || loading"
+              @click="handleViewDetail(selectedPayment)"
+            >
+              查看详情
+            </el-button>
+            <el-button
+              v-if="selectedPayment && selectedPayment.status === 'normal'"
+              v-permission="'finance:ap:pay'"
+              size="small"
+              type="warning"
+              @click="handleVoid(selectedPayment)"
+            >
+              作废
+            </el-button>
+            <el-button
+              v-if="selectedPayment && selectedPayment.status === 'normal' && settlementCurrency(selectedPayment) === 'CNY'"
+              v-permission="'finance:ap:view'"
+              size="small"
+              type="success"
+              :icon="Printer"
+              @click="handlePrint(selectedPayment)"
+            >
+              打印
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadPayments"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadPayments"
+            :loading="loading || saveLoading || voidLoading"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            查看详情
-          </el-button>
-          <el-button
-            v-if="selectedPayment && selectedPayment.status === 'normal'"
-            v-permission="'finance:ap:pay'"
-            size="small"
-            type="warning"
-            @click="handleVoid(selectedPayment)"
-          >
-            作废
-          </el-button>
-          <el-button
-            v-if="selectedPayment && selectedPayment.status === 'normal' && settlementCurrency(selectedPayment) === 'CNY'"
-            v-permission="'finance:ap:view'"
-            size="small"
-            type="success"
-            :icon="Printer"
-            @click="handlePrint(selectedPayment)"
-          >
-            打印
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadPayments"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || saveLoading || voidLoading) || busy" @click="loadPayments">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadPayments"
-          :loading="loading || saveLoading || voidLoading"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || saveLoading || voidLoading) || busy" @click="loadPayments">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedPayment">
+            <span>已选付款：<strong>{{ selectedPayment.paymentNumber }}</strong></span>
+            <span>{{ selectedPayment.supplierName }}</span>
+            <el-tag :type="getStatusType(selectedPayment.status)" size="small">
+              {{ getStatusText(selectedPayment.status) }}
+            </el-tag>
+            <span v-if="selectedPayment.invoiceNumber" class="journal-hint">
+              对应发票：{{ selectedPayment.invoiceNumber }}
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedPayment">
-          <span>已选付款：<strong>{{ selectedPayment.paymentNumber }}</strong></span>
-          <span>{{ selectedPayment.supplierName }}</span>
-          <el-tag :type="getStatusType(selectedPayment.status)" size="small">
-            {{ getStatusText(selectedPayment.status) }}
-          </el-tag>
-          <span v-if="selectedPayment.invoiceNumber" class="journal-hint">
-            对应发票：{{ selectedPayment.invoiceNumber }}
-          </span>
-        </template>
-        <span v-else>请单击行选择付款单后快捷操作，或双击行查阅单据</span>
-        <span class="journal-count">本页 {{ paymentList.length }} 条付款记录</span>
+          <span class="journal-count">本页 {{ paymentList.length }} 条付款记录</span>
+        </div>
       </div>
 
       <div class="table-container">
@@ -250,7 +250,6 @@
         <span>本页合计（CNY）</span>
         <span>付款金额 <strong>{{ formatCurrency(pageTotals.amount) }}</strong></span>
         <span>本位币合计 <strong>{{ formatCurrency(pageTotals.baseAmount) }}</strong></span>
-        <span class="journal-pagination-note">单击行选中单据，双击单据查看详情并办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -604,6 +603,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

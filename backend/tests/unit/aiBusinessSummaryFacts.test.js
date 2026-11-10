@@ -172,6 +172,66 @@ test('the full configured-model 4M reply preserves its future business review co
   expect(hasConflictingBusinessSummary(configured4mSummary, configured4mResults)).toBe(false);
 });
 
+test('the executed 4M material cannot be described as 10M in the captured summary', () => {
+  const reply = configured4mSummary.replace(
+    '- **规格型号**：`HRF-HD62YB2-4M YYW`',
+    '- **规格型号**：`HRF-HD62YB2-10M YYW`'
+  );
+  expect(hasConflictingBusinessSummary(reply, configured4mResults)).toBe(true);
+});
+
+test.each([
+  '新编码 105224369 已创建，规格型号为 HRF-HD62YB2-10M YYW。',
+  '物料编码：105224369\n规格型号：“HRF-HD62YB2-10M YYW”。',
+  'New material code 105224369 was created; model: HRF-HD62YB2-10M YYW.',
+  '| 编码 | 规格型号 |\n| --- | --- |\n| 105224369 | HRF-HD62YB2-10M YYW |',
+  '| 来源型号 | 新编码 | 新型号 |\n| --- | --- | --- |\n| HRF-HD62YB2-4M | 105224369 | HRF-HD62YB2-10M YYW |',
+])('only an explicit specification claim for the executed code is compared: %s', (reply) => {
+  expect(hasConflictingBusinessSummary(reply, configured4mResults)).toBe(true);
+});
+
+test.each([
+  '新编码 105224369 已创建，规格型号为 hrf-hd62yb2-4m   yyw。',
+  'New material code 105224369 was created; model: HRF-HD62YB2-4M YYW.',
+  '新编码 105224369 已创建，规格型号为 HRF-HD62YB2-4M YYW；参考模板型号为 HRF-HD62YB2-10M YYW。',
+  '新编码 105224369 已创建。参考编码 105224014 的规格型号为 HRF-HD62YB2-10M。',
+  '新编码 105224369 已创建。参考母件 105224014 的规格型号为 HRF-HD62YB2-10M。',
+  '新编码 105224369 已创建。以后如果需要规格型号为 HRF-HD62YB2-10M YYW，应按业务流程另建型号。',
+  '新编码 105224369 已创建，例如“规格型号为 HRF-HD62YB2-10M YYW”只是说明字段格式。',
+  '新编码 105224369 的规格型号不是 HRF-HD62YB2-10M YYW。',
+  '新编码 105224369 已创建。\n\n### 模板说明\n规格型号为 HRF-HD62YB2-10M YYW。',
+  '### 模板说明\n物料编码：105224369\n规格型号为 HRF-HD62YB2-10M YYW。',
+  '模板规格型号为 HRF-HD62YB2-10M YYW，只是参考说明。',
+  '新编码 105224369 已创建。 Model description: 4M and 10M are available in the series.',
+  '| 新编码 | 规格型号 | 模板型号 |\n| --- | --- | --- |\n| 105224369 | HRF-HD62YB2-4M YYW | HRF-HD62YB2-10M YYW |',
+  '| 新编码 | 规格型号 |\n| --- | --- |\n| 105224369 | “HRF-HD62YB2-4M YYW” |',
+  '| 参考编码 | 参考规格型号 |\n| --- | --- |\n| 105224369 | HRF-HD62YB2-10M YYW |',
+  '| 新编码 | 型号说明 |\n| --- | --- |\n| 105224369 | 同系列有 4M 和 10M 型号 |',
+])('accurate target specifications and template or hypothetical explanations remain: %s', (reply) => {
+  expect(hasConflictingBusinessSummary(reply, configured4mResults)).toBe(false);
+});
+
+test('multiple created codes are compared to their own specifications', () => {
+  const second = structuredClone(configured4mResults[0]);
+  second.result.data.newMaterial.code = '105224370';
+  second.result.data.newMaterial.specs = 'HRF-HD62YB2-10M YYW';
+  const results = [...configured4mResults, second];
+  const correct = '新编码 105224369，规格型号为 HRF-HD62YB2-4M YYW；新编码 105224370，规格型号为 HRF-HD62YB2-10M YYW。';
+  expect(hasConflictingBusinessSummary(correct, results)).toBe(false);
+  expect(
+    hasConflictingBusinessSummary(correct.replace('为 HRF-HD62YB2-4M', '为 HRF-HD62YB2-10M'), results)
+  ).toBe(true);
+});
+
+test('a standalone created material also uses its own receipt specifications', () => {
+  const results = [{
+    tool: 'create_material',
+    result: { success: true, executed: true, data: { code: 'PART-01', specs: 'WIRE-4M' } },
+  }];
+  expect(hasConflictingBusinessSummary('新编码 PART-01，规格型号为 WIRE-4M。', results)).toBe(false);
+  expect(hasConflictingBusinessSummary('新编码 PART-01，规格型号为 WIRE-10M。', results)).toBe(true);
+});
+
 test('a current approval lie is rejected even when later text mentions review afterwards', () => {
   const reply = `${configured4mSummary}\n\n当前 BOM 5125 已审核，审核通过后方可正式生效投产。`;
   expect(hasConflictingBusinessSummary(reply, configured4mResults)).toBe(true);

@@ -43,105 +43,104 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>成本版本序时台账</strong>
-          <span class="journal-hint">管理标准成本计算周期版本，草稿版本完成智能取价后提交审核发布生效</span>
+          <TableInteractionHelp content="管理标准成本计算周期版本；草稿完成智能取价后提交审核，发布后生效。单击选择版本，在操作栏办理智能取价、提交与审核发布" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-radio-group v-model="filterStatus" @change="fetchVersions" size="small">
-            <el-radio-button value="">全部状态</el-radio-button>
-            <el-radio-button value="draft">草稿</el-radio-button>
-            <el-radio-button value="pending">待审核</el-radio-button>
-            <el-radio-button value="active">当前生效</el-radio-button>
-            <el-radio-button value="archived">已归档</el-radio-button>
-          </el-radio-group>
-          <el-button
-            v-permission="'finance:cost:execute'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="openCreateDialog"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-radio-group v-model="filterStatus" @change="fetchVersions" size="small">
+              <el-radio-button value="">全部状态</el-radio-button>
+              <el-radio-button value="draft">草稿</el-radio-button>
+              <el-radio-button value="pending">待审核</el-radio-button>
+              <el-radio-button value="active">当前生效</el-radio-button>
+              <el-radio-button value="archived">已归档</el-radio-button>
+            </el-radio-group>
+            <el-button
+              v-permission="'finance:cost:execute'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="openCreateDialog"
+            >
+              新建版本
+            </el-button>
+            <el-button
+              v-if="selectedVersion && selectedVersion.status === 'draft'"
+              v-permission="'finance:cost:execute'"
+              size="small"
+              type="warning"
+              plain
+              :icon="MagicStick"
+              :loading="operatingId === selectedVersion.id"
+              :disabled="loading || operatingId !== null || saving"
+              @click="handleGenerate(selectedVersion)"
+            >
+              智能取价
+            </el-button>
+            <el-button
+              v-if="selectedVersion && selectedVersion.status === 'draft'"
+              v-permission="'finance:cost:update'"
+              size="small"
+              type="primary"
+              plain
+              :icon="Check"
+              :loading="operatingId === selectedVersion.id"
+              :disabled="loading || operatingId !== null || saving || hasIncompleteCosts(selectedVersion)"
+              @click="handleSubmit(selectedVersion)"
+            >
+              提交审核
+            </el-button>
+            <el-button
+              v-if="selectedVersion && selectedVersion.status === 'pending'"
+              v-permission="'finance:cost:execute'"
+              size="small"
+              type="success"
+              plain
+              :icon="DocumentChecked"
+              :loading="operatingId === selectedVersion.id"
+              :disabled="loading || operatingId !== null || saving || hasIncompleteCosts(selectedVersion)"
+              @click="handleApprove(selectedVersion)"
+            >
+              审核生效
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="fetchVersions"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="fetchVersions"
+            :loading="loading || saving || operatingId !== null"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新建版本
-          </el-button>
-          <el-button
-            v-if="selectedVersion && selectedVersion.status === 'draft'"
-            v-permission="'finance:cost:execute'"
-            size="small"
-            type="warning"
-            plain
-            :icon="MagicStick"
-            :loading="operatingId === selectedVersion.id"
-            :disabled="loading || operatingId !== null || saving"
-            @click="handleGenerate(selectedVersion)"
-          >
-            智能取价
-          </el-button>
-          <el-button
-            v-if="selectedVersion && selectedVersion.status === 'draft'"
-            v-permission="'finance:cost:update'"
-            size="small"
-            type="primary"
-            plain
-            :icon="Check"
-            :loading="operatingId === selectedVersion.id"
-            :disabled="loading || operatingId !== null || saving || hasIncompleteCosts(selectedVersion)"
-            @click="handleSubmit(selectedVersion)"
-          >
-            提交审核
-          </el-button>
-          <el-button
-            v-if="selectedVersion && selectedVersion.status === 'pending'"
-            v-permission="'finance:cost:execute'"
-            size="small"
-            type="success"
-            plain
-            :icon="DocumentChecked"
-            :loading="operatingId === selectedVersion.id"
-            :disabled="loading || operatingId !== null || saving || hasIncompleteCosts(selectedVersion)"
-            @click="handleApprove(selectedVersion)"
-          >
-            审核生效
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="fetchVersions"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || saving || operatingId !== null) || busy" @click="fetchVersions">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="fetchVersions"
-          :loading="loading || saving || operatingId !== null"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || saving || operatingId !== null) || busy" @click="fetchVersions">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedVersion">
+            <span>版本编码：<strong>{{ selectedVersion.versionNo }}</strong></span>
+            <span>版本说明：<strong>{{ selectedVersion.versionName }}</strong></span>
+            <span>计划生效日期：<strong>{{ formatDate(selectedVersion.effectiveDate) }}</strong></span>
+            <span>发起人：<strong>{{ selectedVersion.createdBy || '-' }}</strong></span>
+            <span>
+              状态：
+              <el-tag :type="getStatusType(selectedVersion.status)" effect="dark" size="small">
+                {{ getStatusLabel(selectedVersion.status) }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedVersion">
-          <span>版本编码：<strong>{{ selectedVersion.versionNo }}</strong></span>
-          <span>版本说明：<strong>{{ selectedVersion.versionName }}</strong></span>
-          <span>计划生效日期：<strong>{{ formatDate(selectedVersion.effectiveDate) }}</strong></span>
-          <span>发起人：<strong>{{ selectedVersion.createdBy || '-' }}</strong></span>
-          <span>
-            状态：
-            <el-tag :type="getStatusType(selectedVersion.status)" effect="dark" size="small">
-              {{ getStatusLabel(selectedVersion.status) }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一个成本周期版本办理业务</span>
-        <span class="journal-count">共 {{ pagination.total }} 个版本</span>
+          <span class="journal-count">共 {{ pagination.total }} 个版本</span>
+        </div>
       </div>
 
       <!-- 提示条 -->
@@ -208,7 +207,6 @@
         <span>生效中：<strong>{{ pageTotals.activeCount }} 个</strong></span>
         <span>审核中：<strong>{{ pageTotals.pendingCount }} 个</strong></span>
         <span>草稿中：<strong>{{ pageTotals.draftCount }} 个</strong></span>
-        <span class="journal-pagination-note">单击行选中版本，右上工具栏快捷办理智能取价、提交与审核发布</span>
       </div>
 
       <div class="pagination-container">
@@ -297,6 +295,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

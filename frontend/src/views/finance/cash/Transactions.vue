@@ -211,234 +211,231 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>银行流水序时簿</strong>
-          <span class="journal-hint"
-            >序时记录银行账户收支流水，单击选中行，双击查看详情并办理业务</span
-          >
+          <TableInteractionHelp content="序时记录银行账户收支流水，单击选中行，双击查看详情并办理业务" />
         </div>
-        <div
-          v-if="checkedRows.length < 2 && !batchBusy && !transferBatchBusy"
-          class="journal-actions"
-        >
-          <el-button
-            type="primary"
-            size="small"
-            :icon="Plus"
-            v-permission="'finance:cash:create'"
-            @click="showAddDialog"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div
+            v-if="checkedRows.length < 2 && !batchBusy && !transferBatchBusy"
+            class="journal-actions"
           >
-            新增交易
-          </el-button>
-          <el-button
-            size="small"
-            :disabled="!selectedTransaction"
-            @click="handleView(selectedTransaction)"
-          >
-            查看详情
-          </el-button>
-          <el-button
-            v-if="
-              selectedTransaction &&
-              ['draft', 'rejected'].includes(selectedTransaction.status || 'draft') &&
-              !selectedTransaction.isReconciled
-            "
-            v-permission="'finance:cash:update'"
-            size="small"
-            type="warning"
-            plain
-            :icon="Edit"
-            :disabled="actionPending"
-            @click="handleEdit(selectedTransaction)"
-          >
-            编辑
-          </el-button>
-          <el-button
-            v-if="
-              selectedTransaction &&
-              ['draft', 'rejected'].includes(selectedTransaction.status || 'draft') &&
-              !selectedTransaction.isReconciled
-            "
-            v-permission="'finance:cash:update'"
-            size="small"
-            type="success"
-            plain
-            :icon="Promotion"
-            :disabled="actionPending"
-            @click="submitForAudit(selectedTransaction)"
-          >
-            提交审核
-          </el-button>
-          <el-button
-            v-if="
-              selectedTransaction &&
-              (selectedTransaction.status === 'pending' ||
-                selectedTransaction.status === 'reviewed')
-            "
-            v-permission="'finance:cash:approve'"
-            size="small"
-            type="info"
-            plain
-            :icon="Check"
-            :disabled="actionPending"
-            @click="handleAudit(selectedTransaction)"
-          >
-            审核
-          </el-button>
-          <el-button
-            v-if="canVoidTransaction(selectedTransaction)"
-            v-permission="'finance:cash:approve'"
-            size="small"
-            type="danger"
-            plain
-            :loading="actionPending"
-            @click="voidTransaction(selectedTransaction)"
-          >
-            作废冲销
-          </el-button>
-          <el-button
-            v-if="
-              selectedTransaction &&
-              ['draft', 'rejected'].includes(selectedTransaction.status || 'draft') &&
-              !selectedTransaction.isReconciled
-            "
-            v-permission="'finance:cash:delete'"
-            size="small"
-            type="danger"
-            plain
-            :icon="Delete"
-            :disabled="actionPending"
-            @click="handleDelete(selectedTransaction)"
-          >
-            删除
-          </el-button>
-          <el-button
-            v-permission="'finance:cash:export'"
-            size="small"
-            type="success"
-            plain
-            @click="exportTransactions"
-          >
-            导出
-          </el-button>
-          <el-button
-            v-permission="'finance:cash:create'"
-            size="small"
-            type="warning"
-            plain
-            @click="showImportDialog"
-          >
-            导入
-          </el-button>
-          <el-button
-            v-permission="'finance:cash:view'"
-            size="small"
-            type="primary"
-            plain
-            :icon="Printer"
-            @click="printBankStatement"
-          >
-            打印
-          </el-button>
-          <el-button size="small" :icon="Refresh" :disabled="loading" @click="loadTransactions">
-            刷新
-          </el-button>
-        </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadTransactions"
-          :loading="
-            loading ||
-            actionPending ||
-            saveLoading ||
-            importLoading ||
-            !!transferActionLoading ||
-            transferBatchBusy
-          "
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
+            <el-button
+              type="primary"
+              size="small"
+              :icon="Plus"
+              v-permission="'finance:cash:create'"
+              @click="showAddDialog"
+            >
+              新增交易
+            </el-button>
             <el-button
               size="small"
-              :disabled="
-                loading ||
-                actionPending ||
-                saveLoading ||
-                importLoading ||
-                !!transferActionLoading ||
-                transferBatchBusy ||
-                busy
-              "
-              @click="loadTransactions"
-              >刷新</el-button
+              :disabled="!selectedTransaction"
+              @click="handleView(selectedTransaction)"
             >
-          </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedTransaction">
-          <span
-            >已选单据：<strong>{{
-              selectedTransaction.transactionNumber || `ID:${selectedTransaction.id}`
-            }}</strong></span
-          >
-          <span
-            >账户：<strong>{{ selectedTransaction.accountName || '-' }}</strong></span
-          >
-          <span v-if="selectedTransaction.relatedParty || selectedTransaction.counterparty"
-            >对方：{{ selectedTransaction.relatedParty || selectedTransaction.counterparty }}</span
-          >
-          <span>
-            类型：
-            <el-tag
-              :type="
-                selectedTransaction.type === 'income'
-                  ? 'success'
-                  : selectedTransaction.type === 'expense'
-                    ? 'danger'
-                    : 'info'
+              查看详情
+            </el-button>
+            <el-button
+              v-if="
+                selectedTransaction &&
+                ['draft', 'rejected'].includes(selectedTransaction.status || 'draft') &&
+                !selectedTransaction.isReconciled
               "
+              v-permission="'finance:cash:update'"
               size="small"
+              type="warning"
+              plain
+              :icon="Edit"
+              :disabled="actionPending"
+              @click="handleEdit(selectedTransaction)"
             >
-              {{ getTransactionTypeText(selectedTransaction.type) }}
-            </el-tag>
-          </span>
-          <span>
-            金额：
-            <strong
-              :class="
-                selectedTransaction.type === 'income'
-                  ? 'positive-value'
-                  : selectedTransaction.type === 'expense'
-                    ? 'negative-value'
-                    : ''
+              编辑
+            </el-button>
+            <el-button
+              v-if="
+                selectedTransaction &&
+                ['draft', 'rejected'].includes(selectedTransaction.status || 'draft') &&
+                !selectedTransaction.isReconciled
               "
+              v-permission="'finance:cash:update'"
+              size="small"
+              type="success"
+              plain
+              :icon="Promotion"
+              :disabled="actionPending"
+              @click="submitForAudit(selectedTransaction)"
             >
-              {{ formatCurrency(selectedTransaction.amount) }}
-            </strong>
-          </span>
-          <span>
-            审核状态：
-            <el-tag :type="getAuditStatusType(selectedTransaction.status)" size="small">
-              {{ getAuditStatusText(selectedTransaction.status) }}
-            </el-tag>
-          </span>
-          <span>
-            对账：
-            <el-tag :type="selectedTransaction.isReconciled ? 'success' : 'info'" size="small">
-              {{ selectedTransaction.isReconciled ? '已对账' : '未对账' }}
-            </el-tag>
-          </span>
-          <span v-if="selectedTransaction.relatedInvoiceNumber" class="journal-hint">
-            关联发票：{{ selectedTransaction.relatedInvoiceNumber }}
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一笔银行流水记录</span>
-        <span class="journal-count">共 {{ total }} 笔流水记录</span>
+              提交审核
+            </el-button>
+            <el-button
+              v-if="
+                selectedTransaction &&
+                (selectedTransaction.status === 'pending' ||
+                  selectedTransaction.status === 'reviewed')
+              "
+              v-permission="'finance:cash:approve'"
+              size="small"
+              type="info"
+              plain
+              :icon="Check"
+              :disabled="actionPending"
+              @click="handleAudit(selectedTransaction)"
+            >
+              审核
+            </el-button>
+            <el-button
+              v-if="canVoidTransaction(selectedTransaction)"
+              v-permission="'finance:cash:approve'"
+              size="small"
+              type="danger"
+              plain
+              :loading="actionPending"
+              @click="voidTransaction(selectedTransaction)"
+            >
+              作废冲销
+            </el-button>
+            <el-button
+              v-if="
+                selectedTransaction &&
+                ['draft', 'rejected'].includes(selectedTransaction.status || 'draft') &&
+                !selectedTransaction.isReconciled
+              "
+              v-permission="'finance:cash:delete'"
+              size="small"
+              type="danger"
+              plain
+              :icon="Delete"
+              :disabled="actionPending"
+              @click="handleDelete(selectedTransaction)"
+            >
+              删除
+            </el-button>
+            <el-button
+              v-permission="'finance:cash:export'"
+              size="small"
+              type="success"
+              plain
+              @click="exportTransactions"
+            >
+              导出
+            </el-button>
+            <el-button
+              v-permission="'finance:cash:create'"
+              size="small"
+              type="warning"
+              plain
+              @click="showImportDialog"
+            >
+              导入
+            </el-button>
+            <el-button
+              v-permission="'finance:cash:view'"
+              size="small"
+              type="primary"
+              plain
+              :icon="Printer"
+              @click="printBankStatement"
+            >
+              打印
+            </el-button>
+            <el-button size="small" :icon="Refresh" :disabled="loading" @click="loadTransactions">
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadTransactions"
+            :loading="
+              loading ||
+              actionPending ||
+              saveLoading ||
+              importLoading ||
+              !!transferActionLoading ||
+              transferBatchBusy
+            "
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
+          >
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button
+                size="small"
+                :disabled="
+                  loading ||
+                  actionPending ||
+                  saveLoading ||
+                  importLoading ||
+                  !!transferActionLoading ||
+                  transferBatchBusy ||
+                  busy
+                "
+                @click="loadTransactions"
+                >刷新</el-button
+              >
+            </template>
+          </BatchActionBar>
+        </div>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedTransaction">
+            <span
+              >已选单据：<strong>{{
+                selectedTransaction.transactionNumber || `ID:${selectedTransaction.id}`
+              }}</strong></span
+            >
+            <span
+              >账户：<strong>{{ selectedTransaction.accountName || '-' }}</strong></span
+            >
+            <span v-if="selectedTransaction.relatedParty || selectedTransaction.counterparty"
+              >对方：{{ selectedTransaction.relatedParty || selectedTransaction.counterparty }}</span
+            >
+            <span>
+              类型：
+              <el-tag
+                :type="
+                  selectedTransaction.type === 'income'
+                    ? 'success'
+                    : selectedTransaction.type === 'expense'
+                      ? 'danger'
+                      : 'info'
+                "
+                size="small"
+              >
+                {{ getTransactionTypeText(selectedTransaction.type) }}
+              </el-tag>
+            </span>
+            <span>
+              金额：
+              <strong
+                :class="
+                  selectedTransaction.type === 'income'
+                    ? 'positive-value'
+                    : selectedTransaction.type === 'expense'
+                      ? 'negative-value'
+                      : ''
+                "
+              >
+                {{ formatCurrency(selectedTransaction.amount) }}
+              </strong>
+            </span>
+            <span>
+              审核状态：
+              <el-tag :type="getAuditStatusType(selectedTransaction.status)" size="small">
+                {{ getAuditStatusText(selectedTransaction.status) }}
+              </el-tag>
+            </span>
+            <span>
+              对账：
+              <el-tag :type="selectedTransaction.isReconciled ? 'success' : 'info'" size="small">
+                {{ selectedTransaction.isReconciled ? '已对账' : '未对账' }}
+              </el-tag>
+            </span>
+            <span v-if="selectedTransaction.relatedInvoiceNumber" class="journal-hint">
+              关联发票：{{ selectedTransaction.relatedInvoiceNumber }}
+            </span>
+          </template>
+          <span class="journal-count">共 {{ total }} 笔流水记录</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -560,7 +557,6 @@
         <span
           >本页净额 <strong>{{ formatCurrency(pageTotals.net) }}</strong></span
         >
-        <span class="journal-pagination-note">单击行选中单据，双击单据查看详情并办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -1028,6 +1024,7 @@
   </div>
 </template>
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue';
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection';
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions';

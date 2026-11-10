@@ -47,85 +47,84 @@
           <div class="journal-toolbar">
             <div class="journal-heading">
               <strong>作业定义序时台账</strong>
-              <span class="journal-hint">管理作业成本池与动因分配率，单击选中行办理业务</span>
+              <TableInteractionHelp content="管理作业成本池与动因分配率。单击行选中作业，双击快速打开编辑对话框" />
             </div>
-            <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-              <el-button
-                v-if="canCreateActivity"
-                v-permission="'finance:cost:create'"
-                type="primary"
-                size="small"
-                :icon="Plus"
-                :disabled="saving || deletingId !== null"
-                @click="showAddDialog"
+            <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+              <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+                <el-button
+                  v-if="canCreateActivity"
+                  v-permission="'finance:cost:create'"
+                  type="primary"
+                  size="small"
+                  :icon="Plus"
+                  :disabled="saving || deletingId !== null"
+                  @click="showAddDialog"
+                >
+                  新增作业
+                </el-button>
+                <el-button
+                  v-if="selectedActivity && canUpdateActivity"
+                  v-permission="'finance:cost:update'"
+                  size="small"
+                  :icon="Edit"
+                  :disabled="saving || deletingId !== null"
+                  @click="editActivity(selectedActivity)"
+                >
+                  编辑
+                </el-button>
+                <el-button
+                  v-if="selectedActivity"
+                  v-permission="'finance:cost:delete'"
+                  type="danger"
+                  plain
+                  size="small"
+                  :icon="Delete"
+                  :loading="deletingId === selectedActivity.id"
+                  :disabled="saving"
+                  @click="deleteActivity(selectedActivity)"
+                >
+                  删除
+                </el-button>
+                <el-button
+                  size="small"
+                  :icon="Refresh"
+                  :disabled="loading"
+                  @click="loadActivities"
+                >
+                  刷新
+                </el-button>
+              </div>
+              <BatchActionBar
+                v-show="checkedRows.length > 1"
+                :rows="checkedRows"
+                :actions="batchActions"
+                :refresh="refreshFinanceBatch"
+                :loading="loading || saving || deletingId !== null"
+                @complete="handleBatchComplete"
+                @busy-change="onBatchBusyChange"
               >
-                新增作业
-              </el-button>
-              <el-button
-                v-if="selectedActivity && canUpdateActivity"
-                v-permission="'finance:cost:update'"
-                size="small"
-                :icon="Edit"
-                :disabled="saving || deletingId !== null"
-                @click="editActivity(selectedActivity)"
-              >
-                编辑
-              </el-button>
-              <el-button
-                v-if="selectedActivity"
-                v-permission="'finance:cost:delete'"
-                type="danger"
-                plain
-                size="small"
-                :icon="Delete"
-                :loading="deletingId === selectedActivity.id"
-                :disabled="saving"
-                @click="deleteActivity(selectedActivity)"
-              >
-                删除
-              </el-button>
-              <el-button
-                size="small"
-                :icon="Refresh"
-                :disabled="loading"
-                @click="loadActivities"
-              >
-                刷新
-              </el-button>
+                <template #default="{ busy }">
+                  <span>已勾选 {{ checkedRows.length }} 条</span>
+                  <el-button size="small" :disabled="(loading || saving || deletingId !== null) || busy" @click="refreshFinanceBatch">刷新</el-button>
+                </template>
+              </BatchActionBar>
             </div>
-            <BatchActionBar
-              v-show="checkedRows.length > 1"
-              :rows="checkedRows"
-              :actions="batchActions"
-              :refresh="refreshFinanceBatch"
-              :loading="loading || saving || deletingId !== null"
-              @complete="handleBatchComplete"
-              @busy-change="onBatchBusyChange"
-            >
-              <template #default="{ busy }">
-                <span>已勾选 {{ checkedRows.length }} 条</span>
-                <el-button size="small" :disabled="(loading || saving || deletingId !== null) || busy" @click="refreshFinanceBatch">刷新</el-button>
+            <div tabindex="0" class="journal-selection" aria-live="polite">
+              <template v-if="selectedActivity">
+                <span>作业编码：<strong>{{ selectedActivity.code }}</strong></span>
+                <span>作业名称：<strong>{{ selectedActivity.name }}</strong></span>
+                <span>成本池：<strong>{{ formatCurrency(selectedActivity.costPool) }}</strong></span>
+                <span>成本动因：<strong>{{ getDriverTypeLabel(selectedActivity.costDriverType) }}</strong></span>
+                <span>分配率：<strong>{{ selectedActivity.driverRate }}</strong></span>
+                <span>
+                  状态：
+                  <el-tag :type="String(selectedActivity.status) === '1' ? 'success' : 'info'" size="small">
+                    {{ String(selectedActivity.status) === '1' ? '启用' : '禁用' }}
+                  </el-tag>
+                </span>
               </template>
-            </BatchActionBar>
-          </div>
-
-          <!-- 单据选中指示条 -->
-          <div class="journal-selection" aria-live="polite">
-            <template v-if="selectedActivity">
-              <span>作业编码：<strong>{{ selectedActivity.code }}</strong></span>
-              <span>作业名称：<strong>{{ selectedActivity.name }}</strong></span>
-              <span>成本池：<strong>{{ formatCurrency(selectedActivity.costPool) }}</strong></span>
-              <span>成本动因：<strong>{{ getDriverTypeLabel(selectedActivity.costDriverType) }}</strong></span>
-              <span>分配率：<strong>{{ selectedActivity.driverRate }}</strong></span>
-              <span>
-                状态：
-                <el-tag :type="String(selectedActivity.status) === '1' ? 'success' : 'info'" size="small">
-                  {{ String(selectedActivity.status) === '1' ? '启用' : '禁用' }}
-                </el-tag>
-              </span>
-            </template>
-            <span v-else class="journal-hint">请从下方表格中选择一个作业办理业务</span>
-            <span class="journal-count">共 {{ activityList.length }} 个作业</span>
+              <span class="journal-count">共 {{ activityList.length }} 个作业</span>
+            </div>
           </div>
 
           <!-- 主表格（彻底移除可见操作列） -->
@@ -180,7 +179,6 @@
           <div class="journal-totals">
             <span>当前作业总数：<strong>{{ pageTotals.count }} 个</strong></span>
             <span>成本池总额：<strong>{{ formatCurrency(pageTotals.costPool) }}</strong></span>
-            <span class="journal-pagination-note">单击行选中作业，双击快速打开编辑对话框</span>
           </div>
         </el-tab-pane>
 
@@ -273,6 +271,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

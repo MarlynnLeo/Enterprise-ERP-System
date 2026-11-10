@@ -72,105 +72,104 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>会计期间序时台账</strong>
-          <span class="journal-hint">维护会计年度与核算期间状态，控制凭证记账与关账权限，单击行选中期间办理业务</span>
+          <TableInteractionHelp content="维护会计年度与核算期间状态，控制凭证记账与关账权限。单击行选中会计期间，双击快速办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            v-permission="'finance:periods:create'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="showBatchDialog"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              v-permission="'finance:periods:create'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="showBatchDialog"
+            >
+              批量生成年度期间
+            </el-button>
+            <el-button
+              v-permission="'finance:periods:create'"
+              size="small"
+              :icon="Plus"
+              @click="showAddDialog"
+            >
+              新增单个期间
+            </el-button>
+            <el-button
+              v-if="selectedPeriod && isOpenPeriod(selectedPeriod)"
+              v-permission="'finance:periods:update'"
+              type="warning"
+              plain
+              size="small"
+              :icon="Edit"
+              @click="handleEdit(selectedPeriod)"
+            >
+              编辑期间
+            </el-button>
+            <el-button
+              v-if="selectedPeriod && isOpenPeriod(selectedPeriod)"
+              v-permission="'finance:closing:execute'"
+              type="danger"
+              plain
+              size="small"
+              :icon="Lock"
+              @click="handleClose(selectedPeriod)"
+            >
+              关闭期间
+            </el-button>
+            <el-button
+              v-if="selectedPeriod && selectedPeriod.isClosed"
+              v-permission="'finance:closing:execute'"
+              type="success"
+              plain
+              size="small"
+              :icon="Unlock"
+              :loading="reopeningId === selectedPeriod.id"
+              :disabled="loading || reopeningId !== null || saveLoading"
+              @click="handleReopen(selectedPeriod)"
+            >
+              重新开启
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadPeriods"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadPeriods"
+            :loading="loading || saveLoading || reopeningId !== null"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            批量生成年度期间
-          </el-button>
-          <el-button
-            v-permission="'finance:periods:create'"
-            size="small"
-            :icon="Plus"
-            @click="showAddDialog"
-          >
-            新增单个期间
-          </el-button>
-          <el-button
-            v-if="selectedPeriod && isOpenPeriod(selectedPeriod)"
-            v-permission="'finance:periods:update'"
-            type="warning"
-            plain
-            size="small"
-            :icon="Edit"
-            @click="handleEdit(selectedPeriod)"
-          >
-            编辑期间
-          </el-button>
-          <el-button
-            v-if="selectedPeriod && isOpenPeriod(selectedPeriod)"
-            v-permission="'finance:closing:execute'"
-            type="danger"
-            plain
-            size="small"
-            :icon="Lock"
-            @click="handleClose(selectedPeriod)"
-          >
-            关闭期间
-          </el-button>
-          <el-button
-            v-if="selectedPeriod && selectedPeriod.isClosed"
-            v-permission="'finance:closing:execute'"
-            type="success"
-            plain
-            size="small"
-            :icon="Unlock"
-            :loading="reopeningId === selectedPeriod.id"
-            :disabled="loading || reopeningId !== null || saveLoading"
-            @click="handleReopen(selectedPeriod)"
-          >
-            重新开启
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadPeriods"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || saveLoading || reopeningId !== null) || busy" @click="loadPeriods">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadPeriods"
-          :loading="loading || saveLoading || reopeningId !== null"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || saveLoading || reopeningId !== null) || busy" @click="loadPeriods">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedPeriod">
+            <span>已选期间：<strong>{{ selectedPeriod.periodName }}</strong></span>
+            <span>财政年度：<strong>{{ selectedPeriod.fiscalYear }}</strong></span>
+            <span>
+              范围：
+              <strong>{{ formatDate(selectedPeriod.startDate) }} ~ {{ formatDate(selectedPeriod.endDate) }}</strong>
+            </span>
+            <span>类型：<strong>{{ selectedPeriod.isAdjusting ? '调整期' : '普通期间' }}</strong></span>
+            <span>
+              状态：
+              <el-tag :type="periodStatusType(selectedPeriod)" size="small">
+                {{ periodStatusText(selectedPeriod) }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedPeriod">
-          <span>已选期间：<strong>{{ selectedPeriod.periodName }}</strong></span>
-          <span>财政年度：<strong>{{ selectedPeriod.fiscalYear }}</strong></span>
-          <span>
-            范围：
-            <strong>{{ formatDate(selectedPeriod.startDate) }} ~ {{ formatDate(selectedPeriod.endDate) }}</strong>
-          </span>
-          <span>类型：<strong>{{ selectedPeriod.isAdjusting ? '调整期' : '普通期间' }}</strong></span>
-          <span>
-            状态：
-            <el-tag :type="periodStatusType(selectedPeriod)" size="small">
-              {{ periodStatusText(selectedPeriod) }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一个会计期间办理业务</span>
-        <span class="journal-count">共 {{ total }} 个会计期间</span>
+          <span class="journal-count">共 {{ total }} 个会计期间</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -225,7 +224,6 @@
         <span>本页期间 <strong>{{ pageTotals.count }} 个</strong></span>
         <span>开放期间 <strong>{{ pageTotals.openCount }} 个</strong></span>
         <span>已关闭期间 <strong>{{ pageTotals.closedCount }} 个</strong></span>
-        <span class="journal-pagination-note">单击行选中会计期间，双击快速办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -331,6 +329,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

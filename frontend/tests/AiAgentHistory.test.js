@@ -3,6 +3,7 @@ import { reactive } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { useAiAgentStore } from '@/stores/aiAgent';
 import aiAgentApi from '@/api/aiAgent';
+import { getToolExecutionState } from '@/utils/aiAgentPresentation';
 
 const state = vi.hoisted(() => ({ auth: null, generation: 1 }));
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => state.auth }));
@@ -343,6 +344,61 @@ describe('one server-owned AI timeline', () => {
     expect(store.messages.map((message) => message.content)).toEqual([question.content, answer.content]);
   });
 
+  test.each([true, false])('ignores a late old-generation chat after another device cleared and replaced the timeline (initially loaded: %s)', async (initiallyLoaded) => {
+    const store = useAiAgentStore();
+    if (initiallyLoaded) await store.loadHistory();
+    const pending = deferred();
+    aiAgentApi.chat.mockReturnValueOnce(pending.promise);
+    const sending = store.send('清空前的提问');
+    const clientMessageId = aiAgentApi.chat.mock.calls[0][0].clientMessageId;
+    const newest = [row(83, '新时间线提问', 'user'), row(84, '新时间线回复')];
+    aiAgentApi.getHistory.mockResolvedValueOnce(history(newest, { generation: 2, total: 2 }));
+    await store.loadHistory();
+    pending.resolve({ data: {
+      reply: '清空前的物料结果', historyGeneration: 1,
+      toolUsed: 'create_material', toolResult: {
+        success: true, executed: true, type: 'material_created',
+        data: { id: 17433, code: '105224371', name: '已清空时间线的物料' },
+      },
+      historyMessages: [
+        row(1, '清空前的提问', 'user', { clientMessageId }),
+        row(2, '清空前的物料结果', 'assistant', { clientMessageId }),
+      ],
+    } });
+    await sending;
+    expect(store.messages.map((message) => message.content)).toEqual(newest.map((message) => message.content));
+    expect(store.receiptLogs).toEqual([]);
+    expect(store.currentWorkbenchData).toBeNull();
+    expect(store.loading).toBe(false);
+    expect(aiAgentApi.chat).toHaveBeenCalledTimes(1);
+  });
+
+  test('removes the cleared optimistic question when its old request fails after the first history load observes a new timeline', async () => {
+    const store = useAiAgentStore();
+    const firstHistory = deferred();
+    const oldChat = deferred();
+    aiAgentApi.getHistory.mockReturnValueOnce(firstHistory.promise);
+    aiAgentApi.chat.mockReturnValueOnce(oldChat.promise);
+    const reading = store.loadHistory();
+    const sending = store.send('清空前尚未保存的提问');
+    const newest = [row(83, '新时间线提问', 'user'), row(84, '新时间线回复')];
+    firstHistory.resolve(history(newest, { generation: 2, total: 2 }));
+    await reading;
+    aiAgentApi.getHistory.mockResolvedValueOnce(history(newest, { generation: 2, total: 2 }));
+    oldChat.reject(Object.assign(new Error('旧提问所属历史已清空'), {
+      response: { status: 409, data: { code: 'AI_HISTORY_CLEARED' } },
+    }));
+    await sending;
+    await vi.waitFor(() => expect(store.historyLoading).toBe(false));
+    expect(store.messages.map((message) => message.content)).toEqual(newest.map((message) => message.content));
+    expect(store.receiptLogs).toEqual([]);
+    expect(store.currentWorkbenchData).toBeNull();
+    expect(store.loading).toBe(false);
+    expect(store.historyError).toBe('');
+    expect(aiAgentApi.chat).toHaveBeenCalledTimes(1);
+    expect(aiAgentApi.getHistory).toHaveBeenCalledTimes(2);
+  });
+
   test('does not downgrade a completed reply to a delayed pending history snapshot', async () => {
     const store = useAiAgentStore();
     const pending = deferred();
@@ -364,6 +420,35 @@ describe('one server-owned AI timeline', () => {
     await reading;
     expect(store.messages[1].content).toBe('已完成');
     expect(store.messages[1].pending).toBe(false);
+  });
+
+  test('does not recover an automatic operation while its chat is still pending, then resumes recovery after interruption', async () => {
+    expect(getToolExecutionState([
+      { tool: 'clone_material_and_bom', result: { success: true, executed: true } },
+      { tool: 'clone_material_and_bom', result: { type: 'operation_pending', success: false, executed: false } },
+    ])).toMatchObject({ code: 'processing', label: '处理中' });
+    const store = useAiAgentStore();
+    const active = row(2, 'AI仍在处理这条提问', 'assistant', {
+      pending: true, clientMessageId: B, toolUsed: 'clone_material_and_bom',
+      toolResult: { operationId: A, success: false, executed: false, type: 'operation_recovery' },
+    });
+    aiAgentApi.getHistory.mockResolvedValueOnce(history([active]));
+    aiAgentApi.getOperation.mockResolvedValue({ data: {
+      reply: '物料及BOM草稿已创建', toolUsed: 'clone_material_and_bom', toolResult: {
+        operationId: A, success: true, executed: true, type: 'material_cloned',
+        data: { newMaterial: { id: 17433, code: '105224371' }, bomId: 5127 },
+      },
+    } });
+    await store.loadHistory();
+    await store.restoreOperations();
+    expect(aiAgentApi.getOperation).not.toHaveBeenCalled();
+    expect(store.messages[0].pending).toBe(true);
+    aiAgentApi.getHistory.mockResolvedValueOnce(history([{ ...active, pending: false, failed: true }]));
+    await store.loadHistory();
+    await store.restoreOperations();
+    expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1);
+    expect(store.messages[0].toolResult).toMatchObject({ operationId: A, executed: true });
+    expect(aiAgentApi.chat).not.toHaveBeenCalled();
   });
 
   test('retains a confirmed receipt over a delayed preview, while restricted responses still hide it', async () => {

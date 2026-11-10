@@ -6,6 +6,7 @@ import SalesOutbound from '@/views/sales/SalesOutbound.vue'
 import SalesReturns from '@/views/sales/SalesReturns.vue'
 import SalesExchanges from '@/views/sales/SalesExchanges.vue'
 import SalesQuotations from '@/views/sales/SalesQuotations.vue'
+import PackingLists from '@/views/sales/PackingLists.vue'
 
 const mocks = vi.hoisted(() => ({
   sales: Object.fromEntries([
@@ -14,10 +15,12 @@ const mocks = vi.hoisted(() => ({
     'getReturns', 'getReturnDetails', 'createReturn', 'updateReturn',
     'getExchanges', 'getExchange', 'createExchange', 'updateExchange', 'updateExchangeStatus',
     'getQuotations', 'getQuotation', 'getQuotationStatistics', 'createQuotation', 'updateQuotation',
-    'convertQuotationToOrder', 'createOrder',
+    'convertQuotationToOrder', 'createOrder', 'getPackingLists', 'getPackingList',
+    'createPackingList', 'updatePackingList', 'deletePackingList', 'updatePackingListStatus',
   ].map(name => [name, vi.fn()])),
   inventory: { getMaterialsWithStock: vi.fn() },
-  baseData: { getMaterials: vi.fn() },
+  baseData: { getMaterials: vi.fn(), getCustomers: vi.fn(), getUnits: vi.fn() },
+  validate: vi.fn(),
   message: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   confirm: vi.fn(), push: vi.fn(), creditNote: vi.fn(),
   options: vi.fn(), materialOptions: vi.fn(), materialSearch: vi.fn(), clearCache: vi.fn(),
@@ -55,7 +58,7 @@ const DatePicker = {
 }
 const Form = defineComponent({
   setup(_props, { slots, expose }) {
-    expose({ validate: async callback => { await callback?.(true); return true }, clearValidate() {}, resetFields() {} })
+    expose({ validate: mocks.validate, clearValidate() {}, resetFields() {} })
     return () => h('form', { onSubmit: e => e.preventDefault() }, slots.default?.())
   },
 })
@@ -128,10 +131,21 @@ const quotation = {
   items: [{ productId: 100, productName: '测试物料', quantity: 2, unitPrice: 30.1234, taxPercent: 0 }],
 }
 const copy = value => structuredClone(value)
+const deferred = () => {
+  let resolve
+  const promise = new Promise(done => { resolve = done })
+  return { promise, resolve }
+}
+const packing = {
+  id: 41, packingListNo: 'PK-41', customerCode: 'C-1', customerId: 1, customerName: '测试客户',
+  salesOrderId: 10, salesOrderNo: 'SO-10', orderAmount: 60, packingDate: '2026-09-14',
+  status: 'draft', remark: '', details: [],
+}
 let wrapper
 beforeEach(() => {
   for (const group of [mocks.sales, mocks.inventory, mocks.baseData, mocks.message]) Object.values(group).forEach(fn => fn.mockReset())
   mocks.confirm.mockReset().mockResolvedValue('confirm')
+  mocks.validate.mockReset().mockImplementation(async callback => { await callback?.(true); return true })
   mocks.options.mockReset().mockResolvedValue([])
   mocks.materialOptions.mockReset().mockResolvedValue([])
   mocks.materialSearch.mockReset().mockResolvedValue([])
@@ -145,6 +159,10 @@ beforeEach(() => {
   mocks.sales.getOrders.mockResolvedValue({ data: { list: [{ id: 10, status: 'ready_to_ship' }], total: 1 } })
   mocks.inventory.getMaterialsWithStock.mockResolvedValue({ data: [{ id: 100, stockQuantity: 1234 }] })
   mocks.baseData.getMaterials.mockResolvedValue({ data: { list: [{ id: 101, code: 'P-101', name: '换出商品', unitName: '件', stockQuantity: 400, price: 20, costPrice: 8 }], total: 1 } })
+  mocks.baseData.getCustomers.mockResolvedValue({ data: { list: [], total: 0 } })
+  mocks.baseData.getUnits.mockResolvedValue({ data: { list: [], total: 0 } })
+  mocks.sales.getPackingLists.mockResolvedValue({ data: { list: [copy(packing)], total: 1 } })
+  mocks.sales.getPackingList.mockResolvedValue({ data: copy(packing) })
   mocks.sales.getReturns.mockResolvedValue({ data: { items: [copy(returned)], total: 21, statusStats: { pendingCount: 10, approvedCount: 10, completedCount: 1 } } })
   mocks.sales.getReturnDetails.mockResolvedValue({ data: copy(returned) })
   mocks.sales.getExchanges.mockResolvedValue({ data: { items: [copy(exchange)], total: 30, statusStats: { total: 30, pending: 20, processing: 5, completed: 5 } } })
@@ -201,6 +219,51 @@ describe.each([
 })
 
 describe('销售出库页面回归', () => {
+  test('异步校验期间重复确认只保留一次校验和一次出库提交', async () => {
+    await open(SalesOutbound); await selectRecord(7); await click('编辑')
+    const validation = deferred()
+    mocks.validate.mockImplementationOnce(callback => validation.promise.then(valid => { callback?.(valid); return valid }))
+    const first = wrapper.vm.submitOutbound()
+    const second = wrapper.vm.submitOutbound()
+    const validationCount = mocks.validate.mock.calls.length
+    validation.resolve(true)
+    await Promise.all([first, second])
+    expect(validationCount).toBe(1)
+    expect(mocks.validate).toHaveBeenCalledTimes(1)
+    expect(mocks.sales.updateOutbound).toHaveBeenCalledTimes(1)
+  })
+  test('旧出库校验不能提交后来打开的另一张出库单', async () => {
+    await open(SalesOutbound); await selectRecord(7); await click('编辑')
+    const validation = deferred()
+    mocks.validate.mockImplementationOnce(callback => validation.promise.then(valid => { callback?.(valid); return valid }))
+    const request = wrapper.vm.submitOutbound()
+    wrapper.vm.dialogVisible = false
+    await flushPromises()
+    mocks.sales.getOutbound.mockResolvedValue({ data: { ...copy(outbound), id: 8, outboundNo: 'OUT-8' } })
+    await wrapper.vm.showEditDialog({ id: 8 })
+    validation.resolve(true)
+    await request
+    expect(mocks.sales.updateOutbound).not.toHaveBeenCalled()
+    expect(wrapper.vm.outboundForm.id).toBe(8)
+    expect(wrapper.vm.dialogVisible).toBe(true)
+  })
+  test('旧出库保存回执不能关闭新打开的出库单', async () => {
+    await open(SalesOutbound); await selectRecord(7); await click('编辑')
+    const saved = deferred()
+    mocks.sales.updateOutbound.mockReturnValueOnce(saved.promise)
+    const request = wrapper.vm.submitOutbound()
+    await flushPromises()
+    expect(mocks.sales.updateOutbound.mock.calls[0][0]).toBe(7)
+    wrapper.vm.dialogVisible = false
+    await flushPromises()
+    mocks.sales.getOutbound.mockResolvedValue({ data: { ...copy(outbound), id: 8, outboundNo: 'OUT-8' } })
+    await wrapper.vm.showEditDialog({ id: 8 })
+    saved.resolve({ data: { id: 7 } })
+    await request
+    expect(wrapper.vm.outboundForm.id).toBe(8)
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    expect(mocks.message.success).not.toHaveBeenCalled()
+  })
   test('编辑保留来源、四位单价，加载真实库存且数量可以增加', async () => {
     await open(SalesOutbound)
     expect(wrapper.find('.business-table__actions').exists()).toBe(false)
@@ -230,6 +293,43 @@ describe('销售出库页面回归', () => {
     await click('开始处理')
     expect(mocks.sales.updateOutbound).toHaveBeenCalledWith(7, { status: 'processing' })
     expect(mocks.sales.getOutboundStats).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('装箱单提交生命周期', () => {
+  test('关闭后重开的装箱单不能被旧校验保存', async () => {
+    await open(PackingLists)
+    await wrapper.vm.handleEdit({ id: 41 })
+    const validation = deferred()
+    mocks.validate.mockImplementationOnce(() => validation.promise)
+    const request = wrapper.vm.handleSubmit()
+    wrapper.vm.dialogVisible = false
+    await flushPromises()
+    mocks.sales.getPackingList.mockResolvedValue({ data: { ...copy(packing), id: 42, packingListNo: 'PK-42' } })
+    await wrapper.vm.handleEdit({ id: 42 })
+    validation.resolve(true)
+    await request
+    expect(mocks.sales.updatePackingList).not.toHaveBeenCalled()
+    expect(wrapper.vm.form.id).toBe(42)
+    expect(wrapper.vm.dialogVisible).toBe(true)
+  })
+  test('旧装箱单保存回执不能关闭新打开的装箱单', async () => {
+    await open(PackingLists)
+    await wrapper.vm.handleEdit({ id: 41 })
+    const saved = deferred()
+    mocks.sales.updatePackingList.mockReturnValueOnce(saved.promise)
+    const request = wrapper.vm.handleSubmit()
+    await flushPromises()
+    expect(mocks.sales.updatePackingList.mock.calls[0][0]).toBe(41)
+    wrapper.vm.dialogVisible = false
+    await flushPromises()
+    mocks.sales.getPackingList.mockResolvedValue({ data: { ...copy(packing), id: 42, packingListNo: 'PK-42' } })
+    await wrapper.vm.handleEdit({ id: 42 })
+    saved.resolve({ data: { id: 41 } })
+    await request
+    expect(wrapper.vm.form.id).toBe(42)
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    expect(mocks.message.success).not.toHaveBeenCalled()
   })
 })
 

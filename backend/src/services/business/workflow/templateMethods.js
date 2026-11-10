@@ -3,7 +3,14 @@
  */
 
 const runtime = require('./runtime');
-const { pool, softDelete, parsePagination, appendPaginationSQL } = runtime;
+const {
+  pool,
+  softDelete,
+  parsePagination,
+  appendPaginationSQL,
+  releaseTransactionConnection,
+  rollbackWorkflowTransaction,
+} = runtime;
 
 module.exports = {
   /** 获取工作流模板列表 */
@@ -68,6 +75,7 @@ module.exports = {
   async createTemplate(data, userId) {
     this._validateTemplateData(data);
     const conn = await pool.getConnection();
+    let discardConnection = false;
     try {
       await conn.beginTransaction();
 
@@ -104,10 +112,13 @@ module.exports = {
       await conn.commit();
       return this.getTemplateById(templateId);
     } catch (err) {
-      await conn.rollback();
+      discardConnection = await rollbackWorkflowTransaction(conn);
       throw err;
     } finally {
-      conn.release();
+      await releaseTransactionConnection(conn, {
+        discard: discardConnection,
+        logContext: '工作流模板创建事务',
+      });
     }
   },
 
@@ -115,6 +126,7 @@ module.exports = {
   async updateTemplate(id, data, userId) {
     this._validateTemplateData(data, { requireCode: false });
     const conn = await pool.getConnection();
+    let discardConnection = false;
     try {
       await conn.beginTransaction();
 
@@ -159,10 +171,13 @@ module.exports = {
       await conn.commit();
       return this.getTemplateById(newTemplateId);
     } catch (err) {
-      await conn.rollback();
+      discardConnection = await rollbackWorkflowTransaction(conn);
       throw err;
     } finally {
-      conn.release();
+      await releaseTransactionConnection(conn, {
+        discard: discardConnection,
+        logContext: '工作流模板更新事务',
+      });
     }
   },
 

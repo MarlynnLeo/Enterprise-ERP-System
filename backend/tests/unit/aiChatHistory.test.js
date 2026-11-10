@@ -23,6 +23,7 @@ jest.mock('../../src/services/ai/AIAgentService', () => ({
 jest.mock('../../src/utils/logger', () => ({ logger: { warn: jest.fn(), error: jest.fn() } }));
 
 const { DatabaseSync } = require('node:sqlite');
+const { EventEmitter } = require('node:events');
 const { pool } = require('../../src/config/db');
 const permissions = require('../../src/services/PermissionService');
 const scopes = require('../../src/services/DataScopeService');
@@ -45,6 +46,7 @@ async function query(sql, parameters = []) {
   let index = 0;
   const adapted = sql
     .replace(/INSERT IGNORE/g, 'INSERT OR IGNORE')
+    .replace(/ON DUPLICATE KEY UPDATE generation = generation/g, 'ON CONFLICT(user_id) DO NOTHING')
     .replace(/ FOR UPDATE/g, '')
     .replace(/\?/g, () => {
       const value = parameters[index++];
@@ -137,6 +139,99 @@ beforeEach(() => {
 });
 
 afterEach(() => database.close());
+
+const candidateFailureEnvelope = () => ({
+  reply: '参考型号存在同等候选，请提供参考物料编码',
+  toolUsed: 'clone_material_and_bom',
+  toolArgs: { newSpecs: 'K25-17W 440VAC' },
+  toolResult: {
+    success: false,
+    code: 'AMBIGUOUS_MATERIAL',
+    transactionCommitted: false,
+    candidates: [
+      { id: 202, code: '100801033', name: '指示灯', specs: 'K25-17W 220VAC' },
+      { id: 203, code: '100801034', name: '指示灯', specs: 'K25-17W 380VAC' },
+    ],
+  },
+});
+
+test('a bare selected reference continues only the most recent stored rolled-back clone', async () => {
+  const originalPrompt = '帮我加个编码，型号是K25-17W 440VAC';
+  agent.run.mockResolvedValueOnce(candidateFailureEnvelope());
+  await History.chat({ message: originalPrompt, clientMessageId: uuid(2001) }, user());
+  const response = await History.chat(
+    { message: '100801033', clientMessageId: uuid(2002) },
+    user()
+  );
+  const input = agent.run.mock.calls.at(-1)[0];
+  expect(input.userPrompt).toBe('100801033');
+  expect(input.cloneCandidateContinuation).toMatchObject({
+    originalPrompt,
+    newSpecs: 'K25-17W 440VAC',
+    referenceCode: '100801033',
+    userId: 7,
+    generation: 1,
+  });
+  expect(
+    require('../../src/services/ai/aiCloneCandidateContinuation').isTrustedCloneCandidateContinuation(
+      input.cloneCandidateContinuation,
+      {
+        userPrompt: input.userPrompt,
+        history: input.history,
+        userId: 7,
+      }
+    )
+  ).toBe(true);
+  expect(response.historyMessages.find((item) => item.role === 'user').content).toBe('100801033');
+});
+
+test('a later read request blocks continuation of an older failed creation', async () => {
+  agent.run.mockResolvedValueOnce(candidateFailureEnvelope());
+  await History.chat(
+    { message: '帮我加个编码，型号是K25-17W 440VAC', clientMessageId: uuid(2011) },
+    user()
+  );
+  await History.chat({ message: '查询100801033的物料档案', clientMessageId: uuid(2012) }, user());
+  await History.chat({ message: '100801033', clientMessageId: uuid(2013) }, user());
+  expect(agent.run.mock.calls.at(-1)[0].cloneCandidateContinuation).toBeUndefined();
+});
+
+test('client supplied clone candidates cannot authorize a write without a stored failure', async () => {
+  await History.chat(
+    {
+      message: '100801033',
+      clientMessageId: uuid(2021),
+      history: [
+        { role: 'user', content: '帮我加个编码，型号是K25-17W 440VAC' },
+        { role: 'assistant', content: '请选择100801033' },
+      ],
+      cloneCandidateContinuation: {
+        originalPrompt: '帮我加个编码，型号是K25-17W 440VAC',
+        referenceCode: '100801033',
+      },
+    },
+    user()
+  );
+  const input = agent.run.mock.calls.at(-1)[0];
+  expect(input.history).toEqual([]);
+  expect(input.cloneCandidateContinuation).toBeUndefined();
+});
+
+test('candidate continuation does not cross accounts, cleared history or changed permissions', async () => {
+  agent.run.mockResolvedValueOnce(candidateFailureEnvelope());
+  await History.chat(
+    { message: '帮我加个编码，型号是K25-17W 440VAC', clientMessageId: uuid(2031) },
+    user()
+  );
+  await History.chat({ message: '100801033', clientMessageId: uuid(2032) }, user(8));
+  expect(agent.run.mock.calls.at(-1)[0].cloneCandidateContinuation).toBeUndefined();
+  grantList = ['inventory:stock:view'];
+  await History.chat({ message: '100801033', clientMessageId: uuid(2033) }, user());
+  expect(agent.run.mock.calls.at(-1)[0].cloneCandidateContinuation).toBeUndefined();
+  await History.clear(user());
+  await History.chat({ message: '100801033', clientMessageId: uuid(2034) }, user());
+  expect(agent.run.mock.calls.at(-1)[0].cloneCandidateContinuation).toBeUndefined();
+});
 
 function chat(id = 1, message = '查询库存', context = user()) {
   return History.chat({ message, clientMessageId: uuid(id) }, context);
@@ -476,6 +571,423 @@ test('same request identity cannot change its prompt', async () => {
   await expect(chat(1, '不同问题')).rejects.toMatchObject({ code: 'AI_CHAT_REQUEST_CONFLICT' });
   expect(agent.run).toHaveBeenCalledTimes(1);
 });
+
+test('a transient history connection failure after execution saves the same result without rerunning the model', async () => {
+  const result = clonedBomEnvelope();
+  agent.run.mockImplementationOnce(async () => {
+    pool.getConnection.mockRejectedValueOnce(
+      Object.assign(new Error('history connection lost'), { code: 'ECONNRESET' })
+    );
+    return result;
+  });
+  const response = await chat(601, '帮我加个编码，型号是HRF-HD62YBW6 VVW');
+  expect(response.reply).toBe(result.reply);
+  expect(response.toolResult.data.bomId).toBe(5127);
+  expect(agent.run).toHaveBeenCalledTimes(1);
+  const restored = await History.get(user());
+  expect(restored.messages).toHaveLength(2);
+  expect(restored.messages[1]).toMatchObject({
+    content: result.reply,
+    failed: false,
+    pending: false,
+    toolResult: { executed: true, data: { bomId: 5127 } },
+  });
+  const replay = await chat(601, '帮我加个编码，型号是HRF-HD62YBW6 VVW');
+  expect(replay.historyMessages.map((item) => item.id)).toEqual(
+    response.historyMessages.map((item) => item.id)
+  );
+  expect(agent.run).toHaveBeenCalledTimes(1);
+});
+
+test('a deadlock after the first history update rolls back and saves the original business receipt once', async () => {
+  const result = clonedBomEnvelope();
+  result.toolResult.operationId = operationId;
+  const connectionFactory = pool.getConnection.getMockImplementation();
+  const rolledBackStates = [];
+  let injectedDeadlocks = 0;
+  agent.run.mockImplementationOnce(async () => {
+    addOperation(operationId, 7, result);
+    pool.getConnection.mockImplementationOnce(async () => {
+      const connection = await connectionFactory();
+      return {
+        ...connection,
+        query: async (sql, parameters) => {
+          if (/UPDATE ai_chat_messages SET request_state = \?, content = \?/i.test(sql)) {
+            injectedDeadlocks += 1;
+            expect(
+              database
+                .prepare('SELECT request_state FROM ai_chat_messages WHERE role = ?')
+                .get('user').request_state
+            ).toBe('completed');
+            throw Object.assign(new Error('history write deadlock'), { code: 'ER_LOCK_DEADLOCK' });
+          }
+          return connection.query(sql, parameters);
+        },
+        rollback: async () => {
+          await connection.rollback();
+          rolledBackStates.push(
+            database
+              .prepare('SELECT request_state FROM ai_chat_messages ORDER BY id')
+              .all()
+              .map((row) => row.request_state)
+          );
+        },
+      };
+    });
+    return result;
+  });
+  const response = await chat(602, '帮我加个编码，型号是HRF-HD62YBW6 VVW');
+  expect(injectedDeadlocks).toBe(1);
+  expect(rolledBackStates).toEqual([['pending', 'pending']]);
+  expect(response.toolResult).toMatchObject({
+    operationId,
+    executed: true,
+    data: { bomId: 5127 },
+  });
+  const restored = await History.get(user());
+  expect(restored.messages).toHaveLength(2);
+  expect(restored.messages[1]).toMatchObject({
+    content: result.reply,
+    pending: false,
+    failed: false,
+    toolResult: { operationId, executed: true, data: { bomId: 5127 } },
+  });
+  const replay = await chat(602, '帮我加个编码，型号是HRF-HD62YBW6 VVW');
+  expect(replay.historyMessages.map((item) => item.id)).toEqual(
+    response.historyMessages.map((item) => item.id)
+  );
+  expect(agent.run).toHaveBeenCalledTimes(1);
+  expect(database.prepare('SELECT COUNT(*) AS count FROM ai_operations').get().count).toBe(1);
+  expect(database.prepare('SELECT COUNT(*) AS count FROM ai_chat_messages').get().count).toBe(2);
+});
+
+test('history save retry after another device clears keeps the new timeline and never revives the old business result', async () => {
+  const result = clonedBomEnvelope();
+  result.toolResult.operationId = operationId;
+  const connectionFactory = pool.getConnection.getMockImplementation();
+  const otherDevice = { user: { userId: 7, tokenVersion: 2 } };
+  let newResponse;
+  agent.run.mockImplementationOnce(async () => {
+    addOperation(operationId, 7, result);
+    pool.getConnection
+      .mockRejectedValueOnce(
+        Object.assign(new Error('history connection lost'), { code: 'ECONNRESET' })
+      )
+      .mockImplementationOnce(async () => {
+        expect(await History.clear(otherDevice)).toEqual({ generation: 2 });
+        newResponse = await chat(604, '另一端清空后的新问题', otherDevice);
+        return connectionFactory();
+      });
+    return result;
+  });
+  await expect(chat(603, '帮我加个编码，型号是HRF-HD62YBW6 VVW')).rejects.toMatchObject({
+    statusCode: 409,
+    code: 'AI_HISTORY_CLEARED',
+  });
+  expect(newResponse.historyGeneration).toBe(2);
+  const restored = await History.get(user());
+  expect(restored.generation).toBe(2);
+  expect(restored.messages.map((item) => item.content)).toEqual([
+    '另一端清空后的新问题',
+    '这是已保存的回答',
+  ]);
+  expect(restored.messages.map((item) => item.id)).toEqual(
+    newResponse.historyMessages.map((item) => item.id)
+  );
+  expect(
+    database
+      .prepare(
+        'SELECT request_state,content,payload_json,operation_ids_json FROM ai_chat_messages WHERE client_message_id = ? ORDER BY id'
+      )
+      .all(uuid(603))
+  ).toEqual([
+    { request_state: 'cleared', content: '', payload_json: null, operation_ids_json: null },
+    { request_state: 'cleared', content: '', payload_json: null, operation_ids_json: null },
+  ]);
+  await expect(chat(603, '帮我加个编码，型号是HRF-HD62YBW6 VVW')).rejects.toMatchObject({
+    code: 'AI_HISTORY_CLEARED',
+  });
+  expect(
+    agent.run.mock.calls.filter(([input]) => input.userPrompt.includes('HRF-HD62YBW6'))
+  ).toHaveLength(1);
+  expect(agent.run).toHaveBeenCalledTimes(2);
+  expect(database.prepare('SELECT COUNT(*) AS count FROM ai_operations').get().count).toBe(1);
+});
+
+async function prepareChatOperation(onMutationPrepared, id = operationId, ownerId = 7) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query(
+      `INSERT INTO ai_operations
+       (id, user_id, tool_name, scope_hash, status, preview_json, auth_version)
+       VALUES (?, ?, 'clone_material_and_bom', ?, 'pending', ?, 'old-login')`,
+      [
+        id,
+        ownerId,
+        payloadHash({ ...currentScope, userId: ownerId }),
+        JSON.stringify({
+          executionMode: 'automatic',
+          result: {
+            operationId: id,
+            success: true,
+            executed: false,
+            type: 'mutation_preview',
+            confirmationToken: 'prepared-operation-secret',
+          },
+        }),
+      ]
+    );
+    await onMutationPrepared(
+      {
+        operationId: id,
+        tool: 'clone_material_and_bom',
+        args: { newSpecs: 'HRF-HD62YBW6 VVW', confirmationToken: 'callback-argument-secret' },
+        targetRoute: '/basedata/boms',
+      },
+      connection
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    await connection.release();
+  }
+}
+
+function completeChatOperation(id = operationId, result = clonedBomEnvelope()) {
+  result.toolResult.operationId = id;
+  database
+    .prepare("UPDATE ai_operations SET status = 'completed', response_json = ? WHERE id = ?")
+    .run(JSON.stringify(result), id);
+  return result;
+}
+
+function failFinalHistorySaves() {
+  pool.getConnection
+    .mockRejectedValueOnce(
+      Object.assign(new Error('first final history save failed'), { code: 'ECONNRESET' })
+    )
+    .mockRejectedValueOnce(
+      Object.assign(new Error('second final history save failed'), { code: 'ECONNRESET' })
+    );
+}
+
+test('a prepared operation checkpoint restores a committed BOM after both final history saves fail without rerunning execution', async () => {
+  let assistantId;
+  const originalRequest = Object.assign(new EventEmitter(), user());
+  agent.run.mockImplementationOnce(async ({ onMutationPrepared, req, request }) => {
+    expect(req).toBe(originalRequest);
+    expect(request).toBe(originalRequest);
+    expect(typeof req.once).toBe('function');
+    await prepareChatOperation(onMutationPrepared);
+    const checkpoint = database
+      .prepare("SELECT * FROM ai_chat_messages WHERE role = 'assistant'")
+      .get();
+    assistantId = String(checkpoint.id);
+    expect(JSON.parse(checkpoint.operation_ids_json)).toEqual([operationId]);
+    expect(checkpoint.payload_json).not.toMatch(
+      /prepared-operation-secret|callback-argument-secret|confirmationToken|newSpecs/
+    );
+    const result = completeChatOperation();
+    failFinalHistorySaves();
+    return result;
+  });
+  await expect(
+    chat(650, '帮我加个编码，型号是HRF-HD62YBW6 VVW', originalRequest)
+  ).rejects.toMatchObject({ code: 'ECONNRESET' });
+  const whileActive = await History.get(user());
+  expect(whileActive.messages).toHaveLength(2);
+  expect(whileActive.messages[1]).toMatchObject({
+    id: assistantId,
+    pending: true,
+    failed: false,
+    toolResult: [{ result: { operationId, executed: true, data: { bomId: 5127 } } }],
+  });
+  expect(whileActive.messages[1].content).toContain('105224371');
+  await expect(chat(650, '帮我加个编码，型号是HRF-HD62YBW6 VVW')).rejects.toMatchObject({
+    code: 'AI_CHAT_IN_PROGRESS',
+  });
+  database
+    .prepare('UPDATE ai_chat_messages SET created_at = ?')
+    .run(new Date(Date.now() - 181000).toISOString());
+  const restored = await History.get(user());
+  expect(restored.messages[1]).toMatchObject({
+    id: assistantId,
+    pending: false,
+    failed: false,
+    toolResult: [{ result: { operationId, executed: true, data: { bomId: 5127 } } }],
+  });
+  expect(restored.messages[1].content).toContain('105224371');
+  const replay = await chat(650, '帮我加个编码，型号是HRF-HD62YBW6 VVW');
+  expect(replay.historyMessages.map((item) => item.id)).toEqual(
+    restored.messages.map((item) => item.id)
+  );
+  expect(replay.toolResult[0].result).toMatchObject({
+    operationId,
+    executed: true,
+    data: { bomId: 5127 },
+  });
+  expect(agent.run).toHaveBeenCalledTimes(1);
+  expect(database.prepare('SELECT COUNT(*) AS count FROM ai_operations').get().count).toBe(1);
+  expect(database.prepare('SELECT COUNT(*) AS count FROM ai_chat_messages').get().count).toBe(2);
+  await chat(651, '嫩黄和嫩蓝的踏板换成灰色的踏板');
+  expect(agent.run.mock.calls.at(-1)[0].bomConversationContext).toMatchObject({
+    product: { code: '105224371' },
+    bomId: 5127,
+  });
+});
+
+test('opening history during automatic preparation keeps the pending operation identity private until its writer finishes', async () => {
+  let finish;
+  let prepared;
+  const completion = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const preparation = new Promise((resolve) => {
+    prepared = resolve;
+  });
+  agent.run.mockImplementationOnce(async ({ onMutationPrepared }) => {
+    await prepareChatOperation(onMutationPrepared);
+    prepared();
+    await completion;
+    return completeChatOperation();
+  });
+  const sending = chat(655, '帮我加个编码，型号是HRF-HD62YBW6 VVW');
+  await preparation;
+  try {
+    const active = await History.get(user());
+    expect(active.messages[1].pending).toBe(true);
+    expect(JSON.stringify(active.messages)).not.toContain(operationId);
+    expect(
+      database.prepare('SELECT status FROM ai_operations WHERE id=?').get(operationId).status
+    ).toBe('pending');
+    const durable = database
+      .prepare("SELECT operation_ids_json FROM ai_chat_messages WHERE role='assistant'")
+      .get();
+    expect(JSON.parse(durable.operation_ids_json)).toEqual([operationId]);
+  } finally {
+    finish();
+    const completed = await sending;
+    expect(completed.toolResult).toMatchObject({ operationId, success: true, executed: true });
+  }
+  expect(agent.run).toHaveBeenCalledTimes(1);
+});
+
+test('recovering one completed checkpoint never finalizes a mixed turn before its other operation has a terminal receipt', async () => {
+  const secondOperationId = uuid(901);
+  agent.run.mockImplementationOnce(async ({ onMutationPrepared }) => {
+    await prepareChatOperation(onMutationPrepared);
+    await prepareChatOperation(onMutationPrepared, secondOperationId);
+    completeChatOperation();
+    failFinalHistorySaves();
+    return { reply: '部分操作已完成' };
+  });
+  await expect(chat(660, '同时新增两个成品')).rejects.toMatchObject({ code: 'ECONNRESET' });
+  database
+    .prepare('UPDATE ai_chat_messages SET created_at = ?')
+    .run(new Date(Date.now() - 181000).toISOString());
+  const partial = await History.get(user());
+  const partialResults = partial.messages[1].toolResult.map((item) => item.result);
+  expect(partialResults.find((item) => item.operationId === operationId)).toMatchObject({
+    executed: true,
+    data: { bomId: 5127 },
+  });
+  expect(partialResults.find((item) => item.operationId === secondOperationId)).toMatchObject({
+    executed: false,
+  });
+  expect(
+    database
+      .prepare('SELECT request_state FROM ai_chat_messages ORDER BY id')
+      .all()
+      .every((row) => row.request_state !== 'completed')
+  ).toBe(true);
+  await expect(chat(660, '同时新增两个成品')).rejects.toMatchObject({
+    code: 'AI_CHAT_INTERRUPTED',
+  });
+  const secondResult = clonedBomEnvelope();
+  secondResult.reply = '物料105224372及BOM5128已创建为草稿';
+  secondResult.toolResult.data.newMaterial.code = '105224372';
+  secondResult.toolResult.data.newMaterial.id = 17434;
+  secondResult.toolResult.data.newMaterial.specs = 'OTHER-MODEL';
+  secondResult.toolResult.data.bomId = 5128;
+  completeChatOperation(secondOperationId, secondResult);
+  const restored = await History.get(user());
+  expect(restored.messages[1]).toMatchObject({ pending: false, failed: false });
+  expect(restored.messages[1].toolResult.map((item) => item.result.operationId)).toEqual([
+    operationId,
+    secondOperationId,
+  ]);
+  expect(restored.messages[1].toolResult.every((item) => item.result.executed === true)).toBe(true);
+  expect(restored.messages[1].content).toContain('105224371');
+  expect(restored.messages[1].content).toContain('105224372');
+  const replay = await chat(660, '同时新增两个成品');
+  expect(replay.historyMessages.map((item) => item.id)).toEqual(
+    restored.messages.map((item) => item.id)
+  );
+  expect(agent.run).toHaveBeenCalledTimes(1);
+  expect(database.prepare('SELECT COUNT(*) AS count FROM ai_operations').get().count).toBe(2);
+});
+
+test('clearing before the prepared checkpoint rejects and rolls back the invisible operation identity', async () => {
+  agent.run.mockImplementationOnce(async ({ onMutationPrepared }) => {
+    await History.clear(user());
+    await prepareChatOperation(onMutationPrepared);
+    return clonedBomEnvelope();
+  });
+  await expect(chat(670, '帮我加个编码')).rejects.toMatchObject({
+    statusCode: 409,
+    code: 'AI_HISTORY_CLEARED',
+  });
+  expect(await History.get(user())).toMatchObject({ messages: [], generation: 2 });
+  expect(database.prepare('SELECT COUNT(*) AS count FROM ai_operations').get().count).toBe(0);
+  expect(
+    database.prepare('SELECT content,payload_json,operation_ids_json FROM ai_chat_messages').all()
+  ).toEqual([
+    { content: '', payload_json: null, operation_ids_json: null },
+    { content: '', payload_json: null, operation_ids_json: null },
+  ]);
+  await expect(chat(670, '帮我加个编码')).rejects.toMatchObject({ code: 'AI_HISTORY_CLEARED' });
+  expect(agent.run).toHaveBeenCalledTimes(1);
+});
+
+test.each(['account', 'permission', 'scope', 'foreign operation'])(
+  'recovering a prepared checkpoint respects current %s isolation after final history save failure',
+  async (change) => {
+    agent.run.mockImplementationOnce(async ({ onMutationPrepared }) => {
+      await prepareChatOperation(
+        onMutationPrepared,
+        operationId,
+        change === 'foreign operation' ? 8 : 7
+      );
+      const result = completeChatOperation();
+      failFinalHistorySaves();
+      return result;
+    });
+    await expect(chat(680, '帮我加个编码')).rejects.toMatchObject({ code: 'ECONNRESET' });
+    database
+      .prepare('UPDATE ai_chat_messages SET created_at = ?')
+      .run(new Date(Date.now() - 181000).toISOString());
+    if (change === 'permission') grantList = [];
+    if (change === 'scope') currentScope = { ...currentScope, departmentId: 4 };
+    const restored = await History.get(change === 'account' ? user(8) : user());
+    if (change === 'account') {
+      expect(restored.messages).toEqual([]);
+    } else {
+      const assistant = restored.messages[1];
+      expect(assistant.content).not.toContain('105224371');
+      expect(JSON.stringify(assistant.toolResult || {})).not.toMatch(/5127|HRF-HD62YBW6/);
+      if (change !== 'foreign operation') expect(assistant.restricted).toBe(true);
+      expect(
+        database
+          .prepare("SELECT request_state FROM ai_chat_messages WHERE role = 'assistant'")
+          .get().request_state
+      ).not.toBe('completed');
+    }
+    expect(agent.run).toHaveBeenCalledTimes(1);
+  }
+);
 
 test.each([undefined, null])(
   'legacy chat without a request UUID receives a server identity: %s',

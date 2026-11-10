@@ -67,7 +67,7 @@
 
   /* 背景 */
   --color-bg-base: #FFFFFF;
-  --color-bg-page: #F1F5F9;
+  --color-bg-page: #F6F8FA;
   --color-bg-overlay: rgba(15, 23, 42, 0.48);
   --color-bg-hover: #EFF6FF;
   --color-bg-light: #F8FAFC;
@@ -91,27 +91,27 @@
   --shell-menu-icon-opacity: 0.88;
   --shell-menu-icon-opacity-hover: 1;
 
-  --shell-control-hover-shadow: 0 1px 2px rgba(37, 99, 235, 0.08);
-  --shell-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  --shell-shadow-hover: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --shell-control-hover-shadow: none;
+  --shell-shadow: none;
+  --shell-shadow-hover: none;
 
   --erp-table-fixed-cell-bg: var(--color-bg-base);
-  --erp-table-fixed-header-bg: #F1F5F9;
-  --erp-table-header-image: linear-gradient(180deg, #F8FAFC 0%, #EEF2F7 100%);
+  --erp-table-fixed-header-bg: #F6F8FA;
+  --erp-table-header-image: none;
   --erp-table-fixed-hover-bg: #EFF6FF;
   --erp-table-fixed-current-bg: #DBEAFE;
   --erp-table-fixed-striped-bg: #F8FAFC;
   --theme-dialog-radius: var(--radius-md);
-  --theme-dialog-header-bg: linear-gradient(180deg, #F8FAFC 0%, #FFFFFF 100%);
+  --theme-dialog-header-bg: var(--color-bg-section);
   --theme-dialog-footer-bg: #F8FAFC;
-  --theme-dialog-shadow: 0 20px 40px -8px rgba(15, 23, 42, 0.18), 0 8px 16px -4px rgba(15, 23, 42, 0.08);
+  --theme-dialog-shadow: none;
 
-  --theme-feature-card-bg: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
+  --theme-feature-card-bg: var(--color-bg-base);
   --theme-feature-card-color: var(--color-text-primary);
   --theme-feature-card-border: var(--color-border-base);
-  --theme-feature-card-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  --theme-feature-card-hover-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
-  --theme-feature-card-decor: radial-gradient(circle at 100% 0%, rgba(37, 99, 235, 0.06) 0%, transparent 70%);
+  --theme-feature-card-shadow: none;
+  --theme-feature-card-hover-shadow: none;
+  --theme-feature-card-decor: none;
 
   /* 紧凑间距 */
   --spacing-xs: 3px;
@@ -148,19 +148,19 @@
   --radius-lg: 8px;
   --radius-round: 999px;
 
-  /* 阴影：克制、清爽的企业级微立体层次 */
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-base: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-md: 0 4px 10px -2px rgba(15, 23, 42, 0.08);
-  --shadow-lg: 0 10px 24px -4px rgba(15, 23, 42, 0.12);
-  --shadow-xl: 0 16px 32px -6px rgba(15, 23, 42, 0.16);
-  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-card-hover: 0 4px 12px rgba(37, 99, 235, 0.08);
+  /* 平面层次由背景和边框区分，保留输入内描边。 */
+  --shadow-sm: none;
+  --shadow-base: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --shadow-xl: none;
+  --shadow-card: none;
+  --shadow-card-hover: none;
   --shadow-inset: inset 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-glow-primary: 0 0 0 3px rgba(37, 99, 235, 0.12);
-  --shadow-glow-success: 0 0 0 3px rgba(4, 120, 87, 0.12);
-  --shadow-glow-warning: 0 0 0 3px rgba(180, 83, 9, 0.12);
-  --shadow-glow-danger: 0 0 0 3px rgba(220, 38, 38, 0.12);
+  --shadow-glow-primary: none;
+  --shadow-glow-success: none;
+  --shadow-glow-warning: none;
+  --shadow-glow-danger: none;
 
   --transition-fast: 0.12s;
   --transition-base: 0.2s;
@@ -196,11 +196,11 @@
   --theme-status-warning-color: var(--color-warning-dark);
   --theme-status-danger-color: var(--color-danger-dark);
   --theme-status-info-color: var(--color-info-dark);
-  --workspace-rail-bg: linear-gradient(180deg, #1E3A8A 0%, #1E40AF 52%, #1D4ED8 100%);
+  --workspace-rail-bg: #1E3A8A;
   --workspace-rail-text: #FFFFFF;
-  /* 白色叠层保持克制，最浅渐变端的白字仍满足 4.5:1 对比度。 */
-  --theme-button-primary-image: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0) 100%);
-  --theme-button-primary-hover-image: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 100%);
+  /* 纯色按钮沿用语义色及各交互状态。 */
+  --theme-button-primary-image: none;
+  --theme-button-primary-hover-image: none;
   --theme-button-success-image: none;
   --theme-button-success-hover-image: none;
   --theme-button-warning-image: none;
@@ -210,7 +210,7 @@
   --theme-button-info-image: none;
   --theme-button-info-hover-image: none;
   --el-dialog-padding-primary: 14px;
-  --workspace-floating-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
+  --workspace-floating-shadow: none;
 }
 
 :root[data-theme="workspace"] body {
@@ -226,7 +226,7 @@
   border-radius: var(--radius-md) !important;
   border: 1px solid var(--color-border-base) !important;
   box-shadow: var(--shadow-card);
-  transition: border-color var(--transition-base), box-shadow var(--transition-base);
+  transition: border-color var(--transition-base);
 }
 
 :root[data-theme="workspace"] .el-card:hover {
@@ -505,7 +505,7 @@
   border-left: 3px solid var(--stat-card-accent, var(--color-primary)) !important;
   border-right: 1px solid var(--color-border-light) !important;
   border-radius: 0 !important;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--stat-card-accent, var(--color-primary)) 4%, var(--color-bg-base)) 0%, var(--color-bg-base) 65%) !important;
+  background: color-mix(in srgb, var(--stat-card-accent, var(--color-primary)) 4%, var(--color-bg-base)) !important;
   box-shadow: none !important;
   transform: none !important;
   transition: background var(--transition-base), border-color var(--transition-base);
@@ -519,7 +519,7 @@
   border-left: 3px solid var(--stat-card-accent, var(--color-primary)) !important;
   border-right: 1px solid var(--color-border-light) !important;
   border-radius: 0 !important;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--stat-card-accent, var(--color-primary)) 9%, var(--color-bg-base)) 0%, var(--color-bg-base) 85%) !important;
+  background: color-mix(in srgb, var(--stat-card-accent, var(--color-primary)) 9%, var(--color-bg-base)) !important;
   box-shadow: none !important;
   transform: none !important;
 }
@@ -703,48 +703,44 @@
   line-height: max(22px, 1.5em);
 }
 
-:root[data-theme="workspace"] .module-page .journal-heading strong {
+:root[data-theme="workspace"] :is(.module-page, .business-table) .journal-heading strong {
   font-size: var(--font-size-base);
 }
 
-:root[data-theme="workspace"] .module-page .journal-heading strong::before {
-  height: 1em;
-}
-
-:root[data-theme="workspace"] .module-page .journal-heading .journal-hint,
-:root[data-theme="workspace"] .module-page :is(.journal-hint, .journal-selection, .journal-pagination-note) {
+:root[data-theme="workspace"] :is(.module-page, .business-table) .journal-heading .journal-hint,
+:root[data-theme="workspace"] :is(.module-page, .business-table) :is(.journal-hint, .journal-selection, .journal-pagination-note) {
   font-size: var(--font-size-xs);
 }
 
-:root[data-theme="workspace"] .module-page .journal-selection {
-  height: auto;
-  min-height: max(28px, calc(var(--font-size-xs) * 1.5 + 8px));
+:root[data-theme="workspace"] :is(.module-page, .business-table) .journal-selection {
+  line-height: max(20px, calc(var(--font-size-xs) * 1.5));
 }
 
-:root[data-theme="workspace"] .module-page .journal-toolbar .journal-actions .el-button:not(.is-link) {
+:root[data-theme="workspace"] :is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button:not(.is-link) {
   height: max(26px, calc(var(--font-size-xs) * 1.5 + 8px)) !important;
   font-size: var(--font-size-xs) !important;
 }
 
-:root[data-theme="workspace"] .module-page .journal-toolbar > .journal-actions {
+:root[data-theme="workspace"] :is(.module-page, .business-table) .journal-toolbar > .journal-actions {
   box-sizing: border-box;
-  height: max(34px, calc(var(--font-size-xs) * 1.5 + 16px));
-  min-height: max(34px, calc(var(--font-size-xs) * 1.5 + 16px));
-  padding: 4px;
+  height: var(--journal-control-height);
+  min-height: var(--journal-control-height);
+  padding: 0;
 }
 
 /* 财务序时簿工具栏与合计栏经典主题精修 */
-:root[data-theme="workspace"] .module-page:not(.dashboard-page) .journal-toolbar {
-  padding: 5px 12px !important;
-  margin-bottom: 0 !important;
-  border-bottom: 1px solid var(--color-border-light);
+:root[data-theme="workspace"] :is(.module-page:not(.dashboard-page), .business-table) .journal-toolbar {
+  padding: 4px 0 5px !important;
+  margin-bottom: 8px !important;
+  background: var(--color-bg-base) !important;
+  border-bottom: 1px solid var(--color-border-light) !important;
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .journal-summary-bar {
   margin-top: 8px !important;
   padding: 6px 12px !important;
   border-radius: var(--radius-sm);
-  background: linear-gradient(90deg, var(--color-primary-light-9) 0%, var(--color-bg-light) 100%) !important;
+  background: var(--color-primary-light-9) !important;
   border: 1px solid var(--color-primary-light-7) !important;
   border-left: 3px solid var(--color-primary) !important;
 }

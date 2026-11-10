@@ -3,7 +3,15 @@
  */
 
 const runtime = require('./runtime');
-const { pool, logger, parsePagination, appendPaginationSQL, PermissionService } = runtime;
+const {
+  pool,
+  logger,
+  parsePagination,
+  appendPaginationSQL,
+  PermissionService,
+  releaseTransactionConnection,
+  rollbackWorkflowTransaction,
+} = runtime;
 
 module.exports = {
   /** 发起审批 */
@@ -56,6 +64,7 @@ module.exports = {
 
     const ownsConnection = !connection;
     const conn = connection || (await pool.getConnection());
+    let discardConnection = false;
     try {
       if (ownsConnection) await conn.beginTransaction();
 
@@ -162,10 +171,15 @@ module.exports = {
       if (ownsConnection) await conn.commit();
       return { auto_approved: false, instance_id: instanceId, message: '审批流程已发起' };
     } catch (err) {
-      if (ownsConnection) await conn.rollback();
+      if (ownsConnection) discardConnection = await rollbackWorkflowTransaction(conn);
       throw err;
     } finally {
-      if (ownsConnection) conn.release();
+      if (ownsConnection) {
+        await releaseTransactionConnection(conn, {
+          discard: discardConnection,
+          logContext: '工作流发起事务',
+        });
+      }
     }
   },
 
@@ -176,6 +190,7 @@ module.exports = {
     }
 
     const conn = await pool.getConnection();
+    let discardConnection = false;
     try {
       await conn.beginTransaction();
 
@@ -396,16 +411,20 @@ module.exports = {
       // 返回实例最新状态
       return this.getInstanceById(instance_id);
     } catch (err) {
-      await conn.rollback();
+      discardConnection = await rollbackWorkflowTransaction(conn);
       throw err;
     } finally {
-      conn.release();
+      await releaseTransactionConnection(conn, {
+        discard: discardConnection,
+        logContext: '工作流审批事务',
+      });
     }
   },
 
   /** 撤回审批（同时回退业务单据状态） */
   async withdrawWorkflow(instance_id, userId) {
     const conn = await pool.getConnection();
+    let discardConnection = false;
     try {
       await conn.beginTransaction();
 
@@ -447,10 +466,13 @@ module.exports = {
       await conn.commit();
       return { success: true };
     } catch (err) {
-      await conn.rollback();
+      discardConnection = await rollbackWorkflowTransaction(conn);
       throw err;
     } finally {
-      conn.release();
+      await releaseTransactionConnection(conn, {
+        discard: discardConnection,
+        logContext: '工作流撤回事务',
+      });
     }
   },
 

@@ -54,6 +54,8 @@ const getStockList = async (req, res) => {
       page = 1,
       limit = 20,
       search = '',
+      material_code = '',
+      in_stock = '',
       location_id = '',
       category_id = '',
       stock_status = '', // 库存状态: normal(正常), low(低库存), zero(零库存)
@@ -65,10 +67,25 @@ const getStockList = async (req, res) => {
       sort_order = 'DESC', // 排序方向: ASC, DESC
     } = { ...req.query, ...q };
     const pagination = parsePagination(page, limit, { defaultPageSize: 20, maxPageSize: 100 });
+    if (typeof material_code !== 'string' || material_code.length > 200) {
+      return ResponseHandler.error(res, '物料编码格式无效', 'VALIDATION_ERROR', 400);
+    }
+    if (!['', true, false, 'true', 'false'].includes(in_stock)) {
+      return ResponseHandler.error(res, '库存状态格式无效', 'VALIDATION_ERROR', 400);
+    }
 
     // 构建WHERE条件
     const whereConditions = [];
     const queryParams = [];
+    if (material_code.trim()) {
+      whereConditions.push('m.code = ?');
+      queryParams.push(material_code.trim());
+    }
+    if (in_stock === true || in_stock === 'true') {
+      whereConditions.push('current_stock.quantity > 0');
+    } else if (in_stock === false || in_stock === 'false') {
+      whereConditions.push('current_stock.quantity <= 0');
+    }
     if (search && search.trim()) {
       whereConditions.push('(m.code LIKE ? OR m.name LIKE ? OR m.specs LIKE ?)');
       queryParams.push(`%${search.trim()}%`, `%${search.trim()}%`, `%${search.trim()}%`);
@@ -126,6 +143,7 @@ const getStockList = async (req, res) => {
         whereConditions.push('current_stock.quantity <= IFNULL(m.min_stock, 0)');
         whereConditions.push('IFNULL(m.min_stock, 0) > 0');
       } else if (stock_status === 'normal') {
+        whereConditions.push('current_stock.quantity > 0');
         // 正常: 数量 > 最低库存 或 最低库存为0
         whereConditions.push(
           '(current_stock.quantity > IFNULL(m.min_stock, 0) OR IFNULL(m.min_stock, 0) = 0)'
@@ -152,6 +170,8 @@ const getStockList = async (req, res) => {
     // 当用户主动搜索或筛选时，不隐藏负库存（用户需要能找到负库存的物料来处理异常）
     // 仅在默认无筛选的列表首页隐藏零/负库存
     const hasActiveFilter =
+      material_code.trim() ||
+      in_stock !== '' ||
       (search && search.trim()) ||
       (location_id && location_id !== '') ||
       (min_quantity !== '' && min_quantity !== undefined) ||
@@ -894,6 +914,26 @@ const getLowStock = async (req, res) => {
     const { page = 1, limit = 20 } = req.query;
     const pagination = parsePagination(page, limit, { defaultPageSize: 20, maxPageSize: 100 });
 
+    // List and total share the same eligible material stock. Materials without
+    // a default location use all locations, as in InventoryService.
+    const lowStockFromSQL = `
+      FROM materials m
+      LEFT JOIN categories c ON m.category_id = c.id
+      LEFT JOIN units u ON m.unit_id = u.id
+      LEFT JOIN locations loc ON m.location_id = loc.id
+      LEFT JOIN (
+        SELECT il.material_id, SUM(il.quantity) as current_quantity
+        FROM inventory_ledger il
+        JOIN materials mat ON il.material_id = mat.id
+        WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
+        GROUP BY il.material_id
+      ) stock ON m.id = stock.material_id
+      WHERE m.min_stock > 0
+        AND COALESCE(stock.current_quantity, 0) < m.min_stock
+        AND m.status = 1
+        AND m.deleted_at IS NULL
+    `;
+
     // 获取低库存物料（库存量小于最小库存量的物料）
     const query = `
       SELECT
@@ -908,58 +948,25 @@ const getLowStock = async (req, res) => {
         loc.name as location_name,
         COALESCE(stock.current_quantity, 0) as current_quantity,
         CASE
-          WHEN COALESCE(stock.current_quantity, 0) = 0 THEN '缺货'
+          WHEN COALESCE(stock.current_quantity, 0) <= 0 THEN '缺货'
           WHEN COALESCE(stock.current_quantity, 0) < m.min_stock THEN '低库存'
           ELSE '正常'
         END as status
-      FROM materials m
-      LEFT JOIN categories c ON m.category_id = c.id
-      LEFT JOIN units u ON m.unit_id = u.id
-      LEFT JOIN locations loc ON m.location_id = loc.id
-      LEFT JOIN (
-        SELECT
-          il.material_id,
-          il.location_id,
-          SUM(il.quantity) as current_quantity
-        FROM inventory_ledger il
-        JOIN materials mat2 ON il.material_id = mat2.id
-        WHERE mat2.location_id IS NULL OR il.location_id = mat2.location_id
-        GROUP BY il.material_id, il.location_id
-        HAVING SUM(il.quantity) >= 0
-      ) stock ON m.id = stock.material_id AND m.location_id = stock.location_id
-      WHERE m.min_stock > 0
-        AND (COALESCE(stock.current_quantity, 0) < m.min_stock OR stock.current_quantity IS NULL)
-        AND m.status = 'active'
+      ${lowStockFromSQL}
       ORDER BY
         CASE
-          WHEN COALESCE(stock.current_quantity, 0) = 0 THEN 1
+          WHEN COALESCE(stock.current_quantity, 0) <= 0 THEN 1
           ELSE 2
         END,
-        (m.min_stock - COALESCE(stock.current_quantity, 0)) DESC
+        (m.min_stock - COALESCE(stock.current_quantity, 0)) DESC,
+        m.id ASC
       LIMIT ${pagination.limit} OFFSET ${pagination.offset}
     `;
 
     const [rows] = await db.pool.execute(query);
 
     // 获取总数
-    const countQuery = `
-      SELECT COUNT(*) as total
-      FROM materials m
-      LEFT JOIN (
-        SELECT
-          il.material_id,
-          il.location_id,
-          SUM(il.quantity) as current_quantity
-        FROM inventory_ledger il
-        JOIN materials mat2 ON il.material_id = mat2.id
-        WHERE mat2.location_id IS NULL OR il.location_id = mat2.location_id
-        GROUP BY il.material_id, il.location_id
-        HAVING SUM(il.quantity) >= 0
-      ) stock ON m.id = stock.material_id AND m.location_id = stock.location_id
-      WHERE m.min_stock > 0
-        AND (COALESCE(stock.current_quantity, 0) < m.min_stock OR stock.current_quantity IS NULL)
-        AND m.status = 'active'
-    `;
+    const countQuery = `SELECT COUNT(*) as total ${lowStockFromSQL}`;
     const [countResult] = await db.pool.execute(countQuery);
 
     ResponseHandler.success(
@@ -1415,12 +1422,29 @@ const importStock = async (req, res) => {
 const exportStockData = async (req, res) => {
   try {
     const filters = req.body;
+    const materialCode = filters.materialCode ?? filters.material_code ?? '';
+    const stockPresence = filters.in_stock ?? filters.inStock ?? '';
+    if (typeof materialCode !== 'string' || materialCode.length > 200) {
+      return ResponseHandler.error(res, '物料编码格式无效', 'VALIDATION_ERROR', 400);
+    }
+    if (!['', true, false, 'true', 'false'].includes(stockPresence)) {
+      return ResponseHandler.error(res, '库存状态格式无效', 'VALIDATION_ERROR', 400);
+    }
     const inventoryTypeMap = await BusinessTypeService.getGroupMap('inventory_transaction');
     logger.info('开始导出库存数据，过滤条件:', filters);
 
     // ========== 1. 构建与 getStockList 完全一致的筛选条件 ==========
     const whereConditions = [];
     const queryParams = [];
+    if (materialCode.trim()) {
+      whereConditions.push('m.code = ?');
+      queryParams.push(materialCode.trim());
+    }
+    if (stockPresence === true || stockPresence === 'true') {
+      whereConditions.push('cs.quantity > 0');
+    } else if (stockPresence === false || stockPresence === 'false') {
+      whereConditions.push('cs.quantity <= 0');
+    }
     // 批量导出：按指定物料ID筛选
     if (
       filters.material_ids &&
@@ -1482,6 +1506,7 @@ const exportStockData = async (req, res) => {
         whereConditions.push('cs.quantity <= IFNULL(m.min_stock, 0)');
         whereConditions.push('IFNULL(m.min_stock, 0) > 0');
       } else if (filters.stock_status === 'normal') {
+        whereConditions.push('cs.quantity > 0');
         whereConditions.push(
           '(cs.quantity > IFNULL(m.min_stock, 0) OR IFNULL(m.min_stock, 0) = 0)'
         );
@@ -1492,6 +1517,8 @@ const exportStockData = async (req, res) => {
 
     // 默认过滤掉零/负库存（与列表页一致）
     const hasActiveFilter =
+      materialCode.trim() ||
+      stockPresence !== '' ||
       (filters.search && filters.search.trim()) ||
       (filters.location_id && filters.location_id !== '') ||
       (filters.material_ids && filters.material_ids.length > 0);

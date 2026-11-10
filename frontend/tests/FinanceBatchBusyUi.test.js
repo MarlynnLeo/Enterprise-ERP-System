@@ -200,7 +200,7 @@ describe('财务原生列表单条请求与批量入口互斥', () => {
     expect(state.api.cost.calculateStandardCost.mock.calls).toEqual([[501, { quantity: 1 }], [502, { quantity: 1 }]])
     expect(bar.text()).toContain('成功 2 条，失败 0 条')
     await click(bar, '关闭')
-    expect(wrapper.get('.journal-card').find('.journal-actions:not(.batch-action-bar)').exists()).toBe(true)
+    expect(wrapper.get('.journal-card').find('.journal-toolbar > .journal-actions > .journal-actions:not(.batch-action-bar)').exists()).toBe(true)
   })
 
   test.each([
@@ -240,11 +240,11 @@ describe('财务原生列表单条请求与批量入口互斥', () => {
     await click(bar, '确认提交审批')
     expect(state.api.submitExpense.mock.calls).toEqual([[1], [2]])
     expect(bar.props('rows')).toEqual([])
-    expect(wrapper.get('.journal-card').find('.journal-actions:not(.batch-action-bar)').exists()).toBe(false)
+    expect(wrapper.get('.journal-card').find('.journal-toolbar > .journal-actions > .journal-actions:not(.batch-action-bar)').exists()).toBe(false)
     stats.resolve({ data: {} })
     await flushPromises()
     expect(bar.text()).toContain('成功 2 条，失败 0 条')
     await click(bar, '关闭')
-    expect(wrapper.get('.journal-card').find('.journal-actions:not(.batch-action-bar)').exists()).toBe(true)
+    expect(wrapper.get('.journal-card').find('.journal-toolbar > .journal-actions > .journal-actions:not(.batch-action-bar)').exists()).toBe(true)
   })
 })

@@ -57,113 +57,112 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>三单匹配序时台账</strong>
-          <span class="journal-hint">核对采购订单、收货入库与应付发票金额一致性，单击选中行办理业务</span>
+          <TableInteractionHelp content="核对采购订单、收货入库与应付发票金额一致性。单击行选中匹配单，双击查看明细并办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            type="primary"
-            size="small"
-            :icon="Plus"
-            v-permission="'finance:ap:create'"
-            :loading="creating"
-            @click="openCreate"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              type="primary"
+              size="small"
+              :icon="Plus"
+              v-permission="'finance:ap:create'"
+              :loading="creating"
+              @click="openCreate"
+            >
+              新建匹配
+            </el-button>
+            <el-button
+              v-if="selectedMatch"
+              size="small"
+              :icon="View"
+              v-permission="'finance:ap:view'"
+              @click="openDetail(selectedMatch)"
+            >
+              查看明细
+            </el-button>
+            <el-button
+              v-if="selectedMatch && ['matched', 'variance', 'draft'].includes(selectedMatch.status)"
+              v-permission="'finance:ap:update'"
+              type="warning"
+              plain
+              size="small"
+              :icon="Edit"
+              @click="openEdit(selectedMatch)"
+            >
+              调发票
+            </el-button>
+            <el-button
+              v-if="selectedMatch && (selectedMatch.status === 'matched' || selectedMatch.status === 'variance')"
+              v-permission="'finance:ap:update'"
+              type="success"
+              plain
+              size="small"
+              :icon="Check"
+              :loading="confirmingId === selectedMatch.id"
+              :disabled="cancellingId !== null || savingLines"
+              @click="confirm(selectedMatch)"
+            >
+              确认匹配
+            </el-button>
+            <el-button
+              v-if="selectedMatch && ['matched', 'variance', 'confirmed', 'draft'].includes(selectedMatch.status)"
+              v-permission="'finance:ap:update'"
+              type="danger"
+              plain
+              size="small"
+              :icon="Close"
+              :loading="cancellingId === selectedMatch.id"
+              :disabled="confirmingId !== null || savingLines"
+              @click="cancelMatch(selectedMatch)"
+            >
+              取消匹配
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadList"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadList"
+            :loading="loading || creating || savingLines || confirmingId !== null || cancellingId !== null"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新建匹配
-          </el-button>
-          <el-button
-            v-if="selectedMatch"
-            size="small"
-            :icon="View"
-            v-permission="'finance:ap:view'"
-            @click="openDetail(selectedMatch)"
-          >
-            查看明细
-          </el-button>
-          <el-button
-            v-if="selectedMatch && ['matched', 'variance', 'draft'].includes(selectedMatch.status)"
-            v-permission="'finance:ap:update'"
-            type="warning"
-            plain
-            size="small"
-            :icon="Edit"
-            @click="openEdit(selectedMatch)"
-          >
-            调发票
-          </el-button>
-          <el-button
-            v-if="selectedMatch && (selectedMatch.status === 'matched' || selectedMatch.status === 'variance')"
-            v-permission="'finance:ap:update'"
-            type="success"
-            plain
-            size="small"
-            :icon="Check"
-            :loading="confirmingId === selectedMatch.id"
-            :disabled="cancellingId !== null || savingLines"
-            @click="confirm(selectedMatch)"
-          >
-            确认匹配
-          </el-button>
-          <el-button
-            v-if="selectedMatch && ['matched', 'variance', 'confirmed', 'draft'].includes(selectedMatch.status)"
-            v-permission="'finance:ap:update'"
-            type="danger"
-            plain
-            size="small"
-            :icon="Close"
-            :loading="cancellingId === selectedMatch.id"
-            :disabled="confirmingId !== null || savingLines"
-            @click="cancelMatch(selectedMatch)"
-          >
-            取消匹配
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadList"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || creating || savingLines || confirmingId !== null || cancellingId !== null) || busy" @click="loadList">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadList"
-          :loading="loading || creating || savingLines || confirmingId !== null || cancellingId !== null"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || creating || savingLines || confirmingId !== null || cancellingId !== null) || busy" @click="loadList">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedMatch">
+            <span>匹配单号：<strong>{{ selectedMatch.matchNo }}</strong></span>
+            <span>入库单：<strong>{{ selectedMatch.receiptNo }}</strong></span>
+            <span>供应商：<strong>{{ selectedMatch.supplierName }}</strong></span>
+            <span>收货金额：<strong>{{ formatCurrency(selectedMatch.receiptAmount) }}</strong></span>
+            <span>发票金额：<strong>{{ formatCurrency(selectedMatch.invoiceAmount) }}</strong></span>
+            <span>
+              差异金额：
+              <strong :class="{ 'text-danger': Math.abs(selectedMatch.amountVariance) > 0.01 }">
+                {{ formatCurrency(selectedMatch.amountVariance) }}
+              </strong>
+            </span>
+            <span>
+              状态：
+              <el-tag :type="statusType(selectedMatch.status)" size="small">
+                {{ statusLabel(selectedMatch.status) }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedMatch">
-          <span>匹配单号：<strong>{{ selectedMatch.matchNo }}</strong></span>
-          <span>入库单：<strong>{{ selectedMatch.receiptNo }}</strong></span>
-          <span>供应商：<strong>{{ selectedMatch.supplierName }}</strong></span>
-          <span>收货金额：<strong>{{ formatCurrency(selectedMatch.receiptAmount) }}</strong></span>
-          <span>发票金额：<strong>{{ formatCurrency(selectedMatch.invoiceAmount) }}</strong></span>
-          <span>
-            差异金额：
-            <strong :class="{ 'text-danger': Math.abs(selectedMatch.amountVariance) > 0.01 }">
-              {{ formatCurrency(selectedMatch.amountVariance) }}
-            </strong>
-          </span>
-          <span>
-            状态：
-            <el-tag :type="statusType(selectedMatch.status)" size="small">
-              {{ statusLabel(selectedMatch.status) }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一个匹配单办理业务</span>
-        <span class="journal-count">共 {{ total }} 条匹配单</span>
+          <span class="journal-count">共 {{ total }} 条匹配单</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -217,7 +216,6 @@
         <span>收货金额合计 <strong>{{ formatCurrency(pageTotals.receiptAmount) }}</strong></span>
         <span>发票金额合计 <strong>{{ formatCurrency(pageTotals.invoiceAmount) }}</strong></span>
         <span>差异金额合计 <strong>{{ formatCurrency(pageTotals.varianceAmount) }}</strong></span>
-        <span class="journal-pagination-note">单击行选中匹配单，双击查看明细并办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -382,6 +380,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

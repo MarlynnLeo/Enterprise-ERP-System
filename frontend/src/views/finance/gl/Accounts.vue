@@ -73,100 +73,99 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>会计科目序时台账</strong>
-          <span class="journal-hint">维护企业会计科目体系、核算属性与借贷方向，单击选中科目办理业务</span>
+          <TableInteractionHelp content="维护企业会计科目体系、核算属性与借贷方向。勾选可多选，单击行选中科目办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="showAddDialog"
-            v-permission="'finance:accounts:create'"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="showAddDialog"
+              v-permission="'finance:accounts:create'"
+            >
+              新增科目
+            </el-button>
+            <el-button
+              v-if="selectedAccount && !selectedAccount.isActive && canUpdate"
+              v-permission="'finance:accounts:update'"
+              type="warning"
+              plain
+              size="small"
+              :icon="Edit"
+              @click="handleEdit(selectedAccount)"
+            >
+              编辑科目
+            </el-button>
+            <el-button
+              v-if="selectedAccount && selectedAccount.isActive && canCreate"
+              v-permission="'finance:accounts:create'"
+              type="success"
+              plain
+              size="small"
+              :icon="Plus"
+              @click="addChild(selectedAccount)"
+            >
+              添加子科目
+            </el-button>
+            <el-popconfirm
+              v-if="selectedAccount && canUpdate"
+              :title="selectedAccount.isActive ? '确定要禁用该会计科目吗？' : '确定要启用该会计科目吗？'"
+              @confirm="handleToggleStatus(selectedAccount)"
+              :confirm-button-type="selectedAccount.isActive ? 'danger' : 'success'"
+            >
+              <template #reference>
+                <el-button
+                  v-permission="'finance:accounts:update'"
+                  :disabled="loading || saveLoading || togglingId !== null"
+                  :loading="togglingId === selectedAccount.id"
+                  :type="selectedAccount.isActive ? 'danger' : 'success'"
+                  plain
+                  size="small"
+                >
+                  {{ selectedAccount.isActive ? '禁用科目' : '启用科目' }}
+                </el-button>
+              </template>
+            </el-popconfirm>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadAccounts"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadAccounts"
+            :loading="loading || saveLoading || togglingId !== null"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新增科目
-          </el-button>
-          <el-button
-            v-if="selectedAccount && !selectedAccount.isActive && canUpdate"
-            v-permission="'finance:accounts:update'"
-            type="warning"
-            plain
-            size="small"
-            :icon="Edit"
-            @click="handleEdit(selectedAccount)"
-          >
-            编辑科目
-          </el-button>
-          <el-button
-            v-if="selectedAccount && selectedAccount.isActive && canCreate"
-            v-permission="'finance:accounts:create'"
-            type="success"
-            plain
-            size="small"
-            :icon="Plus"
-            @click="addChild(selectedAccount)"
-          >
-            添加子科目
-          </el-button>
-          <el-popconfirm
-            v-if="selectedAccount && canUpdate"
-            :title="selectedAccount.isActive ? '确定要禁用该会计科目吗？' : '确定要启用该会计科目吗？'"
-            @confirm="handleToggleStatus(selectedAccount)"
-            :confirm-button-type="selectedAccount.isActive ? 'danger' : 'success'"
-          >
-            <template #reference>
-              <el-button
-                v-permission="'finance:accounts:update'"
-                :disabled="loading || saveLoading || togglingId !== null"
-                :loading="togglingId === selectedAccount.id"
-                :type="selectedAccount.isActive ? 'danger' : 'success'"
-                plain
-                size="small"
-              >
-                {{ selectedAccount.isActive ? '禁用科目' : '启用科目' }}
-              </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || saveLoading || togglingId !== null) || busy" @click="loadAccounts">刷新</el-button>
             </template>
-          </el-popconfirm>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadAccounts"
-          >
-            刷新
-          </el-button>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadAccounts"
-          :loading="loading || saveLoading || togglingId !== null"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || saveLoading || togglingId !== null) || busy" @click="loadAccounts">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedAccount">
+            <span>已选科目：<strong>{{ selectedAccount.accountCode }}</strong></span>
+            <span>名称：<strong>{{ selectedAccount.accountName }}</strong></span>
+            <span>类型：<strong>{{ selectedAccount.accountType }}</strong></span>
+            <span>方向：<strong>{{ selectedAccount.isDebit ? '借' : '贷' }}</strong></span>
+            <span>
+              状态：
+              <el-tag :type="selectedAccount.isActive ? 'success' : 'info'" size="small">
+                {{ selectedAccount.isActive ? '启用' : '禁用' }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedAccount">
-          <span>已选科目：<strong>{{ selectedAccount.accountCode }}</strong></span>
-          <span>名称：<strong>{{ selectedAccount.accountName }}</strong></span>
-          <span>类型：<strong>{{ selectedAccount.accountType }}</strong></span>
-          <span>方向：<strong>{{ selectedAccount.isDebit ? '借' : '贷' }}</strong></span>
-          <span>
-            状态：
-            <el-tag :type="selectedAccount.isActive ? 'success' : 'info'" size="small">
-              {{ selectedAccount.isActive ? '启用' : '禁用' }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方列表中选择一个会计科目办理业务</span>
-        <span class="journal-count">共 {{ total }} 个科目</span>
+          <span class="journal-count">共 {{ total }} 个科目</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -226,7 +225,6 @@
       <div class="journal-totals">
         <span>本页科目：<strong>{{ accountList.length }} 个</strong></span>
         <span>科目总计：<strong>{{ total }} 个</strong></span>
-        <span class="journal-pagination-note">勾选可多选，单击行选中科目办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -325,6 +323,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

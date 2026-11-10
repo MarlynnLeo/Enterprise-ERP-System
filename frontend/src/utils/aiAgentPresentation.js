@@ -232,6 +232,8 @@ export function formatArgsToBusinessTags(toolArgs) {
 export function getToolExecutionState(result, operationStates = {}) {
   if (Array.isArray(result)) {
     const states = result.map((item) => getToolExecutionState(item?.result, operationStates));
+    if (states.some((state) => state.code === 'processing'))
+      return { code: 'processing', label: '处理中', tone: 'info' };
     const failed = states.filter((state) => state.code === 'failed').length;
     if (failed)
       return {
@@ -254,6 +256,8 @@ export function getToolExecutionState(result, operationStates = {}) {
       tone: 'success',
     };
   }
+  if (result?.type === 'operation_pending')
+    return { code: 'processing', label: '处理中', tone: 'info' };
   if (isAiOperationNotExecuted(result)) return { code: 'failed', label: '未执行', tone: 'danger' };
   if (
     result?.operationId &&

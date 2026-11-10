@@ -439,7 +439,6 @@ describe('real SQL standalone component attributes and reference selection', () 
     ['material_sources', 2, '物料来源'],
     ['locations', 2, '仓库'],
     ['units', 1, '计量单位'],
-    ['inspection_methods', 1, '检验方式'],
     ['suppliers', 1, '供应商'],
     ['departments', 1, '生产组'],
     ['users', 7, '负责人'],
@@ -468,6 +467,37 @@ describe('real SQL standalone component attributes and reference selection', () 
     await expect(
       resolveMaterialCreation({ specs: 'PVC-CAP BF01' }, connection)
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
+
+  test('an existing nondeleted historical inspection method is inherited with its original identity and explanation', async () => {
+    sandbox.database.prepare('UPDATE inspection_methods SET status = 0 WHERE id = 1').run();
+    const result = await resolveMaterialCreation({ specs: 'PVC-CAP BF01' }, connection);
+    expect(result.materialDefinition.referenceAttributes.inspection_method_id).toBe(1);
+    expect(result.materialDefinition.inspectionMethodId).toBe(1);
+    expect(result.snapshot.inspectionMethod).toMatchObject({ id: 1, status: 0, deleted_at: null });
+    expect(result.data.inspectionMethodWarning).toContain('沿用');
+    expect(result.data.inspectionMethodWarning).toContain('停用');
+    expect(sandbox.businessWrites()).toEqual([]);
+  });
+
+  test.each(['inspectionMethodId', 'inspection_method_id'])(
+    'an explicitly requested inactive inspection field %s is not treated as inherited history',
+    async (field) => {
+      sandbox.database.prepare('UPDATE inspection_methods SET status = 0 WHERE id = 1').run();
+      await expect(
+        resolveMaterialCreation({ specs: 'PVC-CAP BF01', [field]: 1 }, connection)
+      ).rejects.toThrow('检验方式');
+    }
+  );
+
+  test('a missing historical inspection method cannot be silently copied or cleared', async () => {
+    sandbox.database
+      .prepare('UPDATE materials SET inspection_method_id = 404 WHERE id = 101')
+      .run();
+    await expect(resolveMaterialCreation({ specs: 'PVC-CAP BF01' }, connection)).rejects.toThrow(
+      '检验方式'
+    );
+    expect(sandbox.businessWrites()).toEqual([]);
   });
 
   test.each([

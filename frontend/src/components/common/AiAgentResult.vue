@@ -29,12 +29,44 @@
         @workbench="$emit('workbench')"
       />
       <template v-else>
+      <div v-if="panel.factGroups.length || panel.fullFactGroups.length" class="ai-query-form" aria-label="采购订单查询结果">
+        <fieldset v-for="group in panel.factGroups" :key="group.key" class="ai-query-form-group" :data-group="group.key">
+          <legend>{{ group.title }}</legend>
+          <dl class="ai-query-fields">
+            <div v-for="(field, fieldIndex) in group.fields" :key="fieldIndex">
+              <dt>{{ field.label }}</dt>
+              <dd>{{ field.value }}</dd>
+            </div>
+          </dl>
+        </fieldset>
+        <details v-if="panel.fullFactGroups.length" class="ai-row-details ai-query-full-details">
+          <summary>其他统计与判定规则</summary>
+          <fieldset v-for="group in panel.fullFactGroups" :key="group.key" class="ai-query-form-group" :data-group="group.key">
+            <legend>{{ group.title }}</legend>
+            <dl class="ai-query-fields" :class="{ 'ai-query-rule-fields': group.key === 'rules' }">
+              <div v-for="(field, fieldIndex) in group.fields" :key="fieldIndex">
+                <dt>{{ field.label }}</dt>
+                <dd>{{ field.value }}</dd>
+              </div>
+            </dl>
+          </fieldset>
+        </details>
+      </div>
       <dl v-if="panel.facts.length" class="ai-result-metrics">
         <div v-for="(fact, factIndex) in panel.facts" :key="factIndex">
           <dt>{{ fact.label }}</dt>
           <dd>{{ fact.value }}</dd>
         </div>
       </dl>
+      <details v-if="panel.fullFacts.length" class="ai-row-details ai-query-full-details">
+        <summary>查看完整统计与判定规则</summary>
+        <dl class="ai-result-metrics">
+          <div v-for="(fact, factIndex) in panel.fullFacts" :key="factIndex">
+            <dt>{{ fact.label }}</dt>
+            <dd>{{ fact.value }}</dd>
+          </div>
+        </dl>
+      </details>
       <div v-if="identifierActionsVisible && panel.identifier" class="ai-result-actions ai-identifier-actions">
         <button type="button" class="ai-result-action" :aria-label="`复制${panel.identifierLabel} ${panel.identifier}`" @click="copyIdentifier(panel.identifier, panel.identifierLabel)">复制{{ panel.identifierLabel }}</button>
         <button type="button" class="ai-result-action" :aria-label="`填入下一问 ${panel.identifier}`" :disabled="!canOperate" @click="$emit('select-candidate', panel.identifier)">填入下一问</button>
@@ -522,6 +554,14 @@ const labels = {
   productCategoryId: '产品分类编号', unitId: '单位编号', materialSourceId: '物料来源编号',
   inspectionMethodId: '检验方式编号', locationId: '库位编号', operatorName: '操作员',
   startDate: '开始日期', endDate: '结束日期', receivables: '应收账款', payables: '应付账款',
+  overdueSummary: '逾期核对', asOfDate: '核对截止日', filteredToOverdue: '仅显示逾期订单',
+  baseMatchCount: '基础筛选订单数', matchedCount: '匹配订单数', overdueCount: '逾期未完成订单数',
+  pendingDeliveryOverdueCount: '逾期未交足订单数', receivedButOpenOverdueCount: '逾期已交足待处理订单数',
+  unknownFulfillmentOverdueCount: '逾期交付情况待核对订单数', missingDeliveryDateCount: '未设置交期订单数',
+  openMissingDeliveryDateCount: '未完成且缺交期订单数', assessmentStatus: '交期核对状态',
+  criteria: '逾期判定', deliveryDatePolicy: '交期取值规则', statisticsScope: '统计范围',
+  isOverdue: '是否逾期', overdueDays: '逾期天数', fulfillmentStage: '交付阶段',
+  itemCount: '物料明细数', pendingDeliveryItemCount: '未交足明细数', invalidQuantityItemCount: '数量异常明细数',
 };
 const statuses = {
   draft: '草稿',
@@ -543,6 +583,15 @@ const statuses = {
   in_progress: '进行中', allocated: '已分配', submitted: '待提交', normal: '正常', idle: '闲置',
   offline: '离线', maintenance: '保养中', repair: '维修中', scrapped: '报废',
   inspected: '已检验', preparing: '备料中', material_issued: '已发料', warehousing: '入库中', warehoused: '已入库', inspection: '检验中',
+  received: '已收货', inspecting: '检验中', partial_received: '部分收货',
+};
+const deliveryStages = {
+  pending_delivery: '未交足', received_but_open: '已交足，待检验/入库',
+  no_items: '缺少明细，需核对', invalid_items: '数量异常，需核对',
+  completed: '已完成', cancelled: '已取消',
+};
+const deadlineAssessments = {
+  no_matching_orders: '无匹配订单', missing_delivery_dates: '部分订单缺交期，需核对', evaluated: '已核对',
 };
 const titles = {
   bom_details: 'BOM原始明细',
@@ -642,9 +691,13 @@ const cellValue = (value, key) =>
             : '—'
       : ['status', 'bomStatus', 'approvalStatus', 'inspectionStatus', 'taskStatus'].includes(camelKey(key || ''))
         ? statuses[value] || String(value)
-        : key === 'actionMode'
-          ? actionModes[value] || String(value)
-          : String(value);
+        : camelKey(key || '') === 'fulfillmentStage'
+          ? deliveryStages[value] || String(value)
+          : camelKey(key || '') === 'assessmentStatus'
+            ? deadlineAssessments[value] || String(value)
+            : key === 'actionMode'
+              ? actionModes[value] || String(value)
+              : String(value);
 
 function factsFrom(data, prefix = '', depth = 0) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || depth > 3) return [];
@@ -659,6 +712,91 @@ function factsFrom(data, prefix = '', depth = 0) {
       ? [{ label, value: cellValue(value, key) }]
       : factsFrom(value, label, depth + 1);
   });
+}
+
+function purchaseOrderFacts(result, tool, data, allFacts) {
+  const summary = data?.overdueSummary;
+  if (result.success !== true || result.executed === true ||
+    !(result.type === 'purchase_orders' || (!result.type && tool === 'query_purchase_orders')) ||
+    !summary || typeof summary !== 'object' || Array.isArray(summary)) {
+    return { facts: allFacts, fullFacts: [], factGroups: [], fullFactGroups: [] };
+  }
+  const query = { key: 'query', title: '查询信息', fields: [] };
+  const overdue = { key: 'overdue', title: '逾期概况', fields: [] };
+  const statistics = { key: 'statistics', title: '其他统计', fields: [] };
+  const rules = { key: 'rules', title: '判定规则', fields: [] };
+  const source = (value, label, prefix = label) => ({
+    record: value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).map(([key, item]) => [camelKey(key), item])) : {},
+    label, prefix,
+  });
+  const sources = {
+    pagination: source(result.pagination, '分页信息', null),
+    data: source(data, '查询结果', ''),
+    dataPagination: source(data.pagination, '分页信息'),
+    statistics: source(data.statistics, labels.statistics),
+    summary: source(summary, labels.overdueSummary),
+  };
+  const identity = field => JSON.stringify([field.label, field.value]);
+  const consumed = new Set();
+  const addField = (group, key, sourceNames) => {
+    const values = new Set();
+    for (const name of sourceNames) {
+      const current = sources[name];
+      const aliases = key === 'total' ? ['total', 'matchedCount'] : [key];
+      for (const alias of aliases) {
+        if (!Object.hasOwn(current.record, alias) || !scalar(current.record[alias])) continue;
+        const value = cellValue(current.record[alias], alias);
+        if (current.prefix !== null) {
+          consumed.add(identity({ label: [current.prefix, fieldLabel(alias)].filter(Boolean).join(' · '), value }));
+        }
+        if (values.has(value)) continue;
+        const label = fieldLabel(key);
+        if (values.size === 0) group.fields.push({ label, value });
+        else statistics.fields.push({ label: `${label}（${current.label}）`, value });
+        values.add(value);
+      }
+    }
+  };
+  for (const key of ['asOfDate', 'filteredToOverdue', 'baseMatchCount']) {
+    addField(query, key, ['summary', 'statistics', 'data']);
+  }
+  for (const key of ['total', 'page', 'pageSize', 'totalPages']) {
+    addField(query, key, ['pagination', 'data', 'dataPagination', 'statistics', 'summary']);
+  }
+  for (const key of ['overdueCount', 'pendingDeliveryOverdueCount', 'receivedButOpenOverdueCount',
+    'unknownFulfillmentOverdueCount', 'missingDeliveryDateCount', 'openMissingDeliveryDateCount']) {
+    addField(overdue, key, ['statistics', 'summary', 'data']);
+  }
+  addField(overdue, 'assessmentStatus', ['summary', 'statistics', 'data']);
+  for (const key of ['totalAmount', 'pendingCount', 'approvedCount', 'completedCount']) {
+    addField(statistics, key, ['statistics', 'data', 'summary']);
+  }
+  for (const key of ['criteria', 'deliveryDatePolicy', 'statisticsScope']) {
+    addField(rules, key, ['summary', 'data', 'statistics']);
+  }
+  // Consume the exact source fields shown above. Other nested values retain
+  // their full paths so equal numbers from different scopes stay distinct.
+  const remaining = new Map();
+  for (const field of allFacts) {
+    if (consumed.has(identity(field))) continue;
+    const prefix = field.label.split(' · ').length === 2
+      ? field.label.match(/^(统计|逾期核对|分页信息) · /) : null;
+    const label = prefix ? field.label.slice(prefix[0].length) : field.label;
+    const values = remaining.get(label) || new Set();
+    if (values.has(field.value)) continue;
+    statistics.fields.push({
+      label: values.size ? `${label}（${prefix?.[1] || '查询结果'}）` : label,
+      value: field.value,
+    });
+    values.add(field.value);
+    remaining.set(label, values);
+  }
+  return {
+    facts: [], fullFacts: [],
+    factGroups: [query, overdue].filter(group => group.fields.length),
+    fullFactGroups: [statistics, rules].filter(group => group.fields.length),
+  };
 }
 
 const isRecordId = (value) =>
@@ -698,7 +836,7 @@ function destination(path, data = {}, args = {}, pagination = {}) {
     if (document.id) route.query.orderId = document.id;
     if (document.number) route.query.orderNo = document.number;
   }
-  for (const key of ['keyword', 'status', 'operator', 'taskId', 'startDate', 'endDate']) {
+  for (const key of ['keyword', 'status', 'operator', 'taskId', 'startDate', 'endDate', 'materialCode', 'locationId', 'stockStatus']) {
     if (['string', 'number'].includes(typeof args?.[key]) && String(args[key]).trim()) route.query[key] = String(args[key]).trim();
   }
   for (const key of ['page', 'pageSize']) {
@@ -721,7 +859,7 @@ const businessColumnOrder = {
   '/equipment/list': ['code', 'equipmentCode', 'name', 'equipmentName', 'model', 'location', 'responsiblePerson', 'status', 'inspectionDate', 'nextInspectionDate', 'manufacturer', 'purchaseDate'],
   '/purchase/receipts': ['receiptNo', 'receiptNumber', 'orderNo', 'supplierName', 'warehouseName', 'receiptDate', 'qualifiedQuantity', 'totalAmount', 'status', 'receiver', 'inspectionNo', 'inspectionStatus'],
   '/purchase/requisitions': ['requisitionNumber', 'requisitionNo', 'requestDate', 'requester', 'status', 'materialCode', 'materialName', 'specification', 'quantity', 'unitName', 'unit', 'totalAmount'],
-  '/purchase/orders': ['orderNo', 'orderNumber', 'supplierName', 'orderDate', 'expectedDeliveryDate', 'status', 'totalAmount', 'contactPerson', 'contactPhone', 'requisitionNumber'],
+  '/purchase/orders': ['orderNo', 'orderNumber', 'supplierName', 'orderDate', 'expectedDeliveryDate', 'overdueDays', 'fulfillmentStage', 'status', 'pendingDeliveryItemCount', 'itemCount', 'totalAmount', 'contactPerson', 'contactPhone', 'requisitionNumber'],
   '/sales/orders': ['orderNo', 'orderNumber', 'customerName', 'contractCode', 'orderDate', 'deliveryDate', 'status', 'totalAmount', 'contactPerson', 'contactPhone', 'address'],
   '/inventory/stock': ['materialCode', 'materialName', 'specification', 'specs', 'unitName', 'unit', 'locationName', 'quantity', 'availableQuantity', 'minStock', 'maxStock', 'unitPrice', 'totalAmount'],
   '/finance/ar/invoices': ['invoiceNumber', 'invoiceNo', 'customerName', 'invoiceDate', 'dueDate', 'totalAmount', 'paidAmount', 'balanceAmount', 'currencyCode', 'status', 'relatedOrderNo'],
@@ -872,6 +1010,10 @@ function normalize(result, tool = '', title = '', args = {}) {
   }
   const pagination = result.pagination || data?.pagination ||
     (data?.total !== undefined && data?.total !== null && Number.isFinite(Number(data.total)) ? data : undefined);
+  const allFacts = result.success === false ? [] : factsFrom(data).map((fact) =>
+    result.type === 'bom_material_replaced' && fact.label === fieldLabel('finalQuantity')
+      ? { ...fact, label: '替换后合计单台用量' } : fact);
+  const displayedFacts = purchaseOrderFacts(result, tool, data, allFacts);
   const returnedRows = tables[0]?.rows.length || 0;
   const note = [
     result.note,
@@ -928,9 +1070,7 @@ function normalize(result, tool = '', title = '', args = {}) {
       identifierLabel: path === '/equipment/list' ? '编号' : '单号',
       error: result.success === false ? result.message || '查询未完成' : '',
       message: result.message,
-      facts: result.success === false ? [] : factsFrom(data).map((fact) =>
-        result.type === 'bom_material_replaced' && fact.label === fieldLabel('finalQuantity')
-          ? { ...fact, label: '替换后合计单台用量' } : fact),
+      ...displayedFacts,
       tables,
       actions,
       workbenchHandoffAllowed,
@@ -1071,6 +1211,78 @@ dd {
   margin: 4px 0 0;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+.ai-query-form {
+  margin: 14px 0;
+  min-width: 0;
+}
+.ai-query-form-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ai-query-form-group + .ai-query-form-group {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border-base, #e2e8f0);
+}
+.ai-query-form-group legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ai-query-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 8px 20px;
+  margin: 0;
+}
+.ai-query-fields > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ai-query-fields dt {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ai-query-fields dd {
+  min-width: 0;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border-base, #e2e8f0);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--color-bg-section, #f8fafc);
+  font-weight: 500;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.ai-query-rule-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ai-query-rule-fields > div {
+  grid-template-columns: minmax(80px, 0.3fr) minmax(0, 1fr);
+  align-items: start;
+}
+.ai-query-rule-fields dt {
+  padding-top: 7px;
+}
+.ai-query-form .ai-query-full-details {
+  min-width: 0;
+  max-width: none;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-base, #e2e8f0);
+}
+.ai-query-form .ai-query-full-details summary {
+  font-size: 12px;
+}
+.ai-query-form .ai-query-full-details .ai-query-form-group {
+  margin-top: 12px;
 }
 .ai-result-table-wrap {
   max-height: 340px;

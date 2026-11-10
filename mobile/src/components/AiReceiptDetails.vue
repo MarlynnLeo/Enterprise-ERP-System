@@ -69,10 +69,26 @@
       </ol>
     </section>
 
-    <details v-if="receipt.queryDetails?.sections.length || receipt.queryDetails?.facts.length" open class="tool-query-results">
+    <details v-if="receipt.queryDetails?.sections.length || receipt.queryDetails?.facts.length || receipt.queryDetails?.fullFacts?.length || receipt.queryDetails?.factGroups?.length || receipt.queryDetails?.fullFactGroups?.length" open class="tool-query-results">
       <summary>查看返回的查询明细</summary>
       <p class="detail-scope">{{ receipt.queryDetails.scope }}</p>
-      <dl v-if="receipt.queryDetails.facts.length" class="result-fields query-facts"><div v-for="(field, index) in receipt.queryDetails.facts" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+      <div v-if="receipt.queryDetails.factGroups?.length" class="query-fact-groups">
+        <section v-for="group in receipt.queryDetails.factGroups" :key="group.key" class="query-fact-group" :data-group="group.key" :aria-label="group.title">
+          <h4>{{ group.title }}</h4>
+          <dl class="result-fields query-fact-form"><div v-for="(field, index) in group.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+        </section>
+      </div>
+      <dl v-else-if="receipt.queryDetails.facts.length" class="result-fields query-facts"><div v-for="(field, index) in receipt.queryDetails.facts" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+      <details v-if="receipt.queryDetails.fullFactGroups?.length || receipt.queryDetails.fullFacts?.length" class="tool-query-full-details">
+        <summary>{{ receipt.queryDetails.fullFactGroups?.length ? '其他统计与判定规则' : '查看完整统计与判定规则' }}</summary>
+        <div v-if="receipt.queryDetails.fullFactGroups?.length" class="query-fact-groups query-full-fact-groups">
+          <section v-for="group in receipt.queryDetails.fullFactGroups" :key="group.key" class="query-fact-group" :data-group="group.key" :aria-label="group.title">
+            <h4>{{ group.title }}</h4>
+            <dl class="result-fields query-fact-form"><div v-for="(field, index) in group.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+          </section>
+        </div>
+        <dl v-else class="result-fields query-full-facts"><div v-for="(field, index) in receipt.queryDetails.fullFacts" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+      </details>
       <section v-for="section in receipt.queryDetails.sections" :key="section.key" class="query-section">
         <h4>{{ section.title }}（{{ section.rows.length }} 条）</h4>
         <p v-if="!section.rows.length" class="detail-scope">本次查询没有返回记录。</p>
@@ -115,6 +131,13 @@
   .result-fields > div { display: grid; grid-template-columns: minmax(70px, 32%) minmax(0, 1fr); gap: 8px; margin: 3px 0; }
   dt { color: var(--text-secondary, #64748b); overflow-wrap: anywhere; }
   dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .query-fact-groups { display: grid; gap: 12px; margin: 8px 0 12px; }
+  .query-fact-group { min-width: 0; }
+  .query-fact-group > h4 { margin: 0 0 7px; font-size: 13px; line-height: 1.5; color: var(--text-primary, #1e293b); }
+  .query-fact-form { display: grid; gap: 7px; margin: 0; }
+  .query-fact-form > div { grid-template-columns: minmax(95px, 44%) minmax(0, 1fr); align-items: start; margin: 0; }
+  .query-fact-form dt { padding: 7px 0; line-height: 1.5; }
+  .query-fact-form dd { min-width: 0; min-height: 32px; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 5px; background: var(--bg-primary, #fff); line-height: 1.5; font-variant-numeric: tabular-nums; }
   .code-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
   .code-actions button { border: 1px solid var(--border-subtle, #bfdbfe); border-radius: 5px; background: var(--bg-primary, #fff); color: var(--primary-color, #2563eb); padding: 6px 10px; font-size: 12px; }
 </style>

@@ -124,38 +124,39 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>凭证序时簿</strong>
-          <span class="journal-hint">单击选中分录，双击查看凭证</span>
+          <TableInteractionHelp content="单击选中分录，双击查看凭证" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button size="small" :icon="View" :disabled="!selectedEntry || loading" @click="viewEntry(selectedEntry)" v-permission="'finance:entries:view'">查看凭证</el-button>
-          <el-button size="small" :icon="Check" :loading="entryAction === 'post'" :disabled="!selectedEntry || loading || !!entryAction || selectedEntry.isPosted || selectedEntry.isReversed" @click="postEntry(selectedEntry)" v-permission="'finance:entries:approve'">过账</el-button>
-          <el-button size="small" :icon="RefreshLeft" :title="reversalUnavailableReason(selectedEntry)" :disabled="!selectedEntry || loading || !!entryAction || !canReverseEntry(selectedEntry)" @click="reverseEntry(selectedEntry)" v-permission="'finance:entries:approve'">冲销</el-button>
-          <el-button size="small" :icon="Delete" :loading="entryAction === 'delete'" :disabled="!selectedEntry || loading || !!entryAction || selectedEntry.isPosted || selectedEntry.isReversed" @click="deleteEntry(selectedEntry)" v-permission="'finance:entries:delete'">删除</el-button>
-          <el-button size="small" :icon="Refresh" :disabled="loading" @click="loadEntries">刷新</el-button>
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button size="small" :icon="View" :disabled="!selectedEntry || loading" @click="viewEntry(selectedEntry)" v-permission="'finance:entries:view'">查看凭证</el-button>
+            <el-button size="small" :icon="Check" :loading="entryAction === 'post'" :disabled="!selectedEntry || loading || !!entryAction || selectedEntry.isPosted || selectedEntry.isReversed" @click="postEntry(selectedEntry)" v-permission="'finance:entries:approve'">过账</el-button>
+            <el-button size="small" :icon="RefreshLeft" :title="reversalUnavailableReason(selectedEntry)" :disabled="!selectedEntry || loading || !!entryAction || !canReverseEntry(selectedEntry)" @click="reverseEntry(selectedEntry)" v-permission="'finance:entries:approve'">冲销</el-button>
+            <el-button size="small" :icon="Delete" :loading="entryAction === 'delete'" :disabled="!selectedEntry || loading || !!entryAction || selectedEntry.isPosted || selectedEntry.isReversed" @click="deleteEntry(selectedEntry)" v-permission="'finance:entries:delete'">删除</el-button>
+            <el-button size="small" :icon="Refresh" :disabled="loading" @click="loadEntries">刷新</el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadEntries"
+            :loading="loading || !!entryAction || reverseSubmitting"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
+          >
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || !!entryAction || reverseSubmitting) || busy" @click="loadEntries">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadEntries"
-          :loading="loading || !!entryAction || reverseSubmitting"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || !!entryAction || reverseSubmitting) || busy" @click="loadEntries">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedEntry">
+            <span>已选凭证：<strong>{{ selectedEntry.entryNumber }}</strong></span>
+            <span>{{ voucherStatus(selectedEntry) }}</span>
+            <span v-if="selectedEntry.isPosted && !isManualVoucher(selectedEntry)" class="journal-hint">业务撤销请回原单办理</span>
           </template>
-        </BatchActionBar>
-      </div>
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedEntry">
-          <span>已选凭证：<strong>{{ selectedEntry.entryNumber }}</strong></span>
-          <span>{{ voucherStatus(selectedEntry) }}</span>
-          <span v-if="selectedEntry.isPosted && !isManualVoucher(selectedEntry)" class="journal-hint">业务撤销请回原单办理</span>
-        </template>
-        <span v-else>请选择分录后操作凭证</span>
-        <span class="journal-count">本页 {{ entriesList.length }} 张凭证 · {{ journalItemCount }} 条分录</span>
+          <span class="journal-count">本页 {{ entriesList.length }} 张凭证 · {{ journalItemCount }} 条分录</span>
+        </div>
       </div>
       <el-alert v-if="listError" :title="listError" type="error" :closable="false" show-icon>
         <el-button link type="primary" @click="loadEntries">重新加载</el-button>
@@ -381,6 +382,7 @@
 
 <script setup>
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'

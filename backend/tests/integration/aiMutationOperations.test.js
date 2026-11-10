@@ -37,6 +37,9 @@ const CodeGeneratorService = require('../../src/services/business/CodeGeneratorS
 const bomService = require('../../src/services/bomService');
 const Operations = require('../../src/services/ai/AIMutationOperationService');
 const migration = require('../../migrations/20261105000100_create_operation_receipts');
+const historyMigration = require('../../migrations/20261105000200_create_ai_chat_history');
+const client = require('../../src/services/ai/UnifiedAIClient');
+const Agent = require('../../src/services/ai/AIAgentService');
 const { parseStoredJson } = require('../../src/utils/operationIdentity');
 
 const app = express();
@@ -89,7 +92,12 @@ const copiedTables = [
   'sales_orders',
   'audit_logs',
 ];
-const operationTables = ['business_operation_requests', 'ai_operations'];
+const operationTables = [
+  'business_operation_requests',
+  'ai_operations',
+  'ai_chat_timelines',
+  'ai_chat_messages',
+];
 const tables = [...copiedTables, ...operationTables];
 const businessTables = [
   'materials',
@@ -110,7 +118,9 @@ let beforeStatement;
 let beforeCommit;
 
 function rewrittenSql(sql) {
-  for (const match of sql.matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+`?([A-Za-z_][A-Za-z0-9_]*)/gi)) {
+  // The UPDATE in an upsert introduces assignments, not another table.
+  const tableStatements = sql.replace(/\bON DUPLICATE KEY UPDATE\b[\s\S]*$/i, '');
+  for (const match of tableStatements.matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+`?([A-Za-z_][A-Za-z0-9_]*)/gi)) {
     if (!Object.hasOwn(names, match[1])) throw new Error(`Unmapped fixture table: ${match[1]}`);
   }
   return sql.replace(new RegExp(`\\b(${tables.join('|')})\\b`, 'g'), (table) => names[table]);
@@ -230,7 +240,7 @@ beforeAll(async () => {
     await knex.raw('CREATE TABLE ?? LIKE ??', [names[table], table]);
     createdTables.push(table);
   }
-  await migration.up({
+  const fixtureMigration = {
     fn: knex.fn,
     schema: {
       createTable: async (table, callback) => {
@@ -238,7 +248,9 @@ beforeAll(async () => {
         createdTables.push(table);
       },
     },
-  });
+  };
+  await migration.up(fixtureMigration);
+  await historyMigration.up(fixtureMigration);
 });
 
 beforeEach(async () => {
@@ -731,6 +743,58 @@ const authenticated = (method, path, id = 7, tokenVersion = 0) =>
       `Bearer ${generateToken({ id, username: id === 7 ? 'operator' : 'other', token_version: tokenVersion })}`
     );
 
+test.each(['history GET refreshes', 'saved chat UUID replays'])(
+  'native history timeline lock serializes concurrent %s without deadlock',
+  async (scenario) => {
+    client.createChatCompletion.mockReset();
+    client.createChatCompletion.mockResolvedValue({ content: '你好，已保存问答。', toolCalls: [] });
+    const input = { message: '你好', clientMessageId: crypto.randomUUID() };
+    const saved = await authenticated('post', '/api/ai-agent/chat').send(input);
+    expect(saved.status).toBe(200);
+    const modelCalls = client.createChatCompletion.mock.calls.length;
+    const secondTimelineRead = deferred();
+    let timelineReads = 0;
+    let guardTimer;
+    beforeStatement = async (sql) => {
+      if (!/^SELECT generation FROM ai_chat_timelines\b/i.test(sql)) return;
+      timelineReads += 1;
+      if (timelineReads === 2) secondTimelineRead.resolve();
+      if (timelineReads === 1) {
+        // With INSERT IGNORE both transactions hold a shared duplicate-key
+        // lock before upgrading to FOR UPDATE. Give that second shared holder
+        // time to arrive. An exclusive upsert safely blocks it until commit.
+        await Promise.race([
+          secondTimelineRead.promise,
+          new Promise((resolve) => { guardTimer = setTimeout(resolve, 200); }),
+        ]);
+        clearTimeout(guardTimer);
+      }
+    };
+    try {
+      const concurrent = await Promise.all(Array.from({ length: 2 }, () =>
+        scenario === 'history GET refreshes'
+          ? authenticated('get', '/api/ai-agent/history')
+          : authenticated('post', '/api/ai-agent/chat').send(input)
+      ));
+      expect(concurrent.map((response) => ({ status: response.status, code: response.body.code })))
+        .toEqual([{ status: 200, code: undefined }, { status: 200, code: undefined }]);
+      if (scenario === 'history GET refreshes') {
+        expect(concurrent[0].body.data.messages).toEqual(concurrent[1].body.data.messages);
+        expect(concurrent[0].body.data.messages).toHaveLength(2);
+      } else {
+        expect(concurrent.map((response) => response.body.data.reply))
+          .toEqual([saved.body.data.reply, saved.body.data.reply]);
+      }
+      expect(client.createChatCompletion).toHaveBeenCalledTimes(modelCalls);
+      expect(await knex(names.ai_chat_messages).where({ user_id: 7 })).toHaveLength(2);
+      expect(businessWrites()).toHaveLength(0);
+    } finally {
+      clearTimeout(guardTimer);
+      secondTimelineRead.resolve();
+    }
+  }
+);
+
 test('real HTTP authentication, confirmation and GET recovery preserve the unique final envelope', async () => {
   const preview = await prepare('create_purchase_requisition');
   const path = `/api/ai-agent/operations/${preview.operationId}`;
@@ -829,7 +893,7 @@ test('real HTTP target conflicts and commit uncertainty preserve metadata for GE
     operationId: uncertain.operationId,
     transactionCommitted: null,
   });
-  expect(submitted.body.message).toContain('核对结果');
+  expect(submitted.body.message).toContain('重新打开聊天');
   const recovered = await authenticated('get', `/api/ai-agent/operations/${uncertain.operationId}`);
   expect(recovered.body.data.toolResult).toMatchObject({
     executed: true,
@@ -837,6 +901,141 @@ test('real HTTP target conflicts and commit uncertainty preserve metadata for GE
   });
   expect(await knex(names.materials).where({ code: 'OTHER' })).toHaveLength(1);
 });
+
+test.each([
+  ['KTC-50', '100302001', 'KTC-50 BF06', '100302005'],
+  ['MODEL', 'PRODUCT', 'MODEL-NEW', 'CLONE'],
+])(
+  'native HTTP chat recovers its committed material and BOM after two history save failures without another model or write (%s)',
+  async (sourceSpecs, sourceCode, newSpecs, newCode) => {
+    const agentRun = jest.spyOn(Agent, 'run');
+    await knex(names.materials).where({ id: 10 }).update({ code: sourceCode, specs: sourceSpecs });
+    const clientMessageId = crypto.randomUUID();
+    const input = {
+      message: `新增物料，型号 ${newSpecs}，指定编码 ${newCode}，参考编码 ${sourceCode}，并复制完整BOM`,
+      clientMessageId,
+    };
+    client.createChatCompletion.mockReset();
+    client.createChatCompletion
+      .mockResolvedValueOnce({
+        content: '',
+        model: 'configured-test-model',
+        provider: 'openai',
+        toolCalls: [
+          {
+            id: 'native-chat-clone-plan',
+            type: 'function',
+            function: {
+              name: 'clone_material_and_bom',
+              arguments: JSON.stringify({
+                sourceProductKeyword: sourceCode,
+                newCode,
+                newSpecs,
+              }),
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        content: `编码 ${newCode} 已新增，BOM 已保存为待审核草稿。`,
+        toolCalls: [],
+      });
+    let failedSaves = 0;
+    const writerReady = deferred();
+    const writerGate = deferred();
+    let preparationConnection;
+    let writerPaused = false;
+    beforeStatement = async (sql, _bindings, adapter) => {
+      if (/INSERT INTO ai_operations/i.test(sql)) preparationConnection = adapter.id;
+      if (
+        preparationConnection &&
+        adapter.id !== preparationConnection &&
+        !writerPaused &&
+        /FROM\s+`?users\b[\s\S]*FOR\s+UPDATE/i.test(sql)
+      ) {
+        writerPaused = true;
+        writerReady.resolve();
+        await writerGate.promise;
+      }
+      if (
+        /UPDATE ai_chat_messages SET request_state = \?, updated_at/i.test(sql) &&
+        failedSaves < 2
+      ) {
+        failedSaves++;
+        throw Object.assign(new Error('injected history write disconnect'), { code: 'ECONNRESET' });
+      }
+    };
+    const submitting = authenticated('post', '/api/ai-agent/chat')
+      .send(input)
+      .then((result) => result);
+    let submitted;
+    try {
+      await observed(writerReady.promise);
+      const [pendingOperation] = await knex(names.ai_operations).select('id', 'status');
+      expect(pendingOperation.status).toBe('pending');
+      const duringWrite = await authenticated('get', '/api/ai-agent/history');
+      expect(duringWrite.status).toBe(200);
+      const pendingMessage = duringWrite.body.data.messages.find((row) => row.role === 'assistant');
+      expect(pendingMessage.pending).toBe(true);
+      expect(pendingMessage.toolResult[0].result).toMatchObject({
+        type: 'operation_pending',
+        executed: false,
+      });
+      expect(JSON.stringify(duringWrite.body.data.messages)).not.toContain(pendingOperation.id);
+      expect((await operation(pendingOperation.id)).status).toBe('pending');
+    } finally {
+      writerGate.resolve();
+      submitted = await submitting;
+    }
+    const agentEnvelope = await agentRun.mock.results[0].value;
+    expect({
+      toolFailure: agentEnvelope.toolResult?.success === false ? agentEnvelope.toolResult : null,
+    }).toEqual({ toolFailure: null });
+    expect(submitted.status).toBe(503);
+    expect(failedSaves).toBe(2);
+    expect(submitted.body.message).toContain('重新打开聊天');
+    expect(submitted.body.message).not.toMatch(/上游|重新发送/);
+    const [record] = await knex(names.ai_operations).select('*');
+    expect(record.status).toBe('completed');
+    const receipt = parseStoredJson(record.response_json);
+    expect(submitted.body.data).toEqual({ operationId: record.id, transactionCommitted: true });
+    expect(receipt.toolResult).toMatchObject({
+      success: true,
+      executed: true,
+      data: { newMaterial: { code: newCode, specs: newSpecs }, approvalStatus: 'unapproved' },
+    });
+    const [checkpoint] = await knex(names.ai_chat_messages).where({
+      role: 'assistant',
+      client_message_id: clientMessageId,
+    });
+    expect(parseStoredJson(checkpoint.operation_ids_json)).toEqual([record.id]);
+    expect(JSON.stringify(checkpoint.payload_json)).not.toContain(record.confirmation_token);
+    const operationInsert = trace.find(({ sql }) => /INSERT INTO ai_operations/i.test(sql));
+    const checkpointUpdate = trace.find(({ sql }) =>
+      /UPDATE ai_chat_messages SET payload_json/i.test(sql)
+    );
+    expect(checkpointUpdate.connectionId).toBe(operationInsert.connectionId);
+    const beforeRecovery = await businessSnapshot();
+    await knex(names.ai_chat_messages)
+      .where({ client_message_id: clientMessageId })
+      .update({ created_at: new Date(Date.now() - 181000) });
+    const reopened = await authenticated('get', '/api/ai-agent/history');
+    expect(reopened.status).toBe(200);
+    const assistant = reopened.body.data.messages.find((row) => row.role === 'assistant');
+    expect(assistant).toMatchObject({ id: String(checkpoint.id), failed: false, pending: false });
+    expect(assistant.content).toContain(newCode);
+    expect(assistant.toolResult[0].result).toEqual(receipt.toolResult);
+    const replay = await authenticated('post', '/api/ai-agent/chat').send(input);
+    expect(replay.status).toBe(200);
+    expect(replay.body.data.historyMessages.map((row) => row.id)).toEqual(
+      reopened.body.data.messages.map((row) => row.id)
+    );
+    expect(replay.body.data.toolResult[0].result).toEqual(receipt.toolResult);
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+    expect(await businessSnapshot()).toEqual(beforeRecovery);
+    expect(await knex(names.ai_operations).select('id')).toHaveLength(1);
+  }
+);
 
 test.each(['unit', 'material'])(
   'a disabled native %s is reported as a changed-preview conflict',

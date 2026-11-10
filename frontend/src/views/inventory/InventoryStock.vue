@@ -530,6 +530,7 @@ const canEdit = computed(() => authStore.hasPermission && authStore.hasPermissio
 
 // 数据定义
 const searchQuery = ref('')
+const exactMaterialCode = ref('')
 const locationFilter = ref('')
 const categoryFilter = ref('')
 const stockStatusFilter = ref('') // 库存状态筛选
@@ -649,7 +650,8 @@ const pagination = reactive({
   total: 0
 })
 useAiBusinessHandoff((query, reload) => {
-  searchQuery.value = query.keyword
+  exactMaterialCode.value = query.materialCode
+  searchQuery.value = query.materialCode || query.keyword
   locationFilter.value = query.locationId
   stockStatusFilter.value = query.stockStatus
   dateRange.value = query.dateRange
@@ -670,6 +672,8 @@ const fetchData = async () => {
       page: pagination.currentPage,
       limit: pagination.pageSize,
       search: searchQuery.value,
+      materialCode: exactMaterialCode.value && searchQuery.value === exactMaterialCode.value
+        ? exactMaterialCode.value : undefined,
       locationId: locationFilter.value,
       categoryId: categoryFilter.value,
       stockStatus: stockStatusFilter.value,
@@ -784,6 +788,7 @@ const handleSearch = () => {
 // 重置搜索条件
 const handleReset = () => {
   searchQuery.value = ''
+  exactMaterialCode.value = ''
   handleResetAdvanced()
   fetchData()
 }
@@ -1146,6 +1151,8 @@ const handleExport = async (includeDetails = false, exportType = '库存汇总')
     // 调用后端极速导出，彻底避免 N+1 限制
     const response = await inventoryApi.exportStock({
       search: searchQuery.value,
+      material_code: exactMaterialCode.value && searchQuery.value === exactMaterialCode.value
+        ? exactMaterialCode.value : undefined,
       location_id: locationFilter.value,
       category_id: categoryFilter.value,
       stock_status: stockStatusFilter.value,

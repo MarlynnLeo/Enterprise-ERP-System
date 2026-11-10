@@ -59,97 +59,96 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>标准成本序时台账</strong>
-          <span class="journal-hint">产品BOM材料、工时工序与制造费用标准成本核算台账，单击选中行办理业务</span>
+          <TableInteractionHelp content="产品BOM材料、工时工序与制造费用标准成本核算台账。单击行选中产品成本，双击快速打开BOM与工序成本明细" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy && !overheadBatchBusy" class="journal-actions">
-          <el-button
-            v-if="canCalculateCost"
-            v-permission="'finance:cost:execute'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            :disabled="mutationBusy"
-            @click="showCalculateDialog"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy && !overheadBatchBusy" class="journal-actions">
+            <el-button
+              v-if="canCalculateCost"
+              v-permission="'finance:cost:execute'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              :disabled="mutationBusy"
+              @click="showCalculateDialog"
+            >
+              计算标准成本
+            </el-button>
+            <el-button
+              v-if="selectedCost"
+              size="small"
+              :icon="View"
+              @click="viewDetail(selectedCost)"
+            >
+              查看明细
+            </el-button>
+            <el-button
+              v-if="selectedCost"
+              v-permission="'finance:cost:view'"
+              type="info"
+              plain
+              size="small"
+              :icon="Setting"
+              :disabled="mutationBusy"
+              @click="openOverheadConfig(selectedCost)"
+            >
+              配置专费
+            </el-button>
+            <el-button
+              v-if="selectedCost && canCalculateCost"
+              v-permission="'finance:cost:execute'"
+              type="warning"
+              plain
+              size="small"
+              :icon="RefreshLeft"
+              :loading="recalculatingId === selectedCost.productId"
+              :disabled="calculating || savingOverhead || deletingOverheadId !== null"
+              @click="recalculate(selectedCost)"
+            >
+              重新计算
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadStandardCosts"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadStandardCosts"
+            :loading="loading || mutationBusy"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            计算标准成本
-          </el-button>
-          <el-button
-            v-if="selectedCost"
-            size="small"
-            :icon="View"
-            @click="viewDetail(selectedCost)"
-          >
-            查看明细
-          </el-button>
-          <el-button
-            v-if="selectedCost"
-            v-permission="'finance:cost:view'"
-            type="info"
-            plain
-            size="small"
-            :icon="Setting"
-            :disabled="mutationBusy"
-            @click="openOverheadConfig(selectedCost)"
-          >
-            配置专费
-          </el-button>
-          <el-button
-            v-if="selectedCost && canCalculateCost"
-            v-permission="'finance:cost:execute'"
-            type="warning"
-            plain
-            size="small"
-            :icon="RefreshLeft"
-            :loading="recalculatingId === selectedCost.productId"
-            :disabled="calculating || savingOverhead || deletingOverheadId !== null"
-            @click="recalculate(selectedCost)"
-          >
-            重新计算
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadStandardCosts"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || mutationBusy) || busy" @click="loadStandardCosts">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadStandardCosts"
-          :loading="loading || mutationBusy"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || mutationBusy) || busy" @click="loadStandardCosts">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedCost">
+            <span>产品编码：<strong>{{ selectedCost.productCode }}</strong></span>
+            <span>产品名称：<strong>{{ selectedCost.productName }}</strong></span>
+            <span>材料成本：<strong>{{ formatCurrency(selectedCost.materialCost) }}</strong></span>
+            <span>人工成本：<strong>{{ formatCurrency(selectedCost.laborCost) }}</strong></span>
+            <span>制造费用：<strong>{{ formatCurrency(selectedCost.overheadCost) }}</strong></span>
+            <span>总成本：<strong class="text-primary">{{ formatCurrency(selectedCost.totalCost) }}</strong></span>
+            <span>单位成本：<strong>{{ formatCurrency(selectedCost.unitCost) }}</strong></span>
+            <span>
+              状态：
+              <el-tag :type="selectedCost.isActive ? 'success' : 'info'" size="small">
+                {{ selectedCost.isActive ? '有效' : '失效' }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedCost">
-          <span>产品编码：<strong>{{ selectedCost.productCode }}</strong></span>
-          <span>产品名称：<strong>{{ selectedCost.productName }}</strong></span>
-          <span>材料成本：<strong>{{ formatCurrency(selectedCost.materialCost) }}</strong></span>
-          <span>人工成本：<strong>{{ formatCurrency(selectedCost.laborCost) }}</strong></span>
-          <span>制造费用：<strong>{{ formatCurrency(selectedCost.overheadCost) }}</strong></span>
-          <span>总成本：<strong class="text-primary">{{ formatCurrency(selectedCost.totalCost) }}</strong></span>
-          <span>单位成本：<strong>{{ formatCurrency(selectedCost.unitCost) }}</strong></span>
-          <span>
-            状态：
-            <el-tag :type="selectedCost.isActive ? 'success' : 'info'" size="small">
-              {{ selectedCost.isActive ? '有效' : '失效' }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一个产品标准成本办理业务</span>
-        <span class="journal-count">共 {{ pagination.total }} 条核算记录</span>
+          <span class="journal-count">共 {{ pagination.total }} 条核算记录</span>
+        </div>
       </div>
 
       <!-- 数据表格（彻底移除可见操作列） -->
@@ -219,7 +218,6 @@
         <span>人工成本合计：<strong>{{ formatCurrency(pageTotals.laborCost) }}</strong></span>
         <span>制造费用合计：<strong>{{ formatCurrency(pageTotals.overheadCost) }}</strong></span>
         <span>总成本合计：<strong class="text-primary">{{ formatCurrency(pageTotals.totalCost) }}</strong></span>
-        <span class="journal-pagination-note">单击行选中产品成本，双击快速打开BOM与工序成本明细</span>
       </div>
 
       <!-- 分页 -->
@@ -478,6 +476,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

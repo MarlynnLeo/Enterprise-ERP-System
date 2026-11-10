@@ -1,7 +1,7 @@
 import { getCurrentInstance, watch } from 'vue';
 
 const keys = ['keyword', 'search', 'status', 'operator', 'taskId', 'startDate', 'endDate', 'page', 'pageSize',
-  'orderNo', 'receiptNo', 'requisitionNo', 'locationId', 'supplierId', 'customerId', 'stockStatus'];
+  'orderNo', 'receiptNo', 'requisitionNo', 'locationId', 'supplierId', 'customerId', 'stockStatus', 'materialCode'];
 const scalar = value => Array.isArray(value) ? value[0] : value;
 const text = value => ['string', 'number'].includes(typeof scalar(value)) ? String(scalar(value)).trim().slice(0, 200) : '';
 const integer = (value, maximum) => {
@@ -20,6 +20,7 @@ export function readAiBusinessHandoff(query = {}) {
     page: integer(query.page, 1000000) || 1, pageSize: integer(query.pageSize, 100),
     locationId: text(query.locationId), supplierId: text(query.supplierId), customerId: text(query.customerId),
     stockStatus: text(query.stockStatus),
+    materialCode: text(query.materialCode),
   };
 }
 

@@ -75,7 +75,7 @@ describe('财务原生列表勾选到批量 API', () => {
     await checks[1].setValue(true)
     const bar = wrapper.getComponent(BatchActionBar)
     expect(bar.props('rows').map(row => row.id)).toEqual([1, 2])
-    expect(wrapper.findAll('.journal-actions').filter(node => node.isVisible())).toHaveLength(1)
+    expect(wrapper.get('.journal-toolbar > .journal-actions').findAll('.journal-actions').filter(node => node.isVisible())).toHaveLength(1)
     await button(bar, '批量删除类型').trigger('click')
     expect(state.api.deleteExpenseCategory).not.toHaveBeenCalled()
     await button(bar, '确认删除类型').trigger('click')

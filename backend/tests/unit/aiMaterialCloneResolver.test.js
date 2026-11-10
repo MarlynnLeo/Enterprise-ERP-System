@@ -1,6 +1,7 @@
 jest.mock('../../src/config/db', () => ({ pool: { query: jest.fn() } }));
 
 const { pool } = require('../../src/config/db');
+const { createAiMaterialSandbox } = require('../helpers/aiMaterialSandbox');
 const {
   findBestMotherProduct,
   resolveCloneReference,
@@ -33,6 +34,98 @@ const contextWith = (connection, authzScope = { type: 1 }) => ({
 beforeEach(() => jest.clearAllMocks());
 
 describe('original agent mother discovery', () => {
+  test('a finished KTC-90 category wins over component BOMs carrying the same exact model', async () => {
+    const finished = mother({
+      id: 23,
+      code: '100303001',
+      specs: 'KTC-90',
+      category_name: 'KTC-90',
+    });
+    const connection = {
+      query: jest.fn().mockResolvedValue([
+        [
+          mother({
+            id: 9859,
+            code: '3001007028',
+            specs: 'KTC-90',
+            name: '橘黄色底座',
+            category_name: '基座、底座',
+          }),
+          mother({
+            id: 10327,
+            code: '3001011002',
+            specs: 'KTC-90',
+            name: '橘黄上盖',
+            category_name: '防护盖、上盖',
+          }),
+          mother({ id: 24, code: '100303002', specs: 'KTC-90(HQ)', category_name: 'KTC-90' }),
+          finished,
+        ],
+      ]),
+    };
+    expect(await findBestMotherProduct('KTC-90 UAT08', contextWith(connection))).toMatchObject({
+      code: '100303001',
+      specs: 'KTC-90',
+    });
+    expect(connection.query.mock.calls[0][0]).toContain('categories');
+  });
+
+  test('real duplicate finished references stay ambiguous after category preference', async () => {
+    const connection = {
+      query: jest
+        .fn()
+        .mockResolvedValue([
+          [
+            mother({ code: '100303001', specs: 'KTC-90', category_name: 'KTC-90' }),
+            mother({ id: 11, code: '100303099', specs: 'KTC-90', category_name: 'KTC-90' }),
+          ],
+        ]),
+    };
+    await expect(
+      findBestMotherProduct('KTC-90 UAT08', contextWith(connection))
+    ).rejects.toMatchObject({
+      code: 'AMBIGUOUS_MATERIAL',
+    });
+  });
+
+  test.each(['KTC-50 BSD', 'KTC-50-BSD', 'KTC-50(HQ)'])(
+    'a matching customer mother %s retains its base product category preference',
+    async (specs) => {
+      const matching = mother({
+        id: 20,
+        code: '100302003',
+        specs,
+        category_name: 'KTC-50',
+      });
+      const connection = {
+        query: jest.fn().mockResolvedValue([
+          [
+            mother({ category_name: 'KTC-50' }),
+            mother({ id: 21, code: '100302004', specs: 'KTC-50 MZ', category_name: 'KTC-50' }),
+            mother({
+              id: 9859,
+              code: '30010190772505',
+              specs,
+              name: '旋钮（移印）',
+              category_name: '按钮、旋钮',
+            }),
+            matching,
+          ],
+        ]),
+      };
+      expect(
+        await findBestMotherProduct(`${specs} UAT09M02`, contextWith(connection))
+      ).toMatchObject({
+        code: matching.code,
+        specs,
+      });
+      expect(await findBestMotherProduct('KTC-50 BF901', contextWith(connection))).toMatchObject({
+        code: '100302001',
+        specs: 'KTC-50',
+      });
+    }
+  );
+
   test('a plain KTC-50 mother wins over unrelated customer suffixes and unrelated catalogue rows', async () => {
     const connection = {
       query: jest
@@ -264,6 +357,118 @@ describe('original agent mother discovery', () => {
     expect(connection.query).toHaveBeenCalledTimes(1);
   });
 
+  test.each(['K25-17R 380VAC', 'K25-17W 380VDC', 'K25-17W 415VAC'])(
+    'a selected electrical source changed to %s is rejected after acquiring its lock',
+    async (specs) => {
+      const original = mother({ specs: 'K25-17W 380VAC' });
+      const changed = { ...original, specs };
+      const approved = { id: 100, product_id: 10, status: 1, approved_by: '原审核人' };
+      const connection = {
+        query: jest.fn(async (sql) => {
+          if (sql.includes('FROM coding_rules')) return [[{ id: 1 }]];
+          if (sql.includes('FROM categories')) return [[{ id: 126 }]];
+          if (sql.includes('FROM materials'))
+            return [[sql.includes('FOR UPDATE') ? changed : original]];
+          if (sql.includes('FROM bom_masters')) return [[approved]];
+          throw new Error(`unexpected mock query ${sql}`);
+        }),
+      };
+      const context = {
+        ...contextWith(connection),
+        cloneReferenceHint: {
+          sourceId: 10,
+          bomId: 100,
+          sourceSpecs: original.specs,
+          autoMatched: true,
+        },
+      };
+      await expect(
+        resolveCloneReference(
+          { sourceProductKeyword: original.code, newSpecs: 'K25-17W 440VAC' },
+          context,
+          { lock: true }
+        )
+      ).rejects.toMatchObject({ code: 'OPERATION_TARGET_CHANGED', statusCode: 409 });
+      expect(connection.query.mock.calls.some(([sql]) => sql.includes('FOR UPDATE'))).toBe(true);
+      expect(connection.query.mock.calls.some(([sql]) => sql.includes('FROM bom_masters'))).toBe(
+        false
+      );
+    }
+  );
+
+  test('a stable selected electrical source retains its originally approved BOM', async () => {
+    const reference = mother({ specs: ' K25-17W   380vac ' });
+    const approved = { id: 100, product_id: 10, status: 1, approved_by: '原审核人', version: 'A' };
+    const connection = {
+      query: jest.fn(async (sql) => {
+        if (sql.includes('FROM coding_rules')) return [[{ id: 1 }]];
+        if (sql.includes('FROM categories')) return [[{ id: 126 }]];
+        if (sql.includes('FROM materials')) return [[reference]];
+        if (sql.includes('FROM bom_masters')) return [[approved]];
+        throw new Error(`unexpected mock query ${sql}`);
+      }),
+    };
+    const context = {
+      ...contextWith(connection),
+      cloneReferenceHint: {
+        sourceId: 10,
+        bomId: 100,
+        sourceSpecs: 'K25-17W 380VAC',
+        autoMatched: true,
+      },
+    };
+    const result = await resolveCloneReference(
+      { sourceProductKeyword: reference.code, newSpecs: 'K25-17W 440VAC' },
+      context,
+      { lock: true }
+    );
+    expect(result).toMatchObject({
+      autoMatched: true,
+      source: reference,
+      bom: approved,
+      bomId: 100,
+    });
+    const [sql, values] = connection.query.mock.calls.find(([query]) =>
+      query.includes('FROM bom_masters')
+    );
+    expect(sql).toContain('approved_by IS NOT NULL');
+    expect(sql).toContain('FOR UPDATE');
+    expect(values).toEqual([10, 100]);
+  });
+
+  test('an explicit electrical reference without a selection hint remains authoritative', async () => {
+    const reference = mother({ specs: 'K25-17R 380VDC' });
+    const bom = { id: 100, product_id: 10, status: 1, approved_by: null };
+    const connection = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce([[reference]])
+        .mockResolvedValueOnce([[reference]])
+        .mockResolvedValueOnce([[bom]]),
+    };
+    const result = await resolveCloneReference(
+      { sourceProductKeyword: reference.code, newSpecs: 'K25-17W 440VAC' },
+      contextWith(connection)
+    );
+    expect(result).toMatchObject({ autoMatched: false, source: reference, bom });
+    expect(connection.query.mock.calls[2][0]).toContain('(status = 1 OR approved_by IS NOT NULL)');
+  });
+
+  test.each([undefined, null, '', '   ', 380, {}])(
+    'an invalid selected source specification %p is rejected before database access',
+    async (sourceSpecs) => {
+      const connection = { query: jest.fn() };
+      const context = {
+        ...contextWith(connection),
+        cloneReferenceHint: { sourceId: 10, bomId: 100, sourceSpecs, autoMatched: true },
+      };
+      await expect(
+        resolveCloneReference({ newSpecs: 'K25-17W 440VAC' }, context)
+      ).rejects.toMatchObject({ code: 'OPERATION_TARGET_CHANGED', statusCode: 409 });
+      expect(connection.query).not.toHaveBeenCalled();
+    }
+  );
+
   test('a recovered hint cannot bypass the current warehouse scope', async () => {
     const connection = { query: jest.fn().mockResolvedValueOnce([[]]) };
     const context = {
@@ -327,6 +532,448 @@ describe('original agent mother discovery', () => {
       '事务连接'
     );
     expect(pool.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('electrical reference discovery preserves models and real ambiguities', () => {
+  const indicator = (specs, extra = {}) =>
+    mother({
+      id: 202,
+      code: '100801033',
+      name: '指示灯',
+      specs,
+      category_name: '指示灯',
+      product_category_id: 1,
+      material_source_id: 1,
+      material_type: 'finished',
+      bom_id: 65,
+      ...extra,
+    });
+  const acVariants = () => [
+    indicator('K25-17W 220VAC'),
+    indicator('K25-17W 380VAC', { id: 203, code: '100801034', bom_id: 66 }),
+  ];
+  const discoveryError = async (specs, connection) => {
+    try {
+      await findBestMotherProduct(specs, contextWith(connection));
+    } catch (error) {
+      return error;
+    }
+    throw new Error('Expected reference discovery to remain ambiguous');
+  };
+
+  test.each([
+    ['K25-17W 440VAC', 'K25-7W 440VAC'],
+    ['K25-17W 440VAC', 'K25-25W 440VAC'],
+    ['K25-17W 440VAC', 'K25 440VAC'],
+    ['K25_17W-440VAC', 'K25_7W-440VAC'],
+    ['K25/17W 440VAC', 'K25/7W 440VAC'],
+    ['K25–17W 440VAC', 'K25–7W 440VAC'],
+    ['K25－17W 440VAC', 'K25－7W 440VAC'],
+    ['K25＿17W 440VAC', 'K25＿7W 440VAC'],
+    ['K25-17W-BF901 440VAC', 'K25-7W 440VAC'],
+    ['K25-17W-3M 440VAC', 'K25-25W 440VAC'],
+    ['K25-17WBF901 440VAC', 'K25-7W 440VAC'],
+  ])('%s never adopts the different numeric model %s', (target, specs) => {
+    expect(scoreMotherProduct(target, indicator(specs))).toBe(-1);
+  });
+
+  test('different AC voltage values remain equally ranked without proximity or text-length bias', () => {
+    const scores = ['24VAC', '110VAC', '220VAC', '380VAC', '415VAC', '480VAC', '690VAC'].map(
+      (voltage) => scoreMotherProduct('K25-17W 440VAC', indicator('K25-17W ' + voltage))
+    );
+    expect(new Set(scores).size).toBe(1);
+    expect(scores[0]).toBeGreaterThan(
+      scoreMotherProduct('K25-17W 440VAC', indicator('K25-17W 24VDC'))
+    );
+  });
+
+  test('an exact canonical voltage wins without changing the requested model text', async () => {
+    const exact = indicator('K25-17W-AC-440V', {
+      id: 207,
+      code: '100801040',
+      bom_id: 70,
+    });
+    const connection = { query: jest.fn().mockResolvedValue([[...acVariants(), exact]]) };
+    expect(await findBestMotherProduct('k25-17w 440v ac', contextWith(connection))).toMatchObject({
+      id: exact.id,
+      code: exact.code,
+      specs: exact.specs,
+    });
+    expect(connection.query).toHaveBeenCalledTimes(1);
+  });
+
+  test('voltage normalization keeps colour and customer features ahead of another configuration', () => {
+    expect(
+      scoreMotherProduct('K25-17W 红 440VAC BF901', indicator('K25-17W 红 220VAC BF901'))
+    ).toBeGreaterThan(
+      scoreMotherProduct('K25-17W 红 440VAC BF901', indicator('K25-17W 蓝 440VAC BF902'))
+    );
+    expect(
+      scoreMotherProduct('HRF-HD62YB2W 440VAC', indicator('HRF-HD62YB2 220VAC'))
+    ).toBeGreaterThan(scoreMotherProduct('HRF-HD62YB2W 440VAC', indicator('HRF-HD62YB 220VAC')));
+  });
+
+  test('the K25 voltage tie carries complete BOM counts and only original electrical component facts', async () => {
+    const variants = acVariants();
+    const details = [];
+    for (const [index, candidate] of variants.entries()) {
+      details.push(
+        {
+          id: index * 100 + 1,
+          bom_id: candidate.bom_id,
+          material_id: 8000 + index,
+          material_code: index ? '200301232' : '200301217',
+          material_name: '灯座',
+          material_specs: index ? 'K22 PL380VAC' : 'K22 PL220VAC',
+          quantity: '1.0000',
+          base_quantity: '1.0000',
+          unit_name: '个',
+          ref_bom_id: 28000 + index,
+        },
+        {
+          id: index * 100 + 2,
+          bom_id: candidate.bom_id,
+          material_id: 8010 + index,
+          material_code: index ? 'LED-WHITE-24' : 'LED-WHITE-6',
+          material_name: '白色灯珠',
+          material_specs: index ? 'PL24VDC' : 'PL6VDC',
+          quantity: '2.0000',
+          base_quantity: '2.0000',
+          unit_name: '只',
+          ref_bom_id: null,
+        }
+      );
+      for (let line = 0; line < 15; line++) {
+        details.push({
+          id: index * 100 + 3 + line,
+          bom_id: candidate.bom_id,
+          material_id: 9000 + line,
+          material_code: 'SCREW-' + line,
+          material_name: '螺钉',
+          material_specs: 'M3x5',
+          quantity: '1.0000',
+          base_quantity: '1.0000',
+          unit_name: '个',
+        });
+      }
+    }
+    const before = JSON.stringify(details);
+    const connection = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce([
+          [
+            ...variants,
+            indicator('K25-17W 24VDC', { id: 204, code: '100801035', bom_id: 67 }),
+            indicator('K25-17WRF 380VAC', { id: 205, code: '100801036', bom_id: 68 }),
+          ],
+        ])
+        .mockResolvedValueOnce([details]),
+    };
+    const error = await discoveryError('K25-17W 440VAC', connection);
+    expect(error.code).toBe('AMBIGUOUS_MATERIAL');
+    expect(error.extra.referenceSelection).toMatchObject({
+      type: 'voltage_variant_draft',
+      targetSpecs: 'K25-17W 440VAC',
+      candidates: [
+        {
+          id: 202,
+          code: '100801033',
+          name: '指示灯',
+          specs: 'K25-17W 220VAC',
+          bomId: 65,
+          detailsCount: 17,
+          voltageComponents: [
+            {
+              materialId: 8000,
+              code: '200301217',
+              specs: 'K22 PL220VAC',
+              quantity: '1.0000',
+              baseQuantity: '1.0000',
+              unit: '个',
+              refBomId: 28000,
+            },
+            {
+              materialId: 8010,
+              code: 'LED-WHITE-6',
+              specs: 'PL6VDC',
+              quantity: '2.0000',
+              baseQuantity: '2.0000',
+              unit: '只',
+              refBomId: null,
+            },
+          ],
+        },
+        {
+          id: 203,
+          code: '100801034',
+          specs: 'K25-17W 380VAC',
+          bomId: 66,
+          detailsCount: 17,
+          voltageComponents: [
+            { materialId: 8001, specs: 'K22 PL380VAC', refBomId: 28001 },
+            { materialId: 8011, specs: 'PL24VDC', baseQuantity: '2.0000' },
+          ],
+        },
+      ],
+    });
+    expect(connection.query).toHaveBeenCalledTimes(2);
+    expect(connection.query.mock.calls[1][0]).toContain('FROM bom_details bd');
+    expect(connection.query.mock.calls[1][0]).toContain('FOR SHARE');
+    expect(connection.query.mock.calls[1][1]).toEqual([65, 66]);
+    expect(JSON.stringify(details)).toBe(before);
+    expect(pool.query).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['name', '信号灯'],
+    ['category_id', 127],
+    ['unit_id', 3],
+    ['material_source_id', 2],
+    ['material_type', 'component'],
+    ['product_category_id', 2],
+    ['category_name', '其他灯'],
+    ['unit_name', '只'],
+    ['color_code', 'BLUE'],
+  ])(
+    'a different %s preserves genuine ambiguity without a draft selection',
+    async (field, value) => {
+      const candidates = acVariants();
+      candidates[1][field] = value;
+      const connection = { query: jest.fn().mockResolvedValue([candidates]) };
+      const error = await discoveryError('K25-17W 440VAC', connection);
+      expect(error.code).toBe('AMBIGUOUS_MATERIAL');
+      expect(error.extra.referenceSelection).toBeUndefined();
+      expect(connection.query).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test.each([
+    ['K25-17W 220VAC', 'K25-17W 220VAC'],
+    ['K25-17W 220VAC', 'K25-17W AC220V'],
+    ['K25-17W 220VDC', 'K25-17W 380VDC'],
+    ['K25-17WRF 220VAC', 'K25-17WRF 380VAC'],
+    ['K25-17W 蓝 220VAC', 'K25-17W 蓝 380VAC'],
+  ])('%s and %s cannot authorize voltage draft continuation', async (left, right) => {
+    const connection = {
+      query: jest
+        .fn()
+        .mockResolvedValue([
+          [indicator(left), indicator(right, { id: 203, code: '100801034', bom_id: 66 })],
+        ]),
+    };
+    const error = await discoveryError('K25-17W 440VAC', connection);
+    expect(error.code).toBe('AMBIGUOUS_MATERIAL');
+    expect(error.extra.referenceSelection).toBeUndefined();
+    expect(connection.query).toHaveBeenCalledTimes(1);
+  });
+
+  test('conflicting supply markers do not become an automatic draft selection', async () => {
+    const connection = {
+      query: jest
+        .fn()
+        .mockResolvedValue([
+          [
+            indicator('K25-17W AC220VDC'),
+            indicator('K25-17W AC380VDC', { id: 203, code: '100801034', bom_id: 66 }),
+          ],
+        ]),
+    };
+    const error = await discoveryError('K25-17W AC440VDC', connection);
+    expect(error.code).toBe('AMBIGUOUS_MATERIAL');
+    expect(error.extra.referenceSelection).toBeUndefined();
+    expect(connection.query).toHaveBeenCalledTimes(1);
+  });
+
+  test('missing archive attributes cannot establish equivalent references', async () => {
+    const candidates = acVariants();
+    delete candidates[0].material_type;
+    delete candidates[1].material_type;
+    const connection = { query: jest.fn().mockResolvedValue([candidates]) };
+    const error = await discoveryError('K25-17W 440VAC', connection);
+    expect(error.extra.referenceSelection).toBeUndefined();
+    expect(connection.query).toHaveBeenCalledTimes(1);
+  });
+
+  test('explicit reference ambiguity never receives automatic reference selection', async () => {
+    const connection = { query: jest.fn().mockResolvedValue([acVariants()]) };
+    await expect(
+      resolveCloneReference(
+        { sourceProductKeyword: 'K25-17W', newSpecs: 'K25-17W 440VAC' },
+        contextWith(connection)
+      )
+    ).rejects.toMatchObject({
+      code: 'AMBIGUOUS_MATERIAL',
+      extra: { candidates: expect.any(Array) },
+    });
+    try {
+      await resolveCloneReference(
+        { sourceProductKeyword: 'K25-17W', newSpecs: 'K25-17W 440VAC' },
+        contextWith(connection)
+      );
+    } catch (error) {
+      expect(error.extra.referenceSelection).toBeUndefined();
+    }
+    expect(connection.query).toHaveBeenCalledTimes(2);
+  });
+
+  test('an incomplete list of equal references is displayed without automatic model selection', async () => {
+    const candidates = Array.from({ length: 16 }, (_, index) =>
+      indicator('K25-17W ' + (100 + index) + 'VAC', {
+        id: 700 + index,
+        code: 'VOLTAGE-' + index,
+        bom_id: 1700 + index,
+      })
+    ).reverse();
+    const connection = {
+      query: jest.fn().mockResolvedValueOnce([candidates]).mockResolvedValueOnce([[]]),
+    };
+    const error = await discoveryError('K25-17W 440VAC', connection);
+    expect(error.code).toBe('AMBIGUOUS_MATERIAL');
+    expect(error.extra.candidates).toHaveLength(15);
+    expect(error.extra.hasMoreCandidates).toBe(true);
+    expect(error.extra.referenceSelection).toBeUndefined();
+    expect(connection.query).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('voltage reference facts come from the callers isolated SQL transaction', () => {
+  let sandbox;
+  let context;
+
+  beforeEach(async () => {
+    sandbox = createAiMaterialSandbox();
+    const connection = await sandbox.pool.getConnection();
+    await connection.beginTransaction();
+    context = {
+      connection,
+      authzScope: { type: 5, locationIds: [1] },
+      user: sandbox.actor.user,
+    };
+    const template = sandbox.database.prepare('SELECT * FROM materials WHERE id = 1').get();
+    const addMother = (index, voltage, { approved = true, locationId = 1 } = {}) => {
+      sandbox.insertMaterial({
+        ...template,
+        id: 7000 + index,
+        code: 'VOLTAGE-SQL-' + index,
+        name: '指示灯',
+        specs: 'K25-17W ' + voltage + 'VAC',
+        location_id: locationId,
+      });
+      sandbox.database
+        .prepare(
+          'INSERT INTO bom_masters (id,product_id,version,status,approved_by,approved_at) VALUES (?,?,?,?,?,?)'
+        )
+        .run(
+          17000 + index,
+          7000 + index,
+          'V1',
+          approved ? 2 : 1,
+          approved ? '测试审核员' : null,
+          approved ? '2026-11-08' : null
+        );
+    };
+    addMother(0, 220);
+    addMother(1, 380);
+    addMother(2, 440, { approved: false });
+    addMother(3, 440, { locationId: 2 });
+    sandbox.database
+      .prepare(
+        'INSERT INTO bom_masters (id,product_id,version,status,approved_by,approved_at) VALUES (?,7000,?,?,?,?)'
+      )
+      .run(16000, 'OLD-APPROVED', 2, '测试审核员', '2026-11-01');
+    sandbox.database
+      .prepare(
+        'INSERT INTO bom_masters (id,product_id,version,status,approved_by) VALUES (18000,7000,?,1,NULL)'
+      )
+      .run('LATEST-DRAFT');
+    for (const component of [
+      { id: 8000, code: 'LAMP-220', name: '灯座', specs: 'K22 PL220VAC' },
+      { id: 8001, code: 'LAMP-380', name: '灯座', specs: 'K22 PL380VAC' },
+      { id: 8002, code: 'LED-6', name: '白色灯珠', specs: 'PL6VDC' },
+      { id: 8003, code: 'LED-24', name: '白色灯珠', specs: 'PL24VDC' },
+      { id: 8004, code: 'SCREW', name: '螺钉', specs: 'M3x5' },
+    ])
+      sandbox.insertMaterial({ ...component, unit_id: 1, status: 1 });
+    for (let index = 0; index < 2; index++) {
+      sandbox.database
+        .prepare(
+          'INSERT INTO bom_masters (id,product_id,version,status,approved_by,approved_at) VALUES (?,?,?,?,?,?)'
+        )
+        .run(28000 + index, 8000 + index, 'LAMP-V1', 2, '测试审核员', '2026-11-07');
+      const insert = sandbox.database.prepare(
+        'INSERT INTO bom_details (bom_id,material_id,quantity,base_quantity,unit_id,has_sub_bom,ref_bom_id) VALUES (?,?,?,?,?,?,?)'
+      );
+      insert.run(17000 + index, 8000 + index, 1, 1, 1, 1, 28000 + index);
+      insert.run(17000 + index, 8002 + index, 2, 2, 1, 0, null);
+      for (let line = 0; line < 15; line++) insert.run(17000 + index, 8004, 1, 1, 1, 0, null);
+    }
+    sandbox.database
+      .prepare(
+        'INSERT INTO bom_details (bom_id,material_id,quantity,unit_id) VALUES (16000,8004,99,1)'
+      )
+      .run();
+  });
+
+  afterEach(async () => {
+    expect(pool.query).not.toHaveBeenCalled();
+    await sandbox.close();
+  });
+
+  test('selection retains latest approved BOMs, warehouse scope and full direct-line counts', async () => {
+    let error;
+    try {
+      await findBestMotherProduct('K25-17W 440VAC', context);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toMatchObject({
+      code: 'AMBIGUOUS_MATERIAL',
+      extra: {
+        referenceSelection: {
+          type: 'voltage_variant_draft',
+          candidates: [
+            {
+              id: 7000,
+              code: 'VOLTAGE-SQL-0',
+              bomId: 17000,
+              detailsCount: 17,
+              voltageComponents: [
+                { materialId: 8000, code: 'LAMP-220', specs: 'K22 PL220VAC', refBomId: 28000 },
+                { materialId: 8002, specs: 'PL6VDC', quantity: 2, baseQuantity: 2, unit: '个' },
+              ],
+            },
+            {
+              id: 7001,
+              code: 'VOLTAGE-SQL-1',
+              bomId: 17001,
+              detailsCount: 17,
+              voltageComponents: [
+                { materialId: 8001, code: 'LAMP-380', specs: 'K22 PL380VAC', refBomId: 28001 },
+                { materialId: 8003, specs: 'PL24VDC', quantity: 2, baseQuantity: 2, unit: '个' },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    expect(sandbox.sqlExecutions).toHaveLength(2);
+    expect(sandbox.sqlExecutions[0].sql).toContain('m.location_id IN (?)');
+    expect(sandbox.sqlExecutions[1].sql).toContain('WHERE bd.bom_id IN (?,?)');
+    expect(
+      sandbox.sqlExecutions.every(({ connectionId }) => connectionId === context.connection.id)
+    ).toBe(true);
+    expect(sandbox.businessWrites()).toEqual([]);
+  });
+
+  test('removing approved references yields no facts from draft or out-of-scope mothers', async () => {
+    sandbox.database
+      .prepare('UPDATE bom_masters SET approved_by = NULL WHERE product_id IN (7000,7001)')
+      .run();
+    expect(await findBestMotherProduct('K25-17W 440VAC', context)).toBeNull();
+    expect(sandbox.sqlExecutions).toHaveLength(1);
+    expect(sandbox.businessWrites()).toEqual([]);
   });
 });
 

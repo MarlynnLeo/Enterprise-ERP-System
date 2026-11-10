@@ -57,73 +57,72 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>资产盘点序时台账</strong>
-          <span class="journal-hint">管理资产账实核对任务与盘点盈亏报告，单击选中行办理业务</span>
+          <TableInteractionHelp content="管理资产账实核对任务与盘点盈亏报告。单击行选中任务，双击快速打开盘点执行与报告" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            v-permission="'finance:assets:create'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="showAddDialog"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              v-permission="'finance:assets:create'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="showAddDialog"
+            >
+              新建盘点
+            </el-button>
+            <el-button
+              v-if="selectedInventory"
+              type="primary"
+              plain
+              size="small"
+              :icon="View"
+              @click="viewDetail(selectedInventory)"
+            >
+              {{ selectedInventory.status === '进行中' ? '去盘点执行' : '查看盘点报告' }}
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadInventories"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadInventories"
+            :loading="loading || inventoryBusy || submitLoading"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新建盘点
-          </el-button>
-          <el-button
-            v-if="selectedInventory"
-            type="primary"
-            plain
-            size="small"
-            :icon="View"
-            @click="viewDetail(selectedInventory)"
-          >
-            {{ selectedInventory.status === '进行中' ? '去盘点执行' : '查看盘点报告' }}
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadInventories"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || inventoryBusy || submitLoading) || busy" @click="loadInventories">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadInventories"
-          :loading="loading || inventoryBusy || submitLoading"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || inventoryBusy || submitLoading) || busy" @click="loadInventories">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedInventory">
+            <span>盘点单号：<strong>{{ selectedInventory.inventoryNo }}</strong></span>
+            <span>标题：<strong>{{ selectedInventory.title }}</strong></span>
+            <span>总资产数：<strong>{{ selectedInventory.totalItems }} 项</strong></span>
+            <span>
+              状态：
+              <el-tag :type="selectedInventory.status === '已完成' ? 'success' : 'warning'" size="small">
+                {{ selectedInventory.status }}
+              </el-tag>
+            </span>
+            <span v-if="selectedInventory.status === '已完成'">
+              相符：<strong class="text-success">{{ selectedInventory.matchedItems || 0 }}</strong>
+              <span v-if="selectedInventory.surplusItems" class="ml-sm text-warning">盈: {{ selectedInventory.surplusItems }}</span>
+              <span v-if="selectedInventory.shortageItems" class="ml-sm text-danger">亏: {{ selectedInventory.shortageItems }}</span>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedInventory">
-          <span>盘点单号：<strong>{{ selectedInventory.inventoryNo }}</strong></span>
-          <span>标题：<strong>{{ selectedInventory.title }}</strong></span>
-          <span>总资产数：<strong>{{ selectedInventory.totalItems }} 项</strong></span>
-          <span>
-            状态：
-            <el-tag :type="selectedInventory.status === '已完成' ? 'success' : 'warning'" size="small">
-              {{ selectedInventory.status }}
-            </el-tag>
-          </span>
-          <span v-if="selectedInventory.status === '已完成'">
-            相符：<strong class="text-success">{{ selectedInventory.matchedItems || 0 }}</strong>
-            <span v-if="selectedInventory.surplusItems" class="ml-sm text-warning">盈: {{ selectedInventory.surplusItems }}</span>
-            <span v-if="selectedInventory.shortageItems" class="ml-sm text-danger">亏: {{ selectedInventory.shortageItems }}</span>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一个盘点任务办理业务</span>
-        <span class="journal-count">共 {{ total }} 笔</span>
+          <span class="journal-count">共 {{ total }} 笔</span>
+        </div>
       </div>
 
       <!-- 表格（彻底移除可见操作列） -->
@@ -182,7 +181,6 @@
         <span>涉及总资产数：<strong>{{ pageTotals.totalItems }} 项</strong></span>
         <span>盘点相符项：<strong>{{ pageTotals.matchedItems }} 项</strong></span>
         <span>存在差异项：<strong>{{ pageTotals.diffItems }} 项</strong></span>
-        <span class="journal-pagination-note">单击行选中任务，双击快速打开盘点执行与报告</span>
       </div>
 
       <!-- 分页 -->
@@ -342,6 +340,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

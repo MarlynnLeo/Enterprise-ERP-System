@@ -637,6 +637,7 @@
 </template>
 <script setup>
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
+import { useDialogFormSession } from '@/composables/useDialogFormSession';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getApiErrorMessage } from '@/utils/errorHandler';
 import { handleTableRowView } from '@/utils/tableRowView';
@@ -1275,10 +1276,15 @@ const searchUnitByCode = async (index) => {
     ElMessage.error('搜索单位失败');
   }
 };
+const { captureSession: capturePackingSubmission } = useDialogFormSession({
+  get modelValue() { return dialogVisible.value; },
+  get editData() { return form.id; },
+});
 const { loading: submitting, submit } = useFormSubmit(
   (data) =>
     data.id ? salesApi.updatePackingList(data.id, data) : salesApi.createPackingList(data),
   {
+    captureSession: capturePackingSubmission,
     successMessage: '装箱单已保存',
     onSuccess: async () => {
       dialogVisible.value = false;

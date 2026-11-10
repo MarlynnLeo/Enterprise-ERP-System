@@ -27,6 +27,10 @@ function respondError(res, error, defaultMessage = '操作失败') {
   let message = defaultMessage;
   if (status < 500) {
     message = error.message;
+  } else if (error.historyProjectionFailed === true) {
+    message = error.historyOperationCheckpoint
+      ? '聊天记录暂时无法同步，请重新打开聊天读取原操作回执，避免重复办理同一请求。'
+      : '聊天记录暂时无法保存，请稍后重试读取历史。';
   } else if (
     [
       'ECONNRESET',
@@ -43,7 +47,7 @@ function respondError(res, error, defaultMessage = '操作失败') {
   }
   if (error.operationId || error.transactionCommitted !== undefined) {
     if (status >= 500 && error.transactionCommitted === null)
-      message = '提交结果尚未确认，请使用“核对结果”恢复原操作';
+      message = '提交结果尚未确认，请重新打开聊天读取原操作结果';
     return res.status(status).json({
       success: false,
       message,

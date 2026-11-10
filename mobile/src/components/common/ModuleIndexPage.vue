@@ -159,7 +159,7 @@
     align-items: center;
     justify-content: space-around;
     background: var(--bg-secondary);
-    border-radius: 12px;
+    border-radius: var(--radius-md);
     min-height: 74px;
     padding: 12px 8px;
     margin: 8px 0 12px;
@@ -176,7 +176,7 @@
 
   .stat-num {
     font-size: 1.25rem;
-    font-weight: 800;
+    font-weight: 600;
     color: var(--text-primary);
   }
 
@@ -216,7 +216,7 @@
     align-items: center;
     gap: 6px;
     padding: 10px 4px;
-    border-radius: 12px;
+    border-radius: var(--radius-md);
     cursor: pointer;
     transition: transform 0.15s ease;
     &:active {
@@ -225,15 +225,15 @@
   }
 
   .quick-icon {
-    --quick-action-bg: var(--color-primary);
     width: 40px;
     height: 40px;
-    border-radius: 12px;
+    border-radius: var(--radius-sm);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--color-on-primary);
-    background: var(--quick-action-bg, var(--color-primary));
+    color: var(--color-primary-text);
+    background: var(--color-primary-bg);
+    border: 1px solid var(--surface-border);
   }
 
   .quick-text {
@@ -243,16 +243,16 @@
     text-align: center;
   }
 
-  // A neutral inset keeps every icon readable across mixed-color gradients.
+  // The icon inherits the readable foreground of its flat accent surface.
   .quick-symbol {
     display: flex;
     align-items: center;
     justify-content: center;
     width: 28px;
     height: 28px;
-    border-radius: 8px;
-    color: var(--color-primary-text);
-    background: var(--bg-secondary);
+    border-radius: var(--radius-sm);
+    color: inherit;
+    background: transparent;
   }
 
   // ========== 功能模块分组 ==========
@@ -290,11 +290,13 @@
   .group-card {
     display: flex;
     background: var(--bg-secondary);
-    border-radius: 12px;
+    border-radius: var(--radius-md);
     overflow: hidden;
     border: 1px solid var(--surface-border);
     box-shadow: none;
-    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    transition:
+      transform 0.2s ease,
+      border-color 0.2s ease;
     animation: fadeInUp 0.35s ease-out both;
     cursor: pointer;
 
@@ -320,22 +322,22 @@
     width: 4px;
     flex-shrink: 0;
     &.accent-blue {
-      background: linear-gradient(180deg, var(--ds-blue), var(--ds-blue-strong));
+      background: var(--ds-blue);
     }
     &.accent-purple {
-      background: linear-gradient(180deg, var(--ds-purple), var(--ds-purple-strong));
+      background: var(--ds-purple);
     }
     &.accent-green {
-      background: linear-gradient(180deg, var(--ds-green), var(--ds-green-strong));
+      background: var(--ds-green);
     }
     &.accent-orange {
-      background: linear-gradient(180deg, var(--ds-orange), var(--ds-orange-strong));
+      background: var(--ds-orange);
     }
     &.accent-red {
-      background: linear-gradient(180deg, var(--ds-red), var(--ds-red-strong));
+      background: var(--ds-red);
     }
     &.accent-yellow {
-      background: linear-gradient(180deg, var(--ds-yellow), var(--ds-yellow-strong));
+      background: var(--ds-yellow);
     }
   }
 
@@ -361,7 +363,7 @@
   .card-icon {
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -414,7 +416,7 @@
 
   .card-badge {
     padding: 1px 8px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: var(--ds-red-bg);
     color: var(--ds-red-text);
     font-size: 0.625rem;

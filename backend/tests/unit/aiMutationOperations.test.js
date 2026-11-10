@@ -30,6 +30,7 @@ const BomExplosionService = require('../../src/services/BomExplosionService');
 const client = require('../../src/services/ai/UnifiedAIClient');
 const Agent = require('../../src/services/ai/AIAgentService');
 const Operations = require('../../src/services/ai/AIMutationOperationService');
+const History = require('../../src/services/ai/AIChatHistoryService');
 
 const actor = {
   user: { id: 7, username: 'operator', realName: '张三', tokenVersion: 0 },
@@ -81,10 +82,15 @@ let scopes;
 let faults;
 
 // Business SQL and COMMIT/ROLLBACK are real. Only mysql2 OK packets, array/date
-// bindings, epoch date functions and MySQL locking clauses are adapted to SQLite.
+// bindings, epoch date functions and MySQL locking/upsert clauses are adapted to SQLite.
 // Its single-writer transaction queue lets concurrent confirmations read the durable receipt.
 async function executeSql(sql, parameters = [], connectionId = null) {
   let query = sql
+    .replace(/INSERT IGNORE/g, 'INSERT OR IGNORE')
+    .replace(
+      /ON DUPLICATE KEY UPDATE generation = generation/g,
+      'ON CONFLICT(user_id) DO UPDATE SET generation = generation'
+    )
     .replace(/\s+FOR\s+(UPDATE|SHARE)\b/gi, '')
     .replace(/NOW\(\)/gi, 'CURRENT_TIMESTAMP');
   const values = [];
@@ -821,6 +827,167 @@ describe('model-only material creation and classification numbering', () => {
 describe('automatic Agent execution with durable operation recovery', () => {
   beforeEach(seedMaterialReference);
 
+  test('an automatic writer awaits its history checkpoint on the preparation connection before committing', async () => {
+    let allowCheckpoint;
+    let checkpointStarted;
+    const gate = new Promise((resolve) => {
+      allowCheckpoint = resolve;
+    });
+    const started = new Promise((resolve) => {
+      checkpointStarted = resolve;
+    });
+    const notify = jest.fn(async (operation, connection) => {
+      expect(connection.active).toBe(true);
+      expect(storedOperation(operation.operationId).status).toBe('pending');
+      checkpointStarted();
+      await gate;
+    });
+    const before = businessSnapshot();
+    const executing = Operations.execute(
+      'clone_material_and_bom',
+      { newSpecs: 'KTC-50 BF06' },
+      {
+        ...actor,
+        onMutationPrepared: notify,
+      }
+    );
+    await started;
+    expect(connections).toHaveLength(1);
+    expect(connections[0].commit).not.toHaveBeenCalled();
+    expect(businessSnapshot()).toEqual(before);
+    allowCheckpoint();
+    const receipt = await executing;
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0][1]).toBe(connections[0]);
+    expect(receipt).toMatchObject({
+      success: true,
+      executed: true,
+      data: { approvalStatus: 'unapproved' },
+    });
+  });
+
+  test('a rejected automatic history checkpoint rolls back its operation identity and leaves business data untouched', async () => {
+    const before = businessSnapshot();
+    const notify = jest.fn(async () => {
+      throw Object.assign(new Error('history was cleared before preparing the write'), {
+        statusCode: 409,
+        code: 'AI_HISTORY_CLEARED',
+      });
+    });
+    await expect(
+      Operations.execute(
+        'clone_material_and_bom',
+        { newSpecs: 'KTC-50 BF06' },
+        {
+          ...actor,
+          onMutationPrepared: notify,
+        }
+      )
+    ).rejects.toMatchObject({ code: 'AI_HISTORY_CLEARED', transactionCommitted: false });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(connections[0].rollback).toHaveBeenCalledTimes(1);
+    expect(connections[0].commit).not.toHaveBeenCalled();
+    expect(businessSnapshot()).toEqual(before);
+    expect(database.prepare('SELECT COUNT(*) AS count FROM ai_operations').get().count).toBe(0);
+    expect(database.prepare('SELECT COUNT(*) AS count FROM test_ai_audit').get().count).toBe(0);
+  });
+
+  test('a model-driven clone and its chat checkpoint recover through history after both final projections fail', async () => {
+    database.exec(`
+      CREATE TABLE ai_chat_timelines (user_id INTEGER PRIMARY KEY, generation INTEGER NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+      CREATE TABLE ai_chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
+        generation INTEGER, role TEXT, client_message_id TEXT, request_hash TEXT, request_state TEXT,
+        content TEXT, payload_json TEXT, operation_ids_json TEXT, authorization_hash TEXT,
+        business_result INTEGER DEFAULT 0, failed INTEGER DEFAULT 0, source_hash TEXT,
+        source_message_hash TEXT, client_time TEXT, created_at TEXT, updated_at TEXT,
+        UNIQUE(user_id,client_message_id,role));
+    `);
+    PermissionService.getUserRolePermissions.mockImplementation(
+      async (id) => permissions.get(Number(id)) || []
+    );
+    DataScopeService.loadUserDataScope.mockImplementation(async (id) => ({
+      ...scopes.get(Number(id)),
+    }));
+    client.createChatCompletion.mockResolvedValueOnce({
+      content: '',
+      model: 'configured-test-model',
+      provider: 'openai',
+      toolCalls: [
+        {
+          id: 'model-checkpoint-clone',
+          type: 'function',
+          function: {
+            name: 'clone_material_and_bom',
+            arguments: JSON.stringify({ newSpecs: 'KTC-50 BF06' }),
+          },
+        },
+      ],
+    });
+    let finalSaves = 0;
+    faults.query = (sql) => {
+      if (
+        /UPDATE ai_chat_messages SET request_state = \?, updated_at/i.test(sql) &&
+        finalSaves < 2
+      ) {
+        finalSaves++;
+        return Object.assign(new Error('history projection connection reset'), {
+          code: 'ECONNRESET',
+        });
+      }
+    };
+    const input = {
+      message: '帮我加个编码 型号是KTC-50 BF06',
+      clientMessageId: '77777777-7777-4777-8777-000000000006',
+    };
+    await expect(History.chat(input, actor)).rejects.toMatchObject({ code: 'ECONNRESET' });
+    expect(finalSaves).toBe(2);
+    const operation = database.prepare('SELECT * FROM ai_operations').get();
+    expect(operation.status).toBe('completed');
+    const receipt = JSON.parse(operation.response_json);
+    expect(receipt.toolResult).toMatchObject({
+      success: true,
+      executed: true,
+      data: {
+        newMaterial: { code: '100302005', specs: 'KTC-50 BF06' },
+        approvalStatus: 'unapproved',
+        detailsCount: 3,
+      },
+    });
+    const checkpoint = database
+      .prepare("SELECT * FROM ai_chat_messages WHERE role='assistant'")
+      .get();
+    expect(JSON.parse(checkpoint.operation_ids_json)).toEqual([operation.id]);
+    expect(checkpoint.payload_json).not.toContain(operation.confirmation_token);
+    const operationInsert = sqlExecutions.find(({ sql }) => /INSERT INTO ai_operations/i.test(sql));
+    const checkpointUpdate = sqlExecutions.find(({ sql }) =>
+      /UPDATE ai_chat_messages SET payload_json/i.test(sql)
+    );
+    expect(checkpointUpdate.connectionId).toBe(operationInsert.connectionId);
+    const businessAfter = businessSnapshot();
+    const whilePending = await History.get(actor);
+    expect(whilePending.messages[1].toolResult[0].result).toEqual(receipt.toolResult);
+    expect(whilePending.messages[1].pending).toBe(true);
+    database
+      .prepare('UPDATE ai_chat_messages SET created_at=?')
+      .run(new Date(Date.now() - 181000).toISOString());
+    const restored = await History.get(actor);
+    expect(restored.messages[1]).toMatchObject({
+      id: String(checkpoint.id),
+      failed: false,
+      pending: false,
+    });
+    expect(restored.messages[1].content).toContain('100302005');
+    const replay = await History.chat(input, actor);
+    expect(replay.historyMessages.map((row) => row.id)).toEqual(
+      restored.messages.map((row) => row.id)
+    );
+    expect(replay.toolResult[0].result).toEqual(receipt.toolResult);
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+    expect(businessSnapshot()).toEqual(businessAfter);
+    expect(database.prepare('SELECT COUNT(*) AS count FROM ai_operations').get().count).toBe(1);
+  });
+
   test.each(Object.keys(argsByTool))(
     '%s executes once without returning a confirmation credential',
     async (tool) => {
@@ -1262,14 +1429,19 @@ describe('automatic Agent execution with durable operation recovery', () => {
 
   test('automatic mother ambiguity never writes business data', async () => {
     database.exec(`
-      INSERT INTO materials (id,code,name,specs,unit_id,status) VALUES (25,'OTHER-KTC','温控仪','KTC-50',1,1);
+      INSERT INTO materials (id,code,name,specs,unit_id,category_id,product_category_id,material_source_id,location_id,status)
+        SELECT 25,'OTHER-KTC',name,specs,unit_id,category_id,product_category_id,material_source_id,location_id,status
+        FROM materials WHERE id=19;
       INSERT INTO bom_masters (id,product_id,version,status,approved_by) VALUES (93,25,'V1.0',1,'审核员');
+      INSERT INTO bom_details (id,bom_id,material_id,quantity,base_quantity,unit_id,level,parent_id)
+        VALUES (507,93,301,6,2,1,1,0),(508,93,302,6,2,2,2,507),(509,93,303,1,1,1,1,0);
     `);
     const before = businessSnapshot();
     await expect(
       Operations.execute('clone_material_and_bom', { newSpecs: 'KTC-50 BF01' }, actor)
     ).rejects.toMatchObject({ code: 'AMBIGUOUS_MATERIAL', transactionCommitted: false });
     expect(businessSnapshot()).toEqual(before);
+    expect(businessWrites()).toHaveLength(0);
   });
 
   test('an unavailable warehouse reference is not used by automatic mother selection', async () => {

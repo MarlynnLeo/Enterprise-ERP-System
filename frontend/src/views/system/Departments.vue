@@ -69,94 +69,91 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>组织机构序时台账</strong>
-          <span class="journal-hint">管理组织架构层级，单击行选中办理业务，双击查看详情</span>
+          <TableInteractionHelp content="管理组织架构层级，单击行选中办理业务，双击查看详情" />
         </div>
-        <div v-if="checkedRows.length < 2" class="journal-actions">
-          <el-button size="small" :disabled="!selectedDepartment || loading || actionBusy" @click="handleView(selectedDepartment)">查看详情</el-button>
-          <el-button
-            type="primary"
-            size="small"
-            :icon="Plus"
-            v-permission="'system:departments:create'"
-            @click="showAddDialog"
-          >
-            新增一级机构
-          </el-button>
-          <el-button
-            v-if="selectedDepartment"
-            type="success"
-            plain
-            size="small"
-            :icon="Plus"
-            v-permission="'system:departments:create'"
-            @click="handleAddChild(selectedDepartment)"
-          >
-            添加子机构
-          </el-button>
-          <el-button
-            v-if="selectedDepartment"
-            size="small"
-            :icon="Edit"
-            v-permission="'system:departments:update'"
-            @click="handleEdit(selectedDepartment)"
-          >
-            编辑
-          </el-button>
-          <el-button
-            v-if="selectedDepartment"
-            size="small"
-            :type="String(selectedDepartment.status) === '1' ? 'warning' : 'success'"
-            plain
-            :icon="String(selectedDepartment.status) === '1' ? Close : Check"
-            v-permission="'system:departments:update'"
-            @click="handleToggleStatus(selectedDepartment)"
-          >
-            {{ String(selectedDepartment.status) === '1' ? '禁用' : '启用' }}
-          </el-button>
-          <el-button
-            v-if="selectedDepartment"
-            type="danger"
-            plain
-            size="small"
-            :icon="Delete"
-            v-permission="'system:departments:delete'"
-            @click="handleDelete(selectedDepartment)"
-          >
-            删除
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadDepartments"
-          >
-            刷新
-          </el-button>
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2" class="journal-actions">
+            <el-button size="small" :disabled="!selectedDepartment || loading || actionBusy" @click="handleView(selectedDepartment)">查看详情</el-button>
+            <el-button
+              type="primary"
+              size="small"
+              :icon="Plus"
+              v-permission="'system:departments:create'"
+              @click="showAddDialog"
+            >
+              新增一级机构
+            </el-button>
+            <el-button
+              v-if="selectedDepartment"
+              type="success"
+              plain
+              size="small"
+              :icon="Plus"
+              v-permission="'system:departments:create'"
+              @click="handleAddChild(selectedDepartment)"
+            >
+              添加子机构
+            </el-button>
+            <el-button
+              v-if="selectedDepartment"
+              size="small"
+              :icon="Edit"
+              v-permission="'system:departments:update'"
+              @click="handleEdit(selectedDepartment)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="selectedDepartment"
+              size="small"
+              :type="String(selectedDepartment.status) === '1' ? 'warning' : 'success'"
+              plain
+              :icon="String(selectedDepartment.status) === '1' ? Close : Check"
+              v-permission="'system:departments:update'"
+              @click="handleToggleStatus(selectedDepartment)"
+            >
+              {{ String(selectedDepartment.status) === '1' ? '禁用' : '启用' }}
+            </el-button>
+            <el-button
+              v-if="selectedDepartment"
+              type="danger"
+              plain
+              size="small"
+              :icon="Delete"
+              v-permission="'system:departments:delete'"
+              @click="handleDelete(selectedDepartment)"
+            >
+              删除
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadDepartments"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar v-show="checkedRows.length > 1" :rows="checkedRows" :actions="batchActions" :refresh="loadDepartments" :loading="loading || actionBusy || saveLoading" @busy-change="actionBusy = $event" @complete="handleBatchComplete" />
         </div>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <BatchActionBar v-show="checkedRows.length > 1" :rows="checkedRows" :actions="batchActions" :refresh="loadDepartments" :loading="loading || actionBusy || saveLoading" @busy-change="actionBusy = $event" @complete="handleBatchComplete" />
-      <div v-if="checkedRows.length" class="journal-selection">已勾选 {{ checkedRows.length }} 条机构</div>
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedDepartment">
-          <span>编码：<strong>{{ selectedDepartment.code }}</strong></span>
-          <span>机构名称：<strong>{{ selectedDepartment.name }}</strong></span>
-          <span>上级机构：<strong>{{ getParentDepartmentName(selectedDepartment.parentId) }}</strong></span>
-          <span>负责人：<strong>{{ selectedDepartment.managerName || '未指定' }}</strong></span>
-          <span>联系电话：<strong>{{ selectedDepartment.phone || '-' }}</strong></span>
-          <span>
-            状态：
-            <el-tag :type="String(selectedDepartment.status) === '1' ? 'success' : 'danger'" size="small">
-              {{ String(selectedDepartment.status) === '1' ? '启用' : '禁用' }}
-            </el-tag>
-          </span>
-          <span>归属成员：<strong>{{ selectedDepartment.user_count ?? selectedDepartment.userCount ?? 0 }} 人</strong></span>
-          <span class="journal-selection-hint">（已选中当前机构，可使用工具栏执行操作）</span>
-        </template>
-        <template v-else>
-          <span class="journal-selection-placeholder">💡 提示：在表格中单击任意机构行可选中，即可使用顶部工具栏执行编辑、添加子机构、启停或删除。双击直接查看详情。</span>
-        </template>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <span v-if="checkedRows.length">已勾选 <strong>{{ checkedRows.length }}</strong> 条机构</span>
+          <template v-if="selectedDepartment">
+            <span>编码：<strong>{{ selectedDepartment.code }}</strong></span>
+            <span>机构名称：<strong>{{ selectedDepartment.name }}</strong></span>
+            <span>上级机构：<strong>{{ getParentDepartmentName(selectedDepartment.parentId) }}</strong></span>
+            <span>负责人：<strong>{{ selectedDepartment.managerName || '未指定' }}</strong></span>
+            <span>联系电话：<strong>{{ selectedDepartment.phone || '-' }}</strong></span>
+            <span>
+              状态：
+              <el-tag :type="String(selectedDepartment.status) === '1' ? 'success' : 'danger'" size="small">
+                {{ String(selectedDepartment.status) === '1' ? '启用' : '禁用' }}
+              </el-tag>
+            </span>
+            <span>归属成员：<strong>{{ selectedDepartment.user_count ?? selectedDepartment.userCount ?? 0 }} 人</strong></span>
+          </template>
+          <span class="journal-count">本页 {{ pagedDepartmentList.length }} 条机构</span>
+        </div>
       </div>
 
       <!-- 表格区域 -->
@@ -342,6 +339,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { ref, reactive, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue';
@@ -907,15 +905,7 @@ const batchActions = [
   color: var(--el-text-color-regular);
 }
 
-.journal-selection-hint {
-  font-size: 12px;
-  color: var(--el-color-primary);
-}
 
-.journal-selection-placeholder {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
 
 .table-container {
   overflow-x: auto;

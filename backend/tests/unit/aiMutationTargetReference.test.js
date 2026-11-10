@@ -3,7 +3,10 @@ jest.mock('../../src/authorization/ScopeGuard', () => ({ assertAccess: jest.fn()
 
 const { DatabaseSync } = require('node:sqlite');
 const { pool } = require('../../src/config/db');
-const { findReferenceComponent, resolveTargets } = require('../../src/services/ai/AIMutationTargets');
+const {
+  findReferenceComponent,
+  resolveTargets,
+} = require('../../src/services/ai/AIMutationTargets');
 const { payloadHash } = require('../../src/utils/operationIdentity');
 let database;
 let connection;
@@ -13,17 +16,15 @@ let connection;
 async function query(sql, parameters = []) {
   const values = [];
   let index = 0;
-  const adapted = sql
-    .replace(/\s+FOR\s+(UPDATE|SHARE)\b/gi, '')
-    .replace(/\?/g, () => {
-      const value = parameters[index++];
-      if (Array.isArray(value)) {
-        values.push(...value);
-        return value.map(() => '?').join(',');
-      }
-      values.push(value);
-      return '?';
-    });
+  const adapted = sql.replace(/\s+FOR\s+(UPDATE|SHARE)\b/gi, '').replace(/\?/g, () => {
+    const value = parameters[index++];
+    if (Array.isArray(value)) {
+      values.push(...value);
+      return value.map(() => '?').join(',');
+    }
+    values.push(value);
+    return '?';
+  });
   return [database.prepare(adapted).all(...values)];
 }
 
@@ -125,18 +126,22 @@ test('the replacement snapshot includes external and inline dependencies and can
 
 test('a recursive external child cannot provide a mutation reference', async () => {
   database.exec('INSERT INTO bom_details VALUES (201,2,10,1,1,1,1,0,1,1)');
-  await expect(findReferenceComponent('PRODUCT', 'INLINE', connection, true)).rejects.toMatchObject({
-    statusCode: 400,
-    code: 'VALIDATION_ERROR',
-    message: '参考BOM存在循环或层级过深',
-  });
+  await expect(findReferenceComponent('PRODUCT', 'INLINE', connection, true)).rejects.toMatchObject(
+    {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: '参考BOM存在循环或层级过深',
+    }
+  );
   expect(pool.query).not.toHaveBeenCalled();
 });
 
 test('a missing referenced structure prevents selection even when the root has a matching line', async () => {
   database.exec('UPDATE bom_details SET ref_bom_id=999 WHERE id=100');
-  await expect(findReferenceComponent('PRODUCT', 'INLINE', connection, true)).rejects.toMatchObject({
-    statusCode: 400,
-    message: '参考子BOM不存在，不能据此替换物料',
-  });
+  await expect(findReferenceComponent('PRODUCT', 'INLINE', connection, true)).rejects.toMatchObject(
+    {
+      statusCode: 400,
+      message: '参考子BOM不存在，不能据此替换物料',
+    }
+  );
 });

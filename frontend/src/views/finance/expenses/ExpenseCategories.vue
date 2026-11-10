@@ -43,99 +43,98 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>费用类别序时台账</strong>
-          <span class="journal-hint">维护费用层级分类、记账科目绑定与启停状态，单击选中行办理业务</span>
+          <TableInteractionHelp content="维护费用层级分类、记账科目绑定与启停状态。单击行选中类别，双击快速打开编辑对话框" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            v-permission="'finance:expenses:create'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="handleAdd(null)"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              v-permission="'finance:expenses:create'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="handleAdd(null)"
+            >
+              新增一级类型
+            </el-button>
+            <el-button
+              v-if="selectedCategory"
+              v-permission="'finance:expenses:update'"
+              size="small"
+              :icon="Edit"
+              @click="handleEdit(selectedCategory)"
+            >
+              编辑类型
+            </el-button>
+            <el-button
+              v-if="selectedCategory && !selectedCategory.parentId"
+              v-permission="'finance:expenses:create'"
+              type="success"
+              plain
+              size="small"
+              :icon="Plus"
+              @click="handleAdd(selectedCategory.id)"
+            >
+              添加子类
+            </el-button>
+            <el-button
+              v-if="selectedCategory"
+              v-permission="'finance:expenses:delete'"
+              type="danger"
+              plain
+              size="small"
+              :icon="Delete"
+              :disabled="hasCategoryChildren(selectedCategory) || saving || Boolean(pendingCategoryId)"
+              :title="hasCategoryChildren(selectedCategory) ? '请先删除子类型' : ''"
+              @click="handleDelete(selectedCategory)"
+            >
+              删除
+            </el-button>
+            <el-button
+              v-permission="'system:settings:update'"
+              size="small"
+              @click="handleInit"
+            >
+              初始化预设
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="fetchCategories"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="fetchCategories"
+            :loading="loading || saving || initializing || Boolean(pendingCategoryId)"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新增一级类型
-          </el-button>
-          <el-button
-            v-if="selectedCategory"
-            v-permission="'finance:expenses:update'"
-            size="small"
-            :icon="Edit"
-            @click="handleEdit(selectedCategory)"
-          >
-            编辑类型
-          </el-button>
-          <el-button
-            v-if="selectedCategory && !selectedCategory.parentId"
-            v-permission="'finance:expenses:create'"
-            type="success"
-            plain
-            size="small"
-            :icon="Plus"
-            @click="handleAdd(selectedCategory.id)"
-          >
-            添加子类
-          </el-button>
-          <el-button
-            v-if="selectedCategory"
-            v-permission="'finance:expenses:delete'"
-            type="danger"
-            plain
-            size="small"
-            :icon="Delete"
-            :disabled="hasCategoryChildren(selectedCategory) || saving || Boolean(pendingCategoryId)"
-            :title="hasCategoryChildren(selectedCategory) ? '请先删除子类型' : ''"
-            @click="handleDelete(selectedCategory)"
-          >
-            删除
-          </el-button>
-          <el-button
-            v-permission="'system:settings:update'"
-            size="small"
-            @click="handleInit"
-          >
-            初始化预设
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="fetchCategories"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || saving || initializing || Boolean(pendingCategoryId)) || busy" @click="fetchCategories">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="fetchCategories"
-          :loading="loading || saving || initializing || Boolean(pendingCategoryId)"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || saving || initializing || Boolean(pendingCategoryId)) || busy" @click="fetchCategories">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedCategory">
+            <span>类型名称：<strong>{{ selectedCategory.name }}</strong></span>
+            <span>编码：<strong>{{ selectedCategory.code }}</strong></span>
+            <span>记账科目：<strong>{{ selectedCategory.glAccountCode || '未绑定（使用默认）' }}</strong></span>
+            <span>层级：<strong>{{ selectedCategory.level + 1 }} 级</strong></span>
+            <span>
+              状态：
+              <el-tag :type="Number(selectedCategory.status) === 1 ? 'success' : 'info'" size="small">
+                {{ Number(selectedCategory.status) === 1 ? '启用中' : '已停用' }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedCategory">
-          <span>类型名称：<strong>{{ selectedCategory.name }}</strong></span>
-          <span>编码：<strong>{{ selectedCategory.code }}</strong></span>
-          <span>记账科目：<strong>{{ selectedCategory.glAccountCode || '未绑定（使用默认）' }}</strong></span>
-          <span>层级：<strong>{{ selectedCategory.level + 1 }} 级</strong></span>
-          <span>
-            状态：
-            <el-tag :type="Number(selectedCategory.status) === 1 ? 'success' : 'info'" size="small">
-              {{ Number(selectedCategory.status) === 1 ? '启用中' : '已停用' }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方列表中选择一个费用类型办理业务</span>
-        <span class="journal-count">共 {{ categoryStats.totalCount }} 项</span>
+          <span class="journal-count">共 {{ categoryStats.totalCount }} 项</span>
+        </div>
       </div>
 
       <!-- 主表格（彻底移除可见操作列） -->
@@ -193,7 +192,6 @@
         <span>一级大类：<strong>{{ categoryStats.parentCount }} 个</strong></span>
         <span>明细子类：<strong>{{ categoryStats.childCount }} 个</strong></span>
         <span>正常启用：<strong>{{ categoryStats.activeCount }} 个</strong></span>
-        <span class="journal-pagination-note">单击行选中类别，双击快速打开编辑对话框</span>
       </div>
     </el-card>
 
@@ -255,6 +253,7 @@
 
 <script setup>
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { getApiErrorMessage } from '@/utils/errorHandler'

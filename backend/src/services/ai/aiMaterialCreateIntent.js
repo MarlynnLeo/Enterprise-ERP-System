@@ -66,6 +66,7 @@ function parseMaterialCreateIntent(prompt) {
       .replace(/[\s，,；;]+$/u, '')
       .trim()
       .replace(/\s+/gu, ' ');
+    if (['name', 'unitName'].includes(field) && isInheritedCreationValue(value)) continue;
     if (!value || value.length > (field === 'name' ? 100 : field === 'code' ? 50 : 200))
       return null;
     if (['specs', 'referenceMaterialKeyword'].includes(field) && !MODEL.test(value)) return null;
@@ -78,7 +79,7 @@ function parseMaterialCreateIntent(prompt) {
             /^(?:unit|name|specs|model|code|reference)/iu.test(parts[1])))
       )
         return null;
-      if (field === 'specs' && !/\d/u.test(parts[0])) return null;
+      if (field === 'specs' && !/\d/u.test(parts[0]) && parts.length > 1) return null;
     }
     if (field === 'code' && !/^[A-Za-z0-9._/-]+$/u.test(value)) return null;
     if (['name', 'unitName'].includes(field) && !/^[\p{L}\p{N}_./()（）+-]+$/u.test(value))
@@ -123,13 +124,14 @@ const MUTATION_ACTIONS = {
   replace_bom_material: /(?:替换|替換|更换|更換|(?:换|換)(?:成|为|為|回)|改(?:成|回))/u,
   delete_bom_material: /(?:删除|刪除|移除|删掉|刪掉|去掉)/u,
   update_bom_material_quantity:
-    /(?:调整|調整|修改|更新|改成|改为|改為|设置|設置|用量.*(?:改|调|調))/u,
+    /(?:调整|調整|修改|更新|改成|改为|改為|设置|設置|(?:设|設)(?:为|為|成)|用量.*(?:改|调|調))/u,
   create_purchase_requisition:
     /(?:新增|添加|增加|创建|創建|建立|新建|生成|申请|申請|申购|申購|请购|請購)/u,
   delete_purchase_requisition: /(?:删除|刪除|作废|作廢|删掉|刪掉)/u,
 };
 const MATERIAL_SUBJECT =
   /物料|编码|編碼|料号|料號|型号|型號|产品|產品|成品|零部件|零件|部件|组件|組件|原材料|原料|主档|主檔|档案|檔案/u;
+const ARCHIVE_SUBJECT = /编码|編碼|料号|料號|型号|型號|主档|主檔|档案|檔案|主数据|主數據/u;
 const BOM_SUBJECT = /BOM|子件|子物料|零件|零部件|用量|里面|裡面|裏面/iu;
 const PURCHASE_SUBJECT = /采购|採購|申购|申購|请购|請購|\bPR\d+\b/iu;
 const PURCHASE_DOCUMENT =
@@ -140,7 +142,7 @@ const PURCHASE_ANAPHORA =
 const NON_MUTATION_CLAUSE =
   /^(?:(?:请你|請你|请|請|麻烦|麻煩|帮我|幫我|给我|給我|替我|先|再)\s*)*(?:查询|查詢|查|查看|看|检索|檢索|搜索|审计|審計|检查|檢查|核对|核對|核查|分析|解释|解釋|说明|說明|了解|告诉|告訴|(?:我)?(?:想|要|需要)(?:知道|了解|查看|查询|查詢|看)|之前|上次|原话|原話|回答|回复|回覆|示例|例子)|[?？]|(?:怎么|怎麼|如何|为什么|為什麼|什么|什麼|哪些|哪个|哪個|多少|有没有|有沒有|有无|有無|是否|能否|能不能|可不可以|可以吗|可以嗎|行吗|行嗎|如果|假如|假设|假設|要是)/u;
 const NEGATED_MUTATION =
-  /不要|不需要|无需|無需|(?<!分)(?:别|別)(?=(?:再|先)?(?:加|建|新增|创建|創建|克隆|复制|複製|删|刪|改|换|換|替换|替換|把|执行|執行))|暂不|暫不|先不|不能|无法|無法|不加|不建|不删|不刪|不换|不換|不改回|不复制|不複製|不克隆|不修改|不调整|不調整|不更新|不生成|不创建|不創建/u;
+  /不要|不需要|无需|無需|(?<!分)(?:别|別)(?=(?:再|先)?(?:加|建|新增|创建|創建|克隆|复制|複製|删|刪|改|换|換|替换|替換|把|执行|執行))|暂不|暫不|先不|不能|无法|無法|不加|不建|不删|不刪|不换|不換|不改回|不复制|不複製|不克隆|不修改|不调整|不調整|不更新|不(?:设置|設置|(?:设|設)(?:为|為|成))|不生成|不创建|不創建/u;
 const BOM_NEGATION =
   /(?:不要|不需要|无需|無需|不(?:创建|創建|建|复制|複製|克隆|生成))\s*(?:创建|創建|建立|生成|复制|複製|克隆|新增|添加|新建)?\s*BOM|BOM\s*(?:先|暂时|暫時)?\s*(?:不要|不需要|无需|無需|不(?:创建|創建|建|复制|複製|克隆|生成))/giu;
 const FOLLOWUP_MUTATION =
@@ -159,12 +161,27 @@ function isMutationParameterFollowup(prompt, toolName) {
   return BOM_PARAMETER.test(prompt);
 }
 
+const COMPLETED_CREATION_QUALIFIER =
+  /(?:(?:刚才|剛才|刚刚|剛剛|已经|已經|之前|先前|此前|前面|上面|上次|早先|早已|已)\s*)*(?:新增|添加|增加|创建|創建|建立|新建|建档|建檔|生成|克隆|复制|複製|建|加)\s*(?:(?:完成|好|完|过|過|了)\s*)*的/gu;
+const COMPLETED_CREATION_STATEMENT =
+  /(?:(?:刚才|剛才|刚刚|剛剛|已经|已經|之前|先前|此前|前面|上面|上次|早先|早已|已)\s*)+(?:新增|添加|增加|创建|創建|建立|新建|建档|建檔|生成|克隆|复制|複製|建|加)\s*(?:(?:完成|好|完|过|過|了)\s*)*/gu;
+
+function currentMutationPredicate(value) {
+  // Creation in "刚才新增的BOM" describes an existing object. Keep the
+  // object and its outer action, such as replacement or another child addition.
+  return value
+    .replace(COMPLETED_CREATION_QUALIFIER, ' ')
+    .replace(COMPLETED_CREATION_STATEMENT, ' ');
+}
+
 // Keep quoted examples and read requests out of the automatic write path. The
 // model still plans complex commands; this check only establishes user intent.
 function isExplicitMutationRequest(prompt, toolName, history = []) {
   if (typeof prompt !== 'string' || !prompt.trim()) return false;
   if (!Object.hasOwn(MUTATION_ACTIONS, toolName)) return false;
-  const value = prompt.trim().replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'/gu, ' ');
+  const value = currentMutationPredicate(
+    prompt.trim().replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'/gu, ' ')
+  );
   if (
     ['clone_material_and_bom', 'create_material'].includes(toolName) &&
     parseShortModelCommand(value)
@@ -188,14 +205,17 @@ function isExplicitMutationRequest(prompt, toolName, history = []) {
       !MATERIAL_SUBJECT.test(clause) &&
       !BOM_SUBJECT.test(clause) &&
       !PURCHASE_SUBJECT.test(clause);
+    const bomAddition = clause.match(/BOM.{0,20}?(?:添加|新增|增加|加)/iu);
     if (
-      toolName === 'clone_material_and_bom' &&
+      ['clone_material_and_bom', 'create_material'].includes(toolName) &&
       !negativeContinuation &&
       BOM_SUBJECT.test(clause) &&
-      /BOM.{0,20}(?:添加|新增|增加|加)/iu.test(clause) &&
+      bomAddition &&
       !/(?:克隆|复制|複製)/u.test(clause) &&
       !isMaterialCreateCommand(value) &&
-      !isMaterialCreateCommand(clause)
+      !isMaterialCreateCommand(clause) &&
+      (toolName === 'clone_material_and_bom' ||
+        !ARCHIVE_SUBJECT.test(clause.slice(bomAddition.index + bomAddition[0].length)))
     )
       continue;
     if (
@@ -277,7 +297,7 @@ function readCreationModels(raw) {
       .trim();
     if (
       !/^[A-Za-z0-9][\p{L}\p{N}\s._/+*()（）°µμ²³%-]*$/u.test(value) ||
-      !/\d/u.test(value) ||
+      (!/\d/u.test(value) && !(MODEL.test(value) && !/\s/u.test(value))) ||
       value.length > 200
     )
       break;
@@ -312,6 +332,47 @@ function readCreationField(raw, field) {
     return value !== undefined && Number(value) <= 99999999999 ? Number(value) : null;
   }
   return text && text.length <= (field === 'name' ? 100 : 200) ? text : null;
+}
+
+function isInheritedCreationValue(raw) {
+  const value = String(raw || '').trim();
+  // Quoted names remain literal even when the name is an inheritance verb.
+  if (/^[“「『"']/u.test(value)) return false;
+  const directive = value.replace(
+    /^(?:(?:和|与|與|及|、|全部|所有|其它|其他|其余|其餘|的|物料|主数据|主數據|档案|檔案|名称|名稱|品名|属性|屬性|单位|單位|都|均|一并|一併|原物料|原来|原來|母件)\s*)+/u,
+    ''
+  );
+  return /^(?:沿用|继承|繼承|采用|採用|使用|保留|复制|複製|保持|不变|不變)\s*(?:(?:参考|參考|来源|來源|原来|原來|原有|现有|現有|原|母件|物料|档案|檔案|主数据|主數據|属性|屬性|名称|名稱|品名|规格|規格|单位|單位|的|一致|相同|不变|不變|原样|原樣|全部|所有)\s*)*$/u.test(
+    directive
+  );
+}
+
+function isInheritedCreationClause(clause) {
+  const field = clause
+    .trim()
+    .match(
+      /^(?:物料名称|物料名稱|名称|名稱|品名|计量单位|計量單位|单位|單位|newName|name|unitName)\s*(?:[:：=]|是|为|為)?\s*([\s\S]*)$/iu
+    );
+  return Boolean(field && isInheritedCreationValue(field[1]));
+}
+
+function creationFieldMarkers(body) {
+  const accepted = [];
+  for (const marker of body.matchAll(CREATION_FIELD)) {
+    const previous = accepted.at(-1);
+    if (previous && creationFieldName(previous.groups.label) === 'name') {
+      const value = body.slice(previous.index + previous[0].length, marker.index);
+      if (!/[，,。；;\n\r]/u.test(value)) {
+        const trimmed = value.trim();
+        const closing = { '“': '”', '「': '」', '『': '』', '"': '"', "'": "'" }[trimmed[0]];
+        const openQuote = closing && !trimmed.slice(1).includes(closing);
+        const startsLiteral = !trimmed && !/(?:编码|編碼|[:：=])/u.test(marker[0]);
+        if (openQuote || startsLiteral || (trimmed && !/[\s”」』"']$/u.test(value))) continue;
+      }
+    }
+    accepted.push(marker);
+  }
+  return accepted;
 }
 
 function isCloneComponentClause(clause, nextClause = '') {
@@ -373,7 +434,11 @@ function extractCreationFields(prompt) {
     .trim()
     .split(/[，,。；;\n\r]/u)
     .map((clause, index, clauses) =>
+      isInheritedCreationClause(clause) ||
       isCloneComponentClause(clause, clauses[index + 1]) ||
+      /^(?:只|仅|僅)\s*(?:(?:要|需要|需)\s*)?(?:(?:创建|創建|建立|新增|添加|增加|新建|建)\s*)?(?:物料(?:档案|檔案|主档|主檔|主数据|主數據)?|主档|主檔|档案|檔案|建档|建檔|编码|編碼|料号|料號)(?:即可|就行)?$/u.test(
+        clause.trim()
+      ) ||
       /^(?:(?:请|請|帮我|幫我|先)\s*)*(?:查(?:询|詢|看)?|检索|檢索|搜索|查看|核对|核對|审计|審計|检查|檢查)/u.test(
         clause.trim()
       )
@@ -383,7 +448,7 @@ function extractCreationFields(prompt) {
     .join('，');
   const prefix = creationText.match(COMMAND)?.[0] || creationText.match(MULTI_COMMAND)?.[0];
   const body = prefix ? creationText.slice(prefix.length) : creationText;
-  const markers = [...body.matchAll(CREATION_FIELD)];
+  const markers = creationFieldMarkers(body);
   const targets = [];
   const fields = {};
   const ambiguousFields = new Set();

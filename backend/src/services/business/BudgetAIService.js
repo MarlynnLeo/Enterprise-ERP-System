@@ -30,6 +30,7 @@ const { normalizeStatus } = require('../../constants/statusRegistry');
 const BusinessError = require('../../utils/BusinessError');
 const Precision = require('../../utils/precision');
 const { mapKeysToSnake } = require('../../utils/fieldMap');
+const { currentDateString } = require('../../utils/dateUtils');
 const crypto = require('crypto');
 
 // 速率限制配置
@@ -180,7 +181,10 @@ class BudgetAIService {
             UnifiedAIClient.createChatCompletion({
               serviceName: 'Budget AI service',
               messages: [
-                { role: 'system', content: systemPrompt },
+                {
+                  role: 'system',
+                  content: `${systemPrompt}\n当前业务日期：${currentDateString()}。金额单位为人民币元；不得将未提供的业务进度、原因或实施结果写成事实。`,
+                },
                 { role: 'user', content: userPrompt },
               ],
               temperature: 0.3,
@@ -826,6 +830,21 @@ class BudgetAIService {
     return amount;
   }
 
+  static _recommendationMoneyText(text, amounts) {
+    return text.replace(
+      /([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(万元|亿元)/g,
+      (_match, number, unit) => {
+        const amount = Number(number.replaceAll(',', ''));
+        const scaled = Precision.round2(Precision.mul(amount, unit === '万元' ? 10000 : 100000000));
+        if (amounts.has(scaled)) return `${scaled}元`;
+        // The provider may append 万元 to the original yuan value while leaving
+        // the structured recommendation correct. Keep the verified value.
+        if (amounts.has(Precision.round2(amount))) return `${amount}元`;
+        throw this._invalidAIResult('AI预算说明中的金额无法对应历史支出或建议金额，请重新分析');
+      }
+    );
+  }
+
   static _validateRecommendations(items, accountsSummary) {
     if (!Array.isArray(items) || !items.length)
       throw this._invalidAIResult('AI预算建议明细为空或格式无效，请重新分析');
@@ -1007,6 +1026,7 @@ class BudgetAIService {
       // 2. 构建AI提示词
       const systemPrompt = `你是一位资深的企业财务预算分析师，擅长根据历史财务数据制定预算方案。
 请根据提供的历史支出数据，为目标年度生成详细的预算编制建议。
+输入及输出金额一律使用人民币元，金额原值不得附上万元/亿元单位。未出现的年度表示没有可用记录，不代表支出为零。增长率、成本变化和预算调整是待业务审核的建议，不得当成已知经营事实。
 
 你必须返回标准JSON格式（不要包含markdown代码块标记），结构如下：
 {
@@ -1053,28 +1073,39 @@ ${departmentId ? `仅针对部门ID: ${departmentId}` : '全公司范围'}
         result.recommendations,
         accountsSummary
       );
+      const totalRecommended = this._validatedMoney(
+        Precision.sumRound2(...recommendations.map((r) => r.recommended_budget)),
+        '建议预算总额'
+      );
+      const knownAmounts = new Set([
+        totalRecommended,
+        ...recommendations.flatMap((row) => [row.recommended_budget, row.historical_avg]),
+        ...accountsSummary.flatMap((account) => Object.values(account.spending)),
+      ]);
+      const moneyText = (text) => this._recommendationMoneyText(text, knownAmounts);
+      for (const recommendation of recommendations)
+        recommendation.reasoning = moneyText(recommendation.reasoning);
+      const availableYears = new Set(historicalData.map((row) => Number(row.year)));
 
       const response = {
         target_year: targetYear,
         department_id: departmentId,
         analysis_period: `${startYear}-${targetYear - 1}`,
         ai_model: model,
-        total_recommended_budget: this._validatedMoney(
-          Precision.sumRound2(...recommendations.map((r) => r.recommended_budget)),
-          '建议预算总额'
-        ),
-        overall_analysis: this._requiredAIText(result.overall_analysis, '预算整体分析'),
-        trend_analysis: this._optionalAIText(result.trend_analysis, '支出趋势分析'),
+        total_recommended_budget: totalRecommended,
+        amount_unit: '元',
+        overall_analysis: moneyText(this._requiredAIText(result.overall_analysis, '预算整体分析')),
+        trend_analysis: moneyText(this._optionalAIText(result.trend_analysis, '支出趋势分析')),
         recommendations,
-        risk_warnings: this._aiTextList(result.risk_warnings, '风险提示'),
-        optimization_tips: this._aiTextList(result.optimization_tips, '优化建议'),
+        risk_warnings: this._aiTextList(result.risk_warnings, '风险提示').map(moneyText),
+        optimization_tips: this._aiTextList(result.optimization_tips, '优化建议').map(moneyText),
         summary: {
           total_accounts: recommendations.length,
           high_confidence: recommendations.filter((r) => r.confidence === '高').length,
           medium_confidence: recommendations.filter((r) => r.confidence === '中').length,
           low_confidence: recommendations.filter((r) => r.confidence === '低').length,
         },
-        data_source: `${accountsSummary.length}个科目，${lookbackYears}年历史数据`,
+        data_source: `${accountsSummary.length}个科目，${startYear}-${targetYear - 1}查询窗口，实际覆盖${availableYears.size}个年度`,
         usage,
       };
 
@@ -1984,13 +2015,13 @@ key_metrics仅允许下列metric_type：
 
 你必须返回标准JSON格式（不要包含markdown代码块标记），结构如下：
 {
-  "executive_summary": "管理层摘要（200-300字，包含关键指标和核心结论）",
+  "executive_summary": "管理层摘要（100-150字，包含关键指标和核心结论）",
   "health_score": 0-100整数,
   "health_level": "健康/良好/一般/需关注/风险",
   "sections": [
     {
       "title": "章节标题",
-      "content": "章节详细内容（100-200字）",
+      "content": "章节内容（60-100字）",
       "key_metrics": [
         { "label": "整体执行率", "metric_type": "overall_execution_rate", "budget_detail_id": null, "account_code": null, "department": null, "value": "按公式计算的百分比", "status": "正常/警告/危险" },
         { "label": "单项超支率", "metric_type": "overspend_rate", "budget_detail_id": 输入明细的detail_id, "account_code": "输入明细的code", "department": "输入明细的department", "value": "按公式计算的百分比", "status": "正常/警告/危险" }
@@ -2016,8 +2047,9 @@ key_metrics仅允许下列metric_type：
       "timeline": "时间节点"
     }
   ],
-  "outlook": "未来展望（100-150字）"
-}`;
+  "outlook": "未来展望（60-80字，建议与待核实事项）"
+}
+一次输出完整初稿，正文总计600-900汉字。sections保留3-4个不同主题，每章key_metrics最多2项；指标直接引用输入事实，不反复推导。action_plan保留2-3个具体建议；没有真实异常时anomalies返回空数组。各章节避免重复罗列全部明细，保留全部JSON字段。`;
 
       const budget = budgetInfo[0];
       const userPrompt = `请为以下预算生成综合分析报告：

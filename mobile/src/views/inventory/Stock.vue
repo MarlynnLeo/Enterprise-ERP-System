@@ -187,7 +187,7 @@
   const router = useRouter()
   let handoff = getAiBusinessHandoff(router.currentRoute?.value?.query)
   let handoffFilters = getAiBusinessFilterParams(handoff)
-  const searchValue = ref(handoff.keyword || handoff.search || '')
+  const searchValue = ref(handoff.materialCode || handoff.keyword || handoff.search || '')
   const refreshing = ref(false)
   const loading = ref(false)
   const finished = ref(false)
@@ -254,11 +254,13 @@
         page: pagination.page,
         limit: pagination.pageSize,
         search: searchValue.value || undefined,
+        materialCode: handoff.materialCode && searchValue.value === handoff.materialCode
+          ? handoff.materialCode : undefined,
         locationId: selectedWarehouseId.value || undefined
       }
       if (stockStatus.value === 'inStock') params.in_stock = true
       else if (stockStatus.value === 'outOfStock') params.in_stock = false
-      else if (['normal', 'low', 'zero'].includes(stockStatus.value)) params.stock_status = stockStatus.value
+      else if (['normal', 'low', 'zero', 'negative'].includes(stockStatus.value)) params.stock_status = stockStatus.value
 
       const response = await inventoryApi.getInventoryStock(params)
       if (request !== listRequest) return
@@ -299,7 +301,7 @@
   watchAiBusinessHandoff(router, next => {
     handoff = next
     handoffFilters = getAiBusinessFilterParams(next)
-    searchValue.value = next.keyword || next.search || ''
+    searchValue.value = next.materialCode || next.keyword || next.search || ''
     stockStatus.value = next.stockStatus || ''
     selectedWarehouseId.value = next.locationId || ''
     selectedWarehouse.value = warehouseColumns.value.find(item => item.value === selectedWarehouseId.value)?.text || ''

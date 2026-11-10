@@ -178,11 +178,9 @@
                   <p v-for="record in receipt.records" :key="record.label" class="tool-record-id">{{ record.label }}：{{ record.id }}</p>
                   <p v-if="receipt.error" class="tool-receipt-error" role="alert">{{ receipt.error }}</p>
                   <button v-if="receipt.result?.type === 'mutation_preview'" type="button" class="tool-confirm-btn"
-                    :disabled="receipt.busy || loading || !canConfirmReceipt(receipt)" @click.stop="confirmReceipt(receipt)">
+                    :disabled="receipt.busy || loading || msg.pending || !canConfirmReceipt(receipt)" @click.stop="confirmReceipt(receipt)">
                     {{ receipt.busy ? '正在核对...' : '确认提交' }}
                   </button>
-                  <button v-if="receipt.operationId" type="button" class="tool-recover-btn" :disabled="receipt.busy || loading || receipt.terminal"
-                    @click.stop="recoverReceipt(receipt)">核对结果</button>
                   <p v-if="receipt.result?.type === 'mutation_preview' && receipt.expiresAt && !receipt.terminal" class="tool-receipt-message">请在 {{ formatDate(receipt.expiresAt, 'MM-DD HH:mm') }} 前确认。</p>
                   <button v-if="receipt.targetRoute" type="button" class="msg-nav-btn" @click.stop="handleNavigateRoute(receipt.targetRoute)">
                     前往{{ receipt.targetName }}
@@ -583,7 +581,6 @@
   }
 
   const confirmReceipt = receipt => operateReceipt(receipt, true)
-  const recoverReceipt = receipt => operateReceipt(receipt, false)
 
   function markTerminalOperation(receipt, failure) {
     terminalOperations.set(receipt.operationId, failure)
@@ -602,8 +599,12 @@
           state: receipt.state, message: receipt.message })
       }
     }
-    const receipts = messages.value.flatMap(message => message.receipts || []).filter(receipt =>
-      receipt.operationId && receipt.result?.type === 'mutation_preview' && !receipt.confirmationToken && !receipt.busy && !receipt.terminal)
+    const receipts = messages.value
+      .filter(message => !message.pending)
+      .flatMap(message => message.receipts || []).filter(receipt =>
+      receipt.operationId && !receipt.busy && !receipt.terminal &&
+      (receipt.outcomeUnknown || receipt.result?.type === 'operation_recovery' ||
+        (receipt.result?.type === 'mutation_preview' && (!receipt.confirmationToken || receipt.error))))
     let nextIndex = 0
     await Promise.allSettled(Array.from({ length: Math.min(3, receipts.length) }, async () => {
       while (!disposed && owner === sessionOwner.value && nextIndex < receipts.length) {
@@ -825,6 +826,7 @@
       if (typeof payload.reply !== 'string') throw new Error('AI 服务未返回有效回复')
       if (Number.isSafeInteger(payload.historyGeneration)) {
         if (historyGeneration.value !== null && payload.historyGeneration < historyGeneration.value) {
+          messages.value = messages.value.filter(message => message.clientMessageId !== clientMessageId)
           void loadHistory()
           return
         }
@@ -851,6 +853,11 @@
       })
     } catch (error) {
       if (!isCurrent()) return
+      if ((error?.response?.data?.code || error?.code) === 'AI_HISTORY_CLEARED') {
+        messages.value = messages.value.filter(message => message.clientMessageId !== clientMessageId)
+        void loadHistory()
+        return
+      }
       console.error('AI chat failed:', error)
       const errText =
         error?.response?.data?.message || error?.message || AI_CHAT_CONFIG.DEFAULT_NETWORK_ERROR
@@ -973,13 +980,12 @@
       .ai-avatar-badge {
         width: 32px;
         height: 32px;
-        border-radius: 8px;
-        background: linear-gradient(135deg, #2563eb, #6366f1);
+        border-radius: var(--radius-sm);
+        background: var(--color-primary);
         display: flex;
         align-items: center;
         justify-content: center;
-        color: #ffffff;
-        box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+        color: var(--color-on-primary);
 
         .ai-badge-icon {
           width: 18px;
@@ -1007,10 +1013,10 @@
             align-items: center;
             gap: 3px;
             font-size: 10.5px;
-            color: #10b981;
-            background: rgba(16, 185, 129, 0.1);
+            color: var(--color-success-text);
+            background: var(--color-success-bg);
             padding: 1px 5px;
-            border-radius: 8px;
+            border-radius: var(--radius-sm);
 
             .dot {
               width: 5px;
@@ -1036,7 +1042,7 @@
       .header-btn {
         width: 30px;
         height: 30px;
-        border-radius: 6px;
+        border-radius: var(--radius-sm);
         border: 1px solid var(--border-subtle, #e2e8f0);
         background: var(--bg-primary, #ffffff);
         color: var(--text-secondary, #64748b);
@@ -1091,9 +1097,9 @@
     box-sizing: border-box;
 
     .welcome-card {
-      background: linear-gradient(145deg, rgba(37, 99, 235, 0.05), rgba(99, 102, 241, 0.03));
-      border: 1px solid rgba(37, 99, 235, 0.15);
-      border-radius: 12px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--surface-border);
+      border-radius: var(--radius-md);
       padding: 14px 12px;
       text-align: center;
       display: flex;
@@ -1105,9 +1111,9 @@
       .welcome-icon-box {
         width: 40px;
         height: 40px;
-        border-radius: 10px;
-        background: #eff6ff;
-        color: #2563eb;
+        border-radius: var(--radius-sm);
+        background: var(--color-primary-bg);
+        color: var(--color-primary-text);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1161,7 +1167,7 @@
         align-items: center;
         gap: 8px;
         padding: 9px 10px;
-        border-radius: 8px;
+        border-radius: var(--radius-sm);
         border: 1px solid var(--border-subtle, #e2e8f0);
         background: var(--bg-secondary, #f8fafc);
         color: var(--text-primary, #334155);
@@ -1185,7 +1191,7 @@
           color: #2563eb;
           background: rgba(37, 99, 235, 0.1);
           padding: 2px 5px;
-          border-radius: 4px;
+          border-radius: var(--radius-sm);
           flex-shrink: 0;
         }
 
@@ -1206,7 +1212,7 @@
     }
   }
 
-  /* 消息行排版（极大化宽度利用率，告别左右滚动） */
+  /* 消息行排版（页面宽度保持在视口内） */
   .message-stream {
     display: flex;
     flex-direction: column;
@@ -1234,9 +1240,9 @@
         }
 
         .message-bubble {
-          background: #2563eb;
-          color: #ffffff;
-          border-radius: 14px 14px 2px 14px;
+          background: var(--color-primary);
+          color: var(--color-on-primary);
+          border-radius: var(--radius-md) var(--radius-md) 2px var(--radius-md);
         }
 
         .msg-time {
@@ -1262,7 +1268,7 @@
           background: var(--bg-secondary, #f8fafc);
           color: var(--text-primary, #0f172a);
           border: 1px solid var(--border-subtle, #e2e8f0);
-          border-radius: 14px 14px 14px 2px;
+          border-radius: var(--radius-md) var(--radius-md) var(--radius-md) 2px;
         }
 
         .msg-time {
@@ -1294,13 +1300,13 @@
         }
 
         &.ai-avatar {
-          background: linear-gradient(135deg, #3b82f6, #6366f1);
-          color: #ffffff;
+          background: var(--color-primary);
+          color: var(--color-on-primary);
         }
 
         &.user-avatar {
-          background: #2563eb;
-          color: #ffffff;
+          background: var(--color-primary);
+          color: var(--color-on-primary);
           font-size: 13px;
           font-weight: 600;
           user-select: none;
@@ -1354,7 +1360,7 @@
           background: #eff6ff;
           border: 1px solid #bfdbfe;
           padding: 3px 8px;
-          border-radius: 6px;
+          border-radius: var(--radius-sm);
           margin-bottom: 6px;
           max-width: 100%;
           box-sizing: border-box;
@@ -1383,7 +1389,7 @@
           line-height: 1.5;
           word-break: break-word;
           overflow-wrap: anywhere;
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+          box-shadow: none;
           max-width: 100%;
           box-sizing: border-box;
 
@@ -1466,7 +1472,7 @@
     }
   }
 
-  /* Markdown 排版样式（移动端极宽自适应，彻底消除左右横向滑动） */
+  /* Markdown 排版（段落换行，表格在气泡内独立滚动） */
   .markdown-content {
     width: 100%;
     max-width: 100%;
@@ -1488,7 +1494,7 @@
     .md-inline-code {
       background: rgba(0, 0, 0, 0.06);
       padding: 1px 4px;
-      border-radius: 4px;
+      border-radius: var(--radius-sm);
       font-family: monospace;
       font-size: 11.5px;
       color: #0284c7;
@@ -1501,7 +1507,7 @@
       background: #0f172a;
       color: #f8fafc;
       padding: 8px 10px;
-      border-radius: 6px;
+      border-radius: var(--radius-md);
       font-family: monospace;
       font-size: 11.5px;
       line-height: 1.4;
@@ -1513,18 +1519,24 @@
       box-sizing: border-box;
     }
 
-    /* 表格排版：完全自适应折行，宽度 100%，绝不强行 nowrap */
+    /* 多列表格保留可读列宽，横向滚动由包装层承接 */
     .md-table-wrap {
+      display: block;
       width: 100%;
+      min-width: 0;
       max-width: 100%;
       margin: 6px 0;
       border: 1px solid var(--border-subtle, #e2e8f0);
-      border-radius: 6px;
-      overflow-x: hidden;
+      border-radius: var(--radius-md);
+      overflow-x: auto;
+      overflow-y: hidden;
+      overscroll-behavior-x: contain;
+      -webkit-overflow-scrolling: touch;
       box-sizing: border-box;
 
       .md-table {
-        width: 100%;
+        width: max-content;
+        min-width: 100%;
         table-layout: auto;
         border-collapse: collapse;
         font-size: 11px;
@@ -1532,12 +1544,15 @@
 
         th,
         td {
+          min-width: 8em;
+          max-width: 20em;
           padding: 5px 6px;
           border-bottom: 1px solid var(--border-subtle, #e2e8f0);
           white-space: normal;
-          word-break: break-word;
-          overflow-wrap: anywhere;
+          word-break: normal;
+          overflow-wrap: normal;
           vertical-align: top;
+          font-variant-numeric: tabular-nums;
         }
 
         th {
@@ -1545,6 +1560,13 @@
           color: var(--text-primary, #0f172a);
           font-weight: 600;
           text-align: left;
+          white-space: nowrap;
+        }
+
+        .md-inline-code {
+          white-space: nowrap;
+          word-break: normal;
+          overflow-wrap: normal;
         }
 
         tr:last-child td {
@@ -1618,17 +1640,17 @@
       display: flex;
       align-items: flex-end;
       gap: 8px;
-      background: var(--bg-primary, #ffffff);
+      background: var(--bg-secondary, #ffffff);
       border: 1px solid var(--border-subtle, #cbd5e1);
-      border-radius: 18px;
+      border-radius: var(--radius-sm);
       padding: 3px 5px 3px 12px;
       transition: border-color 0.2s ease;
       width: 100%;
       box-sizing: border-box;
 
       &:focus-within {
-        border-color: #2563eb;
-        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+        border-color: var(--color-primary);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 15%, transparent);
       }
 
       .chat-textarea {
@@ -1652,10 +1674,10 @@
       .send-btn {
         width: 32px;
         height: 32px;
-        border-radius: 50%;
+        border-radius: var(--radius-sm);
         border: none;
-        background: #e2e8f0;
-        color: #94a3b8;
+        background: var(--bg-tertiary);
+        color: var(--text-disabled);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1669,10 +1691,10 @@
         }
 
         &.can-send {
-          background: #2563eb;
-          color: #ffffff;
+          background: var(--color-primary);
+          color: var(--color-on-primary);
           cursor: pointer;
-          box-shadow: 0 2px 6px rgba(37, 99, 235, 0.3);
+          box-shadow: none;
 
           &:active {
             transform: scale(0.92);
@@ -1694,17 +1716,17 @@
       align-items: center;
       gap: 4px;
       padding: 5px 10px;
-      border-radius: 6px;
-      border: 1px solid rgba(37, 99, 235, 0.3);
-      background: rgba(37, 99, 235, 0.06);
-      color: #2563eb;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--surface-border);
+      background: var(--color-primary-bg);
+      color: var(--color-primary-text);
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.2s ease;
 
       &:active {
-        background: rgba(37, 99, 235, 0.14);
+        background: var(--surface-active);
         transform: scale(0.97);
       }
 
@@ -1724,7 +1746,7 @@
     .tool-receipt {
       padding: 8px;
       border: 1px solid var(--border-subtle, #e2e8f0);
-      border-radius: 8px;
+      border-radius: var(--radius-md);
       background: var(--bg-secondary, #f8fafc);
       font-size: 12px;
       line-height: 1.5;
@@ -1737,26 +1759,54 @@
       white-space: normal;
       margin-bottom: 4px;
     }
-    .tool-state { font-weight: 600; }
-    .is-failed .tool-state { color: var(--color-danger, #b91c1c); }
-    .is-draft .tool-state, .is-pending .tool-state { color: var(--color-warning-text, #92400e); }
-    .tool-receipt-message, .tool-record-id { margin: 4px 0; }
+    .tool-state {
+      font-weight: 600;
+    }
+    .is-failed .tool-state {
+      color: var(--color-danger, #b91c1c);
+    }
+    .is-draft .tool-state,
+    .is-pending .tool-state {
+      color: var(--color-warning-text, #92400e);
+    }
+    .tool-receipt-message,
+    .tool-record-id {
+      margin: 4px 0;
+    }
     .tool-preview-facts {
       margin: 6px 0;
-      div { display: flex; gap: 6px; padding: 2px 0; }
-      dt { min-width: 60px; color: var(--text-secondary, #64748b); }
-      dd { margin: 0; }
+      div {
+        display: flex;
+        gap: 6px;
+        padding: 2px 0;
+      }
+      dt {
+        min-width: 60px;
+        color: var(--text-secondary, #64748b);
+      }
+      dd {
+        margin: 0;
+      }
     }
-    .tool-receipt-error { color: var(--color-danger, #b91c1c); margin: 6px 0; }
-    .tool-confirm-btn { font-weight: 600; }
-    button:disabled { cursor: default; opacity: 0.55; }
-    .msg-nav-btn, .tool-confirm-btn, .tool-recover-btn {
+    .tool-receipt-error {
+      color: var(--color-danger, #b91c1c);
+      margin: 6px 0;
+    }
+    .tool-confirm-btn {
+      font-weight: 600;
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.55;
+    }
+    .msg-nav-btn,
+    .tool-confirm-btn {
       min-height: 36px;
       margin-top: 6px;
       margin-right: 6px;
       padding: 6px 10px;
       border: 1px solid var(--border-subtle, #cbd5e1);
-      border-radius: 6px;
+      border-radius: var(--radius-sm);
       background: var(--bg-primary, #fff);
       color: var(--color-primary, #2563eb);
       font-size: 12px;
@@ -1769,9 +1819,16 @@
     font-size: 12px;
     line-height: 1.5;
 
-    p { margin: 4px 0; }
-    .history-status { color: var(--text-secondary, #64748b); }
-    .history-error { color: var(--color-danger, #b91c1c); margin-bottom: 8px; }
+    p {
+      margin: 4px 0;
+    }
+    .history-status {
+      color: var(--text-secondary, #64748b);
+    }
+    .history-error {
+      color: var(--color-danger, #b91c1c);
+      margin-bottom: 8px;
+    }
   }
 
   .ai-chat-popup .history-controls button,
@@ -1779,11 +1836,14 @@
     min-height: 36px;
     padding: 6px 10px;
     border: 1px solid var(--border-subtle, #cbd5e1);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: var(--bg-primary, #fff);
     color: var(--color-primary, #2563eb);
     font-size: 12px;
     cursor: pointer;
-    &:disabled { cursor: default; opacity: 0.55; }
+    &:disabled {
+      cursor: default;
+      opacity: 0.55;
+    }
   }
 </style>

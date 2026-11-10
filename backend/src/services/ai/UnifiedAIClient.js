@@ -5,13 +5,6 @@ const { assertAIConfigured } = require('../../config/aiConfig');
 const { httpPost } = require('../../utils/httpClient');
 const { logger } = require('../../utils/logger');
 
-const normalizeUsage = (usage = {}) => ({
-  prompt_tokens: usage.prompt_tokens || 0,
-  completion_tokens: usage.completion_tokens || 0,
-  reasoning_tokens: usage.reasoning_tokens || 0,
-  total_tokens: usage.total_tokens || 0,
-});
-
 // Only metadata needed to verify a provider call is logged. Values supplied by
 // a provider or an error are bounded identifiers/counters, never response text.
 const logIdentifier = (value) =>
@@ -251,7 +244,7 @@ class UnifiedAIClient {
       let toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
       if (!toolCalls.length && tools?.length) {
         try {
-          toolCalls = parseDSMLToolCalls(content);
+          toolCalls = parseDSMLToolCalls(content, tools);
         } catch {
           throw createAIError('AI provider returned malformed tool calls', response);
         }
@@ -281,7 +274,7 @@ class UnifiedAIClient {
       const result = {
         content,
         toolCalls,
-        usage: normalizeUsage(response.data?.usage),
+        usage: logUsage(response.data?.usage),
         model: response.data?.model || model || config.model,
         provider: config.provider,
         raw: response.data,

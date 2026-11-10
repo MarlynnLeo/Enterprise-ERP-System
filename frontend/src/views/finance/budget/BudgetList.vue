@@ -72,154 +72,153 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>预算管理序时台账</strong>
-          <span class="journal-hint">序时管理年度/项目预算方案编制、审批流转与执行监控，单击选中行办理业务</span>
+          <TableInteractionHelp content="序时管理年度/项目预算方案编制、审批流转与执行监控。单击行选中预算，双击查看预算详情并办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions" role="toolbar" aria-label="预算操作">
-          <el-button
-            v-permission="'finance:budgets:create'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="handleCreate"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions" role="toolbar" aria-label="预算操作">
+            <el-button
+              v-permission="'finance:budgets:create'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="handleCreate"
+            >
+              新增预算
+            </el-button>
+            <el-button
+              size="small"
+              :icon="View"
+              :disabled="loading || !!budgetAction || !selectedBudget"
+              @click="handleView(selectedBudget)"
+            >
+              查看详情
+            </el-button>
+            <el-button
+              v-permission="'finance:budgets:update'"
+              type="warning"
+              plain
+              size="small"
+              :icon="Edit"
+              :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'draft')"
+              @click="handleEdit(selectedBudget)"
+            >
+              编辑
+            </el-button>
+            <el-popconfirm
+              title="确定要提交审批吗？"
+              @confirm="handleSubmit(selectedBudget)"
+            >
+              <template #reference>
+                <el-button
+                  v-permission="'finance:budgets:update'"
+                  type="success"
+                  plain
+                  size="small"
+                  :icon="Upload"
+                  :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'draft')"
+                  :loading="budgetAction === 'submit'"
+                >
+                  提交审批
+                </el-button>
+              </template>
+            </el-popconfirm>
+            <el-button
+              v-permission="'finance:budgets:approve'"
+              type="success"
+              size="small"
+              :icon="Check"
+              :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'pending_approval')"
+              :loading="budgetAction === 'approve'"
+              @click="handleApprove(selectedBudget)"
+            >
+              审批
+            </el-button>
+            <el-popconfirm
+              title="确定要启动预算执行吗？"
+              @confirm="handleStart(selectedBudget)"
+            >
+              <template #reference>
+                <el-button
+                  v-permission="'finance:budgets:update'"
+                  type="primary"
+                  plain
+                  size="small"
+                  :icon="VideoPlay"
+                  :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'approved')"
+                  :loading="budgetAction === 'start'"
+                >
+                  启动执行
+                </el-button>
+              </template>
+            </el-popconfirm>
+            <el-popconfirm
+              title="确定要关闭预算吗？"
+              @confirm="handleClose(selectedBudget)"
+            >
+              <template #reference>
+                <el-button
+                  v-permission="'finance:budgets:update'"
+                  type="info"
+                  plain
+                  size="small"
+                  :icon="CircleClose"
+                  :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'executing')"
+                  :loading="budgetAction === 'close'"
+                >
+                  关闭
+                </el-button>
+              </template>
+            </el-popconfirm>
+            <el-popconfirm
+              title="确定要删除该预算吗？"
+              confirm-button-type="danger"
+              @confirm="handleDelete(selectedBudget)"
+            >
+              <template #reference>
+                <el-button
+                  v-permission="'finance:budgets:delete'"
+                  type="danger"
+                  plain
+                  size="small"
+                  :icon="Delete"
+                  :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'draft')"
+                  :loading="budgetAction === 'delete'"
+                >
+                  删除
+                </el-button>
+              </template>
+            </el-popconfirm>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="fetchData"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="fetchData"
+            :loading="loading || !!budgetAction"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新增预算
-          </el-button>
-          <el-button
-            size="small"
-            :icon="View"
-            :disabled="loading || !!budgetAction || !selectedBudget"
-            @click="handleView(selectedBudget)"
-          >
-            查看详情
-          </el-button>
-          <el-button
-            v-permission="'finance:budgets:update'"
-            type="warning"
-            plain
-            size="small"
-            :icon="Edit"
-            :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'draft')"
-            @click="handleEdit(selectedBudget)"
-          >
-            编辑
-          </el-button>
-          <el-popconfirm
-            title="确定要提交审批吗？"
-            @confirm="handleSubmit(selectedBudget)"
-          >
-            <template #reference>
-              <el-button
-                v-permission="'finance:budgets:update'"
-                type="success"
-                plain
-                size="small"
-                :icon="Upload"
-                :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'draft')"
-                :loading="budgetAction === 'submit'"
-              >
-                提交审批
-              </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || !!budgetAction) || busy" @click="fetchData">刷新</el-button>
             </template>
-          </el-popconfirm>
-          <el-button
-            v-permission="'finance:budgets:approve'"
-            type="success"
-            size="small"
-            :icon="Check"
-            :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'pending_approval')"
-            :loading="budgetAction === 'approve'"
-            @click="handleApprove(selectedBudget)"
-          >
-            审批
-          </el-button>
-          <el-popconfirm
-            title="确定要启动预算执行吗？"
-            @confirm="handleStart(selectedBudget)"
-          >
-            <template #reference>
-              <el-button
-                v-permission="'finance:budgets:update'"
-                type="primary"
-                plain
-                size="small"
-                :icon="VideoPlay"
-                :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'approved')"
-                :loading="budgetAction === 'start'"
-              >
-                启动执行
-              </el-button>
-            </template>
-          </el-popconfirm>
-          <el-popconfirm
-            title="确定要关闭预算吗？"
-            @confirm="handleClose(selectedBudget)"
-          >
-            <template #reference>
-              <el-button
-                v-permission="'finance:budgets:update'"
-                type="info"
-                plain
-                size="small"
-                :icon="CircleClose"
-                :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'executing')"
-                :loading="budgetAction === 'close'"
-              >
-                关闭
-              </el-button>
-            </template>
-          </el-popconfirm>
-          <el-popconfirm
-            title="确定要删除该预算吗？"
-            confirm-button-type="danger"
-            @confirm="handleDelete(selectedBudget)"
-          >
-            <template #reference>
-              <el-button
-                v-permission="'finance:budgets:delete'"
-                type="danger"
-                plain
-                size="small"
-                :icon="Delete"
-                :disabled="loading || !!budgetAction || !selectedBudget || !isBudgetStatus(selectedBudget.status, 'draft')"
-                :loading="budgetAction === 'delete'"
-              >
-                删除
-              </el-button>
-            </template>
-          </el-popconfirm>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="fetchData"
-          >
-            刷新
-          </el-button>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="fetchData"
-          :loading="loading || !!budgetAction"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || !!budgetAction) || busy" @click="fetchData">刷新</el-button>
-          </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <span v-if="selectedBudget" class="journal-selected-summary" :title="selectedBudgetSummary">
-          已选预算：<strong>{{ selectedBudget.budgetNo }}</strong>
-          · {{ selectedBudget.budgetName }} · {{ getStatusText(selectedBudget.status) }}
-        </span>
-        <span v-else class="journal-selected-summary journal-hint">请从下方表格中选择一个预算方案办理业务</span>
-        <span class="journal-count">共 {{ pagination.total }} 个预算方案</span>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <span v-if="selectedBudget" class="journal-selected-summary" :title="selectedBudgetSummary">
+            已选预算：<strong>{{ selectedBudget.budgetNo }}</strong>
+            · {{ selectedBudget.budgetName }} · {{ getStatusText(selectedBudget.status) }}
+          </span>
+          <span class="journal-count">共 {{ pagination.total }} 个预算方案</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -284,7 +283,6 @@
         <span>预算总额 <strong>{{ formatAmount(pageTotals.totalAmount) }}</strong></span>
         <span>已使用总计 <strong>{{ formatAmount(pageTotals.usedAmount) }}</strong></span>
         <span>平均执行率 <strong>{{ pageTotals.avgRate }}%</strong></span>
-        <span class="journal-pagination-note">单击行选中预算，双击查看预算详情并办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -303,6 +301,7 @@
   </div>
 </template>
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

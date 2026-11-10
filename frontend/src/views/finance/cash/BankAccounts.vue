@@ -64,99 +64,98 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>银行账户序时台账</strong>
-          <span class="journal-hint">序时管理银行账户资金状况与收支变动，单击选中账户办理业务</span>
+          <TableInteractionHelp content="序时管理银行账户资金状况与收支变动。单击行选中账户，双击查看交易明细" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            v-permission="'finance:cash:create'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="showAddDialog"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              v-permission="'finance:cash:create'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="showAddDialog"
+            >
+              新增账户
+            </el-button>
+            <el-button
+              v-if="selectedAccount && selectedAccount.id"
+              v-permission="'finance:cash:update'"
+              type="warning"
+              plain
+              size="small"
+              :icon="Edit"
+              @click="handleEdit(selectedAccount)"
+            >
+              编辑账户
+            </el-button>
+            <el-button
+              v-if="selectedAccount && selectedAccount.id"
+              type="success"
+              plain
+              size="small"
+              :icon="List"
+              @click="showTransactions(selectedAccount)"
+            >
+              交易明细
+            </el-button>
+            <el-button
+              v-if="selectedAccount && selectedAccount.id"
+              v-permission="'finance:cash:update'"
+              :type="selectedAccount.status === 'active' ? 'danger' : 'success'"
+              :loading="statusLoading"
+              plain
+              size="small"
+              :icon="selectedAccount.status === 'active' ? Lock : Unlock"
+              @click="toggleAccountStatus(selectedAccount)"
+            >
+              {{ selectedAccount.status === 'active' ? '冻结账户' : '激活账户' }}
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadAccounts"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadAccounts"
+            :loading="loading || saveLoading || statusLoading"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新增账户
-          </el-button>
-          <el-button
-            v-if="selectedAccount && selectedAccount.id"
-            v-permission="'finance:cash:update'"
-            type="warning"
-            plain
-            size="small"
-            :icon="Edit"
-            @click="handleEdit(selectedAccount)"
-          >
-            编辑账户
-          </el-button>
-          <el-button
-            v-if="selectedAccount && selectedAccount.id"
-            type="success"
-            plain
-            size="small"
-            :icon="List"
-            @click="showTransactions(selectedAccount)"
-          >
-            交易明细
-          </el-button>
-          <el-button
-            v-if="selectedAccount && selectedAccount.id"
-            v-permission="'finance:cash:update'"
-            :type="selectedAccount.status === 'active' ? 'danger' : 'success'"
-            :loading="statusLoading"
-            plain
-            size="small"
-            :icon="selectedAccount.status === 'active' ? Lock : Unlock"
-            @click="toggleAccountStatus(selectedAccount)"
-          >
-            {{ selectedAccount.status === 'active' ? '冻结账户' : '激活账户' }}
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadAccounts"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || saveLoading || statusLoading) || busy" @click="loadAccounts">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadAccounts"
-          :loading="loading || saveLoading || statusLoading"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || saveLoading || statusLoading) || busy" @click="loadAccounts">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedAccount && selectedAccount.id">
+            <span>已选账户：<strong>{{ selectedAccount.accountName }}</strong></span>
+            <span>账号：<strong>{{ maskBankAccount(selectedAccount.accountNumber) }}</strong></span>
+            <span>开户银行：<strong>{{ selectedAccount.bankName }}</strong></span>
+            <span>网点：<strong>{{ selectedAccount.branchName || '-' }}</strong></span>
+            <span>币种：<strong>{{ getCurrencyText(selectedAccount.currency) }}</strong></span>
+            <span>
+              当前余额：
+              <strong :class="{ 'negative-value': selectedAccount.balance < 0 }">
+                {{ formatCurrency(selectedAccount.balance) }}
+              </strong>
+            </span>
+            <span>
+              状态：
+              <el-tag :type="getStatusType(selectedAccount.status)" size="small">
+                {{ getStatusText(selectedAccount.status) }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedAccount && selectedAccount.id">
-          <span>已选账户：<strong>{{ selectedAccount.accountName }}</strong></span>
-          <span>账号：<strong>{{ maskBankAccount(selectedAccount.accountNumber) }}</strong></span>
-          <span>开户银行：<strong>{{ selectedAccount.bankName }}</strong></span>
-          <span>网点：<strong>{{ selectedAccount.branchName || '-' }}</strong></span>
-          <span>币种：<strong>{{ getCurrencyText(selectedAccount.currency) }}</strong></span>
-          <span>
-            当前余额：
-            <strong :class="{ 'negative-value': selectedAccount.balance < 0 }">
-              {{ formatCurrency(selectedAccount.balance) }}
-            </strong>
-          </span>
-          <span>
-            状态：
-            <el-tag :type="getStatusType(selectedAccount.status)" size="small">
-              {{ getStatusText(selectedAccount.status) }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一个银行账户办理业务</span>
-        <span class="journal-count">共 {{ total }} 个银行账户</span>
+          <span class="journal-count">共 {{ total }} 个银行账户</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -215,7 +214,6 @@
         <span>本页账户 <strong>{{ pageTotals.count }} 个</strong></span>
         <span>当前余额合计 <strong>{{ formatCurrency(pageTotals.balance) }}</strong></span>
         <span>正常账户 <strong>{{ pageTotals.activeCount }} 个</strong></span>
-        <span class="journal-pagination-note">单击行选中账户，双击查看交易明细</span>
       </div>
 
       <!-- 分页 -->
@@ -421,6 +419,7 @@
 
 <script setup>
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'

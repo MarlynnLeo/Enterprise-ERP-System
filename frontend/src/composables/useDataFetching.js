@@ -122,11 +122,22 @@ export function usePaginatedFetching(apiFunction, options = {}) {
 
 /** One submission owns validation, the write and its success notification. */
 export function useFormSubmit(submitFunction, options = {}) {
-  const { successMessage = '操作成功', errorMessage = '操作失败', onSuccess, onError } = options;
+  const {
+    successMessage = '操作成功',
+    errorMessage = '操作失败',
+    onSuccess,
+    onError,
+    captureSession,
+  } = options;
   const loading = ref(false);
   const error = ref(null);
+  const pageRequests = usePageRequestScope();
   const submit = async (formData, formRef = null) => {
     if (loading.value) return false;
+    const currentVisit = pageRequests.start('submit');
+    const currentDialog = captureSession?.();
+    const current = () => currentVisit() && (!currentDialog || currentDialog());
+    if (!current()) return false;
     loading.value = true;
     error.value = null;
     let result;
@@ -138,14 +149,18 @@ export function useFormSubmit(submitFunction, options = {}) {
           return false;
         }
       }
+      if (!current()) return false;
       try {
         result = await submitFunction(formData);
       } catch (failure) {
-        error.value = failure;
-        ElMessage.error(errorText(failure, errorMessage));
-        await onError?.(failure);
+        if (current()) {
+          error.value = failure;
+          ElMessage.error(errorText(failure, errorMessage));
+          await onError?.(failure);
+        }
         throw failure;
       }
+      if (!current()) return result;
       ElMessage.success(
         typeof successMessage === 'function' ? successMessage(result) : successMessage
       );
@@ -153,7 +168,7 @@ export function useFormSubmit(submitFunction, options = {}) {
       try {
         await onSuccess?.(result);
       } catch {
-        ElMessage.warning('操作已成功，列表刷新失败，请刷新页面');
+        if (currentVisit()) ElMessage.warning('操作已成功，列表刷新失败，请刷新页面');
       }
       return result;
     } finally {

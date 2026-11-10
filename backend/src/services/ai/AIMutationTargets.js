@@ -12,6 +12,7 @@ const {
   deriveCloneAdjustments,
   loadCloneWireLengthContext,
 } = require('./AIMaterialCloneResolver');
+const { buildCloneSpecificationReview } = require('./aiMaterialModelFeatures');
 
 const materialView = (material) => ({
   id: material.id,
@@ -518,6 +519,15 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
       snapshot.wireLengthContext = wireLengthContext;
       cloneReference.wireLengthContext = wireLengthContext;
       const customized = deriveCloneAdjustments(details, args, wireLengthContext);
+      const specificationReview = buildCloneSpecificationReview(
+        args.newSpecs,
+        base.product.specs,
+        customized.details
+      );
+      if (specificationReview) {
+        cloneReference.specificationReview = specificationReview;
+        snapshot.specificationReview = specificationReview;
+      }
       Object.assign(args, customized.args);
       writeDetails = customized.details;
       data = {
@@ -535,8 +545,10 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
         items: writeDetails.slice(0, 40).map(lineView),
         adjustments: customized.adjustments,
         adjustmentNote: wireLengthContext.reason,
+        ...(specificationReview ? { specificationReview } : {}),
       };
       message = `待确认：参照【${base.product.code}】创建物料【${args.newSpecs}】及待审核BOM草稿`;
+      if (specificationReview) message += `；${specificationReview.message}`;
     } else if (tool === 'add_bom_material') {
       const selected = await material('materialKeyword');
       const existing = details.filter((line) => Number(line.material_id) === Number(selected.id));

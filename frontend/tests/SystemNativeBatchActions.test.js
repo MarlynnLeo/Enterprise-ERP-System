@@ -110,7 +110,7 @@ describe('系统原生列表的批量选择与结果', () => {
 
   test('通知批量删除后保留失败记录的复选框，成功记录不会再次执行', async () => {
     await open(Notifications)
-    await wrapper.get('.journal-selection input').setValue(true)
+    await wrapper.get('.journal-toolbar .journal-actions input').setValue(true)
     const bar = await runDelete()
     expect(state.deleteNotification.mock.calls).toEqual([[1], [2], [3]])
     expect(bar.props('rows').map(row => row.id)).toEqual([2])

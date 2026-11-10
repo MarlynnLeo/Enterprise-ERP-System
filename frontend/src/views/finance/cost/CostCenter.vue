@@ -44,99 +44,98 @@
           <div class="journal-toolbar">
             <div class="journal-heading">
               <strong>成本中心序时台账</strong>
-              <span class="journal-hint">管理企业成本中心及成本归集主体，单击选中行办理业务</span>
+              <TableInteractionHelp content="管理企业成本中心及成本归集主体。单击行选中成本中心，双击快速打开编辑对话框" />
             </div>
-            <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-              <el-button
-                v-permission="'finance:cost:create'"
-                type="primary"
-                size="small"
-                :icon="Plus"
-                :disabled="saving || deletingId !== null || batchBusy" @click="showCreateDialog"
+            <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+              <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+                <el-button
+                  v-permission="'finance:cost:create'"
+                  type="primary"
+                  size="small"
+                  :icon="Plus"
+                  :disabled="saving || deletingId !== null || batchBusy" @click="showCreateDialog"
+                >
+                  新增成本中心
+                </el-button>
+                <el-button
+                  v-if="selectedCenter"
+                  v-permission="'finance:cost:update'"
+                  size="small"
+                  :icon="Edit"
+                  :disabled="saving || deletingId !== null" @click="editCenter(selectedCenter)"
+                >
+                  编辑
+                </el-button>
+                <el-button
+                  v-if="selectedCenter"
+                  type="info"
+                  plain
+                  size="small"
+                  :icon="DataAnalysis"
+                  @click="viewReport(selectedCenter)"
+                >
+                  归集报表
+                </el-button>
+                <el-button
+                  v-if="selectedCenter"
+                  v-permission="'finance:cost:delete'"
+                  type="danger"
+                  plain
+                  size="small"
+                  :icon="Delete"
+                  :disabled="selectedCenter.taskCount > 0 || saving || deletingId !== null"
+                  :loading="deletingId === selectedCenter.id"
+                  :title="selectedCenter.taskCount > 0 ? '该中心有关联任务，不可删除' : ''"
+                  @click="deleteCenter(selectedCenter)"
+                >
+                  删除
+                </el-button>
+                <el-button
+                  size="small"
+                  :icon="Refresh"
+                  :disabled="loading"
+                  @click="loadCostCenters"
+                >
+                  刷新
+                </el-button>
+              </div>
+              <BatchActionBar
+                v-show="checkedRows.length > 1"
+                :rows="checkedRows"
+                :actions="batchActions"
+                :refresh="refreshFinanceBatch"
+                :loading="loading || saving || deletingId !== null"
+                @complete="handleBatchComplete"
+                @busy-change="onBatchBusyChange"
               >
-                新增成本中心
-              </el-button>
-              <el-button
-                v-if="selectedCenter"
-                v-permission="'finance:cost:update'"
-                size="small"
-                :icon="Edit"
-                :disabled="saving || deletingId !== null" @click="editCenter(selectedCenter)"
-              >
-                编辑
-              </el-button>
-              <el-button
-                v-if="selectedCenter"
-                type="info"
-                plain
-                size="small"
-                :icon="DataAnalysis"
-                @click="viewReport(selectedCenter)"
-              >
-                归集报表
-              </el-button>
-              <el-button
-                v-if="selectedCenter"
-                v-permission="'finance:cost:delete'"
-                type="danger"
-                plain
-                size="small"
-                :icon="Delete"
-                :disabled="selectedCenter.taskCount > 0 || saving || deletingId !== null"
-                :loading="deletingId === selectedCenter.id"
-                :title="selectedCenter.taskCount > 0 ? '该中心有关联任务，不可删除' : ''"
-                @click="deleteCenter(selectedCenter)"
-              >
-                删除
-              </el-button>
-              <el-button
-                size="small"
-                :icon="Refresh"
-                :disabled="loading"
-                @click="loadCostCenters"
-              >
-                刷新
-              </el-button>
+                <template #default="{ busy }">
+                  <span>已勾选 {{ checkedRows.length }} 条</span>
+                  <el-button size="small" :disabled="(loading || saving || deletingId !== null) || busy" @click="refreshFinanceBatch">刷新</el-button>
+                </template>
+              </BatchActionBar>
             </div>
-            <BatchActionBar
-              v-show="checkedRows.length > 1"
-              :rows="checkedRows"
-              :actions="batchActions"
-              :refresh="refreshFinanceBatch"
-              :loading="loading || saving || deletingId !== null"
-              @complete="handleBatchComplete"
-              @busy-change="onBatchBusyChange"
-            >
-              <template #default="{ busy }">
-                <span>已勾选 {{ checkedRows.length }} 条</span>
-                <el-button size="small" :disabled="(loading || saving || deletingId !== null) || busy" @click="refreshFinanceBatch">刷新</el-button>
+            <div tabindex="0" class="journal-selection" aria-live="polite">
+              <template v-if="selectedCenter">
+                <span>编码：<strong>{{ selectedCenter.code }}</strong></span>
+                <span>名称：<strong>{{ selectedCenter.name }}</strong></span>
+                <span>关联部门：<strong>{{ selectedCenter.departmentName || '-' }}</strong></span>
+                <span>
+                  类型：
+                  <el-tag :type="getTypeColor(selectedCenter.type)" size="small">
+                    {{ getTypeName(selectedCenter.type) }}
+                  </el-tag>
+                </span>
+                <span>负责人：<strong>{{ selectedCenter.manager || '-' }}</strong></span>
+                <span>关联任务数：<strong>{{ selectedCenter.taskCount || 0 }}</strong></span>
+                <span>
+                  状态：
+                  <el-tag :type="selectedCenter.isActive ? 'success' : 'info'" size="small">
+                    {{ selectedCenter.isActive ? '启用' : '停用' }}
+                  </el-tag>
+                </span>
               </template>
-            </BatchActionBar>
-          </div>
-
-          <!-- 单据选中指示条 -->
-          <div class="journal-selection" aria-live="polite">
-            <template v-if="selectedCenter">
-              <span>编码：<strong>{{ selectedCenter.code }}</strong></span>
-              <span>名称：<strong>{{ selectedCenter.name }}</strong></span>
-              <span>关联部门：<strong>{{ selectedCenter.departmentName || '-' }}</strong></span>
-              <span>
-                类型：
-                <el-tag :type="getTypeColor(selectedCenter.type)" size="small">
-                  {{ getTypeName(selectedCenter.type) }}
-                </el-tag>
-              </span>
-              <span>负责人：<strong>{{ selectedCenter.manager || '-' }}</strong></span>
-              <span>关联任务数：<strong>{{ selectedCenter.taskCount || 0 }}</strong></span>
-              <span>
-                状态：
-                <el-tag :type="selectedCenter.isActive ? 'success' : 'info'" size="small">
-                  {{ selectedCenter.isActive ? '启用' : '停用' }}
-                </el-tag>
-              </span>
-            </template>
-            <span v-else class="journal-hint">请从下方表格中选择一个成本中心办理业务</span>
-            <span class="journal-count">共 {{ costCenters.length }} 个中心</span>
+              <span class="journal-count">共 {{ costCenters.length }} 个中心</span>
+            </div>
           </div>
 
           <!-- 主表格（彻底移除可见操作列） -->
@@ -195,7 +194,6 @@
           <div class="journal-totals">
             <span>成本中心总计：<strong>{{ pageTotals.count }} 个</strong></span>
             <span>关联任务总数：<strong>{{ pageTotals.taskCount }} 项</strong></span>
-            <span class="journal-pagination-note">单击行选中成本中心，双击快速打开编辑对话框</span>
           </div>
         </el-tab-pane>
 
@@ -287,6 +285,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

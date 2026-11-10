@@ -227,7 +227,7 @@ test('ABC删除在确认期间禁止重复，成功后即使刷新失败也清�
   pending.resolve('confirm'); await flushPromises()
   expect(mocks.cost.deleteActivity).toHaveBeenCalledExactlyOnceWith(11)
   expect(button(actions(), '编辑')).toBeUndefined()
-  expect(wrapper.get('.journal-selection').text()).toContain('请从下方表格中选择')
+  expect(wrapper.get('.journal-toolbar > .journal-selection').text()).toBe('共 0 个作业')
   expect(wrapper.find('[data-column="作业编码"] [data-row="0"]').exists()).toBe(false)
 })
 

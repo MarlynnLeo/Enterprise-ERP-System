@@ -177,11 +177,16 @@ describe('BusinessTable list interactions', () => {
     expect(wrapper.vm.selectedRow).toBeNull()
     expect(actions).not.toHaveBeenCalled()
     expect(viewButton(wrapper)).toBeUndefined()
-    expect(wrapper.get('.journal-hint').text()).toBe('单击选中记录后操作')
+    expect(wrapper.get('.journal-help').attributes('aria-label')).toContain('单击选择记录后操作')
+    expect(wrapper.find('.journal-hint').exists()).toBe(false)
+    expect(wrapper.findAll('.journal-toolbar')).toHaveLength(1)
+    expect(wrapper.get('.journal-toolbar > .journal-selection').text()).toBe('本页 2 条记录')
+    expect(wrapper.find('.business-table > .journal-selection').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('勾选可多选，单击行选择记录后操作')
 
     await wrapper.setProps({ onRowOpen: vi.fn() })
     expect(viewButton(wrapper).attributes('disabled')).toBeDefined()
-    expect(wrapper.get('.journal-hint').text()).toContain('双击查看详情')
+    expect(wrapper.get('.journal-help').attributes('aria-label')).toContain('双击查看详情')
   })
 
   test('single click selects, double click opens once, and native selection listeners retain their arguments', async () => {
@@ -244,7 +249,7 @@ describe('BusinessTable list interactions', () => {
     await row(wrapper).trigger('dblclick')
     expect(open).not.toHaveBeenCalled()
     expect(viewButton(wrapper)).toBeUndefined()
-    expect(wrapper.get('.journal-hint').text()).not.toContain('双击')
+    expect(wrapper.get('.journal-help').attributes('aria-label')).not.toContain('双击')
   })
 
   test('only renders the selected record actions, preserving slot permission/status conditions and loading guards', async () => {

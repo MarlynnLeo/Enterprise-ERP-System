@@ -218,13 +218,28 @@ const getRequisitions = async (req, res) => {
       // MySQL不支持ANY操作符，使用IN代替
       const placeholders = requisitionIds.map(() => '?').join(',');
       const itemsQuery = `
-        SELECT id, requisition_id, material_id, material_code, material_name, specification, unit, unit_id, quantity, created_at, updated_at FROM purchase_requisition_items
-        WHERE requisition_id IN (${placeholders})
-        ORDER BY id
+        SELECT ri.*, m.specs AS material_specs,
+          m.supplier_id AS resolved_supplier_id, s.name AS resolved_supplier_name,
+          u.name AS resolved_unit_name
+        FROM purchase_requisition_items ri
+        LEFT JOIN materials m ON ri.material_id = m.id
+        LEFT JOIN suppliers s ON m.supplier_id = s.id
+        LEFT JOIN units u ON m.unit_id = u.id
+        WHERE ri.requisition_id IN (${placeholders})
+        ORDER BY ri.id
       `;
 
       const [itemsRows] = await db.pool.execute(itemsQuery, requisitionIds);
-      items.push(...itemsRows);
+      // Use the same field sources and fallbacks as the normal requisition detail.
+      items.push(
+        ...itemsRows.map((item) => ({
+          ...item,
+          specification: item.material_specs || item.specification || '',
+          supplier_id: item.resolved_supplier_id || null,
+          supplier_name: item.resolved_supplier_name || '暂无设置供应商',
+          unit: item.unit || item.resolved_unit_name || item.unit_name || '',
+        }))
+      );
 
       await attachOrderedQuantities(db.pool, items);
     }

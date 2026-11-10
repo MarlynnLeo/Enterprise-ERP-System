@@ -18,6 +18,7 @@ const FIELD_LABELS = Object.freeze({
   taskId: '任务ID', taskNo: '任务号', taskNumber: '任务号', planNo: '计划号',
   reportNo: '报工单号', operator: '操作工', operatorName: '操作工',
   inspectionNo: '检验单号', inspectionType: '检验类型', inspectionResult: '检验结果',
+  price: '单价', costPrice: '成本单价', materialType: '物料类型', drawingNo: '图号', colorCode: '色号', locationDetail: '库位明细',
   equipmentCode: '设备编号', equipmentName: '设备名称', model: '型号',
   location: '位置', responsiblePerson: '负责人', responsiblePersonName: '负责人',
   customerName: '客户', supplierName: '供应商', amount: '金额', totalAmount: '总金额',
@@ -61,7 +62,16 @@ const FIELD_LABELS = Object.freeze({
   sourceType: '来源类型', sourceId: '来源单据编号', relatedOrderId: '关联订单编号',
   voucherId: '凭证编号', voucherNumber: '凭证号', voucherWord: '凭证字', voucherEntryNumber: '凭证流水号', voucherDisplayNumber: '凭证显示号',
   createdBy: '创建人编号', updatedBy: '更新人编号', approvedBy: '审核人编号', approvedByName: '审核人', approvedAt: '审核时间',
-  customerId: '客户编号', customerInvoiceNumber: '客户发票号', supplierInvoiceNumber: '供应商发票号'
+  customerId: '客户编号', customerInvoiceNumber: '客户发票号', supplierInvoiceNumber: '供应商发票号',
+  expectedDeliveryDate: '预计交付日期', contractCode: '合同号',
+  overdueSummary: '逾期核对', asOfDate: '核对截止日', filteredToOverdue: '仅显示逾期订单',
+  baseMatchCount: '基础筛选订单数', matchedCount: '匹配订单数', overdueCount: '逾期未完成订单数',
+  pendingDeliveryOverdueCount: '逾期未交足订单数', receivedButOpenOverdueCount: '逾期已交足待处理订单数',
+  unknownFulfillmentOverdueCount: '逾期交付情况待核对订单数', missingDeliveryDateCount: '未设置交期订单数',
+  openMissingDeliveryDateCount: '未完成且缺交期订单数', assessmentStatus: '交期核对状态',
+  criteria: '逾期判定', deliveryDatePolicy: '交期取值规则', statisticsScope: '统计范围',
+  isOverdue: '是否逾期', overdueDays: '逾期天数', fulfillmentStage: '交付阶段',
+  itemCount: '物料明细数', pendingDeliveryItemCount: '未交足明细数', invalidQuantityItemCount: '数量异常明细数'
 })
 
 const SECTION_LABELS = Object.freeze({
@@ -85,9 +95,14 @@ const BUSINESS_STATUSES = Object.freeze({ active: '启用', inactive: '停用', 
   in_production: '生产中', allocated: '已分配', completed: '已完成', cancelled: '已取消', deleted: '已删除',
   rejected: '已驳回', processing: '处理中', ready_to_ship: '待发货', shipped: '已发货', delivered: '已交付',
   normal: '正常', idle: '闲置', offline: '离线', maintenance: '保养中', repair: '维修中', scrapped: '报废',
-  inspected: '已检验', preparing: '备料中', material_issued: '已发料', warehousing: '入库中', warehoused: '已入库', inspection: '检验中' })
+  inspected: '已检验', preparing: '备料中', material_issued: '已发料', warehousing: '入库中', warehoused: '已入库', inspection: '检验中',
+  received: '已收货', inspecting: '检验中', partial_received: '部分收货' })
 const BUSINESS_VALUES = Object.freeze({ incoming: '来料检验', process: '过程检验', final: '成品检验',
   qualified: '合格', unqualified: '不合格', passed: '合格', failed: '不合格', rework: '返工', scrap: '报废', return: '退回' })
+const DELIVERY_STAGES = Object.freeze({ pending_delivery: '未交足', received_but_open: '已交足，待检验/入库',
+  no_items: '缺少明细，需核对', invalid_items: '数量异常，需核对', completed: '已完成', cancelled: '已取消' })
+const DEADLINE_ASSESSMENTS = Object.freeze({ no_matching_orders: '无匹配订单',
+  missing_delivery_dates: '部分订单缺交期，需核对', evaluated: '已核对' })
 const collectionKeys = new Set(['items', 'list', 'rows', 'records', 'data', 'materials'])
 const sameCollection = (a, b) => JSON.stringify(safeValue(a)) === JSON.stringify(safeValue(b))
 const collectionsFor = value => Object.entries(value).filter(([key, item], index, entries) =>
@@ -121,7 +136,9 @@ function fieldsFor(value, depth = 0) {
       return fieldsFor(item, depth + 1).map(field => ({ ...field, label: `${label} · ${field.label}` }))
     }
     const shown = ['status', 'bomStatus', 'approvalStatus', 'inspectionStatus', 'taskStatus'].includes(name) ? BUSINESS_STATUSES[item] || item
-      : ['result', 'inspectionType', 'disposition'].includes(name) ? BUSINESS_VALUES[item] || item : item
+      : ['result', 'inspectionType', 'disposition'].includes(name) ? BUSINESS_VALUES[item] || item
+        : name === 'fulfillmentStage' ? DELIVERY_STAGES[item] || item
+          : name === 'assessmentStatus' ? DEADLINE_ASSESSMENTS[item] || item : item
     const content = Array.isArray(item) && depth < 3
       ? item.map(row => fieldsFor(row, depth + 1).map(field => `${field.label}：${field.value}`).join('，')).join('\n')
       : displayMobileAiValue(shown)
@@ -157,9 +174,87 @@ function candidateRows(result) {
   return rows.map((row, index) => ({ key: `${codeFor(row)}:${index}`, code: codeFor(row), fields: fieldsFor(row) }))
 }
 
+function purchaseOrderFacts(result, tool, data, allFacts) {
+  const summary = data?.overdueSummary
+  if (result.success !== true || result.executed === true ||
+    !(result.type === 'purchase_orders' || (!result.type && tool === 'query_purchase_orders')) ||
+    !summary || typeof summary !== 'object' || Array.isArray(summary)) {
+    return { facts: allFacts, fullFacts: [], factGroups: [], fullFactGroups: [] }
+  }
+  const query = { key: 'query', title: '查询信息', fields: [] }
+  const overdue = { key: 'overdue', title: '逾期概况', fields: [] }
+  const statistics = { key: 'statistics', title: '其他统计', fields: [] }
+  const rules = { key: 'rules', title: '判定规则', fields: [] }
+  const source = (value, label, prefix = label) => ({ record: canonicalFields(value), label, prefix })
+  const sources = {
+    pagination: source(result.pagination, '分页信息', null),
+    data: source(data, '查询结果', ''),
+    dataPagination: source(data.pagination, '分页信息'),
+    statistics: source(data.statistics, '统计'),
+    summary: source(summary, '逾期核对')
+  }
+  const identity = fact => JSON.stringify([fact.label, fact.value])
+  const consumed = new Set()
+  const addField = (group, key, sourceNames) => {
+    const values = new Set()
+    for (const name of sourceNames) {
+      const current = sources[name]
+      const aliases = key === 'total' ? ['total', 'matchedCount'] : [key]
+      for (const alias of aliases) {
+        if (!Object.hasOwn(current.record, alias)) continue
+        const raw = current.record[alias]
+        if (raw !== null && !['string', 'number', 'boolean'].includes(typeof raw)) continue
+        const value = fieldsFor({ [alias]: raw })[0].value
+        if (current.prefix !== null) {
+          consumed.add(identity({ label: [current.prefix, FIELD_LABELS[alias]].filter(Boolean).join(' · '), value }))
+        }
+        if (values.has(value)) continue
+        const label = FIELD_LABELS[key]
+        if (values.size === 0) group.fields.push({ label, value })
+        else statistics.fields.push({ label: `${label}（${current.label}）`, value })
+        values.add(value)
+      }
+    }
+  }
+  for (const key of ['asOfDate', 'filteredToOverdue', 'baseMatchCount']) {
+    addField(query, key, ['summary', 'statistics', 'data'])
+  }
+  for (const key of ['total', 'page', 'pageSize', 'totalPages']) {
+    addField(query, key, ['pagination', 'data', 'dataPagination', 'statistics', 'summary'])
+  }
+  for (const key of ['overdueCount', 'pendingDeliveryOverdueCount', 'receivedButOpenOverdueCount',
+    'unknownFulfillmentOverdueCount', 'missingDeliveryDateCount', 'openMissingDeliveryDateCount']) {
+    addField(overdue, key, ['statistics', 'summary', 'data'])
+  }
+  addField(overdue, 'assessmentStatus', ['summary', 'statistics', 'data'])
+  for (const key of ['totalAmount', 'pendingCount', 'approvedCount', 'completedCount']) {
+    addField(statistics, key, ['statistics', 'data', 'summary'])
+  }
+  for (const key of ['criteria', 'deliveryDatePolicy', 'statisticsScope']) {
+    addField(rules, key, ['summary', 'data', 'statistics'])
+  }
+  // Consume only the exact source facts represented above; unrelated nested
+  // values keep their paths rather than being deduplicated by their numbers.
+  const remaining = new Map()
+  for (const fact of allFacts) {
+    if (consumed.has(identity(fact))) continue
+    const prefix = fact.label.split(' · ').length === 2
+      ? fact.label.match(/^(统计|逾期核对|分页信息) · /) : null
+    const label = prefix ? fact.label.slice(prefix[0].length) : fact.label
+    const values = remaining.get(label) || new Set()
+    if (values.has(fact.value)) continue
+    statistics.fields.push({ label: values.size ? `${label}（${prefix?.[1] || '查询结果'}）` : label, value: fact.value })
+    values.add(fact.value)
+    remaining.set(label, values)
+  }
+  return { facts: [], fullFacts: [],
+    factGroups: [query, overdue].filter(group => group.fields.length),
+    fullFactGroups: [statistics, rules].filter(group => group.fields.length) }
+}
+
 export function normalizeMobileAiQueryDetails(result, tool = '') {
   const candidates = candidateRows(result)
-  const details = { facts: [], sections: [], candidates, scope: '', candidatesScope: '' }
+  const details = { facts: [], fullFacts: [], factGroups: [], fullFactGroups: [], sections: [], candidates, scope: '', candidatesScope: '' }
   if (candidates.length) {
     details.candidatesScope = result.hasMoreCandidates === true || result.candidatesComplete === false
       ? `已展示服务返回的 ${candidates.length} 个候选，仍可能有更多匹配；请按准确编码核对。`
@@ -167,6 +262,7 @@ export function normalizeMobileAiQueryDetails(result, tool = '') {
   }
   if (!result || result.type === 'mutation_preview' || result.type === 'navigation' || result.executed === true || result.success !== true) return details
   const editableBom = result.type === 'bom_details' || tool === 'query_product_bom_details'
+  const materialQuery = tool === 'query_materials' || result.type === 'materials'
   const rawData = result.data
   const data = editableBom && rawData && !Array.isArray(rawData) && [0, 1, '0', '1'].includes(rawData.status)
     ? { ...rawData, status: Number(rawData.status) === 1 ? 'active' : 'inactive' } : rawData
@@ -179,7 +275,8 @@ export function normalizeMobileAiQueryDetails(result, tool = '') {
         : path.filter(key => key !== 'data').map(key => SECTION_LABELS[camelKey(key)] || FIELD_LABELS[camelKey(key)] || key).join(' · ') || '查询明细'
       details.sections.push({ key: path.join('.') || 'rows', title,
         rows: value.map((row, index) => ({ key: `${codeFor(row, tool)}:${index}`, ...identityFor(row, tool),
-          fields: bomRows ? mutationFields(bomDetailRow(row), [...bomFields, 'position', 'remark', 'isCritical'], 'bom_details') : fieldsFor(row) })) })
+          fields: bomRows ? mutationFields(bomDetailRow(row), [...bomFields, 'position', 'remark', 'isCritical'], 'bom_details')
+            : materialQuery ? mutationFields(materialQueryRow(row), materialQueryFields, 'materials') : fieldsFor(row) })) })
       return
     }
     if (value && typeof value === 'object') {
@@ -193,6 +290,7 @@ export function normalizeMobileAiQueryDetails(result, tool = '') {
     } else details.facts.push({ label: '内容', value: displayMobileAiValue(value) })
   }
   walk(data)
+  Object.assign(details, purchaseOrderFacts(result, tool, data, details.facts))
   const rowCount = details.sections.reduce((count, section) => count + section.rows.length, 0)
   if (PAGE_QUERY_TOOLS.has(tool) || result.pagination) {
     const page = result.pagination?.page ?? result.pagination?.currentPage ?? data?.pagination?.page ?? data?.page ??
@@ -237,7 +335,26 @@ const presentScalar = value => value !== undefined && value !== null && value !=
   ['string', 'number', 'boolean'].includes(typeof value)
 const identityFields = ['code', 'name', 'specs', 'unit', 'autoMatched']
 const bomFields = ['materialCode', 'materialName', 'specs', 'materialQty', 'baseQuantity', 'unitQty', 'unit', 'level', 'parentId', 'hasSubBom', 'refBomId']
+const materialQueryFields = ['code', 'name', 'specs', 'unit', 'status', 'materialType', 'category', 'productCategory',
+  'materialSource', 'locationName', 'productionGroup', 'manager', 'inspectionMethod', 'supplier',
+  'stockQuantity', 'safetyStock', 'minStock', 'maxStock', 'price', 'costPrice', 'taxRate',
+  'hasBom', 'bomId', 'material', 'drawingNo', 'colorCode', 'locationDetail', 'remark']
 const quantityFormat = new Intl.NumberFormat('zh-CN', { useGrouping: false, maximumSignificantDigits: 15 })
+function materialQueryRow(value) {
+  const row = canonicalFields(value)
+  const name = (field, alias) => row[alias] ?? (typeof row[field] === 'object' ? row[field]?.name : row[field])
+  const status = [0, 1, '0', '1'].includes(row.status) ? Number(row.status) === 1 ? 'active' : 'inactive' : row.status
+  const hasBom = [0, 1, '0', '1'].includes(row.hasBom) ? Number(row.hasBom) === 1 : row.hasBom
+  return { ...row, specs: row.specs ?? row.specification, status, hasBom,
+    unit: name('unit', 'unitName'), category: name('category', 'categoryName'),
+    productCategory: name('productCategory', 'productCategoryName'), materialSource: name('materialSource', 'materialSourceName'),
+    locationName: name('location', 'locationName'), productionGroup: name('productionGroup', 'productionGroupName'),
+    manager: name('manager', 'managerName'), inspectionMethod: name('inspectionMethod', 'inspectionMethodName'),
+    supplier: name('supplier', 'supplierName') ?? row.supplierCode,
+    stockQuantity: row.stockQuantity ?? row.currentStock,
+    materialType: { finished_goods: '成品', semi_finished: '半成品', semi_finished_goods: '半成品',
+      raw_material: '原材料', component: '零部件', parts: '零部件' }[row.materialType] ?? row.materialType }
+}
 function bomDetailRow(value) {
   const row = canonicalFields(value)
   const quantity = Number(row.quantity)

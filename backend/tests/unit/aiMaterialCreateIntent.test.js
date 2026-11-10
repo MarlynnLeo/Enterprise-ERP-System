@@ -268,3 +268,88 @@ test('unknown tools are never authorized by a matching phrase', () => {
   expect(isExplicitMutationRequest('帮我新增物料 X-1', 'not_a_tool')).toBe(false);
   expect(isExplicitMutationRequest('帮我新增物料 X-1', 'constructor')).toBe(false);
 });
+
+describe('completed creation references do not authorize another creation', () => {
+  const creationTools = ['clone_material_and_bom', 'create_material', 'add_bom_material'];
+
+  test.each([
+    '把刚才新增的这个BOM里的灯座换成440VAC的灯座，数量不变',
+    '把已经创建的BOM中的开关换成新版，数量不变',
+    '把先前新增的这个BOM里的连接件换成新连接件',
+    '把之前创建的这个BOM的子件换成新子件',
+    '將剛才新增的這個BOM裡的踏板換成灰色踏板',
+    '把已經創建好的BOM中的踏板換成灰色',
+    '把创建好的BOM里面的踏板换成灰色',
+    '把昨天新增过的BOM里的踏板换成灰色',
+    '把先前已经创建完成的BOM子件换成新版',
+  ])('%s authorizes replacement without clone, archive creation or addition', (prompt) => {
+    expect(isExplicitMutationRequest(prompt, 'replace_bom_material')).toBe(true);
+    for (const tool of creationTools) expect(isExplicitMutationRequest(prompt, tool)).toBe(false);
+  });
+
+  test.each([
+    '给刚才新增的BOM再新增一个子件',
+    '帮我给先前创建的BOM再添加一个子物料',
+    '在已经创建好的BOM里面增加两个连接件',
+    '給剛才新增的BOM再添加一個子物料',
+  ])('%s retains its actual child addition', (prompt) => {
+    expect(isExplicitMutationRequest(prompt, 'add_bom_material')).toBe(true);
+    expect(isExplicitMutationRequest(prompt, 'clone_material_and_bom')).toBe(false);
+    expect(isExplicitMutationRequest(prompt, 'create_material')).toBe(false);
+  });
+
+  test.each([
+    '查询刚才新增的这个BOM及子件',
+    '我已经创建了一个BOM，查询它的灯座',
+    '我们先前新增过物料编码，查看记录',
+    '先前新增的BOM和已经创建的物料档案',
+    '已经新增过的子件编码',
+    '查昨天创建好的BOM，说明历史新增记录',
+    '我已經創建了一個BOM，查詢它的子件',
+  ])('%s is a historical reference rather than a write command', (prompt) => {
+    for (const tool of [
+      ...creationTools,
+      'replace_bom_material',
+      'delete_bom_material',
+      'update_bom_material_quantity',
+    ]) {
+      expect(
+        isExplicitMutationRequest(prompt, tool, [
+          { role: 'user', content: '新增编码 型号 TEST-17W 440VAC' },
+        ])
+      ).toBe(false);
+    }
+  });
+
+  test.each([
+    '新增编码 型号 TEST-17W 440VAC',
+    '按刚才的要求新增型号 TEST-17W 440VAC',
+    '复制已经创建好的BOM，新型号 TEST-18W',
+    '把之前创建的BOM复制一份，型号 TEST-18W',
+    '帮我把这个BOM创建了',
+  ])('%s still authorizes an actual independent creation or copy', (prompt) => {
+    expect(isExplicitMutationRequest(prompt, 'clone_material_and_bom')).toBe(true);
+    expect(isExplicitMutationRequest(prompt, 'add_bom_material')).toBe(false);
+  });
+
+  test.each([
+    '新增编码 型号 TEST-17W 440VAC，然后把刚才新增的BOM子件换成新版',
+    '先新增编码 型号 TEST-17W，再把先前创建的BOM子件换成新版',
+    '把刚才新增的BOM子件换成新版，并新增编码 型号 TEST-18W',
+  ])(
+    '%s keeps separate creation and replacement commands without a false child addition',
+    (prompt) => {
+      expect(isExplicitMutationRequest(prompt, 'clone_material_and_bom')).toBe(true);
+      expect(isExplicitMutationRequest(prompt, 'replace_bom_material')).toBe(true);
+      expect(isExplicitMutationRequest(prompt, 'add_bom_material')).toBe(false);
+    }
+  );
+
+  test.each(['不要把刚才新增的BOM子件换成新版', '把先前创建的BOM子件换成新版，但先不要换成新版'])(
+    '%s preserves negation of the actual replacement',
+    (prompt) => {
+      expect(isExplicitMutationRequest(prompt, 'replace_bom_material')).toBe(false);
+      for (const tool of creationTools) expect(isExplicitMutationRequest(prompt, tool)).toBe(false);
+    }
+  );
+});

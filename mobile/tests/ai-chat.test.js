@@ -390,6 +390,35 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     data: { messages, generation, hasMore, nextCursor, ...(total == null ? {} : { total }) }
   })
 
+  it('keeps a completed business receipt and its business entry without the unused check-result button', async () => {
+    aiAgentApi.chat.mockResolvedValueOnce({ data: saved() })
+    mountDialog()
+    await send('创建采购申请')
+    expect(wrapper.get('.tool-state').text()).toBe('已保存草稿，待提交')
+    expect(wrapper.get('.msg-nav-btn').text()).toContain('前往')
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('核对结果')
+    expect(aiAgentApi.getOperation).not.toHaveBeenCalled()
+  })
+
+  it('automatically restores an uncertain operation on history refresh without another model call or recovery button', async () => {
+    const payload = preview()
+    payload.toolResult = { ...payload.toolResult, type: 'operation_recovery', confirmationToken: '',
+      message: '原操作结果待核实' }
+    aiAgentApi.getHistory.mockResolvedValue(historyPage([
+      { id: '1', role: 'user', content: '创建采购申请' },
+      { id: '2', role: 'assistant', content: payload.reply, ...payload }
+    ]))
+    aiAgentApi.getOperation.mockResolvedValueOnce({ data: saved() })
+    mountDialog()
+    await flushPromises()
+    expect(aiAgentApi.getOperation).toHaveBeenCalledWith(OPERATION_ID, { signal: expect.any(AbortSignal) })
+    expect(wrapper.get('.tool-state').text()).toBe('已保存草稿，待提交')
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
+    expect(aiAgentApi.chat).not.toHaveBeenCalled()
+    expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
+  })
+
   it('restores ordinary saved questions and answers on remount without browser history or another model call', async () => {
     aiAgentApi.getHistory.mockResolvedValue(historyPage([
       { id: '71', role: 'user', content: '此前的库存问题' },
@@ -1061,7 +1090,7 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     await flushPromises()
     expect(wrapper.find('.tool-state').text()).toBe('待确认，尚未执行')
     expect(wrapper.find('.tool-receipt-error').text()).toContain('权限已经变更')
-    await wrapper.find('.tool-recover-btn').trigger('click')
+    await wrapper.vm.loadHistory()
     await flushPromises()
     expect(wrapper.find('.tool-state').text()).toBe('已保存草稿，待提交')
     expect(aiAgentApi.chat).toHaveBeenCalledTimes(1)
@@ -1248,17 +1277,19 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
   })
 
   it('stops confirmation and repeated recovery when the operation is missing', async () => {
-    aiAgentApi.chat.mockResolvedValueOnce({ data: preview() })
+    const initial = preview()
+    delete initial.toolResult.confirmationToken
+    aiAgentApi.chat.mockResolvedValueOnce({ data: initial })
     aiAgentApi.getOperation.mockRejectedValueOnce({ response: { status: 404, data: { code: 'NOT_FOUND' } } })
     mountDialog()
     await send('创建采购申请')
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    await wrapper.vm.loadHistory()
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('操作记录不可用')
     expect(wrapper.get('.tool-receipt-error').text()).toContain('已停止恢复')
     expect(wrapper.get('.tool-confirm-btn').element.disabled).toBe(true)
-    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(true)
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
+    await wrapper.vm.loadHistory()
     await wrapper.get('.tool-confirm-btn').trigger('click')
     expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1)
     expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
@@ -1274,10 +1305,10 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('预览已失效')
     expect(wrapper.get('.tool-confirm-btn').element.disabled).toBe(true)
-    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(true)
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
     expect(wrapper.get('.tool-receipt-error').text()).not.toContain('undefined')
     await wrapper.get('.tool-confirm-btn').trigger('click')
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    await wrapper.vm.loadHistory()
     expect(aiAgentApi.confirmOperation).toHaveBeenCalledTimes(1)
     expect(aiAgentApi.getOperation).not.toHaveBeenCalled()
   })
@@ -1300,14 +1331,16 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
   })
 
   it('allows recovery after a temporary network failure without another model request', async () => {
-    aiAgentApi.chat.mockResolvedValueOnce({ data: preview() })
+    const initial = preview()
+    delete initial.toolResult.confirmationToken
+    aiAgentApi.chat.mockResolvedValueOnce({ data: initial })
     aiAgentApi.getOperation.mockRejectedValueOnce(new Error('Network Error')).mockResolvedValueOnce({ data: saved() })
     mountDialog()
     await send('创建采购申请')
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    await wrapper.vm.loadHistory()
     await flushPromises()
-    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(false)
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
+    await wrapper.vm.loadHistory()
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('已保存草稿，待提交')
     expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(2)
@@ -1324,8 +1357,8 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('执行结果待核实')
     expect(wrapper.get('.tool-confirm-btn').element.disabled).toBe(true)
-    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(false)
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
+    await wrapper.vm.loadHistory()
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('已保存草稿，待提交')
     expect(aiAgentApi.confirmOperation).toHaveBeenCalledTimes(1)
@@ -1392,9 +1425,9 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     expect(wrapper.get('.tool-state').text()).toBe('执行结果待核实')
     expect(wrapper.get('.tool-confirm-btn').element.disabled).toBe(true)
     expect(wrapper.get('.tool-receipt-error').text()).toContain('原操作仍无法核验')
-    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(false)
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
     expect(aiAgentApi.confirmOperation).toHaveBeenCalledTimes(1)
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    await wrapper.vm.loadHistory()
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('待确认，尚未执行')
     expect(wrapper.get('.tool-confirm-btn').element.disabled).toBe(false)
@@ -1409,14 +1442,15 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
 
   it('retains an unknown outcome when reopened history contains a final receipt until its operation is verified', async () => {
     const completed = saved()
+    const recovery = deferred()
     aiAgentApi.chat.mockResolvedValueOnce({ data: preview() })
     aiAgentApi.confirmOperation.mockRejectedValueOnce(new Error('Network Error'))
-    aiAgentApi.getOperation.mockRejectedValueOnce(new Error('Network Error')).mockResolvedValueOnce({ data: completed })
+    aiAgentApi.getOperation.mockRejectedValueOnce(new Error('Network Error')).mockReturnValueOnce(recovery.promise)
     mountDialog()
     await send('创建采购申请')
     await wrapper.get('.tool-confirm-btn').trigger('click')
     await flushPromises()
-    const originalError = wrapper.get('.tool-receipt-error').text()
+    expect(wrapper.get('.tool-receipt-error').text()).toContain('Network Error')
     const clientMessageId = aiAgentApi.chat.mock.calls[0][0].clientMessageId
     aiAgentApi.getHistory.mockResolvedValueOnce(historyPage([
       { id: '1', role: 'user', content: '创建采购申请', clientMessageId },
@@ -1427,9 +1461,10 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     await wrapper.setProps({ visible: true })
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('执行结果待核实')
-    expect(wrapper.get('.tool-receipt-error').text()).toBe(originalError)
-    expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1)
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    expect(wrapper.find('.tool-receipt-error').exists()).toBe(false)
+    expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
+    recovery.resolve({ data: completed })
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('已保存草稿，待提交')
     expect(wrapper.find('.tool-receipt-error').exists()).toBe(false)
@@ -1441,9 +1476,9 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     mountDialog()
     await send('创建采购申请')
     expect(wrapper.get('.tool-state').text()).toBe('未执行')
-    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(true)
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
     expect(wrapper.find('.tool-confirm-btn').exists()).toBe(false)
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    await wrapper.vm.loadHistory()
     expect(aiAgentApi.getOperation).not.toHaveBeenCalled()
     expect(aiAgentApi.confirmOperation).not.toHaveBeenCalled()
   })
@@ -1458,20 +1493,21 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('未执行')
     expect(wrapper.text()).not.toContain('执行结果待核实')
-    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(true)
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
     expect(wrapper.find('.tool-confirm-btn').exists()).toBe(false)
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    await wrapper.vm.loadHistory()
     expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1)
     expect(aiAgentApi.confirmOperation).toHaveBeenCalledTimes(1)
   })
 
   it('keeps a retired operation terminal when older preview history is refreshed', async () => {
     const initial = preview()
+    delete initial.toolResult.confirmationToken
     aiAgentApi.chat.mockResolvedValueOnce({ data: initial })
     aiAgentApi.getOperation.mockResolvedValueOnce({ data: notExecuted() })
     mountDialog()
     await send('创建采购申请')
-    await wrapper.get('.tool-recover-btn').trigger('click')
+    await wrapper.vm.loadHistory()
     await flushPromises()
     const clientMessageId = aiAgentApi.chat.mock.calls[0][0].clientMessageId
     const persisted = { ...initial.toolResult }
@@ -1484,7 +1520,7 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     await wrapper.vm.loadHistory()
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('未执行')
-    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(true)
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
     expect(wrapper.find('.tool-confirm-btn').exists()).toBe(false)
     expect(wrapper.text()).toContain('原操作未执行')
     expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1)
@@ -1509,7 +1545,7 @@ describe('移动端 AI 对话框组件 (AiChatDialog)', () => {
     await wrapper.vm.loadHistory()
     await flushPromises()
     expect(wrapper.get('.tool-state').text()).toBe('未执行')
-    expect(wrapper.get('.tool-recover-btn').element.disabled).toBe(true)
+    expect(wrapper.find('.tool-recover-btn').exists()).toBe(false)
     expect(wrapper.find('.tool-receipt-error').text()).not.toContain('Network Error')
     expect(aiAgentApi.getOperation).toHaveBeenCalledTimes(1)
   })

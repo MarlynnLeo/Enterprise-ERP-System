@@ -53,89 +53,88 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>资产类别序时台账</strong>
-          <span class="journal-hint">管理固定资产分类、折旧年限与折旧方法，单击选中行办理业务</span>
+          <TableInteractionHelp content="管理固定资产分类、折旧年限与折旧方法。单击行选中类别，双击快速打开编辑对话框" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            v-permission="'finance:assets:create'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            @click="showAddDialog"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              v-permission="'finance:assets:create'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              @click="showAddDialog"
+            >
+              新增类别
+            </el-button>
+            <el-button
+              v-if="selectedCategory"
+              v-permission="'finance:assets:update'"
+              size="small"
+              :icon="Edit"
+              @click="handleEdit(selectedCategory)"
+            >
+              编辑类别
+            </el-button>
+            <el-popconfirm
+              v-if="selectedCategory"
+              title="确定删除此类别吗？"
+              @confirm="handleDelete(selectedCategory.id)"
+            >
+              <template #reference>
+                <el-button
+                  v-permission="'finance:assets:delete'"
+                  type="danger"
+                  plain
+                  size="small"
+                  :icon="Delete"
+                  :disabled="selectedCategory.assetCount > 0 || deletingId === selectedCategory.id"
+                  :loading="deletingId === selectedCategory.id"
+                  :title="selectedCategory.assetCount > 0 ? '该类别下有资产，不可删除' : ''"
+                >
+                  删除类别
+                </el-button>
+              </template>
+            </el-popconfirm>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadCategories"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadCategories"
+            :loading="loading || saveLoading || deletingId !== null"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新增类别
-          </el-button>
-          <el-button
-            v-if="selectedCategory"
-            v-permission="'finance:assets:update'"
-            size="small"
-            :icon="Edit"
-            @click="handleEdit(selectedCategory)"
-          >
-            编辑类别
-          </el-button>
-          <el-popconfirm
-            v-if="selectedCategory"
-            title="确定删除此类别吗？"
-            @confirm="handleDelete(selectedCategory.id)"
-          >
-            <template #reference>
-              <el-button
-                v-permission="'finance:assets:delete'"
-                type="danger"
-                plain
-                size="small"
-                :icon="Delete"
-                :disabled="selectedCategory.assetCount > 0 || deletingId === selectedCategory.id"
-                :loading="deletingId === selectedCategory.id"
-                :title="selectedCategory.assetCount > 0 ? '该类别下有资产，不可删除' : ''"
-              >
-                删除类别
-              </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || saveLoading || deletingId !== null) || busy" @click="loadCategories">刷新</el-button>
             </template>
-          </el-popconfirm>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadCategories"
-          >
-            刷新
-          </el-button>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadCategories"
-          :loading="loading || saveLoading || deletingId !== null"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || saveLoading || deletingId !== null) || busy" @click="loadCategories">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedCategory">
+            <span>类别编码：<strong>{{ selectedCategory.code }}</strong></span>
+            <span>类别名称：<strong>{{ selectedCategory.name }}</strong></span>
+            <span>折旧年限：<strong>{{ selectedCategory.defaultUsefulLife }} 年</strong></span>
+            <span>折旧方法：<strong>{{ getDepreciationMethodText(selectedCategory.defaultDepreciationMethod) }}</strong></span>
+            <span>残值率：<strong>{{ selectedCategory.defaultSalvageRate }}%</strong></span>
+            <span>
+              资产数量：
+              <el-tag size="small" :type="selectedCategory.assetCount > 0 ? 'success' : 'info'">
+                {{ selectedCategory.assetCount || 0 }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedCategory">
-          <span>类别编码：<strong>{{ selectedCategory.code }}</strong></span>
-          <span>类别名称：<strong>{{ selectedCategory.name }}</strong></span>
-          <span>折旧年限：<strong>{{ selectedCategory.defaultUsefulLife }} 年</strong></span>
-          <span>折旧方法：<strong>{{ getDepreciationMethodText(selectedCategory.defaultDepreciationMethod) }}</strong></span>
-          <span>残值率：<strong>{{ selectedCategory.defaultSalvageRate }}%</strong></span>
-          <span>
-            资产数量：
-            <el-tag size="small" :type="selectedCategory.assetCount > 0 ? 'success' : 'info'">
-              {{ selectedCategory.assetCount || 0 }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一个资产类别办理业务</span>
-        <span class="journal-count">共 {{ total }} 类</span>
+          <span class="journal-count">共 {{ total }} 类</span>
+        </div>
       </div>
 
       <!-- 表格（彻底移除可见操作列） -->
@@ -190,7 +189,6 @@
         <span>当前页分类：<strong>{{ pageTotals.count }} 个</strong></span>
         <span>关联资产总数：<strong>{{ pageTotals.assetCount }} 项</strong></span>
         <span>平均折旧年限：<strong>{{ pageTotals.avgLife }} 年</strong></span>
-        <span class="journal-pagination-note">单击行选中类别，双击快速打开编辑对话框</span>
       </div>
 
       <!-- 分页 -->
@@ -266,6 +264,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

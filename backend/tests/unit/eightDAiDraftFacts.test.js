@@ -109,6 +109,29 @@ test.each([
   }
 );
 
+test.each([
+  '尚未经调查确认，候选原因须逐项验证。',
+  '拟经后续检测确认是否符合现行标准。',
+  '待经抽样复测确认后才能评估措施效果。',
+  '未实施验证，不得宣称已经完成整改。',
+  '验证计划尚未执行，不能写成“已验证通过”。',
+  'The measures are not already implemented; verification remains pending.',
+])('an explicit negation or planned verification is not a completed draft claim: %s', async (text) => {
+  completion.mockResolvedValueOnce({ content: JSON.stringify(draft({ d6_verification_method: text })), usage: {}, model: 'draft-negation-regression' });
+  const result = await AI.generateFullReport(input);
+  expect(result.data.d6_verification_method).toBe(text);
+  expect(result.data.d6_verification_result).toBe('pending');
+});
+
+test.each([
+  '未经调查确认，已经完成整改。',
+  '不得宣称已经完成整改。实际上已经完成设备改造。',
+  '经实物检测验证，确认产品问题已排除。',
+])('a negated phrase cannot hide a separate invented completed action: %s', async (text) => {
+  completion.mockResolvedValueOnce({ content: JSON.stringify(draft({ d5_corrective_actions: [text] })), usage: {}, model: 'draft-negation-regression' });
+  await expect(AI.generateFullReport(input)).rejects.toMatchObject({ errorCode: 'INVALID_AI_RESULT' });
+});
+
 test.each(['将峰值焊接温度由235℃调整至245±3℃', '调整夹具间隙到0.5mm', '按1.5MPa设置压力'])(
   'unknown engineering setting %s cannot be inserted by the model',
   async (setting) => {

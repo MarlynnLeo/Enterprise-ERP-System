@@ -343,12 +343,12 @@
         width: 44px;
         height: 44px;
         border-radius: 50%;
-        background: linear-gradient(135deg, #2563eb, #6366f1);
+        background: var(--color-primary, #2563eb);
         display: flex;
         align-items: center;
         justify-content: center;
         color: #ffffff;
-        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.4), 0 2px 4px rgba(0, 0, 0, 0.1);
+        box-shadow: none;
         border: 3px solid var(--app-tabbar-background, var(--bg-secondary));
 
         .ai-circle-icon {

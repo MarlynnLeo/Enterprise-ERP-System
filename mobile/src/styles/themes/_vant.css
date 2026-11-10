@@ -21,6 +21,22 @@
   --van-field-word-limit-line-height: 1rem;
   --van-tag-line-height: 1rem;
 
+  /* Shared controls use the same flat shapes as the desktop theme. */
+  --van-radius-sm: var(--radius-sm);
+  --van-radius-md: var(--radius-md);
+  --van-radius-lg: var(--radius-lg);
+  --van-radius-max: var(--radius-round);
+  --van-button-radius: var(--radius-sm);
+  --van-cell-group-inset-radius: var(--radius-md);
+  --van-dialog-radius: var(--radius-lg);
+  --van-popup-round-radius: var(--radius-lg);
+  --van-floating-panel-border-radius: var(--radius-lg);
+  --van-dropdown-menu-shadow: none;
+  --van-calendar-header-shadow: none;
+  --van-switch-node-shadow: none;
+  --van-coupon-shadow: none;
+  --van-slider-button-shadow: none;
+
   --van-nav-bar-icon-color: var(--color-primary-text);
   --van-tabbar-item-active-color: var(--color-primary-text);
   --van-tag-plain-background: var(--bg-secondary);
@@ -38,6 +54,8 @@
   --van-sidebar-selected-background: var(--bg-secondary);
   --van-background-3: var(--bg-tertiary);
   --van-button-plain-background: var(--bg-secondary);
+  --van-button-default-background: var(--bg-secondary);
+  --van-button-default-color: var(--text-primary);
   --van-button-default-border-color: var(--surface-border-hover);
   --van-button-success-color: var(--color-on-success);
   --van-button-warning-color: var(--color-on-warning);
@@ -46,7 +64,17 @@
   --van-tabs-nav-background: var(--bg-secondary);
   --van-picker-confirm-action-color: var(--color-primary-text);
   --van-picker-loading-mask-color: color-mix(in srgb, var(--bg-secondary) 90%, transparent);
-  --van-picker-mask-color: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 90%, transparent), color-mix(in srgb, var(--bg-secondary) 40%, transparent)), linear-gradient(0deg, color-mix(in srgb, var(--bg-secondary) 90%, transparent), color-mix(in srgb, var(--bg-secondary) 40%, transparent));
+  --van-picker-mask-color:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-secondary) 90%, transparent),
+      color-mix(in srgb, var(--bg-secondary) 40%, transparent)
+    ),
+    linear-gradient(
+      0deg,
+      color-mix(in srgb, var(--bg-secondary) 90%, transparent),
+      color-mix(in srgb, var(--bg-secondary) 40%, transparent)
+    );
   --van-action-sheet-cancel-text-color: var(--text-primary);
   --van-action-sheet-close-icon-color: var(--text-secondary);
   --van-number-keyboard-background: var(--bg-tertiary);
@@ -102,18 +130,43 @@
   background-color: var(--color-on-primary);
 }
 
-.van-button--plain.van-button--primary,
-.van-tag--plain.van-tag--primary { color: var(--color-primary-text); }
-.van-button--plain.van-button--success,
-.van-tag--plain.van-tag--success { color: var(--color-success-text); }
-.van-button--plain.van-button--warning,
-.van-tag--plain.van-tag--warning { color: var(--color-warning-text); }
-.van-button--plain.van-button--danger,
-.van-tag--plain.van-tag--danger { color: var(--color-error-text); }
-.van-tag--primary:not(.van-tag--plain) { color: var(--color-on-primary); }
-.van-tag--success:not(.van-tag--plain) { color: var(--color-on-success); }
-.van-tag--warning:not(.van-tag--plain) { color: var(--color-on-warning); }
-.van-tag--danger:not(.van-tag--plain) { color: var(--color-on-error); }
-.van-tag--default:not(.van-tag--plain) { color: var(--bg-secondary); }
+/* Keep the slider thumb distinct after removing its decorative shadow. */
+.van-slider__button {
+  border: 1px solid var(--color-primary);
+}
 
-.van-tab--card:not(.van-tab--active):not(.van-tab--disabled) { color: var(--color-primary-text); }
+.van-button--plain.van-button--primary,
+.van-tag--plain.van-tag--primary {
+  color: var(--color-primary-text);
+}
+.van-button--plain.van-button--success,
+.van-tag--plain.van-tag--success {
+  color: var(--color-success-text);
+}
+.van-button--plain.van-button--warning,
+.van-tag--plain.van-tag--warning {
+  color: var(--color-warning-text);
+}
+.van-button--plain.van-button--danger,
+.van-tag--plain.van-tag--danger {
+  color: var(--color-error-text);
+}
+.van-tag--primary:not(.van-tag--plain) {
+  color: var(--color-on-primary);
+}
+.van-tag--success:not(.van-tag--plain) {
+  color: var(--color-on-success);
+}
+.van-tag--warning:not(.van-tag--plain) {
+  color: var(--color-on-warning);
+}
+.van-tag--danger:not(.van-tag--plain) {
+  color: var(--color-on-error);
+}
+.van-tag--default:not(.van-tag--plain) {
+  color: var(--bg-secondary);
+}
+
+.van-tab--card:not(.van-tab--active):not(.van-tab--disabled) {
+  color: var(--color-primary-text);
+}

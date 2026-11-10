@@ -357,11 +357,11 @@
 
 <style lang="scss" scoped>
   /* ==============================
-   KACON 工业配色方案
-   主色: var(--color-text-primary) (深灰蓝)
-   强调: var(--color-accent) (青色)
-   背景: var(--color-bg-page) (浅灰白)
-   ============================== */
+     KACON 工业配色方案
+     主色: var(--color-text-primary) (深灰蓝)
+     强调: var(--color-accent) (青色)
+     背景: var(--color-bg-page) (浅灰白)
+     ============================== */
 
   .home-page {
     flex: 1;
@@ -372,13 +372,13 @@
   }
 
   /* ==============================
-   KACON Header
-   ============================== */
+     KACON Header
+     ============================== */
   .kacon-header {
     background: var(--bg-secondary);
     margin: calc(var(--safe-area-top, 0px) + 8px) 12px 10px;
     padding: 10px 14px;
-    border-radius: 16px;
+    border-radius: var(--radius-md);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -400,22 +400,16 @@
     width: 44px;
     height: 44px;
     background: var(--color-accent);
-    border-radius: 16px;
+    border-radius: var(--radius-sm);
     display: flex;
     align-items: center;
     justify-content: center;
     box-shadow: none;
-    transform: rotate(-2deg);
-    transition: transform 0.2s;
-  }
-
-  .kacon-logo:active {
-    transform: rotate(0deg);
   }
 
   .logo-letter {
     color: var(--color-on-accent);
-    font-weight: 900;
+    font-weight: 700;
     font-size: 1.5rem;
     font-style: italic;
     line-height: 1;
@@ -436,20 +430,20 @@
 
   .brand-name {
     font-size: 1.25rem;
-    font-weight: 900;
+    font-weight: 700;
     letter-spacing: 0;
     color: var(--text-primary);
-    font-style: italic;
+    font-style: normal;
     margin: 0;
   }
 
   .brand-tag {
     font-size: 0.625rem;
-    font-weight: 900;
+    font-weight: 600;
     color: var(--color-accent-text);
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
     padding: 2px 8px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     border: 1px solid color-mix(in srgb, var(--color-primary) 20%, transparent);
     text-transform: uppercase;
     letter-spacing: 0;
@@ -458,7 +452,7 @@
   .brand-sub {
     font-size: 0.5625rem;
     color: var(--text-secondary);
-    font-weight: 900;
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0;
     margin: 2px 0 0;
@@ -473,8 +467,8 @@
 
   .header-icon-btn {
     position: relative;
-    padding: 10px;  /* 确保触摸目标 >= 44x44pt */
-    margin: -6px;   /* 补偿视觉间距 */
+    padding: 10px; /* 确保触摸目标 >= 44x44pt */
+    margin: -6px; /* 补偿视觉间距 */
     background: none;
     border: none;
     color: var(--text-primary);
@@ -506,8 +500,8 @@
   .header-avatar {
     width: 40px;
     height: 40px;
-    border-radius: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: var(--radius-full);
+    border: 1px solid var(--surface-border);
     padding: 2px;
     cursor: pointer;
     transition: transform 0.2s;
@@ -522,7 +516,7 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    border-radius: 14px;
+    border-radius: var(--radius-full);
   }
 
   .header-avatar > .hi-avatar {
@@ -531,13 +525,13 @@
     padding: 6px;
     color: var(--color-accent-text);
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-    border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: var(--radius-full);
+    border: 1px solid var(--surface-border);
   }
 
   /* ==============================
-   主滚动区域
-   ============================== */
+     主滚动区域
+     ============================== */
   .main-scroll {
     flex: 1;
     overflow-y: auto;
@@ -547,12 +541,12 @@
   }
 
   /* ==============================
-   数据看板卡片
-   ============================== */
+     数据看板卡片
+     ============================== */
   .dashboard-card {
     background: var(--bg-secondary);
     padding: 14px;
-    border-radius: 16px;
+    border-radius: var(--radius-md);
     box-shadow: none;
     position: relative;
     overflow: hidden;
@@ -589,7 +583,7 @@
   .dashboard-label {
     color: var(--color-accent-text);
     font-size: 0.6875rem;
-    font-weight: 900;
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0;
     margin: 0;
@@ -598,18 +592,17 @@
   .dashboard-title {
     color: var(--text-primary);
     font-size: 1.375rem;
-    font-weight: 900;
-    font-style: italic;
+    font-weight: 700;
+    font-style: normal;
     letter-spacing: 0;
     margin: 4px 0 0;
   }
 
   .dashboard-icon-wrap {
-    background: color-mix(in srgb, var(--color-primary) 20%, transparent);
+    background: var(--color-primary-bg);
     padding: 10px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    backdrop-filter: blur(8px);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--surface-border);
   }
 
   .hi-dashboard {
@@ -625,11 +618,11 @@
   }
 
   .stat-cell {
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--bg-primary);
+    border: 1px solid var(--surface-border);
     padding: 12px;
-    border-radius: 12px;
-    min-height: 44px;   /* 确保触摸目标最小高度 */
+    border-radius: var(--radius-md);
+    min-height: 44px; /* 确保触摸目标最小高度 */
   }
 
   .stat-cell-label {
@@ -653,8 +646,8 @@
   .stat-cell-value {
     color: var(--text-primary);
     font-size: 1.25rem;
-    font-weight: 900;
-    font-style: italic;
+    font-weight: 600;
+    font-style: normal;
     line-height: 1;
   }
 
@@ -680,8 +673,8 @@
   }
 
   /* ==============================
-   Section 通用
-   ============================== */
+     Section 通用
+     ============================== */
   .section {
     margin-bottom: 24px;
   }
@@ -713,7 +706,7 @@
 
   .section-label {
     font-size: 0.75rem;
-    font-weight: 900;
+    font-weight: 600;
     color: var(--text-tertiary);
     text-transform: uppercase;
     letter-spacing: 0;
@@ -749,11 +742,13 @@
     background: none;
     border: none;
     cursor: pointer;
-    padding: 10px 12px;  /* 确保触摸目标 >= 44x44pt */
-    margin: -6px -4px;   /* 补偿视觉间距 */
+    padding: 10px 12px; /* 确保触摸目标 >= 44x44pt */
+    margin: -6px -4px; /* 补偿视觉间距 */
     min-height: 44px;
-    border-radius: 8px;
-    transition: color 0.2s, background-color 0.2s;
+    border-radius: var(--radius-sm);
+    transition:
+      color 0.2s,
+      background-color 0.2s;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -772,8 +767,8 @@
   }
 
   /* ==============================
-   功能矩阵
-   ============================== */
+     功能矩阵
+     ============================== */
   .module-grid {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -797,9 +792,9 @@
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
     transition: transform 0.15s;
-    padding: 6px 4px;   /* 扩大整体触摸区域 */
-    min-width: 64px;    /* 确保按钮最小宽度 */
-    border-radius: 12px;
+    padding: 6px 4px; /* 扩大整体触摸区域 */
+    min-width: 64px; /* 确保按钮最小宽度 */
+    border-radius: var(--radius-md);
   }
 
   .module-btn:active {
@@ -809,7 +804,7 @@
   .module-icon-box {
     width: 56px;
     height: 56px;
-    border-radius: 16px;
+    border-radius: var(--radius-sm);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -882,8 +877,8 @@
   }
 
   /* ==============================
-   监控/快捷列表
-   ============================== */
+     监控/快捷列表
+     ============================== */
   .monitor-list {
     display: flex;
     flex-direction: column;
@@ -892,15 +887,18 @@
 
   .monitor-card {
     background: var(--bg-secondary);
-    border: 1px solid var(--glass-border);
+    border: 1px solid var(--surface-border);
     padding: 16px;
-    border-radius: 14px;
+    border-radius: var(--radius-md);
     box-shadow: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
     cursor: pointer;
-    transition: background-color 0.15s, border-color 0.15s, transform 0.15s;
+    transition:
+      background-color 0.15s,
+      border-color 0.15s,
+      transform 0.15s;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -956,7 +954,7 @@
 
   .monitor-name {
     font-size: 0.875rem;
-    font-weight: 900;
+    font-weight: 600;
     color: var(--text-primary);
     letter-spacing: 0;
     margin: 0;
@@ -982,7 +980,7 @@
     font-family: var(--font-ui);
     background: var(--bg-tertiary);
     padding: 3px 8px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--glass-border);
     letter-spacing: 0;
   }
@@ -992,5 +990,4 @@
     height: 16px;
     color: var(--text-tertiary);
   }
-
 </style>

@@ -156,9 +156,9 @@
           <div class="journal-toolbar">
             <div class="journal-heading">
               <strong>账面未达流水</strong>
-              <span class="journal-hint">先选择账面流水，再选择对应的银行明细确认匹配</span>
+              <TableInteractionHelp content="先选择账面流水，再选择对应的银行明细确认匹配" />
             </div>
-            <div class="journal-actions">
+            <div role="toolbar" aria-label="列表操作" tabindex="0" class="journal-actions">
               <el-button
                 v-if="selectedUnreconciledItem"
                 v-permission="'finance:cash:reconcile'"
@@ -257,9 +257,9 @@
           <div v-if="importedStatement.length" class="journal-toolbar mt-sm">
             <div class="journal-heading">
               <strong>银行对账单记录</strong>
-              <span class="journal-hint">单击行选中对账单流水，点击右侧匹配按钮或双击办理核对</span>
+              <TableInteractionHelp content="单击行选中对账单流水，点击右侧匹配按钮或双击办理核对" />
             </div>
-            <div class="journal-actions">
+            <div role="toolbar" aria-label="列表操作" tabindex="0" class="journal-actions">
               <el-button
                 v-if="selectedStatementRow"
                 v-permission="'finance:cash:reconcile'"
@@ -329,29 +329,31 @@
           <div class="journal-toolbar">
             <div class="journal-heading">
               <strong>已完成对账流水</strong>
-              <span class="journal-hint">展示已核对完成的银行交易，单击行选中或双击可取消对账</span>
+              <TableInteractionHelp content="展示已核对完成的银行交易，单击选择记录，双击发起取消对账确认" />
             </div>
-            <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-              <el-button
-                v-if="selectedReconciledItem"
-                v-permission="'finance:cash:reconcile'"
-                type="warning"
-                size="small"
-                @click="cancelReconciliation(selectedReconciledItem)"
-              >
-                取消对账
-              </el-button>
-              <span class="tab-info">共 {{ reconciledTotal }} 条已对账</span>
+            <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+              <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+                <el-button
+                  v-if="selectedReconciledItem"
+                  v-permission="'finance:cash:reconcile'"
+                  type="warning"
+                  size="small"
+                  @click="cancelReconciliation(selectedReconciledItem)"
+                >
+                  取消对账
+                </el-button>
+                <span class="tab-info">共 {{ reconciledTotal }} 条已对账</span>
+              </div>
+              <BatchActionBar
+                v-show="checkedRows.length > 1"
+                :rows="checkedRows"
+                :actions="batchActions"
+                :refresh="searchReconciliation"
+                :loading="loading || cancelLoading || matchSaving || uploading"
+                @complete="handleBatchComplete"
+                @busy-change="onBatchBusyChange"
+              />
             </div>
-            <BatchActionBar
-              v-show="checkedRows.length > 1"
-              :rows="checkedRows"
-              :actions="batchActions"
-              :refresh="searchReconciliation"
-              :loading="loading || cancelLoading || matchSaving || uploading"
-              @complete="handleBatchComplete"
-              @busy-change="onBatchBusyChange"
-            />
           </div>
           <el-table
             ref="reconciledTableRef"
@@ -473,6 +475,7 @@
 
 <script setup>
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 

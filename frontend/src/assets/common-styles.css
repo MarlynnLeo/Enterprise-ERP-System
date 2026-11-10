@@ -544,9 +544,14 @@
 .business-journal {
   width: 100%;
   min-width: 0;
+  container: business-list / inline-size;
 }
 
-.module-page :is(.journal-toolbar, .journal-heading, .journal-actions, .journal-selection) {
+.module-page .journal-card > .el-card__body {
+  container: business-list / inline-size;
+}
+
+:is(.module-page, .business-table) :is(.journal-toolbar, .journal-heading, .journal-actions, .journal-selection) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -554,37 +559,50 @@
   min-width: 0;
 }
 
-/* Integrated ERP Journal Command Bar (对标金蝶云苍穹 / SAP Fiori 序时簿一体式顶栏命令区) */
-.module-page .journal-toolbar {
+/* One flat list toolbar. Its height stays stable as row actions change. */
+:is(.module-page, .business-table) .journal-toolbar {
+  --journal-control-height: max(34px, calc(var(--font-size-xs, 12px) * 1.5 + 16px));
   box-sizing: border-box;
+  display: var(--journal-toolbar-layout, flex) !important;
   justify-content: flex-start;
   align-items: center !important;
   flex-direction: row !important;
   flex-wrap: nowrap !important;
-  gap: 12px;
-  min-height: 40px;
-  padding: 5px 12px !important;
-  margin-bottom: 0 !important;
-  background: linear-gradient(180deg, var(--color-bg-base) 0%, var(--color-bg-light, #F8FAFC) 100%);
-  border: 1px solid var(--color-border-base);
-  border-bottom: 1px solid var(--color-border-light);
-  border-radius: var(--radius-md, 6px) var(--radius-md, 6px) 0 0;
+  gap: 12px !important;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-rows: repeat(2, var(--journal-control-height));
+  height: var(--journal-toolbar-height, calc(var(--journal-control-height) + 10px)) !important;
+  min-height: var(--journal-toolbar-height, calc(var(--journal-control-height) + 10px)) !important;
+  padding: 4px 0 5px !important;
+  margin-bottom: 8px !important;
+  background: var(--color-bg-base) !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--color-border-light) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
 
-.module-page .journal-heading {
-  flex: 0 0 auto;
+:is(.module-page, .business-table) .journal-heading {
+  flex: 0 1 auto;
+  grid-column: 1;
+  grid-row: 1;
+  max-width: 30%;
+  flex-direction: row !important;
   flex-wrap: nowrap !important;
-  gap: 8px;
-  padding-right: 12px;
-  border-right: 1px solid var(--color-border-base);
+  gap: 6px;
+  padding: 0 !important;
+  border: 0 !important;
 }
 
 /* Selecting a record must not move the row before a double click completes. */
-.module-page .journal-toolbar > .journal-actions {
-  flex: 1 1 auto;
+:is(.module-page, .business-table) .journal-toolbar > .journal-actions {
+  flex: 1 1 180px;
+  grid-column: 1 / -1;
+  grid-row: 2;
   width: auto;
-  height: 30px;
-  min-height: 30px;
+  height: var(--journal-control-height);
+  min-height: var(--journal-control-height);
+  padding: 0;
   align-items: center;
   justify-content: flex-start;
   gap: 6px !important;
@@ -594,19 +612,19 @@
   scrollbar-width: thin;
 }
 
-.module-page .journal-toolbar > .journal-actions,
-.module-page .journal-toolbar > .journal-actions :is(.journal-actions, .table-actions, .operation-buttons, .operation-btns, .row-actions) {
+:is(.module-page, .business-table) .journal-toolbar > .journal-actions,
+:is(.module-page, .business-table) .journal-toolbar > .journal-actions :is(.journal-actions, .table-actions, .operation-buttons, .operation-btns, .row-actions) {
   flex-wrap: nowrap !important;
   gap: 6px !important;
 }
 
-.module-page .journal-toolbar > .journal-actions > *,
-.module-page .journal-toolbar > .journal-actions .el-button {
+:is(.module-page, .business-table) .journal-toolbar > .journal-actions > *,
+:is(.module-page, .business-table) .journal-toolbar > .journal-actions .el-button {
   flex-shrink: 0;
 }
 
 /* Visual divider between read action (查看详情) and record workflow/mutation actions */
-.module-page .journal-toolbar .business-table__actions {
+:is(.module-page, .business-table) .journal-toolbar .business-table__actions {
   display: inline-flex;
   align-items: center;
   gap: 6px !important;
@@ -616,7 +634,7 @@
 }
 
 /* ERP Command Bar Button Hierarchy (四级语义分层：核心流转实心强调、常规编辑浅色描边、审核琥珀、删除克制警示) */
-.module-page .journal-toolbar .journal-actions .el-button:not(.is-link) {
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button:not(.is-link) {
   height: 26px !important;
   padding: 0 10px !important;
   font-size: 12px !important;
@@ -625,7 +643,7 @@
 }
 
 /* 1. Core Workflow Action (提交 / 提交审核 / 到货 / 确认): Crisp solid primary/emerald CTA */
-.module-page .journal-toolbar .journal-actions .el-button--success:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--success:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
   --el-button-bg-color: var(--color-primary);
   --el-button-border-color: var(--color-primary);
   --el-button-text-color: var(--color-on-primary);
@@ -636,7 +654,7 @@
 }
 
 /* 2. Routine Record Edit Action (编辑): Soft primary tinted command button, solid on hover */
-.module-page .journal-toolbar .business-table__actions .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+:is(.module-page, .business-table) .journal-toolbar .business-table__actions .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
   --el-button-bg-color: var(--color-primary-light-9);
   --el-button-border-color: color-mix(in srgb, var(--color-primary) 36%, var(--color-border-base));
   --el-button-text-color: var(--color-primary-text, var(--color-primary-dark-2));
@@ -647,7 +665,7 @@
 }
 
 /* 3. Approval / Caution Action (审核 / 锁定): Soft amber command button, solid on hover */
-.module-page .journal-toolbar .journal-actions .el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
   --el-button-bg-color: var(--color-warning-light);
   --el-button-border-color: color-mix(in srgb, var(--color-warning) 42%, var(--color-border-base));
   --el-button-text-color: var(--color-warning-text, var(--color-warning-dark));
@@ -658,7 +676,7 @@
 }
 
 /* 4. Destructive Action (删除 / 作废): Restrained outline danger command button, solid red on hover */
-.module-page .journal-toolbar .journal-actions .el-button--danger:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--danger:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
   --el-button-bg-color: var(--color-bg-base);
   --el-button-border-color: color-mix(in srgb, var(--color-danger) 34%, var(--color-border-base));
   --el-button-text-color: var(--color-danger-text, var(--color-danger));
@@ -668,126 +686,163 @@
   --theme-button-image: none;
 }
 
-.module-page .journal-heading strong {
+:is(.module-page, .business-table) .journal-heading strong {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  min-width: 0;
+  font-size: var(--font-size-base, 14px);
   font-weight: 600;
   color: var(--color-text-primary);
   white-space: nowrap;
 }
 
-.module-page .journal-heading strong::before {
-  content: '';
-  display: inline-block;
-  width: 3px;
-  height: 14px;
-  border-radius: 2px;
-  background: var(--color-primary);
+:is(.module-page, .business-table) .journal-heading strong::before {
+  content: none;
+  display: none;
+}
+
+:is(.module-page, .business-table) .journal-heading > strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:is(.module-page, .business-table) .journal-heading > :not(strong) {
   flex-shrink: 0;
 }
 
-.module-page .journal-heading .journal-hint {
-  font-size: 11px;
+:is(.module-page, .business-table) .journal-heading .journal-hint {
+  font-size: var(--font-size-xs, 12px);
   color: var(--color-text-muted, var(--color-text-secondary));
-  background: var(--color-bg-section);
-  padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--color-border-light);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  border: 0;
   white-space: nowrap;
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.module-page :is(.journal-hint, .journal-selection, .journal-pagination-note) {
-  font-size: 12px;
+:is(.module-page, .business-table) :is(.journal-hint, .journal-selection, .journal-pagination-note) {
+  font-size: var(--font-size-xs, 12px);
   color: var(--color-text-secondary);
 }
 
-.module-page .journal-selection {
+:is(.module-page, .business-table) .journal-selection {
   box-sizing: border-box;
-  height: 28px;
-  min-height: 28px;
-  padding: 0 12px;
+  height: max(42px, calc(var(--font-size-xs, 12px) * 1.5 + 24px)) !important;
+  min-height: max(42px, calc(var(--font-size-xs, 12px) * 1.5 + 24px)) !important;
+  padding: 4px 10px !important;
   flex-wrap: nowrap !important;
   overflow-x: auto;
   overflow-y: hidden;
   white-space: nowrap;
   line-height: 20px;
   scrollbar-width: thin;
-  margin-bottom: 0;
-  background: var(--color-bg-section, #F8FAFC);
-  border-left: 1px solid var(--color-border-base);
-  border-right: 1px solid var(--color-border-base);
-  border-bottom: 0;
+  margin-bottom: 8px !important;
+  background: var(--color-bg-section) !important;
+  border: 1px solid var(--color-border-light) !important;
+  border-radius: var(--radius-sm, 4px) !important;
 }
 
-.module-page .journal-selection :is(.business-table__selection-label, .business-table__checked-label) strong {
+/* Selection metadata belongs to the toolbar, not a second banner. */
+:is(.module-page, .business-table) .journal-toolbar > .journal-selection {
+  flex: 0 1 auto;
+  grid-column: 2;
+  grid-row: 1;
+  max-width: 45%;
+  height: var(--journal-control-height) !important;
+  min-height: var(--journal-control-height) !important;
+  padding: 0 !important;
+  margin: 0 0 0 auto !important;
+  gap: 8px;
+  overflow: hidden;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+
+:is(.module-page, .business-table) .journal-toolbar > .journal-selection > :is(.business-table__selection-label, .business-table__checked-label) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Rich record summaries remain readable by keyboard and horizontal scroll. */
+:is(.module-page, .business-table) .journal-toolbar > .journal-selection[tabindex="0"] {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+:is(.module-page, .business-table) .journal-selection :is(.business-table__selection-label, .business-table__checked-label) strong {
   color: var(--color-primary-text, var(--color-primary));
   font-weight: 600;
 }
 
-.module-page .journal-selection > * {
+:is(.module-page, .business-table) .journal-selection > * {
   flex-shrink: 0;
 }
 
-.module-page .journal-count {
+:is(.module-page, .business-table) .journal-count {
   margin-left: auto;
+  flex: 0 0 auto;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-.module-page .journal-actions,
-.module-page .journal-actions :is(.table-actions, .operation-buttons, .operation-btns, .row-actions) {
+:is(.module-page, .business-table) .journal-actions,
+:is(.module-page, .business-table) .journal-actions :is(.table-actions, .operation-buttons, .operation-btns, .row-actions) {
   flex-wrap: wrap !important;
   gap: 6px !important;
 }
 
-.module-page .journal-actions .el-button,
-.module-page .journal-actions .el-button + .el-button {
+:is(.module-page, .business-table) .journal-actions .el-button,
+:is(.module-page, .business-table) .journal-actions .el-button + .el-button {
   margin-left: 0 !important;
 }
 
-.module-page .journal-table.el-table {
-  border-radius: 0 0 var(--radius-md, 6px) var(--radius-md, 6px) !important;
+:is(.module-page, .business-table) .journal-table.el-table {
+  border-radius: var(--radius-md, 6px) !important;
   font-variant-numeric: tabular-nums;
   --erp-table-fixed-current-bg: color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-base));
 }
 
-.module-page .journal-table.el-table .el-table__header th.el-table__cell {
+:is(.module-page, .business-table) .journal-table.el-table .el-table__header th.el-table__cell {
   padding: 6px 0 !important;
   font-size: 12px !important;
   font-weight: 600 !important;
   color: var(--color-text-regular, var(--color-text-primary)) !important;
 }
 
-.module-page .journal-table.el-table .el-table__body td.el-table__cell {
+:is(.module-page, .business-table) .journal-table.el-table .el-table__body td.el-table__cell {
   padding: 5px 0 !important;
   font-size: 13px !important;
   color: var(--color-text-primary) !important;
   transition: background-color 0.12s ease;
 }
 
-.module-page .journal-table.el-table .cell {
+:is(.module-page, .business-table) .journal-table.el-table .cell {
   padding: 0 8px;
   line-height: 22px;
 }
 
-.module-page .business-journal .el-table__row {
+.business-journal .el-table__row {
   cursor: pointer;
 }
 
-.module-page .journal-table.el-table .el-table__body tr.current-row > td.el-table__cell {
+:is(.module-page, .business-table) .journal-table.el-table .el-table__body tr.current-row > td.el-table__cell {
   background: var(--erp-table-fixed-current-bg, var(--color-primary-light-9)) !important;
   color: var(--color-text-primary) !important;
 }
 
-.module-page .journal-table.el-table .el-table__body tr.current-row > td.el-table__cell:first-child {
+:is(.module-page, .business-table) .journal-table.el-table .el-table__body tr.current-row > td.el-table__cell:first-child {
   box-shadow: inset 3px 0 0 var(--color-primary) !important;
 }
 
-.module-page .journal-table.el-table tr.current-row :is(.el-link, .el-button.is-link, .el-button.is-text) {
+:is(.module-page, .business-table) .journal-table.el-table tr.current-row :is(.el-link, .el-button.is-link, .el-button.is-text) {
   color: var(--color-primary-text, var(--color-primary)) !important;
 }
 
@@ -796,20 +851,51 @@
   outline-offset: 3px;
 }
 
-@media (max-width: 768px) {
-  .module-page .journal-toolbar {
-    align-items: flex-start !important;
-    flex-direction: column !important;
-    height: auto;
+/* Keep both rows reserved on compact lists, even before a row is selected. */
+@container business-list (max-width: 720px) {
+  :is(.module-page, .business-table) .journal-toolbar {
+    --journal-toolbar-layout: grid;
+    --journal-toolbar-height: calc(var(--journal-control-height) * 2 + 14px);
+    gap: 4px 8px !important;
   }
 
-  .module-page .journal-heading {
-    border-right: 0;
-    padding-right: 0;
+  :is(.module-page, .business-table) .journal-heading {
+    max-width: none;
   }
 
-  .module-page .journal-actions {
+  :is(.module-page, .business-table) .journal-toolbar > .journal-selection {
+    max-width: none !important;
     width: 100%;
+    margin: 0 !important;
+    gap: 6px;
+  }
+
+  :is(.module-page, .business-table) .journal-toolbar:not(:has(> .journal-selection)) > .journal-heading {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Native journal lists without a dedicated container use the viewport. */
+@media (max-width: 768px) {
+  :is(.module-page, .business-table) .journal-toolbar {
+    --journal-toolbar-layout: grid;
+    --journal-toolbar-height: calc(var(--journal-control-height) * 2 + 14px);
+    gap: 4px 8px !important;
+  }
+
+  :is(.module-page, .business-table) .journal-heading {
+    max-width: none;
+  }
+
+  :is(.module-page, .business-table) .journal-toolbar > .journal-selection {
+    max-width: none !important;
+    width: 100%;
+    margin: 0 !important;
+    gap: 6px;
+  }
+
+  :is(.module-page, .business-table) .journal-toolbar:not(:has(> .journal-selection)) > .journal-heading {
+    grid-column: 1 / -1;
   }
 }
 

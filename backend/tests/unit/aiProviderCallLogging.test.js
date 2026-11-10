@@ -383,7 +383,7 @@ test('logs only finite token counters and safe model identifiers from provider m
   expectNoSensitiveLogs();
 });
 
-test('preserves nested reasoning usage in the call evidence without logging other provider metadata', async () => {
+test('preserves nested reasoning usage in the reply and call evidence without logging other provider metadata', async () => {
   httpPost.mockResolvedValue(
     providerResponse({
       usage: {
@@ -395,7 +395,13 @@ test('preserves nested reasoning usage in the call evidence without logging othe
       secret: 'UPSTREAM-SECRET',
     })
   );
-  await client.createChatCompletion(options);
+  const result = await client.createChatCompletion(options);
+  expect(result.usage).toEqual({
+    prompt_tokens: 100,
+    completion_tokens: 30,
+    total_tokens: 130,
+    reasoning_tokens: 12,
+  });
   expect(logs()[1].usage).toEqual({
     prompt_tokens: 100,
     completion_tokens: 30,

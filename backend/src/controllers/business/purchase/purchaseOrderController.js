@@ -44,6 +44,15 @@ const {
   purchaseRequisitionMap,
   toNumber,
 } = require('../../../utils/purchase/purchaseFieldMap');
+const {
+  EFFECTIVE_DELIVERY_DATE_SQL,
+  OVERDUE_ORDER_SQL,
+  normalizePurchaseOrderQuery,
+  purchaseOrderDeadlineStatisticsSql,
+  purchaseOrderSummaryColumnsSql,
+  mapPurchaseOrderSummary,
+  purchaseOrderOverdueSummary,
+} = require('../../../utils/purchase/purchaseOrderQuery');
 
 async function canAccessPurchaseOrder(connection, req, id, options = {}) {
   return ScopeGuard.assertAccess(connection, req, 'purchase_order', id, options);
@@ -92,6 +101,7 @@ function assertPurchaseItemPrices(items = []) {
 // 获取采购订单列表
 const getOrders = async (req, res) => {
   try {
+    const deadlineQuery = normalizePurchaseOrderQuery(req.query);
     const {
       page = 1,
       pageSize = 10,
@@ -114,10 +124,11 @@ const getOrders = async (req, res) => {
       FROM purchase_orders o
       LEFT JOIN suppliers s ON o.supplier_id = s.id
       ${scopeClause.join}
+      ${deadlineQuery.extended ? 'CROSS JOIN (SELECT ? AS as_of_date) purchase_order_query' : ''}
       WHERE o.deleted_at IS NULL
     `;
 
-    const queryParams = [];
+    const queryParams = deadlineQuery.extended ? [deadlineQuery.asOfDate] : [];
 
     // 支持keyword参数同时搜索物料编码、物料名称、物料规格、订单号、合同编码与供应商
     if (keyword) {
@@ -191,7 +202,9 @@ const getOrders = async (req, res) => {
     const actualPageSize = pagination.limit;
     const actualOffset = pagination.offset;
     const [statisticsRows] = await pool.query(
-      `SELECT COUNT(*) AS total,
+      deadlineQuery.extended
+        ? purchaseOrderDeadlineStatisticsSql(query, deadlineQuery)
+        : `SELECT COUNT(*) AS total,
         COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total_amount ELSE 0 END), 0) AS totalAmount,
         COALESCE(SUM(o.status = 'pending'), 0) AS pendingCount,
         COALESCE(SUM(o.status = 'approved'), 0) AS approvedCount,
@@ -202,16 +215,28 @@ const getOrders = async (req, res) => {
     const statistics = Object.fromEntries(
       Object.entries(statisticsRows[0]).map(([key, value]) => [key, Number(value)])
     );
-    const [rows] = await pool.query(
-      `SELECT o.*, s.name AS supplier_name, s.code AS supplier_code,
+    const overdueSummary = deadlineQuery.extended
+      ? purchaseOrderOverdueSummary(statistics, deadlineQuery)
+      : null;
+    if (overdueSummary)
+      statistics.unknownFulfillmentOverdueCount = overdueSummary.unknownFulfillmentOverdueCount;
+    const filteredQuery = deadlineQuery.overdue ? `${query} AND ${OVERDUE_ORDER_SQL}` : query;
+    const columns = deadlineQuery.summary
+      ? purchaseOrderSummaryColumnsSql()
+      : `o.*, s.name AS supplier_name, s.code AS supplier_code,
         s.contact_person AS supplier_contact_person, s.contact_phone AS supplier_contact_phone,
-        NULL AS operator_name ${query}
-       ORDER BY o.created_at DESC, o.id DESC LIMIT ${actualPageSize} OFFSET ${actualOffset}`,
+        NULL AS operator_name${deadlineQuery.extended ? `, ${EFFECTIVE_DELIVERY_DATE_SQL} AS effective_delivery_date` : ''}`;
+    const orderBy = deadlineQuery.overdue
+      ? `${EFFECTIVE_DELIVERY_DATE_SQL} ASC, o.id DESC`
+      : 'o.created_at DESC, o.id DESC';
+    const [rows] = await pool.query(
+      `SELECT ${columns} ${filteredQuery}
+       ORDER BY ${orderBy} LIMIT ${actualPageSize} OFFSET ${actualOffset}`,
       queryParams
     );
 
     const items = [];
-    if (rows.length > 0) {
+    if (!deadlineQuery.summary && rows.length > 0) {
       const orderIds = rows.map((row) => row.id);
       if (orderIds.length > 0) {
         const placeholders = orderIds.map(() => '?').join(',');
@@ -243,9 +268,11 @@ const getOrders = async (req, res) => {
 
     // 整合订单及其物料 → 统一 camel API
     const orders = rows.map((row) => {
+      if (deadlineQuery.summary) return mapPurchaseOrderSummary(row, deadlineQuery);
       const orderItems = normalizeItemsUnitPrice(items.filter((item) => item.order_id === row.id));
       const api = purchaseOrderMap.toApi({
         ...row,
+        ...(deadlineQuery.extended ? { expected_delivery_date: row.effective_delivery_date } : {}),
         items: orderItems,
       });
       // 明细再走 item map，保证 unitPrice
@@ -265,13 +292,16 @@ const getOrders = async (req, res) => {
       pagination.pageSize,
       undefined,
       {
-        items: orders,
+        ...(deadlineQuery.summary ? {} : { items: orders }),
         statistics,
+        ...(overdueSummary ? { overdueSummary } : {}),
       }
     );
   } catch (error) {
     logger.error('获取采购订单列表失败:', error);
-    return ResponseHandler.error(res, '操作失败', 'OPERATION_ERROR', 500, error);
+    return error.statusCode === 400
+      ? ResponseHandler.error(res, error.message, error.code || 'VALIDATION_ERROR', 400, error)
+      : ResponseHandler.error(res, '操作失败', 'OPERATION_ERROR', 500, error);
   }
 };
 

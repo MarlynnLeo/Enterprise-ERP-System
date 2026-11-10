@@ -5,6 +5,8 @@ const {
   normalizeCompletionsUrl,
 } = require('../../config/aiConfig');
 const { httpGet, httpPost } = require('../../utils/httpClient');
+const { releaseTransactionConnection } = require('../../utils/transactionConnection');
+const { logger } = require('../../utils/logger');
 
 const SETTINGS = Object.freeze({
   ai_provider: 'AI_PROVIDER',
@@ -164,6 +166,7 @@ class AiSettingsService {
   static async saveConfig(payload = {}) {
     const connection = await pool.getConnection();
     let config;
+    let discardConnection = false;
     try {
       await connection.beginTransaction();
       config = mergeConfig(await this.getRuntimeConfig(connection, true), payload);
@@ -185,10 +188,18 @@ class AiSettingsService {
       );
       await connection.commit();
     } catch (error) {
-      await connection.rollback();
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        discardConnection = true;
+        logger.warn('AI 配置事务回滚未确认', { code: rollbackError.code || 'ROLLBACK_FAILED' });
+      }
       throw error;
     } finally {
-      connection.release();
+      await releaseTransactionConnection(connection, {
+        discard: discardConnection,
+        logContext: 'AI 配置事务',
+      });
     }
     return { success: true, message: 'AI 配置已保存，将用于后续请求', data: publicConfig(config) };
   }

@@ -129,3 +129,99 @@ test.each(['帮我加个编码，型号是 TEST-FG BF01', '帮我创建采购申
     expect(mutations.execute).not.toHaveBeenCalled();
   }
 );
+
+test.each([
+  [
+    '查询一下采购订单，有没有逾期的',
+    '采购订单已逾期，但尚未完成检验和入库；这表示待办状态，并非本次执行结果。',
+  ],
+  [
+    '采购申请的草稿和提交有什么区别？',
+    '采购申请已创建表示草稿已保存；提交后由有权限的业务人员审核。',
+  ],
+  [
+    '先解释一下物料建档和 BOM 审核的流程',
+    '物料编码已创建表示物料档案已保存；BOM 草稿仍需要业务人员审核。',
+  ],
+])(
+  'a tool-free explanation or outstanding status retains the model reply: %s',
+  async (userPrompt, content) => {
+    client.createChatCompletion.mockResolvedValue({ content, toolCalls: [] });
+
+    const response = await Agent.run({ userPrompt, request: actor });
+
+    expect(response).toEqual({ reply: content, toolUsed: null });
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+    expect(mutations.execute).not.toHaveBeenCalled();
+  }
+);
+
+test('an unquoted historical creation receipt is not a new write in the current answer', async () => {
+  const content = '上次采购申请 PR-HISTORY-001 已创建成功，这是历史草稿回执；本次没有提交或审核。';
+  client.createChatCompletion.mockResolvedValue({ content, toolCalls: [] });
+
+  const response = await Agent.run({
+    userPrompt: '之前那条请购回执是什么意思？',
+    history: [
+      { role: 'user', content: '帮我创建采购申请，TEST-WIRE 15米' },
+      {
+        role: 'assistant',
+        content: '采购申请 PR-HISTORY-001 已创建成功，目前为草稿，待业务审核。',
+      },
+    ],
+    request: actor,
+  });
+
+  expect(response).toEqual({ reply: content, toolUsed: null });
+  expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+  expect(mutations.execute).not.toHaveBeenCalled();
+});
+
+test.each([
+  {
+    label: 'an order query cannot claim a new order without a tool',
+    userPrompt: '查询一下采购订单，有没有逾期的',
+    content: '已创建采购订单 PO-FAKE-NOTOOL-01，并已提交审核。',
+  },
+  {
+    label: 'an order query cannot claim a submitted requisition without a tool',
+    userPrompt: '查询一下采购订单，有没有逾期的',
+    content: '本次已提交采购申请 PR-FAKE-NOTOOL-01。',
+  },
+  {
+    label: 'a material query cannot claim material and BOM creation without a tool',
+    userPrompt: '查询型号 TEST-FG BF01 的物料档案',
+    content: '已新增物料编码 MAT-FAKE-NOTOOL-01，BOM 草稿已创建成功。',
+  },
+  {
+    label: 'an inventory query cannot claim a submitted adjustment without a tool',
+    userPrompt: '查询 TEST-FG 的库存',
+    content: '库存调整单 INV-FAKE-NOTOOL-01 已提交成功。',
+  },
+  {
+    label: 'a workflow explanation cannot hide a current submitted requisition',
+    userPrompt: '采购申请草稿和提交有什么区别？',
+    content: '采购申请已创建代表保存草稿；我已为你提交采购申请 PR-FAKE-NOTOOL-01。',
+  },
+  {
+    label: 'a historical reference cannot hide a current submitted requisition',
+    userPrompt: '核对历史采购申请的状态',
+    content:
+      '上一条“采购申请 PR-HISTORY-001 已创建成功”是历史回执；本次已提交采购申请 PR-FAKE-NOTOOL-01。',
+  },
+])('$label', async ({ userPrompt, content }) => {
+  client.createChatCompletion.mockResolvedValue({ content, toolCalls: [] });
+
+  const response = await Agent.run({ userPrompt, request: actor });
+
+  expect(response.reply).not.toBe(content);
+  expect(response.reply).toMatch(/尚未|未完成|未执行|未创建|未提交/u);
+  expect(response.reply).not.toContain('FAKE-NOTOOL');
+  expect(response.toolUsed).toBeNull();
+  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(
+    client.createChatCompletion.mock.calls[0][0].tools.some(
+      ({ function: definition }) => Agent.TOOLS[definition.name].mutation
+    )
+  ).toBe(false);
+});

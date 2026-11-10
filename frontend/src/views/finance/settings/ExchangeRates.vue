@@ -41,78 +41,77 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>外汇汇率序时台账</strong>
-          <span class="journal-hint">维护各外币与记账本位币换算比率，单击选中行办理业务</span>
+          <TableInteractionHelp content="维护各外币与记账本位币换算比率。单击行选中汇率记录，右上工具栏可快捷删除" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            v-permission="'finance:exchange-rates:update'"
-            type="primary"
-            size="small"
-            :icon="Plus"
-            :disabled="saving || deletingId !== null"
-            @click="openForm"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              v-permission="'finance:exchange-rates:update'"
+              type="primary"
+              size="small"
+              :icon="Plus"
+              :disabled="saving || deletingId !== null"
+              @click="openForm"
+            >
+              新增汇率
+            </el-button>
+            <el-popconfirm
+              v-if="selectedRate"
+              title="确定删除此汇率记录吗？"
+              @confirm="handleDelete(selectedRate.id)"
+            >
+              <template #reference>
+                <el-button
+                  v-permission="'finance:exchange-rates:update'"
+                  type="danger"
+                  plain
+                  size="small"
+                  :icon="Delete"
+                  :loading="deletingId === selectedRate.id"
+                  :disabled="loading || saving || deletingId !== null"
+                >
+                  删除汇率
+                </el-button>
+              </template>
+            </el-popconfirm>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="fetchList"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="fetchList"
+            :loading="loading || saving || deletingId !== null"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            新增汇率
-          </el-button>
-          <el-popconfirm
-            v-if="selectedRate"
-            title="确定删除此汇率记录吗？"
-            @confirm="handleDelete(selectedRate.id)"
-          >
-            <template #reference>
-              <el-button
-                v-permission="'finance:exchange-rates:update'"
-                type="danger"
-                plain
-                size="small"
-                :icon="Delete"
-                :loading="deletingId === selectedRate.id"
-                :disabled="loading || saving || deletingId !== null"
-              >
-                删除汇率
-              </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || saving || deletingId !== null) || busy" @click="fetchList">刷新</el-button>
             </template>
-          </el-popconfirm>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="fetchList"
-          >
-            刷新
-          </el-button>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="fetchList"
-          :loading="loading || saving || deletingId !== null"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || saving || deletingId !== null) || busy" @click="fetchList">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedRate">
+            <span>折算币种：<strong>{{ selectedRate.fromCurrency }} → {{ selectedRate.toCurrency }}</strong></span>
+            <span>汇率：<strong>{{ Number(selectedRate.rate).toFixed(6) }}</strong></span>
+            <span>生效日期：<strong>{{ selectedRate.effectiveDate }}</strong></span>
+            <span>
+              来源：
+              <el-tag size="small" :type="selectedRate.source === 'api' ? 'success' : 'info'">
+                {{ selectedRate.source === 'api' ? '自动获取' : '手工录入' }}
+              </el-tag>
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedRate">
-          <span>折算币种：<strong>{{ selectedRate.fromCurrency }} → {{ selectedRate.toCurrency }}</strong></span>
-          <span>汇率：<strong>{{ Number(selectedRate.rate).toFixed(6) }}</strong></span>
-          <span>生效日期：<strong>{{ selectedRate.effectiveDate }}</strong></span>
-          <span>
-            来源：
-            <el-tag size="small" :type="selectedRate.source === 'api' ? 'success' : 'info'">
-              {{ selectedRate.source === 'api' ? '自动获取' : '手工录入' }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一条汇率记录办理业务</span>
-        <span class="journal-count">共 {{ total }} 条记录</span>
+          <span class="journal-count">共 {{ total }} 条记录</span>
+        </div>
       </div>
 
       <!-- 数据表格（彻底移除可见操作列） -->
@@ -155,7 +154,6 @@
       <div class="journal-totals">
         <span>当前页汇率：<strong>{{ pageTotals.count }} 条</strong></span>
         <span>覆盖币种：<strong>{{ pageTotals.currencyCount }} 种</strong></span>
-        <span class="journal-pagination-note">单击行选中汇率记录，右上工具栏可快捷删除</span>
       </div>
 
       <div class="pagination-container">
@@ -191,6 +189,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

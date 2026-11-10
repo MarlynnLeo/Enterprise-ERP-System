@@ -181,6 +181,7 @@ export function getMobileAiOperationFailure(error) {
 }
 
 export function getMobileAiReceiptState(result) {
+  if (result?.type === 'operation_pending') return { code: 'processing', label: '处理中' }
   if (isMobileAiOperationNotExecuted(result)) return { code: 'failed', label: '未执行' }
   if (result?.operationId && result.success === false && result.transactionCommitted === null) {
     return { code: 'unknown', label: '执行结果待核实' }

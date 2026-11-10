@@ -94,9 +94,9 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>固定资产折旧序时簿</strong>
-          <span class="journal-hint">按期间计算并序时计提固定资产折旧，单击行选中，支持单笔及批量计提</span>
+          <TableInteractionHelp content="按期间计算并序时计提固定资产折旧，单击行选中，支持单笔及批量计提" />
         </div>
-        <div class="journal-actions">
+        <div role="toolbar" aria-label="列表操作" tabindex="0" class="journal-actions">
           <el-button
             type="primary"
             size="small"
@@ -163,34 +163,30 @@
             刷新
           </el-button>
         </div>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedAsset">
-          <span>已选资产：<strong>{{ selectedAsset.assetCode }}</strong></span>
-          <span>名称：<strong>{{ selectedAsset.assetName }}</strong></span>
-          <span>原值：<strong>{{ formatCurrency(selectedAsset.originalValue) }}</strong></span>
-          <span>计提前净值：<strong>{{ formatCurrency(selectedAsset.netValueBefore) }}</strong></span>
-          <span>
-            本期折旧：
-            <strong :class="selectedAsset.depreciationAmount > 0 ? 'text-danger' : ''">
-              {{ formatCurrency(selectedAsset.depreciationAmount) }}
-            </strong>
-          </span>
-          <span>计提后净值：<strong class="text-success">{{ formatCurrency(selectedAsset.netValueAfter) }}</strong></span>
-          <span>
-            状态：
-            <el-tag v-if="selectedAsset.submitted" type="success" size="small" effect="dark">已计提</el-tag>
-            <el-tag v-else :type="selectedAsset.depreciationAmount > 0 ? 'warning' : 'info'" size="small">
-              {{ selectedAsset.depreciationAmount > 0 ? '需计提' : '无需计提' }}
-            </el-tag>
-          </span>
-        </template>
-        <span v-else class="journal-hint">
-          {{ hasDepreciation ? '请从下方表格中选择一项固定资产，或勾选多项进行批量计提' : '请先选择计提年月并点击“计算折旧”' }}
-        </span>
-        <span class="journal-count" v-if="hasDepreciation">共 {{ filteredAssetsList.length }} 项资产</span>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedAsset">
+            <span>已选资产：<strong>{{ selectedAsset.assetCode }}</strong></span>
+            <span>名称：<strong>{{ selectedAsset.assetName }}</strong></span>
+            <span>原值：<strong>{{ formatCurrency(selectedAsset.originalValue) }}</strong></span>
+            <span>计提前净值：<strong>{{ formatCurrency(selectedAsset.netValueBefore) }}</strong></span>
+            <span>
+              本期折旧：
+              <strong :class="selectedAsset.depreciationAmount > 0 ? 'text-danger' : ''">
+                {{ formatCurrency(selectedAsset.depreciationAmount) }}
+              </strong>
+            </span>
+            <span>计提后净值：<strong class="text-success">{{ formatCurrency(selectedAsset.netValueAfter) }}</strong></span>
+            <span>
+              状态：
+              <el-tag v-if="selectedAsset.submitted" type="success" size="small" effect="dark">已计提</el-tag>
+              <el-tag v-else :type="selectedAsset.depreciationAmount > 0 ? 'warning' : 'info'" size="small">
+                {{ selectedAsset.depreciationAmount > 0 ? '需计提' : '无需计提' }}
+              </el-tag>
+            </span>
+          </template>
+          <span v-if="!selectedAsset && !hasDepreciation" class="journal-hint">请先选择计提年月并点击“计算折旧”</span>
+          <span class="journal-count">共 {{ filteredAssetsList.length }} 项资产</span>
+        </div>
       </div>
 
       <div v-if="!hasDepreciation" class="empty-container">
@@ -332,6 +328,7 @@
   </div>
 </template>
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { parseResponseData } from '@/utils/responseParser';
 import { loadAssetCategoryOptions } from './loadAssetCategoryOptions';
 import { formatCurrency, formatLocalMonth } from '@/utils/format'

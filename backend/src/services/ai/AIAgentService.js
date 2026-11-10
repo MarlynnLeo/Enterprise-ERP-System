@@ -1,5 +1,6 @@
 const { logger } = require('../../utils/logger');
 const { randomUUID } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { PermissionUtils } = require('../../utils/authUtils');
 const { desensitizeDataForUser } = require('../../utils/desensitizer');
 const PermissionService = require('../PermissionService');
@@ -7,6 +8,8 @@ const DataScopeService = require('../DataScopeService');
 const UnifiedAIClient = require('./UnifiedAIClient');
 const mutations = require('./AIBusinessMutationService');
 const mutationOperations = require('./AIMutationOperationService');
+const { recoverCloneReference, verifiedCloneReferenceHint } = require('./aiCloneReferenceRecovery');
+const { isTrustedCloneCandidateContinuation } = require('./aiCloneCandidateContinuation');
 const AuditLogService = require('../system/AuditLogService');
 const { getRequestActorLabel } = require('../../utils/userUtils');
 const {
@@ -36,6 +39,9 @@ const {
 } = require('./aiBusinessExecutionFacts');
 const { derivePurchaseShortageFacts } = require('./aiPurchaseShortageFacts');
 const { buildBomConversationContext } = require('./aiBomConversationContext');
+const { hasUnverifiedToolFreeWrite } = require('./aiToolFreeExecutionFacts');
+const { currentDateString } = require('../../utils/dateUtils');
+const { getStatusLabel } = require('../../constants/purchaseConstants');
 
 const MAX_TOOL_CALLS = 4;
 const MAX_BOM_TOOL_CALLS = 10;
@@ -129,12 +135,44 @@ async function readController(modulePath, method, args, request, query = {}) {
       body?.code || body?.errorCode || 'QUERY_FAILED'
     );
   }
-  const data = await desensitizeDataForUser(
-    body.data,
+  let controllerData = body.data;
+  if (modulePath === 'purchase/purchaseRequisitionController' && method === 'getRequisitions') {
+    // The public requisition API keeps both detail aliases for its business pages.
+    // Remove only identical aliases here, before masking can make different prices equal.
+    const compactRequisition = (row) =>
+      Array.isArray(row?.items) &&
+      Array.isArray(row?.materials) &&
+      isDeepStrictEqual(row.items, row.materials)
+        ? Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'materials'))
+        : row;
+    controllerData = Array.isArray(controllerData)
+      ? controllerData.map(compactRequisition)
+      : controllerData && typeof controllerData === 'object'
+        ? Object.fromEntries(
+            Object.entries(controllerData).map(([key, value]) => [
+              key,
+              ['items', 'list'].includes(key) && Array.isArray(value)
+                ? value.map(compactRequisition)
+                : value,
+            ])
+          )
+        : controllerData;
+  }
+  const queriedData = await desensitizeDataForUser(
+    controllerData,
     request.user,
     'view',
     request.userPermissions
   );
+  // The purchase endpoint historically exposes the same page as list and
+  // items. Keep one copy so nested order lines do not double the model input.
+  const data =
+    modulePath === 'purchase/purchaseOrderController' &&
+    method === 'getOrders' &&
+    Array.isArray(queriedData?.list) &&
+    Array.isArray(queriedData?.items)
+      ? Object.fromEntries(Object.entries(queriedData).filter(([key]) => key !== 'items'))
+      : queriedData;
   const pageData = body.pagination || body.data?.pagination || body.data;
   const pagination =
     pageData &&
@@ -151,11 +189,15 @@ async function readController(modulePath, method, args, request, query = {}) {
           totalPages: Math.ceil(Number(pageData.total) / Number(pageData.pageSize)),
         }
       : body.pagination;
+  const purchaseSummary = data?.overdueSummary;
+  const note = purchaseSummary
+    ? `按${purchaseSummary.asOfDate}核对；统计覆盖当前筛选和账号可见范围的全部匹配订单，明细仅展示第${pagination?.page ?? req.query.page}页。${purchaseSummary.criteria || ''}未设置交期的订单无法判断逾期，不能视为按期完成。`
+    : `仅展示当前筛选下第${pagination?.page ?? req.query.page}页，汇总范围以返回数据为准`;
   return {
     success: true,
     data,
     pagination,
-    note: `仅展示当前筛选下第${pagination?.page ?? req.query.page}页，汇总范围以返回数据为准`,
+    note,
   };
 }
 
@@ -291,14 +333,15 @@ const TOOLS = Object.freeze({
     'materials_list'
   ),
   query_inventory_stock: readTool(
-    '查询库存，支持页码和库存状态；默认第一页',
+    '查询库存，支持页码、仓库和库存状态；明确物料编码使用materialCode精确查询，keyword用于名称、规格或编码片段搜索；默认第一页',
     'inventory:stock:view',
     'inventory/inventoryStockController',
     'getStockList',
-    (args) => ({ search: args.keyword || '' }),
+    (args) => ({ search: args.materialCode ? '' : args.keyword || '' }),
     undefined,
     {
       ...dateFields,
+      materialCode: textField('准确完整物料编码；只查询该编码，不包含编码前缀相同的其他物料'),
       stockStatus: { type: 'string', enum: ['normal', 'low', 'zero', 'negative'] },
       locationId: { type: 'integer', minimum: 1 },
     }
@@ -359,16 +402,36 @@ const TOOLS = Object.freeze({
     listFilterFields
   ),
   query_purchase_orders: readTool(
-    '查询采购订单，支持页码、状态和日期；默认第一页',
+    '查询采购订单和逾期未完成情况，支持分页、供应商、状态与下单日期。overdue=true只展示交期早于截止日且未完成/未取消的订单；统计覆盖全部匹配范围，默认返回轻量订单摘要。',
     'purchase:orders:view',
     'purchase/purchaseOrderController',
     'getOrders',
-    undefined,
+    (args) => (args.includeItems === true ? {} : { view: 'summary' }),
     'purchase_orders',
-    listFilterFields
+    {
+      ...listFilterFields,
+      status: textField(
+        '采购状态代码，如approved、partial_received、completed、cancelled；逾期不是状态代码，使用overdue字段'
+      ),
+      supplierId: { type: 'integer', minimum: 1, description: '可选供应商ID' },
+      overdue: {
+        type: 'boolean',
+        description: 'true只查逾期未完成订单；省略或false查询全部并返回逾期统计',
+      },
+      asOfDate: {
+        type: 'string',
+        format: 'date',
+        maxLength: 10,
+        description: '逾期核对截止日 YYYY-MM-DD；未指定时省略，由服务按当前业务日期计算',
+      },
+      includeItems: {
+        type: 'boolean',
+        description: '仅明确查看订单内物料明细时设true，并按准确订单号缩小范围；默认轻量订单摘要',
+      },
+    }
   ),
   query_purchase_requisitions: readTool(
-    '查询采购申请，支持页码、状态和日期；默认第一页',
+    '查询采购申请及每张单据的完整items明细（含真实明细行ID、物料、数量、已采购量、备注、已维护估价和当前物料供应商），支持页码、状态和日期；默认第一页。查看某张申请或刚创建草稿的完整明细时，keyword使用准确申请单号；返回的items已包含整单所有明细，不必再按其中物料编码扩大查询。估价未维护为null，受价格权限控制；分页仅分申请单，不拆分单内明细',
     'purchase:requisitions:view',
     'purchase/purchaseRequisitionController',
     'getRequisitions',
@@ -708,6 +771,45 @@ function cleanAgentReply(text, isToolCallPhase = true) {
   return cleaned.trim();
 }
 
+function hasUnexpectedSummaryToolPlan(response) {
+  if (response?.toolCalls?.length) return true;
+  const content = response?.content;
+  if (typeof content !== 'string') return false;
+  const isDirective = (value) => {
+    if (Array.isArray(value)) return value.some(isDirective);
+    if (!value || typeof value !== 'object') return false;
+    if (Array.isArray(value.tool_calls) && value.tool_calls.length) return true;
+    if (value.function_call && typeof value.function_call === 'object') return true;
+    if (value.type === 'function' && value.function && typeof value.function === 'object')
+      return true;
+    const hasArguments = Object.hasOwn(value, 'arguments') || Object.hasOwn(value, 'args');
+    return (
+      hasArguments &&
+      (typeof value.tool === 'string' ||
+        (typeof value.name === 'string' && Object.hasOwn(TOOLS, value.name)))
+    );
+  };
+  try {
+    return isDirective(JSON.parse(content.trim()));
+  } catch {
+    // A natural response or a Markdown block is not a standalone JSON value.
+  }
+  let foundDirective = false;
+  const outsideJson = content.replace(/```(?:json)?\s*([\s\S]*?)```/giu, (block, raw) => {
+    try {
+      if (isDirective(JSON.parse(raw.trim()))) foundDirective = true;
+      // Business JSON may contain literal protocol examples in record fields.
+      return '';
+    } catch {
+      return block;
+    }
+  });
+  return (
+    foundDirective ||
+    /<[|｜]\s*DSML[|｜]|<\/?(?:tool_call|function_call|invoke|parameter)\b/iu.test(outsideJson)
+  );
+}
+
 const MUTATION_LABELS = Object.freeze({
   clone_material_and_bom: '物料与BOM克隆结果',
   create_material: '物料建档结果',
@@ -821,6 +923,8 @@ function renderBusinessResultFallback(results) {
         markdown += `物料：${data.newMaterial.code} · ${data.newMaterial.name}（${data.newMaterial.specs || '-'}）\n\n`;
       if (data.requisitionNumber) markdown += `申请单号：${data.requisitionNumber}\n\n`;
       if (data.status === 'draft') markdown += '状态：草稿待审核。\n\n';
+      if (data.specificationReview?.message && !markdown.includes(data.specificationReview.message))
+        markdown += `${data.specificationReview.message}\n\n`;
       if (data.oldQuantity !== undefined)
         markdown += `子物料：${data.materialCode} · ${data.materialName}，单台用量 ${data.oldQuantity} → ${data.newQuantity} ${data.unit || ''}。\n\n`;
       if (Array.isArray(data.oldMaterials) && data.oldMaterials.length > 1 && data.newMaterial)
@@ -1047,6 +1151,63 @@ function renderBusinessResultFallback(results) {
         md += `| **${m.code || '-'}** | ${m.name || '-'} | ${m.specs || m.specification || '-'} | ${m.unitName || m.unit || '个'} | ${m.safetyStock ?? 0} | ${m.stockQuantity ?? 0} |\n`;
       }
       parts.push(md);
+    } else if (tool === 'query_purchase_orders') {
+      const data = result?.data || {};
+      const statistics = data.statistics || {};
+      const summary = data.overdueSummary || {};
+      const total = result.pagination?.total ?? data.total ?? items.length;
+      const cell = (value) =>
+        String(value ?? '-')
+          .replace(/\|/g, '\\|')
+          .replace(/\r?\n/g, ' ');
+      let md = `### 采购订单${summary.filteredToOverdue ? '逾期核对' : '查询结果'}\n\n`;
+      if (summary.asOfDate) md += `核对日期：${summary.asOfDate}。\n\n`;
+      if (Number.isSafeInteger(statistics.overdueCount)) {
+        md += `当前筛选和账号可见范围内，逾期未完成订单 **${statistics.overdueCount}** 张`;
+        if (Number.isSafeInteger(statistics.pendingDeliveryOverdueCount)) {
+          md += `；其中未交足 **${statistics.pendingDeliveryOverdueCount}** 张`;
+        }
+        if (Number.isSafeInteger(statistics.receivedButOpenOverdueCount)) {
+          md += `，已交足、待检验或入库结案 **${statistics.receivedButOpenOverdueCount}** 张`;
+        }
+        md += '。\n\n';
+        if (statistics.unknownFulfillmentOverdueCount > 0) {
+          md += `另有 **${statistics.unknownFulfillmentOverdueCount}** 张逾期订单缺少有效明细，交付情况无法判断。\n\n`;
+        }
+        const missingDates =
+          statistics.openMissingDeliveryDateCount ?? statistics.missingDeliveryDateCount;
+        if (missingDates > 0) {
+          md += `还有 **${missingDates}** 张未完成订单未设置交期，无法判断是否逾期。\n\n`;
+        }
+      }
+      md += `本次列表匹配 **${total}** 张，当前页返回 **${items.length}** 张。\n\n`;
+      if (items.length) {
+        md += '| 订单号 | 供应商 | 交期 | 逾期天数 | 交付情况 | 状态 |\n';
+        md += '| :--- | :--- | :--- | ---: | :--- | :--- |\n';
+        const stages = {
+          pending_delivery: '未交足',
+          received_but_open: '已交足，待检验或入库结案',
+          no_items: '缺少明细，交付情况待核对',
+          invalid_items: '明细数量异常，交付情况待核对',
+          completed: '已完成',
+          cancelled: '已取消',
+          awaiting_delivery: '未交足',
+          awaiting_completion: '已交足，待结案',
+          unknown: '缺少有效明细',
+        };
+        for (const order of items.slice(0, 12)) {
+          const stage =
+            stages[order.fulfillmentStage] || order.fulfillmentStage || '请查看订单明细';
+          md += `| ${cell(order.orderNo || order.orderNumber)} | ${cell(order.supplierName)} | ${cell(order.expectedDeliveryDate || order.deliveryDate || '未设置')} | ${cell(order.overdueDays ?? '-')} | ${cell(stage)} | ${cell(getStatusLabel(order.status))} |\n`;
+        }
+        if (items.length > 12) md += '\n表格仅预览当前页前12张，完整当前页见查询回执。\n';
+      } else {
+        md +=
+          total > 0
+            ? '当前页没有记录，可返回前面的有效页查看明细。'
+            : '当前列表没有符合筛选条件的订单。';
+      }
+      parts.push(md);
     } else if (tool === 'query_equipment') {
       if (!items.length) {
         parts.push('### 车间设备台账查询结果\n\n未检索到符合条件的设备记录。');
@@ -1241,6 +1402,103 @@ function untilAborted(work, signal) {
 }
 
 class AIAgentService {
+  static async finishUnsupportedBusinessChange({
+    initial,
+    messages,
+    tools,
+    calls,
+    results,
+    executionReq,
+    requestId,
+    deadline,
+    signal,
+    progress,
+  }) {
+    const envelope = () => (results.length ? executionEnvelope(results) : { toolUsed: null });
+    const incomplete = (content = '') => ({
+      ...envelope(),
+      reply: `本次尚未执行业务操作。${
+        results.some(({ result }) => result.success !== true)
+          ? `\n\n${renderBusinessResultFallback(results)}`
+          : content && !hasUnverifiedBusinessWrite(content) && !hasBusinessToolProtocol(content)
+            ? `\n\n${cleanAgentReply(content, false)}`
+            : '请在对应业务页面核对具体单据并办理。'
+      }`,
+    });
+    const navigations = () =>
+      results.filter(({ result }) => result.success === true && result.type === 'navigation');
+    const completedNavigation = () => ({
+      ...envelope(),
+      reply: navigations()
+        .map(({ result }) => `${result.message}。[前往${result.targetName}](${result.targetRoute})`)
+        .join('\n\n'),
+    });
+    if (results.some(({ result }) => result.success !== true)) return incomplete();
+    if (navigations().length) return completedNavigation();
+    const navigationTool = tools.find((tool) => tool.function.name === 'system_navigation');
+    if (!navigationTool || calls.length >= MAX_TOOL_CALLS || deadline - Date.now() <= 500)
+      return incomplete();
+    if (signal.aborted) throw signal.reason;
+
+    let continuation;
+    try {
+      continuation = await UnifiedAIClient.createChatCompletion({
+        serviceName: 'ERP Agent business navigation',
+        requestId,
+        messages: [
+          ...messages,
+          {
+            role: 'assistant',
+            content: cleanAgentReply(initial.content) || null,
+            ...(calls.length ? { tool_calls: calls } : {}),
+          },
+          ...results.map((item, index) => ({
+            role: 'tool',
+            tool_call_id: calls[index].id,
+            content: JSON.stringify(item.result),
+          })),
+          {
+            role: 'system',
+            content:
+              '用户要求办理业务变更，当前没有该业务的可执行写工具，以上结果只证明已经读取数据，本次业务操作尚未执行。请按用户业务选择system_navigation提供已有页面入口，由工具核验访问权限；不增加额外AI确认，不宣称已经取消、关闭、提交或审核。没有相应入口或确实缺少必要业务信息时简要说明。',
+          },
+        ],
+        tools: [navigationTool],
+        temperature: 0.1,
+        timeoutMs: Math.min(45000, deadline - Date.now()),
+        retries: 2,
+        deadline,
+        signal,
+      });
+    } catch (error) {
+      if (signal.aborted) throw signal.reason;
+      logger.warn('AI 业务页面导航规划未完成', { requestId, code: error.code });
+      return incomplete();
+    }
+    const nextCalls = Array.isArray(continuation.toolCalls) ? continuation.toolCalls : [];
+    if (!nextCalls.length) return incomplete(continuation.content);
+    if (
+      nextCalls.length > MAX_TOOL_CALLS - calls.length ||
+      nextCalls.some((call) => call?.function?.name !== 'system_navigation')
+    )
+      return incomplete();
+    if (progress) progress.calls = [...calls, ...nextCalls];
+    for (const call of nextCalls) {
+      if (signal.aborted || Date.now() >= deadline)
+        throw signal.reason || requestAbortError({ code: 'AI_DEADLINE_EXCEEDED' });
+      let args;
+      try {
+        args = JSON.parse(call.function.arguments);
+      } catch {
+        args = null;
+      }
+      const result = await this.executeTool('system_navigation', args, executionReq);
+      results.push({ tool: 'system_navigation', args, result });
+    }
+    if (results.some(({ result }) => result.success !== true)) return incomplete();
+    return navigations().length ? completedNavigation() : incomplete();
+  }
+
   static async summarizeCommittedBusinessResults({
     messages,
     calls,
@@ -1280,6 +1538,7 @@ class AIAgentService {
               '物料编码、完整型号、参考母件、BOM编号、版本及明细数量必须使用回执原值，不能自行生成编码或改变结果。回执只有已执行的成功操作。\n' +
               'status=draft或approvalStatus=unapproved表示新BOM或请购单尚未审核；可以如实说已创建或已保存草稿，并说明业务审核后生效，不得宣称已审核、已生效或已投产。来源母件BOM已审核和历史回执可以正常描述，但不改变本次新草稿状态。\n' +
               '用户没有明确指定绝对子物料单台用量时，型号米数由后台按参考BOM与同系列可信资料推导；只解释回执中的实际用量和基数，不将型号米数直接写成单台用量。\n' +
+              '回执含specificationReview时，原文保留其message，说明参考电气子件与目标规格仍需业务审核；不能将复制草稿说成已适配或已验证目标电压。\n' +
               '保留实际业务事实，避免重复原始JSON。最终只输出自然中文和必要的Markdown，不输出工具协议、指令、XML、JSON或Emoji。',
           },
           { role: 'assistant', content: null, tool_calls: calls },
@@ -1304,7 +1563,20 @@ class AIAgentService {
         hasConflictingBusinessSummary(reply, results)
       )
         return fallback;
-      return reply;
+      const reviewText = (value) =>
+        value
+          .normalize('NFKC')
+          .replace(/[^\p{L}\p{N}]/gu, '')
+          .toUpperCase();
+      const reviewNotes = writes
+        .map(({ result }) => result.data?.specificationReview?.message)
+        .filter(
+          (message) =>
+            typeof message === 'string' &&
+            message &&
+            !reviewText(reply).includes(reviewText(message))
+        );
+      return reviewNotes.length ? `${reply}\n\n${[...new Set(reviewNotes)].join('\n\n')}` : reply;
     } catch (error) {
       try {
         logger.warn('AI Agent 业务总结未完成，返回原执行回执', {
@@ -1773,6 +2045,10 @@ class AIAgentService {
         executed: false,
       });
     const context = { req, user, userPermissions: permissions, history: req?.history || [] };
+    if (name === 'clone_material_and_bom') {
+      const hint = verifiedCloneReferenceHint(req, args);
+      if (hint) context.cloneReferenceHint = hint;
+    }
     await DataScopeService.attachRequestScope(context);
     try {
       if (req?.signal?.aborted) throw requestAbortError(req.signal.reason);
@@ -1814,7 +2090,16 @@ class AIAgentService {
             ? { transactionCommitted: error.transactionCommitted }
             : {}),
         });
-      logger.error('AI 业务工具执行失败', {
+      const selectingCloneReference =
+        name === 'clone_material_and_bom' &&
+        error.code === 'AMBIGUOUS_MATERIAL' &&
+        error.transactionCommitted === false &&
+        !error.operationId &&
+        error.extra?.referenceSelection?.type === 'voltage_variant_draft';
+      const logFailure = selectingCloneReference
+        ? logger.info.bind(logger)
+        : logger.error.bind(logger);
+      logFailure(selectingCloneReference ? 'AI物料克隆正在核对参考候选' : 'AI 业务工具执行失败', {
         tool: name,
         userId: user.id,
         code: error.code || 'QUERY_FAILED',
@@ -1934,11 +2219,13 @@ class AIAgentService {
     userPrompt,
     history = [],
     bomConversationContext = null,
+    cloneCandidateContinuation = null,
     req,
     request,
     deadline,
     signal,
     progress,
+    onMutationPrepared: notifyPrepared,
     requestId: callerRequestId,
   }) {
     const activeReq = req || request;
@@ -1962,12 +2249,26 @@ class AIAgentService {
       history.reduce((sum, entry) => sum + entry.content.length, 0) > 64000
     )
       throw validationError('对话历史格式或长度无效');
+    const actualUserPrompt = userPrompt.trim();
+    const continuedClone = isTrustedCloneCandidateContinuation(cloneCandidateContinuation, {
+      userPrompt,
+      history,
+      userId: user.id,
+    })
+      ? cloneCandidateContinuation
+      : null;
+    if (continuedClone) userPrompt = continuedClone.businessPrompt;
+    const creationRequested = Boolean(continuedClone) || isMaterialCreateCommand(userPrompt);
     const permissions = await PermissionService.getUserPermissions(user.id, true);
     if (signal.aborted) throw signal.reason;
     const requestedCreationTool = isStandaloneMaterialRequest(userPrompt)
       ? 'create_material'
       : 'clone_material_and_bom';
-    const requestedMutationNames = requestedMutations(userPrompt, history, requestedCreationTool);
+    const requestedMutationNames = continuedClone
+      ? ['clone_material_and_bom']
+      : requestedMutations(userPrompt, history, requestedCreationTool);
+    const unsupportedBusinessChange =
+      !requestedMutationNames.length && !creationRequested && isBusinessMutationCommand(userPrompt);
     const directPurchaseQuantity =
       /(?:不要|无需|無需|别|別|不)\s*(?:再)?\s*(?:按|计算|計算)\s*(?:库存|庫存)?\s*(?:缺口|缺料|不足|安全库存|安全庫存|最低库存|最低庫存)/u.test(
         userPrompt
@@ -1989,8 +2290,9 @@ class AIAgentService {
       history,
       userPrompt: userPrompt.trim(),
       requestId,
-      onMutationPrepared: (operation) => {
+      onMutationPrepared: (operation, connection) => {
         if (progress) progress.activeMutation = operation;
+        return (notifyPrepared || activeReq.onMutationPrepared)?.(operation, connection);
       },
     };
     const creationConstraints = getMaterialCreationConstraints(userPrompt, history);
@@ -2009,6 +2311,8 @@ class AIAgentService {
         content:
           '你是ERP智能业务助手。业务事实通过当前账号授权的查询工具获取；用户明确要求变更时直接调用对应写工具完成操作，不增加额外确认步骤。以工具返回的真实执行结果回答，禁止编造成功。\n' +
           '普通问候、感谢、自我介绍和业务流程解释使用简洁自然回复；历史已创建的编码或BOM不代表当前用户要求再次写入。\n' +
+          `当前业务日期为${currentDateString()}。采购订单逾期可用query_purchase_orders的overdue=true筛选；asOfDate仅在用户指定核对截止日时填写，startDate/endDate表示下单日期，不能代替交期。根据statistics和overdueSummary核对全部范围，区分未交足、已交足待检验/入库、未设置交期，不能凭第一页判断有没有逾期。明确查看某张订单的物料明细时可按准确订单号查询并设includeItems=true。\n` +
+          '查询库存时，用户明确提供完整物料编码则使用query_inventory_stock的materialCode参数，保留全部字符和前导零；keyword用于名称、型号或编码片段搜索。不要把编码前缀相同的其它物料合并到指定编码的库存。\n' +
           '物料和BOM写入必须指定唯一目标编码或完整型号；缺少目标或存在候选歧义时说明所缺信息，禁止猜测或选择全库最近记录。\n' +
           '用户说“加编码/增加物料编码/新建型号”时使用clone_material_and_bom同时建档并复制完整BOM。新规格填newSpecs并保留全部后缀；未提供参考时sourceProductKeyword可省略，由后台自动匹配同系列有效BOM母件。用户明确新增零部件、原材料编码或只建物料档案、不需要BOM时使用create_material，继承参考档案属性；向已有成品BOM加零件时使用add_bom_material。明确要求复制BOM时使用clone_material_and_bom。无需用户补税率、负责人、生产组等非必填信息，不能只查询后宣称无法新增。\n' +
           '指定参考时使用原参考编码或完整型号；不得改用其它母件。新型号包含5M、3M、10M或米数时，后台按参考BOM的用量和基数、同系列可信资料推导线材用量。用户没有明确要求子件的绝对单台用量时省略customQuantity，不能把型号米数直接当作单台用量；明确指定子件绝对单台用量时才填写customMaterialKeyword和customQuantity。向用户解释实际参考母件、生成的编码和复制的BOM。\n' +
@@ -2016,8 +2320,8 @@ class AIAgentService {
           '后续修改BOM时从同一会话上下文定位当前成品，将其编码或完整型号填productKeyword；没有上下文时只询问缺少的目标，不选全库最近物料。\n' +
           '查看或编辑刚创建的BOM草稿，用query_product_bom_details读取当前启用BOM的真实行；query_product_bom_material只用于已审核累计用量，不能用来判断草稿能否编辑。先查看原子件的编码、适用系列和单位，再查询相匹配的新子件；可继续调用查询工具缩小候选。已读明细时把返回bomId填入写工具以修改同一版本。多个原子件都换为同一种新子件时，用replace_bom_material的oldMaterialKeywords一次替换所有原编码，不遗漏任一原子件；没有要求改用量时省略quantity。\n' +
           'BOM写操作和克隆只保存待审核草稿，审核后生效；请购单创建为草稿，删除仅适用于草稿。不得将保存草稿描述为已审核或已投产。\n' +
-          '用户明确要求先查询再变更时，先取得真实数据，再在继续规划阶段调用对应写工具。按缺口创建请购时，后台按同一准确物料编码和单位核实数量；未返回可用数量时仅按授权范围账面库存计算，不宣称已扣预留。没有缺口不创建，不把系列列表或不完整分页当作某物料的全部库存。\n' +
-          '没有对应写工具的销售、库存、生产、检验或财务操作，使用system_navigation带到业务页面，并明确尚未执行；禁止用文字宣称完成。\n' +
+          '创建采购申请时，用户明确给出的申购数量就是草稿数量，库存充足也按指定数量创建待审核草稿，不额外要求允许无缺口创建。用户明确要求先查询再变更时，先取得真实数据，再调用对应写工具。只有用户明确要求按缺口、补足需求或补到安全库存时，才按同一准确物料编码和单位核实库存并计算差额；这种按缺口请购的请求在缺口为0时不创建。未返回可用数量时仅按授权范围账面库存计算，不宣称已扣预留，不把系列列表或不完整分页当作某物料的全部库存。\n' +
+          '取消、关闭、撤销、提交或审核等销售、库存、生产、检验或财务变更，当前没有对应写工具时使用system_navigation提供业务页面入口，并明确尚未执行。先查询单据状态也须继续提供办理入口，不能只返回查询表格或宣称已完成。\n' +
           '查询失败、无权限或数据为空时如实告知。区分局部列表与全量统计，禁止假造单号、业务事实和操作成功。\n' +
           '以简洁中文和Markdown回答，最终答复不输出工具协议、凭据或Emoji。',
       },
@@ -2029,16 +2333,26 @@ class AIAgentService {
             },
           ]
         : []),
+      ...history.map(({ role, content }) => ({ role, content })),
+      ...(continuedClone
+        ? [
+            {
+              role: 'system',
+              content:
+                `用户本句是在选择最近未完成新增任务的参考母件。服务器回执已确认原操作回滚，尚未创建编码或BOM，也不存在提交结果未知的操作。原任务：${JSON.stringify(continuedClone.originalPrompt)}；用户此次选择的真实候选参考编码：${continuedClone.referenceCode}；待新增完整型号：${continuedClone.newSpecs}。\n` +
+                '请继续原新增任务，自己调用clone_material_and_bom；newSpecs使用原完整型号，sourceProductKeyword使用此次明确选择的编码，保留原用户明确指定的新编码、名称及有效定制用量；未指定的新编码由数据库生成。查询只是核验参考资料，不能只查询母件后结束，也不增加额外确认。仍按真实工具回执总结，BOM保持草稿待业务审核。',
+            },
+          ]
+        : []),
       ...(bomConversationContext?.product?.code
         ? [
             {
               role: 'system',
-              content: `当前会话最近已核验的BOM业务对象如下，仅用于理解代词和省略的成品目标，不代表当前请求已执行或新增写入授权；用户本句明确指定其它成品时以本句为准：${JSON.stringify(bomConversationContext)}`,
+              content: `当前会话最近已核验的BOM业务对象如下：${JSON.stringify(bomConversationContext)}。用户本句未明确指定其它成品、且未要求多产品查询或比较时，“这个新编码”“这个BOM”“刚才的成品”等代词指向该对象，只呈现该对象的BOM结果。该对象来自最近的真实查询或变更回执，不代表当前请求已执行或新增写入授权；用户本句明确指定其它成品或多个产品时以本句为准。`,
             },
           ]
         : []),
-      ...history.map(({ role, content }) => ({ role, content })),
-      { role: 'user', content: userPrompt.trim() },
+      { role: 'user', content: actualUserPrompt },
     ];
     if (signal.aborted) throw signal.reason;
     const initial = await UnifiedAIClient.createChatCompletion({
@@ -2054,7 +2368,19 @@ class AIAgentService {
     });
     const calls = Array.isArray(initial.toolCalls) ? initial.toolCalls : [];
     if (!calls.length) {
-      const creationRequested = isMaterialCreateCommand(userPrompt);
+      if (unsupportedBusinessChange)
+        return this.finishUnsupportedBusinessChange({
+          initial,
+          messages,
+          tools,
+          calls,
+          results: progress?.results || [],
+          executionReq,
+          requestId,
+          deadline,
+          signal,
+          progress,
+        });
       const canCreate =
         !creationRequested ||
         PermissionUtils.hasAllPermissions(
@@ -2077,10 +2403,8 @@ class AIAgentService {
         reply = authorized
           ? `业务操作尚未完成。${cleaned && !hasUnverifiedBusinessWrite(cleaned) ? `\n\n${cleaned}` : '请重试本次请求。'}`
           : '当前账号没有本次操作所需的业务权限。';
-      } else if (!creationRequested && isBusinessMutationCommand(userPrompt)) {
-        // Greetings, explanations and quoted historical receipts may mention
-        // completed writes without requesting a new operation in this turn.
-        reply = `本次尚未执行业务操作。${cleaned && !hasUnverifiedBusinessWrite(cleaned) ? `\n\n${cleaned}` : '请到对应业务页面核对单据并办理。'}`;
+      } else if (!creationRequested && hasUnverifiedToolFreeWrite(cleaned, history)) {
+        reply = '本次尚未执行业务操作，未创建或提交单据。';
       }
       return {
         reply,
@@ -2140,7 +2464,34 @@ class AIAgentService {
       results.push({ tool: call.function.name, args, result });
       if (progress) progress.activeMutation = null;
     }
+    await recoverCloneReference({
+      messages,
+      calls,
+      results,
+      executionReq,
+      requestId,
+      deadline,
+      signal,
+      progress,
+      executeTool: (name, args, request) => this.executeTool(name, args, request),
+    });
     let execution = executionEnvelope(results);
+    if (
+      unsupportedBusinessChange &&
+      !results.some(({ tool, result }) => MUTATION_TOOLS.has(tool) && result.executed === true)
+    )
+      return this.finishUnsupportedBusinessChange({
+        initial,
+        messages,
+        tools,
+        calls,
+        results,
+        executionReq,
+        requestId,
+        deadline,
+        signal,
+        progress,
+      });
     if (results.every(({ result }) => result.type === 'navigation')) {
       return {
         ...execution,
@@ -2180,7 +2531,7 @@ class AIAgentService {
           !MUTATION_TOOLS.has(call.function.name) && call.function.name !== 'system_navigation'
       )
     ) {
-      const incomplete = isMaterialCreateCommand(userPrompt)
+      const incomplete = creationRequested
         ? '尚未完成新增操作，请重试新增请求。'
         : '后续业务操作尚未完成，请重试本次请求。';
       if (results.some(({ result }) => !result.success) || results.length >= MAX_TOOL_CALLS) {
@@ -2242,7 +2593,7 @@ class AIAgentService {
       let continuation;
       try {
         continuation = await UnifiedAIClient.createChatCompletion({
-          serviceName: isMaterialCreateCommand(userPrompt)
+          serviceName: creationRequested
             ? 'ERP Agent material creation'
             : 'ERP Agent business planning',
           requestId,
@@ -2261,12 +2612,13 @@ class AIAgentService {
             {
               role: 'system',
               content:
-                isMaterialCreateCommand(userPrompt) &&
-                requestedCreationTool === 'clone_material_and_bom'
+                creationRequested && requestedCreationTool === 'clone_material_and_bom'
                   ? '当前用户明确要求新增型号及物料编码，查询只是资料核验。请调用clone_material_and_bom完成物料建档和完整BOM复制，保留新型号全部后缀。未指定来源时省略sourceProductKeyword，由工具自动匹配母件；有明确参考时保留原参考。此工具已按账号权限提供，不能宣称只能查询或要求额外确认。只有实际缺失或歧义的业务信息才询问，禁止编造新增成功。'
-                  : isMaterialCreateCommand(userPrompt)
+                  : creationRequested
                     ? '用户明确新增零部件、原材料编码或只创建物料档案。请调用create_material完成建档并继承参考属性，保留完整规格和用户提供的字段，不增加额外确认。'
-                    : '用户明确要求查询后继续办理业务。根据以上真实结果和原请求的条件，调用本阶段提供的写工具。用准确物料编码和同一计量单位计算缺口；无缺口不创建，目标歧义或分页不完整不得猜测。保存请购草稿、删除指定草稿或修改BOM仍按原业务审核规则执行，无须额外确认。若不满足条件，说明原因和未执行的操作，禁止编造成功。',
+                    : needsShortageCalculation
+                      ? '用户明确要求按缺口创建采购申请。根据已核实的准确物料编码、单位和库存差额调用本阶段的写工具；无缺口不创建，目标歧义或分页不完整不得猜测。保存请购草稿和删除指定草稿保留原业务审核规则，无须额外确认。若缺少真实业务信息，说明缺少的字段，禁止编造成功。'
+                      : '用户明确要求查询后继续办理业务。根据以上真实结果和用户给出的字段，调用本阶段提供的写工具。创建采购申请时按用户指定的申购数量保存草稿，库存充足也办理，不计算库存差额，不要求允许无缺口创建或额外确认。保存请购草稿、删除指定草稿或修改BOM保留原业务审核规则。只有目标或必填业务字段确实不明确时才询问，禁止编造成功。',
             },
           ],
           tools: phaseMutationNames.map(toolDefinition),
@@ -2301,7 +2653,7 @@ class AIAgentService {
         return {
           ...execution,
           reply: `${renderBusinessResultFallback(results)}\n\n${
-            isMaterialCreateCommand(userPrompt)
+            creationRequested
               ? creationConstraints.length
                 ? '物料查询已完成，尚未完成新增操作：模型未返回建档操作，未创建物料编码或BOM草稿。请重试本次请求。'
                 : '物料查询已完成，尚未完成新增操作。请提供完整新型号；有指定参考时一并提供参考编码。'
@@ -2382,11 +2734,23 @@ class AIAgentService {
         results.push({ tool: call.function.name, args, result });
         if (progress) progress.activeMutation = null;
       }
+      const completedCalls = [...calls, ...nextCalls];
+      await recoverCloneReference({
+        messages,
+        calls: completedCalls,
+        results,
+        executionReq,
+        requestId,
+        deadline,
+        signal,
+        progress,
+        executeTool: (name, args, request) => this.executeTool(name, args, request),
+      });
       return {
         ...executionEnvelope(results),
         reply: await this.summarizeCommittedBusinessResults({
           messages,
-          calls: [...calls, ...nextCalls],
+          calls: completedCalls,
           results,
           requestId,
           deadline,
@@ -2403,6 +2767,7 @@ class AIAgentService {
           '工具调用已经结束，请根据每项工具的success、status、approvalStatus和draftDerived如实总结。\n' +
           '当前总结阶段不再调用工具，并不表示账号只有查询权限；只有工具返回FORBIDDEN才能声称缺少对应业务权限。\n' +
           '请根据上述返回的真实数据，用专业、严谨、清晰的自然中文向用户陈述建档或查询结果。\n' +
+          '【采购订单核对】：若工具返回statistics与overdueSummary，先回答截至核对日期有多少张逾期未完成订单，再区分未交足、已交足待检验/入库及缺少交期或有效明细的情况。统计是当前筛选和账号可见范围全量，表格只是当前页；不得把当前页条数当逾期总数，未设置交期不能描述为按期完成。\n' +
           '【销售订单格式特别要求】：若包含客户销售订单或交付跟踪数据（query_sales_orders），严禁输出大段原始未排版的 JSON，必须使用和 BOM 多级展开一样清晰美观的 Markdown 表格呈现订单信息及订单内部的产品/物料明细（表头包含：序号、物料编码、物料名称、规格型号、订货数量、单位、实时库存、单价、金额）！\n' +
           '【严厉禁令】：\n' +
           '1. 严禁输出任何 <|DSML|...>、<｜DSML｜...>、XML 标签、JSON 指令或工具调用代码！\n' +
@@ -2445,6 +2810,7 @@ class AIAgentService {
     let finalReply = cleanAgentReply(final?.content);
     if (
       !finalReply ||
+      hasUnexpectedSummaryToolPlan(final) ||
       hasUnverifiedBusinessWrite(finalReply) ||
       results.some(({ result }) => !result.success)
     ) {

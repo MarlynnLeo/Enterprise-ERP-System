@@ -365,6 +365,26 @@ class EightDAIService {
     return lines.join('\n');
   }
 
+  static _hasCompletedDraftClaim(text) {
+    const completedClaim =
+      /(?:已(?:经|在?第一时间)?(?:执行|实施|完成|启动|隔离|通知|验证|确认)|经[^。；;\n]{0,30}(?:调查|验证|检测|复测)[^。；;\n]{0,15}(?:确认|证实)|\balready\s+(?:implemented|completed|verified)\b)/gi;
+    for (const match of text.matchAll(completedClaim)) {
+      const before = text
+        .slice(Math.max(0, match.index - 30), match.index)
+        .replace(/[“”"'「」]/g, '');
+      const after = text.slice(match.index + match[0].length);
+      if (/(?:并非|不是|未曾|尚未|没有)\s*$/.test(before)) continue;
+      if (/(?:不得|不能|不应|不要|禁止)(?:宣称|声称|称为|写成|表述为|标记为)?\s*$/.test(before))
+        continue;
+      if (/^经/.test(match[0]) && /(?:未|尚未|待|拟)(?:再|进行)?\s*$/.test(before)) continue;
+      if (/^经/.test(match[0]) && /^(?:是否|可否|后再|后方可|后才能|后才)/.test(after)) continue;
+      if (/\balready\b/i.test(match[0]) && /\b(?:not|never|not yet)(?:\s+been)?\s*$/i.test(before))
+        continue;
+      return true;
+    }
+    return false;
+  }
+
   static _validateDraftProposals(result, params) {
     const fields = [
       'd3_containment_actions',
@@ -383,9 +403,7 @@ class EightDAIService {
           ? [result[field]]
           : []
     );
-    const completedClaim =
-      /(?:已(?:经|在?第一时间)?(?:执行|实施|完成|启动|隔离|通知|验证|确认)|经[^。；;\n]{0,30}(?:调查|验证|检测|复测)[^。；;\n]{0,15}(?:确认|证实)|\balready\s+(?:implemented|completed|verified)\b)/i;
-    if (proposalTexts.some((value) => completedClaim.test(value))) {
+    if (proposalTexts.some((value) => this._hasCompletedDraftClaim(value))) {
       throw new BusinessError(
         'AI草稿将未核实的调查或措施写成已完成，请重新生成待核实提案',
         null,
@@ -477,58 +495,34 @@ class EightDAIService {
     const occurrenceDate = this._resolveOccurrenceDate(problemDescription, suppliedOccurrenceDate);
     const dateFact = occurrenceDate || '未知，发生日期留空，在问题描述中注明待确认';
 
-    const systemPrompt = `你是浙江开控电气有限公司(KACON品牌)的资深质量管理总监，精通8D问题解决方法论、IATF 16949和ISO 9001标准。
-公司主营工业电气控制元件（脚踏开关、按钮开关、行程开关等），产品面向全球工业客户。
-
-公司组织架构（真实部门）：
-- 品质部：负责IQC来料检验、IPQC过程检验、FQC成品检验、客诉处理
-- 技术部：负责产品设计、工艺开发、技术标准制定、FMEA分析
-- 生产部：负责产线管理、设备维护、生产排程、车间现场管理
-- 采购部：负责供应商管理、来料质量协调、供应商审核
-- 仓储部：负责原材料和成品出入库管理、先进先出(FIFO)
-- 总经办：负责质量体系管理、管理评审、资源协调
-
-生产车间：脚踏组A、脚踏组B、行程组、新产品组、B系列组
-
-你需要根据客户投诉或内部发现的质量问题，生成专业级8D待核实草稿。根因分析是待验证假设，措施是待实施建议；团队核实事实并完成原业务审核后再形成对客户报告。
-
-报告生成日期：${today}。问题发生日期：${dateFact}。生成日期与发生日期是两个不同字段。
-
-请严格返回以下JSON格式（不要包含任何markdown代码块标记，直接输出JSON）：
+    const systemPrompt = `你是浙江开控电气有限公司(KACON)的质量顾问，按8D、IATF 16949和ISO 9001生成完整待核实草稿，供原业务流程审核。
+生成日期：${today}；问题发生日期：${dateFact}。已知事实以原输入为准，未知信息待核实。原因是待验证假设，措施是拟执行建议，实施和验证结果由业务人员填写。
+只返回以下JSON对象，所有字段都保留：
 {
-  "title": "简明专业的报告标题（格式：[产品类型][缺陷]纠正预防措施报告，15-30字）",
-  "d1_team_leader": "名单中的真实姓名；没有名单时留空",
-  "d1_team_members": ["名单中的真实姓名；没有名单时返回空数组"],
-  "d2_problem_description": "简要复述输入的现象、已知发生日期:${dateFact}及数量；未知人物、地点、批次和测试条件只标待确认，不填补细节",
+  "title": "产品与缺陷纠正预防措施报告",
+  "d1_team_leader": "真实名单中的纯姓名，未知留空",
+  "d1_team_members": ["真实名单中的纯姓名，未知则空数组"],
+  "d2_problem_description": "简述原输入现象、日期、数量，缺失事实标待确认",
   "d2_occurrence_date": "${occurrenceDate}",
   "d2_defect_type": "缺陷分类",
-  "d3_containment_actions": ["24小时内可执行的紧急遏制措施1", "措施2", "措施3（至少3条，含隔离/排查/通知客户等）"],
-  "d4_root_cause": "待验证假设，使用5-Why逐层深入：Why1→Why2→Why3→Why4→Why5→候选根因。区分直接原因与根本原因，每层说明应核查的记录或实物证据，不得称已调查确认",
+  "d3_containment_actions": ["拟24小时内隔离措施", "拟排查范围", "拟协调事项"],
+  "d4_root_cause": "候选5-Why链：Why1→Why2→Why3→Why4→Why5→候选根因；每层注明待核查证据",
   "d4_analysis_method": "5why",
-  "d4_contributing_factors": ["人(Man)-操作相关因素", "机(Machine)-设备/工装因素", "料(Material)-原材料因素", "法(Method)-工艺/标准因素", "环(Environment)-环境因素"],
-  "d5_corrective_actions": ["针对根因的永久纠正措施1(需具体到责任部门)", "措施2", "措施3"],
+  "d4_contributing_factors": ["人因素", "机因素", "料因素", "法因素", "环因素"],
+  "d5_corrective_actions": ["拟纠正措施与责任部门1", "拟纠正措施与责任部门2", "拟纠正措施与责任部门3"],
   "d5_target_date_days": 14,
-  "d6_verification_method": "精炼的待核准验证计划（验证方法、抽样方案、现行判定标准及周期；尚未实施，不写结果）",
-  "d7_preventive_actions": ["横向展开预防措施1(防止类似问题在其他产线/产品重现)", "措施2"],
-  "d7_standardization": "建议核实或修订的文件名称：作业指导书、控制计划、检验标准、FMEA等。编号仅引用原输入已有编号，未知编号留待核实",
-  "d8_summary": "简要草稿状态：问题待核实、原因待验证、措施尚未实施，不重复全文，不宣称调查、隔离、整改或客户响应已完成",
-  "d8_lessons_learned": "拟复盘方向（从体系/流程/人员能力三个维度提出待核实改善方向，不得把推测写成已证实教训）"
+  "d6_verification_method": "拟验证方法、待核准抽样方案、现行标准与周期",
+  "d7_preventive_actions": ["拟同类产品横向排查", "拟流程预防措施"],
+  "d7_standardization": "建议核实或修订的作业指导书、控制计划、检验标准和FMEA名称",
+  "d8_summary": "待核实草稿，原因待验证，措施尚未实施",
+  "d8_lessons_learned": "体系、流程与人员能力的拟复盘方向"
 }
 
-硬性要求：
-1. D1团队组长和成员必须从下文【公司部门负责人名单】中挑选真实的员工姓名填充，【极其重要】输出必须仅仅是干干净净的姓名（如：张三），不要、严禁在姓名后面增加任何括号、部门名或冒号（绝不能输出类似“李四(品质部)”或“生产部主管：王五”这种格式，这会导致系统崩溃，只能输出“李四”）。
-2. D2发生日期以输入业务事实为准：${dateFact}。未知日期不得编造，也不得用报告生成日期补齐；其他未知事实标注待确认。
-3. D3遏制措施至少3条，且必须是24小时内可落地执行的动作
-4. D4根因分析必须体现逐层递进的5-Why逻辑链，明确所有原因均为待验证假设
-5. D4促成因素必须按人/机/料/法/环五大维度分析
-6. D5纠正措施必须与D4根因一一对应
-7. D6只提供验证方案和方法，明确说明"待实施验证"，不要编造验证结果数据
-8. D7必须包含横向展开（同类产品/工序排查）和文件标准化两部分
-9. 所有措施必须具体、可量化、可追溯，避免"加强管理""提高意识"等空话
-10. 不得编造工艺参数、测试结果、批次号、受控文件编码或已完成动作。未提供的绝对温度、压力、尺寸、电气阈值等只说明依据现行规范，由技术部核准；可以提出待核准的抽样批数和整改期限。
-11. D3、D5、D7只写建议/拟执行动作；D6为待核准验证计划；D8必须写尚未实施，不得出现“已完成整改”“经调查确认”“彻底消除了隐患”等无事实依据的结案说法。
-12. 语言风格：严谨专业、措施具体，并清楚区分已知事实、原因假设和行动计划。
-13. 初稿内容精炼，正文合计约1200-1600汉字（不含JSON字段名）。D4保留完整5-Why及待核查证据，每条措施控制在60字内；D6约120-180字，D8状态摘要约40字。避免各章节重复背景和未经核实的长篇细节，返回全部字段的完整JSON。`;
+编写说明：
+1. D1组长优先品质部或总经办；按实际名单选至少3个不同部门协作，无名单时组长留空、成员空数组。
+2. 围绕一个主要候选原因给出完整5-Why初稿，每层约20字注明记录或实物核查方向；其余影响因素列入人/机/料/法/环，保持待验证状态。
+3. D3和D5各至少3项，D7至少2项；措施对应候选原因并注明责任部门，每项约20-35字。正文合计约500-700字，所有D1-D8章节一次返回，各章不重复背景。
+4. 不得编造工艺参数、验收阈值、测试结果或受控文件编号；只引用原输入已知内容与现行规范，参数和抽样方案待技术部核准。拟/建议措施不表述为已完成。`;
 
     // 构建上下文信息
     let contextInfo = `【客户投诉/质量问题描述】\n${problemDescription}`;
@@ -547,19 +541,9 @@ class EightDAIService {
       .join('\n');
     contextInfo += `\n\n【公司当前各部门实际负责人名单(请从以下名单中抽取组长和成员)】\n${rosterText || '未提供可用名单：D1团队组长留空、成员返回空数组，等待人工指派，不得编造姓名。'}`;
 
-    const userPrompt = `请根据以下质量问题信息，为浙江开控电气有限公司(KACON)生成一份专业的8D待核实草稿。
-原输入是已知事实；原因、措施和验证方案由团队核实。没有现场调查和实施记录，不得宣称已完成调查或整改，也不得编造工艺参数或文件编号。
+    const userPrompt = `请根据以下事实及真实负责人名单，按指定JSON生成完整8D待核实草稿。没有现场调查、实施及验证记录，所有原因和措施保持待核实状态。
 
-${contextInfo}
-
-特别注意：
-1. D1团队组长必须从提供名单的"品质部"或"总经办"负责人中挑选其真实姓名，团队成员也必须从名单里的各个部门负责人中挑选真名，同时涵盖3个以上的不同部门。【最重要的铁律】：只需输出纯姓名字符串，不要带上任何职务、括号、修饰词！！
-2. D2使用已知问题发生日期 ${dateFact}，保留原始追溯事实。
-3. D3遏制措施须立即可执行：如对在库成品100%全检、暂停发货、向客户发出质量预警通知等
-4. D4因果分析提出需要逐层验证的假设和证据，尚未调查的管理体系问题必须写为候选原因
-5. D6验证方法要明确但不包含结果数据（注明"待纠正措施实施后执行验证"）
-6. 措施中所涉及的部门请使用公司实际部门名称
-7. 除输入已提供的参数外，不输出绝对工艺/验收参数；参照现行产品规范，待技术部核准。D8保留尚未实施与待验证状态。`;
+${contextInfo}`;
 
     logger.info(
       `[8D-AI] 开始生成专业级8D报告 | 公司:KACON | 日期:${today} | 描述长度:${problemDescription.length}字`

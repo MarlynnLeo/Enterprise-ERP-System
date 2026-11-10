@@ -235,19 +235,14 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  background: rgba(255, 255, 255, 0.96);
-  border: 1.5px solid rgba(251, 146, 60, 0.45);
-  color: #1e293b;
+  background: var(--color-bg-base, #ffffff);
+  border: 1px solid var(--color-border-base, #e2e8f0);
+  color: var(--color-text-primary, #1e293b);
   padding: 6px 12px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg, 8px);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-  box-shadow:
-    0 10px 24px rgba(15, 23, 42, 0.14),
-    0 2px 8px rgba(251, 146, 60, 0.18);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   animation: bubbleFloating 3.2s ease-in-out infinite;
   transition: all 0.25s ease;
 }
@@ -259,9 +254,10 @@ onBeforeUnmount(() => {
   right: 34px;
   width: 10px;
   height: 10px;
-  background: rgba(255, 255, 255, 0.96);
-  border-right: 1.5px solid rgba(251, 146, 60, 0.45);
-  border-bottom: 1.5px solid rgba(251, 146, 60, 0.45);
+  background: var(--color-bg-base, #ffffff);
+  border-right: 1px solid;
+  border-bottom: 1px solid;
+  border-color: inherit;
   transform: rotate(45deg);
 }
 
@@ -387,14 +383,13 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: rgba(255, 255, 255, 0.95);
-  color: #334155;
+  background: var(--color-bg-base, #ffffff);
+  color: var(--color-text-secondary, #334155);
   font-size: 11px;
   font-weight: 700;
   padding: 2px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(203, 213, 225, 0.85);
-  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.1);
+  border-radius: var(--radius-md, 6px);
+  border: 1px solid var(--color-border-base, #e2e8f0);
   letter-spacing: 0.3px;
   white-space: nowrap;
   transition: all 0.25s ease;
@@ -405,12 +400,10 @@ onBeforeUnmount(() => {
   height: 6px;
   border-radius: 50%;
   background: #10b981;
-  box-shadow: 0 0 6px rgba(16, 185, 129, 0.8);
 }
 
 .badge-dot.is-pulse {
   background: #f59e0b;
-  box-shadow: 0 0 8px #f59e0b;
   animation: dotBlink 0.75s infinite alternate;
 }
 
@@ -443,9 +436,7 @@ onBeforeUnmount(() => {
 }
 
 .cute-pet-copilot-trigger:hover .pet-pod-badge {
-  border-color: rgba(244, 63, 94, 0.45);
-  color: #e11d48;
-  box-shadow: 0 4px 12px rgba(244, 63, 94, 0.2);
+  border-color: var(--color-primary, #2563eb);
 }
 
 .cute-pet-copilot-trigger:hover .pet-float-heart {
@@ -453,10 +444,7 @@ onBeforeUnmount(() => {
 }
 
 .cute-pet-copilot-trigger:hover .pet-speech-bubble {
-  border-color: rgba(244, 63, 94, 0.5);
-  box-shadow:
-    0 10px 26px rgba(15, 23, 42, 0.16),
-    0 2px 12px rgba(244, 63, 94, 0.22);
+  border-color: var(--color-primary, #2563eb);
 }
 
 .cute-pet-copilot-trigger:active .pet-pod-button {

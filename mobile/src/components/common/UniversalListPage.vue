@@ -566,7 +566,7 @@
     align-items: center;
     justify-content: space-around;
     background: var(--bg-secondary);
-    border-radius: 12px;
+    border-radius: var(--radius-md);
     min-height: 74px;
     padding: 12px 8px;
     margin: 8px 0 12px;
@@ -581,7 +581,7 @@
   }
   .stat-num {
     font-size: 1.25rem;
-    font-weight: 800;
+    font-weight: 600;
     color: var(--text-primary);
     &.bg-blue {
       color: var(--ds-blue-text);
@@ -590,13 +590,13 @@
       color: var(--ds-purple-text);
     }
     &.bg-green {
-      color: var(--ds-green-strong);
+      color: var(--ds-green-text);
     }
     &.bg-red {
       color: var(--ds-red-text);
     }
     &.bg-yellow {
-      color: var(--ds-yellow-strong);
+      color: var(--ds-yellow-text);
     }
     &.bg-orange {
       color: var(--ds-orange-text);
@@ -637,7 +637,7 @@
     align-items: center;
     gap: 4px;
     padding: 6px 14px;
-    border-radius: 20px;
+    border-radius: var(--radius-sm);
     background: var(--bg-secondary);
     border: 1.5px solid var(--surface-border);
     white-space: nowrap;
@@ -682,15 +682,14 @@
   .list-card {
     display: flex;
     background: var(--bg-secondary);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     margin-bottom: 8px;
     overflow: hidden;
     border: 1px solid var(--surface-border);
     box-shadow: none;
     transition:
       transform var(--transition-base),
-      border-color var(--transition-base),
-      box-shadow var(--transition-base);
+      border-color var(--transition-base);
     animation: fadeInUp 0.35s ease-out both;
     cursor: pointer;
     &:active {
@@ -714,22 +713,22 @@
     width: 3px;
     flex-shrink: 0;
     &.accent-blue {
-      background: linear-gradient(180deg, var(--ds-blue), var(--ds-blue-strong));
+      background: var(--ds-blue);
     }
     &.accent-green {
-      background: linear-gradient(180deg, var(--ds-green), var(--ds-green-strong));
+      background: var(--ds-green);
     }
     &.accent-yellow {
-      background: linear-gradient(180deg, var(--ds-yellow), var(--ds-yellow-strong));
+      background: var(--ds-yellow);
     }
     &.accent-red {
-      background: linear-gradient(180deg, var(--ds-red), var(--ds-red-strong));
+      background: var(--ds-red);
     }
     &.accent-gray {
-      background: linear-gradient(180deg, var(--ds-gray), var(--ds-gray-strong));
+      background: var(--ds-gray);
     }
     &.accent-purple {
-      background: linear-gradient(180deg, var(--ds-purple), var(--ds-purple-strong));
+      background: var(--ds-purple);
     }
   }
 
@@ -755,7 +754,7 @@
   .item-icon {
     width: 32px;
     height: 32px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -797,7 +796,7 @@
   // 状态标签
   .status-tag {
     padding: 2px 10px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     font-size: 0.625rem;
     font-weight: 700;
     flex-shrink: 0;
@@ -894,13 +893,13 @@
     border-radius: 3px;
     transition: width 0.3s;
     &.fill-good {
-      background: linear-gradient(90deg, var(--ds-green), var(--ds-green-strong));
+      background: var(--ds-green);
     }
     &.fill-medium {
-      background: linear-gradient(90deg, var(--ds-yellow), var(--ds-yellow-strong));
+      background: var(--ds-yellow);
     }
     &.fill-low {
-      background: linear-gradient(90deg, var(--ds-red), var(--ds-red-strong));
+      background: var(--ds-red);
     }
   }
   .progress-text {
@@ -946,7 +945,7 @@
   .skeleton-card {
     display: flex;
     background: var(--bg-secondary);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     overflow: hidden;
     border: 1px solid var(--surface-border);
   }
@@ -964,15 +963,9 @@
   }
   .skeleton-line {
     height: 12px;
-    border-radius: 6px;
-    background: linear-gradient(
-      90deg,
-      var(--bg-tertiary) 25%,
-      var(--bg-secondary, var(--color-bg-hover)) 50%,
-      var(--bg-tertiary) 75%
-    );
-    background-size: 200% 100%;
-    animation: shimmer 1.5s infinite ease-in-out;
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    animation: skeletonPulse 1.5s infinite ease-in-out;
     &.title {
       width: 60%;
       height: 14px;
@@ -984,12 +977,13 @@
       width: 80%;
     }
   }
-  @keyframes shimmer {
-    0% {
-      background-position: 200% 0;
-    }
+  @keyframes skeletonPulse {
+    0%,
     100% {
-      background-position: -200% 0;
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.55;
     }
   }
 </style>

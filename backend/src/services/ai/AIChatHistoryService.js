@@ -7,6 +7,7 @@ const { payloadHash, parseStoredJson, operationError } = require('../../utils/op
 const { releaseTransactionConnection } = require('../../utils/transactionConnection');
 const { logger } = require('../../utils/logger');
 const { BOM_CONTEXT_TOOLS, observeBomConversationContext } = require('./aiBomConversationContext');
+const { deriveCloneCandidateContinuation } = require('./aiCloneCandidateContinuation');
 const PermissionService = require('../PermissionService');
 const DataScopeService = require('../DataScopeService');
 const ScopeGuard = require('../../authorization/ScopeGuard');
@@ -17,6 +18,13 @@ const INTERRUPTED_TEXT = '这条提问的处理已中断，尚未取得最终结
 const PENDING_TIMEOUT_MS = 180000;
 const BOM_CONTEXT_CANDIDATE_BATCH_SIZE = 8;
 const BOM_CONTEXT_CANDIDATE_BATCHES = 4;
+const RETRYABLE_HISTORY_SAVE_ERRORS = new Set([
+  'ECONNRESET',
+  'EPIPE',
+  'ETIMEDOUT',
+  'PROTOCOL_CONNECTION_LOST',
+  'ER_LOCK_DEADLOCK',
+]);
 const BOM_CONTEXT_TOOL_PATTERNS = BOM_CONTEXT_TOOLS.map((tool) => tool.replace(/[!%_]/g, '!$&'));
 const SECRET_FIELDS = new Set([
   'confirmationtoken',
@@ -96,9 +104,28 @@ function operationIds(envelope) {
   ];
 }
 
-function publicHistoryEnvelope(envelope) {
+function linkedOperationIds(row) {
+  const stored = parseStoredJson(row.operation_ids_json);
+  return Array.isArray(stored)
+    ? stored.filter((id) => typeof id === 'string' && UUID.test(id))
+    : [];
+}
+
+function publicHistoryEnvelope(envelope, pending = false) {
   const safe = persistedEnvelope(envelope);
+  delete safe.historySaveCheckpoint;
   const thin = (result) => {
+    if (pending && result?.type === 'operation_recovery' && result.executed !== true) {
+      // Operation GET may terminalize an unexecuted automatic preparation.
+      // Keep that recovery identity private while its original chat is live.
+      return {
+        success: false,
+        executed: false,
+        requiresUserAction: false,
+        type: 'operation_pending',
+        message: '原操作正在处理中，请稍后刷新聊天记录。',
+      };
+    }
     if (
       !result?.operationId ||
       (!result.awaitingConfirmation && result.type !== 'mutation_preview')
@@ -158,7 +185,9 @@ async function expirePending(connection, context, generation, rows) {
       [context.userId, generation, id]
     );
     await connection.query(
-      `UPDATE ai_chat_messages SET request_state = 'failed', content = ?, payload_json = ?,
+      `UPDATE ai_chat_messages SET request_state = 'failed', content = ?,
+       payload_json = CASE WHEN operation_ids_json IS NULL OR operation_ids_json = '[]'
+         THEN ? ELSE payload_json END,
        failed = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND generation = ?
        AND client_message_id = ? AND role = 'assistant' AND request_state = 'pending'`,
       [INTERRUPTED_TEXT, JSON.stringify(failure), context.userId, generation, id]
@@ -176,7 +205,10 @@ async function expirePending(connection, context, generation, rows) {
 }
 
 function message(row, context) {
-  const envelope = publicHistoryEnvelope(parseStoredJson(row.payload_json) || {});
+  const envelope = publicHistoryEnvelope(
+    parseStoredJson(row.payload_json) || {},
+    row.request_state === 'pending'
+  );
   const restricted =
     row.restricted === true ||
     envelope.restricted === true ||
@@ -249,8 +281,12 @@ async function lockedTimeline(userId, work) {
   let discard = false;
   try {
     await connection.beginTransaction();
+    // INSERT IGNORE takes a shared lock on an existing timeline. Two readers
+    // can then deadlock while upgrading that lock to FOR UPDATE. The no-op
+    // upsert acquires the exclusive row lock directly and preserves generation.
     await connection.query(
-      'INSERT IGNORE INTO ai_chat_timelines (user_id, generation) VALUES (?, 1)',
+      `INSERT INTO ai_chat_timelines (user_id, generation) VALUES (?, 1)
+       ON DUPLICATE KEY UPDATE generation = generation`,
       [userId]
     );
     const [[timeline]] = await connection.query(
@@ -332,14 +368,6 @@ async function beginChat(input, context) {
       if (existing.request_hash !== payloadHash(input.message.trim())) {
         throw operationError('同一请求标识不能用于不同提问', 409, 'AI_CHAT_REQUEST_CONFLICT');
       }
-      const expired = await expirePending(connection, context, generation, [existing]);
-      if (existing.request_state === 'pending') {
-        throw operationError(
-          '这条提问仍在处理中，请从历史记录核对结果',
-          409,
-          'AI_CHAT_IN_PROGRESS'
-        );
-      }
       const [[assistant]] = await connection.query(
         `SELECT * FROM ai_chat_messages WHERE user_id = ? AND client_message_id = ?
          AND role = 'assistant'`,
@@ -347,8 +375,23 @@ async function beginChat(input, context) {
       );
       if (!assistant)
         throw operationError('暂时无法取得提问结果', 503, 'AI_CHAT_RESULT_UNAVAILABLE');
+      const expired = await expirePending(connection, context, generation, [existing, assistant]);
+      const recovered = await repairOperationRows([assistant], context, connection);
+      if (recovered.has(input.clientMessageId)) existing.request_state = 'completed';
+      if (existing.request_state === 'pending') {
+        throw operationError(
+          '这条提问仍在处理中，请从历史记录核对结果',
+          409,
+          'AI_CHAT_IN_PROGRESS'
+        );
+      }
       if (existing.request_state === 'failed') {
-        const failure = parseStoredJson(assistant.payload_json)?.failure || {};
+        const savedEnvelope = parseStoredJson(assistant.payload_json) || {};
+        const failure =
+          savedEnvelope.failure ||
+          (savedEnvelope.historySaveCheckpoint
+            ? { statusCode: 409, code: 'AI_CHAT_INTERRUPTED' }
+            : {});
         if (expired) {
           // Return from the transaction so the interrupted state is committed
           // before the caller receives its error response.
@@ -368,18 +411,36 @@ async function beginChat(input, context) {
       }
       // A confirmation may have committed while its history projection was
       // unavailable. Replays must use that durable receipt just like GET history.
-      await repairOperationRows([assistant], context, connection);
       return { replay: replayEnvelope(existing, assistant, context, generation) };
     }
     const [previous] = await connection.query(
       `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
-       AND request_state IN ('completed', 'imported') AND failed = 0
+       AND request_state IN ('completed', 'imported', 'pending', 'failed')
        ORDER BY created_at DESC, id DESC LIMIT 40`,
       [context.userId, generation]
     );
+    await expirePending(connection, context, generation, previous);
     await repairOperationRows(previous, context, connection);
-    const projectedPrevious = previous.map((row) => message(row, context)).reverse();
-    const visiblePrevious = projectedPrevious.filter((item) => !item.restricted && item.content);
+    const projectedPrevious = previous
+      .filter((row) => ['completed', 'imported'].includes(row.request_state) && !row.failed)
+      .map((row) => message(row, context))
+      .reverse();
+    const visiblePrevious = projectedPrevious.filter(
+      (item) => !item.restricted && !item.pending && !item.failed && item.content
+    );
+    const cloneCandidateContinuation = deriveCloneCandidateContinuation(
+      input.message,
+      previous
+        .slice(0, 2)
+        .reverse()
+        .map((row) => ({
+          ...message(row, context),
+          userId: row.user_id,
+          generation: row.generation,
+          requestState: row.request_state,
+        })),
+      { userId: context.userId, generation }
+    );
     const history = visiblePrevious
       .slice(-6)
       .map((item) => ({ role: item.role, content: item.content.slice(0, 8000) }));
@@ -411,14 +472,87 @@ async function beginChat(input, context) {
         ]
       );
     }
-    return { generation, history, bomConversationContext };
+    return {
+      generation,
+      history,
+      bomConversationContext,
+      ...(cloneCandidateContinuation ? { cloneCandidateContinuation } : {}),
+    };
   });
 }
 
-async function finishChat(input, started, context, envelope, failure = null) {
-  const safeEnvelope = persistedEnvelope(envelope);
+async function checkpointChatOperation(input, started, context, operation, connection) {
+  if (!UUID.test(operation?.operationId || '') || typeof operation?.tool !== 'string')
+    throw operationError('操作回执标识无效', 503, 'AI_CHAT_CHECKPOINT_FAILED');
+  // Share prepare's transaction: the operation and its chat reference commit
+  // together. No second pool connection or timeline lock is acquired here.
+  const [[row]] = await connection.query(
+    `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+     AND client_message_id = ? AND role = 'assistant' AND request_state = 'pending' FOR UPDATE`,
+    [context.userId, started.generation, input.clientMessageId]
+  );
+  if (!row)
+    throw operationError('该提问已结束或历史已清空，未执行新操作', 409, 'AI_HISTORY_CLEARED');
+  const envelope = parseStoredJson(row.payload_json) || {};
+  const items = results(envelope);
+  if (!operationIds(envelope).includes(operation.operationId)) {
+    items.push({
+      tool: operation.tool,
+      result: {
+        operationId: operation.operationId,
+        type: 'operation_recovery',
+        success: false,
+        executed: false,
+        requiresUserAction: false,
+        transactionCommitted: null,
+        message: '原操作正在处理中，重新打开聊天可读取原执行回执。',
+      },
+    });
+  }
+  const checkpoint = {
+    reply: row.content,
+    toolUsed: [...new Set(items.map((item) => item.tool))].join(', '),
+    toolResult: items,
+    historySaveCheckpoint: true,
+  };
+  await connection.query(
+    `UPDATE ai_chat_messages SET payload_json = ?, operation_ids_json = ?, business_result = 1,
+     updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND generation = ?
+     AND request_state = 'pending'`,
+    [
+      JSON.stringify(checkpoint),
+      JSON.stringify(operationIds(checkpoint)),
+      row.id,
+      context.userId,
+      started.generation,
+    ]
+  );
+}
+
+async function writeChatResult(input, started, context, envelope, failure = null) {
+  let safeEnvelope = persistedEnvelope(envelope);
   return lockedTimeline(context.userId, async (connection, generation) => {
     if (generation !== started.generation) return { cleared: true, generation };
+    const [[assistant]] = await connection.query(
+      `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+       AND client_message_id = ? AND role = 'assistant' FOR UPDATE`,
+      [context.userId, generation, input.clientMessageId]
+    );
+    const checkpoint = parseStoredJson(assistant?.payload_json) || {};
+    const returnedIds = new Set(operationIds(safeEnvelope));
+    const missing = results(checkpoint).filter(
+      (item) =>
+        UUID.test(item?.result?.operationId || '') && !returnedIds.has(item.result.operationId)
+    );
+    if (missing.length) {
+      const items = [...results(safeEnvelope), ...missing];
+      safeEnvelope = {
+        ...safeEnvelope,
+        toolUsed: [...new Set(items.map((item) => item.tool))].join(', '),
+        toolResult: items,
+      };
+    }
+    if (failure && checkpoint.historySaveCheckpoint) safeEnvelope.historySaveCheckpoint = true;
     await connection.query(
       `UPDATE ai_chat_messages SET request_state = ?, updated_at = CURRENT_TIMESTAMP
        WHERE user_id = ? AND generation = ? AND client_message_id = ? AND role = 'user'`,
@@ -448,6 +582,24 @@ async function finishChat(input, started, context, envelope, failure = null) {
     );
     return { rows, generation };
   });
+}
+
+async function finishChat(input, started, context, envelope, failure = null) {
+  const saveStartedAt = Date.now();
+  try {
+    return await writeChatResult(input, started, context, envelope, failure);
+  } catch (error) {
+    if (!RETRYABLE_HISTORY_SAVE_ERRORS.has(error.code) || Date.now() - saveStartedAt >= 5000)
+      throw error;
+    // Only replay the history projection of the completed execution. Its UUID
+    // and generation are unchanged; the model and business writer never rerun.
+    logger.warn('AI历史保存暂时失败，重试保存原结果', {
+      code: error.code,
+      userId: context.userId,
+      clientMessageId: input.clientMessageId,
+    });
+    return writeChatResult(input, started, context, envelope, failure);
+  }
 }
 
 function changedOperation(envelope, id, replacement) {
@@ -560,8 +712,9 @@ async function importedOperation(id, request, context) {
 }
 
 async function repairOperationRows(rows, context, connection) {
-  const ids = [...new Set(rows.flatMap((row) => parseStoredJson(row.operation_ids_json) || []))];
-  if (!ids.length) return;
+  const recovered = new Set();
+  const ids = [...new Set(rows.flatMap(linkedOperationIds))];
+  if (!ids.length) return recovered;
   const [records] = await connection.query(
     "SELECT * FROM ai_operations WHERE user_id = ? AND id IN (?) AND status IN ('pending', 'completed')",
     [context.userId, ids]
@@ -578,18 +731,60 @@ async function repairOperationRows(rows, context, connection) {
   for (const row of rows) {
     let envelope = parseStoredJson(row.payload_json) || {};
     let changed = false;
-    for (const id of operationIds(envelope)) {
+    const linkedIds = [...new Set([...linkedOperationIds(row), ...operationIds(envelope)])];
+    for (const id of linkedIds) {
       if (!byId.has(id)) continue;
       const latest = await readableOperation(byId.get(id), context.request, context, connection);
       if (latest.restricted) {
         row.restricted = true;
         continue;
       }
-      const replacement = changedOperation(envelope, id, latest);
+      let replacement = changedOperation(envelope, id, latest);
+      if (!replacement && envelope.historySaveCheckpoint) {
+        const items = [...results(envelope), ...results(latest)];
+        replacement = {
+          ...envelope,
+          toolUsed: [...new Set(items.map((item) => item.tool))].join(', '),
+          toolResult: items,
+          reply: require('./AIAgentService').renderBusinessResultFallback(items),
+        };
+      }
       if (replacement && JSON.stringify(replacement) !== JSON.stringify(envelope)) {
         envelope = replacement;
         changed = true;
       }
+    }
+    if (
+      envelope.historySaveCheckpoint &&
+      row.client_message_id &&
+      row.request_state === 'failed' &&
+      !row.restricted &&
+      row.authorization_hash === context.hash &&
+      linkedIds.every((id) => byId.get(id)?.status === 'completed')
+    ) {
+      // A live multi-tool chat remains pending. Only an interrupted chat whose
+      // linked operations are all terminal may be replayed without a new model
+      // call. This recovers known receipts, not an unrecorded model plan.
+      delete envelope.historySaveCheckpoint;
+      delete envelope.failed;
+      delete envelope.failure;
+      envelope.reply = `这条提问的完整回复未保存，已恢复原操作回执。\n\n${envelope.reply || ''}`;
+      await connection.query(
+        `UPDATE ai_chat_messages SET request_state = 'completed', failed = 0,
+         updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND generation = ?
+         AND client_message_id = ? AND request_state IN ('pending', 'failed')`,
+        [context.userId, row.generation, row.client_message_id]
+      );
+      row.request_state = 'completed';
+      row.failed = 0;
+      recovered.add(row.client_message_id);
+      for (const related of rows) {
+        if (related.client_message_id === row.client_message_id) {
+          related.request_state = 'completed';
+          related.failed = 0;
+        }
+      }
+      changed = true;
     }
     if (!changed) continue;
     row.content = envelope.reply || row.content;
@@ -608,6 +803,7 @@ async function repairOperationRows(rows, context, connection) {
       ]
     );
   }
+  return recovered;
 }
 
 class AIChatHistoryService {
@@ -633,8 +829,13 @@ class AIChatHistoryService {
         userPrompt: acceptedInput.message,
         history: started.history,
         bomConversationContext: started.bomConversationContext,
+        ...(started.cloneCandidateContinuation
+          ? { cloneCandidateContinuation: started.cloneCandidateContinuation }
+          : {}),
         req: request,
         request,
+        onMutationPrepared: (operation, connection) =>
+          checkpointChatOperation(acceptedInput, started, context, operation, connection),
       });
     } catch (error) {
       const publicMessage =
@@ -653,7 +854,27 @@ class AIChatHistoryService {
       }
       throw error;
     }
-    const finished = await finishChat(acceptedInput, started, context, envelope);
+    let finished;
+    try {
+      finished = await finishChat(acceptedInput, started, context, envelope);
+    } catch (storageError) {
+      // A failed history projection is not an upstream model failure. Keep the
+      // original operation identity so the client recovers instead of repeating
+      // an already committed business write.
+      storageError.historyProjectionFailed = true;
+      storageError.statusCode = 503;
+      const ids = operationIds(envelope);
+      storageError.historyOperationCheckpoint = ids.length > 0;
+      if (ids.length === 1) {
+        storageError.operationId = ids[0];
+        const receipt = results(envelope).find(
+          (item) => item?.result?.operationId === ids[0]
+        )?.result;
+        storageError.transactionCommitted =
+          receipt?.executed === true ? true : (receipt?.transactionCommitted ?? null);
+      }
+      throw storageError;
+    }
     if (finished.cleared) {
       throw operationError('该提问所属的历史已清空，旧结果未重新保存', 409, 'AI_HISTORY_CLEARED');
     }

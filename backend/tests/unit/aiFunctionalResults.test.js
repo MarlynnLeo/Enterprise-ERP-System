@@ -80,6 +80,59 @@ test('a failed model summary preserves actual camelCase material stock and units
   expect(result.reply).toContain('| 个 | 5 | 42 |');
 });
 
+test.each([
+  ['{"name":"query_materials","arguments":{"keyword":"PART"}}', []],
+  ['```json\n{"tool":"query_materials","arguments":{"keyword":"PART"}}\n```', []],
+  ['{"function_call":{"name":"query_materials","arguments":"{}"}}', []],
+  ['{"tool_calls":[{"type":"function","function":{"name":"query_materials","arguments":"{}"}}]}', []],
+  ['{"type":"function","function":{"name":"query_materials","arguments":"{}"}}', []],
+  ['[{"name":"query_materials","arguments":{"keyword":"PART"}}]', []],
+  ['查询结果。<｜DSML｜invoke name="query_materials">协议</｜DSML｜invoke>', []],
+  ['查询结果。<tool_call>{"name":"query_materials"}</tool_call>', []],
+  ['查询结果。<invoke name="query_materials"><parameter name="keyword">PART</parameter></invoke>', []],
+  ['库存是 42 个。', selectTool('query_materials', { keyword: 'PART' }).toolCalls],
+])('a query summary cannot return another tool plan: %s', async (content, toolCalls) => {
+  materialController.getAllMaterials.mockImplementation(async (_req, res) =>
+    res.json({
+      success: true,
+      data: [{ code: 'PART', name: '零件', specs: 'S1', unitName: '个', stockQuantity: 42 }],
+      pagination: { total: 1, page: 1, pageSize: 8 },
+    })
+  );
+  client.createChatCompletion
+    .mockResolvedValueOnce(selectTool('query_materials', { keyword: 'PART' }))
+    .mockResolvedValueOnce({ content, toolCalls });
+
+  const result = await Agent.run({ userPrompt: '查询 PART 的库存', request: actor });
+
+  expect(result.reply).toBe(fallback('query_materials', result.toolResult));
+  expect(result.toolResult.data[0]).toMatchObject({ code: 'PART', stockQuantity: 42 });
+  expect(materialController.getAllMaterials).toHaveBeenCalledTimes(1);
+  expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  '{"name":"零件","stockQuantity":42}',
+  '[{"code":"PART","stockQuantity":42}]',
+  '原始业务数据：\n```json\n{"name":"零件","stockQuantity":42}\n```',
+  '{"tool":"电动扳手","stockQuantity":42}',
+  '{"name":"零件","description":"供应商原始字段 <parameter>","stockQuantity":42}',
+  '原始业务数据：\n```json\n{"name":"零件","description":"供应商原始字段 <invoke>","stockQuantity":42}\n```',
+])('a legitimate business JSON query summary is retained: %s', async (content) => {
+  materialController.getAllMaterials.mockImplementation(async (_req, res) =>
+    res.json({ success: true, data: [{ code: 'PART', name: '零件', stockQuantity: 42 }] })
+  );
+  client.createChatCompletion
+    .mockResolvedValueOnce(selectTool('query_materials', { keyword: 'PART' }))
+    .mockResolvedValueOnce({ content, toolCalls: [] });
+
+  const result = await Agent.run({ userPrompt: '查询 PART 库存，返回原始 JSON', request: actor });
+
+  expect(result.reply).toBe(content);
+  expect(result.toolResult.data[0]).toMatchObject({ code: 'PART', stockQuantity: 42 });
+  expect(materialController.getAllMaterials).toHaveBeenCalledTimes(1);
+});
+
 test('equipment summaries retain the responsible person', () => {
   expect(
     fallback('query_equipment', {
@@ -130,7 +183,7 @@ test.each([
   ],
 ])('%s summaries use business document numbers before database IDs', (tool, row, number) => {
   const reply = fallback(tool, { success: true, data: { list: [row] } });
-  expect(reply).toContain(`**${number}**`);
+  expect(reply).toContain(tool === 'query_purchase_orders' ? `| ${number} |` : `**${number}**`);
   expect(reply).not.toContain('**91**');
   for (const value of [
     row.supplierName,
@@ -143,6 +196,21 @@ test.each([
     if (value) expect(reply).toContain(value);
   }
   if (row.qualifiedQuantity === 0) expect(reply).toContain('| 0 |');
+});
+
+test.each([
+  [{ orderNo: 'PO-CURRENT', orderNumber: 'PO-ALIAS' }, 'PO-CURRENT'],
+  [{ orderNumber: 'PO-LEGACY' }, 'PO-LEGACY'],
+  [{}, '-'],
+])('purchase order fallback uses business number fields without substituting a database ID: %j', (fields, number) => {
+  const reply = fallback('query_purchase_orders', {
+    success: true,
+    data: { list: [{ id: 91, ...fields, supplierName: '供货商' }] },
+  });
+
+  expect(reply).toContain(`| ${number} | 供货商 |`);
+  expect(reply).not.toContain('| 91 |');
+  if (fields.orderNo && fields.orderNumber) expect(reply).not.toContain(fields.orderNumber);
 });
 
 test('masked sales totals and line prices remain masked in fallback replies', () => {

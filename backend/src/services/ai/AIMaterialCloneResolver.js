@@ -3,6 +3,10 @@ const { operationError } = require('../../utils/operationIdentity');
 const { normalizeId } = require('../../utils/safeParseId');
 const { nextCategoryCode } = require('../materialCodeService');
 const { parseBomQuantity } = require('../../utils/bomQuantity');
+const {
+  getElectricalModelFeatures,
+  hasElectricalVoltageToken,
+} = require('./aiMaterialModelFeatures');
 
 function invalid(message, code = 'VALIDATION_ERROR', extra = {}, status = 400) {
   const error = operationError(message, status, code);
@@ -24,7 +28,8 @@ const normalizedSpecs = (value) =>
     .replace(/\s+/g, ' ')
     .toUpperCase();
 function modelCore(value) {
-  let core = normalizedSpecs(value).split(/\s+/)[0];
+  const electrical = getElectricalModelFeatures(value);
+  let core = normalizedSpecs(electrical ? electrical.model : value).split(/\s+/)[0];
   const suffix =
     /(?:\([^)]*\)|[-_](?:YA|HD\d+|JH\d+|BF\d+|\d+(?:\.\d+)?(?:M|米)|Z|HQ|BR|PS|MS|SHKJ|BSD|MZ))$/;
   while (suffix.test(core)) {
@@ -42,6 +47,15 @@ function modelCores(value) {
   const cores = [core];
   const suffix = /(?:SHKJ|BSD|MZ|YA|HQ|BR|PS|MS|BF\d+|HD\d+|JH\d+|\d+(?:\.\d+)?(?:M|W|米)|Z)$/;
   while (suffix.test(core)) {
+    const matchedSuffix = core.match(suffix);
+    // A separated numeric W segment can be the model itself (K25-17W).
+    // Compact features such as HRF-HD62YB2W still retain their interpretation.
+    if (
+      /^\d+(?:\.\d+)?W$/.test(matchedSuffix[0]) &&
+      core[matchedSuffix.index - 1] &&
+      !/[A-Z0-9]/.test(core[matchedSuffix.index - 1])
+    )
+      break;
     const base = core.replace(suffix, '').replace(/[-_]+$/, '');
     // Only add an interpretation with a retained numeric model identity.
     // The entire terminal number is consumed: SW2002W cannot become SW200,
@@ -82,10 +96,22 @@ function belongsToFamily(target, candidate) {
 // Keep the original model features, while requiring a real family relationship.
 // A plain family mother takes precedence over a different customer's suffix.
 function scoreMotherProduct(targetSpecs, material) {
-  const target = normalizedSpecs(targetSpecs);
-  const source = normalizedSpecs(material?.specs);
-  if (!belongsToFamily(target, source)) return -1;
-  if (target === source) return 10000;
+  const targetFull = normalizedSpecs(targetSpecs);
+  const sourceFull = normalizedSpecs(material?.specs);
+  if (!belongsToFamily(targetFull, sourceFull)) return -1;
+  if (targetFull === sourceFull) return 10000;
+  const targetElectrical = getElectricalModelFeatures(targetFull);
+  const sourceElectrical = getElectricalModelFeatures(sourceFull);
+  const target = targetElectrical ? targetElectrical.model : targetFull;
+  const source = sourceElectrical ? sourceElectrical.model : sourceFull;
+  if (
+    targetElectrical &&
+    sourceElectrical &&
+    target === source &&
+    targetElectrical.supply === sourceElectrical.supply &&
+    targetElectrical.voltage === sourceElectrical.voltage
+  )
+    return 10000;
   const ignored = /^(YA|HD\d+|JH\d+|BF\d+|\d+(?:\.\d+)?M|\d+(?:\.\d+)?米|Z|HQ|BR|PS|MS|SHKJ)$/i;
   const tokens = target.split(/[\s\-_/]+/).filter((token) => token && !ignored.test(token));
   const sourceTokens = source.split(/[\s\-_/]+/).filter(Boolean);
@@ -99,6 +125,12 @@ function scoreMotherProduct(targetSpecs, material) {
   }
   score -= Math.abs(target.length - source.length) * 2;
   if (/开关|成品/.test(material?.name || '')) score += 100;
+  // Customer variants retain their base product category. Give KTC-50 BSD
+  // the same category preference as KTC-50 so its matching customer BOM can
+  // win; covers and bases in a component category still receive no preference.
+  // modelCore retains the complete numeric model identity, including KTC-500.
+  if (sourceFull && normalizedSpecs(material?.category_name) === modelCore(sourceFull))
+    score += 400;
   const remainder = target.slice(source.length);
   // A complete numeric mother also applies when its compact letter feature
   // precedes more suffixes: HRF-HD62YB2 + W BF901 or WBF901. The family check
@@ -111,6 +143,15 @@ function scoreMotherProduct(targetSpecs, material) {
       modelCores(target).includes(modelCore(source)))
   )
     score += 300;
+  if (targetElectrical) {
+    // Preserve the complete model, including colour/customer features, before
+    // considering supply and an exact voltage. Voltage distance has no score.
+    if (target === source) score += 4000;
+    if (sourceElectrical?.supply === targetElectrical.supply) {
+      score += 1000;
+      if (sourceElectrical.voltage === targetElectrical.voltage) score += 2000;
+    }
+  }
   return score;
 }
 
@@ -126,23 +167,117 @@ function locationScope(context) {
     : { sql: ' AND 1 = 0', params: [] };
 }
 
-function ambiguity(keyword, candidates) {
+function ambiguity(keyword, candidates, extra = {}) {
   invalid(`参考型号【${keyword}】存在同等候选，请提供参考物料编码`, 'AMBIGUOUS_MATERIAL', {
     candidates: candidates
       .slice(0, 15)
       .map(({ id, code, name, specs }) => ({ id, code, name, specs })),
+    ...(candidates.length > 15 ? { hasMoreCandidates: true } : {}),
+    ...extra,
   });
+}
+
+async function voltageVariantReferenceSelection(targetSpecs, candidates, context) {
+  const target = getElectricalModelFeatures(targetSpecs);
+  if (!target?.model || candidates.length < 2 || candidates.length > 15) return null;
+  const features = candidates.map((candidate) => getElectricalModelFeatures(candidate.specs));
+  if (
+    features.some(
+      (feature) =>
+        !feature ||
+        feature.model !== target.model ||
+        feature.supply !== target.supply ||
+        feature.voltage === target.voltage
+    ) ||
+    new Set(features.map((feature) => feature.voltage)).size !== candidates.length ||
+    new Set(candidates.map((candidate) => normalizedSpecs(candidate.specs))).size !==
+      candidates.length
+  )
+    return null;
+  const requiredAttributes = [
+    'name',
+    'category_id',
+    'unit_id',
+    'material_source_id',
+    'material_type',
+  ];
+  const sameAttributes = [
+    ...requiredAttributes,
+    'category_name',
+    'product_category_id',
+    'unit_name',
+    'color_code',
+  ];
+  if (
+    candidates.some(
+      (candidate) =>
+        normalizeId(candidate.id) === null ||
+        normalizeId(candidate.bom_id) === null ||
+        requiredAttributes.some(
+          (field) => !Object.prototype.hasOwnProperty.call(candidate, field)
+        ) ||
+        sameAttributes.some((field) => candidate[field] !== candidates[0][field])
+    )
+  )
+    return null;
+  const selected = candidates.slice(0, 15);
+  const bomIds = selected.map((candidate) => normalizeId(candidate.bom_id));
+  if (new Set(bomIds).size !== selected.length) return null;
+  const connection = connectionFrom(context);
+  const [details] = await connection.query(
+    'SELECT bd.*, m.code AS material_code, m.name AS material_name, ' +
+      'm.specs AS material_specs, u.name AS unit_name ' +
+      'FROM bom_details bd LEFT JOIN materials m ON m.id = bd.material_id ' +
+      'LEFT JOIN units u ON u.id = bd.unit_id ' +
+      'WHERE bd.bom_id IN (' +
+      bomIds.map(() => '?').join(',') +
+      ') ORDER BY bd.bom_id, bd.level, bd.id FOR SHARE',
+    bomIds
+  );
+  return {
+    type: 'voltage_variant_draft',
+    targetSpecs: String(targetSpecs ?? ''),
+    candidates: selected.map((candidate) => {
+      const bomId = normalizeId(candidate.bom_id);
+      const lines = details.filter((detail) => normalizeId(detail.bom_id) === bomId);
+      return {
+        id: normalizeId(candidate.id),
+        code: candidate.code,
+        name: candidate.name,
+        specs: candidate.specs,
+        bomId,
+        detailsCount: lines.length,
+        voltageComponents: lines
+          .filter((detail) =>
+            hasElectricalVoltageToken(
+              String(detail.material_name ?? '') + ' ' + String(detail.material_specs ?? '')
+            )
+          )
+          .map((detail) => ({
+            materialId: normalizeId(detail.material_id),
+            code: detail.material_code ?? '',
+            name: detail.material_name ?? '',
+            specs: detail.material_specs ?? '',
+            quantity: detail.quantity,
+            baseQuantity: detail.base_quantity ?? 1,
+            unit: detail.unit_name ?? '',
+            refBomId: normalizeId(detail.ref_bom_id),
+          })),
+      };
+    }),
+  };
 }
 
 async function findBestMotherProduct(targetSpecs, context) {
   const connection = connectionFrom(context);
   const scope = locationScope(context);
   const [rows] = await connection.query(
-    `SELECT m.*, u.name AS unit_name, bm.id AS bom_id
+    `SELECT m.*, u.name AS unit_name, bm.id AS bom_id, c.name AS category_name
      FROM materials m
      JOIN bom_masters bm ON bm.product_id = m.id
        AND bm.deleted_at IS NULL AND bm.approved_by IS NOT NULL
      LEFT JOIN units u ON u.id = m.unit_id AND u.status = 1 AND u.deleted_at IS NULL
+     LEFT JOIN categories c ON c.id = m.category_id AND c.status = 1 AND c.deleted_at IS NULL
      WHERE m.status = 1 AND m.deleted_at IS NULL${scope.sql}
        AND bm.id = (
          SELECT newer.id FROM bom_masters newer WHERE newer.product_id = bm.product_id
@@ -158,7 +293,10 @@ async function findBestMotherProduct(targetSpecs, context) {
     .sort((left, right) => right.score - left.score || Number(left.id) - Number(right.id));
   if (!scored.length) return null;
   const best = scored.filter((row) => row.score === scored[0].score);
-  if (best.length > 1) ambiguity(targetSpecs, best);
+  if (best.length > 1) {
+    const referenceSelection = await voltageVariantReferenceSelection(targetSpecs, best, context);
+    ambiguity(targetSpecs, best, referenceSelection ? { referenceSelection } : {});
+  }
   return scored[0];
 }
 
@@ -226,10 +364,21 @@ async function resolveCloneReference(input, context, { lock = false } = {}) {
   if (storedHint !== undefined && storedHint !== null) {
     const sourceId = normalizeId(storedHint.sourceId);
     const bomId = normalizeId(storedHint.bomId);
-    if (sourceId === null || bomId === null) {
+    const hasSourceSpecs = Object.hasOwn(storedHint, 'sourceSpecs');
+    if (
+      sourceId === null ||
+      bomId === null ||
+      (hasSourceSpecs &&
+        (typeof storedHint.sourceSpecs !== 'string' || !storedHint.sourceSpecs.trim()))
+    ) {
       invalid('原操作的母件或BOM记录无效，请重新处理', 'OPERATION_TARGET_CHANGED', {}, 409);
     }
-    hint = { sourceId, bomId, autoMatched: storedHint.autoMatched === true };
+    hint = {
+      sourceId,
+      bomId,
+      autoMatched: storedHint.autoMatched === true,
+      ...(hasSourceSpecs ? { sourceSpecs: normalizedSpecs(storedHint.sourceSpecs) } : {}),
+    };
   }
   const keyword = String(args.sourceProductKeyword || '').trim();
   const autoMatched = hint ? hint.autoMatched : !keyword;
@@ -273,7 +422,13 @@ async function resolveCloneReference(input, context, { lock = false } = {}) {
     [selected.id, ...scope.params]
   );
   const source = sources[0];
-  if (!source || (autoMatched && !belongsToFamily(args.newSpecs, source.specs))) {
+  // A rolled-back candidate read cannot hold locks during model selection.
+  // Recheck its complete specification after locking the actual source row.
+  if (
+    !source ||
+    (autoMatched && !belongsToFamily(args.newSpecs, source.specs)) ||
+    (hint?.sourceSpecs !== undefined && normalizedSpecs(source.specs) !== hint.sourceSpecs)
+  ) {
     invalid(
       '参考物料已发生变化或不在当前可用范围，请重新核对',
       'OPERATION_TARGET_CHANGED',

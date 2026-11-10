@@ -81,79 +81,78 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>产品销售定价序时台账</strong>
-          <span class="journal-hint">管理产品BOM核算成本、成本加成率与建议售价，单击选中行办理业务</span>
+          <TableInteractionHelp content="管理产品BOM核算成本、成本加成率与建议售价。单击行选中产品，双击快速打开定价策略抽屉" />
         </div>
-        <div v-if="pricingCheckedRows.length < 2" class="journal-actions">
-          <el-button
-            v-if="selectedProduct"
-            v-permission="'finance:pricing:update'"
-            type="primary"
-            size="small"
-            :icon="Edit"
-            @click="openPricingDrawer(selectedProduct)"
-          >
-            调整定价
-          </el-button>
-          <el-button
-            v-if="selectedProduct"
-            type="success"
-            plain
-            size="small"
-            :icon="List"
-            @click="bom.handleViewBom(selectedProduct, 'preview', pricing.currentProduct)"
-          >
-            BOM成本明细
-          </el-button>
-          <el-button
-            v-if="selectedProduct"
-            type="info"
-            plain
-            size="small"
-            :icon="Clock"
-            @click="bom.handleHistory(selectedProduct)"
-          >
-            变动历史
-          </el-button>
-          <el-button
-            v-permission="'finance:pricing:update'"
-            size="small"
-            :icon="Setting"
-            @click="settingsVisible = true"
-          >
-            定价设置
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="pricing.loading.value"
-            @click="pricing.fetchData"
-          >
-            刷新
-          </el-button>
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="pricingCheckedRows.length < 2" class="journal-actions">
+            <el-button
+              v-if="selectedProduct"
+              v-permission="'finance:pricing:update'"
+              type="primary"
+              size="small"
+              :icon="Edit"
+              @click="openPricingDrawer(selectedProduct)"
+            >
+              调整定价
+            </el-button>
+            <el-button
+              v-if="selectedProduct"
+              type="success"
+              plain
+              size="small"
+              :icon="List"
+              @click="bom.handleViewBom(selectedProduct, 'preview', pricing.currentProduct)"
+            >
+              BOM成本明细
+            </el-button>
+            <el-button
+              v-if="selectedProduct"
+              type="info"
+              plain
+              size="small"
+              :icon="Clock"
+              @click="bom.handleHistory(selectedProduct)"
+            >
+              变动历史
+            </el-button>
+            <el-button
+              v-permission="'finance:pricing:update'"
+              size="small"
+              :icon="Setting"
+              @click="settingsVisible = true"
+            >
+              定价设置
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="pricing.loading.value"
+              @click="pricing.fetchData"
+            >
+              刷新
+            </el-button>
+          </div>
+          <div v-else class="journal-actions">
+            <span>已勾选 {{ pricingCheckedRows.length }} 种产品；请逐种核对成本与售价后调整定价。</span>
+          </div>
         </div>
-        <div v-else class="journal-actions">
-          <span>已勾选 {{ pricingCheckedRows.length }} 种产品；请逐种核对成本与售价后调整定价。</span>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedProduct && pricingCheckedRows.length < 2">
+            <span>产品编码：<strong>{{ selectedProduct.productCode }}</strong></span>
+            <span>产品名称：<strong>{{ selectedProduct.productName }}</strong></span>
+            <span>规格型号：<strong>{{ selectedProduct.productSpecs || '-' }}</strong></span>
+            <span>成本价：<strong>{{ formatPrice(selectedProduct.costPrice) }}</strong></span>
+            <span>建议售价：<strong class="text-primary font-weight-700">{{ formatPrice(selectedProduct.suggestedPrice) }}</strong></span>
+            <span>
+              成本加成率：
+              <el-tag :type="getMarginColor(selectedProduct.profitMargin)" size="small">
+                {{ formatPercent(selectedProduct.profitMargin) }}
+              </el-tag>
+            </span>
+            <span>生效日期：<strong>{{ formatDate(selectedProduct.effectiveDate) }}</strong></span>
+          </template>
+          <span class="journal-count">共 {{ pricing.total.value }} 个产品</span>
         </div>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedProduct && pricingCheckedRows.length < 2">
-          <span>产品编码：<strong>{{ selectedProduct.productCode }}</strong></span>
-          <span>产品名称：<strong>{{ selectedProduct.productName }}</strong></span>
-          <span>规格型号：<strong>{{ selectedProduct.productSpecs || '-' }}</strong></span>
-          <span>成本价：<strong>{{ formatPrice(selectedProduct.costPrice) }}</strong></span>
-          <span>建议售价：<strong class="text-primary font-weight-700">{{ formatPrice(selectedProduct.suggestedPrice) }}</strong></span>
-          <span>
-            成本加成率：
-            <el-tag :type="getMarginColor(selectedProduct.profitMargin)" size="small">
-              {{ formatPercent(selectedProduct.profitMargin) }}
-            </el-tag>
-          </span>
-          <span>生效日期：<strong>{{ formatDate(selectedProduct.effectiveDate) }}</strong></span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一个产品办理定价业务</span>
-        <span class="journal-count">共 {{ pricing.total.value }} 个产品</span>
       </div>
 
       <!-- 主表格（彻底移除可见操作列） -->
@@ -210,7 +209,6 @@
         <span>当前页产品：<strong>{{ pageTotals.count }} 个</strong></span>
         <span>已定价数：<strong>{{ pageTotals.pricedCount }} 个</strong></span>
         <span>低成本加成率品：<strong class="text-danger">{{ pageTotals.lowMarginCount }} 个</strong></span>
-        <span class="journal-pagination-note">单击行选中产品，双击快速打开定价策略抽屉</span>
       </div>
 
       <!-- Pagination -->
@@ -479,6 +477,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { ref, onMounted, watch, computed } from 'vue'
 import { Search, Refresh, List, Download, Setting, Money, Edit, Clock } from '@element-plus/icons-vue'

@@ -147,7 +147,7 @@
 .stat-card:not(.el-card) {
   background: var(--stat-card-bg) !important;
   border: 1px solid var(--stat-card-border) !important;
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
   padding: 16px !important;
   display: flex !important;
   flex-wrap: wrap;
@@ -155,7 +155,7 @@
   gap: 12px;
   text-align: left !important;
   overflow: hidden;
-  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
 .stat-card:not(.el-card).stat-card--auto-icon {
@@ -171,7 +171,7 @@
 .stat-card:not(.el-card):hover {
   border-color: color-mix(in srgb, var(--stat-card-accent) 30%, var(--stat-card-border)) !important;
   background: var(--stat-card-hover-bg) !important;
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--ds-black, #000) 6%, transparent);
+  box-shadow: none;
   transform: none !important;
 }
 
@@ -188,7 +188,7 @@
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  box-shadow: 0 4px 10px color-mix(in srgb, var(--stat-card-accent) 24%, transparent);
+  box-shadow: none;
 }
 
 .stat-card:not(.el-card).stat-card--auto-icon .stat-card-auto-icon {
@@ -205,15 +205,15 @@
 .el-card.stat-card {
   background: var(--stat-card-bg) !important;
   border: 1px solid var(--stat-card-border) !important;
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
   overflow: hidden;
-  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
 .el-card.stat-card:hover {
   border-color: color-mix(in srgb, var(--stat-card-accent) 30%, var(--stat-card-border)) !important;
   background: var(--stat-card-hover-bg) !important;
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--ds-black, #000) 6%, transparent);
+  box-shadow: none;
   transform: none !important;
 }
 
@@ -250,7 +250,7 @@
   align-items: center !important;
   justify-content: center !important;
   transform: translateY(-50%);
-  box-shadow: 0 4px 10px color-mix(in srgb, var(--stat-card-accent) 24%, transparent);
+  box-shadow: none;
 }
 
 .el-card.stat-card .stat-card-auto-icon > .el-icon,

@@ -140,18 +140,11 @@
   flex-shrink: 0;
   background: transparent !important;
   box-shadow: none !important;
-  transition: transform var(--transition-fast) ease, color var(--transition-fast) ease;
+  transition: color var(--transition-fast) ease;
 }
 .workspace-layout .workspace-module-badge .el-icon {
   font-size: 18px;
   color: inherit;
-}
-.workspace-layout .workspace-module:hover .workspace-module-badge {
-  transform: scale(1.08);
-  box-shadow: none !important;
-}
-.workspace-layout .workspace-module.is-selected .workspace-module-badge {
-  box-shadow: none !important;
 }
 .workspace-layout .workspace-module span {
   max-width: 100%;
@@ -186,7 +179,12 @@
 .workspace-layout .workspace-panel__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; font-size: var(--font-size-sm); line-height: 1.4; font-weight: 600; color: var(--color-primary-dark-2, var(--color-primary)); }
 .workspace-layout .workspace-filter { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; min-height: 32px; box-sizing: border-box; margin: 6px; padding: 5px 8px; border: 1px solid var(--color-border-base); border-radius: 6px; color: var(--color-text-secondary); background: var(--color-bg-base); transition: all var(--transition-fast) ease; }
 .workspace-layout .workspace-filter:hover { border-color: var(--color-primary-light-5, var(--color-primary)); }
-.workspace-layout .workspace-filter:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 12%, transparent) !important; }
+.workspace-layout .workspace-filter:focus-within {
+  border-color: var(--color-primary);
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+  box-shadow: none !important;
+}
 .workspace-layout .workspace-filter > .el-icon { flex: none; font-size: 14px; color: var(--color-primary); }
 .workspace-layout .workspace-filter input { width: 100%; min-width: 0; padding: 0; border: 0; outline: 0; font: inherit; font-size: var(--font-size-sm); line-height: 1.5; background: transparent; color: var(--color-text-primary); }
 .workspace-layout .workspace-filter input::placeholder { color: var(--color-text-placeholder); }

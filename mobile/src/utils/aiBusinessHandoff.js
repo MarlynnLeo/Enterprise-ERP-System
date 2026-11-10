@@ -1,7 +1,7 @@
 import { watch } from 'vue'
 
 const FILTER_KEYS = ['keyword', 'search', 'status', 'operator', 'taskId', 'productId', 'materialId', 'locationId',
-  'startDate', 'endDate', 'customerId', 'supplierId', 'receiptNo', 'requisitionNo', 'orderNo', 'type', 'result', 'stockStatus']
+  'startDate', 'endDate', 'customerId', 'supplierId', 'receiptNo', 'requisitionNo', 'orderNo', 'type', 'result', 'stockStatus', 'materialCode']
 const positiveInteger = (value, maximum) => {
   if (!['string', 'number'].includes(typeof value) || String(value).trim() === '') return undefined
   const parsed = Number(value)

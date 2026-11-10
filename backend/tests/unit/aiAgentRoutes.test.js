@@ -252,27 +252,34 @@ test.each(['confirm', 'recover'])(
     };
     const historyUpdate = {
       generation: 4,
-      messages: [{
-        id: '12',
-        clientMessageId: '11111111-1111-4111-8111-222222222222',
-        role: 'assistant',
-        content: 'PART库存42米。采购申请PR-91已创建为草稿。',
-        pending: false,
-      }],
+      messages: [
+        {
+          id: '12',
+          clientMessageId: '11111111-1111-4111-8111-222222222222',
+          role: 'assistant',
+          content: 'PART库存42米。采购申请PR-91已创建为草稿。',
+          pending: false,
+        },
+      ],
     };
     operations.confirm.mockResolvedValue(envelope);
     operations.get.mockResolvedValue(envelope);
     history.updateOperation.mockResolvedValue(historyUpdate);
-    const response = action === 'confirm'
-      ? await request(app).post(`/ai-agent/operations/${id}/confirm`)
-        .set('x-test-user', '7').send({ confirmationToken: 'test' })
-      : await request(app).get(`/ai-agent/operations/${id}`).set('x-test-user', '7');
+    const response =
+      action === 'confirm'
+        ? await request(app)
+            .post(`/ai-agent/operations/${id}/confirm`)
+            .set('x-test-user', '7')
+            .send({ confirmationToken: 'test' })
+        : await request(app).get(`/ai-agent/operations/${id}`).set('x-test-user', '7');
 
     expect(response.status).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.body.data).toEqual({ ...envelope, historyUpdate });
     expect(history.updateOperation).toHaveBeenCalledWith(
-      id, envelope, expect.objectContaining({ user: { id: 7 } })
+      id,
+      envelope,
+      expect.objectContaining({ user: { id: 7 } })
     );
     expect(history.chat).not.toHaveBeenCalled();
   }
@@ -290,10 +297,13 @@ test.each(['confirm', 'recover'])(
     operations.confirm.mockResolvedValue(envelope);
     operations.get.mockResolvedValue(envelope);
     history.updateOperation.mockRejectedValue(new Error('sensitive SQL history UPDATE failure'));
-    const response = action === 'confirm'
-      ? await request(app).post(`/ai-agent/operations/${id}/confirm`)
-        .set('x-test-user', '7').send({ confirmationToken: 'test' })
-      : await request(app).get(`/ai-agent/operations/${id}`).set('x-test-user', '7');
+    const response =
+      action === 'confirm'
+        ? await request(app)
+            .post(`/ai-agent/operations/${id}/confirm`)
+            .set('x-test-user', '7')
+            .send({ confirmationToken: 'test' })
+        : await request(app).get(`/ai-agent/operations/${id}`).set('x-test-user', '7');
 
     expect(response.status).toBe(200);
     expect(response.body.data).toEqual(envelope);
@@ -330,6 +340,28 @@ test('confirmation cannot replace server-bound arguments and 409 preserves commi
   });
 });
 
+test('a failed history projection after a committed write offers recovery without claiming an upstream model failure', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  history.chat.mockRejectedValue(
+    Object.assign(new Error('private SQL connection state'), {
+      code: 'ECONNRESET',
+      statusCode: 503,
+      historyProjectionFailed: true,
+      historyOperationCheckpoint: true,
+      operationId: id,
+      transactionCommitted: true,
+    })
+  );
+  const result = await request(app)
+    .post('/ai-agent/chat')
+    .set('x-test-user', '7')
+    .send({ message: '加编码' });
+  expect(result.status).toBe(503);
+  expect(result.body.data).toEqual({ operationId: id, transactionCommitted: true });
+  expect(result.body.message).toContain('重新打开聊天');
+  expect(result.body.message).not.toMatch(/上游|重新发送|private SQL/);
+});
+
 test('an uncertain commit directs the client to recover the same operation', async () => {
   const id = '11111111-1111-4111-8111-111111111111';
   operations.confirm.mockRejectedValue(
@@ -345,7 +377,7 @@ test('an uncertain commit directs the client to recover the same operation', asy
     .send({ confirmationToken: 'test' });
   expect(result.status).toBe(503);
   expect(result.body.data).toEqual({ operationId: id, transactionCommitted: null });
-  expect(result.body.message).toContain('核对结果');
+  expect(result.body.message).toContain('重新打开聊天');
   expect(result.text).not.toContain('SQL secret');
 });
 

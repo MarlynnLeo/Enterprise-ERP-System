@@ -268,8 +268,7 @@ async function completeLogin() {
   gap: 32px;
   padding: 48px clamp(48px, 7vw, 96px);
   color: var(--color-text-primary);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--color-primary) 8%, var(--color-bg-base)), var(--color-bg-page));
+  background: var(--color-primary-light-9);
   border-right: 1px solid var(--color-border-lighter);
 }
 
@@ -329,7 +328,7 @@ async function completeLogin() {
   border: 1px solid var(--color-border-lighter);
   border-radius: 8px;
   background: var(--color-bg-base);
-  box-shadow: var(--shadow-card, 0 12px 36px color-mix(in srgb, var(--color-text-primary) 8%, transparent));
+  box-shadow: none;
 }
 
 .preview-header {
@@ -405,14 +404,24 @@ async function completeLogin() {
   flex: 1;
   min-width: 0;
   border-radius: 6px 6px 0 0;
-  background: linear-gradient(180deg, var(--color-primary), var(--color-primary-light-5, var(--color-primary)));
+  background: var(--color-primary);
 }
 
-.preview-chart i:nth-child(1) { height: 42%; }
-.preview-chart i:nth-child(2) { height: 70%; }
-.preview-chart i:nth-child(3) { height: 54%; }
-.preview-chart i:nth-child(4) { height: 86%; }
-.preview-chart i:nth-child(5) { height: 62%; }
+.preview-chart i:nth-child(1) {
+  height: 42%;
+}
+.preview-chart i:nth-child(2) {
+  height: 70%;
+}
+.preview-chart i:nth-child(3) {
+  height: 54%;
+}
+.preview-chart i:nth-child(4) {
+  height: 86%;
+}
+.preview-chart i:nth-child(5) {
+  height: 62%;
+}
 
 .value-list {
   width: min(100%, 560px);
@@ -429,7 +438,7 @@ async function completeLogin() {
 }
 
 .value-list span::before {
-  content: '';
+  content: "";
   position: absolute;
   left: 0;
   top: 0.65em;
@@ -453,7 +462,7 @@ async function completeLogin() {
   border: 1px solid var(--color-border-lighter);
   border-radius: 8px;
   background: var(--color-bg-base);
-  box-shadow: var(--shadow-card, 0 12px 36px color-mix(in srgb, var(--color-text-primary) 8%, transparent));
+  box-shadow: none;
 }
 
 .form-header {
@@ -512,7 +521,9 @@ async function completeLogin() {
   border-radius: 6px;
   background: var(--color-bg-base);
   box-shadow: 0 0 0 1px var(--color-border-base) inset !important;
-  transition: box-shadow var(--transition-base, 0.2s ease), background var(--transition-base, 0.2s ease);
+  transition:
+    box-shadow var(--transition-base, 0.2s ease),
+    background var(--transition-base, 0.2s ease);
 }
 
 :deep(.brand-input .el-input__wrapper.is-focus) {
@@ -547,7 +558,9 @@ async function completeLogin() {
 
 .error-fade-enter-active,
 .error-fade-leave-active {
-  transition: opacity var(--transition-base, 0.2s ease), transform var(--transition-base, 0.2s ease);
+  transition:
+    opacity var(--transition-base, 0.2s ease),
+    transform var(--transition-base, 0.2s ease);
 }
 
 .error-fade-enter-from,

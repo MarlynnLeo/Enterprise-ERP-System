@@ -65,6 +65,28 @@ test.each([2027, 2028, 2029])('recommendation %s uses real names, averages and g
   expect(pool.execute.mock.calls[0][1].at(-1)).toBe(5);
 });
 
+test('captured yuan amounts cannot become ten-thousand-yuan claims in recommendation prose', async () => {
+  pool.execute.mockResolvedValue([[{ account_id: 1, account_code: '5401', account_name: '主营业务成本', year: 2026, total_debit: 221.08, total_credit: 0 }]]);
+  answer(recommendation({
+    overall_analysis: '2026年主营业务成本221.08万元，建议预算232.13万元。',
+    recommendations: [{ account_code: '5401', recommended_budget: 232.13, confidence: '低', reasoning: '建议在221.08万元基数上编制232.13万元预算，待审核。' }],
+  }));
+  const result = await AI.generateBudgetRecommendation(2027, null, authorization);
+  expect(result).toMatchObject({ total_recommended_budget: 232.13, amount_unit: '元' });
+  expect(result.overall_analysis).toBe('2026年主营业务成本221.08元，建议预算232.13元。');
+  expect(result.recommendations[0].reasoning).not.toContain('万元');
+  expect(result.data_source).toContain('实际覆盖1个年度');
+  expect(result.analysis_period).toBe('2024-2026');
+});
+
+test('correctly scaled ten-thousand-yuan wording retains the verified money value', () => {
+  expect(AI._recommendationMoneyText('建议0.023213万元。', new Set([232.13]))).toBe('建议232.13元。');
+});
+
+test('money in recommendation prose that matches neither source nor proposal is rejected', () => {
+  expect(() => AI._recommendationMoneyText('已使用120万元。', new Set([221.08, 232.13]))).toThrow('金额无法对应');
+});
+
 test.each([
   ['unknown expense account', [{ account_code: '9999', recommended_budget: 100 }]],
   ['unseen income account', [{ account_code: '6001', recommended_budget: 100 }]],

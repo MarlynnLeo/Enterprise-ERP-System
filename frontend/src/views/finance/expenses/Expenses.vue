@@ -97,179 +97,176 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>费用报销序时簿</strong>
-          <span class="journal-hint"
-            >序时管理日常费用录入与全生命周期审批，单击选中行，双击查看详情并办理业务</span
-          >
+          <TableInteractionHelp content="序时管理日常费用录入与全生命周期审批，单击选中行，双击查看详情并办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            type="primary"
-            size="small"
-            :icon="Plus"
-            v-permission="'finance:expenses:create'"
-            @click="handleAdd"
-          >
-            新增费用
-          </el-button>
-          <el-button size="small" :disabled="!selectedExpense" @click="handleView(selectedExpense)">
-            查看详情
-          </el-button>
-          <el-button
-            v-if="selectedExpense && ['draft', 'rejected'].includes(selectedExpense.status)"
-            v-permission="'finance:expenses:update'"
-            size="small"
-            type="warning"
-            plain
-            :icon="Edit"
-            :disabled="operationBusy"
-            @click="handleEdit(selectedExpense)"
-          >
-            编辑
-          </el-button>
-          <el-button
-            v-if="selectedExpense && ['draft', 'rejected'].includes(selectedExpense.status)"
-            v-permission="'finance:expenses:update'"
-            size="small"
-            type="success"
-            plain
-            :icon="Promotion"
-            :disabled="operationBusy"
-            @click="handleSubmit(selectedExpense)"
-          >
-            提交
-          </el-button>
-          <el-button
-            v-if="selectedExpense && selectedExpense.status === 'pending'"
-            v-permission="'finance:expenses:approve'"
-            size="small"
-            type="success"
-            plain
-            :icon="Check"
-            :disabled="operationBusy"
-            @click="handleApprove(selectedExpense)"
-          >
-            审批
-          </el-button>
-          <el-button
-            v-if="selectedExpense && selectedExpense.status === 'approved'"
-            v-permission="'finance:expenses:pay'"
-            size="small"
-            type="primary"
-            plain
-            :icon="Wallet"
-            :disabled="operationBusy"
-            @click="handlePay(selectedExpense)"
-          >
-            付款
-          </el-button>
-          <el-button
-            v-if="selectedExpense && selectedExpense.status === 'paid'"
-            v-permission="'finance:expenses:pay'"
-            size="small"
-            type="danger"
-            plain
-            :icon="CircleClose"
-            :disabled="operationBusy"
-            @click="handleVoidPayment(selectedExpense)"
-          >
-            作废付款
-          </el-button>
-          <el-button
-            v-if="
-              selectedExpense &&
-              ['draft', 'pending', 'approved', 'rejected'].includes(selectedExpense.status)
-            "
-            v-permission="'finance:expenses:update'"
-            size="small"
-            type="info"
-            plain
-            :icon="Close"
-            :disabled="operationBusy"
-            @click="handleCancelExpense(selectedExpense)"
-          >
-            取消
-          </el-button>
-          <el-button
-            v-if="
-              selectedExpense && ['draft', 'rejected', 'cancelled'].includes(selectedExpense.status)
-            "
-            v-permission="'finance:expenses:delete'"
-            size="small"
-            type="danger"
-            plain
-            :icon="Delete"
-            :disabled="operationBusy"
-            @click="handleDelete(selectedExpense)"
-          >
-            删除
-          </el-button>
-          <el-button
-            v-permission="'finance:expenses:update'"
-            size="small"
-            :loading="syncing"
-            :icon="Refresh"
-            @click="handleSyncDingtalk"
-          >
-            同步钉钉审批
-          </el-button>
-          <el-button size="small" :icon="Refresh" :disabled="loading" @click="fetchExpenses">
-            刷新
-          </el-button>
-        </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="refreshFinanceBatch"
-          :loading="loading || operationBusy"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
+              type="primary"
               size="small"
-              :disabled="loading || operationBusy || busy"
-              @click="refreshFinanceBatch"
-              >刷新</el-button
+              :icon="Plus"
+              v-permission="'finance:expenses:create'"
+              @click="handleAdd"
             >
+              新增费用
+            </el-button>
+            <el-button size="small" :disabled="!selectedExpense" @click="handleView(selectedExpense)">
+              查看详情
+            </el-button>
+            <el-button
+              v-if="selectedExpense && ['draft', 'rejected'].includes(selectedExpense.status)"
+              v-permission="'finance:expenses:update'"
+              size="small"
+              type="warning"
+              plain
+              :icon="Edit"
+              :disabled="operationBusy"
+              @click="handleEdit(selectedExpense)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="selectedExpense && ['draft', 'rejected'].includes(selectedExpense.status)"
+              v-permission="'finance:expenses:update'"
+              size="small"
+              type="success"
+              plain
+              :icon="Promotion"
+              :disabled="operationBusy"
+              @click="handleSubmit(selectedExpense)"
+            >
+              提交
+            </el-button>
+            <el-button
+              v-if="selectedExpense && selectedExpense.status === 'pending'"
+              v-permission="'finance:expenses:approve'"
+              size="small"
+              type="success"
+              plain
+              :icon="Check"
+              :disabled="operationBusy"
+              @click="handleApprove(selectedExpense)"
+            >
+              审批
+            </el-button>
+            <el-button
+              v-if="selectedExpense && selectedExpense.status === 'approved'"
+              v-permission="'finance:expenses:pay'"
+              size="small"
+              type="primary"
+              plain
+              :icon="Wallet"
+              :disabled="operationBusy"
+              @click="handlePay(selectedExpense)"
+            >
+              付款
+            </el-button>
+            <el-button
+              v-if="selectedExpense && selectedExpense.status === 'paid'"
+              v-permission="'finance:expenses:pay'"
+              size="small"
+              type="danger"
+              plain
+              :icon="CircleClose"
+              :disabled="operationBusy"
+              @click="handleVoidPayment(selectedExpense)"
+            >
+              作废付款
+            </el-button>
+            <el-button
+              v-if="
+                selectedExpense &&
+                ['draft', 'pending', 'approved', 'rejected'].includes(selectedExpense.status)
+              "
+              v-permission="'finance:expenses:update'"
+              size="small"
+              type="info"
+              plain
+              :icon="Close"
+              :disabled="operationBusy"
+              @click="handleCancelExpense(selectedExpense)"
+            >
+              取消
+            </el-button>
+            <el-button
+              v-if="
+                selectedExpense && ['draft', 'rejected', 'cancelled'].includes(selectedExpense.status)
+              "
+              v-permission="'finance:expenses:delete'"
+              size="small"
+              type="danger"
+              plain
+              :icon="Delete"
+              :disabled="operationBusy"
+              @click="handleDelete(selectedExpense)"
+            >
+              删除
+            </el-button>
+            <el-button
+              v-permission="'finance:expenses:update'"
+              size="small"
+              :loading="syncing"
+              :icon="Refresh"
+              @click="handleSyncDingtalk"
+            >
+              同步钉钉审批
+            </el-button>
+            <el-button size="small" :icon="Refresh" :disabled="loading" @click="fetchExpenses">
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="refreshFinanceBatch"
+            :loading="loading || operationBusy"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
+          >
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button
+                size="small"
+                :disabled="loading || operationBusy || busy"
+                @click="refreshFinanceBatch"
+                >刷新</el-button
+              >
+            </template>
+          </BatchActionBar>
+        </div>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedExpense">
+            <span
+              >已选单据：<strong>{{
+                selectedExpense.expenseNumber || `ID:${selectedExpense.id}`
+              }}</strong></span
+            >
+            <span>标题：{{ selectedExpense.title }}</span>
+            <span>类别：{{ selectedExpense.categoryName || '-' }}</span>
+            <span
+              >金额：<strong class="text-primary">{{
+                formatMoney(selectedExpense.amount)
+              }}</strong></span
+            >
+            <span v-if="selectedExpense.payee">收款方：{{ selectedExpense.payee }}</span>
+            <span>
+              状态：
+              <el-tag :type="getStatusType(selectedExpense.status)" size="small">
+                {{ getStatusText(selectedExpense.status) }}
+              </el-tag>
+            </span>
+            <span
+              v-if="selectedExpense.voucherDisplayNumber || selectedExpense.voucherEntryNumber"
+              class="journal-hint"
+            >
+              关联凭证：{{
+                selectedExpense.voucherDisplayNumber || selectedExpense.voucherEntryNumber
+              }}
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <!-- 单据选中指示条 -->
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedExpense">
-          <span
-            >已选单据：<strong>{{
-              selectedExpense.expenseNumber || `ID:${selectedExpense.id}`
-            }}</strong></span
-          >
-          <span>标题：{{ selectedExpense.title }}</span>
-          <span>类别：{{ selectedExpense.categoryName || '-' }}</span>
-          <span
-            >金额：<strong class="text-primary">{{
-              formatMoney(selectedExpense.amount)
-            }}</strong></span
-          >
-          <span v-if="selectedExpense.payee">收款方：{{ selectedExpense.payee }}</span>
-          <span>
-            状态：
-            <el-tag :type="getStatusType(selectedExpense.status)" size="small">
-              {{ getStatusText(selectedExpense.status) }}
-            </el-tag>
-          </span>
-          <span
-            v-if="selectedExpense.voucherDisplayNumber || selectedExpense.voucherEntryNumber"
-            class="journal-hint"
-          >
-            关联凭证：{{
-              selectedExpense.voucherDisplayNumber || selectedExpense.voucherEntryNumber
-            }}
-          </span>
-        </template>
-        <span v-else class="journal-hint">请从下方表格中选择一笔费用单据</span>
-        <span class="journal-count">共 {{ total }} 笔费用记录</span>
+          <span class="journal-count">共 {{ total }} 笔费用记录</span>
+        </div>
       </div>
 
       <!-- 主表格（无可见操作列） -->
@@ -353,7 +350,6 @@
           >报销金额合计
           <strong class="text-primary">{{ formatMoney(pageTotalAmount) }}</strong></span
         >
-        <span class="journal-pagination-note">单击行选中单据，双击单据查看详情并办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -761,6 +757,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue';
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection';
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions';

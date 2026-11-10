@@ -86,6 +86,30 @@ let wrapper;
 beforeEach(() => { vi.useFakeTimers(); mocks.calls.length = 0; });
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.useRealTimers(); });
 
+test('an exact stock code survives AI navigation and clears when the user changes the search', async () => {
+  routeState.path = '/inventory/stock';
+  routeState.query = { materialCode: '03001023004', locationId: '3', page: '2', pageSize: '8' };
+  const source = readFileSync(resolve(process.cwd(), 'src/views/inventory/InventoryStock.vue'), 'utf8');
+  const stubs = Object.fromEntries([...source.matchAll(/<((?:el-|[A-Z])[\w-]+)/g)].map(match => [match[1], true]));
+  wrapper = shallowMount(InventoryStock, { global: { stubs, plugins: [createPinia(), { install: app => { app.config.globalProperties.$router = router; } }],
+    mocks: { $t: key => key }, directives: { permission() {}, loading() {} } } });
+  await flushPromises();
+  const latest = () => mocks.calls.filter(call => call.scope === 'inventory' && call.method === 'getStocks').at(-1).args[0];
+  expect(latest()).toMatchObject({ materialCode: '03001023004', search: '03001023004', locationId: '3', page: 2 });
+  wrapper.vm.searchQuery = '踏板';
+  wrapper.vm.handleSearch();
+  await flushPromises();
+  expect(latest()).toMatchObject({ search: '踏板', page: 1 });
+  expect(latest().materialCode).toBeUndefined();
+  routeState.query = { materialCode: '300102300440', page: '1' };
+  await flushPromises();
+  expect(latest()).toMatchObject({ materialCode: '300102300440', search: '300102300440' });
+  routeState.query = {};
+  await flushPromises();
+  expect(latest().materialCode).toBeUndefined();
+  expect(latest().search).toBe('');
+});
+
 test.each(cases)('AI filters enter the real PC query and switch on the same page (%#)', async (component, file, path, scope, method) => {
   routeState.path = path;
   routeState.query = { keyword: 'TEST-FIRST', page: '2', pageSize: '8', status: 'completed', stockStatus: 'low',

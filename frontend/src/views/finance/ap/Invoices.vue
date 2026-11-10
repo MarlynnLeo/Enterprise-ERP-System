@@ -109,103 +109,103 @@
       <div class="journal-toolbar">
         <div class="journal-heading">
           <strong>采购发票序时簿</strong>
-          <span class="journal-hint">单击选中单据，双击查看单据并办理业务</span>
+          <TableInteractionHelp content="单击选中单据，双击查看单据并办理业务" />
         </div>
-        <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-          <el-button
-            size="small"
-            :icon="View"
-            :disabled="!selectedInvoice || loading"
-            @click="handleViewDetails(selectedInvoice)"
+        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+            <el-button
+              size="small"
+              :icon="View"
+              :disabled="!selectedInvoice || loading"
+              @click="handleViewDetails(selectedInvoice)"
+            >
+              查看发票
+            </el-button>
+            <el-button
+              v-if="selectedInvoice && selectedInvoice.status === '草稿'"
+              size="small"
+              type="primary"
+              :loading="saveInvoiceLoading"
+              @click="handleEdit(selectedInvoice)"
+              v-permission="'finance:ap:update'"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="selectedInvoice && selectedInvoice.status === '草稿'"
+              size="small"
+              type="success"
+              :disabled="statusChanging"
+              @click="handleStatusChange(selectedInvoice, '已确认')"
+              v-permission="'finance:ap:approve'"
+            >
+              确认
+            </el-button>
+            <el-button
+              v-if="
+                selectedInvoice &&
+                (selectedInvoice.status === '草稿' ||
+                  (['已确认', '已逾期'].includes(selectedInvoice.status) &&
+                    Math.abs(Number(selectedInvoice.paidAmount || 0)) < 0.005))
+              "
+              size="small"
+              type="warning"
+              :disabled="statusChanging"
+              @click="handleStatusChange(selectedInvoice, '已取消')"
+              v-permission="'finance:ap:approve'"
+            >
+              取消
+            </el-button>
+            <el-button
+              v-if="
+                selectedInvoice &&
+                ['已确认', '部分付款', '已逾期'].includes(selectedInvoice.status) &&
+                (selectedInvoice.balanceAmount ?? 0) > 0
+              "
+              size="small"
+              type="success"
+              @click="handleRecordPayment(selectedInvoice)"
+              v-permission="'finance:ap:pay'"
+            >
+              付款
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :disabled="loading"
+              @click="loadInvoices"
+            >
+              刷新
+            </el-button>
+          </div>
+          <BatchActionBar
+            v-show="checkedRows.length > 1"
+            :rows="checkedRows"
+            :actions="batchActions"
+            :refresh="loadInvoices"
+            :loading="loading || statusChanging || saveInvoiceLoading || savePaymentLoading"
+            @complete="handleBatchComplete"
+            @busy-change="onBatchBusyChange"
           >
-            查看发票
-          </el-button>
-          <el-button
-            v-if="selectedInvoice && selectedInvoice.status === '草稿'"
-            size="small"
-            type="primary"
-            :loading="saveInvoiceLoading"
-            @click="handleEdit(selectedInvoice)"
-            v-permission="'finance:ap:update'"
-          >
-            编辑
-          </el-button>
-          <el-button
-            v-if="selectedInvoice && selectedInvoice.status === '草稿'"
-            size="small"
-            type="success"
-            :disabled="statusChanging"
-            @click="handleStatusChange(selectedInvoice, '已确认')"
-            v-permission="'finance:ap:approve'"
-          >
-            确认
-          </el-button>
-          <el-button
-            v-if="
-              selectedInvoice &&
-              (selectedInvoice.status === '草稿' ||
-                (['已确认', '已逾期'].includes(selectedInvoice.status) &&
-                  Math.abs(Number(selectedInvoice.paidAmount || 0)) < 0.005))
-            "
-            size="small"
-            type="warning"
-            :disabled="statusChanging"
-            @click="handleStatusChange(selectedInvoice, '已取消')"
-            v-permission="'finance:ap:approve'"
-          >
-            取消
-          </el-button>
-          <el-button
-            v-if="
-              selectedInvoice &&
-              ['已确认', '部分付款', '已逾期'].includes(selectedInvoice.status) &&
-              (selectedInvoice.balanceAmount ?? 0) > 0
-            "
-            size="small"
-            type="success"
-            @click="handleRecordPayment(selectedInvoice)"
-            v-permission="'finance:ap:pay'"
-          >
-            付款
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :disabled="loading"
-            @click="loadInvoices"
-          >
-            刷新
-          </el-button>
+            <template #default="{ busy }">
+              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <el-button size="small" :disabled="(loading || statusChanging || saveInvoiceLoading || savePaymentLoading) || busy" @click="loadInvoices">刷新</el-button>
+            </template>
+          </BatchActionBar>
         </div>
-        <BatchActionBar
-          v-show="checkedRows.length > 1"
-          :rows="checkedRows"
-          :actions="batchActions"
-          :refresh="loadInvoices"
-          :loading="loading || statusChanging || saveInvoiceLoading || savePaymentLoading"
-          @complete="handleBatchComplete"
-          @busy-change="onBatchBusyChange"
-        >
-          <template #default="{ busy }">
-            <span>已勾选 {{ checkedRows.length }} 条</span>
-            <el-button size="small" :disabled="(loading || statusChanging || saveInvoiceLoading || savePaymentLoading) || busy" @click="loadInvoices">刷新</el-button>
+        <div tabindex="0" class="journal-selection" aria-live="polite">
+          <template v-if="selectedInvoice">
+            <span>已选发票：<strong>{{ selectedInvoice.invoiceNumber }}</strong></span>
+            <span>{{ selectedInvoice.supplierName }}</span>
+            <el-tag :type="getStatusType(selectedInvoice)" size="small">
+              {{ getStatusText(selectedInvoice) }}
+            </el-tag>
+            <span v-if="selectedInvoice.voucherDisplayNumber || selectedInvoice.voucherNumber" class="journal-hint">
+              关联凭证：{{ selectedInvoice.voucherDisplayNumber || selectedInvoice.voucherNumber }}
+            </span>
           </template>
-        </BatchActionBar>
-      </div>
-
-      <div class="journal-selection" aria-live="polite">
-        <template v-if="selectedInvoice">
-          <span>已选发票：<strong>{{ selectedInvoice.invoiceNumber }}</strong></span>
-          <span>{{ selectedInvoice.supplierName }}</span>
-          <el-tag :type="getStatusType(selectedInvoice)" size="small">
-            {{ getStatusText(selectedInvoice) }}
-          </el-tag>
-          <span v-if="selectedInvoice.voucherDisplayNumber || selectedInvoice.voucherNumber" class="journal-hint">
-            关联凭证：{{ selectedInvoice.voucherDisplayNumber || selectedInvoice.voucherNumber }}
-          </span>
-        </template>
-        <span v-else>请单击行选择发票后快捷操作，或双击行查阅单据</span>
-        <span class="journal-count">本页 {{ invoiceList.length }} 条发票</span>
+          <span class="journal-count">本页 {{ invoiceList.length }} 条发票</span>
+        </div>
       </div>
 
       <div class="table-container">
@@ -308,7 +308,6 @@
         <span>税额 <strong>{{ formatCurrency(pageTotals.taxAmount) }}</strong></span>
         <span>已付金额 <strong>{{ formatCurrency(pageTotals.paidAmount) }}</strong></span>
         <span>剩余应付 <strong>{{ formatCurrency(pageTotals.balanceAmount) }}</strong></span>
-        <span class="journal-pagination-note">单击行选中单据，双击单据查看详情并办理业务</span>
       </div>
 
       <!-- 分页 -->
@@ -522,6 +521,7 @@
 </template>
 
 <script setup>
+import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'

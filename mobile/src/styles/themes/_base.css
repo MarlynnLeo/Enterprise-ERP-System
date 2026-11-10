@@ -6,8 +6,9 @@
 
 :root {
   /* Typography */
-  --font-ui: 'Microsoft YaHei', '微软雅黑', 'Microsoft YaHei UI',
-    'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', sans-serif;
+  --font-ui:
+    'Microsoft YaHei', '微软雅黑', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Noto Sans CJK SC', 'Noto Sans SC', sans-serif;
   --font-sans: var(--font-ui);
   --font-mono: var(--font-ui);
   --font-display: var(--font-ui);
@@ -15,13 +16,13 @@
   --van-price-font: var(--font-ui);
 
   /* Radius */
-  --radius-sm: 0.5rem;
-  --radius-md: 0.75rem;
-  --radius-lg: 1rem;
-  --radius-xl: 1.5rem;
-  --radius-2xl: 2rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.5rem;
+  --radius-2xl: 0.5rem;
   --radius-full: 9999px;
-  --radius-round: 9999px;  /* PC 端别名兼容 */
+  --radius-round: 9999px; /* PC 端别名兼容 */
 
   /* Spacing */
   --spacing-xs: 0.25rem;
@@ -52,10 +53,16 @@
   --color-on-info: #ffffff;
   --van-button-primary-color: var(--color-on-primary);
   --color-primary-active: color-mix(in srgb, var(--color-primary, #1a73e8) 82%, black);
-  --color-accent-bg: var(--color-primary-bg, color-mix(in srgb, var(--color-primary, #1a73e8) 12%, transparent));
+  --color-accent-bg: var(
+    --color-primary-bg,
+    color-mix(in srgb, var(--color-primary, #1a73e8) 12%, transparent)
+  );
   --color-brand: var(--color-on-primary);
   --color-danger: var(--color-error, #d93025);
-  --color-danger-bg: var(--color-error-bg, color-mix(in srgb, var(--color-danger) 12%, transparent));
+  --color-danger-bg: var(
+    --color-error-bg,
+    color-mix(in srgb, var(--color-danger) 12%, transparent)
+  );
   --color-danger-light: var(--color-danger-bg);
   --color-text-primary: var(--text-primary, #202124);
   --color-text-secondary: var(--text-secondary, #5f6368);
@@ -168,24 +175,60 @@
   transform: scale(0.95);
 }
 
-.text-primary { color: var(--text-primary); }
-.text-secondary { color: var(--text-secondary); }
-.text-tertiary { color: var(--text-tertiary); }
-.text-success { color: var(--color-success-text); }
-.text-warning { color: var(--color-warning-text); }
-.text-error { color: var(--color-error-text); }
-.text-info { color: var(--color-info-text); }
+.text-primary {
+  color: var(--text-primary);
+}
+.text-secondary {
+  color: var(--text-secondary);
+}
+.text-tertiary {
+  color: var(--text-tertiary);
+}
+.text-success {
+  color: var(--color-success-text);
+}
+.text-warning {
+  color: var(--color-warning-text);
+}
+.text-error {
+  color: var(--color-error-text);
+}
+.text-info {
+  color: var(--color-info-text);
+}
 
-.bg-primary { background-color: var(--bg-primary); }
-.bg-secondary { background-color: var(--bg-secondary); }
+.bg-primary {
+  background-color: var(--bg-primary);
+}
+.bg-secondary {
+  background-color: var(--bg-secondary);
+}
 
-.rounded-sm { border-radius: var(--radius-sm); }
-.rounded-md { border-radius: var(--radius-md); }
-.rounded-lg { border-radius: var(--radius-lg); }
-.rounded-xl { border-radius: var(--radius-xl); }
-.rounded-2xl { border-radius: var(--radius-2xl); }
-.rounded-full { border-radius: var(--radius-full); }
+.rounded-sm {
+  border-radius: var(--radius-sm);
+}
+.rounded-md {
+  border-radius: var(--radius-md);
+}
+.rounded-lg {
+  border-radius: var(--radius-lg);
+}
+.rounded-xl {
+  border-radius: var(--radius-xl);
+}
+.rounded-2xl {
+  border-radius: var(--radius-2xl);
+}
+.rounded-full {
+  border-radius: var(--radius-full);
+}
 
-.shadow-sm { box-shadow: var(--shadow-sm); }
-.shadow-md { box-shadow: var(--shadow-md); }
-.shadow-lg { box-shadow: var(--shadow-lg); }
+.shadow-sm {
+  box-shadow: var(--shadow-sm);
+}
+.shadow-md {
+  box-shadow: var(--shadow-md);
+}
+.shadow-lg {
+  box-shadow: var(--shadow-lg);
+}
