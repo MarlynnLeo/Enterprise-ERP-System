@@ -48,8 +48,8 @@ class InventoryYearEndService {
           SUM(il.quantity) as opening_qty,
           SUM(
             CASE
-              WHEN il.quantity >= 0 THEN COALESCE(NULLIF(il.total_value, 0), il.quantity * COALESCE(NULLIF(il.unit_cost, 0), m.cost_price, 0), 0)
-              ELSE -COALESCE(NULLIF(il.total_value, 0), ABS(il.quantity) * COALESCE(NULLIF(il.unit_cost, 0), m.cost_price, 0), 0)
+              WHEN il.quantity >= 0 THEN COALESCE(ABS(il.total_value), il.quantity * COALESCE(il.unit_cost, 0), 0)
+              ELSE -COALESCE(ABS(il.total_value), ABS(il.quantity) * COALESCE(il.unit_cost, 0), 0)
             END
           ) as opening_value
         FROM inventory_ledger il
@@ -63,19 +63,40 @@ class InventoryYearEndService {
           il.location_id,
           SUM(CASE WHEN il.quantity > 0 THEN il.quantity ELSE 0 END) as inbound_qty,
           SUM(CASE WHEN il.quantity < 0 THEN ABS(il.quantity) ELSE 0 END) as outbound_qty,
-          SUM(CASE WHEN il.quantity > 0 THEN COALESCE(NULLIF(il.total_value, 0), il.quantity * COALESCE(NULLIF(il.unit_cost, 0), m.cost_price, 0), 0) ELSE 0 END) as inbound_value,
-          SUM(CASE WHEN il.quantity < 0 THEN COALESCE(NULLIF(il.total_value, 0), ABS(il.quantity) * COALESCE(NULLIF(il.unit_cost, 0), m.cost_price, 0), 0) ELSE 0 END) as outbound_value
+          SUM(CASE WHEN il.quantity > 0 THEN COALESCE(ABS(il.total_value), il.quantity * COALESCE(il.unit_cost, 0), 0) ELSE 0 END) as inbound_value,
+          SUM(CASE WHEN il.quantity < 0 THEN COALESCE(ABS(il.total_value), ABS(il.quantity) * COALESCE(il.unit_cost, 0), 0) ELSE 0 END) as outbound_value
         FROM inventory_ledger il
         LEFT JOIN materials m ON il.material_id = m.id
         WHERE COALESCE(il.transaction_date, DATE(il.created_at)) BETWEEN ? AND ?
         GROUP BY il.material_id, il.location_id
       ),
+      valuation_by_key AS (
+        SELECT il.material_id, il.location_id,
+          SUM(CASE WHEN DATE(va.created_at) < ? THEN va.value_delta ELSE 0 END) AS prior_value_delta,
+          SUM(CASE WHEN DATE(va.created_at) >= ? THEN
+            CASE WHEN COALESCE(il.transaction_date, DATE(il.created_at)) BETWEEN ? AND ?
+              THEN CASE WHEN il.quantity >= 0 THEN va.value_delta ELSE 0 END
+              ELSE CASE WHEN va.value_delta > 0 THEN va.value_delta ELSE 0 END
+            END ELSE 0 END) AS inbound_value_delta,
+          SUM(CASE WHEN DATE(va.created_at) >= ? THEN
+            CASE WHEN COALESCE(il.transaction_date, DATE(il.created_at)) BETWEEN ? AND ?
+              THEN CASE WHEN il.quantity < 0 THEN -va.value_delta ELSE 0 END
+              ELSE CASE WHEN va.value_delta < 0 THEN -va.value_delta ELSE 0 END
+            END ELSE 0 END) AS outbound_value_delta
+        FROM inventory_valuation_adjustments va
+        JOIN inventory_ledger il ON il.id = va.ledger_id
+        WHERE DATE(va.created_at) <= ?
+        GROUP BY il.material_id, il.location_id
+      ),
       balance_keys AS (
         SELECT material_id, location_id FROM prev_frozen
         UNION
-        SELECT material_id, location_id FROM prior_ledger WHERE ABS(opening_qty) > 0.0001
+        SELECT material_id, location_id FROM prior_ledger
+          WHERE ABS(opening_qty) > 0.0001 OR ABS(opening_value) > 0.0001
         UNION
         SELECT material_id, location_id FROM current_ledger
+        UNION
+        SELECT material_id, location_id FROM valuation_by_key
       )
       SELECT
         k.material_id,
@@ -86,11 +107,11 @@ class InventoryYearEndService {
         u.name as unit_name,
         l.name as location_name,
         COALESCE(pf.closing_quantity, pl.opening_qty, 0) as opening_qty,
-        COALESCE(pf.closing_value, pl.opening_value, 0) as opening_value,
+        COALESCE(pf.closing_value, COALESCE(pl.opening_value, 0) + COALESCE(va.prior_value_delta, 0)) as opening_value,
         COALESCE(cl.inbound_qty, 0) as inbound_qty,
-        COALESCE(cl.inbound_value, 0) as inbound_value,
+        COALESCE(cl.inbound_value, 0) + COALESCE(va.inbound_value_delta, 0) as inbound_value,
         COALESCE(cl.outbound_qty, 0) as outbound_qty,
-        COALESCE(cl.outbound_value, 0) as outbound_value
+        COALESCE(cl.outbound_value, 0) + COALESCE(va.outbound_value_delta, 0) as outbound_value
       FROM balance_keys k
       LEFT JOIN prev_frozen pf
         ON pf.material_id = k.material_id AND pf.location_id = k.location_id
@@ -98,12 +119,27 @@ class InventoryYearEndService {
         ON pl.material_id = k.material_id AND pl.location_id = k.location_id
       LEFT JOIN current_ledger cl
         ON cl.material_id = k.material_id AND cl.location_id = k.location_id
+      LEFT JOIN valuation_by_key va
+        ON va.material_id = k.material_id AND va.location_id = k.location_id
       LEFT JOIN materials m ON k.material_id = m.id
       LEFT JOIN units u ON m.unit_id = u.id
       LEFT JOIN locations l ON k.location_id = l.id
       ORDER BY m.code, l.name
     `,
-      [prevYear, yearStart, yearStart, yearEnd]
+      [
+        prevYear,
+        yearStart,
+        yearStart,
+        yearEnd,
+        yearStart,
+        yearStart,
+        yearStart,
+        yearEnd,
+        yearStart,
+        yearStart,
+        yearEnd,
+        yearEnd,
+      ]
     );
 
     return rows.map((row) => {
@@ -223,6 +259,12 @@ class InventoryYearEndService {
          LEFT JOIN materials m ON m.id = il.material_id
         WHERE COALESCE(il.transaction_date, DATE(il.created_at)) <= ?
         ORDER BY il.id FOR UPDATE`,
+      [`${year}-12-31`]
+    );
+    await connection.execute(
+      `SELECT va.id, va.value_delta FROM inventory_valuation_adjustments va
+        JOIN inventory_ledger il ON il.id = va.ledger_id
+        WHERE DATE(va.created_at) <= ? ORDER BY va.id FOR UPDATE`,
       [`${year}-12-31`]
     );
     return balances;

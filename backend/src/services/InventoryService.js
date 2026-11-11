@@ -1069,20 +1069,50 @@ class InventoryService {
           idempotencyKey && finalBatchNumbers.length > 1
             ? `${idempotencyKey}:${ledgerBatchNumber || 'EMPTY'}`
             : idempotencyKey;
+        let reconciliationValue = null;
+        if (
+          !isFormalPosting &&
+          referenceType === 'inventory_reconciliation' &&
+          batchChangeQty < 0
+        ) {
+          const [ledgerRows] = await connection.execute(
+            `SELECT il.id, il.quantity, il.total_value FROM inventory_ledger il
+              WHERE il.material_id = ? AND il.location_id = ?
+                AND COALESCE(NULLIF(il.batch_number, ''), '') = ? ORDER BY il.id FOR UPDATE`,
+            [materialId, locationId, ledgerBatchNumber || '']
+          );
+          const [adjustments] = await connection.execute(
+            `SELECT va.ledger_id, va.value_delta FROM inventory_valuation_adjustments va
+               JOIN inventory_ledger il ON il.id = va.ledger_id
+              WHERE il.material_id = ? AND il.location_id = ?
+                AND COALESCE(NULLIF(il.batch_number, ''), '') = ? ORDER BY va.id FOR UPDATE`,
+            [materialId, locationId, ledgerBatchNumber || '']
+          );
+          const {
+            postedBatchValuation,
+            outboundReconciliationValue,
+          } = require('../utils/inventoryReconciliationValuation');
+          const basis = postedBatchValuation(ledgerRows, adjustments);
+          reconciliationValue = outboundReconciliationValue({
+            ...basis,
+            changeQuantity: batchChangeQty,
+          });
+        }
         // Freeze the same six decimal places stored in posting lines and ledger.
         // Otherwise a weighted cost changes value when it is read back for approval.
         const actualUnitCost = Precision.round(
-          await this._resolveUnitCost(
-            {
-              materialId,
-              locationId,
-              batchNumber: ledgerBatchNumber,
-              referenceNo,
-              referenceType,
-              unitCost,
-            },
-            connection
-          ),
+          reconciliationValue?.unitCost ??
+            (await this._resolveUnitCost(
+              {
+                materialId,
+                locationId,
+                batchNumber: ledgerBatchNumber,
+                referenceNo,
+                referenceType,
+                unitCost,
+              },
+              connection
+            )),
           6
         );
 
@@ -1096,7 +1126,8 @@ class InventoryService {
         // and exact reversal values, instead of recomputing from a rounded cost.
         const currentTotalValue = isFormalPosting
           ? frozenPostingValue
-          : Precision.round(Precision.mul(actualUnitCost, Math.abs(batchChangeQty)), 6);
+          : (reconciliationValue?.totalValue ??
+            Precision.round(Precision.mul(actualUnitCost, Math.abs(batchChangeQty)), 6));
         totalValue = Precision.add(totalValue, currentTotalValue);
 
         if (!isFormalPosting) {
