@@ -181,24 +181,22 @@ test('displays both original parts and position totals without dividing normaliz
     },
   };
   const wrapper = mount(AiAgentResult, { props: { tool: 'replace_bom_material', result } });
-  const originals = wrapper
-    .findAll('table')
-    .find((table) => table.findAll('th').some((cell) => cell.text() === '原单台用量'));
-  expect(originals.findAll('tbody tr')).toHaveLength(2);
-  expect(originals.text()).toContain('3001023021');
-  expect(originals.text()).toContain('3001023022');
-  expect(tableValues(originals, 0, '原单台用量')).toBe('1.5');
-  const positions = wrapper
-    .findAll('table')
-    .find((table) => table.findAll('th').some((cell) => cell.text() === '关键件'));
-  expect(tableValues(positions, 0, '单台用量')).toBe('3.5');
-  expect(tableValues(positions, 0, '基数')).toBe('2');
-  expect(tableValues(positions, 0, '合并明细数')).toBe('1');
+  const formValue = (group, label) => group.findAll('.ai-query-fields > div')
+    .find((field) => field.get('dt').text() === label).get('dd').text();
+  const originals = wrapper.findAll('[data-group^="oldMaterial-"]');
+  expect(originals).toHaveLength(2);
+  expect(originals[0].text()).toContain('3001023021');
+  expect(originals[1].text()).toContain('3001023022');
+  expect(formValue(originals[0], '原单台用量')).toBe('1.5');
+  const positions = wrapper.get('[data-group="replacementGroup-0"]');
+  expect(formValue(positions, '位置合计单台用量')).toBe('3.5');
+  expect(formValue(positions, '基数')).toBe('2');
+  expect(formValue(positions, '合并明细数')).toBe('1');
   const totals = wrapper
-    .findAll('.ai-result-metrics > div')
+    .findAll('.ai-query-fields > div')
     .find((field) => field.get('dt').text() === '替换后合计单台用量');
   expect(totals.get('dd').text()).toBe('3.5');
-  expect(wrapper.text()).toContain('原物料明细');
+  expect(wrapper.text()).toContain('替换前物料 1');
   expect(wrapper.text()).toContain('替换原件数');
   expect(wrapper.find('.ai-operation-confirm').exists()).toBe(false);
   const summary = buildMutationDetail({ toolUsed: 'replace_bom_material', toolResult: result });

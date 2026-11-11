@@ -36,6 +36,7 @@ const FIELD_LABELS = Object.freeze({
   inspectionMethod: '检验方式', supplier: '供应商', productionGroup: '生产组', manager: '负责人',
   unitQty: '单台用量',
   removedCount: '移除子级明细数', remainingCount: '剩余明细数', actionMode: '处理方式',
+  draftDerived: '由已审核版本派生草稿',
   replacedCount: '替换原件数', mergedCount: '合并明细数', replacementQuantity: '替换单台用量',
   materialQty: 'BOM用量', previousBomId: '原引用BOM编号', previousVersion: '原引用版本',
   nextBomId: '新引用BOM编号', nextVersion: '新引用版本', description: '变更说明',
@@ -260,7 +261,7 @@ export function normalizeMobileAiQueryDetails(result, tool = '') {
       ? `已展示服务返回的 ${candidates.length} 个候选，仍可能有更多匹配；请按准确编码核对。`
       : `已展示服务返回的 ${candidates.length} 个候选，请选择准确编码后继续提问。`
   }
-  if (!result || result.type === 'mutation_preview' || result.type === 'navigation' || result.executed === true || result.success !== true) return details
+  if (!result || result.type === 'mutation_preview' || result.type === 'navigation' || result.executed === true || result.success !== true || savedBomReceipt(result, tool)) return details
   const editableBom = result.type === 'bom_details' || tool === 'query_product_bom_details'
   const materialQuery = tool === 'query_materials' || result.type === 'materials'
   const rawData = result.data
@@ -329,6 +330,15 @@ const MUTATION_STATUSES = Object.freeze({
   ...BUSINESS_STATUSES
 })
 
+function savedBomReceipt(result, tool = '') {
+  const type = result?.type || MUTATION_TYPES[tool]
+  if (result?.success !== true || !Object.hasOwn(MUTATION_TITLES, type) || !type.startsWith('bom_')) return false
+  if (result.requiresConfirmation || result.confirmationRequired || result.awaitingConfirmation ||
+    result.status === 'pending_confirmation' || result.outcomeUnknown || result.outcome === 'unknown') return false
+  if (result.executed === true) return true
+  return result.executed === undefined && !result.operationId && !result.data?.operationId && !result.data?.operation_id
+}
+
 const canonicalFields = value => value && typeof value === 'object' && !Array.isArray(value)
   ? Object.fromEntries(Object.entries(value).map(([key, item]) => [camelKey(key), item])) : {}
 const presentScalar = value => value !== undefined && value !== null && value !== '' &&
@@ -374,7 +384,9 @@ function mutationFields(value, keys, type) {
       item = type === 'material_created' && [0, 1, '0', '1'].includes(item)
         ? Number(item) === 1 ? '启用' : '停用' : MUTATION_STATUSES[item] || item
     }
-    if (key === 'actionMode') item = { merged: '合并已有子件用量', added: '新增子件', replaced: '替换子件' }[item] || item
+    if (key === 'actionMode') item = (type === 'bom_material_replaced'
+      ? { merged: '替换并合并同位置明细', replaced: '替换子物料' }
+      : { merged: '合并已有子件用量', added: '新增子件', replaced: '替换子件' })[item] || item
     if (['hasSubBom', 'isCritical'].includes(key) && [0, 1, '0', '1'].includes(item)) item = Number(item) === 1
     const label = type === 'bom_material_replaced' && key === 'finalQuantity' ? '替换后合计单台用量'
       : { location: '仓库', bomId: 'BOM编号', version: 'BOM版本' }[key] || FIELD_LABELS[key] || key
@@ -382,11 +394,90 @@ function mutationFields(value, keys, type) {
   })
 }
 
-/** Only successful, executed business receipts enter this saved-result view. */
+function bomMutationForm(data, type) {
+  const formGroups = [], detailGroups = []
+  if (!type.startsWith('bom_')) return { formGroups, detailGroups }
+  const first = (...values) => values.find(presentScalar)
+  const newMaterial = canonicalFields(data.newMaterial)
+  const replacementUnit = first(typeof newMaterial.unit === 'object' ? newMaterial.unit?.name : newMaterial.unit, newMaterial.unitName)
+  const group = (target, key, title, fields, identity = {}) => {
+    if (fields.length) target.push({ key, title, fields, ...identity })
+  }
+  const formMaterial = (key, title, value, quantity, quantityLabel = '单台用量') => {
+    const row = canonicalFields(value)
+    const record = { ...row,
+      code: first(row.code, row.materialCode, row.productCode),
+      name: first(row.name, row.materialName, row.productName),
+      specs: first(row.specs, row.materialSpecs, row.productSpecs, row.specification),
+      unit: first(typeof row.unit === 'object' ? row.unit?.name : row.unit, row.unitName) }
+    if (!['code', 'name', 'specs'].some(field => presentScalar(record[field]))) return
+    const fields = ['code', 'name', 'specs', 'unit'].map(field => ({
+      label: FIELD_LABELS[field], value: displayMobileAiValue(record[field])
+    }))
+    if (presentScalar(quantity)) fields.push({ label: quantityLabel, value: displayMobileAiValue(quantity) })
+    group(formGroups, key, title, fields, { code: codeFor(record), codeLabel: '编码' })
+    const structural = mutationFields(row,
+      ['level', 'baseQuantity', 'hasSubBom', 'refBomId', 'parentId', 'position', 'remark', 'isCritical'], type)
+    if (presentScalar(row.replacementQuantity) &&
+      (displayMobileAiValue(row.replacementQuantity) !== displayMobileAiValue(quantity) ||
+        (presentScalar(replacementUnit) && displayMobileAiValue(replacementUnit) !== displayMobileAiValue(record.unit)))) {
+      structural.push({ label: '本次新单台用量', value: displayMobileAiValue(row.replacementQuantity) })
+      if (presentScalar(replacementUnit)) structural.push({ label: '替换后单位', value: displayMobileAiValue(replacementUnit) })
+    }
+    group(detailGroups, key + '-structure', title + '结构明细', structural)
+  }
+  const bom = mutationFields(data, ['bomId', 'version', 'status', 'approvalStatus'], type)
+  const count = first(data.itemsCount, data.detailsCount, data.clonedDetailsCount)
+  if (presentScalar(count)) bom.push({ label: '子件项数', value: displayMobileAiValue(count) })
+  group(formGroups, 'bom', 'BOM信息', bom)
+  formMaterial('product', '成品信息', data.product)
+  const originals = Array.isArray(data.oldMaterials)
+    ? data.oldMaterials.filter(row => row && typeof row === 'object' && !Array.isArray(row)) : []
+  const sourceMaterials = originals.length ? originals : data.oldMaterial ? [data.oldMaterial] : []
+  sourceMaterials.forEach((value, index) => {
+    const row = canonicalFields(value)
+    formMaterial('old-material-' + index,
+      sourceMaterials.length > 1 ? `替换前物料 ${index + 1}` : '替换前物料', row,
+      first(row.quantity, row.unitQuantity, row.unitQty), '原单台用量')
+  })
+  formMaterial('new-material', '替换后物料', data.newMaterial,
+    first(data.finalQuantity, newMaterial.quantity, newMaterial.unitQuantity, newMaterial.unitQty),
+    '替换后合计单台用量')
+  const material = canonicalFields(data.material)
+  formMaterial('material', '调整物料', data.material,
+    first(material.quantity, material.unitQuantity, material.unitQty))
+  const added = canonicalFields(data.addedMaterial)
+  formMaterial('added-material', '新增子件', data.addedMaterial,
+    first(data.finalQuantity, added.quantity, added.unitQuantity, added.unitQty))
+  const removed = canonicalFields(data.removedMaterial)
+  formMaterial('removed-material', '移除子件', data.removedMaterial, removed.quantity, '移除BOM用量')
+  if (type === 'bom_quantity_updated' && !presentScalar(material.unit) && presentScalar(data.unit)) {
+    const changed = formGroups.find(group => group.key === 'material')
+    const unit = changed?.fields.find(field => field.label === '单位')
+    if (unit) unit.value = displayMobileAiValue(data.unit)
+  }
+  const processing = mutationFields(data,
+    ['actionMode', 'oldQuantity', 'newQuantity', 'replacedCount', 'mergedCount', 'removedCount', 'remainingCount', 'draftDerived'], type)
+  if (!formGroups.some(group => ['new-material', 'added-material'].includes(group.key))) {
+    processing.push(...mutationFields(data, ['finalQuantity'], type))
+  }
+  group(formGroups, 'processing', '处理结果', processing)
+  const reference = canonicalFields(data.referenceProduct)
+  const referenceFields = mutationFields({ ...reference,
+    code: first(reference.code, reference.productCode), name: first(reference.name, reference.productName),
+    specs: first(reference.specs, reference.productSpecs, reference.specification),
+    unit: first(typeof reference.unit === 'object' ? reference.unit?.name : reference.unit, reference.unitName)
+  }, identityFields, type)
+  group(detailGroups, 'reference-product', '参考成品', referenceFields)
+  return { formGroups, detailGroups }
+}
+
+/** Saved BOM successes from historical conversations are formatted read-only. */
 export function normalizeMobileAiMutationDetails(result, tool = '') {
-  const details = { title: '', materials: [], facts: [], sections: [], scope: '', warnings: [] }
+  const details = { title: '', materials: [], facts: [], sections: [], formGroups: [], detailGroups: [], scope: '', warnings: [] }
   const type = result?.type || MUTATION_TYPES[tool]
-  if (result?.success !== true || result.executed !== true || !MUTATION_TITLES[type]) return details
+  if (result?.success !== true || !Object.hasOwn(MUTATION_TITLES, type)) return details
+  if (type.startsWith('bom_') ? !savedBomReceipt(result, tool) : result.executed !== true) return details
   const data = canonicalFields(result.data)
   details.title = MUTATION_TITLES[type]
   if (type.startsWith('purchase_requisition_')) {
@@ -464,5 +555,6 @@ export function normalizeMobileAiMutationDetails(result, tool = '') {
   for (const warnings of [result.warnings, data.warnings]) {
     if (Array.isArray(warnings)) details.warnings.push(...warnings.filter(value => typeof value === 'string' && value.trim()))
   }
+  Object.assign(details, bomMutationForm(data, type))
   return details
 }

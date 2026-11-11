@@ -29,7 +29,9 @@
         @workbench="$emit('workbench')"
       />
       <template v-else>
-      <div v-if="panel.factGroups.length || panel.fullFactGroups.length" class="ai-query-form" aria-label="采购订单查询结果">
+      <div v-if="panel.factGroups.length || panel.fullFactGroups.length" class="ai-query-form"
+        :class="{ 'ai-bom-mutation-form': panel.formKind === 'bom', 'ai-bom-single-replacement': panel.formVariant === 'single-replacement' }"
+        :aria-label="panel.formLabel || '采购订单查询结果'">
         <fieldset v-for="group in panel.factGroups" :key="group.key" class="ai-query-form-group" :data-group="group.key">
           <legend>{{ group.title }}</legend>
           <dl class="ai-query-fields">
@@ -40,7 +42,7 @@
           </dl>
         </fieldset>
         <details v-if="panel.fullFactGroups.length" class="ai-row-details ai-query-full-details">
-          <summary>其他统计与判定规则</summary>
+          <summary>{{ panel.fullFactLabel || '其他统计与判定规则' }}</summary>
           <fieldset v-for="group in panel.fullFactGroups" :key="group.key" class="ai-query-form-group" :data-group="group.key">
             <legend>{{ group.title }}</legend>
             <dl class="ai-query-fields" :class="{ 'ai-query-rule-fields': group.key === 'rules' }">
@@ -71,6 +73,8 @@
         <button type="button" class="ai-result-action" :aria-label="`复制${panel.identifierLabel} ${panel.identifier}`" @click="copyIdentifier(panel.identifier, panel.identifierLabel)">复制{{ panel.identifierLabel }}</button>
         <button type="button" class="ai-result-action" :aria-label="`填入下一问 ${panel.identifier}`" :disabled="!canOperate" @click="$emit('select-candidate', panel.identifier)">填入下一问</button>
       </div>
+      <component :is="panel.formKind === 'bom' ? 'details' : 'div'" v-if="panel.tables.length" :class="{ 'ai-bom-extra-tables': panel.formKind === 'bom' }">
+      <summary v-if="panel.formKind === 'bom'">查看其他BOM明细</summary>
       <div v-for="(table, tableIndex) in panel.tables" :key="tableIndex" class="ai-result-table">
         <h5 v-if="panel.tables.length > 1 || table.title !== '明细'">{{ table.title }}</h5>
         <div v-if="table.rows.length" class="ai-result-table-wrap">
@@ -159,6 +163,7 @@
         </nav>
         <p v-if="table.candidates" class="ai-result-note">请使用编码区分同名物料；选择只会填写下一条问题。</p>
       </div>
+      </component>
       <div v-if="showNavigationActions && panel.actions.length" class="ai-result-actions">
         <button
           v-for="(action, actionIndex) in panel.actions"
@@ -225,6 +230,7 @@ import {
   isMutationTool,
 } from '@/utils/aiAgentPresentation';
 import { isAiOperationId, isAiOperationNotExecuted, isAiOperationPreview } from '@/utils/aiOperationProtocol';
+import { buildAiBomMutationForm } from '@/utils/aiBomMutationForm';
 import AiAgentBomResult, { normalizeAiAgentBomResult } from './AiAgentBomResult.vue';
 
 defineOptions({ name: 'AiAgentResult' });
@@ -660,7 +666,7 @@ const collectionKeys = new Set(['items', 'list', 'rows', 'records', 'data', 'mat
 const collectionEntries = value => Object.entries(value).filter(([key, item], index, entries) =>
   !(Array.isArray(item) && collectionKeys.has(key) && entries.slice(0, index).some(([previous, candidate]) =>
     collectionKeys.has(previous) && Array.isArray(candidate) && JSON.stringify(candidate) === JSON.stringify(item))));
-const actionModes = { merged: '合并已有子件用量', added: '新增子件' };
+const actionModes = { replaced: '替换子物料', merged: '合并已有子件用量', added: '新增子件' };
 const tableFields = {
   oldMaterials: ['code', 'name', 'specs', 'oldQuantity', 'replacementQuantity', 'baseQuantity', 'unit', 'level'],
   replacementGroups: ['position', 'remark', 'isCritical', 'baseQuantity', 'unitQty', 'unit', 'level', 'mergedCount'],
@@ -985,6 +991,7 @@ function normalize(result, tool = '', title = '', args = {}) {
     (!isMutationTool(tool) || (result.success === true && [true, undefined].includes(result.executed))) &&
     !['unknown', 'rejected', 'unavailable'].includes(operationStatus.outcome);
   const bom = normalizeAiAgentBomResult(result, state, operationStatus, tool);
+  const bomForm = bom ? null : buildAiBomMutationForm(result, state, operationStatus);
   const replacementRows = (values, key) => values.map((row) =>
     row && typeof row === 'object' && !Array.isArray(row)
       ? { ...row, [key]: row.quantity ?? row.unitQuantity ?? row.unitQty } : row);
@@ -1003,7 +1010,7 @@ function normalize(result, tool = '', title = '', args = {}) {
   const tables = result.success === false ? [] : Array.isArray(data)
     ? [tableFrom(data, '明细', path)]
     : collectionEntries(data || {})
-        .filter(([key, value]) => !omittedField(key) && Array.isArray(value))
+        .filter(([key, value]) => !omittedField(key) && Array.isArray(value) && !bomForm?.consumedCollections.includes(camelKey(key)))
         .map(([key, value]) => tableFrom(value, fieldLabel(key), path, tableFields[key]));
   if (Array.isArray(result.candidates) && result.candidates.length) {
     tables.push({ ...tableFrom(result.candidates, '候选物料', '', ['code', 'name', 'specs', 'materialCode', 'materialName', 'materialSpecs', 'productCode', 'productName', 'productSpecs', 'unit']), candidates: true });
@@ -1013,7 +1020,7 @@ function normalize(result, tool = '', title = '', args = {}) {
   const allFacts = result.success === false ? [] : factsFrom(data).map((fact) =>
     result.type === 'bom_material_replaced' && fact.label === fieldLabel('finalQuantity')
       ? { ...fact, label: '替换后合计单台用量' } : fact);
-  const displayedFacts = purchaseOrderFacts(result, tool, data, allFacts);
+  const displayedFacts = bomForm || purchaseOrderFacts(result, tool, data, allFacts);
   const returnedRows = tables[0]?.rows.length || 0;
   const note = [
     result.note,
@@ -1042,7 +1049,12 @@ function normalize(result, tool = '', title = '', args = {}) {
         },
       ]
     : [];
-  if (bom && path === '/basedata/boms') {
+  if (bomForm && path === '/basedata/boms') {
+    actions = [{
+      route: destination(path, { product: data?.product, bomId: data?.bomId ?? data?.bom_id }),
+      label: state.code === 'draft' ? '打开BOM草稿' : '打开BOM',
+    }];
+  } else if (bom && path === '/basedata/boms') {
     actions = bom.kind === 'clone' && !bom.bomCloned
       ? [{ route: destination('/basedata/materials', { code: bom.newMaterial.code }), label: '查看新物料' }]
       : bom.targets.map((target) => ({ route: destination(path, target), label: target.label }));
@@ -1283,6 +1295,59 @@ dd {
 }
 .ai-query-form .ai-query-full-details .ai-query-form-group {
   margin-top: 12px;
+}
+.ai-bom-mutation-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  container-type: inline-size;
+  container-name: bom-mutation-form;
+}
+.ai-bom-mutation-form .ai-query-form-group {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--color-border-base, #e2e8f0);
+  border-radius: 6px;
+}
+.ai-bom-mutation-form .ai-query-form-group legend {
+  margin: 0 0 6px;
+  padding: 0 5px;
+}
+.ai-bom-mutation-form .ai-query-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 20px;
+}
+.ai-bom-mutation-form .ai-query-fields > div {
+  grid-template-columns: minmax(72px, 0.7fr) minmax(0, 1.3fr);
+  gap: 8px;
+}
+.ai-bom-mutation-form .ai-query-fields dd {
+  padding: 6px 8px;
+  min-height: 30px;
+  box-sizing: border-box;
+}
+.ai-bom-mutation-form .ai-query-full-details {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+.ai-bom-extra-tables {
+  margin-top: 12px;
+}
+@container bom-mutation-form (min-width: 620px) {
+  .ai-bom-single-replacement .ai-query-form-group[data-group="oldMaterial-0"],
+  .ai-bom-single-replacement .ai-query-form-group[data-group="newMaterial"] {
+    grid-column: auto;
+  }
+  .ai-bom-single-replacement [data-group="oldMaterial-0"] .ai-query-fields,
+  .ai-bom-single-replacement [data-group="newMaterial"] .ai-query-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container bom-mutation-form (max-width: 520px) {
+  .ai-bom-mutation-form .ai-query-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .ai-result-table-wrap {
   max-height: 340px;

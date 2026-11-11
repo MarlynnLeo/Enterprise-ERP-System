@@ -44,6 +44,146 @@ const draft = () => ({
   }
 })
 
+describe('mobile saved BOM result forms', () => {
+  const replacement = () => ({
+    toolUsed: 'replace_bom_material',
+    toolResult: {
+      success: true, executed: true, type: 'bom_material_replaced', requiresUserAction: true,
+      data: {
+        bomId: 5131, version: 'V1.1', status: 'draft', approvalStatus: 'unapproved',
+        product: { code: '105224085', name: '脚踏开关', unit: '只', specs: 'HRF-M3K-3M' },
+        oldMaterial: { code: '4003005390', materialCode: '4003005390', name: '型号标签', materialName: '型号标签',
+          unit: '张', specs: 'HRF-M3', quantity: 1, replacementQuantity: 1, baseQuantity: 1, level: 1, hasSubBom: false, refBomId: null },
+        oldMaterials: [{ code: '4003005390', materialCode: '4003005390', name: '型号标签', materialName: '型号标签',
+          unit: '张', specs: 'HRF-M3', quantity: 1, replacementQuantity: 1, baseQuantity: 1, level: 1, hasSubBom: false, refBomId: null }],
+        newMaterial: { code: '4003005391', name: '型号标签', unit: '张', specs: 'CXT-MB40FA-1M', quantity: 1 },
+        finalQuantity: 1, actionMode: 'replaced', draftDerived: true, itemsCount: 20,
+        replacedCount: 1, mergedCount: 0, removedCount: 0, referenceProduct: null,
+        secret: 'DO-NOT-RENDER', internalMetadata: { key: 'DO-NOT-RENDER' }
+      }
+    }
+  })
+
+  it('groups the shown label replacement into read-only form fields without duplicate source identities', async () => {
+    const receipt = normalizeMobileAiReceipts(replacement())[0]
+    expect(receipt.state).toEqual({ code: 'draft', label: '已保存草稿，待审核' })
+    const wrapper = mount(AiReceiptDetails, { props: { receipt } })
+    const form = wrapper.get('[aria-label="BOM保存结果表单"]')
+    expect(form.findAll('legend').map(legend => legend.text())).toEqual([
+      'BOM信息', '成品信息', '替换前物料', '替换后物料', '处理结果'
+    ])
+    expect(form.text()).toContain('审核状态未审核')
+    expect(form.text()).toContain('BOM版本V1.1')
+    expect(form.text()).toContain('子件项数20')
+    const before = form.get('[data-group="old-material-0"]')
+    expect(before.findAll('dt').map(field => field.text())).toEqual(['编码', '名称', '规格', '单位', '原单台用量'])
+    expect(before.text().split('4003005390')).toHaveLength(2)
+    const after = form.get('[data-group="new-material"]')
+    expect(after.text()).toContain('CXT-MB40FA-1M')
+    expect(after.text()).toContain('替换后合计单台用量1')
+    expect(form.text().split('替换后合计单台用量')).toHaveLength(2)
+    expect(form.text()).toContain('处理方式替换子物料')
+    expect(form.text()).toContain('合并明细数0')
+    expect(form.text()).toContain('移除子级明细数0')
+    expect(wrapper.get('summary').text()).toBe('更多BOM明细')
+    expect(wrapper.text()).toContain('引用子BOM否')
+    expect(wrapper.text()).not.toMatch(/replaced|DO-NOT-RENDER|参考成品/)
+    expect(wrapper.find('.mutation-facts').exists()).toBe(false)
+    await after.get('[aria-label="复制编码 4003005391"]').trigger('click')
+    await before.get('[aria-label="填入下一问 4003005390"]').trigger('click')
+    expect(wrapper.emitted('copy-code')).toEqual([['4003005391']])
+    expect(wrapper.emitted('select-code')).toEqual([['4003005390']])
+    expect(wrapper.find('.tool-confirm-btn').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('retains per-source normalized quantities and uses the new material unit for a changed source quantity', () => {
+    const payload = replacement()
+    Object.assign(payload.toolResult.data, {
+      oldMaterials: [
+        { material_code: 'SOURCE-A', material_name: '旧线缆', unit: '条', quantity: 1.5, base_quantity: 2, replacement_quantity: 3 },
+        { code: 'SOURCE-B', name: '旧线缆二', unit: '条', quantity: 2, baseQuantity: 1, replacementQuantity: 3 }
+      ],
+      oldMaterial: { code: 'SCALAR-SHOULD-BE-IGNORED', quantity: 5 },
+      newMaterial: { code: 'TARGET-C', name: '新线缆', unit: { name: '米', apiKey: 'DO-NOT-RENDER' }, quantity: 99 },
+      finalQuantity: 6, replacedCount: 2, actionMode: 'merged'
+    })
+    const receipt = normalizeMobileAiReceipts(payload)[0]
+    const groups = receipt.mutationDetails.formGroups
+    expect(groups.find(group => group.key === 'old-material-0').fields).toContainEqual({ label: '原单台用量', value: '1.5' })
+    expect(groups.find(group => group.key === 'new-material').fields).toContainEqual({ label: '替换后合计单台用量', value: '6' })
+    expect(groups.find(group => group.key === 'new-material').fields).toContainEqual({ label: '单位', value: '米' })
+    const structure = receipt.mutationDetails.detailGroups.find(group => group.key === 'old-material-0-structure')
+    expect(structure.fields).toContainEqual({ label: '本次新单台用量', value: '3' })
+    expect(structure.fields).toContainEqual({ label: '替换后单位', value: '米' })
+    const wrapper = mount(AiReceiptDetails, { props: { receipt } })
+    expect(wrapper.text()).toContain('替换前物料 1')
+    expect(wrapper.text()).toContain('替换前物料 2')
+    expect(wrapper.text()).toContain('替换并合并同位置明细')
+    expect(wrapper.text()).not.toMatch(/SCALAR-SHOULD-BE-IGNORED|DO-NOT-RENDER/)
+    wrapper.unmount()
+  })
+
+  it('formats uncredentialed historical success once without changing its existing navigation', () => {
+    const payload = replacement()
+    delete payload.toolResult.executed
+    const receipt = normalizeMobileAiReceipts(payload)[0]
+    expect(receipt.mutationDetails.formGroups.length).toBeGreaterThan(0)
+    expect(receipt.queryDetails.facts).toHaveLength(0)
+    expect(receipt.queryDetails.sections).toHaveLength(0)
+    expect(receipt.targetRoute).toBe('/basedata/boms')
+    const wrapper = mount(AiReceiptDetails, { props: { receipt } })
+    expect(wrapper.findAll('[aria-label="BOM保存结果表单"]')).toHaveLength(1)
+    expect(wrapper.find('.tool-query-results').exists()).toBe(false)
+    expect(wrapper.find('.tool-confirm-btn').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('retains the changed material unit even when the replacement quantity is numerically the same', () => {
+    const payload = replacement()
+    payload.toolResult.data.oldMaterials[0].unit = '条'
+    payload.toolResult.data.newMaterial.unit = '米'
+    const receipt = normalizeMobileAiReceipts(payload)[0]
+    const before = receipt.mutationDetails.formGroups.find(group => group.key === 'old-material-0')
+    expect(before.fields).toContainEqual({ label: '原单台用量', value: '1' })
+    expect(before.fields).toContainEqual({ label: '单位', value: '条' })
+    const structure = receipt.mutationDetails.detailGroups.find(group => group.key === 'old-material-0-structure')
+    expect(structure.fields).toContainEqual({ label: '本次新单台用量', value: '1' })
+    expect(structure.fields).toContainEqual({ label: '替换后单位', value: '米' })
+  })
+
+  it('keeps unexecuted, pending and uncertain operations outside the saved form', () => {
+    for (const state of [
+      { success: false, executed: true }, { success: true, executed: false },
+      { executed: undefined, operationId: 'op-22222222222222222222222222222222' },
+      { executed: undefined, requiresConfirmation: true },
+      { executed: undefined, confirmationRequired: true },
+      { executed: undefined, awaitingConfirmation: true },
+      { executed: undefined, status: 'pending_confirmation' },
+      { executed: undefined, outcomeUnknown: true },
+      { executed: undefined, outcome: 'unknown' }
+    ]) {
+      const payload = replacement()
+      Object.assign(payload.toolResult, state)
+      const details = normalizeMobileAiReceipts(payload)[0].mutationDetails
+      expect(details.title).toBe('')
+      expect(details.formGroups).toHaveLength(0)
+    }
+    expect(normalizeMobileAiReceipts({ toolUsed: 'replace_bom_material' })[0].mutationDetails.title).toBe('')
+  })
+
+  it('labels a deleted BOM row quantity as raw use rather than per-product use', () => {
+    const receipt = normalizeMobileAiReceipts({ toolUsed: 'delete_bom_material', toolResult: {
+      success: true, executed: true, type: 'bom_material_deleted', requiresUserAction: true,
+      data: { product, bomId: 5131, status: 'draft', approvalStatus: 'unapproved',
+        removedMaterial: { code: 'REMOVED', name: '移除线缆', unit: '米', quantity: 6, baseQuantity: 2 }, remainingCount: 19 }
+    } })[0]
+    const removed = receipt.mutationDetails.formGroups.find(group => group.key === 'removed-material')
+    expect(removed.fields).toContainEqual({ label: '移除BOM用量', value: '6' })
+    expect(removed.fields.some(field => field.label.includes('单台'))).toBe(false)
+  })
+})
+
 describe('mobile current draft and multiple replacement receipts', () => {
   it('uses a business tool label, BOM route and truthful draft query state', () => {
     const receipt = normalizeMobileAiReceipts(draft())[0]
