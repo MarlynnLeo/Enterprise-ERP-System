@@ -394,6 +394,36 @@ function mutationFields(value, keys, type) {
   })
 }
 
+function materialCreationForm(data) {
+  const formGroups = []
+  const first = (...values) => values.find(presentScalar)
+  const materialRecord = value => {
+    const row = canonicalFields(value)
+    const name = key => first(typeof row[key] === 'object' ? row[key]?.name : row[key], row[key + 'Name'])
+    return { ...row,
+      code: first(row.code, row.materialCode), name: first(row.name, row.materialName),
+      specs: first(row.specs, row.materialSpecs, row.specification), unit: name('unit'),
+      category: name('category'), productCategory: name('productCategory'), materialSource: name('materialSource'),
+      location: first(name('location'), row.warehouseName), inspectionMethod: name('inspectionMethod'),
+      supplier: first(name('supplier'), row.supplierCode), productionGroup: name('productionGroup'), manager: name('manager') }
+  }
+  const group = (key, title, fields, record) => {
+    if (fields.length) formGroups.push({ key, title, fields, ...(record ? { code: codeFor(record), codeLabel: '编码' } : {}) })
+  }
+  const identity = record => ['code', 'name', 'specs'].some(key => presentScalar(record[key]))
+    ? ['code', 'name', 'specs', 'unit'].map(key => ({ label: FIELD_LABELS[key], value: displayMobileAiValue(record[key]) })) : []
+  const record = materialRecord(data)
+  group('basic', '基础资料', [...identity(record), ...mutationFields(record, ['safetyStock', 'status'], 'material_created')], record)
+  group('classification', '分类与采购', mutationFields(record,
+    ['category', 'productCategory', 'materialSource', 'location', 'inspectionMethod', 'supplier', 'productionGroup', 'manager'], 'material_created'))
+  const reference = materialRecord(data.referenceMaterial)
+  group('reference-material', '参考物料（仅供建档参考）',
+    [...identity(reference), ...mutationFields(reference, ['autoMatched'], 'material_created')], reference)
+  group('notes', '建档说明', mutationFields(record, ['codeRule', 'bomAction'], 'material_created')
+    .map(field => ({ ...field, wide: true })))
+  return { formGroups, detailGroups: [], formType: 'material', formLabel: '物料建档结果表单', detailsLabel: '更多物料明细' }
+}
+
 function bomMutationForm(data, type) {
   const formGroups = [], detailGroups = []
   if (!type.startsWith('bom_')) return { formGroups, detailGroups }
@@ -478,6 +508,8 @@ export function normalizeMobileAiMutationDetails(result, tool = '') {
   const type = result?.type || MUTATION_TYPES[tool]
   if (result?.success !== true || !Object.hasOwn(MUTATION_TITLES, type)) return details
   if (type.startsWith('bom_') ? !savedBomReceipt(result, tool) : result.executed !== true) return details
+  if (type === 'material_created' && (result.requiresConfirmation || result.confirmationRequired || result.awaitingConfirmation ||
+    result.status === 'pending_confirmation' || result.outcomeUnknown || result.outcome === 'unknown' || result.transactionCommitted === false)) return details
   const data = canonicalFields(result.data)
   details.title = MUTATION_TITLES[type]
   if (type.startsWith('purchase_requisition_')) {
@@ -555,6 +587,9 @@ export function normalizeMobileAiMutationDetails(result, tool = '') {
   for (const warnings of [result.warnings, data.warnings]) {
     if (Array.isArray(warnings)) details.warnings.push(...warnings.filter(value => typeof value === 'string' && value.trim()))
   }
-  Object.assign(details, bomMutationForm(data, type))
+  if (type === 'material_created' && typeof data.inspectionMethodWarning === 'string' && data.inspectionMethodWarning.trim()) {
+    details.warnings.push(data.inspectionMethodWarning)
+  }
+  Object.assign(details, type === 'material_created' ? materialCreationForm(data) : bomMutationForm(data, type))
   return details
 }

@@ -3,6 +3,20 @@ import { mount } from '@vue/test-utils';
 import AiAgentResult from '@/components/common/AiAgentResult.vue';
 import { buildMutationDetail } from '@/utils/aiAgentPresentation';
 
+const materialCreationReceipt = () => ({
+  success: true, executed: true, type: 'material_created', data: {
+    code: '102804067', name: '带灯自复按钮开关', specs: 'T16-371HCPY/D4', unit: '个',
+    safetyStock: 0, status: 1, category: '带灯自复按钮开关', productCategory: '成品',
+    materialSource: '采购', location: '成品库', inspectionMethod: '免检',
+    supplier: '温州金宏电器有限公司', manager: '王国柱',
+    referenceMaterial: { code: '102804052', name: '带灯自复按钮开关', specs: 'T16-371HCPY 3.3VDC', unit: '个' },
+    codeRule: '分类前缀 102804 + 三位序号，自动分配', bomAction: '创建采购物料档案，无需BOM',
+  },
+});
+const materialFields = group => Object.fromEntries(group.findAll('.ai-query-fields > div').map(item => [
+  item.get('dt').text(), item.get('dd').text(),
+]));
+
 test('renders inherited material properties with Chinese business labels', () => {
   const wrapper = mount(AiAgentResult, {
     props: { result: { success: true, executed: true, type: 'material_created', data: {
@@ -10,12 +24,125 @@ test('renders inherited material properties with Chinese business labels', () =>
       inspectionMethod: '全检', supplier: '测试供应商', productionGroup: '装配组', manager: '测试负责人',
     } } },
   });
-  const facts = Object.fromEntries(wrapper.findAll('.ai-result-metrics > div').map((item) => [
+  const facts = Object.fromEntries(wrapper.findAll('.ai-material-creation-form .ai-query-fields > div').map((item) => [
     item.get('dt').text(), item.get('dd').text(),
   ]));
   expect(facts).toMatchObject({ 检验方式: '全检', 供应商: '测试供应商', 生产组: '装配组', 负责人: '测试负责人' });
   for (const field of ['inspectionMethod', 'supplier', 'productionGroup', 'manager'])
     expect(wrapper.text()).not.toContain(field);
+  wrapper.unmount();
+});
+
+test('groups the saved material receipt into complete readonly fields and keeps its actual material handoff', async () => {
+  const result = materialCreationReceipt();
+  const original = structuredClone(result);
+  const wrapper = mount(AiAgentResult, { props: { result, tool: 'create_material', mode: 'workbench', showNavigation: true } });
+  const form = wrapper.get('[aria-label="物料建档结果表单"]');
+  expect(form.findAll(':scope > fieldset > legend').map(item => item.text())).toEqual([
+    '基础资料', '分类与采购', '参考物料（仅供建档参考）', '建档说明',
+  ]);
+  expect(materialFields(form.get('[data-group="material"]'))).toEqual({
+    编码: '102804067', 名称: '带灯自复按钮开关', 规格: 'T16-371HCPY/D4', 单位: '个', 安全库存: '0', 状态: '启用',
+  });
+  expect(materialFields(form.get('[data-group="settings"]'))).toEqual({
+    物料分类: '带灯自复按钮开关', 产品分类: '成品', 物料来源: '采购', 仓库: '成品库',
+    检验方式: '免检', 供应商: '温州金宏电器有限公司', 负责人: '王国柱',
+  });
+  expect(materialFields(form.get('[data-group="referenceMaterial"]'))).toEqual({
+    编码: '102804052', 名称: '带灯自复按钮开关', 规格: 'T16-371HCPY 3.3VDC', 单位: '个',
+  });
+  expect(materialFields(form.get('[data-group="creation"]'))).toEqual({
+    编码规则: result.data.codeRule, BOM处理: result.data.bomAction,
+  });
+  expect(form.findAll('dd')).toHaveLength(19);
+  expect(form.find('input, select, textarea').exists()).toBe(false);
+  expect(wrapper.find('.ai-result-metrics').exists()).toBe(false);
+  expect(wrapper.find('.ai-operation-confirm').exists()).toBe(false);
+  await wrapper.get('.ai-workbench-document-action').trigger('click');
+  expect(wrapper.emitted('navigate')).toEqual([[{ path: '/basedata/materials', query: { keyword: '102804067' } }]]);
+  expect(result).toEqual(original);
+  wrapper.unmount();
+});
+
+test('keeps optional material fields, inspection warnings and backend BOM wording without an empty reference group', () => {
+  const result = materialCreationReceipt();
+  delete result.data.referenceMaterial;
+  Object.assign(result.data, {
+    productionGroup: '装配组', managerUsername: 'wanggz', inspectionMethodWarning: '原检验方式已停用，请在物料档案核对',
+    remark: '按客户图纸建档', bomAction: '仅创建物料档案，BOM另行处理', leadTime: 0,
+  });
+  const wrapper = mount(AiAgentResult, { props: { result, tool: 'create_material' } });
+  const form = wrapper.get('.ai-material-creation-form');
+  expect(form.find('[data-group="referenceMaterial"]').exists()).toBe(false);
+  expect(materialFields(form.get('[data-group="settings"]'))).toMatchObject({ 生产组: '装配组', 负责人账号: 'wanggz' });
+  expect(materialFields(form.get('[data-group="creation"]'))).toMatchObject({
+    检验方式提醒: result.data.inspectionMethodWarning, 备注: '按客户图纸建档', BOM处理: result.data.bomAction,
+  });
+  expect(form.get('[data-group="additional"] dd').text()).toBe('0');
+  expect(wrapper.text()).not.toContain('已创建BOM');
+  wrapper.unmount();
+});
+
+test('groups a saved legacy material receipt and consumes duplicate camel and snake aliases once', () => {
+  const wrapper = mount(AiAgentResult, { props: { tool: 'create_material', result: {
+    success: true, type: 'material_created', data: {
+      material_code: 'LEGACY-1', material_name: '历史物料', specs: 'S/D4', material_specs: 'S/D4',
+      unit_name: '个', safety_stock: 0, status: 0, category_name: '按钮', product_category_name: '成品',
+      material_source_name: '采购', code_rule: '按原规则', bom_action: '未创建BOM',
+      reference_material: { material_code: 'REF-1', material_name: '参考物料', material_specs: 'S', unit_name: '个' },
+    },
+  } } });
+  const form = wrapper.get('.ai-material-creation-form');
+  expect(materialFields(form.get('[data-group="material"]'))).toEqual({
+    编码: 'LEGACY-1', 名称: '历史物料', 规格: 'S/D4', 单位: '个', 安全库存: '0', 状态: '停用',
+  });
+  expect(materialFields(form.get('[data-group="settings"]'))).toEqual({ 物料分类: '按钮', 产品分类: '成品', 物料来源: '采购' });
+  expect(materialFields(form.get('[data-group="referenceMaterial"]'))).toEqual({ 编码: 'REF-1', 名称: '参考物料', 规格: 'S', 单位: '个' });
+  expect(form.findAll('dd').filter(item => item.text() === 'S/D4')).toHaveLength(1);
+  expect(form.find('[data-group="additional"]').exists()).toBe(false);
+  expect(wrapper.find('.ai-operation-confirm').exists()).toBe(false);
+  wrapper.unmount();
+});
+
+test.each([
+  { success: false, message: '保存失败' },
+  { executed: false },
+  { executed: null },
+  { requiresConfirmation: true },
+  { confirmationRequired: true },
+  { awaitingConfirmation: true },
+  { status: 'pending_confirmation' },
+  { outcomeUnknown: true },
+  { outcome: 'unknown' },
+  { transactionCommitted: false },
+  { transactionCommitted: null },
+  { confirmationToken: 'a'.repeat(64) },
+  { expiresAt: '2099-01-01T00:00:00.000Z' },
+  { type: 'mutation_preview', executed: false },
+  { type: 'operation_recovery', executed: false },
+  { isConsensus: true },
+  { candidates: [{ code: 'CANDIDATE-1' }] },
+  { operationId: '11111111-1111-4111-8111-111111111111', executed: undefined },
+])('does not show a saved material form for an unconfirmed or unsuccessful payload: %j', change => {
+  const wrapper = mount(AiAgentResult, { props: { tool: 'create_material', result: { ...materialCreationReceipt(), ...change } } });
+  expect(wrapper.find('.ai-material-creation-form').exists()).toBe(false);
+  wrapper.unmount();
+});
+
+test('keeps the shared recovery notice when the material execution outcome is unknown', () => {
+  const operationId = '11111111-1111-4111-8111-111111111111';
+  const wrapper = mount(AiAgentResult, { props: {
+    tool: 'create_material', canOperate: true,
+    result: { ...materialCreationReceipt(), operationId },
+    operationStates: { [operationId]: { outcome: 'unknown' } },
+  } });
+  expect(wrapper.find('.ai-material-creation-form').exists()).toBe(false);
+  expect(wrapper.text()).toContain('执行结果尚未确认');
+  expect(wrapper.text()).toContain(operationId);
+  expect(wrapper.find('.ai-operation-confirm').exists()).toBe(false);
+  expect(wrapper.find('.ai-operation-recover').exists()).toBe(false);
+  expect(wrapper.emitted('confirm')).toBeUndefined();
+  wrapper.unmount();
 });
 
 test('live material query presents names, prices and BOM availability without database relation fields', () => {
@@ -77,7 +204,7 @@ test('maps numeric enablement only in material_created receipts', () => {
     const wrapper = mount(AiAgentResult, { props: {
       result: { success: true, executed: true, type: 'material_created', data: { code: 'PART-1', status } },
     } });
-    const statusFact = wrapper.findAll('.ai-result-metrics > div').find((item) => item.get('dt').text() === '状态');
+    const statusFact = wrapper.findAll('.ai-material-creation-form .ai-query-fields > div').find((item) => item.get('dt').text() === '状态');
     expect(statusFact.get('dd').text()).toBe(expected);
     wrapper.unmount();
   }
@@ -431,6 +558,8 @@ test('shows material creation defaults and reference fields without treating the
       '参考物料（仅供建档参考） · 单位': '只',
     });
     expect(wrapper.get('.ai-result-status').text()).toBe('待确认，尚未执行');
+    expect(wrapper.find('.ai-material-creation-form').exists()).toBe(false);
+    expect(wrapper.get('.ai-operation-confirm').element.disabled).toBe(false);
     expect(wrapper.text()).not.toContain('物料建档结果');
     expect(buildMutationDetail({ toolUsed: 'create_material', toolResult: result })).toBeNull();
     expect(wrapper.emitted('confirm')).toBeUndefined();

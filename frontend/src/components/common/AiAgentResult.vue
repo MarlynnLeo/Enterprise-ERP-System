@@ -30,7 +30,7 @@
       />
       <template v-else>
       <div v-if="panel.factGroups.length || panel.fullFactGroups.length" class="ai-query-form"
-        :class="{ 'ai-bom-mutation-form': panel.formKind === 'bom', 'ai-bom-single-replacement': panel.formVariant === 'single-replacement' }"
+        :class="{ 'ai-bom-mutation-form': panel.formKind === 'bom', 'ai-bom-single-replacement': panel.formVariant === 'single-replacement', 'ai-material-creation-form': panel.formKind === 'material' }"
         :aria-label="panel.formLabel || '采购订单查询结果'">
         <fieldset v-for="group in panel.factGroups" :key="group.key" class="ai-query-form-group" :data-group="group.key">
           <legend>{{ group.title }}</legend>
@@ -231,6 +231,7 @@ import {
 } from '@/utils/aiAgentPresentation';
 import { isAiOperationId, isAiOperationNotExecuted, isAiOperationPreview } from '@/utils/aiOperationProtocol';
 import { buildAiBomMutationForm } from '@/utils/aiBomMutationForm';
+import { buildAiMaterialCreationForm } from '@/utils/aiMaterialCreationForm';
 import AiAgentBomResult, { normalizeAiAgentBomResult } from './AiAgentBomResult.vue';
 
 defineOptions({ name: 'AiAgentResult' });
@@ -1020,7 +1021,8 @@ function normalize(result, tool = '', title = '', args = {}) {
   const allFacts = result.success === false ? [] : factsFrom(data).map((fact) =>
     result.type === 'bom_material_replaced' && fact.label === fieldLabel('finalQuantity')
       ? { ...fact, label: '替换后合计单台用量' } : fact);
-  const displayedFacts = bomForm || purchaseOrderFacts(result, tool, data, allFacts);
+  const displayedFacts = bomForm || buildAiMaterialCreationForm(result, state, operationStatus, { factsFrom, cellValue }) ||
+    purchaseOrderFacts(result, tool, data, allFacts);
   const returnedRows = tables[0]?.rows.length || 0;
   const note = [
     result.note,
@@ -1333,6 +1335,46 @@ dd {
 }
 .ai-bom-extra-tables {
   margin-top: 12px;
+}
+.ai-material-creation-form {
+  display: grid;
+  gap: 16px;
+  container: material-creation-form / inline-size;
+}
+.ai-material-creation-form .ai-query-form-group {
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--color-border-base, #e2e8f0);
+  border-radius: 6px;
+}
+.ai-material-creation-form .ai-query-form-group legend {
+  margin: 0 0 6px;
+  padding: 0 5px;
+}
+.ai-material-creation-form .ai-query-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 20px;
+}
+.ai-material-creation-form .ai-query-fields > div {
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+.ai-material-creation-form .ai-query-fields dt {
+  padding-top: 6px;
+}
+.ai-material-creation-form .ai-query-fields dd {
+  min-height: 32px;
+  padding: 6px 8px;
+  box-sizing: border-box;
+}
+.ai-material-creation-form [data-group="creation"] .ai-query-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container material-creation-form (max-width: 520px) {
+  .ai-material-creation-form .ai-query-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 @container bom-mutation-form (min-width: 620px) {
   .ai-bom-single-replacement .ai-query-form-group[data-group="oldMaterial-0"],

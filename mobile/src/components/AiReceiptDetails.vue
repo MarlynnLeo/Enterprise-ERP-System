@@ -2,11 +2,11 @@
   <div class="ai-receipt-details">
     <section v-if="receipt.mutationDetails?.title" class="tool-mutation-summary" aria-label="已保存业务结果">
       <h4>{{ receipt.mutationDetails.title }}</h4>
-      <div v-if="receipt.mutationDetails.formGroups?.length" class="tool-bom-result-form" aria-label="BOM保存结果表单">
+      <div v-if="receipt.mutationDetails.formGroups?.length" class="tool-bom-result-form" :class="{ 'tool-material-result-form': receipt.mutationDetails.formType === 'material' }" :aria-label="receipt.mutationDetails.formLabel || 'BOM保存结果表单'">
         <fieldset v-for="group in receipt.mutationDetails.formGroups" :key="group.key" class="bom-form-group" :data-group="group.key">
           <legend>{{ group.title }}</legend>
           <dl class="bom-form-fields">
-            <div v-for="(field, index) in group.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>
+            <div v-for="(field, index) in group.fields" :key="index" :class="{ 'form-field-wide': field.wide }"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>
           </dl>
           <div v-if="group.code" class="code-actions">
             <button type="button" class="tool-copy-code" :aria-label="`复制${group.codeLabel || '编码'} ${group.code}`" @click.stop="$emit('copy-code', group.code)">复制{{ group.codeLabel || '编码' }}</button>
@@ -26,7 +26,7 @@
       </ol>
       <p v-for="(warning, index) in receipt.mutationDetails.warnings" :key="index" class="detail-scope mutation-warning">{{ warning }}</p>
       <details v-if="(receipt.mutationDetails.formGroups?.length ? receipt.mutationDetails.detailGroups?.length : receipt.mutationDetails.materials.length > 1 || receipt.mutationDetails.facts.length) || receipt.mutationDetails.sections.length" class="tool-mutation-details" :class="{ 'tool-mutation-items': receipt.mutationDetails.sections.length }">
-        <summary>{{ receipt.mutationDetails.formGroups?.length ? '更多BOM明细' : '查看已保存的业务明细' }}</summary>
+        <summary>{{ receipt.mutationDetails.formGroups?.length ? receipt.mutationDetails.detailsLabel || '更多BOM明细' : '查看已保存的业务明细' }}</summary>
         <div v-if="receipt.mutationDetails.detailGroups?.length" class="bom-detail-groups">
           <fieldset v-for="group in receipt.mutationDetails.detailGroups" :key="group.key" class="bom-form-group" :data-group="group.key">
             <legend>{{ group.title }}</legend>
@@ -147,6 +147,11 @@
   .bom-form-fields > div { min-width: 0; }
   .bom-form-fields dt { margin: 0 0 4px; line-height: 1.5; }
   .bom-form-fields dd { min-width: 0; min-height: 34px; box-sizing: border-box; padding: 7px 8px; border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 5px; background: var(--bg-primary, #fff); line-height: 1.5; font-variant-numeric: tabular-nums; }
+  .tool-material-result-form .bom-form-group legend { max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+  .tool-material-result-form .bom-form-fields > div { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: start; gap: 8px; }
+  .tool-material-result-form .bom-form-fields dt { margin: 0; padding: 7px 0; }
+  .tool-material-result-form .form-field-wide { grid-column: 1 / -1; }
+  @container (max-width: 480px) { .tool-material-result-form .bom-form-fields { grid-template-columns: minmax(0, 1fr); } }
   @container (max-width: 340px) { .bom-form-fields { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 420px) { .bom-form-fields { grid-template-columns: minmax(0, 1fr); } }
   .material-role { color: var(--text-secondary, #64748b); }

@@ -68,6 +68,93 @@ describe('移动端已执行业务回执明细', () => {
     wrapper.unmount()
   })
 
+  it('groups a saved material archive and reference into read-only fields with both code actions', async () => {
+    const receipt = normalizeMobileAiReceipts({ toolUsed: 'create_material', toolResult: {
+      success: true, executed: true, type: 'material_created', requiresUserAction: false,
+      warnings: ['请核对仓库是否符合实际存放位置'],
+      data: {
+        code: '102804067', name: '带灯自复按钮开关', specs: 'T16-371HCPY/D4', unit: '个', safetyStock: 0, status: 1,
+        category: '电器件', productCategory: '按钮开关', materialSource: '采购', location: '成品库',
+        inspectionMethod: '免检', supplier: '温州金宏电器有限公司', productionGroup: '电器装配组', manager: '王国柱',
+        inspectionMethodWarning: '沿用参考物料的历史检验方式（已停用），请核对检验设置',
+        referenceMaterial: { code: '102804052', name: '带灯自复按钮开关', specs: 'T16-371HCPY 3.3VDC', unit: '个' },
+        codeRule: '沿用分类编码前缀并顺延序号', bomAction: '仅创建物料档案，无需建立 BOM'
+      }
+    } })[0]
+    const wrapper = mount(AiReceiptDetails, { props: { receipt } })
+    const form = wrapper.get('[aria-label="物料建档结果表单"]')
+    expect(form.findAll('legend').map(legend => legend.text())).toEqual([
+      '基础资料', '分类与采购', '参考物料（仅供建档参考）', '建档说明'
+    ])
+    const basic = form.get('[data-group="basic"]')
+    expect(basic.text()).toContain('规格T16-371HCPY/D4')
+    expect(basic.text()).toContain('安全库存0')
+    expect(basic.text()).toContain('状态启用')
+    const classification = form.get('[data-group="classification"]')
+    for (const value of ['电器件', '按钮开关', '采购', '成品库', '免检', '温州金宏电器有限公司', '电器装配组', '王国柱']) {
+      expect(classification.text()).toContain(value)
+    }
+    expect(form.get('[data-group="reference-material"]').text()).toContain('规格T16-371HCPY 3.3VDC')
+    expect(form.get('[data-group="notes"]').text()).toContain('编码规则沿用分类编码前缀并顺延序号')
+    expect(form.get('[data-group="notes"]').text()).toContain('BOM处理仅创建物料档案，无需建立 BOM')
+    for (const code of ['102804067', '102804052']) {
+      await form.get(`[aria-label="复制编码 ${code}"]`).trigger('click')
+      await form.get(`[aria-label="填入下一问 ${code}"]`).trigger('click')
+    }
+    expect(wrapper.emitted('copy-code')).toEqual([['102804067'], ['102804052']])
+    expect(wrapper.emitted('select-code')).toEqual([['102804067'], ['102804052']])
+    expect(wrapper.find('.mutation-facts').exists()).toBe(false)
+    expect(wrapper.find('.mutation-materials').exists()).toBe(false)
+    expect(wrapper.find('input, select, textarea, .tool-confirm-btn').exists()).toBe(false)
+    expect(wrapper.get('.mutation-warning').text()).toContain('请核对仓库')
+    expect(wrapper.findAll('.mutation-warning').map(warning => warning.text())).toContain('沿用参考物料的历史检验方式（已停用），请核对检验设置')
+    wrapper.unmount()
+  })
+
+  it('normalizes saved material aliases and related names without losing zero or exposing internal fields', () => {
+    const receipt = normalizeMobileAiReceipts({ toolUsed: 'create_material', toolResult: {
+      success: true, executed: true, type: 'material_created',
+      data: {
+        material_code: 'PART-01', material_name: '零件', specification: '完整型号 / 长规格 / D4',
+        unit: { name: '个', secret: 'PRIVATE-UNIT' }, safety_stock: 0, status: '0',
+        category_name: '电器件', product_category: { name: '按钮' }, material_source_name: '外购',
+        location_name: '零件库', supplier: { name: '零件供应商', apiKey: 'PRIVATE-KEY' },
+        manager_name: '王国柱', inspection_method: { name: '免检' },
+        reference_material: { code: 'REF-01', material_code: 'REF-01', name: '参考零件', material_name: '参考零件', unit_name: '个', auto_matched: false },
+        secret: 'PRIVATE-SECRET'
+      }
+    } })[0]
+    const wrapper = mount(AiReceiptDetails, { props: { receipt } })
+    const form = wrapper.get('[aria-label="物料建档结果表单"]')
+    expect(form.get('[data-group="basic"]').findAll('dd').map(field => field.text())).toEqual([
+      'PART-01', '零件', '完整型号 / 长规格 / D4', '个', '0', '停用'
+    ])
+    expect(form.get('[data-group="classification"]').findAll('dd').map(field => field.text())).toEqual([
+      '电器件', '按钮', '外购', '零件库', '免检', '零件供应商', '王国柱'
+    ])
+    const reference = form.get('[data-group="reference-material"]')
+    expect(reference.findAll('dt').map(field => field.text())).toEqual(['编码', '名称', '规格', '单位', '自动匹配'])
+    expect(reference.findAll('dd').map(field => field.text())).toEqual(['REF-01', '参考零件', '—', '个', '否'])
+    expect(form.find('[data-group="notes"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/PRIVATE-|secret|apiKey|\[object Object\]/)
+    wrapper.unmount()
+  })
+
+  it.each([
+    { success: false }, { executed: false }, { executed: undefined },
+    { requiresConfirmation: true }, { confirmationRequired: true }, { awaitingConfirmation: true },
+    { status: 'pending_confirmation' }, { outcomeUnknown: true }, { outcome: 'unknown' }, { transactionCommitted: false }
+  ])('does not show a saved material form for an unfinished or uncertain result: %j', state => {
+    const receipt = normalizeMobileAiReceipts({ toolUsed: 'create_material', toolResult: {
+      success: true, executed: true, type: 'material_created', ...state,
+      data: { code: 'NOT-SAVED', name: '未确认物料', safetyStock: 0 }
+    } })[0]
+    const wrapper = mount(AiReceiptDetails, { props: { receipt } })
+    expect(receipt.mutationDetails.formGroups).toEqual([])
+    expect(wrapper.find('.tool-mutation-summary').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('describes only returned rows when a saved BOM response is truncated and retains zero adjustments', () => {
     const payload = finished('FINISHED-1', 'MODEL-1')
     payload.toolResult.data.clonedDetailsCount = 49
