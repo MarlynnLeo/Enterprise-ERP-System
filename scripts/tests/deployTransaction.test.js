@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { RELEASE_ROOTS } = require('../releaseSnapshot');
+const { RELEASE_ROOTS, fingerprintSource } = require('../releaseSnapshot');
 const { createRemoteScript, shellQuote } = require('../deploy_to_server');
 
 const bash = process.env.ERP_TEST_BASH || (process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash');
@@ -41,7 +41,7 @@ function exercise(scenario) {
     const release = '222222222222-bbbbbbbbbbbb';
     const runId = crypto.randomUUID();
     const oldTag = 'release-' + oldBuild;
-    const sourceHash = 'b'.repeat(64);
+    let sourceHash = 'b'.repeat(64);
     const commit = '2'.repeat(40);
     const state = { oldBuild, containers: {}, images: {}, commands: [] };
     for (const service of ['backend', 'frontend', 'mobile']) {
@@ -76,6 +76,21 @@ function exercise(scenario) {
     fs.mkdirSync(path.join(source, 'frontend/src/views'), { recursive: true });
     fs.writeFileSync(path.join(source, 'frontend/src/components/layout/SidebarMenu.vue'), '<ul data-sidebar-performance="2" />');
     fs.writeFileSync(path.join(source, 'frontend/src/views/Layout.vue'), '<sidebar-menu />');
+    fs.copyFileSync(path.join(__dirname, '../verify_release_source.py'), path.join(source, 'scripts/verify_release_source.py'));
+    for (const [root, value] of [[target, 'old'], [source, 'new']]) {
+      fs.writeFileSync(path.join(root, 'frontend/.env.example'), value + '-example');
+      fs.writeFileSync(path.join(root, 'frontend/.env.production.example'), value + '-production-example');
+    }
+    fs.writeFileSync(path.join(target, 'frontend/.env'), 'runtime-secret');
+    fs.writeFileSync(path.join(target, 'frontend/.env.production'), 'runtime-production-secret');
+    fs.mkdirSync(path.join(target, 'frontend/obsolete'), { recursive: true });
+    fs.writeFileSync(path.join(target, 'frontend/obsolete/removed.js'), 'old-source');
+    sourceHash = fingerprintSource(source).sourceHash;
+    if (scenario === 'source-hash') sourceHash = 'f'.repeat(64);
+    for (const image of Object.values(state.images)) {
+      if (image.buildId === release) image.labels['ai.kacon.erp.source-sha256'] = sourceHash;
+    }
+    fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify(state));
     fs.writeFileSync(path.join(target, '.env'), 'ERP_RELEASE_TAG=' + oldTag + '\nKEEP=test\n');
     if (scenario === 'mixed-full') {
       fs.appendFileSync(path.join(target, '.env'), 'ERP_FRONTEND_RELEASE_TAG=' + state.containers.frontend + '\n');
@@ -117,6 +132,12 @@ function exercise(scenario) {
       assert.equal(finalState.containers[service], changed ? 'release-' + release : oldTag, result.stderr);
     }
     assert.match(fs.readFileSync(path.join(target, '.env'), 'utf8'), /KEEP=test/);
+    assert.equal(fs.readFileSync(path.join(target, 'frontend/.env'), 'utf8'), 'runtime-secret');
+    assert.equal(fs.readFileSync(path.join(target, 'frontend/.env.production'), 'utf8'), 'runtime-production-secret');
+    assert.equal(fs.readFileSync(path.join(target, 'frontend/.env.example'), 'utf8'), (successful || forwardRecovery ? 'new' : 'old') + '-example');
+    assert.equal(fs.readFileSync(path.join(target, 'frontend/.env.production.example'), 'utf8'), (successful || forwardRecovery ? 'new' : 'old') + '-production-example');
+    assert.equal(fs.existsSync(path.join(target, 'frontend/obsolete/removed.js')), !successful && !forwardRecovery,
+      'deleted source must disappear on deployment and return on rollback');
     if (maintenance) {
       const status = JSON.parse(fs.readFileSync(path.join(target, '.last-deployment.json'), 'utf8'));
       const migrationIndex = finalState.commands.findIndex((args) => args[0] === 'run' && args.includes('npm'));
@@ -181,7 +202,8 @@ function exercise(scenario) {
       assert.ok(finalState.commands.filter((args) => args[0] === 'compose' && args.includes('up'))
         .every((args) => args.includes('--no-deps') && args.at(-1) === 'frontend'));
     }
-    if (['migration', 'container', 'health', 'version', 'mobile-version', 'frontend-health'].includes(scenario)) {
+    if (['migration', 'container', 'health', 'version', 'mobile-version', 'frontend-health',
+      'source-missing', 'source-corrupt', 'source-extra', 'source-omit-example', 'late-source-corrupt', 'api-health', 'mobile-api-health'].includes(scenario)) {
       const status = JSON.parse(fs.readFileSync(path.join(target, '.last-deployment.json'), 'utf8'));
       assert.equal(status.status, 'failed', result.stderr);
       assert.equal(status.rollback, 'completed', result.stderr);
@@ -189,6 +211,11 @@ function exercise(scenario) {
       assert.ok(fs.existsSync(path.join(target, '.deploy-backups', runId, 'env')));
       assert.equal(fs.existsSync(path.join(target, 'frontend/src')), false);
       if (scenario === 'mobile-version') assert.equal(status.phase, 'version-verification');
+      if (scenario.startsWith('source-') || scenario === 'late-source-corrupt') assert.equal(status.phase, 'source-verification');
+      if (scenario.startsWith('source-')) {
+        assert.equal(finalState.commands.some((args) => args[0] === 'compose' && args.includes('run') && args.includes('migrate')), false,
+          'a source mismatch must fail before migration');
+      }
     }
     if (scenario === 'mobile-candidate-version') {
       const status = JSON.parse(fs.readFileSync(path.join(target, '.last-deployment.json')));
@@ -230,7 +257,7 @@ function exercise(scenario) {
     }
     if (scenario === 'stale') assert.equal(result.status, 25, result.stderr);
     if (scenario === 'locked') assert.equal(result.status, 23, result.stderr);
-    if (['stale', 'tampered', 'locked'].includes(scenario)) assert.equal(finalState.commands.some((args) => args[0] === 'build'), false);
+    if (['stale', 'tampered', 'locked', 'source-hash'].includes(scenario)) assert.equal(finalState.commands.some((args) => args[0] === 'build'), false);
     if (successful) {
       assert.equal(finalState.publicValidations?.length, 1);
       const validation = finalState.publicValidations[0];
@@ -239,8 +266,9 @@ function exercise(scenario) {
         assert.ok(validation.reads.includes('./candidate-static/' + filename), 'candidate readability was not checked: ' + filename);
       }
       assert.deepEqual(finalState.requests, frontendOnly
-        ? ['http://127.0.0.1:18081/version.json']
-        : ['http://127.0.0.1:18081/version.json', 'http://127.0.0.1:18082/version.json']);
+        ? ['http://127.0.0.1:18081/version.json', 'http://127.0.0.1:18081/api/health', 'http://127.0.0.1:18082/api/health']
+        : ['http://127.0.0.1:18081/version.json', 'http://127.0.0.1:18082/version.json',
+          'http://127.0.0.1:18081/api/health', 'http://127.0.0.1:18082/api/health']);
       const manifest = JSON.parse(fs.readFileSync(path.join(target, '.deployed-release.json')));
       assert.equal(manifest.buildId, release);
       assert.equal(manifest.sourceHash, sourceHash);
@@ -261,7 +289,58 @@ function imageId(state, service) {
 }
 
 for (const scenario of ['success', 'retry', 'build', 'migration', 'container', 'health', 'version', 'mobile-version', 'mobile-candidate-version', 'candidate-public-permissions', 'frontend-candidate-public-permissions', 'stale', 'tampered', 'locked', 'missing-migrations', 'frontend', 'frontend-health', 'mixed-full',
+  'source-hash', 'source-missing', 'source-corrupt', 'source-extra', 'source-omit-example', 'late-source-corrupt', 'api-health', 'mobile-api-health',
   'maintenance-success', 'maintenance-missing-migrations', 'maintenance-stop-failure', 'maintenance-config',
   'maintenance-migration', 'maintenance-container', 'maintenance-health', 'maintenance-version']) {
   test('release transaction: ' + scenario, { timeout: 70_000 }, () => exercise(scenario));
 }
+
+test('source verifier: standalone check and rollback list preserve examples but exclude runtime data', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-source-verifier-test-'));
+  try {
+    fs.mkdirSync(path.join(directory, 'frontend'));
+    fs.writeFileSync(path.join(directory, 'frontend/指标.js'), 'exact bytes\r\n');
+    fs.writeFileSync(path.join(directory, 'frontend/.env.production.example'), 'EXAMPLE=value');
+    const expected = fingerprintSource(directory, ['frontend']);
+    fs.writeFileSync(path.join(directory, 'frontend/.env.production'), 'PRIVATE=value');
+    fs.mkdirSync(path.join(directory, 'frontend/dist'));
+    fs.writeFileSync(path.join(directory, 'frontend/dist/asset.js'), 'runtime');
+    const common = [path.join(__dirname, '../verify_release_source.py'), '--target', directory, '--roots-json', '["frontend"]'];
+    const verify = spawnSync(python, [...common, '--expected-hash', expected.sourceHash, '--expected-files', String(expected.fileCount)], { encoding: 'utf8', windowsHide: true });
+    assert.equal(verify.status, 0, verify.stderr);
+    assert.deepEqual(JSON.parse(verify.stdout), {
+      success: true, sourceHash: expected.sourceHash, fileCount: 2, scope: 'all', verifiedFiles: 2,
+      selectedSourceHash: expected.sourceHash, targetVerified: true,
+    });
+    const list = spawnSync(python, [...common, '--list-files0'], { encoding: 'utf8', windowsHide: true });
+    assert.equal(list.status, 0, list.stderr);
+    assert.deepEqual(list.stdout.split('\0').filter(Boolean), ['frontend', 'frontend/.env.production.example', 'frontend/指标.js']);
+    fs.writeFileSync(path.join(directory, 'frontend/.env.production.example'), 'changed-example');
+    const drift = spawnSync(python, [...common, '--expected-hash', expected.sourceHash], { encoding: 'utf8', windowsHide: true });
+    assert.equal(drift.status, 1);
+    assert.match(drift.stderr, /fingerprint mismatch/);
+  } finally {
+    assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
+    assert.ok(path.basename(directory).startsWith('erp-source-verifier-test-'));
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('source verifier: rejects unsafe roots and runtime files inside an immutable archive', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-source-verifier-test-'));
+  try {
+    fs.mkdirSync(path.join(directory, 'frontend'));
+    fs.writeFileSync(path.join(directory, 'frontend/.env'), 'PRIVATE=value');
+    const script = path.join(__dirname, '../verify_release_source.py');
+    const forbidden = spawnSync(python, [script, '--source', directory, '--roots-json', '["frontend"]', '--expected-hash', '0'.repeat(64)], { encoding: 'utf8', windowsHide: true });
+    assert.equal(forbidden.status, 1);
+    assert.match(forbidden.stderr, /runtime environment data/);
+    const escape = spawnSync(python, [script, '--target', directory, '--roots-json', '["../escape"]', '--list-files0'], { encoding: 'utf8', windowsHide: true });
+    assert.equal(escape.status, 1);
+    assert.match(escape.stderr, /stay inside/);
+  } finally {
+    assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
+    assert.ok(path.basename(directory).startsWith('erp-source-verifier-test-'));
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

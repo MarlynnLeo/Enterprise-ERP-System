@@ -62,14 +62,35 @@ if mode == 'rsync':
     assert source.is_relative_to(root) and destination.is_relative_to(root)
     state.setdefault('syncedDirectories', []).append(str(destination))
     save()
-    excludes = [v.split('=', 1)[1] for v in args if v.startswith('--exclude=')]
-    for item in list(destination.iterdir()):
-        if any(fnmatch.fnmatch(item.name, pattern) for pattern in excludes):
-            continue
-        if not (source / item.name).exists():
-            shutil.rmtree(item) if item.is_dir() else item.unlink()
-    shutil.copytree(source, destination, dirs_exist_ok=True,
-                    ignore=lambda _, names: [name for name in names if any(fnmatch.fnmatch(name, p) for p in excludes)])
+    filters = [(v.startswith('--exclude='), v.split('=', 1)[1]) for v in args if v.startswith(('--exclude=', '--include='))]
+
+    def excluded(name):
+        return next((exclude for exclude, pattern in filters if fnmatch.fnmatch(name, pattern)), False)
+
+    def sync_tree(origin, current):
+        current.mkdir(exist_ok=True)
+        for item in list(current.iterdir()):
+            if not excluded(item.name) and not (origin / item.name).exists():
+                shutil.rmtree(item) if item.is_dir() else item.unlink()
+        for item in origin.iterdir():
+            if excluded(item.name):
+                continue
+            other = current / item.name
+            if item.is_dir():
+                sync_tree(item, other)
+            else:
+                shutil.copy2(item, other)
+
+    sync_tree(source, destination)
+    if source.name == 'frontend' and '.incoming-release-' in str(source.parent):
+        if scenario == 'source-missing':
+            (destination / 'marker').unlink()
+        elif scenario == 'source-corrupt':
+            (destination / 'marker').write_text('corrupt')
+        elif scenario == 'source-extra':
+            (destination / 'extra.js').write_text('extra')
+        elif scenario == 'source-omit-example':
+            (destination / '.env.example').write_text('old-example')
     sys.exit(0)
 
 if mode == 'curl':
@@ -79,6 +100,12 @@ if mode == 'curl':
     service = 'mobile' if port == 18082 else 'frontend'
     state.setdefault('requests', []).append(url)
     save()
+    if urlparse(url).path == '/api/health':
+        if scenario == 'late-source-corrupt' and service == 'mobile':
+            (target / 'frontend/marker').write_text('changed-after-migration')
+        unhealthy = (scenario == 'api-health' and service == 'frontend') or (scenario == 'mobile-api-health' and service == 'mobile')
+        output(json.dumps(dict(status='unhealthy' if unhealthy else 'healthy')))
+        sys.exit(0)
     current = image('kacon-erp-' + service + ':' + state['containers'][service]).get('buildId', state['oldBuild'])
     if current == release and ((scenario == 'version' and service == 'frontend') or
                                (scenario == 'mobile-version' and service == 'mobile')):

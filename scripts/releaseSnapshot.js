@@ -12,7 +12,10 @@ const RELEASE_ROOTS = [
 const RUNTIME_DIRECTORIES = new Set(['.git', 'node_modules', 'dist', 'coverage', 'logs', 'backups', 'uploads']);
 
 function run(command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(command, args, {
+    cwd, encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
+  });
   if (result.status !== 0) {
     throw new Error(`${command} failed: ${result.error?.message || result.stderr || result.stdout}`.trim());
   }
@@ -116,7 +119,169 @@ function verifySnapshotArchive(snapshot) {
   }
 }
 
+function releaseGit(projectDir, args, { indexPath, input, allowMissing = false } = {}) {
+  const result = spawnSync('git', ['--literal-pathspecs', ...args], {
+    cwd: projectDir,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', ...(indexPath ? { GIT_INDEX_FILE: indexPath } : {}) },
+    encoding: 'utf8', windowsHide: true, input, maxBuffer: 64 * 1024 * 1024
+  });
+  if (allowMissing && result.status === 1) return null;
+  if (result.status !== 0) throw new Error(`Git ${args[0]} failed: ${result.error?.message || result.stderr || result.stdout}`.trim());
+  return result.stdout;
+}
+
+function forbiddenReleasePath(relative) {
+  const parts = relative.replace(/\\/g, '/').split('/');
+  const name = parts.at(-1);
+  return parts.some((part) => RUNTIME_DIRECTORIES.has(part)) ||
+    ((name === '.env' || name.startsWith('.env.')) && !name.endsWith('.example'));
+}
+
+function releasePath(projectDir, relative) {
+  const absolute = path.resolve(projectDir, relative);
+  if (!relative || path.isAbsolute(relative) || absolute === projectDir || !absolute.startsWith(projectDir + path.sep)) {
+    throw new Error(`Release path must stay inside the project: ${relative}`);
+  }
+  return absolute;
+}
+
+function assertSourceParents(projectDir, relative) {
+  const parts = relative.replace(/\\/g, '/').split('/');
+  for (let count = 1; count < parts.length; count++) {
+    const parent = releasePath(projectDir, parts.slice(0, count).join('/'));
+    if (fs.existsSync(parent) && fs.lstatSync(parent).isSymbolicLink()) {
+      throw new Error(`Release source cannot traverse a symlink: ${relative}`);
+    }
+  }
+}
+
+function gitUserState(projectDir) {
+  const indexPath = path.resolve(projectDir, releaseGit(projectDir, ['rev-parse', '--git-path', 'index']).trim());
+  return {
+    head: releaseGit(projectDir, ['rev-parse', 'HEAD']).trim(),
+    branch: releaseGit(projectDir, ['rev-parse', '--abbrev-ref', 'HEAD']).trim(),
+    indexPath,
+    indexSha256: fs.existsSync(indexPath) ? hashFile(indexPath) : null
+  };
+}
+
+function assertGitUserState(projectDir, expected) {
+  if (JSON.stringify(gitUserState(projectDir)) !== JSON.stringify(expected)) {
+    throw new Error('The user branch, HEAD or staging index changed while the release was being sealed. Retry after concurrent Git work finishes.');
+  }
+}
+
+function workingTreeFiles(projectDir, roots, indexPath) {
+  const list = (args, temporary = true) => releaseGit(projectDir, args, temporary ? { indexPath } : {})
+    .split('\0').filter(Boolean);
+  const inherited = list(['ls-files', '--cached', '-z', '--', ...roots]);
+  const userTracked = list(['ls-files', '--cached', '-z', '--', ...roots], false);
+  const untracked = list(['ls-files', '--others', '--exclude-standard', '-z', '--', ...roots]);
+  const excluded = [];
+  const files = [];
+  for (const relative of [...new Set([...inherited, ...userTracked, ...untracked])].sort()) {
+    if (forbiddenReleasePath(relative)) {
+      excluded.push(relative);
+      continue;
+    }
+    const absolute = releasePath(projectDir, relative);
+    assertSourceParents(projectDir, relative);
+    let stat;
+    try { stat = fs.lstatSync(absolute); }
+    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Release source must be a regular file, not a symlink or submodule: ${relative}`);
+    files.push({ path: relative, sha256: hashFile(absolute), executable: Boolean(stat.mode & 0o111) });
+  }
+  const hash = crypto.createHash('sha256');
+  for (const file of files) hash.update(`${file.path}\0${file.sha256}\0${Number(file.executable)}\n`);
+  return { files, excluded, sourceHash: hash.digest('hex'), inherited };
+}
+
+function assertSameWorkingTree(expected, actual) {
+  if (actual.sourceHash !== expected.sourceHash || actual.files.length !== expected.files.length) {
+    throw new Error('Working tree changed after the release source was captured. Seal and validate the current source again before publishing.');
+  }
+}
+
+// Unlike --ref, this deliberately publishes current local application files,
+// including unstaged and new source files. All staging is isolated from the
+// user's index, and the running server commit remains the release ancestor.
+function createWorkingTreeRelease({ projectDir, parentRef, roots = RELEASE_ROOTS, tempRoot = os.tmpdir(), message = 'chore(release): publish current working tree' }) {
+  projectDir = path.resolve(projectDir);
+  tempRoot = path.resolve(tempRoot);
+  if (!parentRef) throw new Error('A verified parentRef from the running server is required for a working-tree release.');
+  for (const root of roots) {
+    const absolute = releasePath(projectDir, root);
+    if (forbiddenReleasePath(root) || !fs.existsSync(absolute) || fs.lstatSync(absolute).isSymbolicLink()) {
+      throw new Error(`Required release root is missing or unsafe: ${root}`);
+    }
+  }
+  const parentCommit = releaseGit(projectDir, ['rev-parse', '--verify', `${parentRef}^{commit}`]).trim();
+  if (!/^[a-f0-9]{40}$/.test(parentCommit)) throw new Error('The running release parent must resolve to a local Git commit.');
+  const userState = gitUserState(projectDir);
+  const staging = { tempRoot, temporaryDir: fs.mkdtempSync(path.join(tempRoot, 'kacon-erp-release-worktree-')) };
+  const indexPath = path.join(staging.temporaryDir, 'index');
+  let snapshot;
+  try {
+    releaseGit(projectDir, ['read-tree', parentCommit], { indexPath });
+    const before = workingTreeFiles(projectDir, roots, indexPath);
+    if (before.inherited.some(forbiddenReleasePath)) {
+      throw new Error('The running release tracks environment credentials or runtime data; reconcile that release before publishing.');
+    }
+    // Explicit paths include previously published ignored source and new files
+    // deliberately tracked by the user. Untracked ignored files stay excluded.
+    const stagePaths = [...new Set([...before.inherited, ...before.files.map((file) => file.path)])].sort();
+    if (!stagePaths.length) throw new Error('No application source files were found for this release.');
+    releaseGit(projectDir, ['add', '--all', '--force', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+      indexPath, input: stagePaths.join('\0') + '\0'
+    });
+    assertSameWorkingTree(before, workingTreeFiles(projectDir, roots, indexPath));
+    const tree = releaseGit(projectDir, ['write-tree'], { indexPath }).trim();
+    const delta = releaseGit(projectDir, ['diff', '--cached', '--name-status', '--no-renames', '-z', parentCommit, '--', ...roots], { indexPath }).split('\0').filter(Boolean);
+    const workingTreeChanges = [];
+    for (let index = 0; index < delta.length; index += 2) workingTreeChanges.push({ status: delta[index], path: delta[index + 1] });
+    const parentTree = releaseGit(projectDir, ['rev-parse', `${parentCommit}^{tree}`]).trim();
+    const commit = tree === parentTree ? parentCommit : releaseGit(projectDir, [
+      '-c', 'user.name=ERP Release', '-c', 'user.email=erp-release@localhost',
+      'commit-tree', tree, '-p', parentCommit, '-m', message
+    ]).trim();
+    snapshot = createSourceSnapshot({ projectDir, ref: commit, explicitRef: true, roots, tempRoot });
+    const sealedIndexPath = path.join(snapshot.temporaryDir, 'working-tree.index');
+    fs.copyFileSync(indexPath, sealedIndexPath);
+    snapshot.workingTree = { projectDir, roots: [...roots], indexPath: sealedIndexPath, files: before.files, sourceHash: before.sourceHash };
+    verifyWorkingTreeSnapshot(snapshot);
+    assertGitUserState(projectDir, userState);
+    const releaseRef = `refs/releases/current-worktree-${commit.slice(0, 12)}`;
+    const existing = releaseGit(projectDir, ['rev-parse', '--verify', '--quiet', releaseRef], { allowMissing: true });
+    if (existing !== null && existing.trim() !== commit) throw new Error('The generated release reference already identifies a different commit.');
+    if (existing === null) releaseGit(projectDir, ['update-ref', releaseRef, commit, '0000000000000000000000000000000000000000']);
+    snapshot.descriptor = {
+      ...snapshot.descriptor,
+      sourceMode: 'working-tree', parentCommit, releaseRef,
+      workingTreeSourceHash: before.sourceHash,
+      workingTreeChanges,
+      excludedWorkingTreeChanges: 0,
+      excludedLocalPaths: before.excluded,
+      userGitStatePreserved: true
+    };
+    assertGitUserState(projectDir, userState);
+    return snapshot;
+  } catch (error) {
+    cleanupSnapshot(snapshot);
+    throw error;
+  } finally {
+    cleanupSnapshot(staging);
+  }
+}
+
+function verifyWorkingTreeSnapshot(snapshot) {
+  if (!snapshot?.workingTree) throw new Error('A working-tree release snapshot is required for source consistency verification.');
+  const { projectDir, roots, indexPath, files, sourceHash } = snapshot.workingTree;
+  verifySnapshotArchive(snapshot);
+  assertSameWorkingTree({ files, sourceHash }, workingTreeFiles(projectDir, roots, indexPath));
+}
+
 module.exports = {
   RELEASE_ROOTS, createSourceSnapshot, cleanupSnapshot, fingerprintSource,
-  assertForwardRelease, verifySnapshotArchive
+  assertForwardRelease, verifySnapshotArchive, createWorkingTreeRelease, verifyWorkingTreeSnapshot
 };

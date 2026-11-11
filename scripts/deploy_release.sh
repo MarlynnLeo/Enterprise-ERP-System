@@ -96,10 +96,17 @@ PY
 sync_directory() {
   local source="$1" directory="$2"
   rsync -a --delete \
+    --include='.env.example' --include='.env.*.example' \
     --exclude='.env' --exclude='.env.*' --exclude='node_modules' \
     --exclude='dist' --exclude='coverage' --exclude='logs' \
     --exclude='backups' --exclude='uploads' \
     "$source/$directory/" "$TARGET/$directory/"
+}
+
+verify_deployed_source() {
+  python3 "$INCOMING/scripts/verify_release_source.py" \
+    --source "$INCOMING" --target "$TARGET" \
+    --expected-hash "$SOURCE_HASH" --scope "$RELEASE_SCOPE"
 }
 
 copy_root_files() {
@@ -207,6 +214,8 @@ done
 printf '%s  %s\n' "$ARCHIVE_SHA256" "$ARCHIVE" | sha256sum --check --status -
 mkdir -p "$INCOMING" "$BACKUP_DIR"
 tar -xzf "$ARCHIVE" -C "$INCOMING"
+python3 "$INCOMING/scripts/verify_release_source.py" \
+  --source "$INCOMING" --expected-hash "$SOURCE_HASH"
 
 test -f "$INCOMING/backend/Dockerfile"
 test -f "$INCOMING/frontend/Dockerfile"
@@ -333,12 +342,11 @@ fi
 
 PHASE=backup
 record_state running
-tar \
-  --exclude='*/node_modules' --exclude='*/dist' --exclude='*/coverage' \
-  --exclude='*/logs' --exclude='*/backups' --exclude='*/uploads' \
-  --exclude='*/.env' --exclude='*/.env.*' \
-  -czf "$BACKUP_DIR/source.tar.gz" -C "$TARGET" \
-  docker-compose.yml package.json package-lock.json .gitattributes .gitignore .prettierignore .prettierrc eslint.config.mjs README.md "${SOURCE_DIRECTORIES[@]}"
+# Build an exact source-only list: examples are versioned source, whereas real
+# environment files and runtime directories stay outside the rollback archive.
+python3 "$INCOMING/scripts/verify_release_source.py" \
+  --target "$TARGET" --scope "$RELEASE_SCOPE" --list-files0 |
+  tar -czf "$BACKUP_DIR/source.tar.gz" -C "$TARGET" --null --no-recursion -T -
 install -m 0600 "$TARGET/.env" "$BACKUP_DIR/env"
 if [ -f "$TARGET/.deployed-release.json" ]; then
   install -m 0644 "$TARGET/.deployed-release.json" "$BACKUP_DIR/manifest.json"
@@ -358,6 +366,9 @@ SWITCH_STARTED=1
 record_state running
 for directory in "${SOURCE_DIRECTORIES[@]}"; do sync_directory "$INCOMING" "$directory"; done
 copy_root_files "$INCOMING"
+PHASE=source-verification
+record_state running
+verify_deployed_source
 python3 - "$TARGET/.env" "$RELEASE_TAG" "$RUN_ID" "$RELEASE_SCOPE" <<'PY'
 import os, sys
 target, tag, run, scope = sys.argv[1:]
@@ -405,6 +416,14 @@ if [ "$RELEASE_SCOPE" != frontend ]; then
   curl -fsS --max-time 10 http://127.0.0.1:18082/version.json |
     python3 -c 'import json,sys; assert json.load(sys.stdin)["buildId"]==sys.argv[1]' "$RELEASE_ID"
 fi
+for port in 18081 18082; do
+  curl -fsS --max-time 10 "http://127.0.0.1:$port/api/health" |
+    python3 -c 'import json,sys; assert json.load(sys.stdin)["status"]=="healthy"'
+done
+PHASE=source-verification
+record_state running
+verify_deployed_source
+PHASE=version-verification
 for service in backend frontend mobile; do
   cid=$(compose ps -q "$service")
   expected_ref="kacon-erp-$service:$RELEASE_TAG"

@@ -13,7 +13,9 @@
     "lint:fix:mobile": "cd mobile && npm run lint:fix",
     "build:frontend": "cd frontend && npm run build",
     "build:mobile": "cd mobile && npm run build",
-    "test:release": "node --test scripts/tests/releaseSnapshot.test.js scripts/tests/deployTransaction.test.js",
+    "test:release": "node --test scripts/tests/releaseSnapshot.test.js scripts/tests/deployCurrent.test.js scripts/tests/deployTransaction.test.js",
+    "deploy:latest": "node scripts/deploy_to_server.js --working-tree",
+    "deploy:check": "node scripts/deploy_to_server.js --working-tree --verify-only",
     "format": "prettier --write \"backend/src/**/*.js\"",
     "format:check": "prettier --check \"backend/src/**/*.js\"",
     "check:repository": "node scripts/check-repository-hygiene.mjs"

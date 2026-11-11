@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
-  createSourceSnapshot, cleanupSnapshot, assertForwardRelease, verifySnapshotArchive
+  RELEASE_ROOTS, createSourceSnapshot, createWorkingTreeRelease, verifyWorkingTreeSnapshot,
+  cleanupSnapshot, assertForwardRelease, verifySnapshotArchive
 } = require('./releaseSnapshot');
 
 const PROJECT_DIR = path.resolve(__dirname, '..');
@@ -15,6 +16,12 @@ function parseArguments(args) {
   for (let index = 0; index < args.length; index++) {
     const argument = args[index];
     if (argument === '--dry-run') options.dryRun = true;
+    else if (argument === '--working-tree') options.workingTree = true;
+    else if (argument === '--verify-only') options.verifyOnly = true;
+    else if (argument === '--parent-ref' || argument.startsWith('--parent-ref=')) {
+      options.parentRef = argument === '--parent-ref' ? args[++index] : argument.slice(13);
+      if (!options.parentRef) throw new Error('--parent-ref requires the currently deployed commit.');
+    }
     else if (argument === '--frontend-only') options.frontendOnly = true;
     else if (argument === '--maintenance') options.maintenance = true;
     else if (argument === '--ref' || argument.startsWith('--ref=')) {
@@ -28,7 +35,24 @@ function parseArguments(args) {
   if (options.maintenance && options.frontendOnly) {
     throw new Error('--maintenance requires a full release; it cannot be combined with --frontend-only.');
   }
+  if (options.workingTree && (options.explicitRef || options.frontendOnly)) {
+    throw new Error('--working-tree publishes all three services and cannot be combined with --ref or --frontend-only.');
+  }
+  if (options.parentRef && (!options.workingTree || !options.dryRun)) {
+    throw new Error('--parent-ref is only for an offline --working-tree --dry-run. Live publishing reads the server parent automatically.');
+  }
+  if (options.workingTree && options.dryRun && !options.parentRef) {
+    throw new Error('Offline working-tree dry-run requires --parent-ref=<currently deployed commit>.');
+  }
+  if (options.verifyOnly && (!options.workingTree || options.dryRun || options.maintenance)) {
+    throw new Error('--verify-only requires --working-tree and cannot be combined with --dry-run or --maintenance.');
+  }
   return options;
+}
+
+function loadDeploymentEnvironment(projectDir = PROJECT_DIR) {
+  const file = path.join(projectDir, '.env.deploy');
+  if (fs.existsSync(file)) process.loadEnvFile(file);
 }
 
 async function validateReleaseSource(sourceDir) {
@@ -108,6 +132,43 @@ function executeRemote(conn, command, { capture = false, input } = {}) {
 
 const shellQuote = (value) => "'" + String(value).replace(/'/g, "'\"'\"'") + "'";
 
+function createRemoteVerificationScript(descriptor) {
+  const sourceVerifier = fs.readFileSync(path.join(__dirname, 'verify_release_source.py'), 'utf8');
+  const encoded = Buffer.from(JSON.stringify({ buildId: descriptor.buildId, commit: descriptor.commit,
+    sourceHash: descriptor.sourceHash, target: REMOTE_PROJECT_DIR })).toString('base64');
+  return 'set -euo pipefail\npython3 - --target ' + shellQuote(REMOTE_PROJECT_DIR) +
+    ' --expected-hash ' + shellQuote(descriptor.sourceHash) + ' --expected-files ' + descriptor.fileCount +
+    ' --roots-json ' + shellQuote(JSON.stringify(RELEASE_ROOTS)) + " <<'PY_RELEASE_SOURCE_READ_ONLY'\n" +
+    sourceVerifier + '\nPY_RELEASE_SOURCE_READ_ONLY\n' +
+    "python3 - <<'PY_RELEASE_RUNTIME_READ_ONLY'\n" + `import base64,json,subprocess,urllib.request
+expected=json.loads(base64.b64decode('${encoded}'))
+with open(expected['target']+'/.deployed-release.json') as handle:
+    manifest=json.load(handle)
+for key in ['buildId','commit','sourceHash']:
+    assert manifest[key]==expected[key], 'Deployed manifest changed: '+key
+for service in ['backend','frontend','mobile','redis']:
+    cid=subprocess.check_output(['docker','compose','-p','kacon-erp','ps','-q',service],cwd=expected['target'],text=True).strip()
+    container=json.loads(subprocess.check_output(['docker','inspect',cid],text=True))[0]
+    assert container['State']['Running'] and container['State']['Health']['Status']=='healthy', service+' is not healthy'
+    if service!='redis':
+        labels=container['Config']['Labels']
+        assert labels['ai.kacon.erp.build-id']==expected['buildId'], service+' build mismatch'
+        assert labels['ai.kacon.erp.source-sha256']==expected['sourceHash'], service+' source mismatch'
+for port in [18081,18082]:
+    with urllib.request.urlopen('http://127.0.0.1:'+str(port)+'/version.json',timeout=10) as response:
+        assert json.load(response)['buildId']==expected['buildId'], 'Entry version mismatch'
+    with urllib.request.urlopen('http://127.0.0.1:'+str(port)+'/api/health',timeout=10) as response:
+        assert json.load(response)['status']=='healthy', 'Entry API unhealthy'
+print(json.dumps({'verified':True,'buildId':expected['buildId'],'sourceHash':expected['sourceHash'],'services':3,'apiEntries':2}))
+` + '\nPY_RELEASE_RUNTIME_READ_ONLY\n';
+}
+
+async function readDeployedRelease(conn, execute = executeRemote) {
+  const manifestPath = shellQuote(REMOTE_PROJECT_DIR + '/.deployed-release.json');
+  const existing = await execute(conn, 'if [ -f ' + manifestPath + ' ]; then cat ' + manifestPath + '; else printf null; fi', { capture: true });
+  return JSON.parse(existing);
+}
+
 function createRemoteScript(descriptor, deployed, runId, remoteArchive) {
   const manifest = {
     ...descriptor,
@@ -132,15 +193,28 @@ function createRemoteScript(descriptor, deployed, runId, remoteArchive) {
     '\n' + fs.readFileSync(path.join(__dirname, 'deploy_release.sh'), 'utf8');
 }
 
-async function main(args = process.argv.slice(2)) {
+async function main(args = process.argv.slice(2), overrides = {}) {
   const options = parseArguments(args);
+  const runtime = { projectDir: PROJECT_DIR, createSourceSnapshot, createWorkingTreeRelease,
+    verifyWorkingTreeSnapshot, cleanupSnapshot, assertForwardRelease, verifySnapshotArchive,
+    validateReleaseSource, loadDeploymentEnvironment, connectionOptions, connect, executeRemote,
+    uploadFile, createRemoteScript, createRemoteVerificationScript, ...overrides };
   // Dry-run works without production credentials and never connects remotely.
-  const sshOptions = options.dryRun ? null : connectionOptions();
+  if (!options.dryRun) runtime.loadDeploymentEnvironment(runtime.projectDir);
+  const sshOptions = options.dryRun ? null : runtime.connectionOptions();
   let snapshot;
   let conn;
+  let deployed;
   try {
-    snapshot = createSourceSnapshot({ projectDir: PROJECT_DIR, ...options });
-    await validateReleaseSource(snapshot.sourceDir);
+    if (options.workingTree && !options.dryRun) {
+      conn = await runtime.connect(sshOptions);
+      deployed = await readDeployedRelease(conn, runtime.executeRemote);
+      if (!deployed?.commit) throw new Error('Working-tree publishing requires an existing verifiable server release; bootstrap with --ref first.');
+    }
+    snapshot = options.workingTree
+      ? runtime.createWorkingTreeRelease({ projectDir: runtime.projectDir, parentRef: options.parentRef || deployed.commit })
+      : runtime.createSourceSnapshot({ projectDir: runtime.projectDir, ...options });
+    await runtime.validateReleaseSource(snapshot.sourceDir);
     const descriptor = snapshot.descriptor;
     descriptor.services = options.frontendOnly ? ['frontend'] : ['backend', 'frontend', 'mobile'];
     descriptor.maintenance = options.maintenance;
@@ -151,7 +225,11 @@ async function main(args = process.argv.slice(2)) {
     }
     console.log('Git commit: ' + descriptor.commit);
     console.log('Verified source files: ' + descriptor.fileCount);
-    if (descriptor.excludedWorkingTreeChanges) {
+    if (options.workingTree) {
+      console.log('Source: complete current working tree, including uncommitted application changes.');
+      console.log('Changes from running release: ' + descriptor.workingTreeChanges.length);
+      runtime.verifyWorkingTreeSnapshot(snapshot);
+    } else if (descriptor.excludedWorkingTreeChanges) {
       console.log('Publishing the selected commit only; excluding ' + descriptor.excludedWorkingTreeChanges + ' uncommitted working-tree changes.');
     }
     if (options.dryRun) {
@@ -159,28 +237,45 @@ async function main(args = process.argv.slice(2)) {
       return descriptor;
     }
 
-    conn = await connect(sshOptions);
-    const manifestPath = shellQuote(REMOTE_PROJECT_DIR + '/.deployed-release.json');
-    const existing = await executeRemote(conn, 'if [ -f ' + manifestPath + ' ]; then cat ' + manifestPath + '; else printf null; fi', { capture: true });
-    const deployed = JSON.parse(existing);
-    assertForwardRelease(PROJECT_DIR, deployed, descriptor);
+    if (!conn) {
+      conn = await runtime.connect(sshOptions);
+      deployed = await readDeployedRelease(conn, runtime.executeRemote);
+    }
+    runtime.assertForwardRelease(runtime.projectDir, deployed, descriptor);
+    if (options.verifyOnly) {
+      if (descriptor.sourceHash !== deployed.sourceHash || descriptor.workingTreeChanges.length) {
+        const paths = descriptor.workingTreeChanges.map(change => typeof change === 'string' ? change : change.path);
+        throw new Error('Local application source differs from the server. Run npm run deploy:latest.\n' + paths.join('\n'));
+      }
+      await runtime.executeRemote(conn, 'bash -se', { input: runtime.createRemoteVerificationScript(descriptor) });
+      runtime.verifyWorkingTreeSnapshot(snapshot);
+      console.log('Verified: current local source, server source and all three services are identical.');
+      return descriptor;
+    }
     const runId = crypto.randomUUID();
     const remoteArchive = '/tmp/kacon-erp-' + descriptor.buildId + '-' + runId + '.tar.gz';
-    verifySnapshotArchive(snapshot);
+    runtime.verifySnapshotArchive(snapshot);
+    if (options.workingTree) runtime.verifyWorkingTreeSnapshot(snapshot);
     console.log('Current server release: ' + (deployed?.buildId || 'none'));
     console.log('Remote target: ' + REMOTE_PROJECT_DIR);
-    await uploadFile(conn, snapshot.archivePath, remoteArchive);
+    await runtime.uploadFile(conn, snapshot.archivePath, remoteArchive);
+    if (options.workingTree) runtime.verifyWorkingTreeSnapshot(snapshot);
     // Input is supplied over stdin, so script text and metadata never need a
     // command-string re-interpretation by the local PowerShell session.
-    await executeRemote(conn, 'bash -se', { input: createRemoteScript(descriptor, deployed, runId, remoteArchive) });
+    await runtime.executeRemote(conn, 'bash -se', { input: runtime.createRemoteScript(descriptor, deployed, runId, remoteArchive) });
+    if (options.workingTree) {
+      await runtime.executeRemote(conn, 'bash -se', { input: runtime.createRemoteVerificationScript(descriptor) });
+      runtime.verifyWorkingTreeSnapshot(snapshot);
+      console.log('Verified: current local source, server source and all three services are identical.');
+    }
     return descriptor;
   } finally {
     conn?.end();
-    cleanupSnapshot(snapshot);
+    runtime.cleanupSnapshot(snapshot);
   }
 }
 
-module.exports = { parseArguments, createRemoteScript, shellQuote, main };
+module.exports = { parseArguments, createRemoteScript, createRemoteVerificationScript, loadDeploymentEnvironment, shellQuote, main };
 if (require.main === module) {
   main().catch((error) => {
     console.error(error.stack || error.message || error);

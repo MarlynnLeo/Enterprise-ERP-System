@@ -183,21 +183,46 @@ cp .env.docker.example .env
 ### 2. 生产发布
 
 生产 Compose 只引用带发布号的镜像，不包含 `build:` 配置。不要在服务器目录执行
-`docker compose build` 或 1Panel 的“重建”操作，否则会绕过发布校验。统一使用：
+`docker compose build` 或 1Panel 的“重建”操作，否则会绕过发布校验。本地修改完成后统一发布当前工作区：
 
 ```powershell
-$env:DEPLOY_SERVER_HOST='192.168.1.251'
-$env:DEPLOY_SERVER_USER='guiyi'
-$env:DEPLOY_SSH_KEY_PATH="$env:USERPROFILE\.ssh\id_ed25519_deploy"
-node scripts/deploy_to_server.js --dry-run
-node scripts/deploy_to_server.js
+# 首次配置：复制示例并填写当前机器的 SSH 私钥路径。
+Copy-Item .env.deploy.example .env.deploy
+# 后续每次完成修改并通过相关检查：
+npm run deploy:latest
+npm run deploy:check
 ```
 
-部署归档只从 Git 提交生成，构建期间的工作区修改不会混入发布。默认要求发布目录干净；
-若工作区还有其他未完成工作，可以明确使用 `--ref=<已审核提交>`，只发布该提交。
-`--allow-dirty` 和服务器直接源码构建入口已停用。
+`.env.deploy` 只放部署连接信息，已从 Git 和发布包排除；已有终端环境变量优先。
+`deploy:latest` 先读取服务器当前提交，再用独立暂存区封存本地全部应用源码，包含
+未提交、新增和删除的文件，保留用户分支和原暂存区。后端、电脑端和手机端一起构建、
+切换和校验，不会因为本地 `HEAD` 较旧而遗漏修改。源码在封存或发布过程中变化时，
+命令会报错，须以修改后的完整源码重新检查和发布。
 
-只修复桌面前端时，使用限定范围的发布：
+`deploy:check` 只读比较当前工作区、服务器源码和三端运行版本；有差异时列出待发布
+文件并返回失败。发布也会在服务器切换后逐文件验证源码集合及 SHA-256，并检查两端
+静态版本和 `/api/health`。`.env.example` 等模板随源码同步，真实环境配置、数据库、
+上传文件、日志、缓存和 `node_modules` 由服务器保留。发布前仍须执行与变更有关的测试；
+部署工具本身的回归命令为 `npm run test:release`。
+
+首次部署、服务器尚无可核实的发布提交时，先用 `node scripts/deploy_to_server.js --ref=<初始化提交>`
+建立首个发布。以后用 `deploy:latest`，它会自动继承服务器当前版本。
+
+本机试用入口使用同一服务器 API：`frontend/.env` 与 `mobile/.env.development` 中的
+`VITE_API_TARGET=http://192.168.1.251:18081`。分享试用地址时使用服务器的 18081/18082，
+并在本轮修改检查通过后执行上述发布命令。单次编辑保存不会自动发布尚未验证的中间代码。
+
+需要离线审查发布包时，明确提供最近核实的线上提交：
+
+```powershell
+node scripts/deploy_to_server.js --working-tree --dry-run --parent-ref=<线上提交>
+```
+
+若任务明确要求只发布某个已审核提交，可以使用 `--ref=<提交>`；此模式只归档该提交，
+不代表当前工作区已完整同步。无参数的底层命令仍要求干净工作区。`--allow-dirty`
+和服务器直接源码构建入口保持停用。
+
+仅当任务明确要求单独发布桌面前端时，使用限定范围的发布：
 
 ```powershell
 node scripts/deploy_to_server.js --frontend-only --ref=<已审核提交>
