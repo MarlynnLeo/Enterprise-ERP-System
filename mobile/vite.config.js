@@ -2,6 +2,33 @@ import { defineConfig, loadEnv } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { resolve } from 'path';
+import postcss from 'postcss';
+
+export function bundledVantIconFont() {
+  return {
+    name: 'bundled-vant-icon-font',
+    enforce: 'pre',
+    transform(source, id) {
+      if (!/\/node_modules\/vant\/.*\.css(?:\?|$)/.test(id.replace(/\\/g, '/'))) return null;
+      const css = postcss.parse(source, { from: id });
+      let changed = false;
+      css.walkAtRules('font-face', (face) => {
+        const family = face.nodes.find((node) => node.type === 'decl' && node.prop === 'font-family');
+        if (family?.value.replace(/["']/g, '').trim() !== 'vant-icon') return;
+        face.walkDecls('src', (declaration) => {
+          // Vant already ships this font inline. Keep its matching glyphs while
+          // removing the CDN fallback, which violates the app's local-only CSP.
+          const bundled = postcss.list.comma(declaration.value).filter((value) =>
+            /^url\(\s*["']?data:font\/woff2[;,]/i.test(value));
+          if (!bundled.length) throw new Error('Vant icon CSS is missing its bundled WOFF2 font');
+          declaration.value = bundled.join(', ');
+          changed = true;
+        });
+      });
+      return changed ? { code: css.toString(), map: null } : null;
+    },
+  };
+}
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
@@ -13,6 +40,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [
+      bundledVantIconFont(),
       vue(),
       {
         name: 'release-version',
