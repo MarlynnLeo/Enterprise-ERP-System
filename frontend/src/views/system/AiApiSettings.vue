@@ -152,6 +152,20 @@
               <div class="form-item-tip">较低温度可以减少输出变化；业务数据和修改仍需人工核对。</div>
             </el-form-item>
 
+            <el-form-item label="核采样概率 (Top P)" prop="topP">
+              <div class="slider-box">
+                <el-slider
+                  v-model="form.topP"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
+                  style="flex: 1; margin-right: 14px"
+                />
+                <span class="slider-val">{{ form.topP }}</span>
+              </div>
+              <div class="form-item-tip">控制候选词的概率范围；保存后各入口使用同一配置，默认 0.95。</div>
+            </el-form-item>
+
             <el-form-item label="最大 Token 限制 (Max Tokens)" prop="maxTokens">
               <el-input-number
                 v-model="form.maxTokens"
@@ -290,7 +304,7 @@ const maskedApiKey = ref('');
 const testResult = ref(null);
 const formRef = ref(null);
 const modelOptions = ref([]);
-const defaults = { provider: 'openai', baseUrl: '', apiKey: '', clearApiKey: false, model: '', temperature: 0.3, maxTokens: 8192, timeoutMs: 60000, allowRemote: false };
+const defaults = { provider: 'openai', baseUrl: '', apiKey: '', clearApiKey: false, model: '', temperature: 0.3, topP: 0.95, maxTokens: 8192, timeoutMs: 60000, allowRemote: false };
 const form = reactive({ ...defaults });
 let requestRevision = 0;
 const timeoutSeconds = computed({
@@ -300,6 +314,7 @@ const timeoutSeconds = computed({
 const rules = {
   baseUrl: [{ required: true, whitespace: true, message: '请输入 API 基础地址', trigger: 'blur' }],
   model: [{ required: true, whitespace: true, message: '请选择或输入模型名', trigger: 'blur' }],
+  topP: [{ type: 'number', required: true, min: 0, max: 1, message: 'Top P 必须在 0 至 1 范围内', trigger: 'change' }],
 };
 const payload = () => ({ ...form, baseUrl: form.baseUrl.trim(), apiKey: form.apiKey.trim(), model: form.model.trim() });
 const currentRequest = () => {
@@ -385,7 +400,7 @@ const handleTestConnection = () => testConfiguration();
 const fetchRemoteModels = () => testConfiguration(true);
 const handleResetDefault = () => {
   if (busy.value || !canWrite.value) return;
-  Object.assign(form, { temperature: 0.3, maxTokens: 8192, timeoutMs: 60000 });
+  Object.assign(form, { temperature: 0.3, topP: 0.95, maxTokens: 8192, timeoutMs: 60000 });
 };
 watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
   requestRevision++;

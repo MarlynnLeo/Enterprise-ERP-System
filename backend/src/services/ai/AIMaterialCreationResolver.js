@@ -1,7 +1,13 @@
 const { operationError } = require('../../utils/operationIdentity');
 const { validatePrefix } = require('../materialCodeService');
 const { materialInput } = require('../masterDataInput');
-const { scoreMotherProduct } = require('./AIMaterialCloneResolver');
+const {
+  isPurchasedSource,
+  materialCatalogueScope,
+  scoreMaterialCreationReference,
+  loadMaterialSources,
+  resolveMaterialSourceSelection,
+} = require('./AIMaterialProcurementPolicy');
 
 const REFERENCE_ATTRIBUTES = [
   'remark',
@@ -41,13 +47,14 @@ function candidatesError(keyword, rows) {
   });
 }
 
-async function resolveReference(args, connection, lock) {
+async function resolveReference(args, connection, lock, context) {
   const suffix = lock ? ' FOR UPDATE' : '';
+  const scope = materialCatalogueScope(context);
   const exactModels = async (specs) => {
     const [rows] = await connection.query(
       `SELECT * FROM materials WHERE specs = ? AND status = 1
-       AND deleted_at IS NULL ORDER BY id LIMIT 16${suffix}`,
-      [specs]
+       AND deleted_at IS NULL${scope.sql} ORDER BY id LIMIT 16${suffix}`,
+      [specs, ...scope.params]
     );
     if (rows.length > 1) candidatesError(specs, rows);
     return rows[0] || null;
@@ -55,8 +62,8 @@ async function resolveReference(args, connection, lock) {
   if (args.referenceMaterialKeyword) {
     const [rows] = await connection.query(
       `SELECT * FROM materials WHERE code = ? AND status = 1
-       AND deleted_at IS NULL${suffix}`,
-      [args.referenceMaterialKeyword]
+       AND deleted_at IS NULL${scope.sql}${suffix}`,
+      [args.referenceMaterialKeyword, ...scope.params]
     );
     const reference = rows[0] || (await exactModels(args.referenceMaterialKeyword));
     if (!reference) invalid('参考物料不存在或已停用，请提供有效参考编码或完整型号');
@@ -64,7 +71,7 @@ async function resolveReference(args, connection, lock) {
   }
   // A name supplied by the user is sufficient for an independent new archive.
   // Model-only requests first use the longest exact space-separated base.
-  if (args.name) return null;
+  if (args.name && !context.requirePurchasedCreation) return null;
   const parts = args.specs.split(/\s+/);
   for (let length = parts.length - 1; length > 0; length -= 1) {
     const reference = await exactModels(parts.slice(0, length).join(' '));
@@ -73,10 +80,23 @@ async function resolveReference(args, connection, lock) {
   // Components can share a model family without having their own BOM. Do not
   // lock the catalogue scan; acquire only the unique selected reference row.
   const [rows] = await connection.query(
-    'SELECT * FROM materials WHERE status = 1 AND deleted_at IS NULL ORDER BY id'
+    `SELECT * FROM materials WHERE status = 1 AND deleted_at IS NULL${scope.sql} ORDER BY id`,
+    scope.params
   );
+  const sourceRows = await loadMaterialSources(
+    connection,
+    rows.map((row) => row.material_source_id)
+  );
+  const sources = new Map(sourceRows.map((row) => [Number(row.id), row]));
   const scored = rows
-    .map((row) => ({ row, score: scoreMotherProduct(args.specs, row) }))
+    .map((row) => ({
+      row,
+      score: scoreMaterialCreationReference(
+        args.specs,
+        row,
+        sources.get(Number(row.material_source_id))
+      ),
+    }))
     .filter(({ score }) => score >= 0)
     .sort((left, right) => right.score - left.score || Number(left.row.id) - Number(right.row.id));
   if (scored.length) {
@@ -84,10 +104,17 @@ async function resolveReference(args, connection, lock) {
     if (best.length > 1) candidatesError(args.specs, best);
     if (!lock) return best[0];
     const [references] = await connection.query(
-      'SELECT * FROM materials WHERE id = ? AND status = 1 AND deleted_at IS NULL FOR UPDATE',
-      [best[0].id]
+      `SELECT * FROM materials WHERE id = ? AND status = 1 AND deleted_at IS NULL${scope.sql} FOR UPDATE`,
+      [best[0].id, ...scope.params]
     );
-    if (!references.length || scoreMotherProduct(args.specs, references[0]) < 0)
+    const refreshedSources = await loadMaterialSources(
+      connection,
+      references.map((row) => row.material_source_id)
+    );
+    if (
+      !references.length ||
+      scoreMaterialCreationReference(args.specs, references[0], refreshedSources[0]) < 0
+    )
       invalid('参考物料已发生变化，请重新处理', 'OPERATION_TARGET_CHANGED');
     return references[0];
   }
@@ -97,7 +124,7 @@ async function resolveReference(args, connection, lock) {
   );
 }
 
-async function resolveMaterialCreation(input, connection, { lock = false } = {}) {
+async function resolveMaterialCreation(input, connection, { lock = false, context = {} } = {}) {
   const args = { ...input };
   for (const field of ['name', 'specs', 'code', 'unitName', 'referenceMaterialKeyword']) {
     if (typeof args[field] === 'string') {
@@ -135,7 +162,10 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
     }
     snapshot.existingModels = existing;
   }
-  const reference = await resolveReference(args, connection, lock);
+  const reference = await resolveReference(args, connection, lock, context);
+  const selectedSource = await resolveMaterialSourceSelection(args, reference, connection, {
+    lock,
+  });
   const presentation = {};
   const materialDefinition = {};
   if (reference) {
@@ -177,6 +207,7 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
     ];
     for (const [field, table, label, display, target] of dependencies) {
       if (!reference[field]) continue;
+      if (field === 'material_source_id' && selectedSource) continue;
       // Existing imports still reference historical inspection methods. Their
       // undeleted identity can be inherited from this exact reference without
       // inventing a replacement inspection rule. Explicit selections retain
@@ -229,6 +260,23 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
     presentation.referenceMaterial.unit = referenceUnits[0].name;
     args.unitName ||= referenceUnits[0].name;
   }
+  if (selectedSource) {
+    snapshot.materialSource = selectedSource;
+    materialDefinition.materialSourceId = selectedSource.id;
+    presentation.materialSource = selectedSource.name;
+    materialDefinition.referenceAttributes = {
+      ...materialDefinition.referenceAttributes,
+      material_source_id: selectedSource.id,
+    };
+  }
+  if (
+    context.requirePurchasedCreation &&
+    (!isPurchasedSource(snapshot.materialSource) ||
+      !reference ||
+      scoreMaterialCreationReference(args.specs, reference, snapshot.materialSource) < 0)
+  ) {
+    invalid('参考物料的采购来源已变化，请重新核对建档请求', 'OPERATION_TARGET_CHANGED');
+  }
   if (!args.name || args.name.length > 100)
     invalid('请提供不超过100字的物料名称', 'MATERIAL_NAME_REQUIRED');
   args.unitName ||= '个';
@@ -261,7 +309,9 @@ async function resolveMaterialCreation(input, connection, { lock = false } = {})
       ? `分类前缀 ${materialDefinition.codePrefix} + 三位序号，自动分配`
       : '按系统物料编码规则自动分配';
   presentation.codeRule = codeRule;
-  presentation.bomAction = '创建物料档案';
+  presentation.bomAction = isPurchasedSource(snapshot.materialSource)
+    ? '创建采购物料档案，无需BOM'
+    : '创建物料档案';
   materialDefinition.presentation = presentation;
   return {
     args,

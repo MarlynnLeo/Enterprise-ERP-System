@@ -213,6 +213,7 @@ test.each(['继续', '继续处理', '就按刚才那个创建', '按前面的�
 test.each([
   ['clone_material_and_bom', '参考就用100302001', '帮我新增型号 KTC-50 BF01 并复制完整 BOM'],
   ['clone_material_and_bom', '型号是“KTC-50 BF01”', '帮我新增型号 KTC-50 并复制完整 BOM'],
+  ['clone_material_and_bom', '型号是“ KTC-50 BF01 ”', '帮我新增型号 KTC-50 并复制完整 BOM'],
   ['create_material', '单位：台', '帮我新增物料 X-1，不要BOM'],
   ['replace_bom_material', '参考型号是 HRF-M5Y', '把 KTC-50 的踏板换成嫩黄'],
   ['update_bom_material_quantity', '用量是 2 米', '把 KTC-50 的电缆用量改成 2 米'],
@@ -225,6 +226,15 @@ test.each([
     );
   }
 );
+
+test.each([
+  ['clone_material_and_bom', '参考编码是多少', '帮我新增型号 X-1 并复制完整 BOM'],
+  ['create_material', '单位是什么', '帮我新增物料 X-1，不要BOM'],
+  ['update_bom_material_quantity', '用量是多少', '把 KTC-50 的电缆用量改成 2 米'],
+  ['create_purchase_requisition', '数量是多少', '给微动开关创建采购申请'],
+])('a parameter question does not authorize the pending %s write', (tool, prompt, previous) => {
+  expect(isExplicitMutationRequest(prompt, tool, [{ role: 'user', content: previous }])).toBe(false);
+});
 
 test.each([
   ['继续', []],

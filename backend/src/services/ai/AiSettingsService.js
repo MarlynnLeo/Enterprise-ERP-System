@@ -14,6 +14,7 @@ const SETTINGS = Object.freeze({
   ai_api_key: 'AI_API_KEY',
   ai_model: 'AI_MODEL',
   ai_temperature: 'AI_TEMPERATURE',
+  ai_top_p: 'AI_TOP_P',
   ai_max_tokens: 'AI_MAX_TOKENS',
   ai_timeout_ms: 'AI_TIMEOUT_MS',
   ai_allow_remote: 'AI_ALLOW_REMOTE',
@@ -51,6 +52,7 @@ function publicConfig(config) {
     hasApiKey: Boolean(config.apiKey),
     maskedApiKey: config.apiKey ? '********' : '',
     temperature: config.temperature,
+    topP: config.topP,
     maxTokens: config.maxTokens,
     timeoutMs: config.timeoutMs,
     allowRemote: config.remoteAllowed,
@@ -77,7 +79,7 @@ function mergeConfig(current, payload, { modelsOnly = false } = {}) {
   }
   const numericLimits = modelsOnly
     ? { timeoutMs: [1000, 180000] }
-    : { temperature: [0, 2], maxTokens: [1, 131072], timeoutMs: [1000, 180000] };
+    : { temperature: [0, 2], topP: [0, 1], maxTokens: [1, 131072], timeoutMs: [1000, 180000] };
   for (const [field, [min, max]] of Object.entries(numericLimits)) {
     const value = payload[field] ?? current[field];
     if (
@@ -85,7 +87,7 @@ function mergeConfig(current, payload, { modelsOnly = false } = {}) {
       !Number.isFinite(value) ||
       value < min ||
       value > max ||
-      (field !== 'temperature' && !Number.isInteger(value))
+      (!['temperature', 'topP'].includes(field) && !Number.isInteger(value))
     ) {
       throw invalid(`${field} 必须在 ${min} 至 ${max} 范围内`);
     }
@@ -123,6 +125,7 @@ function mergeConfig(current, payload, { modelsOnly = false } = {}) {
     AI_MODEL: config.model,
     AI_API_KEY: config.apiKey,
     AI_TEMPERATURE: String(config.temperature),
+    AI_TOP_P: String(config.topP),
     AI_MAX_TOKENS: String(config.maxTokens),
     AI_TIMEOUT_MS: String(config.timeoutMs),
     AI_ALLOW_REMOTE: String(config.remoteAllowed),
@@ -176,6 +179,7 @@ class AiSettingsService {
         config.apiKey,
         config.model,
         String(config.temperature),
+        String(config.topP),
         String(config.maxTokens),
         String(config.timeoutMs),
         String(config.remoteAllowed),
@@ -217,6 +221,7 @@ class AiSettingsService {
           messages: [{ role: 'user', content: '请回复：API连接成功' }],
           max_tokens: 64,
           temperature: 0.1,
+          top_p: config.topP,
         },
         options
       );

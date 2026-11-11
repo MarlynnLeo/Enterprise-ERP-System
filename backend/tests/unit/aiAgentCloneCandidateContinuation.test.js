@@ -109,6 +109,7 @@ const run = (originalPrompt = prompt, extra = {}) =>
 
 beforeEach(() => {
   jest.resetAllMocks();
+  require('../../src/config/db').pool.query.mockResolvedValue([[]]);
   permissions.getUserPermissions.mockResolvedValue(['*']);
   mutations.execute.mockResolvedValue(receipt());
   materials.getAllMaterials.mockImplementation(async (_req, res) => {

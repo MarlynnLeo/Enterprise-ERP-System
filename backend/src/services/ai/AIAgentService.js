@@ -27,8 +27,12 @@ const {
   preserveMaterialCreationArguments,
   isMaterialCreateCommand,
   isStandaloneMaterialRequest,
+  getMaterialSourceIntent,
+  hasExplicitBomCreationRequest,
   isExplicitMutationRequest,
 } = require('./aiMaterialCreateIntent');
+const { isVerifiedPurchasedMaterialCreation } = require('./AIMaterialProcurementPolicy');
+const normalizedMutationResults = new WeakMap();
 const { mapKeysToCamel } = require('../../utils/fieldMap');
 const { normalizeId } = require('../../utils/safeParseId');
 const {
@@ -517,7 +521,7 @@ const TOOLS = Object.freeze({
   clone_material_and_bom: {
     mutation: true,
     description:
-      '新增型号、增加物料编码：自动匹配母件或使用指定参考，同一事务创建新物料并复制完整BOM草稿，保留业务审核；纯型号米数按参考BOM与同系列可信资料推导，省略customQuantity',
+      '创建自制或外协成品型号及完整BOM草稿，或执行用户明确要求的BOM复制；采购、外购成品仅建档时用create_material，无须有效BOM母件。来源未知先核对真实参考来源，不能因缺少BOM推断外购；纯型号米数按参考BOM与同系列可信资料推导',
     permissions: ['basedata:boms:create', 'basedata:materials:create'],
     fields: {
       newSpecs: textField('新型号规格，如 HRF-M5B-5M HD01 或 HRF-HD6P2LYBH26 YA'),
@@ -536,6 +540,13 @@ const TOOLS = Object.freeze({
         minimum: 0.0001,
         maximum: 100000,
       },
+      materialSourceType: {
+        type: 'string',
+        enum: ['external', 'internal', 'outsourced'],
+        description:
+          '仅用户明确指定时填写采购external、自制internal或外协outsourced；未明确时省略并核对真实参考来源，不能因没有BOM猜采购',
+      },
+      materialSource: textField('仅用户明确指定时填写基础资料中的物料来源名称或代码'),
     },
     required: ['newSpecs'],
     execute: mutations.cloneMaterialAndBom,
@@ -628,7 +639,7 @@ const TOOLS = Object.freeze({
   create_material: {
     mutation: true,
     description:
-      '创建物料档案并继承参考属性；用户明确新增零部件、原材料编码或只建档、不需要BOM时使用。新成品型号加编码并继承BOM使用clone_material_and_bom，向已有BOM添加零件使用add_bom_material',
+      '创建采购、外购成品的物料档案，无须BOM；也用于零部件、原材料编码或用户明确只建档。未明确采购时须经后台核实参考主数据确为采购，不能根据没有BOM猜来源。自制、外协成品或明确复制BOM用clone_material_and_bom，向已有BOM添加零件用add_bom_material',
     permissions: ['basedata:materials:create'],
     fields: {
       name: {
@@ -647,6 +658,13 @@ const TOOLS = Object.freeze({
       ),
       unitName: textField('可选计量单位，如 个、台、米、张、套'),
       safetyStock: { type: 'number', minimum: 0, maximum: 99999999999 },
+      materialSourceType: {
+        type: 'string',
+        enum: ['external', 'internal', 'outsourced'],
+        description:
+          '仅用户明确指定来源时填写：采购external、自制internal、外协outsourced；未指定时省略，从真实参考主数据继承。不能因没有BOM填external',
+      },
+      materialSource: textField('仅用户明确指定时填写基础资料中的物料来源名称或代码'),
     },
     required: ['specs'],
     execute: mutations.createMaterial,
@@ -833,7 +851,13 @@ function requestedMutations(prompt, history, creationTool) {
       isMaterialCreateCommand(prompt) &&
       ['clone_material_and_bom', 'create_material'].includes(name)
     )
-      return name === creationTool;
+      return (
+        name === creationTool ||
+        (name === 'create_material' &&
+          creationTool === 'clone_material_and_bom' &&
+          !hasExplicitBomCreationRequest(prompt, history) &&
+          !['internal', 'outsourced'].includes(getMaterialSourceIntent(prompt, history)))
+      );
     return true;
   });
 }
@@ -1376,6 +1400,11 @@ async function auditReadTool(name, args, result, request) {
   }
 }
 
+function executionEntry(tool, args, result) {
+  const actual = result && normalizedMutationResults.get(result);
+  return { tool: actual?.tool || tool, args: actual?.args || args, result };
+}
+
 function executionEnvelope(results) {
   return {
     toolUsed: results.map((item) => item.tool).join(', '),
@@ -1704,7 +1733,7 @@ class AIAgentService {
             );
           }
         }
-        const entry = { tool: call.function.name, args, result };
+        const entry = executionEntry(call.function.name, args, result);
         calls.push(call);
         results.push(entry);
         batchEntries.push(entry);
@@ -2014,7 +2043,8 @@ class AIAgentService {
     const user = getAuthenticatedUser(req);
     if (!user) return failure('请先登录', 'UNAUTHORIZED');
     if (!Object.hasOwn(TOOLS, name)) return failure('不支持的工具', 'UNKNOWN_TOOL');
-    const tool = TOOLS[name];
+    const originalTool = name;
+    let tool = TOOLS[name];
     try {
       args = plannedToolArguments(name, args, req);
     } catch (error) {
@@ -2022,20 +2052,60 @@ class AIAgentService {
     }
     if (!validateArguments(tool, args)) return failure('工具参数不符合要求');
     const permissions = await PermissionService.getUserPermissions(user.id, true);
+    const context = { req, user, userPermissions: permissions, history: req?.history || [] };
+    let scopeAttached = false;
+    const sourceIntent = getMaterialSourceIntent(req?.userPrompt, req?.history);
+    const explicitBom = hasExplicitBomCreationRequest(req?.userPrompt, req?.history);
+    if (
+      name === 'clone_material_and_bom' &&
+      typeof req?.userPrompt === 'string' &&
+      !explicitBom &&
+      !['internal', 'outsourced'].includes(sourceIntent) &&
+      !['internal', 'outsourced'].includes(args?.materialSourceType) &&
+      args?.customQuantity === undefined &&
+      args?.customMaterialKeyword === undefined &&
+      isExplicitMutationRequest(req.userPrompt, 'create_material', req.history) &&
+      PermissionUtils.hasAllPermissions(permissions, TOOLS.create_material.permissions)
+    ) {
+      await DataScopeService.attachRequestScope(context);
+      scopeAttached = true;
+      let purchased = sourceIntent === 'external';
+      if (!purchased) {
+        try {
+          purchased = await isVerifiedPurchasedMaterialCreation(args, context);
+        } catch (error) {
+          logger.warn('物料来源核验未完成，停止本次新增', {
+            code: error.code || 'MATERIAL_SOURCE_LOOKUP_FAILED',
+          });
+          return failure('物料来源核验未完成，未创建物料或BOM', 'MATERIAL_SOURCE_VERIFY_FAILED', {
+            executed: false,
+            transactionCommitted: false,
+          });
+        }
+      }
+      if (purchased) {
+        const mapped = {
+          specs: args.newSpecs,
+          ...(args.newCode !== undefined ? { code: args.newCode } : {}),
+          ...(args.newName !== undefined ? { name: args.newName } : {}),
+          ...(args.sourceProductKeyword !== undefined
+            ? { referenceMaterialKeyword: args.sourceProductKeyword }
+            : {}),
+          ...(args.materialSourceType !== undefined
+            ? { materialSourceType: args.materialSourceType }
+            : {}),
+          ...(args.materialSource !== undefined ? { materialSource: args.materialSource } : {}),
+        };
+        name = 'create_material';
+        tool = TOOLS[name];
+        args = plannedToolArguments(name, mapped, req);
+        if (!validateArguments(tool, args))
+          return failure('采购物料建档参数不符合要求', 'VALIDATION_ERROR', { executed: false });
+        if (sourceIntent !== 'external') context.requirePurchasedCreation = true;
+      }
+    }
     if (!PermissionUtils.hasAllPermissions(permissions, tool.permissions))
       return failure('当前账号没有该业务权限', 'FORBIDDEN');
-    if (
-      name === 'create_material' &&
-      typeof req?.userPrompt === 'string' &&
-      !isStandaloneMaterialRequest(req.userPrompt) &&
-      isExplicitMutationRequest(req.userPrompt, 'clone_material_and_bom', req.history)
-    ) {
-      return failure(
-        '此新增请求需要同时生成编码和BOM草稿，请使用物料与BOM克隆工具',
-        'MATERIAL_BOM_REQUIRED',
-        { executed: false }
-      );
-    }
     if (
       MUTATION_TOOLS.has(name) &&
       typeof req?.userPrompt === 'string' &&
@@ -2044,12 +2114,41 @@ class AIAgentService {
       return failure('当前提问未要求这项变更，未执行操作', 'MUTATION_INTENT_REQUIRED', {
         executed: false,
       });
-    const context = { req, user, userPermissions: permissions, history: req?.history || [] };
     if (name === 'clone_material_and_bom') {
       const hint = verifiedCloneReferenceHint(req, args);
       if (hint) context.cloneReferenceHint = hint;
     }
-    await DataScopeService.attachRequestScope(context);
+    if (!scopeAttached) await DataScopeService.attachRequestScope(context);
+    if (
+      name === 'create_material' &&
+      typeof req?.userPrompt === 'string' &&
+      !isStandaloneMaterialRequest(req.userPrompt, req.history) &&
+      isExplicitMutationRequest(req.userPrompt, 'clone_material_and_bom', req.history)
+    ) {
+      let purchased = context.requirePurchasedCreation === true;
+      if (
+        !purchased &&
+        !explicitBom &&
+        !['internal', 'outsourced'].includes(sourceIntent) &&
+        !['internal', 'outsourced'].includes(args?.materialSourceType)
+      ) {
+        try {
+          purchased = await isVerifiedPurchasedMaterialCreation(args, context);
+        } catch {
+          return failure('物料来源核验未完成，未创建物料或BOM', 'MATERIAL_SOURCE_VERIFY_FAILED', {
+            executed: false,
+            transactionCommitted: false,
+          });
+        }
+      }
+      if (!purchased)
+        return failure(
+          '自制、外协或明确需要BOM的新增请求须生成BOM草稿，请使用物料与BOM克隆工具',
+          'MATERIAL_BOM_REQUIRED',
+          { executed: false }
+        );
+      context.requirePurchasedCreation = true;
+    }
     try {
       if (req?.signal?.aborted) throw requestAbortError(req.signal.reason);
       const result = mapKeysToCamel(
@@ -2057,6 +2156,7 @@ class AIAgentService {
           ? await mutationOperations.execute(name, args, context)
           : await tool.execute(args, context)
       );
+      if (originalTool !== name) normalizedMutationResults.set(result, { tool: name, args });
       if (MUTATION_TOOLS.has(name)) {
         try {
           logger.info('AI 业务工具执行完成', {
@@ -2261,7 +2361,7 @@ class AIAgentService {
     const creationRequested = Boolean(continuedClone) || isMaterialCreateCommand(userPrompt);
     const permissions = await PermissionService.getUserPermissions(user.id, true);
     if (signal.aborted) throw signal.reason;
-    const requestedCreationTool = isStandaloneMaterialRequest(userPrompt)
+    const requestedCreationTool = isStandaloneMaterialRequest(userPrompt, history)
       ? 'create_material'
       : 'clone_material_and_bom';
     const requestedMutationNames = continuedClone
@@ -2314,7 +2414,7 @@ class AIAgentService {
           `当前业务日期为${currentDateString()}。采购订单逾期可用query_purchase_orders的overdue=true筛选；asOfDate仅在用户指定核对截止日时填写，startDate/endDate表示下单日期，不能代替交期。根据statistics和overdueSummary核对全部范围，区分未交足、已交足待检验/入库、未设置交期，不能凭第一页判断有没有逾期。明确查看某张订单的物料明细时可按准确订单号查询并设includeItems=true。\n` +
           '查询库存时，用户明确提供完整物料编码则使用query_inventory_stock的materialCode参数，保留全部字符和前导零；keyword用于名称、型号或编码片段搜索。不要把编码前缀相同的其它物料合并到指定编码的库存。\n' +
           '物料和BOM写入必须指定唯一目标编码或完整型号；缺少目标或存在候选歧义时说明所缺信息，禁止猜测或选择全库最近记录。\n' +
-          '用户说“加编码/增加物料编码/新建型号”时使用clone_material_and_bom同时建档并复制完整BOM。新规格填newSpecs并保留全部后缀；未提供参考时sourceProductKeyword可省略，由后台自动匹配同系列有效BOM母件。用户明确新增零部件、原材料编码或只建物料档案、不需要BOM时使用create_material，继承参考档案属性；向已有成品BOM加零件时使用add_bom_material。明确要求复制BOM时使用clone_material_and_bom。无需用户补税率、负责人、生产组等非必填信息，不能只查询后宣称无法新增。\n' +
+          '新增成品型号或编码先按物料来源区分。用户明确说采购、外购成品时用create_material建物料档案，不需要有效BOM或母件BOM；materialSourceType=external仅在原请求明确采购来源时填写。自制、外协成品或用户明确要求创建/复制BOM时用clone_material_and_bom；来源未知先用query_materials核对真实同型号参考来源，后台只在参考主数据确为采购时允许无BOM建档，不能因没有BOM把产品猜成采购。新规格完整保留全部后缀，不能改成母件型号。零部件、原材料或明确只建档也用create_material；向已有BOM加零件用add_bom_material。物料编码由后台生成，仅用户明确给出时传指定编码；来源名称/代码也仅传用户明确选择。无需补税率、负责人、生产组等非必填信息，不能只查询后宣称无法新增。\n' +
           '指定参考时使用原参考编码或完整型号；不得改用其它母件。新型号包含5M、3M、10M或米数时，后台按参考BOM的用量和基数、同系列可信资料推导线材用量。用户没有明确要求子件的绝对单台用量时省略customQuantity，不能把型号米数直接当作单台用量；明确指定子件绝对单台用量时才填写customMaterialKeyword和customQuantity。向用户解释实际参考母件、生成的编码和复制的BOM。\n' +
           '编码由数据库发号。用户没有明确指定目标编码时，必须省略newCode/code，不能自行推算、编造或把参考编码当成新增编码。紧凑型号末尾2W等字母后缀不表示米数，未明确要求时不设置customQuantity。\n' +
           '后续修改BOM时从同一会话上下文定位当前成品，将其编码或完整型号填productKeyword；没有上下文时只询问缺少的目标，不选全库最近物料。\n' +
@@ -2381,11 +2481,15 @@ class AIAgentService {
           signal,
           progress,
         });
+      const creationPermissions = creationRequested
+        ? await PermissionService.getUserPermissions(user.id, true)
+        : [];
       const canCreate =
         !creationRequested ||
-        PermissionUtils.hasAllPermissions(
-          await PermissionService.getUserPermissions(user.id, true),
-          TOOLS[requestedCreationTool].permissions
+        requestedMutationNames.some(
+          (name) =>
+            ['clone_material_and_bom', 'create_material'].includes(name) &&
+            PermissionUtils.hasAllPermissions(creationPermissions, TOOLS[name].permissions)
         );
       const cleaned = cleanAgentReply(initial.content, false);
       let reply = creationRequested
@@ -2461,7 +2565,7 @@ class AIAgentService {
               { executed: false }
             )
           : await this.executeTool(call.function.name, args, executionReq));
-      results.push({ tool: call.function.name, args, result });
+      results.push(executionEntry(call.function.name, args, result));
       if (progress) progress.activeMutation = null;
     }
     await recoverCloneReference({
@@ -2539,9 +2643,28 @@ class AIAgentService {
       }
       const currentPermissions = await PermissionService.getUserPermissions(user.id, true);
       if (signal.aborted) throw signal.reason;
-      const denied = requestedMutationNames.filter(
-        (name) => !PermissionUtils.hasAllPermissions(currentPermissions, TOOLS[name].permissions)
+      const alternativeCreation =
+        requestedMutationNames.includes('clone_material_and_bom') &&
+        requestedMutationNames.includes('create_material') &&
+        !hasExplicitBomCreationRequest(userPrompt, history) &&
+        !['internal', 'outsourced'].includes(getMaterialSourceIntent(userPrompt, history));
+      const availableCreation = requestedMutationNames.some(
+        (name) =>
+          ['clone_material_and_bom', 'create_material'].includes(name) &&
+          PermissionUtils.hasAllPermissions(currentPermissions, TOOLS[name].permissions)
       );
+      const denied = requestedMutationNames
+        .filter(
+          (name) => !PermissionUtils.hasAllPermissions(currentPermissions, TOOLS[name].permissions)
+        )
+        .filter(
+          (name) =>
+            !(
+              alternativeCreation &&
+              availableCreation &&
+              ['clone_material_and_bom', 'create_material'].includes(name)
+            )
+        );
       if (denied.length) {
         results.push(
           ...denied.map((name) => ({
@@ -2552,7 +2675,11 @@ class AIAgentService {
         );
         return { ...executionEnvelope(results), reply: renderBusinessResultFallback(results) };
       }
-      let phaseMutationNames = requestedMutationNames;
+      let phaseMutationNames = alternativeCreation
+        ? requestedMutationNames.filter((name) =>
+            PermissionUtils.hasAllPermissions(currentPermissions, TOOLS[name].permissions)
+          )
+        : requestedMutationNames;
       let shortageFacts;
       if (needsShortageCalculation) {
         shortageFacts = await this.preparePurchaseShortage({
@@ -2613,9 +2740,9 @@ class AIAgentService {
               role: 'system',
               content:
                 creationRequested && requestedCreationTool === 'clone_material_and_bom'
-                  ? '当前用户明确要求新增型号及物料编码，查询只是资料核验。请调用clone_material_and_bom完成物料建档和完整BOM复制，保留新型号全部后缀。未指定来源时省略sourceProductKeyword，由工具自动匹配母件；有明确参考时保留原参考。此工具已按账号权限提供，不能宣称只能查询或要求额外确认。只有实际缺失或歧义的业务信息才询问，禁止编造新增成功。'
+                  ? '当前用户要求新增型号及物料编码，查询只是资料核验。根据真实物料来源选择：已核实为采购的参考可用create_material建档，无须BOM；自制、外协或明确要求BOM复制用clone_material_and_bom，保留完整新型号与原参考。不能因查不到BOM自行猜采购，不能模型指定一个未经原请求授权的external来源。请使用本阶段实际提供的工具继续，只有真实缺失或歧义的必填信息才询问，禁止编造成功。'
                   : creationRequested
-                    ? '用户明确新增零部件、原材料编码或只创建物料档案。请调用create_material完成建档并继承参考属性，保留完整规格和用户提供的字段，不增加额外确认。'
+                    ? '用户明确新增采购、外购成品、零部件、原材料或只创建物料档案。请调用create_material完成建档并继承真实参考属性；采购成品无须BOM或有效BOM母件。保留完整规格和原请求字段，不猜来源ID或编码，不增加额外确认。'
                     : needsShortageCalculation
                       ? '用户明确要求按缺口创建采购申请。根据已核实的准确物料编码、单位和库存差额调用本阶段的写工具；无缺口不创建，目标歧义或分页不完整不得猜测。保存请购草稿和删除指定草稿保留原业务审核规则，无须额外确认。若缺少真实业务信息，说明缺少的字段，禁止编造成功。'
                       : '用户明确要求查询后继续办理业务。根据以上真实结果和用户给出的字段，调用本阶段提供的写工具。创建采购申请时按用户指定的申购数量保存草稿，库存充足也办理，不计算库存差额，不要求允许无缺口创建或额外确认。保存请购草稿、删除指定草稿或修改BOM保留原业务审核规则。只有目标或必填业务字段确实不明确时才询问，禁止编造成功。',
@@ -2731,7 +2858,7 @@ class AIAgentService {
         } else {
           result = await this.executeTool(call.function.name, args, executionReq);
         }
-        results.push({ tool: call.function.name, args, result });
+        results.push(executionEntry(call.function.name, args, result));
         if (progress) progress.activeMutation = null;
       }
       const completedCalls = [...calls, ...nextCalls];

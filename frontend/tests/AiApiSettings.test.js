@@ -29,6 +29,45 @@ beforeEach(() => {
 });
 
 describe('AI settings form', () => {
+  test('loads the saved Top P and submits edits for saving and connection tests', async () => {
+    mocks.get.mockResolvedValue({ data: { ...config, topP: 0.65 } });
+    const wrapper = createView();
+    await flushPromises();
+    expect(wrapper.vm.form.topP).toBe(0.65);
+    wrapper.vm.form.topP = 0.8;
+    await wrapper.vm.handleTestConnection();
+    expect(mocks.test).toHaveBeenCalledWith(expect.objectContaining({ topP: 0.8 }));
+    await wrapper.vm.handleSaveConfig();
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ topP: 0.8 }));
+    expect(wrapper.vm.form.topP).toBe(0.65);
+    wrapper.unmount();
+  });
+
+  test('uses the legacy Top P default and resets generation parameters without changing the model', async () => {
+    const wrapper = createView();
+    await flushPromises();
+    expect(wrapper.vm.form.topP).toBe(0.95);
+    wrapper.vm.form.topP = 0.45;
+    wrapper.vm.handleResetDefault();
+    expect(wrapper.vm.form.topP).toBe(0.95);
+    expect(wrapper.vm.form.model).toBe('configured-model');
+    await wrapper.vm.handleSaveConfig();
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ topP: 0.95 }));
+    wrapper.unmount();
+  });
+
+  test('the real slider constrains Top P to a probability before saving', async () => {
+    const wrapper = mount(AiApiSettings, { global: { plugins: [ElementPlus] } });
+    try {
+      await flushPromises();
+      wrapper.vm.form.topP = 1.5;
+      await wrapper.vm.handleSaveConfig();
+      expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ topP: 1 }));
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   test('shows the mask separately and never submits it as a credential', async () => {
     const wrapper = createView();
     await flushPromises();

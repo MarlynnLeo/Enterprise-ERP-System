@@ -13,6 +13,8 @@ const aliases = Object.freeze({
       'productKeyword',
     ],
     newSpecs: ['newModel', 'specs', 'model', 'new_specs'],
+    materialSourceType: ['material_source_type'],
+    materialSource: ['material_source'],
     customMaterialKeyword: ['materialKeyword'],
     customQuantity: ['quantity'],
   },
@@ -21,6 +23,8 @@ const aliases = Object.freeze({
     specs: ['model', 'specification', 'newSpecs'],
     unitName: ['unit_name', 'unit'],
     safetyStock: ['safety_stock'],
+    materialSourceType: ['material_source_type'],
+    materialSource: ['material_source'],
     referenceMaterialKeyword: ['referenceMaterialCode', 'referenceModel', 'referenceCode'],
   },
   replace_bom_material: {

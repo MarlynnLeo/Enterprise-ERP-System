@@ -58,6 +58,7 @@ const drain = async () => {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  require('../../src/config/db').pool.query.mockResolvedValue([[]]);
   permissions.getUserPermissions.mockResolvedValue(['*']);
   mutations.execute.mockResolvedValue(receipt());
 });

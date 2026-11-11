@@ -249,7 +249,7 @@ beforeEach(() => {
     CREATE TABLE units (id INTEGER PRIMARY KEY, name TEXT, code TEXT, status INTEGER, deleted_at TEXT);
     CREATE TABLE materials (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, name TEXT, specs TEXT,
       unit_id INTEGER, supplier_id INTEGER, category_id INTEGER, product_category_id INTEGER,
-      material_source_id INTEGER, location_id INTEGER, status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, deleted_at TEXT);
+      material_source_id INTEGER, location_id INTEGER, status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, deleted_at TEXT, material_type TEXT);
     CREATE TABLE categories (id INTEGER PRIMARY KEY, parent_id INTEGER, name TEXT, code TEXT, level INTEGER, status INTEGER, deleted_at TEXT);
     CREATE TABLE coding_rules (id INTEGER PRIMARY KEY, business_type TEXT);
     CREATE TABLE material_sources (id INTEGER PRIMARY KEY, name TEXT, code TEXT, type TEXT, status INTEGER, deleted_at TEXT);
@@ -376,6 +376,219 @@ function planMaterialClone(args) {
     };
   });
 }
+
+describe('purchased products create archives without requiring or writing a BOM', () => {
+  beforeEach(() => {
+    database.exec(`
+      INSERT INTO material_sources VALUES(1,'采购','PURCHASE','external',1,NULL),(2,'自制','MAKE','internal',1,NULL),(3,'外协','OUTSOURCE','outsourced',1,NULL);
+      INSERT INTO categories VALUES(20,NULL,'按钮开关','1028',1,1,NULL),(254,20,'带灯自复按钮开关','102804',2,1,NULL);
+      INSERT INTO locations VALUES(4,'成品库','FINISHED',1,NULL);
+      INSERT INTO materials(id,code,name,specs,unit_id,category_id,product_category_id,material_source_id,location_id,status,material_type)
+        VALUES(3268,'102804052','带灯自复按钮开关','T16-371HCPY 3.3VDC',1,254,20,1,4,1,'finished_goods');
+    `);
+  });
+
+  test('a generic new T16 model requested through the wrong clone tool creates a purchase archive and returns an archive receipt', async () => {
+    const before = businessSnapshot();
+    planMaterialClone({ newSpecs: 'T16-371HCPY/D4' });
+    const response = await Agent.run({
+      userPrompt: '新增编码，型号 T16-371HCPY/D4',
+      request: actor,
+    });
+    expect(response.toolUsed).toBe('create_material');
+    expect(response.toolResult).toMatchObject({
+      success: true,
+      type: 'material_created',
+      executed: true,
+      requiresUserAction: false,
+      data: {
+        code: '102804053',
+        name: '带灯自复按钮开关',
+        specs: 'T16-371HCPY/D4',
+        materialSource: '采购',
+        bomAction: '创建采购物料档案，无需BOM',
+      },
+      targetRoute: '/basedata/materials',
+    });
+    expect(response.toolResult.data).not.toHaveProperty('bomId');
+    expect(database.prepare("SELECT * FROM materials WHERE code='102804053'").get()).toMatchObject({
+      material_source_id: 1,
+      material_type: 'finished_goods',
+      unit_id: 1,
+      category_id: 254,
+    });
+    expect(businessSnapshot().bom_masters).toEqual(before.bom_masters);
+    expect(businessSnapshot().bom_details).toEqual(before.bom_details);
+    expect(storedOperation(response.toolResult.operationId).tool_name).toBe('create_material');
+    expect((await Operations.get(response.toolResult.operationId, actor)).toolResult).toEqual(
+      response.toolResult
+    );
+  });
+
+  test('a material-create-only account can add a proved purchased product without manufacturing permission', async () => {
+    permissions.set(7, ['basedata:materials:create']);
+    planMaterialClone({ newSpecs: 'T16-371HCPY/D4' });
+    const response = await Agent.run({
+      userPrompt: '新增编码，型号 T16-371HCPY/D4',
+      request: actor,
+    });
+    expect(response.toolResult).toMatchObject({
+      success: true,
+      executed: true,
+      type: 'material_created',
+    });
+    expect(response.toolUsed).toBe('create_material');
+    expect(database.prepare('SELECT COUNT(*) count FROM bom_masters').get().count).toBe(1);
+  });
+
+  test('source changes after a purchase preview reject confirmation without allocating a material or BOM', async () => {
+    const preview = await Operations.prepare(
+      'create_material',
+      {
+        specs: 'T16-371HCPY/D4',
+        referenceMaterialKeyword: '102804052',
+        materialSourceType: 'external',
+      },
+      actor
+    );
+    const before = businessSnapshot();
+    database.exec("UPDATE material_sources SET type='internal' WHERE id=1");
+    await expect(confirm(preview)).rejects.toMatchObject({ code: 'OPERATION_TARGET_CHANGED' });
+    expect(businessSnapshot()).toEqual(before);
+  });
+
+  test('an explicitly requested engineering BOM is not silently discarded for a purchased reference', async () => {
+    const before = businessSnapshot();
+    planMaterialClone({ newSpecs: 'T16-371HCPY/D4' });
+    const response = await Agent.run({
+      userPrompt: '新增型号 T16-371HCPY/D4，并复制完整BOM',
+      request: actor,
+    });
+    expect(response.toolUsed).toBe('clone_material_and_bom');
+    expect(response.toolResult).toMatchObject({ success: false, transactionCommitted: false });
+    expect(businessSnapshot()).toEqual(before);
+  });
+
+  test('explicit procurement overrides an internal reference source without copying its BOM', async () => {
+    database.exec('UPDATE materials SET material_source_id=2 WHERE id=3268');
+    const before = businessSnapshot();
+    planMaterialClone({ newSpecs: 'T16-371HCPY/D4', sourceProductKeyword: '102804052' });
+    const response = await Agent.run({
+      userPrompt: '新增外购成品，型号 T16-371HCPY/D4，参考编码 102804052',
+      request: actor,
+    });
+    expect(response.toolUsed).toBe('create_material');
+    expect(response.toolResult).toMatchObject({
+      success: true,
+      executed: true,
+      type: 'material_created',
+      data: { materialSource: '采购', specs: 'T16-371HCPY/D4' },
+    });
+    expect(
+      database.prepare("SELECT material_source_id FROM materials WHERE code='102804053'").get()
+    ).toMatchObject({ material_source_id: 1 });
+    expect(businessSnapshot().bom_masters).toEqual(before.bom_masters);
+    expect(businessSnapshot().bom_details).toEqual(before.bom_details);
+  });
+
+  test('an explicit purchased first archive can be saved without a reference or engineering permission', async () => {
+    permissions.set(7, ['basedata:materials:create']);
+    const before = businessSnapshot();
+    client.createChatCompletion.mockResolvedValueOnce({
+      content: '',
+      toolCalls: [
+        {
+          id: 'first-purchase',
+          type: 'function',
+          function: {
+            name: 'create_material',
+            arguments: JSON.stringify({ specs: 'BUY-NEW-01', name: '采购按钮', unitName: '个' }),
+          },
+        },
+      ],
+    });
+    const response = await Agent.run({
+      userPrompt: '新增采购物料，型号 BUY-NEW-01，名称 采购按钮，单位 个',
+      request: actor,
+    });
+    expect(response.toolResult).toMatchObject({
+      success: true,
+      executed: true,
+      type: 'material_created',
+      data: { code: 'M1', materialSource: '采购', bomAction: '创建采购物料档案，无需BOM' },
+    });
+    expect(
+      database.prepare("SELECT material_source_id FROM materials WHERE code='M1'").get()
+    ).toMatchObject({ material_source_id: 1 });
+    expect(businessSnapshot().bom_masters).toEqual(before.bom_masters);
+    expect(businessSnapshot().bom_details).toEqual(before.bom_details);
+  });
+
+  test('a model-selected unrelated purchase reference cannot authorize a no-BOM archive', async () => {
+    const before = businessSnapshot();
+    client.createChatCompletion.mockResolvedValueOnce({
+      content: '',
+      toolCalls: [
+        {
+          id: 'unrelated-purchase',
+          type: 'function',
+          function: {
+            name: 'create_material',
+            arguments: JSON.stringify({
+              specs: 'HRF-M3K-3M',
+              referenceMaterialKeyword: '102804052',
+            }),
+          },
+        },
+      ],
+    });
+    const response = await Agent.run({ userPrompt: '新增型号 HRF-M3K-3M', request: actor });
+    expect(response.toolResult).toMatchObject({
+      success: false,
+      executed: false,
+      code: 'MATERIAL_BOM_REQUIRED',
+    });
+    expect(pool.getConnection).not.toHaveBeenCalled();
+    expect(businessSnapshot()).toEqual(before);
+  });
+
+  test.each([undefined, null, [], [null], {}])(
+    'an invalid source catalogue response %p stops before any material or BOM transaction',
+    async (result) => {
+      pool.query.mockResolvedValueOnce(result);
+      const response = await Agent.executeTool(
+        'clone_material_and_bom',
+        { newSpecs: 'T16-371HCPY/D4' },
+        { ...actor, userPrompt: '帮我新增型号 T16-371HCPY/D4' }
+      );
+      expect(response).toMatchObject({
+        success: false,
+        code: 'MATERIAL_SOURCE_VERIFY_FAILED',
+        executed: false,
+        transactionCommitted: false,
+      });
+      expect(pool.getConnection).not.toHaveBeenCalled();
+    }
+  );
+
+  test('a source lookup failure stops normalization before any material or BOM transaction', async () => {
+    const before = businessSnapshot();
+    faults.query = (sql) =>
+      /SELECT m\.\* FROM materials m/i.test(sql)
+        ? Object.assign(new Error('Fixture source lookup failed'), { code: 'ECONNRESET' })
+        : null;
+    planMaterialClone({ newSpecs: 'T16-371HCPY/D4' });
+    const response = await Agent.run({ userPrompt: '新增型号 T16-371HCPY/D4', request: actor });
+    expect(response.toolResult).toMatchObject({
+      success: false,
+      executed: false,
+      transactionCommitted: false,
+      code: 'MATERIAL_SOURCE_VERIFY_FAILED',
+    });
+    expect(pool.getConnection).not.toHaveBeenCalled();
+    expect(businessSnapshot()).toEqual(before);
+  });
+});
 
 describe('model-only material creation and classification numbering', () => {
   beforeEach(seedMaterialReference);
@@ -690,7 +903,7 @@ describe('model-only material creation and classification numbering', () => {
     });
     expect(
       client.createChatCompletion.mock.calls[0][0].tools.map((tool) => tool.function.name)
-    ).not.toContain('create_material');
+    ).toContain('create_material');
     expect(pool.getConnection).not.toHaveBeenCalled();
     expect(businessWrites()).toHaveLength(0);
     expect(result.reply).not.toContain('已创建编码');
@@ -814,6 +1027,7 @@ describe('model-only material creation and classification numbering', () => {
         );
         expect(continuation.tools.map((tool) => tool.function.name)).toEqual([
           'clone_material_and_bom',
+          'create_material',
         ]);
         expect(continuation.deadline).toBe(initial.deadline);
         expect(continuation.signal).toBe(initial.signal);

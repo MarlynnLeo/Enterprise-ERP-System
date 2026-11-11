@@ -389,7 +389,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
   };
 
   if (tool === 'create_material') {
-    const creation = await resolveMaterialCreation(args, connection, { lock });
+    const creation = await resolveMaterialCreation(args, connection, { lock, context });
     for (const key of Object.keys(args)) delete args[key];
     Object.assign(args, creation.args);
     Object.assign(snapshot, creation.snapshot);

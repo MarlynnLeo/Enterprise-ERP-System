@@ -50,6 +50,7 @@ const drain = async () => {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  pool.query.mockResolvedValue([[]]);
   jest.useFakeTimers({ now: 0 });
   permissions.getUserPermissions.mockResolvedValue(['*']);
   materialController.getAllMaterials.mockImplementation(async (_req, res) => {

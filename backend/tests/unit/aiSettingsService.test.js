@@ -50,6 +50,65 @@ test('saved configuration overrides deployment defaults without changing process
   expect(process.env.AI_MODEL).toBe('deployment-model');
 });
 
+test('saved Top P is public and overrides each deployment environment', async () => {
+  pool.query.mockResolvedValue([[...rows(), { key: 'ai_top_p', value: '0.65' }]]);
+  for (const value of ['0.95', '1']) {
+    process.env.AI_TOP_P = value;
+    expect(await Settings.getRuntimeConfig()).toMatchObject({ topP: 0.65 });
+    expect(await Settings.getConfig()).toMatchObject({ topP: 0.65 });
+    expect(process.env.AI_TOP_P).toBe(value);
+  }
+  expect(pool.query.mock.calls[0][1]).toContain('ai_top_p');
+});
+
+test.each([0, 0.65, 1])(
+  'Top P %s survives save and reload from a different deployment',
+  async (topP) => {
+    const result = await Settings.saveConfig({ topP });
+    expect(result.data.topP).toBe(topP);
+    const values = connection.query.mock.calls[1][1];
+    const savedRows = [];
+    for (let index = 0; index < values.length; index += 3) {
+      savedRows.push({ key: values[index], value: values[index + 1] });
+    }
+    expect(savedRows).toContainEqual({ key: 'ai_top_p', value: String(topP) });
+    process.env.AI_TOP_P = '0.9';
+    pool.query.mockResolvedValue([savedRows]);
+    expect(await Settings.getConfig()).toMatchObject({ topP });
+  }
+);
+
+test('legacy settings use the environment default and persist it on the next save', async () => {
+  process.env.AI_TOP_P = '0.85';
+  expect(await Settings.getConfig()).toMatchObject({ topP: 0.85 });
+  expect((await Settings.saveConfig({ temperature: 0.2 })).data.topP).toBe(0.85);
+  const values = connection.query.mock.calls[1][1];
+  expect(values.slice(values.indexOf('ai_top_p'), values.indexOf('ai_top_p') + 2)).toEqual([
+    'ai_top_p',
+    '0.85',
+  ]);
+});
+
+test('a client omitting Top P retains the persisted value', async () => {
+  process.env.AI_TOP_P = '1';
+  connection.query.mockResolvedValue([[...rows(), { key: 'ai_top_p', value: '0.7' }]]);
+  expect((await Settings.saveConfig({ model: 'updated-model' })).data.topP).toBe(0.7);
+});
+
+test('model requests from different deployments use the same saved Top P', async () => {
+  const client = require('../../src/services/ai/UnifiedAIClient');
+  pool.query.mockResolvedValue([[...rows(), { key: 'ai_top_p', value: '0.6' }]]);
+  httpPost.mockResolvedValue({
+    status: 200,
+    data: { choices: [{ message: { content: 'ok' } }] },
+  });
+  for (const value of ['0.95', '1']) {
+    process.env.AI_TOP_P = value;
+    await client.createChatCompletion({ messages: [{ role: 'user', content: 'hello' }] });
+    expect(httpPost.mock.lastCall[1]).toMatchObject({ model: 'test-model', top_p: 0.6 });
+  }
+});
+
 test('save locks and reads within the transaction, persists atomically and keeps an omitted key', async () => {
   const result = await Settings.saveConfig({ temperature: 0.2 });
   expect(pool.query).not.toHaveBeenCalled();
@@ -103,6 +162,11 @@ test('an unacknowledged commit remains an error even when rollback also fails', 
 
 test.each([
   { temperature: -1 },
+  { topP: -0.01 },
+  { topP: 1.01 },
+  { topP: '0.9' },
+  { topP: Infinity },
+  { topP: NaN },
   { maxTokens: Infinity },
   { timeoutMs: 0 },
   { allowRemote: 'true' },
@@ -327,4 +391,14 @@ test('the selected model chat test is independent from model discovery', async (
   });
   expect(httpPost).toHaveBeenCalledTimes(1);
   expect(httpGet).not.toHaveBeenCalled();
+});
+
+test('connection testing uses the submitted Top P without persisting it', async () => {
+  httpPost.mockResolvedValue({
+    status: 200,
+    data: { choices: [{ message: { content: 'connected' } }] },
+  });
+  expect(await Settings.testConnection({ topP: 0.75 })).toMatchObject({ connected: true });
+  expect(httpPost.mock.lastCall[1]).toMatchObject({ top_p: 0.75 });
+  expect(pool.getConnection).not.toHaveBeenCalled();
 });

@@ -336,7 +336,9 @@ describe('real SQL standalone component attributes and reference selection', () 
       );
       expect(result.data).toMatchObject({
         safetyStock: source.safety_stock,
-        bomAction: '创建物料档案',
+        bomAction: Number(source.material_source_id) === 2
+          ? '创建采购物料档案，无需BOM'
+          : '创建物料档案',
         referenceMaterial: { code: family.code, specs: family.model },
         inspectionMethod: '测试全检',
         supplier: '测试供应商',

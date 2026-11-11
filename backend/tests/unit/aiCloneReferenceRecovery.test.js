@@ -188,6 +188,7 @@ let mutationAttempts;
 
 beforeEach(() => {
   jest.resetAllMocks();
+  db.pool.query.mockResolvedValue([[]]);
   events = [];
   mutationAttempts = 0;
   permissions.getUserPermissions.mockResolvedValue(['*']);
@@ -228,7 +229,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  expect(db.pool.query).not.toHaveBeenCalled();
+  // Procurement inference may read the synthetic catalogue; all durable
+  // changes still go through the mocked mutation service.
+  for (const [sql] of db.pool.query.mock.calls)
+    expect(sql).toMatch(/^SELECT m\.\* FROM materials m WHERE /);
   expect(db.pool.execute).not.toHaveBeenCalled();
 });
 

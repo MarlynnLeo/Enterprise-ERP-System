@@ -63,6 +63,7 @@ let sequence;
 
 beforeEach(() => {
   jest.resetAllMocks();
+  require('../../src/config/db').pool.query.mockResolvedValue([[]]);
   events = [];
   sequence = 0;
   permissions.getUserPermissions.mockResolvedValue(['*']);
