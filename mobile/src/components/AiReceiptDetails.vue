@@ -1,5 +1,8 @@
 <template>
   <div class="ai-receipt-details">
+    <p v-if="receipt.tool === 'query_materials' && receipt.args?.keyword" class="detail-scope query-condition">
+      查询条件：检索词：{{ receipt.args.keyword }}
+    </p>
     <section v-if="receipt.mutationDetails?.title" class="tool-mutation-summary" aria-label="已保存业务结果">
       <h4>{{ receipt.mutationDetails.title }}</h4>
       <div v-if="receipt.mutationDetails.formGroups?.length" class="tool-bom-result-form" :class="{ 'tool-material-result-form': receipt.mutationDetails.formType === 'material' }" :aria-label="receipt.mutationDetails.formLabel || 'BOM保存结果表单'">
@@ -114,10 +117,17 @@
         <p v-if="!section.rows.length" class="detail-scope">本次查询没有返回记录。</p>
         <ol v-else class="result-rows">
           <li v-for="row in section.rows" :key="row.key" class="tool-query-row">
-            <dl class="result-fields"><div v-for="(field, index) in row.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
-            <div v-if="row.code" class="code-actions">
+            <dl class="result-fields query-row-summary"><div v-for="(field, index) in row.summaryFields || row.fields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+            <details v-if="row.detailFields?.length" class="tool-query-row-full-details">
+              <summary>查看完整物料档案</summary>
+              <dl class="result-fields"><div v-for="(field, index) in row.detailFields" :key="index"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl>
+            </details>
+            <div v-if="row.code || row.copyText" class="code-actions">
+              <button v-if="row.copyText" type="button" class="tool-copy-record" :aria-label="`复制完整明细 ${row.code || row.key}`" @click.stop="copyRecord(row)">复制完整明细</button>
+              <template v-if="row.code">
               <button type="button" class="tool-copy-code" :aria-label="`复制${row.codeLabel || '编码'} ${row.code}`" @click.stop="$emit('copy-code', row.code)">复制{{ row.codeLabel || '编码' }}</button>
               <button type="button" class="tool-select-code" :aria-label="`填入下一问 ${row.code}`" @click.stop="$emit('select-code', row.code)">填入下一问</button>
+              </template>
             </div>
           </li>
         </ol>
@@ -127,8 +137,29 @@
 </template>
 
 <script setup>
+  import { showToast } from 'vant'
+
   defineProps({ receipt: { type: Object, required: true } })
   defineEmits(['copy-code', 'select-code'])
+
+  async function copyRecord(row) {
+    if (typeof row.copyText !== 'string' || !row.copyText.trim()) return
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(row.copyText)
+      else {
+        const field = document.createElement('textarea')
+        field.value = row.copyText
+        field.style.position = 'fixed'
+        field.style.opacity = '0'
+        document.body.appendChild(field)
+        try {
+          field.select()
+          if (!document.execCommand('copy')) throw new Error('复制失败')
+        } finally { field.remove() }
+      }
+      showToast('完整明细已复制')
+    } catch { showToast('复制失败，请展开完整明细后选择文字复制') }
+  }
 </script>
 
 <style scoped lang="scss">
@@ -160,6 +191,8 @@
   .detail-scope { color: var(--text-secondary, #64748b); margin: 4px 0 8px; line-height: 1.5; }
   .result-rows { margin: 0; padding: 0; list-style: none; }
   .result-rows > li { border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 6px; padding: 8px; margin: 6px 0; }
+  .tool-query-row-full-details { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--border-subtle, #e2e8f0); }
+  .tool-query-row-full-details > summary { line-height: 1.5; }
   .candidate-code { font-size: 13px; overflow-wrap: anywhere; }
   .result-fields { margin: 4px 0; }
   .result-fields > div { display: grid; grid-template-columns: minmax(70px, 32%) minmax(0, 1fr); gap: 8px; margin: 3px 0; }

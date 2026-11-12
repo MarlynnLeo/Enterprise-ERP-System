@@ -14,6 +14,47 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._/+*()（）-]*(?:\s+[A-Za-z0-9][A-Za-z0-9
 const SHORT_MODEL_COMMAND =
   /^(?:(?:请你|請你|请|請|麻烦|麻煩|帮我|幫我|给我|給我|替我|再)\s*)*(?:再\s*)?(?:新增|添加|增加|创建|創建|建立|新建|加)\s*(?:(?:一|1)?(?:个|個|条|條|项|項)\s*)?([A-Za-z0-9][A-Za-z0-9._/+*()（）-]*(?:\s+[A-Za-z0-9][A-Za-z0-9._/+*()（）-]*)*)[。!！]?$/u;
 
+function normalizeCreationPrompt(prompt) {
+  if (typeof prompt !== 'string') return prompt;
+  // Rich-text input can preserve an encoded space. Decode horizontal spaces
+  // only; quotes, punctuation and encoded line breaks retain their boundaries.
+  return prompt.replace(/&(?:nbsp|#x([0-9a-f]{1,6})|#([0-9]{1,7}));/giu, (entity, hex, decimal) => {
+    const point = hex ? Number.parseInt(hex, 16) : decimal ? Number(decimal) : 0xa0;
+    return point === 0x09 ||
+      point === 0x20 ||
+      point === 0xa0 ||
+      point === 0x1680 ||
+      (point >= 0x2000 && point <= 0x200a) ||
+      [0x202f, 0x205f, 0x3000, 0xfeff].includes(point)
+      ? ' '
+      : entity;
+  });
+}
+
+function isSimpleCreationModel(value, field) {
+  if (!MODEL.test(value)) return false;
+  const parts = value.split(' ');
+  return (
+    parts.length <= 2 &&
+    !(
+      parts[1] &&
+      (/[-/+*()（）]/u.test(parts[1]) ||
+        /^(?:unit|name|specs|model|code|reference)/iu.test(parts[1]))
+    ) &&
+    !(field === 'specs' && !/\d/u.test(parts[0]) && parts.length > 1)
+  );
+}
+
+function bareCreationModel(value) {
+  const specs = value.replace(/^[\s，,；;：:]+|[\s，,；;]+$/gu, '').replace(/\s+/gu, ' ');
+  return specs.length <= 200 &&
+    /[A-Za-z]/u.test(specs) &&
+    /\d/u.test(specs) &&
+    isSimpleCreationModel(specs, 'specs')
+    ? specs
+    : null;
+}
+
 function parseShortModelCommand(prompt) {
   const specs = typeof prompt === 'string' && prompt.trim().match(SHORT_MODEL_COMMAND)?.[1];
   return specs && /[A-Za-z]/u.test(specs) && /\d/u.test(specs) && specs.length <= 200
@@ -22,6 +63,7 @@ function parseShortModelCommand(prompt) {
 }
 
 function isMaterialCreateCommand(prompt) {
+  prompt = normalizeCreationPrompt(prompt);
   return (
     typeof prompt === 'string' &&
     !NON_COMMAND.test(prompt) &&
@@ -32,6 +74,7 @@ function isMaterialCreateCommand(prompt) {
 }
 
 function parseMaterialCreateIntent(prompt) {
+  prompt = normalizeCreationPrompt(prompt);
   if (!isMaterialCreateCommand(prompt) || EXTRA_REQUIREMENT.test(prompt)) return null;
   const short = parseShortModelCommand(prompt);
   if (short) return short;
@@ -44,8 +87,20 @@ function parseMaterialCreateIntent(prompt) {
     .replace(/[。.!！]+$/u, '')
     .trim();
   const fields = [...body.matchAll(FIELD)];
-  if (!fields.length || fields[0].index !== 0) return null;
+  if (!fields.length) {
+    const specs = bareCreationModel(body);
+    // A bare model after "新增编码" is the requested specification, never an
+    // assigned material code. Numeric codes and multi-model prose need planning.
+    if (!specs) return null;
+    const sourceType = getMaterialSourceIntent(prompt);
+    return { specs, ...(sourceType ? { materialSourceType: sourceType } : {}) };
+  }
   const args = {};
+  if (fields[0].index !== 0) {
+    const specs = bareCreationModel(body.slice(0, fields[0].index));
+    if (!specs) return null;
+    args.specs = specs;
+  }
   for (let index = 0; index < fields.length; index += 1) {
     const marker = fields[index];
     const label = marker[0]
@@ -69,18 +124,11 @@ function parseMaterialCreateIntent(prompt) {
     if (['name', 'unitName'].includes(field) && isInheritedCreationValue(value)) continue;
     if (!value || value.length > (field === 'name' ? 100 : field === 'code' ? 50 : 200))
       return null;
-    if (['specs', 'referenceMaterialKeyword'].includes(field) && !MODEL.test(value)) return null;
-    if (['specs', 'referenceMaterialKeyword'].includes(field)) {
-      const parts = value.split(' ');
-      if (
-        parts.length > 2 ||
-        (parts[1] &&
-          (/[-/+*()（）]/u.test(parts[1]) ||
-            /^(?:unit|name|specs|model|code|reference)/iu.test(parts[1])))
-      )
-        return null;
-      if (field === 'specs' && !/\d/u.test(parts[0]) && parts.length > 1) return null;
-    }
+    if (
+      ['specs', 'referenceMaterialKeyword'].includes(field) &&
+      !isSimpleCreationModel(value, field)
+    )
+      return null;
     if (field === 'code' && !/^[A-Za-z0-9._/-]+$/u.test(value)) return null;
     if (['name', 'unitName'].includes(field) && !/^[\p{L}\p{N}_./()（）+-]+$/u.test(value))
       return null;
@@ -225,6 +273,7 @@ function hasExplicitBomCreationRequest(prompt, history = []) {
 }
 
 function isStandaloneMaterialRequest(prompt, history = []) {
+  prompt = normalizeCreationPrompt(prompt);
   if (typeof prompt !== 'string') return false;
   if (hasExplicitBomCreationRequest(prompt, history)) return false;
   if (prompt.match(BOM_NEGATION)) return true;
@@ -302,6 +351,7 @@ function currentMutationPredicate(value) {
 // Keep quoted examples and read requests out of the automatic write path. The
 // model still plans complex commands; this check only establishes user intent.
 function isExplicitMutationRequest(prompt, toolName, history = []) {
+  prompt = normalizeCreationPrompt(prompt);
   if (typeof prompt !== 'string' || !prompt.trim()) return false;
   if (!Object.hasOwn(MUTATION_ACTIONS, toolName)) return false;
   // Quoted model identifiers are common in parameter answers. Check the
@@ -573,6 +623,7 @@ function cloneQuantityTarget(prompt, quantityMatch) {
 }
 
 function extractCreationFields(prompt) {
+  prompt = normalizeCreationPrompt(prompt);
   const direct = parseMaterialCreateIntent(prompt);
   if (direct) return { targets: [direct], fields: {}, ambiguousFields: [] };
   const creationText = prompt
@@ -598,6 +649,12 @@ function extractCreationFields(prompt) {
   const fields = {};
   const ambiguousFields = new Set();
   let active = [];
+  if (prefix && markers.length && markers[0].index > 0) {
+    active = readCreationModels(
+      body.slice(0, markers[0].index).replace(/^[\s，,；;：:]+/u, ' ')
+    ).map((specs) => ({ specs }));
+    targets.push(...active);
+  }
   for (let index = 0; index < markers.length; index += 1) {
     const marker = markers[index];
     let field = creationFieldName(marker.groups.label);
@@ -683,6 +740,7 @@ function extractCreationFields(prompt) {
 }
 
 function creationRequestFields(prompt, history) {
+  prompt = normalizeCreationPrompt(prompt);
   if (typeof prompt !== 'string') return { targets: [], fields: {}, ambiguousFields: [] };
   const authorized = ['clone_material_and_bom', 'create_material'].some((name) =>
     isExplicitMutationRequest(prompt, name, history)
@@ -716,6 +774,7 @@ function getMaterialCreationConstraints(prompt, history = []) {
 }
 
 function preserveMaterialCreationArguments(toolName, args, prompt, history = []) {
+  prompt = normalizeCreationPrompt(prompt);
   if (
     !['clone_material_and_bom', 'create_material'].includes(toolName) ||
     !args ||

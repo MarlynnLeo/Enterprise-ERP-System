@@ -59,6 +59,47 @@ export const formatToolDisplayName = (value) =>
   [...new Set(toolNames(value).map((tool) => AI_TOOL_LABELS[tool] || tool))].join(' · ') ||
   '业务查询结果';
 
+// Only identical material reads share a card; differing filters, results and failures remain separate.
+export function coalesceMaterialQueryResults(results) {
+  const cards = [];
+  const seen = new Map();
+  for (const item of results) {
+    const key = item?.tool === 'query_materials' ? JSON.stringify(item) : null;
+    if (key !== null && seen.has(key)) cards[seen.get(key)].count++;
+    else {
+      if (key !== null) seen.set(key, cards.length);
+      cards.push({ item, count: 1 });
+    }
+  }
+  return cards;
+}
+
+export function formatAiRecordFields(value, { fieldLabel = key => key,
+  cellValue = item => item === null || item === undefined || item === '' ? '—' : String(item),
+  omittedField = () => false } = {}) {
+  const fields = [];
+  const add = (labels, item, key) => fields.push({ label: labels.join(' · '), value: cellValue(item, key) });
+  const visit = (item, labels) => {
+    if (Array.isArray(item)) {
+      if (!item.length) fields.push({ label: labels.join(' · '), value: '无' });
+      item.forEach((record, index) => visit(record, [...labels, `第 ${index + 1} 项`]));
+    } else if (item && typeof item === 'object') {
+      for (const [key, record] of Object.entries(item)) {
+        if (omittedField(key)) continue;
+        if (record !== null && typeof record === 'object') visit(record, [...labels, fieldLabel(key)]);
+        else if (record !== undefined) add([...labels, fieldLabel(key)], record, key);
+      }
+    } else add(labels, item);
+  };
+  visit(value, []);
+  return fields;
+}
+
+export function formatAiRecordDetails(value, { title = '', ...options } = {}) {
+  const lines = formatAiRecordFields(value, options).map(field => `${field.label}：${field.value.replace(/\n/g, '\n  ')}`);
+  return [...(title ? [title] : []), ...lines].join('\n');
+}
+
 // 保留已存在的跨端页面别名；禁止把远程或协议相对 URL 交给路由器。
 export const AI_WEB_ROUTE_ALIASES = Object.freeze({
   '/quality/nonconformance': '/quality/nonconforming',

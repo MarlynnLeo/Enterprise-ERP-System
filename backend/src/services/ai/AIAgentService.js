@@ -23,6 +23,7 @@ const {
 const { normalizeToolArguments } = require('./aiToolArguments');
 const { requestAbortError } = require('./aiRequestAbort');
 const {
+  parseMaterialCreateIntent,
   getMaterialCreationConstraints,
   preserveMaterialCreationArguments,
   isMaterialCreateCommand,
@@ -48,6 +49,9 @@ const { currentDateString } = require('../../utils/dateUtils');
 const { getStatusLabel } = require('../../constants/purchaseConstants');
 
 const MAX_TOOL_CALLS = 4;
+const MAX_MATERIAL_TOOL_CALLS = 6;
+const MAX_MATERIAL_PLANNING_ROUNDS = 2;
+const MATERIAL_CREATION_WRITE_BUDGET_MS = 5000;
 const MAX_BOM_TOOL_CALLS = 10;
 const BOM_EDIT_TOOLS = new Set([
   'replace_bom_material',
@@ -1431,6 +1435,244 @@ function untilAborted(work, signal) {
 }
 
 class AIAgentService {
+  static async continueMaterialCreation({
+    initial,
+    messages,
+    calls,
+    results,
+    executionReq,
+    requestedMutationNames,
+    requestedCreationTool,
+    creationConstraints,
+    requestId,
+    deadline,
+    signal,
+    progress,
+  }) {
+    const requestedSpecs = creationConstraints.length === 1 ? creationConstraints[0].specs : null;
+    const completeSingleTarget =
+      typeof requestedSpecs === 'string' &&
+      /[A-Za-z]/u.test(requestedSpecs) &&
+      parseMaterialCreateIntent(`新增编码，型号 ${requestedSpecs}`)?.specs === requestedSpecs;
+    const incomplete = () => ({
+      ...executionEnvelope(results),
+      reply: `${renderBusinessResultFallback(results)}\n\n${
+        creationConstraints.length && (creationConstraints.length > 1 || completeSingleTarget)
+          ? '尚未完成新增操作，未创建物料编码或BOM草稿。'
+          : '尚未完成新增操作，请提供完整新型号；有指定参考时一并提供参考编码。'
+      }`,
+    });
+    const completed = async () => {
+      await recoverCloneReference({
+        messages,
+        calls,
+        results,
+        executionReq,
+        requestId,
+        deadline,
+        signal,
+        progress,
+        executeTool: (name, args, request) => this.executeTool(name, args, request),
+      });
+      return {
+        ...executionEnvelope(results),
+        reply: await this.summarizeCommittedBusinessResults({
+          messages,
+          calls,
+          results,
+          requestId,
+          deadline,
+          signal,
+        }),
+      };
+    };
+    const readNames = [
+      'query_materials',
+      'query_product_bom_details',
+      'query_product_bom_material',
+    ];
+    const alternativeCreation =
+      requestedMutationNames.includes('clone_material_and_bom') &&
+      requestedMutationNames.includes('create_material') &&
+      !hasExplicitBomCreationRequest(executionReq.userPrompt, executionReq.history) &&
+      !['internal', 'outsourced'].includes(
+        getMaterialSourceIntent(executionReq.userPrompt, executionReq.history)
+      );
+    const planningMessages = [
+      ...messages,
+      {
+        role: 'assistant',
+        content: cleanAgentReply(initial.content) || null,
+        tool_calls: [...calls],
+      },
+      ...results.map((entry, index) => ({
+        role: 'tool',
+        tool_call_id: calls[index].id,
+        content: JSON.stringify(entry.result),
+      })),
+    ];
+    const reservedWrites = Math.max(1, creationConstraints.length);
+    let phaseMutationNames = [];
+    for (let round = 0; round < MAX_MATERIAL_PLANNING_ROUNDS; round += 1) {
+      if (results.some(({ result }) => result.success !== true)) return incomplete();
+      if (signal.aborted) throw signal.reason;
+      if (deadline - Date.now() <= 500 || results.length >= MAX_MATERIAL_TOOL_CALLS)
+        return incomplete();
+      const permissions = await PermissionService.getUserPermissions(executionReq.user.id, true);
+      if (signal.aborted) throw signal.reason;
+      phaseMutationNames = requestedMutationNames.filter((name) =>
+        PermissionUtils.hasAllPermissions(permissions, TOOLS[name].permissions)
+      );
+      if (
+        !phaseMutationNames.length ||
+        (!alternativeCreation && phaseMutationNames.length !== requestedMutationNames.length)
+      ) {
+        results.push({
+          tool: requestedCreationTool,
+          args: null,
+          result: failure('当前账号没有该新增操作所需的业务权限', 'FORBIDDEN', { executed: false }),
+        });
+        return { ...executionEnvelope(results), reply: renderBusinessResultFallback(results) };
+      }
+      const permittedReads = readNames.filter((name) =>
+        PermissionUtils.hasAllPermissions(permissions, TOOLS[name].permissions)
+      );
+      const phaseNames = [...phaseMutationNames, ...permittedReads];
+      const planningBudgetMs = deadline - Date.now() - MATERIAL_CREATION_WRITE_BUDGET_MS;
+      if (planningBudgetMs <= 500) break;
+      let continuation;
+      try {
+        continuation = await UnifiedAIClient.createChatCompletion({
+          serviceName: 'ERP Agent material creation',
+          requestId,
+          messages: [
+            ...planningMessages,
+            {
+              role: 'system',
+              content:
+                `当前用户明确要求新增，已经返回的查询仅供核验，尚未创建编码或BOM。完整用户字段必须保留：${JSON.stringify(creationConstraints)}。\n` +
+                '请继续调用建档工具；确有必要时可继续查询真实物料或BOM资料，不能把仅查询作为完成。来源未知时让后台按真实主数据核实，不能因查不到BOM推断为采购，不能自行添加external来源或推算编码。没有指定参考时不得从近似查询列表任取首行。保留完整型号的空格、米数及全部字母后缀，不增加额外确认。只有真实必填信息缺失或参考歧义时才询问，按实际回执说明结果。',
+            },
+          ],
+          tools: phaseNames.map(toolDefinition),
+          temperature: 0.1,
+          timeoutMs: Math.min(30000, planningBudgetMs),
+          retries: 0,
+          deadline,
+          signal,
+        });
+      } catch (error) {
+        if (signal.aborted && signal.reason?.code !== 'AI_DEADLINE_EXCEEDED') throw signal.reason;
+        logger.warn('AI物料新增规划未完成', { requestId, code: error.code });
+        return incomplete();
+      }
+      if (signal.aborted) throw signal.reason;
+      const nextCalls = Array.isArray(continuation?.toolCalls) ? continuation.toolCalls : [];
+      if (!nextCalls.length) break;
+      if (
+        nextCalls.some((call) => !phaseNames.includes(call?.function?.name)) ||
+        nextCalls.filter((call) => MUTATION_TOOLS.has(call.function.name)).length > reservedWrites
+      )
+        return incomplete();
+      const onlyReads = nextCalls.every((call) => !MUTATION_TOOLS.has(call.function.name));
+      if (nextCalls.length > MAX_MATERIAL_TOOL_CALLS - results.length) {
+        if (onlyReads) break;
+        return incomplete();
+      }
+      // Further model queries cannot consume the budget needed for the actual
+      // request. The business resolver performs its own authoritative reads.
+      if (onlyReads && results.length + nextCalls.length + reservedWrites > MAX_MATERIAL_TOOL_CALLS)
+        break;
+      planningMessages.push({
+        role: 'assistant',
+        content: cleanAgentReply(continuation.content) || null,
+        tool_calls: nextCalls,
+      });
+      for (const call of nextCalls) {
+        if (signal.aborted || Date.now() >= deadline)
+          throw signal.reason || requestAbortError({ code: 'AI_DEADLINE_EXCEEDED' });
+        let args;
+        let argumentFailure;
+        try {
+          args = plannedToolArguments(
+            call.function.name,
+            JSON.parse(call.function.arguments),
+            executionReq
+          );
+        } catch (error) {
+          args = null;
+          if (error.code === 'MATERIAL_REQUEST_MISMATCH')
+            argumentFailure = failure(error.message, error.code, { executed: false });
+        }
+        calls.push(call);
+        if (progress) progress.calls = calls;
+        const result =
+          argumentFailure || (await this.executeTool(call.function.name, args, executionReq));
+        const entry = executionEntry(call.function.name, args, result);
+        results.push(entry);
+        if (progress) progress.activeMutation = null;
+        planningMessages.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: JSON.stringify(result),
+        });
+        // A failed or unknown commit is never followed by another creation.
+        if (MUTATION_TOOLS.has(call.function.name) || result.success !== true) {
+          if (onlyReads) return incomplete();
+          if (result.success !== true || reservedWrites === 1) return completed();
+        }
+      }
+      if (!onlyReads) return completed();
+    }
+    if (
+      !completeSingleTarget ||
+      !results.some(({ tool, result }) => tool === 'query_materials' && result.success === true) ||
+      results.some(
+        ({ tool, result }) =>
+          result.success !== true || MUTATION_TOOLS.has(tool) || result.operationId
+      ) ||
+      results.length >= MAX_MATERIAL_TOOL_CALLS ||
+      signal.aborted ||
+      deadline - Date.now() <= 500
+    )
+      return incomplete();
+    const name = phaseMutationNames.includes(requestedCreationTool)
+      ? requestedCreationTool
+      : phaseMutationNames[0];
+    if (!name) return incomplete();
+    // Recover only the original, uniquely specified task after real reads and
+    // model participation. No queried candidate becomes an implicit reference;
+    // permissions, source resolution, transactions and durable operation IDs
+    // remain enforced by the same business execution path as a model tool call.
+    let args;
+    let argumentFailure;
+    try {
+      args = plannedToolArguments(
+        name,
+        {
+          [name === 'clone_material_and_bom' ? 'newSpecs' : 'specs']: creationConstraints[0].specs,
+        },
+        executionReq
+      );
+    } catch (error) {
+      args = null;
+      argumentFailure = failure(error.message, error.code || 'VALIDATION_ERROR', {
+        executed: false,
+      });
+    }
+    const call = {
+      id: `material-creation-recovery-${requestId}-${calls.length}`,
+      type: 'function',
+      function: { name, arguments: JSON.stringify(args) },
+    };
+    calls.push(call);
+    if (progress) progress.calls = calls;
+    const result = argumentFailure || (await this.executeTool(name, args, executionReq));
+    results.push(executionEntry(name, args, result));
+    if (progress) progress.activeMutation = null;
+    return completed();
+  }
+
   static async finishUnsupportedBusinessChange({
     initial,
     messages,
@@ -1536,8 +1778,11 @@ class AIAgentService {
     deadline,
     signal,
   }) {
-    const fallback = renderBusinessResultFallback(results);
     const writes = results.filter(({ tool }) => MUTATION_TOOLS.has(tool));
+    const materialCreation = writes.some(({ tool }) =>
+      ['clone_material_and_bom', 'create_material'].includes(tool)
+    );
+    const fallback = renderBusinessResultFallback(materialCreation ? writes : results);
     if (
       !writes.length ||
       calls.length !== results.length ||
@@ -1565,6 +1810,7 @@ class AIAgentService {
               '本次工具执行已经结束。仅根据以下真实业务回执，用简洁自然的中文回答用户，不再规划、调用工具或要求重新执行。\n' +
               '总结阶段不提供工具不表示账号只有查询权限；不能把已经成功执行的本次业务描述为无写入权限或尚未执行。\n' +
               '物料编码、完整型号、参考母件、BOM编号、版本及明细数量必须使用回执原值，不能自行生成编码或改变结果。回执只有已执行的成功操作。\n' +
+              '新增任务优先回答最终建档回执；中间查询只是核验资料，不先逐次罗列0条、2条等查询结果，不把新增任务写成查询已完成。\n' +
               'status=draft或approvalStatus=unapproved表示新BOM或请购单尚未审核；可以如实说已创建或已保存草稿，并说明业务审核后生效，不得宣称已审核、已生效或已投产。来源母件BOM已审核和历史回执可以正常描述，但不改变本次新草稿状态。\n' +
               '用户没有明确指定绝对子物料单台用量时，型号米数由后台按参考BOM与同系列可信资料推导；只解释回执中的实际用量和基数，不将型号米数直接写成单台用量。\n' +
               '回执含specificationReview时，原文保留其message，说明参考电气子件与目标规格仍需业务审核；不能将复制草稿说成已适配或已验证目标电压。\n' +
@@ -2625,6 +2871,29 @@ class AIAgentService {
           signal,
         }),
       };
+    }
+    if (
+      creationRequested &&
+      requestedMutationNames.length &&
+      requestedMutationNames.every((name) =>
+        ['clone_material_and_bom', 'create_material'].includes(name)
+      ) &&
+      calls.some((call) => call.function.name !== 'system_navigation')
+    ) {
+      return this.continueMaterialCreation({
+        initial,
+        messages,
+        calls,
+        results,
+        executionReq,
+        requestedMutationNames,
+        requestedCreationTool,
+        creationConstraints,
+        requestId,
+        deadline,
+        signal,
+        progress,
+      });
     }
     // Explicit read-then-write requests get one bounded planning phase. Only
     // requested mutations are offered, and every execution rechecks permissions.

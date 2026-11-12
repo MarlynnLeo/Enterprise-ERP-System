@@ -972,12 +972,11 @@ describe('model-only material creation and classification numbering', () => {
         type: 'function',
         function: { name: 'clone_material_and_bom', arguments: '{"newSpecs":"KTC-50 BF01"}' },
       },
-      true,
     ],
-    [null, false],
+    [null],
   ])(
-    'a read-first model plan creates a real BOM draft and reports only the durable execution state: %p',
-    async (write, hasWrite) => {
+    'a read-first request creates one durable BOM draft after model planning or bounded recovery: %p',
+    async (write) => {
       const lookup = {
         id: 'read',
         type: 'function',
@@ -1003,32 +1002,33 @@ describe('model-only material creation and classification numbering', () => {
           userPrompt: '创建物料，帮我核对KTC-50的基础资料，再为KTC-50 BF01生成编码',
           request: actor,
         });
-        if (hasWrite) {
-          expect(response.toolUsed).toBe('query_materials, clone_material_and_bom');
-          expect(response.toolResult[1].result).toMatchObject({
-            type: 'material_cloned',
-            executed: true,
-            data: { bomCloned: true, approvalStatus: 'unapproved' },
-          });
-          expect(response.toolResult[1].result).not.toHaveProperty('confirmationToken');
-          expect(response.reply).not.toContain('确认执行');
-          expect(businessWrites().some(({ sql }) => /INSERT INTO bom_details/i.test(sql))).toBe(
-            true
-          );
-        } else {
-          expect(response.toolUsed).toBe('query_materials');
-          expect(response.reply).toContain('尚未完成新增操作');
-          expect(response.reply).not.toMatch(/已创建|100302005|只能查询/);
-          expect(businessWrites()).toHaveLength(0);
-        }
-        expect(client.createChatCompletion).toHaveBeenCalledTimes(hasWrite ? 3 : 2);
+        expect(response.toolUsed).toBe('query_materials, clone_material_and_bom');
+        const receipt = response.toolResult[1].result;
+        expect(receipt).toMatchObject({
+          type: 'material_cloned',
+          executed: true,
+          data: {
+            newMaterial: { specs: 'KTC-50 BF01' },
+            bomCloned: true,
+            approvalStatus: 'unapproved',
+          },
+        });
+        expect(receipt).not.toHaveProperty('confirmationToken');
+        expect(response.reply).not.toMatch(/确认执行|尚未完成|只能查询/);
+        expect(businessWrites().some(({ sql }) => /INSERT INTO bom_details/i.test(sql))).toBe(true);
+        expect(
+          businessWrites().filter(({ sql }) => /INSERT INTO materials\b/i.test(sql))
+        ).toHaveLength(1);
+        expect((await Operations.get(receipt.operationId, actor)).toolResult).toEqual(receipt);
+        expect(client.createChatCompletion).toHaveBeenCalledTimes(3);
         const [initial, continuation] = client.createChatCompletion.mock.calls.map(
           ([options]) => options
         );
-        expect(continuation.tools.map((tool) => tool.function.name)).toEqual([
-          'clone_material_and_bom',
-          'create_material',
-        ]);
+        const offered = continuation.tools.map((tool) => tool.function.name);
+        expect(offered).toEqual(
+          expect.arrayContaining(['clone_material_and_bom', 'create_material', 'query_materials'])
+        );
+        expect(offered).not.toContain('create_purchase_requisition');
         expect(continuation.deadline).toBe(initial.deadline);
         expect(continuation.signal).toBe(initial.signal);
       } finally {
@@ -1036,6 +1036,92 @@ describe('model-only material creation and classification numbering', () => {
       }
     }
   );
+
+  test('query-only planning creates the bare DH 0M model from the real cable-free reference in one transaction', async () => {
+    database.exec(`
+      INSERT INTO categories VALUES (15,NULL,'自制脚踏开关','1052',1,1,NULL),(152,15,'HRF-HD6','105224',2,1,NULL);
+      INSERT INTO materials (id,code,name,specs,unit_id,category_id,product_category_id,material_source_id,location_id,status)
+        VALUES (50,'105224236','脚踏开关','HRF-HD6P2YBW',1,152,15,2,3,1),
+               (51,'105224336','脚踏开关','HRF-HD6P2YBW-RW-0M',1,152,15,2,3,1);
+      UPDATE materials SET code='3006001090',name='黑色橡胶电缆线',specs='HRF-HD62YB 五芯线' WHERE id=302;
+      INSERT INTO materials(id,code,name,specs,unit_id,status) VALUES
+        (305,'3006001083','开关盒黑色电线','HRF-M5 0.5平方 环保',2,1),
+        (306,'3006001084','开关盒白色电线','HRF-M5 0.5平方 环保',2,1),
+        (307,'3999002005','灰色电缆锁头','PG13.5A',1,1);
+      INSERT INTO bom_masters (id,product_id,version,status,approved_by)
+        VALUES (90,50,'V1.0',1,'审核员'),(91,51,'V1.0',1,'审核员');
+      INSERT INTO bom_details (id,bom_id,material_id,quantity,base_quantity,unit_id,level,parent_id)
+        VALUES (600,90,301,6,2,1,1,0),(601,90,302,2.2,1,2,2,600),
+               (602,91,301,6,2,1,1,0),(603,91,303,1,1,1,1,0),
+               (604,91,307,1,1,1,1,0),(605,91,305,0.8,1,2,1,0),(606,91,306,0.8,1,2,1,0),
+               (607,90,305,0.5,1,2,1,0),(608,90,306,0.5,1,2,1,0),(609,90,307,1,1,1,1,0);
+    `);
+    const specs = 'HRF-HD6P2YBW-RW-0M DH';
+    const sourceLines = database
+      .prepare('SELECT * FROM bom_details WHERE bom_id IN (90,91) ORDER BY id')
+      .all();
+    const query = (keyword, id) => ({
+      id,
+      type: 'function',
+      function: { name: 'query_materials', arguments: JSON.stringify({ keyword }) },
+    });
+    client.createChatCompletion
+      .mockResolvedValueOnce({ content: '', toolCalls: [query(specs, 'missing-target')] })
+      .mockResolvedValueOnce({ content: '', toolCalls: [query('HRF-HD6P2YBW', 'real-references')] })
+      .mockResolvedValueOnce({ content: '查到两条同系列物料。', toolCalls: [] });
+    const realExecute = Agent.executeTool.bind(Agent);
+    const adapter = jest.spyOn(Agent, 'executeTool').mockImplementation((name, args, req) => {
+      if (name !== 'query_materials') return realExecute(name, args, req);
+      const data = database
+        .prepare('SELECT code,name,specs FROM materials WHERE specs LIKE ? ORDER BY id')
+        .all(`%${args.keyword}%`);
+      return Promise.resolve({
+        success: true,
+        data,
+        pagination: { total: data.length, page: 1, pageSize: 8 },
+      });
+    });
+    try {
+      const response = await Agent.run({
+        userPrompt: `帮我加个编码 ${specs}&#x20;`,
+        request: actor,
+      });
+      const receipt = response.toolResult.at(-1).result;
+      expect(receipt).toMatchObject({
+        executed: true,
+        data: {
+          newMaterial: { code: '105224337', specs },
+          referenceMother: { code: '105224336', specs: 'HRF-HD6P2YBW-RW-0M', autoMatched: true },
+          bomCloned: true,
+          approvalStatus: 'unapproved',
+        },
+      });
+      expect(response.toolResult[0].result.data).toHaveLength(0);
+      expect(response.toolResult[1].result.data).toHaveLength(2);
+      const created = database.prepare("SELECT * FROM materials WHERE code='105224337'").get();
+      expect(created.specs).toBe(specs);
+      const details = database
+        .prepare('SELECT * FROM bom_details WHERE bom_id=? ORDER BY id')
+        .all(receipt.data.bomId);
+      expect(details).toHaveLength(5);
+      expect(details.map((line) => line.material_id)).toEqual([301, 303, 307, 305, 306]);
+      expect(
+        details.filter((line) => [305, 306].includes(line.material_id)).map((line) => line.quantity)
+      ).toEqual([0.8, 0.8]);
+      expect(details.find((line) => line.material_id === 307).quantity).toBe(1);
+      expect(
+        database.prepare('SELECT * FROM bom_details WHERE bom_id IN (90,91) ORDER BY id').all()
+      ).toEqual(sourceLines);
+      expect(
+        businessWrites().filter(({ sql }) => /INSERT INTO materials\b/i.test(sql))
+      ).toHaveLength(1);
+      expect((await Operations.get(receipt.operationId, actor)).toolResult).toEqual(receipt);
+      expect(response.reply).toContain('105224337');
+      expect(response.reply).not.toMatch(/查到.*条|尚未完成|请重试|已审核/);
+    } finally {
+      adapter.mockRestore();
+    }
+  });
 });
 
 describe('automatic Agent execution with durable operation recovery', () => {

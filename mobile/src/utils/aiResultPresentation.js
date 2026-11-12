@@ -105,7 +105,11 @@ const DELIVERY_STAGES = Object.freeze({ pending_delivery: '未交足', received_
 const DEADLINE_ASSESSMENTS = Object.freeze({ no_matching_orders: '无匹配订单',
   missing_delivery_dates: '部分订单缺交期，需核对', evaluated: '已核对' })
 const collectionKeys = new Set(['items', 'list', 'rows', 'records', 'data', 'materials'])
-const sameCollection = (a, b) => JSON.stringify(safeValue(a)) === JSON.stringify(safeValue(b))
+const collectionValue = value => Array.isArray(value) ? value.map(collectionValue)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !privateField(key)).sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, item]) => [key, collectionValue(item)])) : value
+const sameCollection = (a, b) => JSON.stringify(collectionValue(a)) === JSON.stringify(collectionValue(b))
 const collectionsFor = value => Object.entries(value).filter(([key, item], index, entries) =>
   !(Array.isArray(item) && collectionKeys.has(camelKey(key)) && entries.slice(0, index).some(([previous, candidate]) =>
     collectionKeys.has(camelKey(previous)) && Array.isArray(candidate) && sameCollection(item, candidate))))
@@ -276,8 +280,9 @@ export function normalizeMobileAiQueryDetails(result, tool = '') {
         : path.filter(key => key !== 'data').map(key => SECTION_LABELS[camelKey(key)] || FIELD_LABELS[camelKey(key)] || key).join(' · ') || '查询明细'
       details.sections.push({ key: path.join('.') || 'rows', title,
         rows: value.map((row, index) => ({ key: `${codeFor(row, tool)}:${index}`, ...identityFor(row, tool),
-          fields: bomRows ? mutationFields(bomDetailRow(row), [...bomFields, 'position', 'remark', 'isCritical'], 'bom_details')
-            : materialQuery ? mutationFields(materialQueryRow(row), materialQueryFields, 'materials') : fieldsFor(row) })) })
+          ...(materialQuery && !bomRows ? materialQueryPresentation(row) : {
+            fields: bomRows ? mutationFields(bomDetailRow(row), [...bomFields, 'position', 'remark', 'isCritical'], 'bom_details') : fieldsFor(row)
+          }) })) })
       return
     }
     if (value && typeof value === 'object') {
@@ -355,7 +360,8 @@ function materialQueryRow(value) {
   const name = (field, alias) => row[alias] ?? (typeof row[field] === 'object' ? row[field]?.name : row[field])
   const status = [0, 1, '0', '1'].includes(row.status) ? Number(row.status) === 1 ? 'active' : 'inactive' : row.status
   const hasBom = [0, 1, '0', '1'].includes(row.hasBom) ? Number(row.hasBom) === 1 : row.hasBom
-  return { ...row, specs: row.specs ?? row.specification, status, hasBom,
+  return { ...row, code: row.code ?? row.materialCode, name: row.name ?? row.materialName,
+    specs: row.specs ?? row.materialSpecs ?? row.specification, status, hasBom,
     unit: name('unit', 'unitName'), category: name('category', 'categoryName'),
     productCategory: name('productCategory', 'productCategoryName'), materialSource: name('materialSource', 'materialSourceName'),
     locationName: name('location', 'locationName'), productionGroup: name('productionGroup', 'productionGroupName'),
@@ -364,6 +370,55 @@ function materialQueryRow(value) {
     stockQuantity: row.stockQuantity ?? row.currentStock,
     materialType: { finished_goods: '成品', semi_finished: '半成品', semi_finished_goods: '半成品',
       raw_material: '原材料', component: '零部件', parts: '零部件' }[row.materialType] ?? row.materialType }
+}
+const materialQueryMetadata = new Set(['id', 'materialId', 'productId', 'parentId', 'categoryId', 'productCategoryId',
+  'unitId', 'materialSourceId', 'inspectionMethodId', 'supplierId', 'locationId', 'productionGroupId', 'managerId',
+  'managerUsername', 'deletedAt', 'createdBy', 'updatedBy', 'pagination', 'hasMore', 'operationId', 'expiresAt', 'workbenchRevision'])
+const materialQueryAliases = Object.freeze({ materialCode: 'code', materialName: 'name', materialSpecs: 'specs', specification: 'specs',
+  unitName: 'unit', categoryName: 'category', productCategoryName: 'productCategory', materialSourceName: 'materialSource',
+  location: 'locationName', productionGroupName: 'productionGroup', managerName: 'manager', inspectionMethodName: 'inspectionMethod',
+  supplierName: 'supplier', supplierCode: 'supplier', currentStock: 'stockQuantity' })
+function publicMaterialQueryValue(value) {
+  if (Array.isArray(value)) return value.map(publicMaterialQueryValue)
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).filter(([key]) => !materialQueryMetadata.has(camelKey(key)) && !privateField(key))
+      .map(([key, item]) => [key, publicMaterialQueryValue(item)]))
+  }
+  return value
+}
+function materialQueryPresentation(value) {
+  const raw = canonicalFields(value)
+  const record = materialQueryRow(value)
+  const fields = materialQueryFields.flatMap(key => {
+    if (record[key] === undefined) return []
+    return presentScalar(record[key]) ? mutationFields(record, [key], 'materials')
+      : fieldsFor({ [key]: publicMaterialQueryValue(record[key]) })
+  })
+  const transformed = new Set(['status', 'hasBom', 'materialType'])
+  for (const [key, item] of Object.entries(raw)) {
+    if (privateField(key) || materialQueryMetadata.has(key)) continue
+    const target = materialQueryAliases[key] || key
+    if (materialQueryFields.includes(target)) {
+      if (item && typeof item === 'object' && !Array.isArray(item) && presentScalar(record[target])) {
+        const remaining = publicMaterialQueryValue(item)
+        if (displayMobileAiValue(remaining.name) === displayMobileAiValue(record[target])) delete remaining.name
+        if (Object.keys(remaining).length) fields.push(...fieldsFor({ [target]: remaining }))
+      } else if (item && typeof item === 'object' && (record[target] === undefined || record[target] === null)) {
+        fields.push(...fieldsFor({ [target]: publicMaterialQueryValue(item) }))
+      } else if (!transformed.has(key) && presentScalar(item) && presentScalar(record[target]) &&
+        displayMobileAiValue(item) !== displayMobileAiValue(record[target])) {
+        fields.push({ label: `${FIELD_LABELS[target] || target}（${materialQueryAliases[key] ? '返回别名' : '原始返回值'}）`, value: displayMobileAiValue(item) })
+      }
+      continue
+    }
+    fields.push(...fieldsFor({ [key]: publicMaterialQueryValue(item) }))
+  }
+  const summaryFields = ['编码', '名称', '规格', '单位', '状态', '库存数量'].map(label => fields.find(field => field.label === label)).filter(Boolean)
+  const detailFields = fields.filter(field => !summaryFields.includes(field))
+  const identity = [identityFor(value).code, record.name].filter(presentScalar).join(' · ')
+  const copyText = [`物料档案${identity ? `：${identity}` : ''}`, ...fields.map(field =>
+    `${field.label}：${String(field.value).replace(/\r\n?/g, '\n').replace(/\n/g, '\n  ')}`)].join('\n')
+  return { fields, summaryFields, detailFields, copyText }
 }
 function bomDetailRow(value) {
   const row = canonicalFields(value)

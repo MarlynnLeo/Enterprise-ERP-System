@@ -16,6 +16,8 @@
       >查看单据 →</button>
     </header>
     <p v-if="panel.error" class="ai-result-error" role="status">{{ panel.error }}</p>
+    <p v-if="panel.queryScope" class="ai-result-note ai-query-scope">查询条件：{{ panel.queryScope }}</p>
+    <p v-if="panel.repeatedQueryCount > 1" class="ai-result-note">相同条件与结果返回 {{ panel.repeatedQueryCount }} 次。</p>
     <template v-if="!panel.error || panel.tables.length">
       <p v-if="panel.message && !panel.error">{{ panel.message }}</p>
       <AiAgentBomResult
@@ -97,33 +99,21 @@
                   </div>
                 </td>
                 <td v-if="table.hasDetails">
-                  <details v-if="row.hasDetails" class="ai-row-details">
+                  <button v-if="row.hasDetails && table.separateDetails" type="button" class="ai-result-action ai-row-details-toggle"
+                    :aria-expanded="rowDetailsOpen(panelIndex, tableIndex, rowIndex)"
+                    :aria-controls="rowDetailsId(panelIndex, tableIndex, rowIndex)"
+                    @click="toggleRowDetails(panelIndex, tableIndex, rowIndex)">查看完整明细</button>
+                  <details v-else-if="row.hasDetails" class="ai-row-details">
                     <summary>查看完整明细</summary>
                     <dl class="ai-result-metrics">
-                      <div v-for="(fact, factIndex) in row.facts" :key="factIndex">
-                        <dt>{{ fact.label }}</dt>
-                        <dd>{{ fact.value }}</dd>
-                      </div>
+                      <div v-for="(fact, factIndex) in row.facts" :key="factIndex"><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div>
                     </dl>
-                    <AiAgentResult
-                      v-for="(nested, nestedIndex) in row.nested"
-                      :key="nestedIndex"
-                      :result="{ success: true, data: nested.values }"
-                      :title="nested.title"
-                      :mode="mode"
-                      :depth="depth + 1"
-                      :show-navigation="showNavigationActions"
-                      :show-identifier-actions="false"
-                      :allow-row-actions="allowRowActions"
-                      :can-operate="canOperate"
-                      :editable-routes="editableRoutes"
-                      :operation-states="operationStates"
-                      @navigate="$emit('navigate', $event)"
-                      @edit="$emit('edit', $event)"
-                      @select-candidate="$emit('select-candidate', $event)"
-                      @confirm="$emit('confirm', $event)"
-                      @recover="$emit('recover', $event)"
-                    />
+                    <AiAgentResult v-for="(nested, nestedIndex) in row.nested" :key="nestedIndex"
+                      :result="{ success: true, data: nested.values }" :title="nested.title" :mode="mode" :depth="depth + 1"
+                      :show-navigation="showNavigationActions" :show-identifier-actions="false" :allow-row-actions="allowRowActions"
+                      :can-operate="canOperate" :editable-routes="editableRoutes" :operation-states="operationStates"
+                      @navigate="$emit('navigate', $event)" @edit="$emit('edit', $event)" @select-candidate="$emit('select-candidate', $event)"
+                      @confirm="$emit('confirm', $event)" @recover="$emit('recover', $event)" />
                   </details>
                 </td>
                 <td v-if="showRowActions && table.hasActions">
@@ -152,6 +142,27 @@
           </table>
         </div>
         <p v-else class="ai-result-note">当前查询未返回明细记录。</p>
+        <template v-for="(row, rowIndex) in visibleRows(table, panelIndex, tableIndex)" :key="`details-${rowIndex}`">
+          <details v-if="row.hasDetails && table.separateDetails" v-show="rowDetailsOpen(panelIndex, tableIndex, rowIndex)"
+            :id="rowDetailsId(panelIndex, tableIndex, rowIndex)" class="ai-row-details ai-record-full-details"
+            :open="rowDetailsOpen(panelIndex, tableIndex, rowIndex)"
+            @toggle="syncRowDetails(panelIndex, tableIndex, rowIndex, $event.target.open)">
+            <summary>{{ rowDetailsTitle(row, rowIndex) }}</summary>
+            <button type="button" class="ai-result-action ai-row-details-copy"
+              :aria-label="`复制完整明细 ${rowIdentity(row)}`" @click="copyRowDetails(row, rowIndex)">复制完整明细</button>
+            <dl class="ai-result-metrics ai-record-fields">
+              <div v-for="(fact, factIndex) in row.facts" :key="factIndex">
+                <dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd>
+              </div>
+            </dl>
+            <AiAgentResult v-for="(nested, nestedIndex) in row.nested" :key="nestedIndex"
+              :result="{ success: true, data: nested.values }" :title="nested.title" :mode="mode" :depth="depth + 1"
+              :show-navigation="showNavigationActions" :show-identifier-actions="false" :allow-row-actions="allowRowActions"
+              :can-operate="canOperate" :editable-routes="editableRoutes" :operation-states="operationStates"
+              @navigate="$emit('navigate', $event)" @edit="$emit('edit', $event)" @select-candidate="$emit('select-candidate', $event)"
+              @confirm="$emit('confirm', $event)" @recover="$emit('recover', $event)" />
+          </details>
+        </template>
         <nav v-if="table.rows.length > TABLE_PAGE_SIZE" class="ai-result-actions ai-result-pagination" aria-label="查询明细分页">
           <button type="button" class="ai-result-action ai-table-previous"
             :disabled="tablePage(panelIndex, tableIndex) === 1"
@@ -221,10 +232,14 @@
 </template>
 
 <script setup>
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, getCurrentInstance, nextTick, onUnmounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
   formatToolDisplayName,
+  formatArgsToBusinessTags,
+  formatAiRecordDetails,
+  formatAiRecordFields,
+  coalesceMaterialQueryResults,
   getToolExecutionState,
   getWebAiToolRoute,
   isMutationTool,
@@ -274,7 +289,20 @@ const handleRowAction = (action) => {
 
 const TABLE_PAGE_SIZE = 25;
 const tablePages = ref({});
+const expandedRowDetails = ref({});
+const resultInstanceId = getCurrentInstance().uid;
 const tablePage = (panel, table) => tablePages.value[`${panel}:${table}`] || 1;
+const rowDetailsKey = (panel, table, row) => `${panel}:${table}:${(tablePage(panel, table) - 1) * TABLE_PAGE_SIZE + row}`;
+const rowDetailsId = (panel, table, row) => `ai-record-details-${resultInstanceId}-${rowDetailsKey(panel, table, row).replace(/:/g, '-')}`;
+const rowDetailsOpen = (panel, table, row) => Boolean(expandedRowDetails.value[rowDetailsKey(panel, table, row)]);
+const syncRowDetails = (panel, table, row, open) => { expandedRowDetails.value[rowDetailsKey(panel, table, row)] = open; };
+const toggleRowDetails = async (panel, table, row) => {
+  syncRowDetails(panel, table, row, !rowDetailsOpen(panel, table, row));
+  await nextTick();
+  if (rowDetailsOpen(panel, table, row)) document.getElementById(rowDetailsId(panel, table, row))?.scrollIntoView?.({ block: 'nearest' });
+};
+const rowIdentity = row => row.identifier || row.values.code || row.values.materialCode || row.values.material_code || row.values.name || '';
+const rowDetailsTitle = (row, index) => `${rowIdentity(row) || `第 ${index + 1} 条记录`} · 完整明细`;
 const changePage = (panel, table, delta) => {
   tablePages.value[`${panel}:${table}`] = Math.max(1, tablePage(panel, table) + delta);
 };
@@ -286,7 +314,7 @@ const candidateCode = (value) => {
   const code = value.code || value.materialCode || value.productCode;
   return typeof code === 'string' ? code.trim() : '';
 };
-watch(() => props.result, () => { tablePages.value = {}; }, { deep: true });
+watch(() => props.result, () => { tablePages.value = {}; expandedRowDetails.value = {}; }, { deep: true });
 const businessIdentifier = (value = {}, path = '') => {
   if (!value || typeof value !== 'object') return '';
   const record = Object.fromEntries(Object.entries(value).map(([key, item]) => [camelKey(key), item]));
@@ -305,6 +333,22 @@ const businessIdentifier = (value = {}, path = '') => {
 const copyIdentifier = async (code, label = '单号') => {
   try { await navigator.clipboard.writeText(code); ElMessage.success(`已复制${label}`); }
   catch { ElMessage.warning(`复制失败，请手动选择${label}复制`); }
+};
+const copyRowDetails = async (row, index) => {
+  const text = formatAiRecordDetails(row.values, { title: rowDetailsTitle(row, index), fieldLabel, cellValue, omittedField });
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const field = document.createElement('textarea');
+      field.value = text;
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.appendChild(field);
+      try { field.select(); if (!document.execCommand('copy')) throw new Error('复制失败'); }
+      finally { field.remove(); }
+    }
+    ElMessage.success('已复制完整明细');
+  } catch { ElMessage.warning('复制失败，请手动选择完整明细复制'); }
 };
 
 const now = ref(Date.now());
@@ -906,12 +950,13 @@ function tableFrom(values, title, path, fields) {
   columns = columns.slice(0, 12);
   const rows = records.map((values) => {
     const nested =
-      props.depth < 3
+      path !== '/basedata/materials' && props.depth < 3
         ? collectionEntries(values)
             .filter(([key, value]) => !omittedField(key) && Array.isArray(value) && value.length > 0)
             .map(([key, value]) => ({ title: fieldLabel(key), values: value }))
         : [];
-    const facts = factsFrom(values);
+    const facts = path === '/basedata/materials'
+      ? formatAiRecordFields(values, { fieldLabel, cellValue, omittedField }) : factsFrom(values);
     const document = documentIdentity(values, path);
     const action =
       document?.id && document.number
@@ -938,13 +983,15 @@ function tableFrom(values, title, path, fields) {
     rows,
     hasDetails: rows.some((row) => row.hasDetails),
     hasActions: rows.some((row) => row.action),
+    separateDetails: path === '/basedata/materials',
   };
 }
 
 function normalize(result, tool = '', title = '', args = {}) {
   if (!result || typeof result !== 'object') return [];
   if (Array.isArray(result))
-    return result.flatMap((item) => normalize(item.result, item.tool, '', item.args));
+    return coalesceMaterialQueryResults(result).flatMap(({ item, count }) =>
+      normalize(item.result, item.tool, '', item.args).map(panel => ({ ...panel, repeatedQueryCount: count })));
   if (result.type === 'finance_overview' || (tool === 'query_finance_overview' && result.data?.receivables)) {
     const financeResult = value => value?.success !== undefined ? value : { success: result.success, data: value, pagination: value?.pagination };
     return [
@@ -1084,6 +1131,7 @@ function normalize(result, tool = '', title = '', args = {}) {
       identifierLabel: path === '/equipment/list' ? '编号' : '单号',
       error: result.success === false ? result.message || '查询未完成' : '',
       message: result.message,
+      queryScope: typeof tool === 'string' && tool.startsWith('query_') ? formatArgsToBusinessTags(args).join('；') : '',
       ...displayedFacts,
       tables,
       actions,
@@ -1417,6 +1465,22 @@ th {
   max-width: 600px;
   white-space: normal;
 }
+.ai-record-full-details {
+  max-width: none;
+  min-width: 0;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--color-border-base, #e2e8f0);
+  border-radius: 6px;
+  background: var(--color-bg-section, #f8fafc);
+}
+.ai-record-full-details .ai-row-details-copy { margin-top: 10px; }
+.ai-record-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 10px 20px;
+}
+.ai-record-fields > div { min-width: 0; }
 summary {
   cursor: pointer;
   color: var(--color-primary, #2563eb);
