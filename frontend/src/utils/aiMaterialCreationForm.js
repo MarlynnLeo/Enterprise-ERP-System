@@ -1,4 +1,20 @@
 import { normalizeAiReceiptGuardFlags } from './aiReceiptBoundary';
+import { normalizeMaterialType } from './materialTypes';
+
+const materialTypeLabels = Object.freeze({
+  finished_goods: '成品', semi_finished: '半成品', component: '零部件',
+  raw_material: '原材料', packaging: '包装物',
+  semi_finished_goods: '半成品', raw_materials: '原材料',
+});
+export function getAiMaterialTypeLabel(value) {
+  if (typeof value !== 'string') return '';
+  const type = normalizeMaterialType(value.trim().toLowerCase());
+  return Object.hasOwn(materialTypeLabels, type) ? materialTypeLabels[type] : '';
+}
+export function getAiNewMaterialLabel(value) {
+  const label = getAiMaterialTypeLabel(value);
+  return label ? `新增${label}` : '新物料';
+}
 
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const scalar = value => value === null || ['string', 'number', 'boolean'].includes(typeof value);
@@ -25,7 +41,9 @@ export function buildAiMaterialCreationForm(result, state, operationStatus, { fa
     const present = aliases(keys).filter(key => Object.hasOwn(source, key) && scalar(source[key]));
     const chosen = present.find(key => source[key] !== null && source[key] !== '') ?? present[0];
     if (chosen === undefined) return [];
-    const value = keys[0] === 'status' && [0, 1, '0', '1', true, false].includes(source[chosen])
+    const value = keys[0] === 'materialType' && source[chosen] !== null && source[chosen] !== ''
+      ? getAiMaterialTypeLabel(source[chosen]) || '未注明'
+      : keys[0] === 'status' && [0, 1, '0', '1', true, false].includes(source[chosen])
       ? Number(source[chosen]) === 1 ? 'active' : 'inactive' : source[chosen];
     const field = { label, value: cellValue(value, keys[0]) };
     for (const key of present) delete source[key];
@@ -36,6 +54,7 @@ export function buildAiMaterialCreationForm(result, state, operationStatus, { fa
     ...read(source, '名称', ['name', 'materialName']),
     ...read(source, '规格', ['specs', 'specification', 'materialSpecs']),
     ...read(source, '单位', ['unit', 'unitName']),
+    ...read(source, '物料类型', ['materialType']),
   ];
   const factGroups = [];
   const add = (key, title, fields) => { if (fields.length) factGroups.push({ key, title, fields }); };

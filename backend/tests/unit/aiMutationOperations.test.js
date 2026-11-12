@@ -248,7 +248,7 @@ beforeEach(() => {
   database.exec(`
     CREATE TABLE units (id INTEGER PRIMARY KEY, name TEXT, code TEXT, status INTEGER, deleted_at TEXT);
     CREATE TABLE materials (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, name TEXT, specs TEXT,
-      unit_id INTEGER, supplier_id INTEGER, category_id INTEGER, product_category_id INTEGER,
+      unit_id INTEGER, supplier_id INTEGER, manager_id INTEGER, category_id INTEGER, product_category_id INTEGER,
       material_source_id INTEGER, location_id INTEGER, status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, deleted_at TEXT, material_type TEXT);
     CREATE TABLE categories (id INTEGER PRIMARY KEY, parent_id INTEGER, name TEXT, code TEXT, level INTEGER, status INTEGER, deleted_at TEXT);
     CREATE TABLE coding_rules (id INTEGER PRIMARY KEY, business_type TEXT);
@@ -546,7 +546,7 @@ describe('purchased products create archives without requiring or writing a BOM'
     expect(response.toolResult).toMatchObject({
       success: false,
       executed: false,
-      code: 'MATERIAL_BOM_REQUIRED',
+      code: 'MATERIAL_REFERENCE_MISMATCH',
     });
     expect(pool.getConnection).not.toHaveBeenCalled();
     expect(businessSnapshot()).toEqual(before);
@@ -563,7 +563,7 @@ describe('purchased products create archives without requiring or writing a BOM'
       );
       expect(response).toMatchObject({
         success: false,
-        code: 'MATERIAL_SOURCE_VERIFY_FAILED',
+        code: 'MATERIAL_REFERENCE_VERIFY_FAILED',
         executed: false,
         transactionCommitted: false,
       });
@@ -574,7 +574,7 @@ describe('purchased products create archives without requiring or writing a BOM'
   test('a source lookup failure stops normalization before any material or BOM transaction', async () => {
     const before = businessSnapshot();
     faults.query = (sql) =>
-      /SELECT m\.\* FROM materials m/i.test(sql)
+      /SELECT\s+(?:m\.\*|\*)\s+FROM\s+materials(?:\s+m)?/i.test(sql)
         ? Object.assign(new Error('Fixture source lookup failed'), { code: 'ECONNRESET' })
         : null;
     planMaterialClone({ newSpecs: 'T16-371HCPY/D4' });
@@ -583,7 +583,7 @@ describe('purchased products create archives without requiring or writing a BOM'
       success: false,
       executed: false,
       transactionCommitted: false,
-      code: 'MATERIAL_SOURCE_VERIFY_FAILED',
+      code: 'MATERIAL_REFERENCE_VERIFY_FAILED',
     });
     expect(pool.getConnection).not.toHaveBeenCalled();
     expect(businessSnapshot()).toEqual(before);
@@ -794,18 +794,48 @@ describe('model-only material creation and classification numbering', () => {
     expect(businessWrites()).toHaveLength(0);
   });
 
-  test('a new model without a valid family BOM asks for a reference without guessing a mother', async () => {
+  test('a new model can inherit a valid family archive even when no family BOM remains', async () => {
     database.exec('DELETE FROM materials WHERE id=19');
+    const before = businessSnapshot();
     planMaterialClone({ newSpecs: 'KTC-50 BF01' });
     const result = await Agent.run({
       userPrompt: '帮我加个编码 型号是KTC-50 BF01',
       request: actor,
     });
-    expect(result.toolResult).toMatchObject({ success: false, code: 'CLONE_REFERENCE_REQUIRED' });
-    expect(result.reply).toContain('参考型号');
+    expect(result.toolUsed).toBe('create_material');
+    expect(result.toolResult).toMatchObject({
+      success: true, executed: true,
+      data: { name: '温度控制器', specs: 'KTC-50 BF01', bomCreated: false },
+    });
+    expect(database.prepare('SELECT category_id,material_source_id FROM materials WHERE code=?')
+      .get(result.toolResult.data.code)).toMatchObject({ category_id: 126, material_source_id: 2 });
+    const after = businessSnapshot();
+    expect(after.materials).toHaveLength(before.materials.length + 1);
+    expect(after.bom_masters).toEqual(before.bom_masters);
+    expect(after.bom_details).toEqual(before.bom_details);
     expect(result.reply).not.toMatch(/税率|生产组|负责人/);
-    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-    expect(businessWrites()).toHaveLength(0);
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+    expect((await Operations.get(result.toolResult.operationId, actor)).toolResult).toEqual(result.toolResult);
+  });
+
+  test('a legacy catalogue type is retained without invalidating the canonical tool arguments at confirmation', async () => {
+    database.exec("DELETE FROM bom_details WHERE bom_id=89; DELETE FROM bom_masters WHERE id=89; UPDATE materials SET material_type='legacy_custom_material' WHERE id=19;");
+    planMaterialClone({ newSpecs: 'KTC-50 LEGACY88' });
+    const result = await Agent.run({
+      userPrompt: '帮我加个编码 KTC-50 LEGACY88',
+      request: actor,
+    });
+    expect(result.toolUsed).toBe('create_material');
+    expect(result.toolResult).toMatchObject({
+      success: true, executed: true,
+      data: { specs: 'KTC-50 LEGACY88', materialType: 'legacy_custom_material', bomCreated: false },
+    });
+    expect(database.prepare('SELECT material_type FROM materials WHERE code=?')
+      .get(result.toolResult.data.code).material_type).toBe('legacy_custom_material');
+    expect(JSON.parse(storedOperation(result.toolResult.operationId).args_json))
+      .not.toHaveProperty('materialType');
+    expect((await Operations.get(result.toolResult.operationId, actor)).toolResult)
+      .toEqual(result.toolResult);
   });
 
   test('ambiguous exact bases do not select a preferred material, but an explicit unique reference is allowed', async () => {
@@ -878,7 +908,7 @@ describe('model-only material creation and classification numbering', () => {
     expect(businessWrites()).toHaveLength(0);
   });
 
-  test('an initial model choice cannot replace a requested code and BOM with a standalone archive', async () => {
+  test('an initial standalone plan is routed to the real manufacturing BOM and preserves an explicit manager', async () => {
     client.createChatCompletion.mockResolvedValueOnce({
       content: '已创建编码',
       toolCalls: [
@@ -897,16 +927,18 @@ describe('model-only material creation and classification numbering', () => {
       request: actor,
     });
     expect(result.toolResult).toMatchObject({
-      success: false,
-      code: 'MATERIAL_BOM_REQUIRED',
-      executed: false,
+      success: true,
+      executed: true,
+      type: 'material_cloned',
+      data: { newMaterial: { specs: 'KTC-50 BF01' }, detailsCount: 3, bomCreated: true, approvalStatus: 'unapproved' },
     });
+    expect(result.toolUsed).toBe('clone_material_and_bom');
+    expect(database.prepare('SELECT manager_id FROM materials WHERE code=?')
+      .get(result.toolResult.data.newMaterial.code)).toMatchObject({ manager_id: 7 });
     expect(
       client.createChatCompletion.mock.calls[0][0].tools.map((tool) => tool.function.name)
     ).toContain('create_material');
-    expect(pool.getConnection).not.toHaveBeenCalled();
-    expect(businessWrites()).toHaveLength(0);
-    expect(result.reply).not.toContain('已创建编码');
+    expect((await Operations.get(result.toolResult.operationId, actor)).toolResult).toEqual(result.toolResult);
   });
 
   test('an explicit standalone archive request executes automatically without copying a BOM', async () => {

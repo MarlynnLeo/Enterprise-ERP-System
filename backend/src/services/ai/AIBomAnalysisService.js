@@ -58,7 +58,7 @@ function editableBomDetail(row) {
 // this read separate from the approved cumulative-demand/stock/cost analysis.
 async function queryBomDetails(args = {}) {
   if (typeof args.productKeyword !== 'string' || !args.productKeyword.trim())
-    return failure('请输入准确的成品编码或完整型号');
+    return failure('请输入准确的物料编码或完整型号');
   if (args.targetMaterialKeyword !== undefined && typeof args.targetMaterialKeyword !== 'string')
     return failure('子物料筛选条件必须为编码、名称或规格');
   const requestedBomId = args.bomId === undefined ? undefined : normalizeId(args.bomId);
@@ -82,7 +82,7 @@ async function queryBomDetails(args = {}) {
       [found.material.id]
     );
     const product = products[0];
-    if (!product) return failure('成品不存在或已停用', 'MATERIAL_NOT_FOUND');
+    if (!product) return failure('物料不存在或已停用', 'MATERIAL_NOT_FOUND');
     const [boms] = await connection.query(
       `SELECT bm.*, CAST(bm.status AS SIGNED) AS status
        FROM bom_masters bm
@@ -100,8 +100,8 @@ async function queryBomDetails(args = {}) {
     )
       return failure(
         requestedBomId === undefined
-          ? `成品【${product.code}】未维护启用状态的BOM`
-          : `未找到属于成品【${product.code}】的启用BOM【${requestedBomId}】`,
+          ? `物料【${product.code}】未维护启用状态的BOM`
+          : `未找到属于物料【${product.code}】的启用BOM【${requestedBomId}】`,
         'BOM_NOT_FOUND'
       );
     const [rows] = await connection.query(
@@ -147,7 +147,7 @@ async function queryBomDetails(args = {}) {
         },
       },
       targetRoute: '/basedata/boms',
-      message: `已只读查询成品【${product.code}】的${isDraft ? '待审核BOM草稿' : '已审核BOM'}明细（BOM ${bom.id}，版本 ${bom.version}），当前筛选共 ${totalItems} 项。`,
+      message: `已只读查询物料【${product.code}】的${isDraft ? '待审核BOM草稿' : '已审核BOM'}明细（BOM ${bom.id}，版本 ${bom.version}），当前筛选共 ${totalItems} 项。`,
       note: isDraft
         ? '草稿尚未审核，明细用于后续修改核对；生产、采购、库存和成本计算仍采用有效已审核BOM。'
         : '仅列出本BOM持久保存的直属及内部层级明细；累计用量请使用已审核BOM分析。',

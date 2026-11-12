@@ -14,6 +14,7 @@ const {
   nextCloneCode,
 } = require('./AIMaterialCloneResolver');
 const { buildCloneSpecificationReview } = require('./aiMaterialModelFeatures');
+const { normalizeMaterialType, materialTypeLabel } = require('./AIMaterialCreationPolicy');
 const {
   requireMaterial,
   resolveProductWithBom,
@@ -55,7 +56,7 @@ async function mutateBom(type, args, context, change) {
     type,
     executed: true,
     requiresUserAction: true,
-    message: `已保存成品【${product.code}】BOM草稿 ${saved.version}，请在BOM页面审核后生效`,
+    message: `已保存${materialTypeLabel(product.material_type)}【${product.code}】BOM草稿 ${saved.version}，请在BOM页面审核后生效`,
     data: {
       product: materialView(product),
       bomId: saved.id,
@@ -105,10 +106,16 @@ const mutations = {
       reference.specificationReview ||
       buildCloneSpecificationReview(args.newSpecs, sourceMaterial.specs, details);
     const reviewRemark = specificationReview ? `；${specificationReview.message}` : '';
-    const code = await nextCloneCode(sourceMaterial, connection, args.newCode);
+    const definition = context.materialDefinition;
+    const code = definition?.codePrefix
+      ? args.newCode || await materialCodeService.nextCategoryCode(
+          definition.categoryId, definition.codePrefix, connection
+        )
+      : await nextCloneCode(sourceMaterial, connection, args.newCode);
     const material = await materialService.createMaterial(
       {
         ...sourceMaterial,
+        ...(definition?.referenceAttributes || {}),
         code,
         name: args.newName || sourceMaterial.name,
         specs: args.newSpecs,
@@ -143,18 +150,25 @@ const mutations = {
       executed: true,
       requiresUserAction: true,
       message:
-        `已参照【${sourceMaterial.code}】创建${sourceMaterial.material_type === 'finished_goods' ? '成品' : '物料'}【${material.code}】及BOM草稿，请审核后生效` +
+        `已参照【${sourceMaterial.code}】创建${materialTypeLabel(material.material_type)}【${material.code}】及BOM草稿，请审核后生效` +
         (reference.zeroQuantityCount
           ? `；原BOM中有 ${reference.zeroQuantityCount} 条零用量明细，已原样保留，请在业务审核时核对`
           : '') +
         reviewRemark +
         (reference.bomDependencyReview ? `；${reference.bomDependencyReview.message}` : ''),
       data: {
-        newMaterial: { ...materialView(material), unit: source.unit_name || '' },
-        sourceMaterial: materialView(sourceMaterial),
+        newMaterial: {
+          ...materialView(material), unit: source.unit_name || '',
+          materialType: normalizeMaterialType(material.material_type) || material.material_type || null,
+        },
+        sourceMaterial: {
+          ...materialView(sourceMaterial),
+          materialType: normalizeMaterialType(sourceMaterial.material_type) || sourceMaterial.material_type || null,
+        },
         sourceBomId: boms[0].id,
         referenceMother: { ...materialView(sourceMaterial), autoMatched: reference.autoMatched },
         bomCloned: true,
+        bomCreated: true,
         bomId: savedBom.id,
         version: savedBom.version,
         status: 'draft',
@@ -212,6 +226,7 @@ const mutations = {
         remark: 'AI助手建档',
         ...Object.fromEntries(
           Object.entries({
+            material_type: definition?.materialType ?? args.materialType,
             category_id: definition?.categoryId,
             product_category_id: definition?.productCategoryId,
             material_source_id: definition?.materialSourceId,
@@ -226,12 +241,14 @@ const mutations = {
       type: 'material_created',
       executed: true,
       requiresUserAction: false,
-      message: `物料【${material.code} · ${material.name}】创建成功`,
+      message: `${materialTypeLabel(material.material_type)}【${material.code} · ${material.name}】创建成功`,
       data: {
         ...materialView(material),
         unit: units[0].name,
         safetyStock: material.safety_stock,
         status: 1,
+        materialType: normalizeMaterialType(material.material_type) || material.material_type || null,
+        bomCreated: false,
         ...(definition?.presentation
           ? {
               ...definition.presentation,

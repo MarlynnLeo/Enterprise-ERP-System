@@ -1,6 +1,8 @@
 const { operationError } = require('../../utils/operationIdentity');
 const { validatePrefix } = require('../materialCodeService');
 const { materialInput } = require('../masterDataInput');
+const { normalizeMaterialType, materialTypeLabel } = require('./AIMaterialCreationPolicy');
+const UserDirectorySelectionService = require('../UserDirectorySelectionService');
 const {
   isPurchasedSource,
   materialCatalogueScope,
@@ -47,42 +49,150 @@ function candidatesError(keyword, rows) {
   });
 }
 
-async function resolveReference(args, connection, lock, context) {
+const normalizedText = value => String(value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+async function resolveMaterialManager(keyword, connection, lock) {
+  if (typeof keyword !== 'string' || !keyword.trim())
+    invalid('请提供负责人真实账号或姓名', 'MATERIAL_MANAGER_INVALID');
+  const value = keyword.trim();
+  let userId;
+  try {
+    userId = await UserDirectorySelectionService.resolveExplicitUserSelection(value, { connection, lock });
+  } catch (error) {
+    if (error.code === 'USER_SELECTION_AMBIGUOUS') invalid(`负责人【${value}】对应多个启用用户，请提供准确用户账号`, 'MATERIAL_MANAGER_AMBIGUOUS', {
+      managerCandidates: error.extra?.userCandidates || [],
+    });
+    if (error.code === 'USER_SELECTION_NOT_FOUND') invalid(`负责人【${value}】不存在或已停用，请提供启用用户的真实账号或姓名`, 'MATERIAL_MANAGER_NOT_FOUND');
+    if (error.code === 'USER_SELECTION_INVALID') invalid('所选负责人用户资料无效，请维护用户档案', 'MATERIAL_MANAGER_INVALID');
+    throw error;
+  }
+  const [rows] = await connection.query(
+    `SELECT id, username, real_name, status FROM users WHERE id = ? AND status = 1${lock ? ' FOR UPDATE' : ''}`,
+    [userId]
+  );
+  if (rows.length !== 1) invalid(`负责人【${value}】不存在或已停用，请提供启用用户的真实账号或姓名`, 'MATERIAL_MANAGER_NOT_FOUND');
+  const manager = rows[0];
+  if (!Number.isSafeInteger(Number(manager.id)) || Number(manager.id) <= 0 || typeof manager.username !== 'string' || !manager.username.trim())
+    invalid('所选负责人用户资料无效，请维护用户档案', 'MATERIAL_MANAGER_INVALID');
+  return manager;
+}
+
+function requestedMaterialType(args) {
+  if (args.materialType === undefined || args.materialType === null || args.materialType === '') return null;
+  const type = normalizeMaterialType(args.materialType);
+  if (!type) invalid('物料类型无效，请选择产成品、半成品、零部件、原材料或包装物', 'MATERIAL_TYPE_INVALID');
+  return type;
+}
+
+async function resolveMaterialCategory(keyword, connection, lock) {
+  if (typeof keyword !== 'string' || !keyword.trim())
+    invalid('请提供真实的具体物料分类编码或名称', 'MATERIAL_CATEGORY_REQUIRED');
+  const text = keyword.trim();
+  const suffix = lock ? ' FOR UPDATE' : '';
+  const find = async value => {
+    const [rows] = await connection.query(
+      `SELECT * FROM categories WHERE status = 1 AND deleted_at IS NULL AND (code = ? OR name = ?) ORDER BY id${suffix}`,
+      [value, value]
+    );
+    const codes = rows.filter(row => normalizedText(row.code) === normalizedText(value));
+    return codes.length ? codes : rows;
+  };
+  const ancestry = async category => {
+    const path = [category];
+    const visited = new Set([Number(category.id)]);
+    let current = category;
+    while (current.parent_id) {
+      const parentId = Number(current.parent_id);
+      if (!Number.isSafeInteger(parentId) || parentId <= 0 || visited.has(parentId))
+        invalid('物料分类的上级关系无效或存在循环，请维护分类资料', 'MATERIAL_CATEGORY_INVALID');
+      visited.add(parentId);
+      const [parents] = await connection.query(
+        `SELECT * FROM categories WHERE id = ? AND status = 1 AND deleted_at IS NULL${suffix}`, [parentId]
+      );
+      if (parents.length !== 1) invalid('所选物料分类的上级分类不存在或已停用', 'MATERIAL_CATEGORY_INVALID');
+      current = parents[0];
+      path.unshift(current);
+    }
+    return path;
+  };
+  let rows = await find(text);
+  let segments = null;
+  if (!rows.length) {
+    const parts = text.split(/\s*(?:>|›|→|\/|／)\s*/).filter(Boolean);
+    if (parts.length > 1) { segments = parts; rows = await find(parts[parts.length - 1]); }
+  }
+  const matches = [];
+  for (const category of rows) {
+    const path = await ancestry(category);
+    if (segments) {
+      const tail = path.slice(-segments.length);
+      if (tail.length !== segments.length || tail.some((row, index) =>
+        ![row.code, row.name].some(value => normalizedText(value) === normalizedText(segments[index])))) continue;
+    }
+    matches.push({ category, path });
+  }
+  if (!matches.length) invalid(`物料分类【${text}】不存在或已停用，请提供真实分类编码或完整路径`, 'MATERIAL_CATEGORY_NOT_FOUND');
+  if (matches.length > 1) invalid(`物料分类【${text}】不唯一，请提供具体分类编码或完整路径`, 'MATERIAL_CATEGORY_AMBIGUOUS', {
+    categoryCandidates: matches.map(({ category, path }) => ({ code: category.code, name: category.name, path: path.map(row => row.name).join(' / ') })),
+  });
+  const selected = matches[0];
+  if (Number(selected.category.level) < 2 || !selected.category.parent_id)
+    invalid('请选择具体的二级或下级物料分类，不能使用顶级分类', 'MATERIAL_CATEGORY_REQUIRED');
+  validatePrefix(selected.category.code);
+  selected.materialType = selected.path.map(row =>
+    normalizeMaterialType(row.material_type ?? row.type) || normalizeMaterialType(row.name)).filter(Boolean).at(-1) || null;
+  return selected;
+}
+
+async function resolveMaterialCreationReference(args, connection, { lock = false, context = {}, required = false, resolvedCategory = null } = {}) {
   const suffix = lock ? ' FOR UPDATE' : '';
   const scope = materialCatalogueScope(context);
-  const exactModels = async (specs) => {
+  const category = resolvedCategory || (args.categoryKeyword ? await resolveMaterialCategory(args.categoryKeyword, connection, lock) : null);
+  const requestedType = requestedMaterialType(args);
+  if (requestedType && category?.materialType && requestedType !== category.materialType)
+    invalid(`所选分类【${category.category.name}】属于${materialTypeLabel(category.materialType)}，与请求的${materialTypeLabel(requestedType)}不一致`, 'MATERIAL_CATEGORY_TYPE_MISMATCH');
+  const targetType = requestedType || category?.materialType;
+  const compatible = row => !targetType || normalizeMaterialType(row.material_type) === targetType;
+  const exactModels = async (specs, filterType = true) => {
     const [rows] = await connection.query(
       `SELECT * FROM materials WHERE specs = ? AND status = 1
-       AND deleted_at IS NULL${scope.sql} ORDER BY id LIMIT 16${suffix}`,
+       AND deleted_at IS NULL${scope.sql} ORDER BY id${suffix}`,
       [specs, ...scope.params]
     );
-    if (rows.length > 1) candidatesError(specs, rows);
-    return rows[0] || null;
+    const matches = filterType ? rows.filter(compatible) : rows;
+    if (matches.length > 1) candidatesError(specs, matches);
+    return matches[0] || null;
   };
-  if (args.referenceMaterialKeyword) {
+  const keyword = String(args.referenceMaterialKeyword ?? args.sourceProductKeyword ?? '').trim();
+  if (keyword) {
     const [rows] = await connection.query(
       `SELECT * FROM materials WHERE code = ? AND status = 1
        AND deleted_at IS NULL${scope.sql}${suffix}`,
-      [args.referenceMaterialKeyword, ...scope.params]
+      [keyword, ...scope.params]
     );
-    const reference = rows[0] || (await exactModels(args.referenceMaterialKeyword));
+    const reference = rows[0] || (await exactModels(keyword, false));
     if (!reference) invalid('参考物料不存在或已停用，请提供有效参考编码或完整型号');
+    if (!compatible(reference) && !category) invalid(
+      `参考物料【${reference.code}】的类型为${materialTypeLabel(reference.material_type)}，不能直接沿用为${materialTypeLabel(targetType)}；请提供目标物料的真实具体分类编码或路径`,
+      'MATERIAL_TYPE_REFERENCE_MISMATCH', { referenceMaterial: { code: reference.code, materialType: reference.material_type }, requestedMaterialType: targetType }
+    );
     return reference;
   }
-  // A name supplied by the user is sufficient for an independent new archive.
-  // Model-only requests first use the longest exact space-separated base.
-  if (args.name && !context.requirePurchasedCreation) return null;
-  const parts = args.specs.split(/\s+/);
+  const specs = String(args.specs ?? args.newSpecs ?? '').trim().replace(/\s+/g, ' ');
+  if (!specs && !required) return null;
+  const exact = specs ? await exactModels(specs) : null;
+  if (exact) return exact;
+  const parts = specs.split(/\s+/);
   for (let length = parts.length - 1; length > 0; length -= 1) {
     const reference = await exactModels(parts.slice(0, length).join(' '));
     if (reference) return reference;
   }
   // Components can share a model family without having their own BOM. Do not
   // lock the catalogue scan; acquire only the unique selected reference row.
-  const [rows] = await connection.query(
+  const [catalogue] = await connection.query(
     `SELECT * FROM materials WHERE status = 1 AND deleted_at IS NULL${scope.sql} ORDER BY id`,
     scope.params
   );
+  const rows = catalogue.filter(compatible);
   const sourceRows = await loadMaterialSources(
     connection,
     rows.map((row) => row.material_source_id)
@@ -92,7 +202,7 @@ async function resolveReference(args, connection, lock, context) {
     .map((row) => ({
       row,
       score: scoreMaterialCreationReference(
-        args.specs,
+        specs,
         row,
         sources.get(Number(row.material_source_id))
       ),
@@ -101,7 +211,7 @@ async function resolveReference(args, connection, lock, context) {
     .sort((left, right) => right.score - left.score || Number(left.row.id) - Number(right.row.id));
   if (scored.length) {
     const best = scored.filter(({ score }) => score === scored[0].score).map(({ row }) => row);
-    if (best.length > 1) candidatesError(args.specs, best);
+    if (best.length > 1) candidatesError(specs, best);
     if (!lock) return best[0];
     const [references] = await connection.query(
       `SELECT * FROM materials WHERE id = ? AND status = 1 AND deleted_at IS NULL${scope.sql} FOR UPDATE`,
@@ -113,11 +223,12 @@ async function resolveReference(args, connection, lock, context) {
     );
     if (
       !references.length ||
-      scoreMaterialCreationReference(args.specs, references[0], refreshedSources[0]) < 0
+      !compatible(references[0]) || scoreMaterialCreationReference(specs, references[0], refreshedSources[0]) < 0
     )
       invalid('参考物料已发生变化，请重新处理', 'OPERATION_TARGET_CHANGED');
     return references[0];
   }
+  if (!required) return null;
   invalid(
     '请补充物料名称，或提供一个参考物料编码/完整型号，即可自动新增物料编码',
     'MATERIAL_NAME_REQUIRED'
@@ -126,7 +237,7 @@ async function resolveReference(args, connection, lock, context) {
 
 async function resolveMaterialCreation(input, connection, { lock = false, context = {} } = {}) {
   const args = { ...input };
-  for (const field of ['name', 'specs', 'code', 'unitName', 'referenceMaterialKeyword']) {
+  for (const field of ['name', 'specs', 'code', 'unitName', 'referenceMaterialKeyword', 'materialType', 'categoryKeyword', 'managerKeyword']) {
     if (typeof args[field] === 'string') {
       args[field] = args[field].trim();
       if (!args[field] && field !== 'specs') delete args[field];
@@ -136,6 +247,8 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
   args.specs = args.specs.replace(/\s+/g, ' ');
   if (!args.specs) invalid('请提供完整的新规格型号');
   if (args.name?.length > 100 || args.code?.length > 50) invalid('物料名称或编码超过业务字段长度');
+  const requestedType = requestedMaterialType(args);
+  if (requestedType) args.materialType = requestedType;
   const snapshot = {};
   const suffix = lock ? ' FOR UPDATE' : '';
   if (lock) {
@@ -162,10 +275,14 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
     }
     snapshot.existingModels = existing;
   }
-  const reference = await resolveReference(args, connection, lock, context);
+  const selectedCategory = args.categoryKeyword ? await resolveMaterialCategory(args.categoryKeyword, connection, lock) : null;
+  const reference = await resolveMaterialCreationReference(args, connection, { lock, context,
+    required: !args.name || Boolean(context.requirePurchasedCreation), resolvedCategory: selectedCategory });
   const selectedSource = await resolveMaterialSourceSelection(args, reference, connection, {
     lock,
   });
+  const selectedManager = Object.hasOwn(args, 'managerKeyword')
+    ? await resolveMaterialManager(args.managerKeyword, connection, lock) : null;
   const presentation = {};
   const materialDefinition = {};
   if (reference) {
@@ -207,6 +324,7 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
     ];
     for (const [field, table, label, display, target] of dependencies) {
       if (!reference[field]) continue;
+      if (selectedCategory && ['category_id', 'product_category_id'].includes(field)) continue;
       if (field === 'material_source_id' && selectedSource) continue;
       // Existing imports still reference historical inspection methods. Their
       // undeleted identity can be inherited from this exact reference without
@@ -241,7 +359,7 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
         materialDefinition.codePrefix = rows[0].code;
       }
     }
-    if (reference.manager_id) {
+    if (reference.manager_id && !selectedManager) {
       const [managers] = await connection.query(
         `SELECT id, username, real_name, status FROM users WHERE id = ? AND status = 1${suffix}`,
         [reference.manager_id]
@@ -259,6 +377,39 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
     snapshot.referenceUnit = referenceUnits[0];
     presentation.referenceMaterial.unit = referenceUnits[0].name;
     args.unitName ||= referenceUnits[0].name;
+  }
+  if (selectedManager) {
+    args.managerKeyword = selectedManager.username;
+    snapshot.manager = selectedManager;
+    materialDefinition.managerId = selectedManager.id;
+    materialDefinition.referenceAttributes = { ...materialDefinition.referenceAttributes, manager_id: selectedManager.id };
+    presentation.manager = selectedManager.real_name || selectedManager.username;
+  }
+  if (selectedCategory) {
+    const { category, path } = selectedCategory;
+    const productCategory = path.find(row => Number(row.level) === 1) || path[0];
+    snapshot.category = category;
+    snapshot.categoryPath = path;
+    snapshot.productCategory = productCategory;
+    materialDefinition.categoryId = category.id;
+    materialDefinition.productCategoryId = productCategory.id;
+    materialDefinition.codePrefix = category.code;
+    materialDefinition.referenceAttributes = { ...materialDefinition.referenceAttributes,
+      category_id: category.id, product_category_id: productCategory.id };
+    presentation.category = category.name;
+    presentation.productCategory = productCategory.name;
+    args.categoryKeyword = category.code;
+  }
+  const finalType = requestedType || selectedCategory?.materialType || normalizeMaterialType(reference?.material_type) || reference?.material_type;
+  if (finalType) {
+    // Legacy catalogue values can be preserved internally without injecting
+    // an unknown value into the public tool's canonical type enumeration.
+    const canonicalType = normalizeMaterialType(finalType);
+    if (canonicalType) args.materialType = canonicalType;
+    snapshot.materialType = finalType;
+    materialDefinition.materialType = finalType;
+    materialDefinition.referenceAttributes = { ...materialDefinition.referenceAttributes, material_type: finalType };
+    presentation.materialType = finalType;
   }
   if (selectedSource) {
     snapshot.materialSource = selectedSource;
@@ -311,7 +462,7 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
   presentation.codeRule = codeRule;
   presentation.bomAction = isPurchasedSource(snapshot.materialSource)
     ? '创建采购物料档案，无需BOM'
-    : '创建物料档案';
+    : `创建${materialTypeLabel(finalType)}档案，本次不复制BOM`;
   materialDefinition.presentation = presentation;
   return {
     args,
@@ -324,9 +475,10 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
       unit: units[0].name,
       safetyStock: args.safetyStock ?? materialDefinition.referenceAttributes?.safety_stock ?? 0,
       status: 1,
+      bomCreated: false,
       ...presentation,
     },
   };
 }
 
-module.exports = { resolveMaterialCreation };
+module.exports = { resolveMaterialCreation, resolveMaterialCreationReference };

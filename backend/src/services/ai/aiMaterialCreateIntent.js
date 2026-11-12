@@ -1,13 +1,17 @@
 // These parsers describe user-supplied fields for the model planner. They never
 // grant permission to bypass the model or execute a business write.
+const {
+  normalizeMaterialType,
+  getMaterialCreationToolChoices,
+} = require('./AIMaterialCreationPolicy');
 const COMMAND =
-  /^(?:(?:请你|請你|请|請|麻烦|麻煩|帮我|幫我|给我|給我|替我)\s*)*(?:新增|添加|增加|创建|創建|建立|新建|建|加)\s*(?:(?:一|1)?(?:个|個|条|條|项|項)\s*)?(?:新)?(?:(?:采购|採購|外购|外購|自制|自製|自产|自產|外协|外協|委外)(?:的)?\s*)?(?:物料(?:(?:的)?(?:主数据档案|主數據檔案|档案|檔案|主数据|主數據|编码|編碼))?|(?:零部件|零件|部件|组件|組件|原材料|原料|成品|产品|產品|采购件|採購件|外购件|外購件|自制件|自製件|外协件|外協件|委外件)(?:(?:的)?(?:档案|檔案|编码|編碼|料号|料號))?|编码|編碼|料号|料號)(?=$|\s|[，,；;：:]|规格|規格|型号|型號|名称|名稱)/u;
+  /^(?:(?:请你|請你|请|請|麻烦|麻煩|帮我|幫我|给我|給我|替我)\s*)*(?:新增|添加|增加|创建|創建|建立|新建|建|加)\s*(?:(?:一|1)?(?:个|個|条|條|项|項)\s*)?(?:新)?(?:(?:采购|採購|外购|外購|自制|自製|自产|自產|外协|外協|委外)(?:的)?\s*)?(?:物料(?:(?:的)?(?:主数据档案|主數據檔案|档案|檔案|主数据|主數據|编码|編碼))?|(?:零部件|零件|部件|组件|組件|子物料|子件|原材料|原料|半成品|产成品|產成品|成品|产品|產品|包装物|包裝物|包装材料|包裝材料|采购件|採購件|外购件|外購件|自制件|自製件|外协件|外協件|委外件)(?:(?:的)?(?:物料档案|物料檔案|档案|檔案|编码|編碼|料号|料號))?|编码|編碼|料号|料號)(?=$|\s|[，,；;：:]|规格|規格|型号|型號|名称|名稱|[A-Za-z])/u;
 const MULTI_COMMAND =
-  /^(?:(?:请你|請你|请|請|麻烦|麻煩|帮我|幫我|给我|給我|替我)\s*)*(?:(?:分别|分別|批量)\s*(?:(?:帮我|幫我|请|請)\s*)?(?:新增|添加|增加|创建|創建|建立|新建|建|加)\s*(?:[一二两兩三四五六七八九十百千万\d]+\s*(?:个|個|条|條|项|項|种|種)\s*)?|(?:新增|添加|增加|创建|創建|建立|新建|建|加)\s*(?:[二两兩三四五六七八九十百千万][一二两兩三四五六七八九十百千万]*|[2-9]\d*|1\d+)\s*(?:个|個|条|條|项|項|种|種)\s*)(?:新)?(?:(?:采购|採購|外购|外購|自制|自製|自产|自產|外协|外協|委外)(?:的)?\s*)?(?:物料(?:(?:的)?(?:档案|檔案|主数据|主數據|编码|編碼))?|(?:零部件|零件|部件|组件|組件|原材料|原料|成品|产品|產品|采购件|採購件|外购件|外購件|自制件|自製件|外协件|外協件|委外件)(?:(?:的)?(?:档案|檔案|编码|編碼|料号|料號))?|编码|編碼|料号|料號)(?=$|\s|[，,；;：:]|规格|規格|型号|型號|名称|名稱)/u;
+  /^(?:(?:请你|請你|请|請|麻烦|麻煩|帮我|幫我|给我|給我|替我)\s*)*(?:(?:分别|分別|批量)\s*(?:(?:帮我|幫我|请|請)\s*)?(?:新增|添加|增加|创建|創建|建立|新建|建|加)\s*(?:[一二两兩三四五六七八九十百千万\d]+\s*(?:个|個|条|條|项|項|种|種)\s*)?|(?:新增|添加|增加|创建|創建|建立|新建|建|加)\s*(?:[二两兩三四五六七八九十百千万][一二两兩三四五六七八九十百千万]*|[2-9]\d*|1\d+)\s*(?:个|個|条|條|项|項|种|種)\s*)(?:新)?(?:(?:采购|採購|外购|外購|自制|自製|自产|自產|外协|外協|委外)(?:的)?\s*)?(?:物料(?:(?:的)?(?:档案|檔案|主数据|主數據|编码|編碼))?|(?:零部件|零件|部件|组件|組件|子物料|子件|原材料|原料|半成品|产成品|產成品|成品|产品|產品|包装物|包裝物|包装材料|包裝材料|采购件|採購件|外购件|外購件|自制件|自製件|外协件|外協件|委外件)(?:(?:的)?(?:物料档案|物料檔案|档案|檔案|编码|編碼|料号|料號))?|编码|編碼|料号|料號)(?=$|\s|[，,；;：:]|规格|規格|型号|型號|名称|名稱|[A-Za-z])/u;
 const NON_COMMAND =
   /[?？“”"'「」『』]|不要|不需要|(?<!分)(?:别|別)|暂不|暫不|先不|不加|不建|不能|无法|無法|如果|假如|假设|假設|要是|除非|不存在.*才|可以吗|可以嗎|行吗|行嗎|能否|能不能|可不可以|是否|怎么|怎麼|如何|为什么|為什麼|示例|例子|回答|回复|回覆|错误|錯誤|原话|原話|提示|上次|曾经|曾經|说过|說過|只能/u;
 const EXTRA_REQUIREMENT =
-  /BOM|复制|複製|克隆|同步|同时|同時|另外|顺便|順便|然后|然後|并|並|删除|刪除|禁用|停用|更新|修改|调整|調整|税率|稅率|负责人|負責人|生产组|生產組|仓库|倉庫|库位|庫位|库存|庫存|价格|價格|备注|備註|颜色|顏色|采购|採購|供应商|供應商|检验|檢驗|批量|\b(?:price|cost(?:Price)?|safetyStock|stock|tax(?:Rate)?|warehouse|location|category(?:Id)?|supplier|color|remark|remarks|manager)\b|[、\n\r]/iu;
+  /BOM|复制|複製|克隆|同步|同时|同時|另外|顺便|順便|然后|然後|并|並|删除|刪除|禁用|停用|更新|修改|调整|調整|税率|稅率|负责人|負責人|生产组|生產組|仓库|倉庫|库位|庫位|库存|庫存|价格|價格|备注|備註|颜色|顏色|采购|採購|供应商|供應商|检验|檢驗|批量|物料类型|物料類型|分类|分類|\b(?:materialType|categoryKeyword|price|cost(?:Price)?|safetyStock|stock|tax(?:Rate)?|warehouse|location|category(?:Id)?|supplier|color|remark|remarks|manager)\b|[、\n\r]/iu;
 const FIELD =
   /(^|[\s，,；;])(?:物料名称|物料名稱|名称|名稱|品名|规格型号|規格型號|型号|型號|规格|規格|计量单位|計量單位|单位|單位|指定编码|指定編碼|物料编码|物料編碼|编码|編碼|参考物料|參考物料|参考编码|參考編碼|参考型号|參考型號|(?:materialName|name|specs|model|unitName|unit|referenceMaterialKeyword|referenceCode|referenceModel|code)(?=$|\s|[:：=]))\s*(?:是|为|為|[:：=])?\s*/giu;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._/+*()（）-]*(?:\s+[A-Za-z0-9][A-Za-z0-9._/+*()（）-]*)*$/u;
@@ -67,9 +71,21 @@ function isMaterialCreateCommand(prompt) {
   return (
     typeof prompt === 'string' &&
     !NON_COMMAND.test(prompt) &&
+    !isExistingBomAdditionRequest(prompt) &&
     (COMMAND.test(prompt.trim()) ||
       MULTI_COMMAND.test(prompt.trim()) ||
       Boolean(parseShortModelCommand(prompt)))
+  );
+}
+
+function isExistingBomAdditionRequest(prompt) {
+  if (typeof prompt !== 'string') return false;
+  const value = currentMutationPredicate(prompt.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'/gu, ' '));
+  if (/(?:新|新增|生成|创建|建立|建档|建檔)[^，,。；;\n]{0,15}(?:编码|編碼|档案|檔案|料号|料號)|(?:新|规格|規格)(?:型号|型號)/u.test(value))
+    return false;
+  return (
+    /(?:向|往|在|给|給)[^，,。；;\n]{0,100}BOM[^，,。；;\n]{0,30}(?:添加|增加|新增|加|补充|補充)/iu.test(value) ||
+    /(?:添加|增加|新增|加|补充|補充)[^，,。；;\n]{0,100}(?:到|进|進|入|至)[^，,。；;\n]{0,40}BOM/iu.test(value)
   );
 }
 
@@ -234,7 +250,9 @@ function getMaterialSourceIntent(prompt, history = []) {
   if (current.size) return current.size === 1 ? [...current][0] : null;
   if (
     typeof prompt !== 'string' ||
-    (!FOLLOWUP_MUTATION.test(prompt.trim()) && !MATERIAL_PARAMETER.test(prompt.trim()))
+    (!FOLLOWUP_MUTATION.test(prompt.trim()) &&
+      !MATERIAL_PARAMETER.test(prompt.trim()) &&
+      !isMaterialTypeAnswer(prompt))
   )
     return null;
   const previous = Array.isArray(history) && history.findLast((entry) => entry?.role === 'user');
@@ -242,8 +260,88 @@ function getMaterialSourceIntent(prompt, history = []) {
   return inherited.size === 1 ? [...inherited][0] : null;
 }
 
+function creationMaterialType(value) {
+  if (typeof value !== 'string') return null;
+  if (/半成品/u.test(value)) return 'semi_finished';
+  if (/包装|包裝/u.test(value)) return 'packaging';
+  if (/零部件|零件|部件|组件|組件|子物料|子件/u.test(value)) return 'component';
+  if (/原材料|原料/u.test(value)) return 'raw_material';
+  if (/产成品|產成品|成品|产品|產品/u.test(value)) return 'finished_goods';
+  return normalizeMaterialType(value);
+}
+
+function explicitMaterialTypes(prompt) {
+  const assigned = new Set();
+  const commanded = new Set();
+  if (typeof prompt !== 'string') return assigned;
+  const kind =
+    /半成品|产成品|產成品|成品|产品|產品|零部件|零件|部件|组件|組件|子物料|子件|原材料|原料|包装物|包裝物|包装材料|包裝材料|finished_goods|finished_product|semi_finished(?:_goods)?|raw_materials?|component|packaging|parts?/giu;
+  for (const clause of prompt.split(/[，,。；;\n\r]/u)) {
+    const marker = clause.match(
+      /(?:物料类型|物料類型|类型|類型|materialType)\s*(?:就是|是|为|為|属于|屬於|[:：=])?\s*[“「『"']?\s*(.+)/iu
+    );
+    if (marker && !/参考|參考|参照|參照|母件/u.test(clause.slice(0, marker.index))) {
+      const label = marker[1].match(kind)?.[0];
+      if (label) assigned.add(creationMaterialType(label));
+    }
+    const command = clause.match(COMMAND)?.[0] || clause.match(MULTI_COMMAND)?.[0];
+    if (command) {
+      const label = command.match(kind)?.[0];
+      if (label) commanded.add(creationMaterialType(label));
+    } else {
+      const target = clause.match(
+        /(?:新增|添加|增加|创建|創建|建立|新建|建|加)\s*(?:(?:一|1)?(?:个|個|条|條|项|項)\s*)?(?:新的?|新)?(?:(?:采购|採購|外购|外購|自制|自製|自产|自產|外协|外協|委外)(?:的)?\s*)?(半成品|产成品|產成品|成品|产品|產品|零部件|零件|部件|组件|組件|子物料|子件|原材料|原料|包装物|包裝物|包装材料|包裝材料)/u
+      );
+      if (target) commanded.add(creationMaterialType(target[1]));
+    }
+    const answer = clause.trim().match(
+      /^(?:我\s*)?(?:(?:这个|這個|这款|這款|该|該|它|新的?|新|目标|目標)(?:物料|产品|產品|编码|編碼)?\s*)?(?:是|为|為|属于|屬於)\s*(半成品|产成品|產成品|成品|零部件|零件|部件|组件|組件|子物料|子件|原材料|原料|包装物|包裝物|包装材料|包裝材料)(?:的)?[。.!！]?$/u
+    );
+    if (answer) assigned.add(creationMaterialType(answer[1]));
+  }
+  return assigned.size ? assigned : commanded;
+}
+
+function isMaterialTypeAnswer(prompt) {
+  if (typeof prompt !== 'string' || /[?？]|查询|查詢|查看|如果|假如|之前|回答|回复|回覆/u.test(prompt))
+    return false;
+  return (
+    !/(?:新增|添加|创建|創建|建立|删除|刪除|替换|替換|修改)/u.test(prompt) &&
+    explicitMaterialTypes(prompt).size === 1 &&
+    /^(?:物料类型|物料類型|类型|類型|materialType|(?:我\s*)?(?:这个|這個|这款|這款|该|該|它|新|目标|目標)?(?:物料|产品|產品|编码|編碼)?\s*(?:是|为|為|属于|屬於))/iu.test(prompt.trim())
+  );
+}
+
+function getMaterialTypeIntent(prompt, history = []) {
+  const current = explicitMaterialTypes(prompt);
+  if (current.size) return current.size === 1 ? [...current][0] : null;
+  if (
+    typeof prompt !== 'string' ||
+    (!FOLLOWUP_MUTATION.test(prompt.trim()) &&
+      !MATERIAL_PARAMETER.test(prompt.trim()) &&
+      !isMaterialSourceAnswer(prompt))
+  )
+    return null;
+  const previous = Array.isArray(history) && history.findLast((entry) => entry?.role === 'user');
+  const inherited = explicitMaterialTypes(previous?.content);
+  return inherited.size === 1 ? [...inherited][0] : null;
+}
+
+function getMaterialCreationIntent(prompt, history = []) {
+  return {
+    bomAction: hasExplicitBomCreationRequest(prompt, history)
+      ? 'copy'
+      : isStandaloneMaterialRequest(prompt, history)
+        ? 'archive'
+        : 'auto',
+    materialType: getMaterialTypeIntent(prompt, history),
+    sourceType: getMaterialSourceIntent(prompt, history),
+  };
+}
+
 function hasExplicitBomCreationRequest(prompt, history = []) {
   if (typeof prompt !== 'string') return false;
+  if (isExistingBomAdditionRequest(prompt)) return false;
   const unquoted = prompt.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'/gu, ' ');
   const noBom = Boolean(unquoted.match(BOM_NEGATION));
   const value = currentMutationPredicate(unquoted.replace(BOM_NEGATION, ' '));
@@ -265,7 +363,8 @@ function hasExplicitBomCreationRequest(prompt, history = []) {
   if (
     !FOLLOWUP_MUTATION.test(prompt.trim()) &&
     !MATERIAL_PARAMETER.test(prompt.trim()) &&
-    !isMaterialSourceAnswer(prompt)
+    !isMaterialSourceAnswer(prompt) &&
+    !isMaterialTypeAnswer(prompt)
   )
     return false;
   const previous = Array.isArray(history) && history.findLast((entry) => entry?.role === 'user');
@@ -278,9 +377,11 @@ function isStandaloneMaterialRequest(prompt, history = []) {
   if (hasExplicitBomCreationRequest(prompt, history)) return false;
   if (prompt.match(BOM_NEGATION)) return true;
   if (getMaterialSourceIntent(prompt, history) === 'external') return true;
-  if (/BOM|子件|子物料|里面|裡面|裏面/iu.test(prompt)) return false;
+  if (/BOM|里面|裡面|裏面/iu.test(prompt)) return false;
   const command = prompt.trim().match(COMMAND)?.[0] || prompt.trim().match(MULTI_COMMAND)?.[0];
-  if (command && /零部件|零件|部件|组件|組件|原材料|原料/u.test(command)) return true;
+  if (command && /零部件|零件|部件|组件|組件|子件|子物料|原材料|原料|包装|包裝/u.test(command)) return true;
+  if (['component', 'raw_material', 'packaging'].includes(getMaterialTypeIntent(prompt, history)))
+    return true;
   return (
     !/BOM/iu.test(prompt) &&
     /(?:只|仅|僅)\s*(?:(?:要|需要|需|想要|想|帮我|幫我)\s*)?(?:(?:创建|創建|建立|生成|新增|添加|增加|新建|建|加)\s*)?(?:(?:一|1)?(?:个|個)?\s*)?(?:新的?|新)?(?:物料(?:档案|檔案|主档|主檔)?|主档|主檔|档案|檔案|建档|建檔|编码|編碼|料号|料號)/u.test(
@@ -302,7 +403,7 @@ const MUTATION_ACTIONS = {
   delete_purchase_requisition: /(?:删除|刪除|作废|作廢|删掉|刪掉)/u,
 };
 const MATERIAL_SUBJECT =
-  /物料|编码|編碼|料号|料號|型号|型號|产品|產品|成品|零部件|零件|部件|组件|組件|原材料|原料|主档|主檔|档案|檔案/u;
+  /物料|编码|編碼|料号|料號|型号|型號|产品|產品|半成品|产成品|產成品|成品|零部件|零件|部件|组件|組件|子件|子物料|原材料|原料|包装物|包裝物|主档|主檔|档案|檔案/u;
 const ARCHIVE_SUBJECT = /编码|編碼|料号|料號|型号|型號|主档|主檔|档案|檔案|主数据|主數據/u;
 const BOM_SUBJECT = /BOM|子件|子物料|零件|零部件|用量|里面|裡面|裏面/iu;
 const PURCHASE_SUBJECT = /采购|採購|申购|申購|请购|請購|\bPR\d+\b/iu;
@@ -320,7 +421,7 @@ const BOM_NEGATION =
 const FOLLOWUP_MUTATION =
   /^(?:(?:继续|繼續)(?:处理|處理|执行|執行|创建|創建|生成|新增|建档|建檔)?|(?:(?:就|直接|现在|現在|还是|還是)\s*)?(?:按|按照)\s*(?:刚才|剛才|之前|前面|上面|刚刚|剛剛)(?:(?:的|说的|說的|那个|那個|这个|這個|方案|要求|内容|內容|指令)\s*){0,3}(?:创建|創建|生成|执行|執行|处理|處理|新增|添加|加|建档|建檔)?)(?:吧|即可|就行)?[。.!！]?$/u;
 const MATERIAL_PARAMETER =
-  /^(?:参考物料|參考物料|参考编码|參考編碼|参考型号|參考型號|参考|參考|母件|来源|來源|新型号|新型號|规格型号|規格型號|型号|型號|规格|規格|编码|編碼|名称|名稱|单位|單位|线长|線長)(?:\s*(?:就是|就用|就选|就選|是|为|為|用|选|選|[:：=])\s*|\s+)[^?？，,。;；\n]+[。.!！]?$/u;
+  /^(?:参考物料|參考物料|参考编码|參考編碼|参考型号|參考型號|参考|參考|母件|来源|來源|物料类型|物料類型|类型|類型|materialType|分类|分類|物料分类|物料分類|categoryKeyword|负责人|負責人|managerKeyword|新型号|新型號|规格型号|規格型號|型号|型號|规格|規格|编码|編碼|名称|名稱|单位|單位|线长|線長)(?:\s*(?:就是|就用|就选|就選|是|为|為|用|选|選|[:：=])\s*|\s+)[^?？，,。;；\n]+[。.!！]?$/u;
 const BOM_PARAMETER =
   /^(?:产品型号|產品型號|产品编码|產品編碼|目标型号|目標型號|成品|参考型号|參考型號|参考|參考|新物料|子件|物料|单台用量|單台用量|用量|数量|數量)(?:\s*(?:就是|就用|就选|就選|是|为|為|用|选|選|[:：=])\s*|\s+)[^?？，,。;；\n]+[。.!！]?$/u;
 const PURCHASE_PARAMETER =
@@ -330,7 +431,7 @@ function isMutationParameterFollowup(prompt, toolName) {
   const unquoted = prompt.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'/gu, ' ');
   if (NON_MUTATION_CLAUSE.test(unquoted)) return false;
   if (['clone_material_and_bom', 'create_material'].includes(toolName))
-    return MATERIAL_PARAMETER.test(prompt) || isMaterialSourceAnswer(prompt);
+    return MATERIAL_PARAMETER.test(prompt) || isMaterialSourceAnswer(prompt) || isMaterialTypeAnswer(prompt);
   if (toolName.includes('purchase_requisition')) return PURCHASE_PARAMETER.test(prompt);
   return BOM_PARAMETER.test(prompt);
 }
@@ -364,6 +465,11 @@ function isExplicitMutationRequest(prompt, toolName, history = []) {
   const value = currentMutationPredicate(
     prompt.trim().replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'/gu, ' ')
   );
+  if (
+    ['clone_material_and_bom', 'create_material'].includes(toolName) &&
+    isExistingBomAdditionRequest(value)
+  )
+    return false;
   if (
     ['clone_material_and_bom', 'create_material'].includes(toolName) &&
     parseShortModelCommand(value)
@@ -456,13 +562,17 @@ function isExplicitMutationRequest(prompt, toolName, history = []) {
 }
 
 const CREATION_FIELD =
-  /(?<![A-Za-z0-9_])(?<label>物料来源|物料來源|来源类型|來源類型|(?:参考|參考|参照|參照|来源|來源|母件)\s*(?:(?:物料|产品|產品|成品|母件)\s*)?(?:编码|編碼|规格型号|規格型號|型号|型號|规格|規格)?|物料名称|物料名稱|新名称|新名稱|名称|名稱|品名|新规格型号|新規格型號|新型号|新型號|规格型号|規格型號|型号|型號|规格|規格|计量单位|計量單位|单位|單位|安全库存|安全庫存|指定编码|指定編碼|新编码|新編碼|物料编码|物料編碼|编码|編碼|(?:materialSourceType|materialSource|referenceMaterialKeyword|sourceProductKeyword|referenceCode|referenceModel|materialName|unitName|safetyStock|newSpecs|newName|newCode|name|specs|model|unit|code)(?=$|\s|[:：=]))\s*(?:就是|就用|就选|就選|是|为|為|用|[:：=])?\s*/giu;
+  /(?<![A-Za-z0-9_./+*()（）-])(?<label>物料类型|物料類型|类型|類型|物料分类|物料分類|分类名称|分類名稱|分类|分類|负责人|負責人|物料来源|物料來源|来源类型|來源類型|(?:参考|參考|参照|參照|来源|來源|母件)\s*(?:(?:物料|产品|產品|成品|母件)\s*)?(?:编码|編碼|规格型号|規格型號|型号|型號|规格|規格)?|物料名称|物料名稱|新名称|新名稱|名称|名稱|品名|新规格型号|新規格型號|新型号|新型號|规格型号|規格型號|型号|型號|规格|規格|计量单位|計量單位|单位|單位|安全库存|安全庫存|指定编码|指定編碼|新编码|新編碼|物料编码|物料編碼|编码|編碼|(?:materialType|categoryKeyword|managerKeyword|materialSourceType|materialSource|referenceMaterialKeyword|sourceProductKeyword|referenceCode|referenceModel|materialName|unitName|safetyStock|newSpecs|newName|newCode|name|specs|model|unit|code)(?=$|\s|[:：=]))\s*(?:就是|就用|就选|就選|是|为|為|用|[:：=])?\s*/giu;
 const canonicalCreationValue = (value) =>
   typeof value === 'string'
     ? value.trim().normalize('NFKC').replace(/\s+/gu, ' ').toUpperCase()
     : '';
 
 function creationFieldName(label) {
+  if (/^(?:负责人|負責人|managerKeyword)$/iu.test(label)) return 'managerKeyword';
+  if (/^(?:物料类型|物料類型|类型|類型|materialType)$/iu.test(label)) return 'materialType';
+  if (/^(?:物料分类|物料分類|分类名称|分類名稱|分类|分類|categoryKeyword)$/iu.test(label))
+    return 'categoryKeyword';
   if (/^(?:来源类型|來源類型|materialSourceType)$/iu.test(label)) return 'materialSourceType';
   if (/^(?:物料来源|物料來源|materialSource)$/iu.test(label)) return 'materialSource';
   if (/参考|參考|参照|參照|来源|來源|母件|^reference|^sourceProductKeyword$/iu.test(label))
@@ -520,6 +630,8 @@ function readCreationField(raw, field) {
       ? text
       : null;
   if (field === 'materialSourceType') return materialSourceType(text);
+  if (field === 'materialType') return creationMaterialType(text);
+  if (field === 'categoryKeyword') return text && text.length <= 200 ? text : null;
   if (field === 'materialSource') return text && text.length <= 200 ? text : null;
   if (field === 'code') return text.length <= 50 && /^[A-Za-z0-9._/-]+$/u.test(text) ? text : null;
   if (field === 'safetyStock') {
@@ -747,15 +859,27 @@ function creationRequestFields(prompt, history) {
   );
   if (!authorized) return { targets: [], fields: {}, ambiguousFields: [] };
   const current = extractCreationFields(prompt);
+  const types = explicitMaterialTypes(prompt);
+  if (types.size > 1) current.ambiguousFields.push('materialType');
+  if (types.size === 1) {
+    const materialType = [...types][0];
+    if (current.targets.length)
+      current.targets.forEach((target) => { target.materialType ??= materialType; });
+    else current.fields.materialType ??= materialType;
+  }
   if (
     !FOLLOWUP_MUTATION.test(prompt.trim()) &&
     !MATERIAL_PARAMETER.test(prompt.trim()) &&
-    !isMaterialSourceAnswer(prompt)
+    !isMaterialSourceAnswer(prompt) &&
+    !isMaterialTypeAnswer(prompt)
   )
     return current;
   const previous = Array.isArray(history) && history.findLast((entry) => entry?.role === 'user');
   if (!previous) return current;
   const inherited = extractCreationFields(previous.content);
+  const inheritedType = getMaterialTypeIntent(previous.content);
+  if (inheritedType)
+    inherited.targets.forEach((target) => { target.materialType ??= inheritedType; });
   return {
     targets: current.targets.length
       ? current.targets.map((target) => ({
@@ -815,6 +939,9 @@ function preserveMaterialCreationArguments(toolName, args, prompt, history = [])
     ['referenceMaterialKeyword', clone ? 'sourceProductKeyword' : 'referenceMaterialKeyword'],
     ['materialSourceType', 'materialSourceType'],
     ['materialSource', 'materialSource'],
+    ['materialType', 'materialType'],
+    ['categoryKeyword', 'categoryKeyword'],
+    ['managerKeyword', 'managerKeyword'],
     ...(!clone
       ? [
           ['unitName', 'unitName'],
@@ -826,7 +953,7 @@ function preserveMaterialCreationArguments(toolName, args, prompt, history = [])
     // A model cannot allocate a code. For clones the name is inherited unless
     // the user supplied a replacement. References still pass resolver checks.
     else if (
-      ['code', 'name', 'unitName', 'safetyStock', 'materialSourceType', 'materialSource'].includes(
+      ['code', 'name', 'unitName', 'safetyStock', 'materialSourceType', 'materialSource', 'materialType', 'categoryKeyword', 'managerKeyword'].includes(
         field
       )
     )
@@ -887,6 +1014,9 @@ module.exports = {
   isMaterialCreateCommand,
   isStandaloneMaterialRequest,
   getMaterialSourceIntent,
+  getMaterialTypeIntent,
+  getMaterialCreationIntent,
+  getMaterialCreationToolChoices,
   hasExplicitBomCreationRequest,
   isExplicitMutationRequest,
   getMaterialCreationConstraints,

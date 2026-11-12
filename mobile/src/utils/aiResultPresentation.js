@@ -331,6 +331,19 @@ const MUTATION_TYPES = Object.freeze({
   create_purchase_requisition: 'purchase_requisition_created', delete_purchase_requisition: 'purchase_requisition_deleted'
 })
 
+const MATERIAL_TYPE_LABELS = Object.freeze({
+  finished_goods: '成品', finished_product: '成品', finished: '成品', product: '成品',
+  semi_finished: '半成品', semi_finished_goods: '半成品', semi: '半成品',
+  component: '零部件', part: '零部件', parts: '零部件', auxiliary: '零部件',
+  raw_material: '原材料', raw_materials: '原材料', raw: '原材料',
+  packaging: '包装物', package: '包装物', packing: '包装物',
+})
+const materialTypeLabel = value => {
+  const type = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  return Object.hasOwn(MATERIAL_TYPE_LABELS, type) ? MATERIAL_TYPE_LABELS[type] : ''
+}
+const newMaterialLabel = value => materialTypeLabel(value) ? `新增${materialTypeLabel(value)}` : '新物料'
+
 const MUTATION_STATUSES = Object.freeze({
   ...BUSINESS_STATUSES
 })
@@ -348,7 +361,7 @@ const canonicalFields = value => value && typeof value === 'object' && !Array.is
   ? Object.fromEntries(Object.entries(value).map(([key, item]) => [camelKey(key), item])) : {}
 const presentScalar = value => value !== undefined && value !== null && value !== '' &&
   ['string', 'number', 'boolean'].includes(typeof value)
-const identityFields = ['code', 'name', 'specs', 'unit', 'autoMatched']
+const identityFields = ['code', 'name', 'specs', 'unit', 'materialType', 'autoMatched']
 const bomFields = ['materialCode', 'materialName', 'specs', 'materialQty', 'baseQuantity', 'unitQty', 'unit', 'level', 'parentId', 'hasSubBom', 'refBomId']
 const materialQueryFields = ['code', 'name', 'specs', 'unit', 'status', 'materialType', 'category', 'productCategory',
   'materialSource', 'locationName', 'productionGroup', 'manager', 'inspectionMethod', 'supplier',
@@ -368,8 +381,7 @@ function materialQueryRow(value) {
     manager: name('manager', 'managerName'), inspectionMethod: name('inspectionMethod', 'inspectionMethodName'),
     supplier: name('supplier', 'supplierName') ?? row.supplierCode,
     stockQuantity: row.stockQuantity ?? row.currentStock,
-    materialType: { finished_goods: '成品', semi_finished: '半成品', semi_finished_goods: '半成品',
-      raw_material: '原材料', component: '零部件', parts: '零部件' }[row.materialType] ?? row.materialType }
+    materialType: materialTypeLabel(row.materialType) || row.materialType }
 }
 const materialQueryMetadata = new Set(['id', 'materialId', 'productId', 'parentId', 'categoryId', 'productCategoryId',
   'unitId', 'materialSourceId', 'inspectionMethodId', 'supplierId', 'locationId', 'productionGroupId', 'managerId',
@@ -435,6 +447,7 @@ function mutationFields(value, keys, type) {
   const record = canonicalFields(value)
   return keys.filter(key => presentScalar(record[key])).map(key => {
     let item = record[key]
+    if (key === 'materialType') item = materialTypeLabel(item) || item
     if (['status', 'approvalStatus'].includes(key)) {
       item = type === 'material_created' && [0, 1, '0', '1'].includes(item)
         ? Number(item) === 1 ? '启用' : '停用' : MUTATION_STATUSES[item] || item
@@ -468,7 +481,7 @@ function materialCreationForm(data) {
   const identity = record => ['code', 'name', 'specs'].some(key => presentScalar(record[key]))
     ? ['code', 'name', 'specs', 'unit'].map(key => ({ label: FIELD_LABELS[key], value: displayMobileAiValue(record[key]) })) : []
   const record = materialRecord(data)
-  group('basic', '基础资料', [...identity(record), ...mutationFields(record, ['safetyStock', 'status'], 'material_created')], record)
+  group('basic', '基础资料', [...identity(record), ...mutationFields(record, ['materialType', 'safetyStock', 'status'], 'material_created')], record)
   group('classification', '分类与采购', mutationFields(record,
     ['category', 'productCategory', 'materialSource', 'location', 'inspectionMethod', 'supplier', 'productionGroup', 'manager'], 'material_created'))
   const reference = materialRecord(data.referenceMaterial)
@@ -515,7 +528,7 @@ function bomMutationForm(data, type) {
   const count = first(data.itemsCount, data.detailsCount, data.clonedDetailsCount)
   if (presentScalar(count)) bom.push({ label: '子件项数', value: displayMobileAiValue(count) })
   group(formGroups, 'bom', 'BOM信息', bom)
-  formMaterial('product', '成品信息', data.product)
+  formMaterial('product', '物料信息', data.product)
   const originals = Array.isArray(data.oldMaterials)
     ? data.oldMaterials.filter(row => row && typeof row === 'object' && !Array.isArray(row)) : []
   const sourceMaterials = originals.length ? originals : data.oldMaterial ? [data.oldMaterial] : []
@@ -553,7 +566,7 @@ function bomMutationForm(data, type) {
     specs: first(reference.specs, reference.productSpecs, reference.specification),
     unit: first(typeof reference.unit === 'object' ? reference.unit?.name : reference.unit, reference.unitName)
   }, identityFields, type)
-  group(detailGroups, 'reference-product', '参考成品', referenceFields)
+  group(detailGroups, 'reference-product', '参考物料', referenceFields)
   return { formGroups, detailGroups }
 }
 
@@ -567,6 +580,10 @@ export function normalizeMobileAiMutationDetails(result, tool = '') {
     result.status === 'pending_confirmation' || result.outcomeUnknown || result.outcome === 'unknown' || result.transactionCommitted === false)) return details
   const data = canonicalFields(result.data)
   details.title = MUTATION_TITLES[type]
+  const created = type === 'material_created' ? data : canonicalFields(data.newMaterial)
+  const createdType = materialTypeLabel(created.materialType)
+  if (createdType && ['material_created', 'material_cloned'].includes(type))
+    details.title = `${createdType}${type === 'material_created' ? '建档结果' : '与 BOM 保存结果'}`
   if (type.startsWith('purchase_requisition_')) {
     const code = codeFor(data)
     details.materials.push({ key: 'requisition', label: '采购申请', code,
@@ -590,12 +607,12 @@ export function normalizeMobileAiMutationDetails(result, tool = '') {
     if (!fields.length) return
     details.materials.push({ key: label, label, code: codeFor(record), fields })
   }
-  if (type === 'material_created') addMaterial('新物料', data)
-  else addMaterial('新物料', data.newMaterial)
+  if (type === 'material_created') addMaterial(newMaterialLabel(created.materialType), data)
+  else addMaterial(newMaterialLabel(created.materialType), data.newMaterial)
   addMaterial('产品', data.product)
   addMaterial('参考母件', data.referenceMother || data.sourceMaterial)
   addMaterial('参考物料（仅供建档参考）', data.referenceMaterial)
-  addMaterial('参考成品', data.referenceProduct)
+  addMaterial('参考物料', data.referenceProduct)
   const originals = Array.isArray(data.oldMaterials) ? data.oldMaterials : []
   originals.forEach((material, index) => addMaterial(`原物料 ${index + 1}`, material))
   for (const [key, label] of [['material', '物料'], ['oldMaterial', '原物料'], ['addedMaterial', '新增子件'], ['removedMaterial', '移除子件']]) {
@@ -641,6 +658,11 @@ export function normalizeMobileAiMutationDetails(result, tool = '') {
   }
   for (const warnings of [result.warnings, data.warnings]) {
     if (Array.isArray(warnings)) details.warnings.push(...warnings.filter(value => typeof value === 'string' && value.trim()))
+  }
+  const dependencyMessage = data.bomDependencyReview?.message
+  if (typeof dependencyMessage === 'string' && dependencyMessage.trim() &&
+    !details.warnings.some(warning => warning.trim() === dependencyMessage.trim())) {
+    details.warnings.push(dependencyMessage)
   }
   if (type === 'material_created' && typeof data.inspectionMethodWarning === 'string' && data.inspectionMethodWarning.trim()) {
     details.warnings.push(data.inspectionMethodWarning)

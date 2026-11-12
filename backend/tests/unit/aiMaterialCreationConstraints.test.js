@@ -8,11 +8,11 @@ const {
 test.each([
   [
     '新增零部件物料档案，参照物料30010110012501，名称沿用参考，规格为KTC-30 UAT09M12 COVER；不创建BOM。',
-    { specs: 'KTC-30 UAT09M12 COVER', referenceMaterialKeyword: '30010110012501' },
+    { specs: 'KTC-30 UAT09M12 COVER', referenceMaterialKeyword: '30010110012501', materialType: 'component' },
   ],
   [
     '请新增原材料编码，参照3014001002，名称和全部档案属性沿用，规格是H62 0.8 UAT09M13，只建档，不需要BOM。',
-    { specs: 'H62 0.8 UAT09M13', referenceMaterialKeyword: '3014001002' },
+    { specs: 'H62 0.8 UAT09M13', referenceMaterialKeyword: '3014001002', materialType: 'raw_material' },
   ],
   [
     '参照成品100302001新增物料档案，型号KTC-50 UAT09M14 ARCHIVE，名称沿用，明确只创建档案，不复制BOM。',
@@ -20,7 +20,7 @@ test.each([
   ],
   [
     '新增零部件编码，型号CAP-09，参考编码3001023026，名称保持原样，单位沿用母件，只建档',
-    { specs: 'CAP-09', referenceMaterialKeyword: '3001023026' },
+    { specs: 'CAP-09', referenceMaterialKeyword: '3001023026', materialType: 'component' },
   ],
 ])('an inherited archive field is not a replacement literal in %s', (prompt, expected) => {
   expect(getMaterialCreationConstraints(prompt)).toEqual([expected]);
@@ -53,15 +53,15 @@ test('an explicitly quoted inheritance word is a requested literal name', () => 
 test.each([
   [
     '帮我新增一个零部件编码，型号是HRF-M3 UAT08 GRAY，参考编码3001023026，只建物料档案，不复制BOM',
-    { specs: 'HRF-M3 UAT08 GRAY', referenceMaterialKeyword: '3001023026' },
+    { specs: 'HRF-M3 UAT08 GRAY', referenceMaterialKeyword: '3001023026', materialType: 'component' },
   ],
   [
     '帮我增加一个原材料编码，型号是CABLE-UAT，参考编码3006001090，只建档，不要BOM',
-    { specs: 'CABLE-UAT', referenceMaterialKeyword: '3006001090' },
+    { specs: 'CABLE-UAT', referenceMaterialKeyword: '3006001090', materialType: 'raw_material' },
   ],
   [
     '帮我加一个零部件的编码，型号是CAP-UAT，参考编码3001023026，编码是000801108001，只建物料档案，不要复制BOM',
-    { specs: 'CAP-UAT', referenceMaterialKeyword: '3001023026', code: '000801108001' },
+    { specs: 'CAP-UAT', referenceMaterialKeyword: '3001023026', code: '000801108001', materialType: 'component' },
   ],
 ])(
   'standalone archive clauses do not become malformed reference fields: %s',
@@ -173,7 +173,7 @@ test.each([
   '分别新增三个成品编码，型号是 KTC-50 BF09 和 HRF-HD62YB2W 和 HRF-M5B BF09',
 ])('keeps separate targets for %s', (prompt) => {
   expect(getMaterialCreationConstraints(prompt)).toEqual(
-    ['KTC-50 BF09', 'HRF-HD62YB2W', 'HRF-M5B BF09'].map((specs) => ({ specs }))
+    ['KTC-50 BF09', 'HRF-HD62YB2W', 'HRF-M5B BF09'].map((specs) => ({ specs, materialType: 'finished_goods' }))
   );
   expect(() =>
     preserveMaterialCreationArguments('clone_material_and_bom', { newSpecs: 'HRF-HD6' }, prompt)
@@ -244,7 +244,7 @@ test('an independent component keeps its explicit unit and name', () => {
       { specs: 'CAP-10', name: '下盖', unitName: '米', code: 'FAKE-99' },
       prompt
     )
-  ).toEqual({ specs: 'CAP-10 BF01', name: '上盖', unitName: '个' });
+  ).toEqual({ specs: 'CAP-10 BF01', name: '上盖', unitName: '个', materialType: 'component' });
 });
 
 test('a complete shorthand model is a creation command while a query is not', () => {
@@ -357,7 +357,7 @@ test('unrequested independent material fields cannot bypass reference inheritanc
       },
       '新增零件编码，型号 CAP-10 BF01，不需要BOM'
     )
-  ).toEqual({ specs: 'CAP-10 BF01' });
+  ).toEqual({ specs: 'CAP-10 BF01', materialType: 'component' });
 });
 
 test('explicit independent material fields, including zero safety stock, remain effective', () => {
@@ -373,7 +373,7 @@ test('explicit independent material fields, including zero safety stock, remain 
       },
       '新增零件编码，型号 CAP-10 BF01，名称 上盖，单位 个，安全库存 0，不需要BOM'
     )
-  ).toEqual({ specs: 'CAP-10 BF01', name: '上盖', unitName: '个', safetyStock: 0 });
+  ).toEqual({ specs: 'CAP-10 BF01', name: '上盖', unitName: '个', safetyStock: 0, materialType: 'component' });
 });
 
 test('a compact W suffix cannot authorize a model-invented two-meter BOM override', () => {

@@ -16,6 +16,7 @@
           </div>
           <div v-if="product.specs" class="bom-product-specs">规格：{{ product.specs }}</div>
           <div v-if="product.unit" class="bom-product-specs">单位：{{ product.unit }}</div>
+          <div v-if="product.materialTypeLabel" class="bom-product-specs">物料类型：{{ product.materialTypeLabel }}</div>
         </div>
       </div>
 
@@ -76,6 +77,7 @@
 </template>
 
 <script>
+import { getAiMaterialTypeLabel, getAiNewMaterialLabel } from '@/utils/aiMaterialCreationForm';
 // Only known business fields enter a rich card. Operation credentials and
 // ambiguous, preview or recovery payloads stay in the shared result renderer.
 const pick = (value, ...keys) => keys.reduce((found, key) => found ?? value?.[key], undefined);
@@ -91,6 +93,7 @@ const identity = (value) => ({
   name: textField(pick(value, 'name', 'materialName', 'material_name', 'mName', 'm_name', 'productName', 'product_name')),
   specs: textField(pick(value, 'specs', 'specification', 'materialSpecs', 'material_specs', 'mSpecs', 'm_specs', 'productSpecs', 'product_specs')),
   unit: textField(pick(value, 'unit', 'unitName', 'unit_name', 'uName', 'u_name')),
+  materialTypeLabel: getAiMaterialTypeLabel(pick(value, 'materialType', 'material_type')),
 });
 const hasIdentity = (value) => Boolean(value.code || value.name || value.specs);
 const referenceFlag = (value) =>
@@ -305,7 +308,8 @@ export function normalizeAiAgentBomResult(result, state, operationStatus = {}, t
   }
 
   if (type === 'material_cloned') {
-    const newMaterial = product(pick(data, 'newMaterial', 'new_material'), '新物料');
+    const created = pick(data, 'newMaterial', 'new_material');
+    const newMaterial = product(created, getAiNewMaterialLabel(pick(created, 'materialType', 'material_type')));
     if (!hasIdentity(newMaterial)) return null;
     const reference = pick(data, 'referenceMother', 'reference_mother');
     const source = pick(data, 'sourceMaterial', 'source_material');
@@ -338,7 +342,9 @@ export function normalizeAiAgentBomResult(result, state, operationStatus = {}, t
     }
     return { kind: 'clone', bomCloned: cloned, draft,
       ...(data.bomDependencyReview?.message ? { bomDependencyReview: data.bomDependencyReview } : {}),
-      title: draft ? '物料已建档，BOM 已生成草稿' : cloned ? '物料与 BOM 克隆结果' : '物料已建档，未克隆 BOM',
+      title: draft ? `${newMaterial.materialTypeLabel || '物料'}已建档，BOM 已生成草稿`
+        : cloned ? `${newMaterial.materialTypeLabel || '物料'}与 BOM 克隆结果`
+          : `${newMaterial.materialTypeLabel || '物料'}已建档，未克隆 BOM`,
       newMaterial, blocks: [block], targets: cloned ? [{ product: newMaterial, bomId: bomId(data), label: draft ? '打开新 BOM 草稿' : '打开新 BOM' }] : [],
       workbenchLabel: '在工作台查看克隆结果' };
   }

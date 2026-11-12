@@ -10,10 +10,11 @@ jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
 jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
-jest.mock('../../src/services/ai/AIBomAnalysisService', () => ({}));
-jest.mock('../../src/services/ai/AIMaterialProcurementPolicy', () => ({
-  isVerifiedPurchasedMaterialCreation: jest.fn(),
+jest.mock('../../src/services/ai/AIMaterialCreationRouter', () => ({
+  resolveMaterialCreationRoute: jest.fn(),
+  markTrustedCloneContinuation() {},
 }));
+jest.mock('../../src/services/ai/AIBomAnalysisService', () => ({}));
 jest.mock('../../src/utils/desensitizer', () => ({
   desensitizeDataForUser: jest.fn(async (data) => data),
 }));
@@ -26,7 +27,7 @@ const client = require('../../src/services/ai/UnifiedAIClient');
 const permissions = require('../../src/services/PermissionService');
 const mutations = require('../../src/services/ai/AIMutationOperationService');
 const materials = require('../../src/controllers/common/basedata/materialController');
-const procurement = require('../../src/services/ai/AIMaterialProcurementPolicy');
+const routing = require('../../src/services/ai/AIMaterialCreationRouter');
 const scope = require('../../src/services/DataScopeService');
 const MODEL = 'HRF-HD6P2YBW-RW-0M DH';
 const prompt = `帮我加个编码 ${MODEL}`;
@@ -51,7 +52,7 @@ const candidates = [
 beforeEach(() => {
   jest.resetAllMocks();
   permissions.getUserPermissions.mockResolvedValue(['*']);
-  procurement.isVerifiedPurchasedMaterialCreation.mockResolvedValue(false);
+  routing.resolveMaterialCreationRoute.mockImplementation(async (name, args) => ({ name, args }));
   scope.attachRequestScope.mockImplementation(async (context) => {
     context.authzScope = { type: 1 };
   });
@@ -232,8 +233,10 @@ test('a later model write cannot replace DH, 0M, the user reference or a user-sp
   expect(entries(response).at(-1).args).toEqual(mutations.execute.mock.calls[0][1]);
 });
 
-test('recovery uses the verified procurement policy without inventing external or a target code', async () => {
-  procurement.isVerifiedPurchasedMaterialCreation.mockResolvedValue(true);
+test('recovery uses the unified archive route without inventing external or a target code', async () => {
+  routing.resolveMaterialCreationRoute.mockImplementation(async (_name, args) => ({
+    name: 'create_material', args: { specs: args.newSpecs || args.specs },
+  }));
   client.createChatCompletion
     .mockResolvedValueOnce(planned(read()))
     .mockResolvedValueOnce({ content: '已完成物料查询。', toolCalls: [] })
@@ -241,11 +244,11 @@ test('recovery uses the verified procurement policy without inventing external o
 
   const response = await Agent.run({ userPrompt: prompt, request });
 
-  expect(procurement.isVerifiedPurchasedMaterialCreation).toHaveBeenCalled();
+  expect(routing.resolveMaterialCreationRoute).toHaveBeenCalledTimes(1);
   expect(mutations.execute).toHaveBeenCalledTimes(1);
   expect(mutations.execute.mock.calls[0][0]).toBe('create_material');
   expect(mutations.execute.mock.calls[0][1]).toEqual({ specs: MODEL });
-  expect(mutations.execute.mock.calls[0][2].requirePurchasedCreation).toBe(true);
+  expect(mutations.execute.mock.calls[0][2]).not.toHaveProperty('requirePurchasedCreation');
   expect(entries(response).at(-1).tool).toBe('create_material');
   expect(entries(response).at(-1).result.data.bomCloned).toBe(false);
 });

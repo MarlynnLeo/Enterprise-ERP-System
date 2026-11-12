@@ -10,6 +10,10 @@ jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
 jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMaterialCreationRouter', () => ({
+  resolveMaterialCreationRoute: jest.fn(),
+  markTrustedCloneContinuation() {},
+}));
 jest.mock('../../src/services/ai/AIBomAnalysisService', () => ({}));
 jest.mock('../../src/utils/desensitizer', () => ({
   desensitizeDataForUser: jest.fn(async (data) => data),
@@ -22,6 +26,7 @@ const Agent = require('../../src/services/ai/AIAgentService');
 const client = require('../../src/services/ai/UnifiedAIClient');
 const permissions = require('../../src/services/PermissionService');
 const mutations = require('../../src/services/ai/AIMutationOperationService');
+const routing = require('../../src/services/ai/AIMaterialCreationRouter');
 const materials = require('../../src/controllers/common/basedata/materialController');
 const request = { user: { id: 7, username: '模型参与测试员' } };
 const canonical = (value) => value.trim().normalize('NFKC').replace(/\s+/gu, ' ').toUpperCase();
@@ -63,6 +68,7 @@ let sequence;
 
 beforeEach(() => {
   jest.resetAllMocks();
+  routing.resolveMaterialCreationRoute.mockImplementation(async (name, args) => ({ name, args }));
   require('../../src/config/db').pool.query.mockResolvedValue([[]]);
   events = [];
   sequence = 0;
@@ -267,7 +273,10 @@ test.each(['HRF-HD62YB', 'HRF-HD62YB3W', 'HRF-HD6', 'HRF-HD72YB2W'])(
   }
 );
 
-test('a model cannot drop requested BOM creation by substituting an independent material writer', async () => {
+test('a standalone model plan is corrected to the explicitly requested BOM operation', async () => {
+  routing.resolveMaterialCreationRoute.mockImplementation(
+    jest.requireActual('../../src/services/ai/AIMaterialCreationRouter').resolveMaterialCreationRoute
+  );
   client.createChatCompletion.mockResolvedValue(
     planned(toolCall('create_material', { specs: 'HRF-HD62YB2W' }))
   );
@@ -276,9 +285,15 @@ test('a model cannot drop requested BOM creation by substituting an independent 
     request,
   });
   expect(client.createChatCompletion).toHaveBeenCalled();
-  expect(mutations.execute).not.toHaveBeenCalled();
-  expect(entries(response).some(({ result }) => result.executed === true)).toBe(false);
-  expect(response.reply).toMatch(/BOM|未完成|未创建/u);
+  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.execute.mock.calls[0].slice(0, 2)).toEqual([
+    'clone_material_and_bom', { newSpecs: 'hrf-hd62yb2w' },
+  ]);
+  expect(entries(response).at(-1).result).toMatchObject({
+    success: true, executed: true,
+    data: { bomCloned: true, approvalStatus: 'unapproved' },
+  });
+  expect(response.reply).toContain('BOM');
 });
 
 test('missing creation permissions never allow a model-requested creation', async () => {

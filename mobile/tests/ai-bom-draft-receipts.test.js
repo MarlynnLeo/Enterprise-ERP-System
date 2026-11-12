@@ -70,7 +70,7 @@ describe('mobile saved BOM result forms', () => {
     const wrapper = mount(AiReceiptDetails, { props: { receipt } })
     const form = wrapper.get('[aria-label="BOM保存结果表单"]')
     expect(form.findAll('legend').map(legend => legend.text())).toEqual([
-      'BOM信息', '成品信息', '替换前物料', '替换后物料', '处理结果'
+      'BOM信息', '物料信息', '替换前物料', '替换后物料', '处理结果'
     ])
     expect(form.text()).toContain('审核状态未审核')
     expect(form.text()).toContain('BOM版本V1.1')

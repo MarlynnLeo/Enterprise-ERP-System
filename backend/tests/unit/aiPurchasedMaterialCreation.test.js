@@ -181,7 +181,8 @@ test('a no-BOM internal reference still supports explicitly requested standalone
     connection
   );
   expect(plan.materialDefinition.materialSourceId).toBe(2);
-  expect(plan.data.bomAction).toBe('创建物料档案');
+  expect(plan.data.bomAction).toBe('创建产成品档案，本次不复制BOM');
+  expect(plan.data.materialType).toBe('finished_goods');
   await expect(
     resolveMaterialCreation(
       { specs: 'INTERNAL-OTHER', referenceMaterialKeyword: '102804052' },

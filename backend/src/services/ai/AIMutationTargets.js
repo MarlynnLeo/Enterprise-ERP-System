@@ -7,6 +7,7 @@ const { normalizeId } = require('../../utils/safeParseId');
 const Decimal = require('decimal.js');
 const { loadWriteDependencies } = require('./AIMutationBomDependencies');
 const { resolveMaterialCreation } = require('./AIMaterialCreationResolver');
+const { normalizeMaterialType, materialTypeLabel } = require('./AIMaterialCreationPolicy');
 const {
   resolveCloneReference,
   deriveCloneAdjustments,
@@ -523,6 +524,40 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
     };
     if (clone) {
       await validateNewMaterial(args.newName || base.product.name, args.newSpecs, args.newCode);
+      const requestedType = normalizeMaterialType(args.materialType);
+      const referenceType = normalizeMaterialType(base.product.material_type);
+      if (
+        args.categoryKeyword || args.managerKeyword ||
+        (requestedType && requestedType !== referenceType) ||
+        args.materialSourceType ||
+        args.materialSource
+      ) {
+        const creation = await resolveMaterialCreation(
+          {
+            specs: args.newSpecs,
+            name: args.newName || base.product.name,
+            referenceMaterialKeyword: base.product.code,
+            ...(args.newCode ? { code: args.newCode } : {}),
+            ...Object.fromEntries(
+              ['materialType', 'categoryKeyword', 'managerKeyword', 'materialSourceType', 'materialSource']
+                .filter((key) => args[key] !== undefined)
+                .map((key) => [key, args[key]])
+            ),
+          },
+          connection,
+          { lock, context }
+        );
+        materialDefinition = creation.materialDefinition;
+        snapshot.materialCreation = creation.snapshot;
+        if (creation.args.categoryKeyword) args.categoryKeyword = creation.args.categoryKeyword;
+        if (creation.args.managerKeyword) args.managerKeyword = creation.args.managerKeyword;
+      } else if (requestedType) {
+        materialDefinition = {
+          materialType: requestedType,
+          referenceAttributes: { material_type: requestedType },
+        };
+        snapshot.materialType = requestedType;
+      }
       const wireLengthContext = await loadCloneWireLengthContext(
         cloneReference,
         details,
@@ -553,6 +588,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
           name: args.newName || base.product.name,
           specs: args.newSpecs,
           unit: base.product.unit_name || '',
+          materialType: materialDefinition?.materialType || base.product.material_type || null,
         },
         detailsCount: details.length,
         items: writeDetails.slice(0, 40).map(lineView),
@@ -560,6 +596,8 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
         adjustmentNote: wireLengthContext.reason,
         ...(specificationReview ? { specificationReview } : {}),
       };
+      data.materialType = data.newMaterial.materialType;
+      data.materialTypeLabel = materialTypeLabel(data.materialType);
       message = `待确认：参照【${base.product.code}】创建物料【${args.newSpecs}】及待审核BOM草稿`;
       if (specificationReview) message += `；${specificationReview.message}`;
     } else if (tool === 'add_bom_material') {

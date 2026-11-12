@@ -7,6 +7,10 @@ jest.mock('../../src/services/DataScopeService', () => ({ attachRequestScope: je
 jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMaterialCreationRouter', () => ({
+  resolveMaterialCreationRoute: async (name, args) => ({ name, args }),
+  markTrustedCloneContinuation() {},
+}));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
 jest.mock('../../src/services/ai/AIBomAnalysisService', () => ({}));
 jest.mock('../../src/controllers/common/basedata/materialController', () => ({

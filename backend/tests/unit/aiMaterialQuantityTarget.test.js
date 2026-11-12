@@ -109,7 +109,7 @@ test.each([
 test('standalone component code declarations remain new material fields', () => {
   const prompt = '新增零件编码，型号 PART-1，零件编码 PART-CUSTOM，不需要BOM';
   expect(getMaterialCreationConstraints(prompt)).toEqual([
-    { specs: 'PART-1', code: 'PART-CUSTOM' },
+    { specs: 'PART-1', code: 'PART-CUSTOM', materialType: 'component' },
   ]);
   expect(
     preserveMaterialCreationArguments(
@@ -117,7 +117,7 @@ test('standalone component code declarations remain new material fields', () => 
       { specs: 'PART-1', code: 'WRONG-NEW' },
       prompt
     )
-  ).toEqual({ specs: 'PART-1', code: 'PART-CUSTOM' });
+  ).toEqual({ specs: 'PART-1', code: 'PART-CUSTOM', materialType: 'component' });
 });
 
 test('an empty model target may use the concretely requested component name', () => {

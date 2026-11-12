@@ -10,6 +10,12 @@ jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
 jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+// This suite exercises model/candidate recovery around an isolated business
+// boundary. Real routing and writers are exercised by the universal SQL suite.
+jest.mock('../../src/services/ai/AIMaterialCreationRouter', () => ({
+  resolveMaterialCreationRoute: async (name, args) => ({ name, args }),
+  markTrustedCloneContinuation() {},
+}));
 jest.mock('../../src/services/ai/AIBomAnalysisService', () => ({}));
 jest.mock('../../src/utils/desensitizer', () => ({
   desensitizeDataForUser: jest.fn(async (data) => data),

@@ -1,3 +1,4 @@
+const { normalizeMaterialType } = require('./AIMaterialCreationPolicy');
 const aliases = Object.freeze({
   query_product_bom_details: {
     productKeyword: ['product_code', 'productCode', 'model'],
@@ -5,6 +6,9 @@ const aliases = Object.freeze({
     targetMaterialKeyword: ['materialKeyword', 'material_code', 'materialCode'],
   },
   clone_material_and_bom: {
+    materialType: ['material_type'],
+    categoryKeyword: ['category_keyword', 'categoryName', 'categoryCode'],
+    managerKeyword: ['manager_keyword', 'managerName', 'managerUsername'],
     sourceProductKeyword: [
       'sourceModel',
       'sourceCode',
@@ -19,6 +23,9 @@ const aliases = Object.freeze({
     customQuantity: ['quantity'],
   },
   create_material: {
+    materialType: ['material_type'],
+    categoryKeyword: ['category_keyword', 'categoryName', 'categoryCode'],
+    managerKeyword: ['manager_keyword', 'managerName', 'managerUsername'],
     name: ['materialName'],
     specs: ['model', 'specification', 'newSpecs'],
     unitName: ['unit_name', 'unit'],
@@ -77,6 +84,10 @@ function normalizeToolArguments(name, input) {
       args[canonical] = args[alias];
       delete args[alias];
     }
+  }
+  if (['clone_material_and_bom', 'create_material'].includes(name) && args.materialType !== undefined) {
+    const type = normalizeMaterialType(args.materialType);
+    if (type) args.materialType = type;
   }
   return args;
 }
