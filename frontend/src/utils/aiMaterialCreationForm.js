@@ -1,9 +1,12 @@
+import { normalizeAiReceiptGuardFlags } from './aiReceiptBoundary';
+
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const scalar = value => value === null || ['string', 'number', 'boolean'].includes(typeof value);
 const aliases = keys => [...new Set(keys.flatMap(key => [key, key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`)]))];
 
 /** Group saved material receipts without changing the shared operation state. */
 export function buildAiMaterialCreationForm(result, state, operationStatus, { factsFrom, cellValue }) {
+  const receiptFlags = normalizeAiReceiptGuardFlags(result);
   const executed = result?.executed === true || (result?.executed === undefined &&
     !result?.operationId && !result?.data?.operationId && !result?.data?.operation_id);
   if (result?.type !== 'material_created' || result.success !== true || !executed ||
@@ -13,9 +16,9 @@ export function buildAiMaterialCreationForm(result, state, operationStatus, { fa
     result.transactionCommitted === false || result.transactionCommitted === null ||
     Object.hasOwn(result, 'confirmationToken') || Object.hasOwn(result, 'expiresAt') ||
     ['unknown', 'rejected', 'unavailable'].includes(operationStatus?.outcome) ||
-    result.isConsensus || result.is_consensus || result.candidates?.length || !record(result.data)) return null;
+    receiptFlags.isConsensus || result.candidates?.length || !record(result.data)) return null;
   const data = { ...result.data };
-  if (data.isConsensus || data.is_consensus || data.candidates?.length ||
+  if (normalizeAiReceiptGuardFlags(data).isConsensus || data.candidates?.length ||
     !aliases(['code', 'materialCode', 'name', 'materialName', 'specs', 'specification'])
       .some(key => scalar(data[key]) && data[key] !== null && data[key] !== '')) return null;
   const read = (source, label, keys) => {

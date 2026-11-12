@@ -184,8 +184,8 @@ test.each([
 });
 
 test.each([
-  ['UPDATE materials SET status=0 WHERE id=20', '物料'],
-  ['UPDATE materials SET deleted_at=CURRENT_TIMESTAMP WHERE id=302', '物料'],
+  ['UPDATE materials SET status=0 WHERE id=20', '子件'],
+  ['UPDATE materials SET deleted_at=CURRENT_TIMESTAMP WHERE id=302', '子件'],
   ['UPDATE units SET status=0 WHERE id=1', '单位'],
   ['UPDATE bom_details SET ref_bom_id=999 WHERE id=300', '子BOM'],
   ['UPDATE bom_details SET ref_bom_id=-1 WHERE id=300', '子BOM'],

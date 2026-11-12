@@ -1,5 +1,8 @@
 <template>
   <div :class="['ai-bom-result', `bom-${card.kind}`, { 'is-workbench': mode === 'workbench' }]">
+    <p v-if="card.bomDependencyReview?.message" class="bom-result-note bom-dependency-review" role="status">
+      <strong>审核前需处理：</strong>{{ card.bomDependencyReview.message }}
+    </p>
     <div v-for="(block, blockIndex) in card.blocks" :key="blockIndex" class="bom-result-block">
       <div :class="['bom-product-grid', { 'is-comparison': card.kind === 'comparison' }]">
         <div v-for="(product, productIndex) in block.products" :key="productIndex" class="bom-product">
@@ -334,6 +337,7 @@ export function normalizeAiAgentBomResult(result, state, operationStatus = {}, t
       block.notice = [block.notice, '单台用量 = BOM 用量 ÷ 基数；调整表同样显示单台用量。'].filter(Boolean).join(' ');
     }
     return { kind: 'clone', bomCloned: cloned, draft,
+      ...(data.bomDependencyReview?.message ? { bomDependencyReview: data.bomDependencyReview } : {}),
       title: draft ? '物料已建档，BOM 已生成草稿' : cloned ? '物料与 BOM 克隆结果' : '物料已建档，未克隆 BOM',
       newMaterial, blocks: [block], targets: cloned ? [{ product: newMaterial, bomId: bomId(data), label: draft ? '打开新 BOM 草稿' : '打开新 BOM' }] : [],
       workbenchLabel: '在工作台查看克隆结果' };

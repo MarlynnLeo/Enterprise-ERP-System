@@ -953,6 +953,8 @@ function renderBusinessResultFallback(results) {
       if (data.status === 'draft') markdown += '状态：草稿待审核。\n\n';
       if (data.specificationReview?.message && !markdown.includes(data.specificationReview.message))
         markdown += `${data.specificationReview.message}\n\n`;
+      if (data.bomDependencyReview?.message && !markdown.includes(data.bomDependencyReview.message))
+        markdown += `${data.bomDependencyReview.message}\n\n`;
       if (data.oldQuantity !== undefined)
         markdown += `子物料：${data.materialCode} · ${data.materialName}，单台用量 ${data.oldQuantity} → ${data.newQuantity} ${data.unit || ''}。\n\n`;
       if (Array.isArray(data.oldMaterials) && data.oldMaterials.length > 1 && data.newMaterial)
@@ -1784,6 +1786,12 @@ class AIAgentService {
     );
     const fallback = renderBusinessResultFallback(materialCreation ? writes : results);
     if (
+      writes.some(
+        ({ result }) => result.data?.bomDependencyReview?.requiresResolutionBeforeApproval === true
+      )
+    )
+      return fallback;
+    if (
       !writes.length ||
       calls.length !== results.length ||
       results.some(({ result }) => result?.success !== true) ||
@@ -1814,6 +1822,7 @@ class AIAgentService {
               'status=draft或approvalStatus=unapproved表示新BOM或请购单尚未审核；可以如实说已创建或已保存草稿，并说明业务审核后生效，不得宣称已审核、已生效或已投产。来源母件BOM已审核和历史回执可以正常描述，但不改变本次新草稿状态。\n' +
               '用户没有明确指定绝对子物料单台用量时，型号米数由后台按参考BOM与同系列可信资料推导；只解释回执中的实际用量和基数，不将型号米数直接写成单台用量。\n' +
               '回执含specificationReview时，原文保留其message，说明参考电气子件与目标规格仍需业务审核；不能将复制草稿说成已适配或已验证目标电压。\n' +
+              '回执含bomDependencyReview时，原文保留其message，明确成品已建档、BOM仍为待审核草稿，历史停用子件须在审核前维护或替换；不能将其描述为已处理停用状态或可直接生产。\n' +
               '保留实际业务事实，避免重复原始JSON。最终只输出自然中文和必要的Markdown，不输出工具协议、指令、XML、JSON或Emoji。',
           },
           { role: 'assistant', content: null, tool_calls: calls },
@@ -1844,7 +1853,10 @@ class AIAgentService {
           .replace(/[^\p{L}\p{N}]/gu, '')
           .toUpperCase();
       const reviewNotes = writes
-        .map(({ result }) => result.data?.specificationReview?.message)
+        .flatMap(({ result }) => [
+          result.data?.specificationReview?.message,
+          result.data?.bomDependencyReview?.message,
+        ])
         .filter(
           (message) =>
             typeof message === 'string' &&

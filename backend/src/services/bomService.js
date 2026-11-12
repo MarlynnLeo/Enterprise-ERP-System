@@ -5,6 +5,10 @@ const DLQService = require('./business/DLQService');
 const { parseBomQuantity } = require('../utils/bomQuantity');
 const { normalizeId } = require('../utils/safeParseId');
 const { buildWorkbenchRevision, assertWorkbenchRevision } = require('../utils/workbenchRevision');
+const {
+  validateBomDraftInheritance,
+  matchInheritedInactiveMaterial,
+} = require('../utils/bomDraftInheritance');
 
 const BOM_TREE_MAX_DEPTH = 20;
 const invalidBom = (message) =>
@@ -717,10 +721,21 @@ const bomService = {
       subBomMap: confirmedSubBomMap,
       allowZeroQuantity = false,
       zeroQuantityDetailIds = new Set(),
+      draftInheritance,
     } = {}
   ) {
     if (!Array.isArray(details) || details.length === 0) {
       throw invalidBom('BOM明细不能为空');
+    }
+    if (draftInheritance) {
+      const [drafts] = await connection.execute(
+        'SELECT id, approved_by, deleted_at FROM bom_masters WHERE id = ? FOR SHARE',
+        [bomId]
+      );
+      if (drafts.length !== 1 || drafts[0].approved_by != null || drafts[0].deleted_at) {
+        throw invalidBom('历史停用子件只能原样继承到未审核BOM草稿');
+      }
+      await validateBomDraftInheritance(draftInheritance, details, connection);
     }
 
     const idMapping = new Map();
@@ -752,22 +767,40 @@ const bomService = {
         unitMap.set(Number(row.id), Number(row.unit_id));
       }
     }
-    const missingMaterials = materialIds.filter((id) => !foundIds.has(id));
+    let missingMaterials = materialIds.filter((id) => !foundIds.has(id));
     if (missingMaterials.length) {
       const missingPlaceholders = missingMaterials.map(() => '?').join(',');
       const [missingMaterialRows] = await connection.execute(
-        `SELECT id, code FROM materials WHERE id IN (${missingPlaceholders})`,
+        `SELECT id, code, name, unit_id, status, deleted_at FROM materials WHERE id IN (${missingPlaceholders})`,
         missingMaterials
       );
+      if (draftInheritance) {
+        for (const row of missingMaterialRows) {
+          const related = sortedDetails.filter(
+            (line) => Number(line.material_id) === Number(row.id)
+          );
+          if (
+            related.length &&
+            related.every((line) =>
+              matchInheritedInactiveMaterial(draftInheritance, line, row, connection)
+            )
+          ) {
+            foundIds.add(Number(row.id));
+            if (Number(row.unit_id) > 0) unitMap.set(Number(row.id), Number(row.unit_id));
+          }
+        }
+        missingMaterials = materialIds.filter((id) => !foundIds.has(id));
+      }
       const missingCodes = missingMaterialRows
         .filter((row) => missingMaterials.includes(Number(row.id)))
         .map((row) => row.code)
         .filter(Boolean);
-      throw invalidBom(
-        missingCodes.length > 0
-          ? `以下物料编码不存在或已删除: ${missingCodes.join(', ')}`
-          : '所选物料不存在或已停用，请重新选择有效物料'
-      );
+      if (missingMaterials.length)
+        throw invalidBom(
+          missingCodes.length > 0
+            ? `以下物料编码不存在或已删除: ${missingCodes.join(', ')}`
+            : '所选物料不存在或已停用，请重新选择有效物料'
+        );
     }
 
     // 系统默认单位（物料未维护单位时兜底，优先「个」）
@@ -909,7 +942,7 @@ const bomService = {
   async createBom(
     bomData,
     details,
-    { connection: externalConnection, subBomMap, allowZeroQuantity = false } = {}
+    { connection: externalConnection, subBomMap, allowZeroQuantity = false, draftInheritance } = {}
   ) {
     const connection = externalConnection || (await pool.getConnection());
     const ownsTransaction = !externalConnection;
@@ -949,7 +982,7 @@ const bomService = {
         result.insertId,
         details,
         normalizedBomData.product_id,
-        { subBomMap, allowZeroQuantity }
+        { subBomMap, allowZeroQuantity, draftInheritance }
       );
       const bom = {
         id: result.insertId,

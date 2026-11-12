@@ -13,6 +13,11 @@ const {
   loadCloneWireLengthContext,
 } = require('./AIMaterialCloneResolver');
 const { buildCloneSpecificationReview } = require('./aiMaterialModelFeatures');
+const {
+  captureBomDraftInheritance,
+  getBomDraftInheritanceSnapshot,
+} = require('../../utils/bomDraftInheritance');
+const { buildBomDependencyReview } = require('../../utils/bomDependencyReview');
 
 const materialView = (material) => ({
   id: material.id,
@@ -496,6 +501,14 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
     snapshot.product = base.product;
     snapshot.bom = base.bom;
     snapshot.details = details;
+    if (clone && base.bom.approved_by != null) {
+      cloneReference.draftInheritance = await captureBomDraftInheritance(base.bomId, connection, {
+        lock,
+      });
+      snapshot.bomDraftInheritance = getBomDraftInheritanceSnapshot(
+        cloneReference.draftInheritance
+      );
+    }
     targetTable = 'bom_masters';
     targetId = base.bomId;
     targetRoute = '/basedata/boms';
@@ -656,13 +669,36 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
     } else {
       invalid('不支持的写操作', 'UNKNOWN_TOOL');
     }
-    const dependencies = await loadWriteDependencies(writeDetails, connection, {
-      lock,
-      // Clones copy source rows; edits may retain only the original zero row IDs.
-      allowZeroQuantity: clone,
-      zeroQuantityDetailIds,
-    });
+    let dependencies;
+    try {
+      dependencies = await loadWriteDependencies(writeDetails, connection, {
+        lock,
+        // Clones copy source rows; edits may retain only the original zero row IDs.
+        allowZeroQuantity: clone,
+        zeroQuantityDetailIds,
+        draftInheritance: cloneReference?.draftInheritance,
+      });
+    } catch (error) {
+      if (clone && error.extra?.dependencyRole === 'bom_component') {
+        error.message = `参考成品【${base.product.code} · ${base.product.name}】已找到；${error.message}`;
+        error.extra = {
+          ...error.extra,
+          sourceProductCode: base.product.code,
+          sourceBomId: base.bomId,
+        };
+      }
+      throw error;
+    }
     if (cloneReference) cloneReference.zeroQuantityCount = dependencies.zeroQuantityCount;
+    if (cloneReference) {
+      const review = buildBomDependencyReview(base.bomId, dependencies.inheritedInactiveMaterials);
+      if (review) {
+        cloneReference.bomDependencyReview = review;
+        data.bomDependencyReview = review;
+        data.warnings = [review.message];
+        message += `；${review.message}`;
+      }
+    }
     snapshot.writeDependencies = dependencies.snapshot;
     subBomMap = dependencies.subBomMap;
     if (dependencies.referenceChanges.length) {

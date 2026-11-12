@@ -1,3 +1,5 @@
+import { normalizeAiReceiptGuardFlags } from './aiReceiptBoundary';
+
 const mutationTypes = new Set([
   'bom_material_replaced', 'bom_quantity_updated', 'bom_material_added', 'bom_material_deleted',
 ]);
@@ -34,6 +36,7 @@ const materialMetadata = (value, replacementUnit) => fields([
 
 /** Format saved BOM receipts only; operation state remains owned by the shared renderer. */
 export function buildAiBomMutationForm(result, state, operationStatus = {}) {
+  const receiptFlags = normalizeAiReceiptGuardFlags(result);
   const executed = result?.executed === true ||
     (result?.executed === undefined && !result?.operationId && !result?.data?.operationId && !result?.data?.operation_id);
   if (!mutationTypes.has(result?.type) || result.success !== true || !executed ||
@@ -41,9 +44,9 @@ export function buildAiBomMutationForm(result, state, operationStatus = {}) {
     result.status === 'pending_confirmation' || result.outcomeUnknown || result.outcome === 'unknown' ||
     !['completed', 'draft'].includes(state?.code) ||
     ['unknown', 'rejected', 'unavailable'].includes(operationStatus.outcome) ||
-    result.isConsensus || result.is_consensus || result.candidates?.length || !record(result.data)) return null;
+    receiptFlags.isConsensus || result.candidates?.length || !record(result.data)) return null;
   const data = result.data;
-  if (data.isConsensus || data.is_consensus || data.candidates?.length) return null;
+  if (normalizeAiReceiptGuardFlags(data).isConsensus || data.candidates?.length) return null;
   const replaced = result.type === 'bom_material_replaced';
   const originalArray = data.oldMaterials ?? data.old_materials;
   const originals = Array.isArray(originalArray) && originalArray.some(record)

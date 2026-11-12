@@ -128,7 +128,12 @@ const mutations = {
         remark: `参照BOM ${boms[0].id} 创建${reviewRemark}`,
       },
       details,
-      { connection, subBomMap: context.bomReferenceMap, allowZeroQuantity: true }
+      {
+        connection,
+        subBomMap: context.bomReferenceMap,
+        allowZeroQuantity: true,
+        draftInheritance: reference.draftInheritance,
+      }
     );
     context.afterCommit.push(() => bomService.afterCreateBom(savedBom));
     const items = await fetchBomDetailItems(savedBom.id, connection);
@@ -138,11 +143,12 @@ const mutations = {
       executed: true,
       requiresUserAction: true,
       message:
-        `已参照【${sourceMaterial.code}】创建物料【${material.code}】及BOM草稿，请审核后生效` +
+        `已参照【${sourceMaterial.code}】创建${sourceMaterial.material_type === 'finished_goods' ? '成品' : '物料'}【${material.code}】及BOM草稿，请审核后生效` +
         (reference.zeroQuantityCount
           ? `；原BOM中有 ${reference.zeroQuantityCount} 条零用量明细，已原样保留，请在业务审核时核对`
           : '') +
-        reviewRemark,
+        reviewRemark +
+        (reference.bomDependencyReview ? `；${reference.bomDependencyReview.message}` : ''),
       data: {
         newMaterial: { ...materialView(material), unit: source.unit_name || '' },
         sourceMaterial: materialView(sourceMaterial),
@@ -160,6 +166,12 @@ const mutations = {
         adjustments,
         adjustmentNote: wireLengthContext.reason,
         ...(specificationReview ? { specificationReview } : {}),
+        ...(reference.bomDependencyReview
+          ? {
+              bomDependencyReview: reference.bomDependencyReview,
+              warnings: [reference.bomDependencyReview.message],
+            }
+          : {}),
       },
       targetRoute: '/basedata/boms',
       targetName: 'BOM管理',

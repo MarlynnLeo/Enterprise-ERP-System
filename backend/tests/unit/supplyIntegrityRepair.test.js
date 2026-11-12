@@ -286,10 +286,17 @@ function ecnFixture(items = [change()], options = {}) {
     return conn.query(...args);
   } };
   const service = load('src/services/BomExplosionService.js', { '../config/db': { pool }, '../utils/logger': { logger } });
+  const draftInheritance = load('src/utils/bomDraftInheritance.js', {
+    '../services/BomExplosionService': service,
+    './operationIdentity': require('../../src/utils/operationIdentity'),
+    './safeParseId': require('../../src/utils/safeParseId'),
+    './bomQuantity': bomQuantity,
+  });
   const bomService = load('src/services/bomService.js', {
     '../config/db': { pool }, '../utils/logger': { logger }, './business/DLQService': {},
     './BomExplosionService': service,
     '../utils/bomQuantity': bomQuantity,
+    '../utils/bomDraftInheritance': draftInheritance,
     '../utils/safeParseId': require('../../src/utils/safeParseId'),
     '../utils/workbenchRevision': require('../../src/utils/workbenchRevision'),
     '../utils/softDelete': { softDelete: async (executor, _table, _key, id) => {

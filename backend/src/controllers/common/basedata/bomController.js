@@ -15,6 +15,7 @@ const FileAccessService = require('../../../services/FileAccessService');
 const { pool } = require('../../../config/db');
 
 const bomService = require('../../../services/bomService');
+const BomApprovalService = require('../../../services/BomApprovalService');
 
 async function prepareBomAttachment(req, attachment, allowedBomId = null) {
   if (!attachment) return { normalized: null, needsClaim: false };
@@ -478,11 +479,8 @@ const bomController = {
         return ResponseHandler.error(res, 'BOM参数无效', 'VALIDATION_ERROR', 400);
       }
 
-      // 审核BOM：同步设置 status=1 + approved_at + approved_by（INT字段，存用户ID）
-      await pool.query(
-        'UPDATE bom_masters SET status = 1, approved_at = NOW(), approved_by = ? WHERE id = ?',
-        [getAuthenticatedUserId(req), bomId]
-      );
+      // Only a complete, valid current dependency graph may become approved.
+      await BomApprovalService.approveBom(bomId, getAuthenticatedUserId(req));
 
       // 审核后触发关键后处理（与 createBom/deleteBom 保持一致）
       try {
@@ -498,13 +496,27 @@ const bomController = {
           await BomExplosionService.invalidateCache(bomId);
         }
       } catch (e) {
-        await DLQService.recordSideEffectFailure('BOM:approvePostProcess', { bomId }, e);
+        try {
+          await DLQService.recordSideEffectFailure('BOM:approvePostProcess', { bomId }, e);
+        } catch (recordError) {
+          logger.error('BOM已审核，但后处理补偿记录失败', {
+            bomId,
+            cause: e.message,
+            error: recordError.message,
+          });
+        }
       }
 
       ResponseHandler.success(res, null, 'BOM审核成功');
     } catch (error) {
       logger.error('BOM审核失败:', error);
-      ResponseHandler.error(res, error.message, 'SERVER_ERROR', 500, error);
+      ResponseHandler.error(
+        res,
+        error.message,
+        error.code || 'SERVER_ERROR',
+        error.statusCode || 500,
+        error
+      );
     }
   },
 

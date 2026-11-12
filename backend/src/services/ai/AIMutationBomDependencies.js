@@ -1,6 +1,7 @@
 const BomExplosionService = require('../BomExplosionService');
 const { operationError } = require('../../utils/operationIdentity');
 const { parseBomQuantity } = require('../../utils/bomQuantity');
+const { matchInheritedInactiveMaterial } = require('../../utils/bomDraftInheritance');
 
 const MAX_DEPTH = 20;
 const BOM_COLUMNS =
@@ -11,8 +12,10 @@ const validId = (value) => {
 };
 const uniqueIds = (values) =>
   [...new Set(values.map(validId).filter(Boolean))].sort((a, b) => a - b);
-const invalid = (message) => {
-  throw operationError(message, 400, 'VALIDATION_ERROR');
+const invalid = (message, extra) => {
+  const error = operationError(message, 400, 'VALIDATION_ERROR');
+  if (extra) error.extra = extra;
+  throw error;
 };
 
 /**
@@ -24,7 +27,14 @@ const invalid = (message) => {
 async function loadWriteDependencies(
   details,
   connection,
-  { lock = false, allowZeroQuantity = false, zeroQuantityDetailIds = new Set() } = {}
+  {
+    lock = false,
+    allowZeroQuantity = false,
+    zeroQuantityDetailIds = new Set(),
+    draftInheritance,
+    rootSelectionMode = 'latest_approved',
+    requireApprovedReferences = false,
+  } = {}
 ) {
   if (!Array.isArray(details) || !details.length) invalid('BOM明细不能为空');
   if (!connection || typeof connection.query !== 'function')
@@ -40,6 +50,7 @@ async function loadWriteDependencies(
   const structures = new Map();
   const completed = new Map();
   const zeroQuantityLines = new Set();
+  const inheritedInactiveMaterials = new Map();
   let defaultUnit;
 
   async function loadMaterials(lines) {
@@ -55,8 +66,27 @@ async function loadWriteDependencies(
     }
     for (const id of ids) {
       const row = materials.get(id);
-      if (!row || Number(row.status) !== 1 || row.deleted_at)
-        invalid(`BOM物料【${row?.code || id}】不存在或已停用`);
+      if (row && Number(row.status) === 1 && !row.deleted_at) continue;
+      const related = lines.filter((line) => Number(line.material_id) === id);
+      const inherited = related.map((line) =>
+        matchInheritedInactiveMaterial(draftInheritance, line, row, connection)
+      );
+      if (inherited.length && inherited.every(Boolean)) {
+        for (const issue of inherited)
+          inheritedInactiveMaterials.set(`${issue.sourceBomId}:${issue.sourceDetailId}`, issue);
+        continue;
+      }
+      const state = !row ? '不存在' : row.deleted_at ? '已删除' : '已停用';
+      invalid(
+        `BOM子件【${row?.code || id}${row?.name ? ` · ${row.name}` : ''}】${state}，请先维护子件档案或替换该明细`,
+        {
+          dependencyRole: 'bom_component',
+          materialId: id,
+          materialCode: row?.code || null,
+          materialName: row?.name || null,
+          materialState: !row ? 'missing' : row.deleted_at ? 'deleted' : 'inactive',
+        }
+      );
     }
     return ids;
   }
@@ -180,6 +210,8 @@ async function loadWriteDependencies(
   async function loadStructure(bom, path = []) {
     const productId = Number(bom.product_id);
     const bomId = Number(bom.id);
+    if (requireApprovedReferences && bom.approved_by == null)
+      invalid('引用的子BOM尚未审核，不能审核当前成品BOM');
     if (path.includes(productId)) invalid('参考BOM存在循环引用');
     if (path.length >= MAX_DEPTH) invalid('参考BOM层级超过20层');
     if (completed.has(bomId)) {
@@ -241,10 +273,23 @@ async function loadWriteDependencies(
   for (const [index, line] of details.entries()) {
     const materialId = Number(line.material_id);
     const material = materials.get(materialId);
-    const selected = subBomMap.get(materialId) || null;
     const previousBomId = validId(line.ref_bom_id);
     const previous = previousBomId ? bomRows.get(previousBomId) : null;
     const previousHasSubBom = Boolean(Number(line.has_sub_bom));
+    const selected =
+      rootSelectionMode === 'stored'
+        ? previousHasSubBom
+          ? previousBomId
+            ? previous
+            : subBomMap.get(materialId) || null
+          : null
+        : subBomMap.get(materialId) || null;
+    if (rootSelectionMode === 'stored' && previousHasSubBom && (!selected || selected.deleted_at))
+      invalid('实际引用的子BOM不存在或已删除，不能审核当前成品BOM');
+    if (selected && Number(selected.product_id) !== materialId)
+      invalid('参考子BOM与所引用物料不一致');
+    if (requireApprovedReferences && selected && selected.approved_by == null)
+      invalid('实际引用的子BOM尚未审核，不能审核当前成品BOM');
     const source = previousHasSubBom ? (previousBomId ? 'explicit' : 'implicit') : 'none';
     const nextBomId = selected ? Number(selected.id) : null;
     const selection = {
@@ -257,7 +302,7 @@ async function loadWriteDependencies(
       previousVersion: previous?.version || null,
       selectedBomId: nextBomId,
       selectedVersion: selected?.version || null,
-      selectionMode: 'latest_approved',
+      selectionMode: rootSelectionMode === 'stored' ? 'stored_reference' : 'latest_approved',
     };
     selections.push(selection);
     if (selected) {
@@ -292,10 +337,14 @@ async function loadWriteDependencies(
       })),
       selections,
       structures: [...structures.values()].sort((a, b) => Number(a.bom.id) - Number(b.bom.id)),
+      ...(inheritedInactiveMaterials.size
+        ? { inheritedInactiveMaterials: [...inheritedInactiveMaterials.values()] }
+        : {}),
     },
     subBomMap,
     referenceChanges,
     zeroQuantityCount: zeroQuantityLines.size,
+    inheritedInactiveMaterials: [...inheritedInactiveMaterials.values()],
   };
 }
 

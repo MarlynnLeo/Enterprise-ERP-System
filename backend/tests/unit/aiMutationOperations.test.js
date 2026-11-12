@@ -2027,6 +2027,122 @@ describe('automatic Agent execution with durable operation recovery', () => {
   });
 });
 
+test('a trusted historical proof cannot insert stopped components into an already approved target', async () => {
+  database.exec('UPDATE materials SET status=0 WHERE id=301');
+  const lines = database.prepare('SELECT * FROM bom_details WHERE bom_id=88 ORDER BY id').all();
+  const connection = await pool.getConnection();
+  await connection.beginTransaction();
+  try {
+    const { captureBomDraftInheritance } = require('../../src/utils/bomDraftInheritance');
+    const proof = await captureBomDraftInheritance(88, connection, { lock: true });
+    await expect(
+      bomService._insertBomDetails(connection, 88, lines, 10, { draftInheritance: proof })
+    ).rejects.toThrow('未审核BOM草稿');
+    expect(database.prepare('SELECT * FROM bom_details WHERE bom_id=88 ORDER BY id').all()).toEqual(
+      lines
+    );
+    expect(businessWrites()).toHaveLength(0);
+  } finally {
+    await connection.rollback();
+    await connection.release();
+  }
+});
+
+test('an approved 53-line finished-product source can retain a stopped historical part only in a reviewable draft', async () => {
+  seedMaterialReference();
+  database.exec(`
+    INSERT INTO categories VALUES(15,NULL,'测试成品','1052',1,1,NULL),(152,15,'HRF-HD6','105224',2,1,NULL);
+    INSERT INTO materials(id,code,name,specs,unit_id,category_id,product_category_id,material_source_id,location_id,status,material_type)
+      VALUES(51,'105224336','脚踏开关','HRF-HD6P2YBW-RW-0M',1,152,15,2,3,1,'finished_goods');
+    INSERT INTO bom_masters(id,product_id,version,status,approved_by) VALUES(91,51,'V1.1',1,'审核员');
+  `);
+  for (let index = 1; index <= 53; index++) {
+    database
+      .prepare('INSERT INTO materials(id,code,name,specs,unit_id,status) VALUES(?,?,?,?,1,?)')
+      .run(
+        7000 + index,
+        index === 53 ? '3012001071' : `TEST-PART-${index}`,
+        index === 53 ? '防水微动开关' : `测试子件${index}`,
+        `PART-${index}`,
+        index === 53 ? 0 : 1
+      );
+    database
+      .prepare(
+        'INSERT INTO bom_details(id,bom_id,material_id,quantity,base_quantity,unit_id,level,parent_id,is_critical,remark) VALUES(?,91,?,?,1,1,1,0,?,?)'
+      )
+      .run(1000 + index, 7000 + index, index === 53 ? 4 : 1, index === 53 ? 1 : 0, `原行${index}`);
+  }
+  const before = database.prepare('SELECT * FROM bom_details WHERE bom_id=91 ORDER BY id').all();
+  const specs = 'HRF-HD6P2YBW-RW-0M DH';
+  const lookup = {
+    id: 'lookup',
+    type: 'function',
+    function: {
+      name: 'query_materials',
+      arguments: JSON.stringify({ keyword: 'HRF-HD6P2YBW-RW' }),
+    },
+  };
+  client.createChatCompletion
+    .mockResolvedValueOnce({ content: '', toolCalls: [lookup] })
+    .mockResolvedValueOnce({ content: '参考物料已查到。', toolCalls: [] });
+  const execute = Agent.executeTool.bind(Agent);
+  const adapter = jest.spyOn(Agent, 'executeTool').mockImplementation((name, args, request) =>
+    name === 'query_materials'
+      ? Promise.resolve({
+          success: true,
+          data: [{ code: '105224336', specs: 'HRF-HD6P2YBW-RW-0M' }],
+        })
+      : execute(name, args, request)
+  );
+  try {
+    const response = await Agent.run({ userPrompt: `帮我加个编码 ${specs}&#x20;`, request: actor });
+    const receipt = response.toolResult.at(-1).result;
+    expect(receipt).toMatchObject({
+      success: true,
+      executed: true,
+      data: {
+        newMaterial: { code: '105224337', specs },
+        detailsCount: 53,
+        approvalStatus: 'unapproved',
+        bomDependencyReview: {
+          requiresResolutionBeforeApproval: true,
+          materials: [expect.objectContaining({ materialCode: '3012001071' })],
+        },
+      },
+    });
+    expect(
+      database.prepare('SELECT material_type FROM materials WHERE code=?').get('105224337')
+        .material_type
+    ).toBe('finished_goods');
+    const rows = database
+      .prepare('SELECT * FROM bom_details WHERE bom_id=? ORDER BY id')
+      .all(receipt.data.bomId);
+    expect(rows).toHaveLength(53);
+    expect(rows.find((row) => row.material_id === 7053)).toMatchObject({
+      quantity: 4,
+      base_quantity: 1,
+      unit_id: 1,
+      is_critical: 1,
+    });
+    expect(database.prepare('SELECT status FROM materials WHERE id=7053').get().status).toBe(0);
+    expect(database.prepare('SELECT * FROM bom_details WHERE bom_id=91 ORDER BY id').all()).toEqual(
+      before
+    );
+    expect((await Operations.get(receipt.operationId, actor)).toolResult).toEqual(receipt);
+    expect(response.reply).toContain('105224337');
+    expect(response.reply).toContain('3012001071');
+    expect(response.reply).toContain('审核前');
+    expect(response.reply).not.toContain('业务操作未完成');
+    expect(
+      client.createChatCompletion.mock.calls.some(
+        ([options]) => options.serviceName === 'ERP Agent summary'
+      )
+    ).toBe(false);
+  } finally {
+    adapter.mockRestore();
+  }
+});
+
 describe('AI operation previews and atomic confirmation', () => {
   test.each([
     null,
@@ -2829,7 +2945,7 @@ describe('confirmed BOM dependencies and replacement quantities', () => {
   });
 
   test.each(['clone_material_and_bom', 'add_bom_material'])(
-    '%s inserts the confirmed reference map without another latest-version selection',
+    '%s keeps the confirmed reference map while revalidating any historical source proof',
     async (tool) => {
       seedSubBomReferences(80);
       const selector = jest.spyOn(BomExplosionService, 'getLatestApprovedBomMap');
@@ -2839,6 +2955,7 @@ describe('confirmed BOM dependencies and replacement quantities', () => {
         .mockImplementation(async function (connection, bomId, details, productId, options) {
           expect(options.subBomMap).toBeInstanceOf(Map);
           expect(options.subBomMap.get(301).id).toBe(90);
+          const confirmedMap = options.subBomMap;
           const selectionsBeforeInsert = selector.mock.calls.length;
           const result = await realInsert.call(
             this,
@@ -2848,7 +2965,10 @@ describe('confirmed BOM dependencies and replacement quantities', () => {
             productId,
             options
           );
-          expect(selector).toHaveBeenCalledTimes(selectionsBeforeInsert);
+          expect(options.subBomMap).toBe(confirmedMap);
+          expect(options.subBomMap.get(301).id).toBe(90);
+          if (!options.draftInheritance)
+            expect(selector).toHaveBeenCalledTimes(selectionsBeforeInsert);
           return result;
         });
       const preview = await prepare(tool);
