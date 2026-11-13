@@ -4,6 +4,7 @@
  */
 import { isAiOperationNotExecuted } from './aiOperationProtocol';
 export const AI_TOOL_LABELS = Object.freeze({
+  prepare_material_creation: '物料需求与参考核对',
   compare_product_boms: 'BOM用量对比',
   check_bom_stock_feasibility: '库存齐套估算',
   query_product_bom_details: 'BOM原始明细查询',

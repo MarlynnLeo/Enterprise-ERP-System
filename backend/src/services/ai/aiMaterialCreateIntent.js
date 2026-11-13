@@ -942,12 +942,8 @@ function preserveMaterialCreationArguments(toolName, args, prompt, history = [])
     ['materialType', 'materialType'],
     ['categoryKeyword', 'categoryKeyword'],
     ['managerKeyword', 'managerKeyword'],
-    ...(!clone
-      ? [
-          ['unitName', 'unitName'],
-          ['safetyStock', 'safetyStock'],
-        ]
-      : []),
+    ['unitName', 'unitName'],
+    ['safetyStock', 'safetyStock'],
   ]) {
     if (Object.hasOwn(expected, field)) result[key] = expected[field];
     // A model cannot allocate a code. For clones the name is inherited unless
@@ -1009,6 +1005,7 @@ function preserveMaterialCreationArguments(toolName, args, prompt, history = [])
 }
 
 module.exports = {
+  normalizeCreationPrompt,
   parseMaterialCreateIntent,
   parseMaterialCloneIntent,
   isMaterialCreateCommand,

@@ -138,8 +138,12 @@ async function resolveMaterialCategory(keyword, connection, lock) {
   if (Number(selected.category.level) < 2 || !selected.category.parent_id)
     invalid('请选择具体的二级或下级物料分类，不能使用顶级分类', 'MATERIAL_CATEGORY_REQUIRED');
   validatePrefix(selected.category.code);
+  // Catalogue folders are also used for product families: real component,
+  // semi-finished and raw-material records can live beneath a folder named
+  // "成品". Only dedicated material-type metadata is a type constraint;
+  // neither a display name nor a generic category `type` establishes one.
   selected.materialType = selected.path.map(row =>
-    normalizeMaterialType(row.material_type ?? row.type) || normalizeMaterialType(row.name)).filter(Boolean).at(-1) || null;
+    normalizeMaterialType(row.material_type)).filter(Boolean).at(-1) || null;
   return selected;
 }
 
@@ -171,6 +175,9 @@ async function resolveMaterialCreationReference(args, connection, { lock = false
     );
     const reference = rows[0] || (await exactModels(keyword, false));
     if (!reference) invalid('参考物料不存在或已停用，请提供有效参考编码或完整型号');
+    const effectiveType = requestedType || normalizeMaterialType(reference.material_type);
+    if (category?.materialType && effectiveType && effectiveType !== category.materialType)
+      invalid(`所选分类【${category.category.name}】明确限定为${materialTypeLabel(category.materialType)}，与${materialTypeLabel(effectiveType)}不一致`, 'MATERIAL_CATEGORY_TYPE_MISMATCH');
     if (!compatible(reference) && !category) invalid(
       `参考物料【${reference.code}】的类型为${materialTypeLabel(reference.material_type)}，不能直接沿用为${materialTypeLabel(targetType)}；请提供目标物料的真实具体分类编码或路径`,
       'MATERIAL_TYPE_REFERENCE_MISMATCH', { referenceMaterial: { code: reference.code, materialType: reference.material_type }, requestedMaterialType: targetType }
@@ -324,7 +331,9 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
     ];
     for (const [field, table, label, display, target] of dependencies) {
       if (!reference[field]) continue;
-      if (selectedCategory && ['category_id', 'product_category_id'].includes(field)) continue;
+      if (selectedCategory && field === 'category_id') continue;
+      if (selectedCategory && field === 'product_category_id' &&
+        Number(selectedCategory.category.id) !== Number(reference.category_id)) continue;
       if (field === 'material_source_id' && selectedSource) continue;
       // Existing imports still reference historical inspection methods. Their
       // undeleted identity can be inherited from this exact reference without
@@ -387,7 +396,12 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
   }
   if (selectedCategory) {
     const { category, path } = selectedCategory;
-    const productCategory = path.find(row => Number(row.level) === 1) || path[0];
+    // Keep the validated catalogue relationship when the user selects the
+    // reference's same category. For a new category use the normal material
+    // form's level3/level2/current selection, not the display-tree root.
+    const inheritedProductCategory = Number(reference?.category_id) === Number(category.id)
+      ? snapshot.productCategory : null;
+    const productCategory = inheritedProductCategory || path[2] || path[1] || category;
     snapshot.category = category;
     snapshot.categoryPath = path;
     snapshot.productCategory = productCategory;
@@ -400,7 +414,7 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
     presentation.productCategory = productCategory.name;
     args.categoryKeyword = category.code;
   }
-  const finalType = requestedType || selectedCategory?.materialType || normalizeMaterialType(reference?.material_type) || reference?.material_type;
+  const finalType = requestedType || normalizeMaterialType(reference?.material_type) || reference?.material_type || selectedCategory?.materialType;
   if (finalType) {
     // Legacy catalogue values can be preserved internally without injecting
     // an unknown value into the public tool's canonical type enumeration.
@@ -439,6 +453,26 @@ async function resolveMaterialCreation(input, connection, { lock = false, contex
   if (units.length !== 1) invalid('计量单位不存在、已停用或不唯一，请维护单位档案');
   snapshot.unit = units[0];
   materialDefinition.unitId = units[0].id;
+  args.unitName = units[0].name;
+  let requestedAttributes;
+  try {
+    requestedAttributes = materialInput({ unit_id: units[0].id,
+      ...(args.safetyStock !== undefined ? { safety_stock: args.safetyStock } : {}) });
+    if (context.materialCreationMode === 'clone')
+      materialDefinition.referenceAttributes = {
+        ...materialDefinition.referenceAttributes, ...requestedAttributes,
+      };
+  } catch (error) {
+    invalid(`新物料属性无效：${error.message}`);
+  }
+  if (args.safetyStock !== undefined)
+    args.safetyStock = requestedAttributes.safety_stock;
+  snapshot.materialAttributes = {
+    unit_id: units[0].id,
+    safety_stock: args.safetyStock !== undefined ? args.safetyStock :
+      Object.hasOwn(materialDefinition.referenceAttributes || {}, 'safety_stock')
+        ? materialDefinition.referenceAttributes.safety_stock : 0,
+  };
   const [duplicates] = await connection.query(
     `SELECT id, code FROM materials WHERE name = ? AND COALESCE(specs, '') = ?
      AND deleted_at IS NULL ORDER BY id${suffix}`,

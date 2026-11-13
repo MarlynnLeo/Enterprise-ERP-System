@@ -22,6 +22,7 @@ export const AI_QUICK_PROMPTS = Object.freeze([
  * MES 授权底层工具函数与中文业务标签字典映射（与后端 TOOLS 及 Web 端 100% 同步）
  */
 export const AI_TOOL_LABELS = Object.freeze({
+  prepare_material_creation: '物料需求与参考核对',
   // BOM 与基础数据核心
   query_product_bom_details: 'BOM原始明细查询',
   query_product_bom_material: 'BOM多级正向展开穿透',

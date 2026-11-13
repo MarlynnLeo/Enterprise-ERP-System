@@ -8,6 +8,7 @@ const { releaseTransactionConnection } = require('../../utils/transactionConnect
 const { logger } = require('../../utils/logger');
 const { BOM_CONTEXT_TOOLS, observeBomConversationContext } = require('./aiBomConversationContext');
 const { deriveCloneCandidateContinuation } = require('./aiCloneCandidateContinuation');
+const { deriveMaterialRequestContinuation } = require('./aiMaterialRequestContinuation');
 const PermissionService = require('../PermissionService');
 const DataScopeService = require('../DataScopeService');
 const ScopeGuard = require('../../authorization/ScopeGuard');
@@ -114,6 +115,7 @@ function linkedOperationIds(row) {
 function publicHistoryEnvelope(envelope, pending = false) {
   const safe = persistedEnvelope(envelope);
   delete safe.historySaveCheckpoint;
+  delete safe.pendingMaterialRequest;
   const thin = (result) => {
     if (pending && result?.type === 'operation_recovery' && result.executed !== true) {
       // Operation GET may terminalize an unexecuted automatic preparation.
@@ -441,6 +443,9 @@ async function beginChat(input, context) {
         })),
       { userId: context.userId, generation }
     );
+    const materialRequestContinuation = deriveMaterialRequestContinuation(input.message, previous, {
+      userId: context.userId, generation, authorizationHash: context.hash,
+    });
     const history = visiblePrevious
       .slice(-6)
       .map((item) => ({ role: item.role, content: item.content.slice(0, 8000) }));
@@ -477,6 +482,7 @@ async function beginChat(input, context) {
       history,
       bomConversationContext,
       ...(cloneCandidateContinuation ? { cloneCandidateContinuation } : {}),
+      ...(materialRequestContinuation ? { materialRequestContinuation } : {}),
     };
   });
 }
@@ -558,7 +564,7 @@ async function writeChatResult(input, started, context, envelope, failure = null
        WHERE user_id = ? AND generation = ? AND client_message_id = ? AND role = 'user'`,
       [failure ? 'failed' : 'completed', context.userId, generation, input.clientMessageId]
     );
-    const business = results(safeEnvelope).length > 0;
+    const business = results(safeEnvelope).length > 0 || Boolean(safeEnvelope.pendingMaterialRequest);
     await connection.query(
       `UPDATE ai_chat_messages SET request_state = ?, content = ?, payload_json = ?,
        operation_ids_json = ?, business_result = ?, failed = ?, updated_at = CURRENT_TIMESTAMP
@@ -832,6 +838,8 @@ class AIChatHistoryService {
         ...(started.cloneCandidateContinuation
           ? { cloneCandidateContinuation: started.cloneCandidateContinuation }
           : {}),
+        ...(started.materialRequestContinuation
+          ? { materialRequestContinuation: started.materialRequestContinuation } : {}),
         req: request,
         request,
         onMutationPrepared: (operation, connection) =>
@@ -887,6 +895,7 @@ class AIChatHistoryService {
     );
     // Only the immediate authenticated response may carry fresh confirmation credentials.
     if (stored.restricted) return { ...stored, clientMessageId: acceptedInput.clientMessageId };
+    delete envelope.pendingMaterialRequest;
     const historyMessages = stored.historyMessages.map((item) =>
       item.role === 'assistant'
         ? {

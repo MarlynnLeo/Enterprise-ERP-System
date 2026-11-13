@@ -124,6 +124,11 @@ const mutations = {
       },
       { connection }
     );
+    const [materialUnits] = await connection.query(
+      'SELECT id, name FROM units WHERE id = ? AND status = 1 AND deleted_at IS NULL FOR SHARE',
+      [material.unit_id]
+    );
+    if (materialUnits.length !== 1) invalid('新物料计量单位不存在或已停用');
     const actor = getRequestActorLabel(context);
     const savedBom = await bomService.createBom(
       {
@@ -158,15 +163,16 @@ const mutations = {
         (reference.bomDependencyReview ? `；${reference.bomDependencyReview.message}` : ''),
       data: {
         newMaterial: {
-          ...materialView(material), unit: source.unit_name || '',
+          ...materialView(material), unit: materialUnits[0].name, safetyStock: material.safety_stock,
           materialType: normalizeMaterialType(material.material_type) || material.material_type || null,
         },
         sourceMaterial: {
           ...materialView(sourceMaterial),
+          unit: source.unit_name || '',
           materialType: normalizeMaterialType(sourceMaterial.material_type) || sourceMaterial.material_type || null,
         },
         sourceBomId: boms[0].id,
-        referenceMother: { ...materialView(sourceMaterial), autoMatched: reference.autoMatched },
+        referenceMother: { ...materialView(sourceMaterial), unit: source.unit_name || '', autoMatched: reference.autoMatched },
         bomCloned: true,
         bomCreated: true,
         bomId: savedBom.id,

@@ -526,11 +526,13 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
       await validateNewMaterial(args.newName || base.product.name, args.newSpecs, args.newCode);
       const requestedType = normalizeMaterialType(args.materialType);
       const referenceType = normalizeMaterialType(base.product.material_type);
-      if (
+      const resolvesReferenceDefinition = Boolean(
         args.categoryKeyword || args.managerKeyword ||
         (requestedType && requestedType !== referenceType) ||
-        args.materialSourceType ||
-        args.materialSource
+        args.materialSourceType || args.materialSource
+      );
+      if (
+        resolvesReferenceDefinition || args.unitName !== undefined || args.safetyStock !== undefined
       ) {
         const creation = await resolveMaterialCreation(
           {
@@ -539,18 +541,23 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
             referenceMaterialKeyword: base.product.code,
             ...(args.newCode ? { code: args.newCode } : {}),
             ...Object.fromEntries(
-              ['materialType', 'categoryKeyword', 'managerKeyword', 'materialSourceType', 'materialSource']
+              ['materialType', 'categoryKeyword', 'managerKeyword', 'materialSourceType', 'materialSource', 'unitName', 'safetyStock']
                 .filter((key) => args[key] !== undefined)
                 .map((key) => [key, args[key]])
             ),
           },
           connection,
-          { lock, context }
+          { lock, context: { ...context, materialCreationMode: 'clone' } }
         );
         materialDefinition = creation.materialDefinition;
+        // A unit/stock override is not a request to move the clone into a new
+        // code namespace, including historical codes outside their folder's prefix.
+        if (!resolvesReferenceDefinition) delete materialDefinition.codePrefix;
         snapshot.materialCreation = creation.snapshot;
         if (creation.args.categoryKeyword) args.categoryKeyword = creation.args.categoryKeyword;
         if (creation.args.managerKeyword) args.managerKeyword = creation.args.managerKeyword;
+        if (args.unitName !== undefined) args.unitName = creation.args.unitName;
+        if (args.safetyStock !== undefined) args.safetyStock = creation.args.safetyStock;
       } else if (requestedType) {
         materialDefinition = {
           materialType: requestedType,
@@ -587,7 +594,10 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
           code: args.newCode || '确认后沿母件编码前缀顺延',
           name: args.newName || base.product.name,
           specs: args.newSpecs,
-          unit: base.product.unit_name || '',
+          unit: snapshot.materialCreation?.unit?.name || base.product.unit_name || '',
+          safetyStock: materialDefinition?.referenceAttributes?.safety_stock !== undefined
+            ? materialDefinition.referenceAttributes.safety_stock
+            : base.product.safety_stock === undefined ? 0 : base.product.safety_stock,
           materialType: materialDefinition?.materialType || base.product.material_type || null,
         },
         detailsCount: details.length,

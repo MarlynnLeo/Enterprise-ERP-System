@@ -18,6 +18,7 @@ const {
   scoreMaterialCreationReference,
 } = require('./AIMaterialProcurementPolicy');
 const trustedCloneContinuations = new WeakSet();
+const { getSemanticMaterialTarget, isGroundedMaterialReference } = require('./AIMaterialRequestPlanner');
 
 // Only the agent's verified server-side continuation can mark this request.
 // An imported or JSON-supplied flag does not carry this brand.
@@ -56,7 +57,7 @@ function toolArgs(name, input, original) {
       ? { sourceProductKeyword: input.referenceMaterialKeyword }
       : {}),
     ...Object.fromEntries(
-      ['materialType', 'categoryKeyword', 'managerKeyword', 'materialSourceType', 'materialSource', 'customMaterialKeyword', 'customQuantity']
+      ['materialType', 'categoryKeyword', 'managerKeyword', 'materialSourceType', 'materialSource', 'customMaterialKeyword', 'customQuantity', 'unitName', 'safetyStock']
         .filter((field) => (input[field] ?? original[field]) !== undefined)
         .map((field) => [field, input[field] ?? original[field]])
     ),
@@ -67,8 +68,13 @@ function toolArgs(name, input, original) {
 async function resolveMaterialCreationRoute(name, args, context) {
   const request = context.req || context;
   if (typeof request.userPrompt !== 'string') return { name, args };
-  const intent = getMaterialCreationIntent(request.userPrompt, request.history || context.history);
   const input = creationArgs(name, args);
+  const semanticTarget = getSemanticMaterialTarget(request, input.specs);
+  const intent = semanticTarget ? {
+    bomAction: semanticTarget.bomAction,
+    materialType: semanticTarget.fields.materialType,
+    materialSourceType: semanticTarget.fields.materialSourceType,
+  } : getMaterialCreationIntent(request.userPrompt, request.history || context.history);
   const choices = getMaterialCreationToolChoices(intent);
   if (choices.length === 1)
     return { name: choices[0], args: toolArgs(choices[0], input, args), intent };
@@ -82,7 +88,7 @@ async function resolveMaterialCreationRoute(name, args, context) {
   const connection = context.connection || pool;
   const constraints = getMaterialCreationConstraints(request.userPrompt, request.history);
   const requested = constraints.find((row) => row.specs === input.specs);
-  const explicitlyReferenced = Boolean(requested?.referenceMaterialKeyword);
+  const explicitlyReferenced = Boolean(semanticTarget?.explicitReference || requested?.referenceMaterialKeyword);
   let references;
   let ambiguity;
   try {
@@ -105,7 +111,8 @@ async function resolveMaterialCreationRoute(name, args, context) {
     return { name: 'create_material', args: toolArgs('create_material', input, args), intent };
   const sources = await loadMaterialSources(connection, references.map((row) => row.material_source_id));
   const bySource = new Map(sources.map((row) => [Number(row.id), row]));
-  if (!explicitlyReferenced && input.referenceMaterialKeyword) {
+  if (!explicitlyReferenced && input.referenceMaterialKeyword &&
+    !isGroundedMaterialReference(request, input.specs, input.referenceMaterialKeyword)) {
     if (references.some((row) =>
       scoreMaterialCreationReference(input.specs, row, bySource.get(Number(row.material_source_id))) < 0))
       throw operationError(

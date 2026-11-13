@@ -29,6 +29,8 @@ beforeEach(() => {
       (101,'100001001','同系列成品','SHARED-10','finished_goods',1,NULL,11,1,1,1),
       (301,'300001001','同系列零部件','SHARED-10','component',1,NULL,31,3,1,2);
     ALTER TABLE materials ADD COLUMN manager_id INTEGER;
+    ALTER TABLE categories ADD COLUMN material_type TEXT;
+    ALTER TABLE categories ADD COLUMN type TEXT;
     INSERT INTO users VALUES(7,'inherited','原负责人',1),(8,'zhangsan','张三',1),(9,'shadow','zhangsan',1),
       (10,'zhangsan2','张三',1),(11,'disabled','停用负责人',0),(12,'lisi','李四',1);
   `);
@@ -82,8 +84,8 @@ test('an explicit cross-type reference requires a real target category and canno
   const args = { specs: 'SHARED-10 CROSS', materialType: 'component', referenceMaterialKeyword: '100001001' };
   await expect(resolveMaterialCreationReference(args, connection)).rejects.toMatchObject({ code: 'MATERIAL_TYPE_REFERENCE_MISMATCH' });
   const plan = await resolveMaterialCreation({ ...args, categoryKeyword: '300001' }, connection);
-  expect(plan.materialDefinition).toMatchObject({ categoryId: 31, productCategoryId: 3, codePrefix: '300001',
-    referenceAttributes: { category_id: 31, product_category_id: 3, material_type: 'component' } });
+  expect(plan.materialDefinition).toMatchObject({ categoryId: 31, productCategoryId: 31, codePrefix: '300001',
+    referenceAttributes: { category_id: 31, product_category_id: 31, material_type: 'component' } });
   expect(plan.snapshot.referenceMaterial.code).toBe('100001001');
 });
 
@@ -95,10 +97,135 @@ test('the same type and different sources remain independent choices', async () 
 
 test.each([
   ['不存在的分类', 'MATERIAL_CATEGORY_NOT_FOUND'], ['通用件', 'MATERIAL_CATEGORY_AMBIGUOUS'],
-  ['零部件', 'MATERIAL_CATEGORY_REQUIRED'], ['产成品 / 产品系列', 'MATERIAL_CATEGORY_TYPE_MISMATCH'],
+  ['零部件', 'MATERIAL_CATEGORY_REQUIRED'],
 ])('category %s returns an actionable classification error', async (categoryKeyword, code) => {
   await expect(resolveMaterialCreation({ name: '新物料', specs: 'UNKNOWN-900', materialType: 'component', categoryKeyword }, connection))
     .rejects.toMatchObject({ code, statusCode: 400 });
+});
+
+test('a product-family category name does not impose a finished-goods type', async () => {
+  const plan = await resolveMaterialCreation({ name: '新零件', specs: 'UNKNOWN-900', materialType: 'component',
+    categoryKeyword: '产成品 / 产品系列' }, connection);
+  expect(plan.materialDefinition).toMatchObject({ categoryId: 11, codePrefix: '100001', materialType: 'component' });
+});
+
+test('explicit category material-type metadata rejects a conflicting requested type', async () => {
+  database.prepare('UPDATE categories SET material_type=? WHERE id=?').run('finished_goods', 11);
+  await expect(resolveMaterialCreation({ name: '新零件', specs: 'UNKNOWN-900', materialType: 'component',
+    categoryKeyword: '100001' }, connection)).rejects.toMatchObject({ code: 'MATERIAL_CATEGORY_TYPE_MISMATCH', statusCode: 400 });
+});
+
+test('a generic category type does not masquerade as dedicated material-type metadata', async () => {
+  database.prepare('UPDATE categories SET type=? WHERE id=?').run('product', 31);
+  const plan = await resolveMaterialCreation({ specs: 'SHARED-10 CATEGORY', referenceMaterialKeyword: '300001001',
+    materialType: 'component', categoryKeyword: '300001' }, connection);
+  expect(plan.materialDefinition).toMatchObject({ categoryId: 31, materialType: 'component' });
+});
+
+test('explicit category material-type metadata validates the real reference even without a requested type', async () => {
+  database.prepare('UPDATE categories SET material_type=? WHERE id=?').run('component', 31);
+  await expect(resolveMaterialCreation({ specs: 'SHARED-10 CATEGORY', referenceMaterialKeyword: '100001001',
+    categoryKeyword: '300001' }, connection)).rejects.toMatchObject({ code: 'MATERIAL_CATEGORY_TYPE_MISMATCH' });
+});
+
+test('a category with explicit material-type metadata can classify a standalone new archive', async () => {
+  database.prepare('UPDATE categories SET material_type=? WHERE id=?').run('component', 11);
+  const plan = await resolveMaterialCreation({ name: '新零件', specs: 'UNKNOWN-900', categoryKeyword: '100001' }, connection);
+  expect(plan.materialDefinition).toMatchObject({ categoryId: 11, codePrefix: '100001', materialType: 'component' });
+});
+
+test('a category display name alone does not invent a type for a standalone new archive', async () => {
+  const plan = await resolveMaterialCreation({ name: '新物料', specs: 'UNKNOWN-900', categoryKeyword: '产品系列' }, connection);
+  expect(plan.materialDefinition).toMatchObject({ categoryId: 11, codePrefix: '100001' });
+  expect(plan.materialDefinition).not.toHaveProperty('materialType');
+});
+
+// Public master-data fields captured from the deployed catalogue on 2026-11-12.
+// These actual non-finished records all share folders named "产成品 / 成品".
+const actualFamilyReferences = [
+  { id: 1347, code: '101299058', name: '铝圈', specs: 'K16-C1(HQ)  FLUSH CAP', materialType: 'component',
+    categoryId: 173, productCategoryId: 22, categoryCode: '101299', family: 'K16按钮开关', sourceId: 2 },
+  { id: 5229, code: '104215088', name: '行程开关', specs: 'KXM-702 ZHUS1', materialType: 'raw_material',
+    categoryId: 334, productCategoryId: 50, categoryCode: '104299', family: '行程开关', sourceId: 2 },
+  { id: 588, code: '100899052', name: '急停开关头部组件', specs: 'K22-81-N29', materialType: 'semi_finished',
+    categoryId: 147, productCategoryId: 18, categoryCode: '100899', family: 'K22系列按钮开关', sourceId: 1 },
+];
+
+function installActualFamilyCatalogue() {
+  database.exec(`
+    DELETE FROM materials;
+    DELETE FROM categories;
+    DELETE FROM units;
+    INSERT INTO categories(id,parent_id,name,code,level,status) VALUES
+      (1,NULL,'产成品','FIN',1,1),(8,1,'成品','1',2,1),
+      (18,8,'K22系列按钮开关','1008',3,1),(22,8,'K16按钮开关','1012',3,1),
+      (50,8,'行程开关','1042',3,1),(147,18,'其它附件','100899',4,1),
+      (173,22,'其它附件','101299',4,1),(334,50,'其它附件','104299',4,1);
+    INSERT INTO units VALUES(2,'个',1,NULL);
+    UPDATE material_sources SET name='采购',code='PURCHASE',type='external' WHERE id=1;
+    UPDATE material_sources SET name='自制',code='MAKE',type='internal' WHERE id=2;
+  `);
+  const insert = database.prepare(`INSERT INTO materials
+    (id,code,name,specs,material_type,status,category_id,product_category_id,unit_id,material_source_id)
+    VALUES(?,?,?,?,?,1,?,?,2,?)`);
+  for (const row of actualFamilyReferences)
+    insert.run(row.id, row.code, row.name, row.specs, row.materialType, row.categoryId, row.productCategoryId, row.sourceId);
+}
+
+test.each(actualFamilyReferences.flatMap(reference => [true, false].flatMap(explicitType =>
+  [true, false].map(path => [reference.code, explicitType, path, reference]))))(
+  'actual reference %s retains its true type with explicit type=%s and category path=%s',
+  async (_code, explicitType, path, reference) => {
+    installActualFamilyCatalogue();
+    const newSpecs = reference.specs.replace(/\s+/g, ' ') + ' BF75';
+    const plan = await resolveMaterialCreation({ specs: newSpecs, referenceMaterialKeyword: reference.code,
+      categoryKeyword: path ? `产成品 / 成品 / ${reference.family} / 其它附件` : reference.categoryCode,
+      ...(explicitType ? { materialType: reference.materialType } : {}) }, connection, { lock: true });
+    expect(plan.args).toMatchObject({ specs: newSpecs, referenceMaterialKeyword: reference.code,
+      materialType: reference.materialType, categoryKeyword: reference.categoryCode });
+    expect(plan.materialDefinition).toMatchObject({ categoryId: reference.categoryId, productCategoryId: reference.productCategoryId, codePrefix: reference.categoryCode,
+      materialType: reference.materialType, materialSourceId: reference.sourceId, unitId: 2,
+      referenceAttributes: { category_id: reference.categoryId, product_category_id: reference.productCategoryId, material_type: reference.materialType } });
+    const confirmed = await resolveMaterialCreation(plan.args, connection, { lock: true });
+    expect(confirmed.materialDefinition).toEqual(plan.materialDefinition);
+    expect(database.prepare('SELECT code,material_type FROM materials WHERE id=?').get(reference.id))
+      .toMatchObject({ code: reference.code, material_type: reference.materialType });
+    expect(queries.every(sql => /^SELECT\b/.test(sql.trim()))).toBe(true);
+  }
+);
+
+test('a different four-level category uses its actual product family instead of the reference family or display root', async () => {
+  installActualFamilyCatalogue();
+  const plan = await resolveMaterialCreation({ specs: 'K16-C1(HQ) FLUSH CAP BF75', referenceMaterialKeyword: '101299058',
+    categoryKeyword: '104299', materialType: 'component' }, connection);
+  expect(plan.materialDefinition).toMatchObject({ categoryId: 334, productCategoryId: 50, codePrefix: '104299',
+    materialType: 'component', referenceAttributes: { category_id: 334, product_category_id: 50 } });
+  expect(plan.snapshot.productCategory).toMatchObject({ id: 50, name: '行程开关' });
+});
+
+test.each([
+  ['104299', 334, 50], ['1042', 50, 50], ['1', 8, 8],
+])('standalone category %s follows the normal material form product-category relationship', async (categoryKeyword, categoryId, productCategoryId) => {
+  installActualFamilyCatalogue();
+  const plan = await resolveMaterialCreation({ name: '独立新零件', specs: 'UNKNOWN-900', categoryKeyword,
+    materialType: 'component' }, connection);
+  expect(plan.materialDefinition).toMatchObject({ categoryId, productCategoryId, materialType: 'component' });
+});
+
+test('same-category selection preserves an explicitly recorded active leaf product category', async () => {
+  installActualFamilyCatalogue();
+  database.prepare('UPDATE materials SET product_category_id=? WHERE code=?').run(173, '101299058');
+  const plan = await resolveMaterialCreation({ specs: 'K16-C1(HQ) FLUSH CAP BF75', referenceMaterialKeyword: '101299058',
+    categoryKeyword: '101299' }, connection);
+  expect(plan.materialDefinition).toMatchObject({ categoryId: 173, productCategoryId: 173, materialType: 'component' });
+});
+
+test('same-category inheritance still rejects an inactive real product category', async () => {
+  installActualFamilyCatalogue();
+  database.exec("INSERT INTO categories(id,parent_id,name,code,level,status) VALUES(999,NULL,'停用系列','OLD',1,0)");
+  database.prepare('UPDATE materials SET product_category_id=? WHERE code=?').run(999, '101299058');
+  await expect(resolveMaterialCreation({ specs: 'K16-C1(HQ) FLUSH CAP BF75', referenceMaterialKeyword: '101299058',
+    categoryKeyword: '101299' }, connection)).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: '参考物料的产品大类不存在或已停用，请先维护基础资料' });
 });
 
 test('disabled and soft-deleted explicit categories are rejected instead of inventing an ID', async () => {

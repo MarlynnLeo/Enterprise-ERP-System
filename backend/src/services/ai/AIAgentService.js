@@ -32,6 +32,7 @@ const {
   isExplicitMutationRequest,
 } = require('./aiMaterialCreateIntent');
 const { resolveMaterialCreationRoute, markTrustedCloneContinuation } = require('./AIMaterialCreationRouter');
+const materialRequestPlanner = require('./AIMaterialRequestPlanner');
 const normalizedMutationResults = new WeakMap();
 const { mapKeysToCamel } = require('../../utils/fieldMap');
 const { normalizeId } = require('../../utils/safeParseId');
@@ -50,6 +51,7 @@ const { getStatusLabel } = require('../../constants/purchaseConstants');
 const MAX_TOOL_CALLS = 4;
 const MAX_MATERIAL_TOOL_CALLS = 6;
 const MAX_MATERIAL_PLANNING_ROUNDS = 2;
+const MAX_SEMANTIC_MATERIAL_TOOL_CALLS = 12;
 const MATERIAL_CREATION_WRITE_BUDGET_MS = 5000;
 const MAX_BOM_TOOL_CALLS = 10;
 const BOM_EDIT_TOOLS = new Set([
@@ -94,13 +96,11 @@ const failure = (message, code = 'VALIDATION_ERROR', extra = {}) => ({
 const validationError = (message) =>
   Object.assign(new Error(message), { code: 'VALIDATION_ERROR', statusCode: 400 });
 
-const plannedToolArguments = (name, args, request) =>
-  preserveMaterialCreationArguments(
-    name,
-    normalizeToolArguments(name, args),
-    request?.userPrompt,
-    request?.history
-  );
+const plannedToolArguments = (name, args, request) => {
+  const normalized = normalizeToolArguments(name, args);
+  return materialRequestPlanner.preserveSemanticMaterialArguments(name, normalized, request) ??
+    preserveMaterialCreationArguments(name, normalized, request?.userPrompt, request?.history);
+};
 
 function getAuthenticatedUser(req) {
   const rawUser = req?.user || (req?.id || req?.userId ? req : null);
@@ -279,6 +279,13 @@ const readTool = (description, permission, modulePath, method, query, toolType, 
 const productFields = { productKeyword: textField('准确产品编码') };
 
 const TOOLS = Object.freeze({
+  prepare_material_creation: {
+    description: '先理解当前新增物料需求并读取真实参考候选，不执行写入。支持口语、型号后缀/片段变更、五类物料和三种来源；调用后根据真实候选继续create_material或clone_material_and_bom。只问流程、查资料、引用失败或取消任务不调用。',
+    permissions: ['basedata:materials:create'],
+    fields: materialRequestPlanner.fields,
+    required: ['instructionEvidence', 'specs', 'bomAction', 'searchKeywords'],
+    execute: materialRequestPlanner.prepareMaterialCreation,
+  },
   query_product_bom_details: {
     description:
       '读取物料当前启用的BOM明细，支持成品、半成品和零部件的BOM，包含未审核草稿；默认最新版本，也可按BOM编号读取。返回真实行编码、原数量和基数，不展开或累计子BOM',
@@ -538,6 +545,8 @@ const TOOLS = Object.freeze({
     fields: {
       ...materialClassificationFields,
       newSpecs: textField('新型号规格，如 HRF-M5B-5M HD01 或 HRF-HD6P2LYBH26 YA'),
+      unitName: textField('仅用户明确要求时修改新物料计量单位；未指定时继承真实参考单位'),
+      safetyStock: { type: 'number', minimum: 0, maximum: 1000000000, description: '仅用户明确要求时设置新物料安全库存；未指定时继承参考' },
       sourceProductKeyword: textField(
         '可选参考母件编码或完整型号；未指定时按新型号自动匹配同系列已审核BOM母件'
       ),
@@ -929,6 +938,7 @@ function renderCandidateFallback(result) {
 }
 
 function renderBusinessResultFallback(results) {
+  results = results?.filter(entry => entry.tool !== 'prepare_material_creation');
   if (!Array.isArray(results) || !results.length) return '已为您查询完成，未检索到相关业务记录。';
 
   const parts = [];
@@ -1330,6 +1340,7 @@ function renderBusinessResultFallback(results) {
 }
 
 const READ_AUDIT_TABLES = Object.freeze({
+  prepare_material_creation: 'materials',
   query_product_bom_details: 'bom_masters',
   query_product_bom_material: 'materials',
   compare_product_boms: 'materials',
@@ -1416,6 +1427,8 @@ function executionEntry(tool, args, result) {
 }
 
 function executionEnvelope(results) {
+  results = results.filter(entry => entry.tool !== 'prepare_material_creation');
+  if (!results.length) return { toolUsed: null, toolArgs: null, toolResult: null };
   return {
     toolUsed: results.map((item) => item.tool).join(', '),
     toolArgs: results.length === 1 ? results[0].args : results.map((item) => item.args),
@@ -1441,6 +1454,127 @@ function untilAborted(work, signal) {
 }
 
 class AIAgentService {
+  static async continueSemanticMaterialCreation({
+    initial, messages, calls, results, executionReq, requestId, deadline, signal, progress,
+  }) {
+    const planningMessages = [
+      ...messages,
+      { role: 'assistant', content: cleanAgentReply(initial.content) || null, tool_calls: [...calls] },
+      ...results.map((entry, index) => ({
+        role: 'tool', tool_call_id: calls[index].id, content: JSON.stringify(entry.result),
+      })),
+    ];
+    let clarification = '';
+    for (let round = 0; round < 6; round += 1) {
+      if (signal.aborted) throw signal.reason;
+      if (deadline - Date.now() <= MATERIAL_CREATION_WRITE_BUDGET_MS || results.length >= MAX_SEMANTIC_MATERIAL_TOOL_CALLS)
+        break;
+      const permissions = await PermissionService.getUserPermissions(executionReq.user.id, true);
+      const targets = materialRequestPlanner.getSemanticMaterialTargets(executionReq);
+      const unprepared = materialRequestPlanner.getUnpreparedSemanticSpecs(executionReq);
+      const names = [
+        'prepare_material_creation', 'create_material', 'clone_material_and_bom',
+        'query_materials', 'query_product_bom_details',
+      ].filter(name => PermissionUtils.hasAllPermissions(permissions, TOOLS[name].permissions) &&
+        (!MUTATION_TOOLS.has(name) || targets.some(target =>
+          !target.requiresCategoryChoice &&
+          (target.bomAction === 'auto' || name === (target.bomAction === 'copy' ? 'clone_material_and_bom' : 'create_material')))));
+      if (!PermissionUtils.hasAllPermissions(permissions, TOOLS.create_material.permissions))
+        return { ...executionEnvelope(results), reply: '当前账号没有物料建档权限，未执行新增。' };
+      let response;
+      try {
+        response = await UnifiedAIClient.createChatCompletion({
+          serviceName: 'ERP Agent material understanding',
+          requestId,
+          messages: [
+            ...planningMessages,
+            {
+              role: 'system',
+              content:
+                '根据当前用户原话和已经返回的真实目录完成需求理解。服务端已核实的需求：' + JSON.stringify(targets) + '；本次尚未核验的型号：' + JSON.stringify(unprepared) + '。\n' +
+                'prepare_material_creation只查询，不表示完成。根据候选名称、真实主档类型、完整分类路径、来源、型号以及BOM选择唯一业务参考，然后实际调用create_material或clone_material_and_bom。不能按编码首位或分类祖先名称判类型，不选列表首项，不丢失口语明确指定的字段。新型号以已核实specs为准，不能退回母型号。没有指定的新编码由数据库发号。\n' +
+                '分类沿用参考时继承参考真实分类；用户在沿用后明确给出分类名称或编码时仍是指定目标分类，不能忽略。指定分类与参考分类不同不代表参考不能用于继承其它属性；目标分类必须由真实目录核验，无法唯一对应时只澄清分类。补答给出的分类编码不能误作物料参考编码。\n' +
+                '批量请求中每个新型号分别调用prepare_material_creation核验，再逐项建档；已返回成功回执的型号不能再准备或重复创建，不遗漏其他型号。\n' +
+                '用户只建档或BOM以后维护时用create_material；明确要求复制BOM时用clone_material_and_bom，任意类型均支持。普通零件/原料/包装物独立建档，普通成品/半成品由后台核对真实参考BOM。若同型号不同用途仍无法唯一选择，简洁说明需要区分的真实候选；只问缺少的业务信息，不增加执行确认。不要将查不到BOM猜成采购，也不要要求补非必填字段。\n' +
+                '上一步仅需求字段或检索条件校验失败且没有写操作时，可重新调用prepare_material_creation纠正理解。已失败、已完成或结果未知的写操作不能重试新增。最终只依据真实业务回执说明成功；停用子件保留到可信待审核草稿并说明审核前处理。',
+            },
+          ],
+          tools: names.map(toolDefinition),
+          temperature: 0.1,
+          parallelToolCalls: targets.length > 1,
+          timeoutMs: Math.min(30000, deadline - Date.now() - MATERIAL_CREATION_WRITE_BUDGET_MS),
+          retries: 0, deadline, signal,
+        });
+      } catch (error) {
+        if (signal.aborted && signal.reason?.code !== 'AI_DEADLINE_EXCEEDED') throw signal.reason;
+        logger.warn('AI物料需求理解未完成', { requestId, code: error.code });
+        break;
+      }
+      const nextCalls = Array.isArray(response.toolCalls) ? response.toolCalls : [];
+      if (!nextCalls.length) {
+        const cleaned = cleanAgentReply(response.content, false);
+        if (!hasUnverifiedBusinessWrite(cleaned)) clarification = cleaned;
+        break;
+      }
+      if (nextCalls.some(call => !names.includes(call?.function?.name)) ||
+        nextCalls.length > MAX_SEMANTIC_MATERIAL_TOOL_CALLS - results.length) break;
+      planningMessages.push({ role: 'assistant', content: cleanAgentReply(response.content) || null, tool_calls: nextCalls });
+      for (const call of nextCalls) {
+        if (signal.aborted || Date.now() >= deadline)
+          throw signal.reason || requestAbortError({ code: 'AI_DEADLINE_EXCEEDED' });
+        let args;
+        let result;
+        try {
+          args = plannedToolArguments(call.function.name, JSON.parse(call.function.arguments), executionReq);
+          result = await this.executeTool(call.function.name, args, executionReq);
+        } catch (error) {
+          if (signal.aborted) throw signal.reason;
+          result = failure(error.message, error.code || 'VALIDATION_ERROR', { ...error.extra, executed: false });
+        }
+        calls.push(call);
+        results.push(executionEntry(call.function.name, args, result));
+        if (progress) {
+          progress.calls = calls;
+          progress.activeMutation = null;
+        }
+        planningMessages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
+        if (MUTATION_TOOLS.has(call.function.name) || result.operationId) {
+          if (result.success === true && result.executed === true) {
+            materialRequestPlanner.completeSemanticMaterialTarget(executionReq, args);
+            if (materialRequestPlanner.getSemanticMaterialTargets(executionReq).length ||
+              materialRequestPlanner.getUnpreparedSemanticSpecs(executionReq).length) continue;
+          }
+          await recoverCloneReference({
+            messages, calls, results, executionReq, requestId, deadline, signal, progress,
+            executeTool: (name, input, request) => this.executeTool(name, input, request),
+          });
+          return {
+            ...executionEnvelope(results),
+            reply: await this.summarizeCommittedBusinessResults({ messages, calls, results, requestId, deadline, signal }),
+          };
+        }
+      }
+    }
+    if (results.some(entry => entry.result.executed === true)) {
+      const pending = [
+        ...materialRequestPlanner.getSemanticMaterialTargets(executionReq).map(target => target.specs),
+        ...materialRequestPlanner.getUnpreparedSemanticSpecs(executionReq),
+      ];
+      return {
+        ...executionEnvelope(results),
+        reply: await this.summarizeCommittedBusinessResults({ messages, calls, results, requestId, deadline, signal }) +
+          (pending.length ? '\n\n尚未完成的型号：' + pending.join('、') : ''),
+      };
+    }
+    return {
+      ...executionEnvelope(results),
+      reply: clarification ? '尚未创建物料。\n\n' + clarification :
+        '本次物料需求尚未完成核实，未创建物料或BOM草稿。',
+      ...(materialRequestPlanner.pendingMaterialRequest(executionReq)
+        ? { pendingMaterialRequest: materialRequestPlanner.pendingMaterialRequest(executionReq) } : {}),
+    };
+  }
+
   static async continueMaterialCreation({
     initial,
     messages,
@@ -2306,7 +2440,7 @@ class AIAgentService {
     try {
       args = plannedToolArguments(name, args, req);
     } catch (error) {
-      return failure(error.message, error.code || 'VALIDATION_ERROR', { executed: false });
+      return failure(error.message, error.code || 'VALIDATION_ERROR', { ...error.extra, executed: false });
     }
     if (!validateArguments(tool, args)) return failure('工具参数不符合要求');
     const permissions = await PermissionService.getUserPermissions(user.id, true);
@@ -2318,7 +2452,8 @@ class AIAgentService {
       if (
         typeof req?.userPrompt === 'string' &&
         !['clone_material_and_bom', 'create_material'].some((candidate) =>
-          isExplicitMutationRequest(req.userPrompt, candidate, req.history))
+          isExplicitMutationRequest(req.userPrompt, candidate, req.history)) &&
+        !materialRequestPlanner.semanticMaterialMutationRequested(req, name, args)
       )
         return failure('当前提问未要求新增物料，未执行操作', 'MUTATION_INTENT_REQUIRED', { executed: false });
       try {
@@ -2353,7 +2488,8 @@ class AIAgentService {
     if (
       MUTATION_TOOLS.has(name) &&
       typeof req?.userPrompt === 'string' &&
-      !isExplicitMutationRequest(req.userPrompt, name, req.history)
+      !isExplicitMutationRequest(req.userPrompt, name, req.history) &&
+      !materialRequestPlanner.semanticMaterialMutationRequested(req, name, args)
     )
       return failure('当前提问未要求这项变更，未执行操作', 'MUTATION_INTENT_REQUIRED', {
         executed: false,
@@ -2476,10 +2612,17 @@ class AIAgentService {
     if (activeReq?.aborted || activeReq?.res?.destroyed) ended();
     if (input.signal?.aborted) externallyAborted();
     try {
-      return await untilAborted(
+      const envelope = await untilAborted(
         this.runWithinDeadline({ ...input, deadline, signal: controller.signal, progress }),
         controller.signal
       );
+      if (progress.materialPlanningRequest && progress.results.every(entry =>
+        !MUTATION_TOOLS.has(entry.tool) && !entry.result?.operationId)) {
+        const pending = materialRequestPlanner.pendingMaterialRequest(progress.materialPlanningRequest);
+        if (pending) envelope.pendingMaterialRequest = pending;
+        else delete envelope.pendingMaterialRequest;
+      }
+      return envelope;
     } catch (error) {
       if (
         (error?.code === 'AI_DEADLINE_EXCEEDED' || error?.code === 'ABORT_ERR') &&
@@ -2534,6 +2677,7 @@ class AIAgentService {
     history = [],
     bomConversationContext = null,
     cloneCandidateContinuation = null,
+    materialRequestContinuation = null,
     req,
     request,
     deadline,
@@ -2615,6 +2759,8 @@ class AIAgentService {
       },
     };
     if (continuedClone) markTrustedCloneContinuation(executionReq);
+    materialRequestPlanner.beginMaterialModelPlanning(executionReq, materialRequestContinuation);
+    if (progress) progress.materialPlanningRequest = executionReq;
     const tools = Object.entries(TOOLS)
       .filter(
         ([name, tool]) =>
@@ -2630,6 +2776,8 @@ class AIAgentService {
         content:
           '你是ERP智能业务助手。业务事实通过当前账号授权的查询工具获取；用户明确要求变更时直接调用对应写工具完成操作，不增加额外确认步骤。以工具返回的真实执行结果回答，禁止编造成功。\n' +
           '普通问候、感谢、自我介绍和业务流程解释使用简洁自然回复；历史已创建的编码或BOM不代表当前用户要求再次写入。\n' +
+          '用户要新增物料时先调用prepare_material_creation，用语义理解原话而不是要求固定句式。用户说开料号、做一款新型号、沿原型号加后缀、买来的零件或自己生产的物料，都按实际需求提取完整字段。通过该只读工具获取当前授权范围的真实候选后再执行建档。只询问流程、查询资料、取消、引用旧失败、感谢或已完成任务不准备新档案。\n' +
+          '分类沿用参考表示继承参考的真实分类；沿用后明确给出的分类名称或编码仍是用户指定目标，保留该要求并核对真实分类，不能静默退回参考分类。分类含糊时只问分类，续答中的分类选择不替换原物料参考。\n' +
           `当前业务日期为${currentDateString()}。采购订单逾期可用query_purchase_orders的overdue=true筛选；asOfDate仅在用户指定核对截止日时填写，startDate/endDate表示下单日期，不能代替交期。根据statistics和overdueSummary核对全部范围，区分未交足、已交足待检验/入库、未设置交期，不能凭第一页判断有没有逾期。明确查看某张订单的物料明细时可按准确订单号查询并设includeItems=true。\n` +
           '查询库存时，用户明确提供完整物料编码则使用query_inventory_stock的materialCode参数，保留全部字符和前导零；keyword用于名称、型号或编码片段搜索。不要把编码前缀相同的其它物料合并到指定编码的库存。\n' +
           '物料和BOM写入必须指定唯一目标编码或完整型号；缺少目标或存在候选歧义时说明所缺信息，禁止猜测或选择全库最近记录。\n' +
@@ -2651,6 +2799,15 @@ class AIAgentService {
               content: `用户明确指定的新增字段如下，必须逐项保留完整值；这些字段只约束你的工具计划，不代表操作已执行：${JSON.stringify(creationConstraints)}`,
             },
           ]
+        : []),
+      ...(materialRequestPlanner.getMaterialRequestDialogue(executionReq)
+        ? [{
+            role: 'system',
+            content: '服务器已核验的当前用户未完成物料需求：' +
+              JSON.stringify(materialRequestPlanner.getMaterialRequestDialogue(executionReq)) +
+              '。当前本句原话为：' + JSON.stringify(actualUserPrompt) +
+              '。本句若在补充参考编码、来源、类型或字段，请继续用prepare_material_creation保留原完整型号与未改字段；instructionEvidence引用本句短答，不能填旧任务原话。改变来源或类型时填materialSourceEvidence或materialTypeEvidence引用本句；其他补答不修改原单位、库存和BOM要求。当前原话的明确修正优先。这里没有任何已提交或结果未知的写入。只问查询、解释、感谢或取消时不建立新物料。',
+          }]
         : []),
       ...history.map(({ role, content }) => ({ role, content })),
       ...(continuedClone
@@ -2679,6 +2836,9 @@ class AIAgentService {
       requestId,
       messages,
       tools,
+      ...(creationRequested && tools.some(tool => tool.function.name === 'prepare_material_creation')
+        ? { toolChoice: { type: 'function', function: { name: 'prepare_material_creation' } }, parallelToolCalls: creationConstraints.length > 1 }
+        : {}),
       temperature: 0.1,
       timeoutMs: Math.min(45000, deadline - Date.now()),
       retries: 2,
@@ -2732,11 +2892,14 @@ class AIAgentService {
       return {
         reply,
         toolUsed: null,
+        ...(materialRequestPlanner.pendingMaterialRequest(executionReq)
+          ? { pendingMaterialRequest: materialRequestPlanner.pendingMaterialRequest(executionReq) } : {}),
       };
     }
     if (
       requestedMutationNames.length &&
-      requestedMutationNames.every((name) => BOM_EDIT_TOOLS.has(name))
+      requestedMutationNames.every((name) => BOM_EDIT_TOOLS.has(name)) &&
+      !calls.some(call => call.function.name === 'prepare_material_creation')
     ) {
       return this.runBomEditing({
         initial,
@@ -2787,6 +2950,11 @@ class AIAgentService {
       results.push(executionEntry(call.function.name, args, result));
       if (progress) progress.activeMutation = null;
     }
+    if (calls.some(call => call.function.name === 'prepare_material_creation') &&
+      !results.some(entry => MUTATION_TOOLS.has(entry.tool) || entry.result.operationId))
+      return this.continueSemanticMaterialCreation({
+        initial, messages, calls, results, executionReq, requestId, deadline, signal, progress,
+      });
     await recoverCloneReference({
       messages,
       calls,
