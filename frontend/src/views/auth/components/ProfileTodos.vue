@@ -796,7 +796,7 @@ const batchActions = [
   margin: 0;
   color: var(--el-text-color-primary);
   font-size: 16px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .todo-heading p {

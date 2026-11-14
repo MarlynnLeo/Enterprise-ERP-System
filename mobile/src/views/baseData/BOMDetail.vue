@@ -270,7 +270,7 @@
 
   .hero-title {
     font-size: 1.0625rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
     line-height: 1.4;
     word-break: break-all;
@@ -308,7 +308,7 @@
 
   .card-title {
     font-size: 0.875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
   }
 
@@ -346,7 +346,7 @@
 
     &.highlight {
       color: var(--color-primary, #3b82f6);
-      font-weight: 700;
+      font-weight: 600;
     }
   }
 
@@ -370,7 +370,7 @@
 
   .section-title {
     font-size: 0.9375rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
   }
 
@@ -436,7 +436,9 @@
     background: var(--surface-border, #e5e7eb);
     color: var(--text-secondary);
     font-size: 0.6875rem;
-    font-weight: 700;
+    font-weight: 600;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     border-radius: 50%;
     flex-shrink: 0;
   }
@@ -495,7 +497,9 @@
 
     &.usage {
       color: var(--color-primary, #3b82f6);
-      font-weight: 700;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       font-size: 0.875rem;
     }
 

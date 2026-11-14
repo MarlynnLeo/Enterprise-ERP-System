@@ -190,7 +190,7 @@ const getActivityCategoryName = (category) => {
 
 .header-title {
   font-size: 16px;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--color-text-primary);
 }
 

@@ -17,8 +17,12 @@ const {
   isPurchasedSource,
   scoreMaterialCreationReference,
 } = require('./AIMaterialProcurementPolicy');
+const { MATERIAL_ROUTER_COLUMNS } = require('./aiSqlColumns');
 const trustedCloneContinuations = new WeakSet();
-const { getSemanticMaterialTarget, isGroundedMaterialReference } = require('./AIMaterialRequestPlanner');
+const {
+  getSemanticMaterialTarget,
+  isGroundedMaterialReference,
+} = require('./AIMaterialRequestPlanner');
 
 // Only the agent's verified server-side continuation can mark this request.
 // An imported or JSON-supplied flag does not carry this brand.
@@ -37,10 +41,22 @@ function creationArgs(name, args) {
       ? { name: clone ? args.newName : args.name }
       : {}),
     ...((clone ? args.sourceProductKeyword : args.referenceMaterialKeyword) !== undefined
-      ? { referenceMaterialKeyword: clone ? args.sourceProductKeyword : args.referenceMaterialKeyword }
+      ? {
+          referenceMaterialKeyword: clone
+            ? args.sourceProductKeyword
+            : args.referenceMaterialKeyword,
+        }
       : {}),
     ...Object.fromEntries(
-      ['materialType', 'categoryKeyword', 'managerKeyword', 'materialSourceType', 'materialSource', 'unitName', 'safetyStock']
+      [
+        'materialType',
+        'categoryKeyword',
+        'managerKeyword',
+        'materialSourceType',
+        'materialSource',
+        'unitName',
+        'safetyStock',
+      ]
         .filter((field) => args[field] !== undefined)
         .map((field) => [field, args[field]])
     ),
@@ -57,7 +73,17 @@ function toolArgs(name, input, original) {
       ? { sourceProductKeyword: input.referenceMaterialKeyword }
       : {}),
     ...Object.fromEntries(
-      ['materialType', 'categoryKeyword', 'managerKeyword', 'materialSourceType', 'materialSource', 'customMaterialKeyword', 'customQuantity', 'unitName', 'safetyStock']
+      [
+        'materialType',
+        'categoryKeyword',
+        'managerKeyword',
+        'materialSourceType',
+        'materialSource',
+        'customMaterialKeyword',
+        'customQuantity',
+        'unitName',
+        'safetyStock',
+      ]
         .filter((field) => (input[field] ?? original[field]) !== undefined)
         .map((field) => [field, input[field] ?? original[field]])
     ),
@@ -70,11 +96,13 @@ async function resolveMaterialCreationRoute(name, args, context) {
   if (typeof request.userPrompt !== 'string') return { name, args };
   const input = creationArgs(name, args);
   const semanticTarget = getSemanticMaterialTarget(request, input.specs);
-  const intent = semanticTarget ? {
-    bomAction: semanticTarget.bomAction,
-    materialType: semanticTarget.fields.materialType,
-    materialSourceType: semanticTarget.fields.materialSourceType,
-  } : getMaterialCreationIntent(request.userPrompt, request.history || context.history);
+  const intent = semanticTarget
+    ? {
+        bomAction: semanticTarget.bomAction,
+        materialType: semanticTarget.fields.materialType,
+        materialSourceType: semanticTarget.fields.materialSourceType,
+      }
+    : getMaterialCreationIntent(request.userPrompt, request.history || context.history);
   const choices = getMaterialCreationToolChoices(intent);
   if (choices.length === 1)
     return { name: choices[0], args: toolArgs(choices[0], input, args), intent };
@@ -88,7 +116,9 @@ async function resolveMaterialCreationRoute(name, args, context) {
   const connection = context.connection || pool;
   const constraints = getMaterialCreationConstraints(request.userPrompt, request.history);
   const requested = constraints.find((row) => row.specs === input.specs);
-  const explicitlyReferenced = Boolean(semanticTarget?.explicitReference || requested?.referenceMaterialKeyword);
+  const explicitlyReferenced = Boolean(
+    semanticTarget?.explicitReference || requested?.referenceMaterialKeyword
+  );
   let references;
   let ambiguity;
   try {
@@ -100,55 +130,91 @@ async function resolveMaterialCreationRoute(name, args, context) {
   } catch (error) {
     if (error.code !== 'AMBIGUOUS_MATERIAL' || !error.extra?.candidates?.length) throw error;
     ambiguity = error;
-    const ids = error.extra.candidates.map((row) => normalizeId(row.id)).filter((id) => id !== null);
+    const ids = error.extra.candidates
+      .map((row) => normalizeId(row.id))
+      .filter((id) => id !== null);
     const [rows] = await connection.query(
-      'SELECT * FROM materials WHERE id IN (?) ORDER BY id',
+      `SELECT ${MATERIAL_ROUTER_COLUMNS} FROM materials WHERE id IN (?) ORDER BY id`,
       [ids]
     );
     references = rows;
   }
   if (!references.length)
     return { name: 'create_material', args: toolArgs('create_material', input, args), intent };
-  const sources = await loadMaterialSources(connection, references.map((row) => row.material_source_id));
+  const sources = await loadMaterialSources(
+    connection,
+    references.map((row) => row.material_source_id)
+  );
   const bySource = new Map(sources.map((row) => [Number(row.id), row]));
-  if (!explicitlyReferenced && input.referenceMaterialKeyword &&
-    !isGroundedMaterialReference(request, input.specs, input.referenceMaterialKeyword)) {
-    if (references.some((row) =>
-      scoreMaterialCreationReference(input.specs, row, bySource.get(Number(row.material_source_id))) < 0))
+  if (
+    !explicitlyReferenced &&
+    input.referenceMaterialKeyword &&
+    !isGroundedMaterialReference(request, input.specs, input.referenceMaterialKeyword)
+  ) {
+    if (
+      references.some(
+        (row) =>
+          scoreMaterialCreationReference(
+            input.specs,
+            row,
+            bySource.get(Number(row.material_source_id))
+          ) < 0
+      )
+    )
       throw operationError(
         '所选参考物料与目标型号无法核实，请使用真实同系列参考或明确指定参考编码',
         400,
         'MATERIAL_REFERENCE_MISMATCH'
       );
   }
-  const needsBomRead = references.some((row) =>
-    !['component', 'raw_material', 'packaging'].includes(normalizeMaterialType(row.material_type)) &&
-    !isPurchasedSource(bySource.get(Number(row.material_source_id)))
+  const needsBomRead = references.some(
+    (row) =>
+      !['component', 'raw_material', 'packaging'].includes(
+        normalizeMaterialType(row.material_type)
+      ) && !isPurchasedSource(bySource.get(Number(row.material_source_id)))
   );
   const boms = needsBomRead
-    ? await BomExplosionService.getLatestApprovedBomMap(references.map((row) => Number(row.id)), connection)
+    ? await BomExplosionService.getLatestApprovedBomMap(
+        references.map((row) => Number(row.id)),
+        connection
+      )
     : new Map();
-  if (needsBomRead && explicitlyReferenced && references.length === 1 && !boms.has(Number(references[0].id))) {
+  if (
+    needsBomRead &&
+    explicitlyReferenced &&
+    references.length === 1 &&
+    !boms.has(Number(references[0].id))
+  ) {
     const [drafts] = await connection.query(
       'SELECT id, product_id, version, status, approved_by FROM bom_masters ' +
-      'WHERE product_id = ? AND status = 1 AND deleted_at IS NULL ' +
-      'ORDER BY id DESC LIMIT 1',
+        'WHERE product_id = ? AND status = 1 AND deleted_at IS NULL ' +
+        'ORDER BY id DESC LIMIT 1',
       [references[0].id]
     );
     if (drafts.length) boms.set(Number(references[0].id), drafts[0]);
   }
-  const selected = references.map((row) => selectMaterialCreationTool(intent, {
-    materialType: row.material_type,
-    hasBom: boms.has(Number(row.id)),
-    purchased: isPurchasedSource(bySource.get(Number(row.material_source_id))),
-  }));
+  const selected = references.map((row) =>
+    selectMaterialCreationTool(intent, {
+      materialType: row.material_type,
+      hasBom: boms.has(Number(row.id)),
+      purchased: isPurchasedSource(bySource.get(Number(row.material_source_id))),
+    })
+  );
   if (new Set(selected).size !== 1 || (ambiguity && selected[0] !== 'clone_material_and_bom'))
-    throw ambiguity || operationError('参考物料类型或BOM用途不唯一，请指定参考编码', 400, 'AMBIGUOUS_MATERIAL');
+    throw (
+      ambiguity ||
+      operationError('参考物料类型或BOM用途不唯一，请指定参考编码', 400, 'AMBIGUOUS_MATERIAL')
+    );
   const targetName = selected[0];
   // Leave a manufacturing ambiguity to the established BOM resolver, which
   // can return its audited engineering candidate-selection receipt.
   if (ambiguity)
-    return { name: targetName, args: toolArgs(targetName, input, args), archiveArgs: input, intent };
+    return {
+      name: targetName,
+      args: toolArgs(targetName, input, args),
+      archiveArgs: input,
+      intent,
+    };
   const reference = references[0];
   input.referenceMaterialKeyword = reference.code;
   return {

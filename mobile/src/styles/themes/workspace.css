@@ -1,49 +1,49 @@
 /**
- * 经典主题，与桌面端保持一致的浅色配色。
+ * 暖调工程纸张经典主题，与桌面端保持一致的温暖精准工业配色。
  */
 
 :root,
 :root[data-theme='workspace'] {
-  --bg-primary: #f6f8fa;
-  --bg-secondary: #ffffff;
-  --bg-tertiary: #f1f5f9;
-  --bg-header: #ffffff;
+  --bg-primary: #F7F4EE;
+  --bg-secondary: #FDFBF7;
+  --bg-tertiary: #EFE9DF;
+  --bg-header: #FDFBF7;
 
-  --border-subtle: #e2e8f0;
-  --surface-hover: #f1f5f9;
+  --border-subtle: #DFD8CC;
+  --surface-hover: #E7E0D3;
   --surface-active: var(--color-primary-bg);
 
-  --surface-elevated: #ffffff;
+  --surface-elevated: #FDFBF7;
   --surface-elevated-hover: var(--surface-hover);
   --surface-elevated-active: var(--surface-active);
   --surface-border: var(--border-subtle);
-  --surface-border-hover: #cbd5e1;
+  --surface-border-hover: #C9C0B1;
 
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-tertiary: #64748b;
-  --text-disabled: #94a3b8;
-  --text-on-dark: #ffffff;
-  --text-on-dark-secondary: rgba(255, 255, 255, 0.85);
+  --text-primary: #1F1B16;
+  --text-secondary: #5E554A;
+  --text-tertiary: #6E655A;
+  --text-disabled: #9E9487;
+  --text-on-dark: #F7F4EE;
+  --text-on-dark-secondary: rgba(247, 244, 238, 0.85);
 
-  --color-primary: #2563eb;
-  --color-primary-bg: #e9effd;
-  --color-success: #059669;
-  --color-success-bg: #ecfdf5;
-  --color-warning: #d97706;
-  --color-warning-bg: #fffbeb;
-  --color-error: #dc2626;
-  --color-error-bg: #fef2f2;
-  --color-info: #475569;
-  --color-info-bg: #f1f5f9;
-  --color-accent: #2563eb;
+  --color-primary: #2563EB;
+  --color-primary-bg: #E9EFFD;
+  --color-success: #047857;
+  --color-success-bg: #ECFDF5;
+  --color-warning: #B45309;
+  --color-warning-bg: #FFFBEB;
+  --color-error: #DC2626;
+  --color-error-bg: #FEF2F2;
+  --color-info: #5E554A;
+  --color-info-bg: #EFE9DF;
+  --color-accent: #B45309;
 
-  --module-blue: #2563eb;
-  --module-green: #059669;
-  --module-red: #dc2626;
-  --module-orange: #d97706;
-  --module-purple: #7c3aed;
-  --module-yellow: #f59e0b;
+  --module-blue: #2563EB;
+  --module-green: #047857;
+  --module-red: #DC2626;
+  --module-orange: #C2410C;
+  --module-purple: #4F46E5;
+  --module-yellow: #B45309;
 
   --shadow-sm: none;
   --shadow-md: none;
@@ -65,9 +65,7 @@
   --van-cell-background: var(--bg-secondary);
   --van-nav-bar-background: var(--bg-header);
   --van-nav-bar-title-text-color: var(--text-primary);
-  --van-nav-bar-icon-color: var(--color-primary);
   --van-tabbar-background: var(--bg-header);
-  --van-tabbar-item-active-color: var(--color-primary);
   --van-tabbar-item-text-color: var(--text-secondary);
   --van-border-color: var(--border-subtle);
 }

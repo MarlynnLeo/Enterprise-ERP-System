@@ -188,10 +188,10 @@
   margin-right: 5px;
 }
 .board-danger-soft {
-  background: linear-gradient(135deg, var(--el-color-danger-light-9) 0%, var(--color-bg-base) 100%);
+  background: var(--el-color-danger-light-9);
 }
 .board-success-soft {
-  background: linear-gradient(135deg, var(--el-color-success-light-9) 0%, var(--color-bg-base) 100%);
+  background: var(--el-color-success-light-9);
 }
 .board-border {
   border: 2px solid var(--color-border-lighter, var(--el-border-color-lighter));
@@ -799,7 +799,7 @@
 .selected-link-box {
   margin-top: 12px;
   padding: 8px 12px;
-  background: var(--color-success-light-9, color-mix(in srgb, var(--color-success) 8%, transparent));
+  background: var(--color-success-light, color-mix(in srgb, var(--color-success) 8%, transparent));
   border-radius: var(--radius-sm, 4px);
 }
 .h-full {

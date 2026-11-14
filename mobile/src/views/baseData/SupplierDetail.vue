@@ -116,7 +116,7 @@
   }
   .supplier-name {
     font-size: 1.25rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--van-text-color);
     margin-bottom: 4px;
   }

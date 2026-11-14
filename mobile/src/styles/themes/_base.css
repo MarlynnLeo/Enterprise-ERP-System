@@ -7,20 +7,20 @@
 :root {
   /* Typography */
   --font-ui:
-    'Microsoft YaHei', '微软雅黑', 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB',
-    'Noto Sans CJK SC', 'Noto Sans SC', sans-serif;
+    'Inter', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC',
+    'Hiragino Sans GB', 'Noto Sans SC', sans-serif;
   --font-sans: var(--font-ui);
-  --font-mono: var(--font-ui);
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, 'SFMono-Regular', monospace;
   --font-display: var(--font-ui);
   --van-base-font: var(--font-ui);
-  --van-price-font: var(--font-ui);
+  --van-price-font: var(--font-mono);
 
-  /* Radius */
+  /* Radius (4px 栅格嵌套微圆角) */
   --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.5rem;
-  --radius-2xl: 0.5rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
   --radius-full: 9999px;
   --radius-round: 9999px; /* PC 端别名兼容 */
 
@@ -35,7 +35,7 @@
   /* Motion */
   --transition-fast: 0.15s ease;
   --transition-base: 0.2s ease;
-  --transition-slow: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-slow: 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Enterprise semantic palette. Component styles should reference these tokens. */
   --color-on-primary: #ffffff;
@@ -131,6 +131,31 @@
   --module-red-light: var(--ds-red-bg);
   --module-yellow-light: var(--ds-yellow-bg);
   --module-orange-light: var(--ds-orange-bg);
+  /* 语义与色板文本兜底（运行时由 useTheme 计算对比度后动态增强） */
+  --ds-blue-text: var(--color-info-text);
+  --ds-indigo-text: var(--color-primary-text);
+  --ds-cyan-text: var(--color-info-text);
+  --ds-purple-text: var(--ds-purple);
+  --ds-green-text: var(--color-success-text);
+  --ds-red-text: var(--color-error-text);
+  --ds-yellow-text: var(--color-warning-text);
+  --ds-teal-text: var(--color-success-text);
+  --ds-orange-text: var(--color-warning-text);
+  --ds-pink-text: #be185d;
+  --ds-gray-text: var(--text-secondary);
+  --ds-slate-text: var(--text-primary);
+  --module-blue-text: var(--ds-blue-text);
+  --module-indigo-text: var(--ds-indigo-text);
+  --module-cyan-text: var(--ds-cyan-text);
+  --module-purple-text: var(--ds-purple-text);
+  --module-green-text: var(--ds-green-text);
+  --module-red-text: var(--ds-red-text);
+  --module-yellow-text: var(--ds-yellow-text);
+  --module-teal-text: var(--ds-teal-text);
+  --module-orange-text: var(--ds-orange-text);
+  --module-pink-text: var(--ds-pink-text);
+  --module-gray-text: var(--ds-gray-text);
+  --module-slate-text: var(--ds-slate-text);
   --border-light: var(--surface-border);
   --bg-black: #000000;
 }
@@ -172,7 +197,7 @@
   scrollbar-width: none;
 }
 .hover-scale:active {
-  transform: scale(0.95);
+  opacity: 0.85;
 }
 
 .text-primary {

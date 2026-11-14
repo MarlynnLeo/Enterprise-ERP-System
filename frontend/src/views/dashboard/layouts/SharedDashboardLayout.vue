@@ -182,16 +182,16 @@ const {
   align-items: center !important;
   justify-content: center !important;
   text-align: left !important;
-  padding: 15px !important;
-  height: 90px !important;
+  padding: 16px !important;
+  height: 92px !important;
   background: var(--color-bg-base) !important;
-  border: 1px solid var(--color-border-lighter) !important;
-  border-radius: 10px !important;
-  box-shadow: 0 2px 12px 0 color-mix(in srgb, var(--ds-black) 5%, transparent);
-  transition: border-color var(--transition-base) ease, background-color var(--transition-base) ease;
+  border: 1px solid var(--color-border-base) !important;
+  border-radius: 8px !important;
+  box-shadow: none;
+  transition: border-color var(--transition-base) var(--transition-timing), background-color var(--transition-base) var(--transition-timing);
 }
 .stat-card:hover {
-  border-color: var(--color-border-light) !important;
+  border-color: var(--color-border-darker) !important;
   background: var(--color-bg-section) !important;
 }
 /* 统计卡片加载状态 */
@@ -204,12 +204,15 @@ const {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ds-white) 30%, transparent), transparent);
+  background: var(--color-bg-light);
+  opacity: 0.45;
 }
-/* 数字动画效果 */
+/* 数字显示 */
 .animated-number {
   display: inline-block;
-  transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease, box-shadow 0.3s ease, opacity 0.3s ease, transform 0.3s ease;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
+  transition: color var(--transition-fast) var(--transition-timing);
 }
 /* 数据就绪标记：静态显示，避免首页空闲时持续绘制。 */
 .update-indicator {
@@ -273,43 +276,43 @@ const {
 /* 通用头像样式（用于排行榜等其他地方） */
 .avatar {
   position: relative;
-  width: 50px;
-  height: 50px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   object-fit: cover;
-  border: 2px solid color-mix(in srgb, var(--ds-blue) 30%, transparent);
-  box-shadow: 0 0 15px color-mix(in srgb, var(--ds-blue) 40%, transparent);
+  border: 1px solid var(--color-border-base);
+  box-shadow: none;
   z-index: 1;
-  transition: background-color var(--transition-base) ease, border-color var(--transition-base) ease, color var(--transition-base) ease, box-shadow var(--transition-base) ease, opacity var(--transition-base) ease, transform var(--transition-base) ease;
+  transition: border-color var(--transition-base) var(--transition-timing);
 }
 /* 公共容器基础样式 - 统一卡片风格 */
 .chart-container,
 .calendar-wrapper {
   background: var(--color-bg-base);
-  border-radius: 10px;
-  box-shadow: 0 2px 12px 0 color-mix(in srgb, var(--ds-black) 5%, transparent);
+  border-radius: 8px;
+  box-shadow: none;
   margin-bottom: var(--spacing-lg);
   overflow: hidden;
-  border: 1px solid var(--color-border-lighter);
+  border: 1px solid var(--color-border-base);
   height: 380px;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  transition: background-color var(--transition-base) ease, border-color var(--transition-base) ease, color var(--transition-base) ease, box-shadow var(--transition-base) ease, opacity var(--transition-base) ease, transform var(--transition-base) ease;
+  transition: border-color var(--transition-base) var(--transition-timing);
 }
 /* 卡片悬停效果 */
 .chart-container:hover,
 .calendar-wrapper:hover {
-  box-shadow: 0 4px 16px 0 color-mix(in srgb, var(--ds-black) 10%, transparent);
-  border-color: var(--color-border-light);
+  box-shadow: none;
+  border-color: var(--color-border-darker);
 }
 /* 空头像样式 */
 .empty-avatar {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, var(--color-bg-hover) 0%, var(--color-border-light) 100%);
-  border: 2px dashed var(--color-border-base);
+  background: var(--color-bg-section);
+  border: 1px dashed var(--color-border-darker);
 }
 /* 图表样式（特殊配置已在公共样式中） */
 .chart-header {
@@ -427,9 +430,9 @@ const {
   box-shadow: var(--theme-feature-card-shadow);
 }
 .day-number.has-events {
-  background: linear-gradient(135deg, var(--module-red) 0%, var(--ds-orange-strong) 100%);
+  background: var(--color-warning);
   color: var(--color-on-primary);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--module-red) 30%, transparent);
+  box-shadow: none;
 }
 .day-number.has-events::after {
   content: '';
@@ -452,49 +455,34 @@ const {
 /* 滚动指示器样式 */
 .scroll-indicator {
   position: absolute;
-  bottom: 10px;
+  bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
-  background: color-mix(in srgb, var(--color-primary) 90%, transparent);
-  color: var(--color-on-primary);
+  background: var(--color-text-primary);
+  color: var(--color-bg-base);
   padding: 8px 16px;
-  border-radius: 20px;
+  border-radius: var(--radius-md);
   font-size: 12px;
   display: flex;
   align-items: center;
   gap: 6px;
-  animation: bounce 2s infinite;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--ds-black) 15%, transparent);
   z-index: 10;
   cursor: pointer;
-  transition: background-color var(--transition-base) ease, border-color var(--transition-base) ease, color var(--transition-base) ease, box-shadow var(--transition-base) ease, opacity var(--transition-base) ease, transform var(--transition-base) ease;
+  transition: background-color var(--transition-base) var(--transition-timing), color var(--transition-base) var(--transition-timing);
   user-select: none;
 }
 .scroll-indicator:hover {
-  background: color-mix(in srgb, var(--color-primary) 100%, transparent);
+  background: var(--color-primary);
   transform: translateX(-50%);
-  box-shadow: 0 6px 16px color-mix(in srgb, var(--ds-black) 20%, transparent);
 }
 .scroll-indicator i {
   font-size: 14px;
 }
-@keyframes bounce {
-  0%, 20%, 50%, 80%, 100% {
-    transform: translateX(-50%) translateY(0);
-  }
-  40% {
-    transform: translateX(-50%) translateY(-5px);
-  }
-  60% {
-    transform: translateX(-50%) translateY(-3px);
-  }
-}
 /* 数据源样式 */
 .data-source {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--color-text-secondary);
-  font-weight: normal;
+  font-weight: 400;
 }
 .ranking-container {
   overflow: hidden;
@@ -505,13 +493,13 @@ const {
   font-weight: 600;
   color: var(--color-text-regular);
   margin-bottom: 12px;
-  padding-left: 10px;
+  padding-left: 12px;
   border-left: 3px solid var(--color-primary);
 }
 /* 分节分隔线 */
 .section-divider {
   height: 1px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--color-primary) 20%, transparent) 0%, transparent 100%);
+  background: var(--color-border-base);
   margin: 20px 0;
 }
 </style>

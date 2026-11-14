@@ -17,7 +17,7 @@
           <img v-if="form.avatar" :src="form.avatar" alt="用户头像" class="avatar-img" @error="handleAvatarError" />
           <Icon v-else name="user-o" size="40" color="var(--text-tertiary)" />
           <div class="avatar-overlay">
-            <Icon name="camera-o" size="20" color="#fff" />
+            <Icon name="camera-o" size="20" color="var(--text-on-dark)" />
           </div>
         </div>
         <div class="avatar-hint">{{ uploading ? '头像上传中...' : '点击更换头像，上传后立即生效' }}</div>

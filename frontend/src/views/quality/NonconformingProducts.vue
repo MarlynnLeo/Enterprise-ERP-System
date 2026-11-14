@@ -725,19 +725,11 @@ const handleDelete = async (row) => {
   }
 }
 import {
-  getNonconformingSeverityText,
-  getNonconformingSeverityColor,
   getNonconformingStatusText,
   getNonconformingStatusColor
 } from '@/constants/systemConstants'
 
 // Helper functions (统一调用配置中心)
-const _getSeverityType = (severity) => {
-  return getNonconformingSeverityColor(severity)
-}
-const _getSeverityLabel = (severity) => {
-  return getNonconformingSeverityText(severity)
-}
 const getDispositionLabel = (disposition) => {
   const labels = {
     return: '退货',

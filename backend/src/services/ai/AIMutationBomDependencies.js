@@ -2,10 +2,14 @@ const BomExplosionService = require('../BomExplosionService');
 const { operationError } = require('../../utils/operationIdentity');
 const { parseBomQuantity } = require('../../utils/bomQuantity');
 const { matchInheritedInactiveMaterial } = require('../../utils/bomDraftInheritance');
+const {
+  BOM_COLUMNS,
+  BOM_DETAIL_CORE_COLUMNS,
+  UNIT_FULL_COLUMNS,
+  queryBomMaterials,
+} = require('./aiSqlColumns');
 
 const MAX_DEPTH = 20;
-const BOM_COLUMNS =
-  'id, product_id, version, status, remark, created_at, created_by, updated_at, updated_by, attachment, approved_by, approved_at, deleted_at';
 const validId = (value) => {
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
@@ -59,9 +63,7 @@ async function loadWriteDependencies(
     const ids = uniqueIds(lines.map((line) => line.material_id));
     const missing = ids.filter((id) => !materials.has(id));
     if (missing.length) {
-      const [rows] = await db.query('SELECT * FROM materials WHERE id IN (?) ORDER BY id', [
-        missing,
-      ]);
+      const [rows] = await queryBomMaterials(db, missing);
       for (const row of rows) materials.set(Number(row.id), row);
     }
     for (const id of ids) {
@@ -127,14 +129,14 @@ async function loadWriteDependencies(
   async function fallbackUnit() {
     if (defaultUnit !== undefined) return defaultUnit;
     const [preferred] = await db.query(
-      `SELECT * FROM units WHERE status = 1 AND deleted_at IS NULL
+      `SELECT ${UNIT_FULL_COLUMNS} FROM units WHERE status = 1 AND deleted_at IS NULL
        AND (name IN ('个', 'PCS', 'pcs', '只', '件') OR code IN ('PCS', 'EA', 'PC'))
        ORDER BY id ASC LIMIT 1`
     );
     if (preferred.length) defaultUnit = preferred[0];
     else {
       const [any] = await db.query(
-        'SELECT * FROM units WHERE status = 1 AND deleted_at IS NULL ORDER BY id ASC LIMIT 1'
+        `SELECT ${UNIT_FULL_COLUMNS} FROM units WHERE status = 1 AND deleted_at IS NULL ORDER BY id ASC LIMIT 1`
       );
       defaultUnit = any[0] || null;
     }
@@ -154,7 +156,10 @@ async function loadWriteDependencies(
     }
     const missing = uniqueIds(resolved).filter((id) => !units.has(id));
     if (missing.length) {
-      const [rows] = await db.query('SELECT * FROM units WHERE id IN (?) ORDER BY id', [missing]);
+      const [rows] = await db.query(
+        `SELECT ${UNIT_FULL_COLUMNS} FROM units WHERE id IN (?) ORDER BY id`,
+        [missing]
+      );
       for (const row of rows) units.set(Number(row.id), row);
     }
     for (const id of resolved) {
@@ -220,7 +225,7 @@ async function loadWriteDependencies(
       return result;
     }
     const [lines] = await db.query(
-      'SELECT * FROM bom_details WHERE bom_id = ? ORDER BY level, id',
+      `SELECT ${BOM_DETAIL_CORE_COLUMNS} FROM bom_details WHERE bom_id = ? ORDER BY level, id`,
       [bomId]
     );
     if (!lines.length) invalid('参考子BOM明细为空');

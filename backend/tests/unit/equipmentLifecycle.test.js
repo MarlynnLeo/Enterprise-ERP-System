@@ -94,8 +94,9 @@ describe('equipment record lifecycle without a database', () => {
       query: jest.fn(async (sql, values) => {
         const record = sql.includes('equipment_maintenance') ? maintenance : failure;
         if (sql.startsWith('SELECT equipment_id')) return [[{ equipment_id: 8 }]];
+        if (sql.includes('FROM equipment_maintenance') || sql.includes('FROM equipment_failure'))
+          return [[{ ...record }]];
         if (sql.startsWith('SELECT id')) return [equipment ? [equipment] : []];
-        if (sql.startsWith('SELECT *')) return [[{ ...record }]];
         if (sql.startsWith('UPDATE equipment_')) {
           const fields = sql
             .match(/SET (.+), updated_at/s)[1]

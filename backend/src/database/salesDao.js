@@ -10,6 +10,10 @@ const { financeConfig } = require('../config/financeConfig');
 const customerService = require('../services/customerService');
 const { mapKeysToSnake, formatDate } = require('../utils/fieldMap');
 const { buildWorkbenchRevision } = require('../utils/workbenchRevision');
+const {
+  SALES_ORDER_COLUMNS,
+  SALES_ORDER_ITEMS_COLUMNS,
+} = require('../utils/sales/salesSqlColumns');
 
 function customerInput(customer) {
   const data = mapKeysToSnake(customer || {});
@@ -325,11 +329,11 @@ class SalesDao {
       // The submitted line IDs were replaced by INSERTs. Return the actual
       // persisted IDs/content so the revision and editable response agree.
       const [savedOrders] = await connection.execute(
-        'SELECT * FROM sales_orders WHERE id = ? FOR UPDATE',
+        `SELECT ${SALES_ORDER_COLUMNS} FROM sales_orders WHERE id = ? FOR UPDATE`,
         [id]
       );
       const [savedItems] = await connection.execute(
-        'SELECT * FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE',
+        `SELECT ${SALES_ORDER_ITEMS_COLUMNS} FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE`,
         [id]
       );
       const savedOrder = savedOrders[0];

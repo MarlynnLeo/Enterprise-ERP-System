@@ -29,16 +29,3 @@ export const formatAmount = (amount) => {
   if (isNaN(num)) return '--'
   return num.toFixed(2)
 }
-
-/**
- * 大额数字缩写转换 (支持w/k单位)
- * @param {Number|String} num - 原始数值
- */
-export const formatUnit = (num) => {
-  const value = Number(num)
-  if (isNaN(value)) return '0'
-  if (value >= 10000) {
-    return (value / 10000).toFixed(1) + 'w'
-  }
-  return value.toString()
-}

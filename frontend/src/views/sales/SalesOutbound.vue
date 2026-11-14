@@ -1225,16 +1225,6 @@ const addOrderToOutbound = async () => {
     ElMessage.success(`已添加订单 ${order.orderNo}，包含 ${lines.length} 个待发货物料`)
   } catch (error) { ElMessage.error(getApiErrorMessage(error, '添加订单失败')) }
 }
-// 计算属性：获取唯一客户数量
-const _uniqueCustomers = computed(() => {
-  const customers = new Set()
-  outboundForm.value.relatedOrders.forEach(order => {
-    if (order.customer) {
-      customers.add(order.customer)
-    }
-  })
-  return Array.from(customers)
-})
 // 可用订单计算属性 - 实现同一客户过滤
 const availableOrders = computed(() => {
   if (!orders.value || orders.value.length === 0) {
@@ -1263,30 +1253,6 @@ const availableOrders = computed(() => {
     !outboundForm.value.relatedOrders.find(relatedOrder => relatedOrder.id === order.id)
   )
 })
-// 客户信息显示和过滤相关函数
-const _getCustomerDisplayText = () => {
-  if (outboundForm.value.relatedOrders.length === 0) {
-    return '请先添加订单'
-  } else if (outboundForm.value.relatedOrders.length === 1) {
-    return outboundForm.value.relatedOrders[0].customer
-  } else {
-    // 多订单情况，显示客户名称
-    const uniqueCustomerNames = [...new Set(outboundForm.value.relatedOrders.map(order => order.customer))]
-    if (uniqueCustomerNames.length === 1) {
-      return `${uniqueCustomerNames[0]} (${outboundForm.value.relatedOrders.length}个订单)`
-    } else {
-      return `多客户发货 (${outboundForm.value.relatedOrders.length}个订单)`
-    }
-  }
-}
-const _getCurrentCustomerId = () => {
-  if (outboundForm.value.relatedOrders.length === 0) {
-    return null
-  }
-  // 检查是否只有一个客户
-  const uniqueCustomerIds = [...new Set(outboundForm.value.relatedOrders.map(order => order.customerId))]
-  return uniqueCustomerIds.length === 1 ? uniqueCustomerIds[0] : null
-}
 // 客户搜索相关函数
 const searchCustomers = async (query) => {
   if (!query || query.trim().length < 1) {

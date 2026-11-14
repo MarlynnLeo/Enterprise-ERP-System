@@ -8,7 +8,7 @@
   >
     <div class="workspace-rail">
       <div class="workspace-rail__brand" title="KACON ERP">
-        <img src="../../assets/logo.png" alt="KACON" />
+        <img src="../../assets/logo.svg" alt="KACON" />
       </div>
       <nav class="workspace-rail__modules" :aria-label="t('workspaceNavigation.modules')">
         <button
@@ -354,7 +354,10 @@ const selectModule = (menu) => {
   color: var(--color-text-primary);
   text-decoration: none;
   cursor: pointer;
-  transition: all var(--transition-fast, 0.15s) ease;
+  transition:
+    background-color var(--transition-fast, 0.15s) cubic-bezier(0.22, 1, 0.36, 1),
+    border-color var(--transition-fast, 0.15s) cubic-bezier(0.22, 1, 0.36, 1),
+    color var(--transition-fast, 0.15s) cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
   box-sizing: border-box;
 }
@@ -402,7 +405,7 @@ const selectModule = (menu) => {
 }
 
 .favorite-item-link:hover .favorite-icon-badge {
-  transform: scale(1.08);
+  transform: none;
 }
 
 .favorite-label {
@@ -495,7 +498,9 @@ const selectModule = (menu) => {
   color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 12%, transparent);
   padding: 1px 6px;
-  border-radius: 10px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
 

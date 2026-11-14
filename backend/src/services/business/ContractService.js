@@ -416,7 +416,12 @@ class ContractService {
     try {
       await conn.beginTransaction();
       const [[contract]] = await conn.query(
-        'SELECT * FROM contracts WHERE id=? AND deleted_at IS NULL FOR UPDATE',
+        `SELECT id, code, name, type, status, party_a, party_b, party_b_id, party_b_type,
+                total_amount, currency, tax_rate, sign_date, effective_date, expiry_date,
+                payment_terms, delivery_terms, warranty_terms, content, attachment_urls,
+                signer_id, department_id, created_by, created_at, updated_at, deleted_at
+           FROM contracts
+          WHERE id=? AND deleted_at IS NULL FOR UPDATE`,
         [contractId]
       );
       if (!contract) throw contractError('合同不存在', 404);
@@ -435,7 +440,9 @@ class ContractService {
         throw contractError('执行单据、金额无效；金额须大于 0 且最多保留两位小数');
       }
       const [[existing]] = await conn.query(
-        'SELECT * FROM contract_executions WHERE contract_id=? AND execution_type=? AND business_id=? FOR UPDATE',
+        `SELECT id, contract_id, execution_type, business_id, business_code, amount, executed_at, remark
+           FROM contract_executions
+          WHERE contract_id=? AND execution_type=? AND business_id=? FOR UPDATE`,
         [contractId, type, businessId]
       );
       if (existing) {
@@ -466,9 +473,22 @@ class ContractService {
       const source = sources[type];
       if (!source) throw contractError('执行类型与合同类型不匹配');
       const [table, codeField, partyField, scopeType] = source;
-      const [[business]] = await conn.query(`SELECT * FROM ${table} WHERE id=? FOR UPDATE`, [
-        businessId,
-      ]);
+      const sourceColumns = {
+        purchase_orders:
+          'id, order_no, supplier_id, contract_code, total_amount, status, deleted_at',
+        purchase_receipts:
+          'id, receipt_no, order_id, supplier_id, total_amount, status, deleted_at',
+        ap_payments: 'id, payment_number, supplier_id, total_amount, status',
+        ap_invoices: 'id, invoice_number, supplier_id, total_amount, status',
+        sales_orders: 'id, order_no, customer_id, contract_code, total_amount, status, deleted_at',
+        ar_receipts: 'id, receipt_number, customer_id, total_amount, status',
+        ar_invoices: 'id, invoice_number, customer_id, total_amount, status',
+        sales_outbound: 'id, outbound_no, order_id, total_amount, status, deleted_at',
+      }[table];
+      const [[business]] = await conn.query(
+        `SELECT ${sourceColumns} FROM ${table} WHERE id=? FOR UPDATE`,
+        [businessId]
+      );
       if (
         !business ||
         business.deleted_at ||

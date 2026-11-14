@@ -133,23 +133,25 @@ const avatarFrameConfig = computed(() =>
 .combined-info-card {
   container-type: inline-size;
   container-name: personal-info;
-  background: linear-gradient(135deg, var(--color-bg-base) 0%, var(--color-bg-light) 100%);
-  padding: 6px 12px;
+  background: var(--color-bg-base);
+  padding: 8px 12px;
   box-sizing: border-box;
   margin-bottom: 0;
-  min-height: 86px;
-  height: 86px;
+  min-height: 88px;
+  height: 88px;
   position: relative;
   overflow: hidden;
   border: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md, 6px);
-  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
-  transition: all var(--transition-base) ease;
+  border-radius: var(--radius-md, 8px);
+  box-shadow: none;
+  transition:
+    border-color var(--transition-base) var(--transition-timing),
+    background-color var(--transition-base) var(--transition-timing);
 }
 
 .combined-info-card:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border-base));
-  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
+  border-color: var(--color-border-darker);
+  box-shadow: none;
 }
 
 .loading-section {
@@ -174,25 +176,24 @@ const avatarFrameConfig = computed(() =>
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
 .user-greeting {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
 .user-name {
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--color-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  letter-spacing: -0.01em;
 }
 
 .online-status-dot {
@@ -315,8 +316,9 @@ const avatarFrameConfig = computed(() =>
 
 .temp-large {
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--color-text-primary);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }

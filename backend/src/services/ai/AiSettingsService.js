@@ -5,6 +5,7 @@ const {
   normalizeCompletionsUrl,
 } = require('../../config/aiConfig');
 const { httpGet, httpPost } = require('../../utils/httpClient');
+const { isBlockedMetadataHost } = require('../../utils/networkSecurity');
 const { releaseTransactionConnection } = require('../../utils/transactionConnection');
 const { logger } = require('../../utils/logger');
 
@@ -39,6 +40,9 @@ function validateUrl(value) {
     url.hash
   ) {
     throw invalid('AI 地址仅支持不含凭据、查询参数或片段的 HTTP/HTTPS 地址');
+  }
+  if (isBlockedMetadataHost(url.hostname)) {
+    throw invalid('AI 地址不允许指向云元数据或链路本地保留地址');
   }
   return normalizeCompletionsUrl(url.href);
 }
@@ -241,7 +245,8 @@ class AiSettingsService {
           ? 'AI 连接成功'
           : `AI 连接失败（HTTP ${response.status} 或响应内容无效）`,
       };
-    } catch {
+    } catch (error) {
+      logger.warn('AI 连接测试请求失败', { code: error?.code || 'AI_CONNECTION_TEST_FAILED' });
       return {
         connected: false,
         latencyMs: Date.now() - started,
@@ -260,7 +265,8 @@ class AiSettingsService {
     let response;
     try {
       response = await httpGet(`${publicConfig(config).baseUrl}/models`, probeOptions(config));
-    } catch {
+    } catch (error) {
+      logger.warn('AI 模型列表请求失败', { code: error?.code || 'AI_MODELS_DISCOVERY_FAILED' });
       throw modelsError();
     }
     if (!(response.status >= 200 && response.status < 300))

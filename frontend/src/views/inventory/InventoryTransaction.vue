@@ -990,15 +990,6 @@ onUnmounted(() => {
     trendChart = null
   }
 })
-// 安全性：HTML内容清理函数
-const _sanitizeHtml = (html) => {
-  if (!html) return ''
-  // 简单的HTML清理，移除潜在的XSS攻击代码
-  return html.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-             .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-             .replace(/javascript:/gi, '')
-             .replace(/on\w+\s*=/gi, '')
-}
 </script>
 <style scoped>
 .header-card {

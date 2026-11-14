@@ -71,4 +71,17 @@ describe('httpClient', () => {
 
     expect(attempts).toBe(3);
   });
+
+  test.each([
+    'http://169.254.169.254/latest/meta-data',
+    'http://[::ffff:169.254.169.254]/v1',
+    'http://[fe80::1]/v1',
+    'http://metadata.google.internal/computeMetadata/v1',
+    'http://100.100.100.200/latest/meta-data',
+    'http://0.0.0.0/status',
+  ])('blocks cloud metadata and link-local outbound URL %s', async (blockedUrl) => {
+    await expect(request('GET', blockedUrl, { retries: 2 })).rejects.toMatchObject({
+      code: 'SSRF_BLOCKED_ADDRESS',
+    });
+  });
 });

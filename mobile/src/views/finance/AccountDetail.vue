@@ -162,28 +162,28 @@
   }
 
   .hero-accent {
-    width: 5px;
+    width: 4px;
     flex-shrink: 0;
     &.type-assets {
-      background: linear-gradient(180deg, var(--color-primary), var(--color-accent));
+      background: var(--color-primary);
     }
     &.type-liabilities {
-      background: linear-gradient(180deg, var(--color-danger), var(--color-danger));
+      background: var(--color-danger);
     }
     &.type-equity {
-      background: linear-gradient(180deg, var(--ds-purple), var(--ds-purple-strong));
+      background: var(--ds-purple);
     }
     &.type-costs {
-      background: linear-gradient(180deg, var(--color-warning), var(--color-warning));
+      background: var(--color-warning);
     }
     &.type-revenue {
-      background: linear-gradient(180deg, var(--color-success), var(--ds-green-strong));
+      background: var(--color-success);
     }
     &.type-expenses {
-      background: linear-gradient(180deg, var(--ds-orange), var(--ds-orange-strong));
+      background: var(--ds-orange);
     }
     &.type-default {
-      background: linear-gradient(180deg, var(--text-secondary), var(--text-tertiary));
+      background: var(--text-tertiary);
     }
   }
 
@@ -201,16 +201,17 @@
 
   .hero-code {
     font-size: 1.25rem;
-    font-weight: 800;
+    font-weight: 600;
     color: var(--text-primary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .hero-type {
     padding: 2px 10px;
-    border-radius: 12px;
+    border-radius: 4px;
     font-size: 0.6875rem;
-    font-weight: 700;
+    font-weight: 600;
     &.type-assets {
       background: rgba(59, 130, 246, 0.12);
       color: var(--color-primary-text);
@@ -286,8 +287,9 @@
 
   .bal-value {
     font-size: 0.9375rem;
-    font-weight: 700;
-    font-family: var(--font-ui);
+    font-weight: 600;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--text-primary);
     &.main {
       font-size: 1.375rem;
@@ -304,14 +306,14 @@
   // 信息区
   .info-section {
     background: var(--bg-secondary);
-    border-radius: 14px;
+    border-radius: 12px;
     padding: 16px;
     border: 1px solid var(--surface-border, var(--border-subtle));
   }
 
   .section-title {
     font-size: 0.875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
     margin-bottom: 12px;
   }

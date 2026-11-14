@@ -19,7 +19,7 @@
             <h1 class="brand-name">KACON</h1>
             <span class="brand-tag">ERP</span>
           </div>
-          <p class="brand-sub">Industrial OS v4.2</p>
+          <p class="brand-sub">制造执行与企业管理平台</p>
         </div>
       </div>
       <div class="header-right">
@@ -38,13 +38,10 @@
     <main class="main-scroll">
       <!-- 品牌数据看板 -->
       <div class="dashboard-card">
-        <div class="dashboard-bg-icon">
-          <BuildingOffice2Icon class="bg-factory" />
-        </div>
         <div class="dashboard-content">
           <div class="dashboard-head">
             <div>
-              <p class="dashboard-label">Real-time Dashboard</p>
+              <p class="dashboard-label">实时运营看板</p>
               <h2 class="dashboard-title">数据运行概览</h2>
             </div>
             <div class="dashboard-icon-wrap">
@@ -70,7 +67,7 @@
         <div class="section-head">
           <div class="section-title-row">
             <div class="title-accent"></div>
-            <h2 class="section-label">核心业务 / CORE</h2>
+            <h2 class="section-label">核心业务</h2>
           </div>
           <button class="toggle-btn" @click="showAllModules = !showAllModules">
             <span>{{ showAllModules ? '收起' : '全部' }}</span>
@@ -98,7 +95,7 @@
             <BoltIcon class="hi-bolt" />
             快捷操作
           </h2>
-          <span class="sync-tag">QUICK ACCESS</span>
+          <span class="sync-tag">快捷入口</span>
         </div>
         <div class="monitor-list">
           <div
@@ -110,7 +107,6 @@
             <div class="monitor-left">
               <div class="status-dot-wrap">
                 <div class="status-dot running"></div>
-                <div class="status-dot-ping"></div>
               </div>
               <div class="monitor-info">
                 <h3 class="monitor-name">{{ action.title }}</h3>
@@ -145,7 +141,6 @@
     ChevronDownIcon,
     ChevronRightIcon,
     ChartBarIcon,
-    BuildingOffice2Icon,
     BoltIcon,
     // 功能模块图标
     WrenchScrewdriverIcon,
@@ -409,7 +404,7 @@
 
   .logo-letter {
     color: var(--color-on-accent);
-    font-weight: 700;
+    font-weight: 600;
     font-size: 1.5rem;
     font-style: italic;
     line-height: 1;
@@ -430,8 +425,7 @@
 
   .brand-name {
     font-size: 1.25rem;
-    font-weight: 700;
-    letter-spacing: 0;
+    font-weight: 600;
     color: var(--text-primary);
     font-style: normal;
     margin: 0;
@@ -445,16 +439,12 @@
     padding: 2px 8px;
     border-radius: var(--radius-sm);
     border: 1px solid color-mix(in srgb, var(--color-primary) 20%, transparent);
-    text-transform: uppercase;
-    letter-spacing: 0;
   }
 
   .brand-sub {
-    font-size: 0.5625rem;
+    font-size: 0.625rem;
     color: var(--text-secondary);
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0;
+    font-weight: 500;
     margin: 2px 0 0;
   }
 
@@ -473,12 +463,12 @@
     border: none;
     color: var(--text-primary);
     cursor: pointer;
-    transition: transform 0.2s;
+    transition: opacity 0.15s ease;
     -webkit-tap-highlight-color: transparent;
   }
 
   .header-icon-btn:active {
-    transform: scale(0.9);
+    opacity: 0.72;
   }
 
   .hi-header {
@@ -504,12 +494,12 @@
     border: 1px solid var(--surface-border);
     padding: 2px;
     cursor: pointer;
-    transition: transform 0.2s;
+    transition: opacity 0.15s ease;
     -webkit-tap-highlight-color: transparent;
   }
 
   .header-avatar:active {
-    transform: scale(0.9);
+    opacity: 0.78;
   }
 
   .header-avatar > .avatar-img {
@@ -554,20 +544,6 @@
     margin-bottom: calc(12px * 2);
   }
 
-  .dashboard-bg-icon {
-    position: absolute;
-    right: -10%;
-    top: -10%;
-    opacity: 0.06;
-    transform: rotate(12deg);
-  }
-
-  .bg-factory {
-    width: 160px;
-    height: 160px;
-    color: var(--color-accent-text);
-  }
-
   .dashboard-content {
     position: relative;
     z-index: 1;
@@ -584,17 +560,14 @@
     color: var(--color-accent-text);
     font-size: 0.6875rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0;
     margin: 0;
   }
 
   .dashboard-title {
     color: var(--text-primary);
     font-size: 1.375rem;
-    font-weight: 700;
+    font-weight: 600;
     font-style: normal;
-    letter-spacing: 0;
     margin: 4px 0 0;
   }
 
@@ -628,9 +601,7 @@
   .stat-cell-label {
     color: var(--text-secondary);
     font-size: 0.625rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0;
+    font-weight: 600;
     margin: 0 0 6px;
     white-space: nowrap;
     overflow: hidden;
@@ -647,29 +618,21 @@
     color: var(--text-primary);
     font-size: 1.25rem;
     font-weight: 600;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-style: normal;
     line-height: 1;
   }
 
   .stat-cell-value.loading {
     color: var(--text-tertiary);
-    animation: pulse 1.5s infinite;
-  }
-
-  @keyframes pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.4;
-    }
   }
 
   .stat-trend {
     font-size: 0.625rem;
     color: var(--color-success-text);
-    font-weight: 700;
+    font-weight: 600;
+    font-family: var(--font-mono);
   }
 
   /* ==============================
@@ -708,8 +671,6 @@
     font-size: 0.75rem;
     font-weight: 600;
     color: var(--text-tertiary);
-    text-transform: uppercase;
-    letter-spacing: 0;
     margin: 0;
   }
 
@@ -727,9 +688,8 @@
 
   .sync-tag {
     font-size: 0.625rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-tertiary);
-    letter-spacing: 0;
   }
 
   .toggle-btn {
@@ -737,7 +697,7 @@
     align-items: center;
     gap: 4px;
     font-size: 0.75rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--color-accent-text);
     background: none;
     border: none;
@@ -791,14 +751,14 @@
     border: none;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    transition: transform 0.15s;
+    transition: background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1);
     padding: 6px 4px; /* 扩大整体触摸区域 */
     min-width: 64px; /* 确保按钮最小宽度 */
     border-radius: var(--radius-md);
   }
 
   .module-btn:active {
-    transform: scale(0.9);
+    background: var(--surface-active, var(--bg-tertiary));
   }
 
   .module-icon-box {
@@ -815,14 +775,13 @@
   .hi-mod {
     width: 24px;
     height: 24px;
-    stroke-width: 2;
+    stroke-width: 1.8;
   }
 
   .module-label {
     font-size: 0.6875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
-    letter-spacing: 0;
     white-space: nowrap;
   }
 
@@ -896,15 +855,13 @@
     justify-content: space-between;
     cursor: pointer;
     transition:
-      background-color 0.15s,
-      border-color 0.15s,
-      transform 0.15s;
+      background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1);
     -webkit-tap-highlight-color: transparent;
   }
 
   .monitor-card:active {
     background: var(--bg-primary);
-    transform: scale(0.98);
   }
 
   .monitor-left {
@@ -930,23 +887,6 @@
     background: var(--color-success);
   }
 
-  .status-dot-ping {
-    position: absolute;
-    inset: 0;
-    background: var(--color-success);
-    border-radius: 50%;
-    animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
-    opacity: 0.4;
-  }
-
-  @keyframes ping {
-    75%,
-    100% {
-      transform: scale(2);
-      opacity: 0;
-    }
-  }
-
   .monitor-info {
     display: flex;
     flex-direction: column;
@@ -956,7 +896,6 @@
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--text-primary);
-    letter-spacing: 0;
     margin: 0;
   }
 
@@ -975,14 +914,14 @@
 
   .monitor-id {
     font-size: 0.625rem;
-    font-weight: 900;
+    font-weight: 600;
     color: var(--text-tertiary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     background: var(--bg-tertiary);
     padding: 3px 8px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--glass-border);
-    letter-spacing: 0;
+    border: 1px solid var(--surface-border, var(--van-border-color));
   }
 
   .hi-chevron {

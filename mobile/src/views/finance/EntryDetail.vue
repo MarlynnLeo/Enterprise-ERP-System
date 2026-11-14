@@ -249,16 +249,17 @@
 
   .entry-number {
     font-size: 1.125rem;
-    font-weight: 800;
+    font-weight: 600;
     color: var(--text-primary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .entry-status {
     padding: 2px 10px;
-    border-radius: 12px;
+    border-radius: 4px;
     font-size: 0.6875rem;
-    font-weight: 700;
+    font-weight: 600;
     &.posted {
       background: rgba(16, 185, 129, 0.1);
       color: var(--color-success-text);
@@ -312,22 +313,23 @@
 
   .amount-value {
     font-size: 1.0625rem;
-    font-weight: 800;
-    font-family: var(--font-ui);
+    font-weight: 600;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--text-primary);
   }
 
   // 分录明细
   .items-section {
     background: var(--bg-secondary);
-    border-radius: 14px;
+    border-radius: 12px;
     padding: 16px;
     border: 1px solid var(--surface-border, var(--border-subtle));
   }
 
   .section-title {
     font-size: 0.875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
     margin-bottom: 12px;
   }

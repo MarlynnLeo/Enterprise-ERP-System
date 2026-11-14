@@ -1,13 +1,11 @@
 /**
  * 移动端样式变量
- * @description 基于 KACON 主题系统的 SCSS 变量（引用 CSS 变量）
- * @date 2025-10-27
- * @version 3.0.0
+ * @description 基于经典主题（workspace）系统的 SCSS 变量（引用 CSS 变量）
+ * @version 3.1.0
  */
 
 // ==================== 颜色变量 ====================
-// 直接使用 CSS 变量值作为 SCSS 默认值
-// 实际运行时由 themes/kacon.css 中的 :root 控制
+// 直接使用 CSS 变量值，运行时由 themes/workspace.css 及 _base.css 控制
 
 // 主色系
 $primary-color: var(--color-primary);
@@ -16,13 +14,13 @@ $warning-color: var(--color-warning);
 $danger-color: var(--color-error);
 $info-color: var(--color-info);
 
-// 文本颜色（KACON 浅色模式）
+// 文本颜色（经典浅色模式）
 $text-color: var(--text-primary);
 $text-color-secondary: var(--text-secondary);
 $text-color-placeholder: var(--text-tertiary);
 $text-color-disabled: var(--text-disabled);
 
-// 背景颜色（KACON 浅色模式）
+// 背景颜色（经典浅色模式）
 $background-color: var(--bg-primary);
 $background-color-light: var(--bg-secondary);
 $active-color: var(--surface-active);
@@ -46,12 +44,12 @@ $margin-lg: 24px;
 $margin-xl: 32px;
 
 // ==================== 字体系统 ====================
-$font-size-xs: 12px;
-$font-size-sm: 14px;
-$font-size-md: 16px;
-$font-size-lg: 18px;
-$font-size-xl: 20px;
-$font-size-xxl: 24px;
+$font-size-xs: 0.75rem;
+$font-size-sm: 0.875rem;
+$font-size-md: 1rem;
+$font-size-lg: 1.125rem;
+$font-size-xl: 1.25rem;
+$font-size-xxl: 1.5rem;
 
 $font-weight-normal: 400;
 $font-weight-medium: 500;

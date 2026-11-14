@@ -58,9 +58,9 @@ const materialService = {
               AND (m.location_id IS NULL OR il.location_id = m.location_id)
           ), 0) as stock_quantity,
           CASE WHEN EXISTS (
-            SELECT 1 FROM bom_masters bm WHERE bm.product_id = m.id AND bm.status = 1
+            SELECT 1 FROM bom_masters bm WHERE bm.product_id = m.id AND bm.status = 1 AND bm.deleted_at IS NULL
           ) THEN 1 ELSE 0 END as has_bom,
-          (SELECT MAX(bm.id) FROM bom_masters bm WHERE bm.product_id = m.id AND bm.status = 1) as bom_id
+          (SELECT MAX(bm.id) FROM bom_masters bm WHERE bm.product_id = m.id AND bm.status = 1 AND bm.deleted_at IS NULL) as bom_id
       `;
       const joinsSql = `
         LEFT JOIN categories c ON m.category_id = c.id
@@ -128,6 +128,24 @@ const materialService = {
       if (materialTypeParam) {
         whereConditions.push('m.material_type = ?');
         params.push(String(materialTypeParam));
+      }
+
+      const hasBomParam = filters.has_bom !== undefined ? filters.has_bom : filters.hasBom;
+      if (hasBomParam !== undefined && hasBomParam !== '') {
+        const normalizedHasBom = String(hasBomParam).trim().toLowerCase();
+        if (hasBomParam === true || normalizedHasBom === 'true' || normalizedHasBom === '1') {
+          whereConditions.push(
+            'EXISTS (SELECT 1 FROM bom_masters bm WHERE bm.product_id = m.id AND bm.status = 1 AND bm.deleted_at IS NULL)'
+          );
+        } else if (
+          hasBomParam === false ||
+          normalizedHasBom === 'false' ||
+          normalizedHasBom === '0'
+        ) {
+          whereConditions.push(
+            'NOT EXISTS (SELECT 1 FROM bom_masters bm WHERE bm.product_id = m.id AND bm.status = 1 AND bm.deleted_at IS NULL)'
+          );
+        }
       }
 
       // 状态条件

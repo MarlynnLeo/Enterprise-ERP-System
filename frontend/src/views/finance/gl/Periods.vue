@@ -803,7 +803,7 @@ const batchActions = createFinanceBatchActions('periods', financeApi)
   gap: 16px;
   align-items: center;
   padding: 8px 12px;
-  background: #f0f7ff;
+  background: var(--el-color-primary-light-9, var(--color-primary-light-9));
   border-left: 4px solid var(--el-color-primary);
   border-radius: 0 4px 4px 0;
   margin-bottom: 12px;

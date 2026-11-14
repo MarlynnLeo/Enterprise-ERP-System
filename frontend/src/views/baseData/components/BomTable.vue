@@ -141,7 +141,7 @@ defineExpose({
   hasRecordActions: () => tableRef.value?.hasRecordActions?.() || false,
   renderRecordActions: row => tableRef.value?.renderRecordActions?.(row)
 })
-const _props = defineProps({
+defineProps({
   batchActions: { type: Array, default: () => [] },
   batchRefresh: { type: Function, default: undefined },
   batchLoading: { type: Boolean, default: false },

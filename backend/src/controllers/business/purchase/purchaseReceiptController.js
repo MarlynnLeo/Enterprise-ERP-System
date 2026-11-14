@@ -13,6 +13,10 @@ const {
 } = require('../../../utils/purchase/purchaseValidation');
 const PurchaseReceiptValidationService = require('../../../services/business/PurchaseReceiptValidationService');
 const PurchaseReceiptReleaseService = require('../../../services/business/PurchaseReceiptReleaseService');
+const {
+  PURCHASE_RECEIPT_COLUMNS,
+  PURCHASE_RECEIPT_ITEMS_COLUMNS,
+} = require('../../../utils/purchase/purchaseSqlColumns');
 const InventoryPostingResubmissionService = require('../../../services/business/InventoryPostingResubmissionService');
 const crypto = require('crypto');
 
@@ -1155,7 +1159,7 @@ const updateReceipt = async (req, res) => {
       source.order_id,
     ]);
     const [[receipt]] = await connection.query(
-      'SELECT * FROM purchase_receipts WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+      `SELECT ${PURCHASE_RECEIPT_COLUMNS} FROM purchase_receipts WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
       [id]
     );
     if (!receipt || receipt.status !== 'draft')
@@ -1175,7 +1179,7 @@ const updateReceipt = async (req, res) => {
     );
     if (!warehouse) throw purchaseValidationError('仓库不存在或已停用');
     const [storedItems] = await connection.query(
-      'SELECT * FROM purchase_receipt_items WHERE receipt_id = ? ORDER BY id FOR UPDATE',
+      `SELECT ${PURCHASE_RECEIPT_ITEMS_COLUMNS} FROM purchase_receipt_items WHERE receipt_id = ? ORDER BY id FOR UPDATE`,
       [id]
     );
     const inspectionId =
@@ -1453,7 +1457,7 @@ const updateReceiptStatus = async (req, res) => {
       }
 
       const [lines] = await client.query(
-        'SELECT * FROM purchase_receipt_items WHERE receipt_id = ? ORDER BY id FOR UPDATE',
+        `SELECT ${PURCHASE_RECEIPT_ITEMS_COLUMNS} FROM purchase_receipt_items WHERE receipt_id = ? ORDER BY id FOR UPDATE`,
         [id]
       );
       const validated = await PurchaseReceiptValidationService.validateItems(client, {

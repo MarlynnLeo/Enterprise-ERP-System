@@ -372,19 +372,21 @@ onUnmounted(() => {
   gap: 16px;
 }
 .board-station {
-  border: 2px solid var(--color-border-lighter, var(--el-border-color-lighter));
+  border: 1px solid var(--color-border-base, var(--el-border-color-base));
   border-radius: 12px;
   padding: 16px;
   background: var(--color-bg-base);
-  transition: all 0.3s;
+  transition:
+    border-color 0.2s var(--transition-timing),
+    background-color 0.2s var(--transition-timing);
 }
 .board-station.busy {
   border-color: var(--color-danger);
-  background: linear-gradient(135deg, var(--el-color-danger-light-9) 0%, var(--color-bg-base) 100%);
+  background: var(--color-danger-light, var(--el-color-danger-light-9));
 }
 .board-station.idle {
   border-color: var(--color-success);
-  background: linear-gradient(135deg, var(--el-color-success-light-9) 0%, var(--color-bg-base) 100%);
+  background: var(--color-success-light, var(--el-color-success-light-9));
 }
 .bs-header {
   display: flex;

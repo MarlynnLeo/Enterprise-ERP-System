@@ -1,0 +1,157 @@
+.transfer-approval-card {
+  margin-bottom: 20px;
+}
+.approval-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.header-card {
+  margin-bottom: 20px;
+}
+.title-section h2 {
+  margin: 0 0 5px 0;
+  font-size: 20px;
+  color: var(--color-text-primary);
+}
+.subtitle {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-text-secondary);
+}
+.action-buttons {
+  display: flex;
+  gap: 10px;
+}
+.negative-value {
+  color: var(--color-danger);
+}
+.positive-value {
+  color: var(--color-success);
+}
+/* 交易详情头部 */
+.transaction-detail-header {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.transaction-detail-header .detail-item {
+  margin-right: 30px;
+  margin-bottom: 10px;
+}
+.transaction-detail-header .label {
+  font-weight: bold;
+  margin-right: 8px;
+  color: var(--color-text-regular);
+}
+.transaction-detail-header .value {
+  color: var(--color-text-primary);
+}
+
+/* 序时簿容器与工具栏样式 */
+.journal-card {
+  margin-top: 16px;
+}
+
+.journal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background-color: var(--el-fill-color-light, #f8fafc);
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-radius: 4px;
+  margin-bottom: 12px;
+}
+
+.journal-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.journal-heading strong {
+  font-size: 15px;
+  color: var(--el-text-color-primary, #303133);
+}
+
+.journal-hint {
+  font-size: 13px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.journal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.journal-selection {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px;
+  background-color: var(--el-color-primary-light-9, #ecf5ff);
+  border: 1px dashed var(--el-color-primary-light-5, #a0cfff);
+  border-radius: 4px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.journal-selection strong {
+  color: var(--el-color-primary, #409eff);
+}
+
+.journal-count {
+  margin-left: auto;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.journal-totals {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 16px;
+  background-color: var(--el-fill-color-lighter, #fafafa);
+  border-top: 1px solid var(--el-border-color-lighter, #ebeef5);
+  font-size: 13px;
+  margin-top: 12px;
+}
+
+.journal-pagination-note {
+  margin-left: auto;
+  color: var(--el-text-color-placeholder, #c0c4cc);
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.dialog-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dialog-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary, #303133);
+}
+
+.dialog-page-tag {
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+  background-color: var(--el-fill-color-light, #f5f7fa);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.dialog-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

@@ -671,7 +671,7 @@ async function reloadSavedRecord() {
   padding: 7px 9px;
   border: 1px solid var(--color-border-base, #e2e8f0);
   border-radius: 6px;
-  background: var(--color-bg-card, #fff);
+  background: var(--color-bg-base, #fff);
   color: var(--color-text-primary, #1e293b);
 }
 .workbench-document,
@@ -699,7 +699,7 @@ async function reloadSavedRecord() {
   border: 1px solid var(--color-primary, #2563eb);
   border-radius: 6px;
   background: var(--color-primary, #2563eb);
-  color: #fff;
+  color: var(--color-on-primary, #fff);
   font: inherit;
   font-size: 13px;
   cursor: pointer;

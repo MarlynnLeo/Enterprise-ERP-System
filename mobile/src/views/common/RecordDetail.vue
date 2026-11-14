@@ -356,7 +356,7 @@
 
   .hero-title {
     font-size: 1rem;
-    font-weight: 800;
+    font-weight: 600;
     color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;

@@ -16,6 +16,7 @@ const {
   TAX_RELATED_DOCUMENT_TYPES,
   taxRelatedDocumentTypeMatchList,
 } = require('../../constants/financeConstants');
+const { SALES_EXCHANGE_COLUMNS } = require('../../utils/sales/salesSqlColumns');
 
 class FinanceSubscriber {
   constructor() {
@@ -547,7 +548,9 @@ class FinanceSubscriber {
 
     if (sourceType === 'sales_exchange') {
       const [[exchange]] = await db.pool.execute(
-        "SELECT * FROM sales_exchanges WHERE exchange_no = ? AND deleted_at IS NULL AND status IN ('completed', '已完成') LIMIT 1",
+        `SELECT ${SALES_EXCHANGE_COLUMNS}
+           FROM sales_exchanges
+          WHERE exchange_no = ? AND deleted_at IS NULL AND status IN ('completed', '已完成') LIMIT 1`,
         [sourceNo]
       );
       if (!exchange) throw new Error(`已完成换货单不存在: ${sourceNo}`);
@@ -637,7 +640,11 @@ class FinanceSubscriber {
       );
       if (!outsourcedReceipts[0]) throw new Error(`委外入库单不存在或已取消: ${sourceNo}`);
       const [items] = await db.pool.execute(
-        'SELECT * FROM outsourced_processing_receipt_items WHERE receipt_id = ?',
+        `SELECT id, receipt_id, product_id, product_code, product_name, specification, unit, unit_id,
+                expected_quantity, actual_quantity, arrived_quantity, unit_price, total_price,
+                created_at, updated_at
+           FROM outsourced_processing_receipt_items
+          WHERE receipt_id = ?`,
         [outsourcedReceipts[0].id]
       );
       await FinanceIntegrationService.generateOutsourcedReceiptEntry(

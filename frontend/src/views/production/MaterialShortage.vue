@@ -15,7 +15,7 @@ import { ref, onMounted, computed } from 'vue'
 import { usePaginatedFetching } from '@/composables/useDataFetching'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { getProductionStatusText, getProductionStatusColor } from '@/constants/systemConstants'
+import { getProductionStatusText } from '@/constants/systemConstants'
 import { productionApi, purchaseApi } from '@/api'
 import { formatQuantity } from '@/utils/helpers/quantity'
 import { parseApiResponse } from '@/utils/responseParser'
@@ -62,8 +62,6 @@ const requisitionTargets = computed(() => confirmMaterialList.value.filter(row =
 const requisitionResultLabels = { pending: '待处理', success: '成功', failed: '失败', unknown: '待核对' }
 // 获取生产状态文本 — 委托给 systemConstants
 const getStatusText = (status) => getProductionStatusText(status)
-// 获取状态颜色 — 委托给 systemConstants
-const _getStatusType = (status) => getProductionStatusColor(status)
 // 格式化日期
 // formatDate 已统一引用公共实现
 // 获取缺料统计数据

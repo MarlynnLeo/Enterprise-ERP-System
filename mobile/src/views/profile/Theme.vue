@@ -142,7 +142,7 @@ const goBack = () => {
 
 .title {
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-primary);
   margin: 0;
 }
@@ -165,8 +165,6 @@ const goBack = () => {
   font-weight: 600;
   color: var(--text-secondary);
   margin: 0 0 1rem 0;
-  text-transform: uppercase;
-  letter-spacing: 0;
 }
 
 .current-theme {

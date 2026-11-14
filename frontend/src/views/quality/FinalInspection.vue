@@ -927,7 +927,6 @@ const inspectionStats = ref({
 // 返工状态缓存: key 为检验单ID, value 为返工状态对象
 const reworkStatusMap = ref({})
 // 添加检验模板相关数据
-const _inspectionTemplates = ref([])
 const currentTemplateItems = ref([])
 const currentInspectionTemplateId = ref(null)
 const currentInspectionTemplateName = ref('')
@@ -1672,7 +1671,7 @@ const submitInspection = async () => {
     const inspectionData = { ...submitData }
     delete inspectionData.id  // 从数据对象中移除ID
 
-    const _response = await qualityApi.updateFinalInspection(inspectionId, inspectionData)
+    await qualityApi.updateFinalInspection(inspectionId, inspectionData)
     // 拦截器已解包，如果业务失败会抛出错误
     inspectDialogVisible.value = false // 关闭检验对话框
     // 入库单由后端统一创建（qualityInspection.js 中的 updateInspection 方法）

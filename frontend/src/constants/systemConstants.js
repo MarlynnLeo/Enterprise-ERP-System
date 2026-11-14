@@ -342,7 +342,9 @@ const createDictionaryColors = (groupCode) => {
           state[t.code] = t.tagType || t.tag_type || 'info';
         });
       }
-    } catch {}
+    } catch (error) {
+      console.debug('[systemConstants] 字典颜色初始化降级:', error?.message || error);
+    }
   });
   return state;
 };
@@ -445,7 +447,9 @@ const createOptions = (groupCode, filterKeys = null) => {
         opts = opts.filter(opt => filterKeys.includes(opt.value));
       }
       state.push(...opts);
-    } catch {}
+    } catch (error) {
+      console.debug('[systemConstants] 字典颜色初始化降级:', error?.message || error);
+    }
   });
   return state;
 };
@@ -673,7 +677,9 @@ const getColor = (group, code) => {
     if (fallbackItem) {
       return fallbackItem.color || 'info';
     }
-  } catch {}
+  } catch (error) {
+    console.debug('[systemConstants] 获取颜色降级:', error?.message || error);
+  }
 
   // 4. 终极智能语义匹配，保证全系统所有“已完成”等无论出于哪个界面的哪个模块，必定为统一样式
    const lowerCode = normalizedCode;

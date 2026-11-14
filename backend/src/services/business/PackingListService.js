@@ -26,7 +26,11 @@ const transaction = async (work) => {
 
 async function lockDocument(connection, id) {
   const [[row]] = await connection.query(
-    'SELECT * FROM packing_lists WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+    `SELECT id, packing_list_no, customer_id, customer_name, sales_order_id, sales_order_no,
+            packing_date, status, total_boxes, total_quantity, remark,
+            created_by, updated_by, created_at, updated_at, deleted_at
+       FROM packing_lists
+      WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
     [id]
   );
   if (!row) fail('装箱单不存在', 404);

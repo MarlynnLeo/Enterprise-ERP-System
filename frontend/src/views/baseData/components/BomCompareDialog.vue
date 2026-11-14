@@ -12,7 +12,7 @@
       <el-row :gutter="20">
         <el-col :xs="24" :sm="11">
           <el-card shadow="hover">
-            <template #header><strong>📋 BOM A</strong></template>
+            <template #header><strong><el-icon class="mr-1"><Document /></el-icon>BOM A</strong></template>
             <el-select
               v-model="selectedBomA"
               placeholder="请选择第一个BOM"
@@ -38,7 +38,7 @@
         </el-col>
         <el-col :xs="24" :sm="11">
           <el-card shadow="hover">
-            <template #header><strong>📋 BOM B</strong></template>
+            <template #header><strong><el-icon class="mr-1"><Document /></el-icon>BOM B</strong></template>
             <el-select
               v-model="selectedBomB"
               placeholder="请选择第二个BOM"
@@ -158,7 +158,7 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { Switch, ArrowLeft } from '@element-plus/icons-vue'
+import { Switch, ArrowLeft, Document } from '@element-plus/icons-vue'
 import { bomApi } from '@/api'
 import { parseResponseData } from '@/utils/responseParser'
 import { normalizeBomOption, searchBomOptions as fetchBomOptions } from '@/utils/optionLoaders'

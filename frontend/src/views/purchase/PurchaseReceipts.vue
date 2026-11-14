@@ -987,15 +987,6 @@ function resetSearch() {
   pagination.value.current = 1;
   loadReceipts();
 }
-function _handlePageChange(page) {
-  pagination.value.current = page;
-  loadReceipts();
-}
-function _handleSizeChange(size) {
-  pagination.value.size = size;
-  pagination.value.current = 1;
-  loadReceipts();
-}
 // 方法：格式化日期
 function formatDate(date) {
   if (!date) return '-';
@@ -1495,10 +1486,6 @@ function searchReceipts() {
   // 加载数据
   loadReceipts();
 }
-function _handleCurrentChange(page) {
-  pagination.value.current = page;
-  loadReceipts();
-}
 async function printReceipt() {
   if (!viewDialog.receipt || !viewDialog.receipt.id) {
     ElMessage.warning('收货单数据不完整，无法打印');
@@ -1541,31 +1528,6 @@ async function printReceipt() {
     console.error('打印失败:', error);
     ElMessage.error(`打印失败：${getApiErrorMessage(error, '请稍后重试')}`);
   }
-}
-function _getSelectedSupplierName(supplierId) {
-  if (!supplierId) return '未选择供应商';
-  if (selectedSupplierName.value) {
-    return selectedSupplierName.value;
-  }
-  const numericId = Number(supplierId);
-  const supplier = suppliers.value.find(s => {
-    const sid = Number(s.id || s.supplierId);
-    return sid === numericId;
-  });
-  if (supplier) {
-    return supplier.name || supplier.supplierName;
-  }
-  return '未命名供应商';
-}
-function _getAllStringFields(item) {
-  if (!item) return {};
-  const result = {};
-  for (const [key, value] of Object.entries(item)) {
-    if (typeof value === 'string' && value.trim() !== '') {
-      result[key] = value;
-    }
-  }
-  return result;
 }
 // 方法：完成已检验收货单入库（将状态更新为已完成）
 async function directCompleteReceipt(receipt) {

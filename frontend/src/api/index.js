@@ -17,7 +17,6 @@ export * from './equipment';
 export * from './finance';
 export * from './hr';
 export * from './inventory';
-export * from './location';
 export * from './material';
 export * from './notification';
 export * from './nonconformingProductApi';

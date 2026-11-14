@@ -137,7 +137,9 @@
 
   .amount {
     font-size: 20px;
-    font-weight: 800;
+    font-weight: 600;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--text-primary);
   }
 

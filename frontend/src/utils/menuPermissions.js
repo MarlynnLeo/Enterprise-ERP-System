@@ -699,21 +699,4 @@ export function buildMenuTree(menus = menuPermissions) {
   return tree;
 }
 
-/**
- * 导出SQL格式的菜单数据，用于数据库初始化
- */
-export function generateMenuSQL() {
-  let sql =
-    'INSERT INTO menus (id, parent_id, name, path, component, icon, permission, type, visible, status, sort_order, created_at, updated_at) VALUES\n';
-
-  const values = menuPermissions
-    .map((menu) => {
-      return `(${menu.id}, ${menu.parentId}, '${menu.name}', '${menu.path}', '${menu.component}', '${menu.icon}', '${menu.permission}', ${menu.type}, ${menu.visible ?? 1}, ${menu.status}, ${menu.sort}, NOW(), NOW())`;
-    })
-    .join(',\n');
-
-  sql += values + ';';
-  return sql;
-}
-
 export default menuPermissions;

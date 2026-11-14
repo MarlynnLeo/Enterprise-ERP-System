@@ -48,8 +48,8 @@
         'is-mini': isSidebarMenuCollapsed
       }"
     >
-      <div class="logo-container" :title="$t('system.title')">
-        <img src="../assets/logo.png" alt="KACON" class="logo">
+      <div class="logo-container">
+        <img src="../assets/logo.svg" alt="Logo" class="logo">
         <h1 class="title app-title">{{ $t('system.title') }}</h1>
       </div>
 
