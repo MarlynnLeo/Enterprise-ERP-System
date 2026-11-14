@@ -129,28 +129,28 @@ const { normalizedRankings, hasRanking, getProgress, getFrame } = useOnlineRanki
   flex-direction: column;
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md, 6px);
-  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
-  transition: all var(--transition-base) ease;
+  border-radius: var(--radius-md, 8px);
+  box-shadow: none;
+  transition: border-color var(--transition-base) var(--transition-timing), background-color var(--transition-base) var(--transition-timing);
 }
 
 .online-ranking:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-base));
-  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
+  border-color: var(--color-border-darker);
+  box-shadow: none;
 }
 
 .ranking-header {
-  min-height: 46px;
-  flex: 0 0 46px;
+  min-height: 44px;
+  flex: 0 0 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 14px;
+  padding: 0 12px;
   box-sizing: border-box;
-  background: linear-gradient(180deg, var(--color-bg-light) 0%, var(--color-bg-base) 100%);
-  border-bottom: 1px solid var(--color-border-lighter);
-  border-radius: var(--radius-md, 6px) var(--radius-md, 6px) 0 0;
+  background: var(--color-bg-section);
+  border-bottom: 1px solid var(--color-border-base);
+  border-radius: var(--radius-md, 8px) var(--radius-md, 8px) 0 0;
 }
 
 .ranking-title {
@@ -159,13 +159,13 @@ const { normalizedRankings, hasRanking, getProgress, getFrame } = useOnlineRanki
   gap: 8px;
   color: var(--color-text-primary);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .title-icon-wrap {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
   background: color-mix(in srgb, var(--color-primary) 10%, transparent);
   color: var(--color-primary);
   display: flex;
@@ -177,24 +177,25 @@ const { normalizedRankings, hasRanking, getProgress, getFrame } = useOnlineRanki
 .ranking-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .ranking-date {
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: 12px;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  max-width: 90px;
+  max-width: 96px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .refresh-icon-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  border: 1px solid var(--color-border-light);
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-base);
   background: var(--color-bg-base);
   color: var(--color-text-secondary);
   cursor: pointer;
@@ -202,7 +203,10 @@ const { normalizedRankings, hasRanking, getProgress, getFrame } = useOnlineRanki
   align-items: center;
   justify-content: center;
   padding: 0;
-  transition: all var(--transition-fast) ease;
+  transition:
+    border-color var(--transition-fast) var(--transition-timing),
+    color var(--transition-fast) var(--transition-timing),
+    background-color var(--transition-fast) var(--transition-timing);
 }
 
 .refresh-icon-btn:hover {
@@ -245,17 +249,19 @@ const { normalizedRankings, hasRanking, getProgress, getFrame } = useOnlineRanki
 .ranking-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 8px;
   border-radius: 6px;
   background: var(--color-bg-section);
   border: 1px solid var(--color-border-lighter);
-  transition: all var(--transition-fast) ease;
+  transition:
+    background-color var(--transition-fast) var(--transition-timing),
+    border-color var(--transition-fast) var(--transition-timing);
 }
 
 .ranking-row:hover {
-  background: color-mix(in srgb, var(--color-primary) 3%, var(--color-bg-base));
-  border-color: color-mix(in srgb, var(--color-primary) 15%, transparent);
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-base);
 }
 
 /* 奖牌徽章 */
@@ -263,12 +269,13 @@ const { normalizedRankings, hasRanking, getProgress, getFrame } = useOnlineRanki
   width: 22px;
   height: 22px;
   flex: 0 0 22px;
-  border-radius: 6px;
+  border-radius: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  font-weight: 700;
+  font-family: var(--font-mono);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 

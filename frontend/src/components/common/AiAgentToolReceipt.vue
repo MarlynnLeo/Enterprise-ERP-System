@@ -43,7 +43,7 @@ const state = computed(() => getToolExecutionState(props.result));
   margin-bottom: 8px;
   border: 1px solid var(--color-border-base, #e2e8f0);
   border-radius: 8px;
-  background: var(--color-bg-card, #fff);
+  background: var(--color-bg-base, #fff);
   overflow: hidden;
 }
 .ai-tool-header {

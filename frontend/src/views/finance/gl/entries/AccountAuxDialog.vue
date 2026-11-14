@@ -370,7 +370,7 @@ const handleClose = () => {
   flex-direction: column !important;
   box-sizing: border-box !important;
   border-radius: 4px;
-  background: #ffffff;
+  background: var(--color-bg-base, #ffffff);
 }
 
 .aux-tabs-container :deep(.el-tabs__header) {
@@ -429,7 +429,7 @@ const handleClose = () => {
   padding: 0 10px;
   border: 1px solid var(--color-border-light, #e2e8f0);
   border-radius: 4px;
-  background: #f8fafc;
+  background: var(--color-bg-section, #f8fafc);
   color: var(--color-text-primary, #1e293b);
   overflow: hidden;
   text-overflow: ellipsis;

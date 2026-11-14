@@ -211,13 +211,17 @@ const resetSearch = () => {
 const loadLines = async () => {
   try {
     lines.value = parseListData(await workStationApi.getLines(), { enableLog: false })
-  } catch {}
+  } catch (error) {
+    console.warn('[WorkStations] 加载产线列表失败:', error?.message || error)
+  }
 }
 
 const loadStatus = async () => {
   try {
     statusList.value = parseListData(await workStationApi.getStatus(), { enableLog: false })
-  } catch {}
+  } catch (error) {
+    console.warn('[WorkStations] 加载工位状态列表失败:', error?.message || error)
+  }
 }
 
 const refreshStations = () => Promise.all([loadList(), loadStatus()])
@@ -296,14 +300,14 @@ onMounted(() => {
   border-radius: 8px;
   border: 2px solid var(--color-border-lighter, var(--el-border-color-lighter));
   text-align: center;
-  transition: all 0.3s;
+  transition: border-color 0.2s, background-color 0.2s;
 }
 .station-card.busy {
-  border-color: var(--el-color-danger-light-3, var(--color-danger-light-3, var(--color-danger)));
+  border-color: var(--el-color-danger-light-3, var(--color-danger));
   background: var(--el-color-danger-light-9);
 }
 .station-card.idle {
-  border-color: var(--el-color-success-light-3, var(--color-success-light-3, var(--color-success)));
+  border-color: var(--el-color-success-light-3, var(--color-success));
   background: var(--el-color-success-light-9);
 }
 .station-code {

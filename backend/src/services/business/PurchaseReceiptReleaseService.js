@@ -8,6 +8,11 @@ const {
   normalizeTerminalInspectionQuantities,
 } = require('../../utils/quality/inspectionQuantities');
 const PurchaseOrderQuantityService = require('./PurchaseOrderQuantityService');
+const { PURCHASE_ORDER_ITEMS_COLUMNS } = require('../../utils/purchase/purchaseSqlColumns');
+const {
+  NONCONFORMING_PRODUCT_COLUMNS,
+  QUALITY_INSPECTION_COLUMNS,
+} = require('../../utils/quality/qualitySqlColumns');
 
 const EPSILON = 0.0001;
 const ORDER_STATUSES = new Set([
@@ -47,7 +52,7 @@ class PurchaseReceiptReleaseService {
   static async readContext(connection, ncpId, receiptId = null) {
     await this.lockConcessionOrder(connection, ncpId);
     const [[ncp]] = await connection.query(
-      `SELECT * FROM nonconforming_products WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+      `SELECT ${NONCONFORMING_PRODUCT_COLUMNS} FROM nonconforming_products WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
       [ncpId]
     );
     if (
@@ -59,7 +64,7 @@ class PurchaseReceiptReleaseService {
       throw purchaseValidationError('让步收货必须关联已批准的特采处置单');
     }
     const [[inspection]] = await connection.query(
-      `SELECT * FROM quality_inspections WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+      `SELECT ${QUALITY_INSPECTION_COLUMNS} FROM quality_inspections WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
       [ncp.inspection_id]
     );
     if (
@@ -96,7 +101,7 @@ class PurchaseReceiptReleaseService {
       throw purchaseValidationError('特采来源采购订单或供应商无效');
     }
     const [items] = await connection.query(
-      `SELECT * FROM purchase_order_items WHERE order_id = ? AND material_id = ?
+      `SELECT ${PURCHASE_ORDER_ITEMS_COLUMNS} FROM purchase_order_items WHERE order_id = ? AND material_id = ?
         AND (? IS NULL OR id = ?) ORDER BY id FOR UPDATE`,
       [
         order.id,

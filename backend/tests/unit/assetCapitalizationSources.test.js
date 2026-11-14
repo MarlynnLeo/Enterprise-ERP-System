@@ -41,10 +41,10 @@ describe('posted cost evidence → assets/CIP → capitalization', () => {
       const sql = raw.replace(/\s+/g, ' ').trim();
       if (sql === 'SELECT COUNT(*) as count FROM fixed_assets') return [[{ count: state.assets.length }]];
       if (sql.startsWith('SELECT entry_id FROM gl_entry_items')) return [[state.lines.find(row => row.id === Number(args[0]))].filter(Boolean)];
-      if (sql.startsWith('SELECT * FROM gl_entries')) return [[state.entries.find(row => row.id === Number(args[0]))].filter(Boolean)];
+      if (sql.includes('FROM gl_entries')) return [[state.entries.find(row => row.id === Number(args[0]))].filter(Boolean)];
       if (sql.startsWith('SELECT i.*, g.account_code')) return [[state.lines.find(row => row.id === Number(args[0]))].filter(Boolean)];
-      if (sql.startsWith('SELECT * FROM asset_cost_allocations WHERE gl_entry_item_id')) return [state.allocations.filter(row => row.gl_entry_item_id === Number(args[0]))];
-      if (sql.startsWith('SELECT * FROM asset_cost_allocations WHERE target_type')) return [state.allocations.filter(row => row.target_type === args[0] && row.target_id === Number(args[1]))];
+      if (sql.includes('FROM asset_cost_allocations WHERE gl_entry_item_id')) return [state.allocations.filter(row => row.gl_entry_item_id === Number(args[0]))];
+      if (sql.includes('FROM asset_cost_allocations WHERE target_type')) return [state.allocations.filter(row => row.target_type === args[0] && row.target_id === Number(args[1]))];
       if (sql.startsWith('SELECT COALESCE(SUM(amount)')) return [[{ amount: state.allocations.filter(row => row.target_type === args[0] && row.target_id === Number(args[1])).reduce((sum, row) => sum + row.amount, 0) }]];
       if (sql.startsWith('SELECT dl.id FROM document_links')) return [state.links.filter(row => {
         if (row.target_type !== 'finance_voucher' || row.target_id !== args[0] || !['asset', 'cip_project'].includes(row.source_type)) return false;
@@ -180,8 +180,8 @@ describe('posted cost evidence → assets/CIP → capitalization', () => {
     await expect(Source.allocate(connection, allocationRequest({ targetId: 2, amount: 50 }))).rejects.toThrow('可分配金额不足');
     expect(state.allocations).toHaveLength(1);
     const sqls = connection.query.mock.calls.map(([sql]) => sql);
-    expect(sqls.find(sql => sql.includes('SELECT * FROM gl_entries'))).toContain('FOR UPDATE');
-    expect(sqls.find(sql => sql.includes('SELECT * FROM asset_cost_allocations'))).toContain('FOR UPDATE');
+    expect(sqls.find(sql => sql.includes('FROM gl_entries'))).toContain('FOR UPDATE');
+    expect(sqls.find(sql => sql.includes('FROM asset_cost_allocations'))).toContain('FOR UPDATE');
   });
 
   test('an unreconciled historical business link cannot be reused for a different asset', async () => {

@@ -938,10 +938,6 @@ const handleConfirm = async (row) => {
     // 用户取消操作
   })
 }
-// 刷新数据
-const _refreshData = () => {
-  fetchData()
-}
 // 查看报价单详情
 const handleView = async (row) => {
   const request = ++detailRequestSequence

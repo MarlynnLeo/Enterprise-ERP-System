@@ -80,7 +80,12 @@ class ProductionCompletionAllocationService {
     }
     const entry = entries[0];
     const [items] = await connection.execute(
-      'SELECT * FROM gl_entry_items WHERE entry_id = ? ORDER BY line_number, id FOR UPDATE',
+      `SELECT id, entry_id, account_id, debit_amount, credit_amount, currency_code, exchange_rate,
+              cost_center_id, project_id, customer_id, supplier_id, employee_id, description,
+              line_number, created_at, updated_at
+         FROM gl_entry_items
+        WHERE entry_id = ?
+        ORDER BY line_number, id FOR UPDATE`,
       [entry.id]
     );
     if (

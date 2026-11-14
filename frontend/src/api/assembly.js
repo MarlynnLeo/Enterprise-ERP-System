@@ -11,17 +11,6 @@ export const workStationApi = {
   getStatus: () => api.get('/production/assembly/stations/status'),
 };
 
-// ==================== 工序路线 ====================
-export const processRouteApi = {
-  getList: (params) => api.get('/production/assembly/routes', { params }),
-  getById: (id) => api.get(`/production/assembly/routes/${id}`),
-  create: (data) => api.post('/production/assembly/routes', data),
-  update: (id, data) => api.put(`/production/assembly/routes/${id}`, data),
-  delete: (id) => api.delete(`/production/assembly/routes/${id}`),
-  getActiveByProduct: (productId) => api.get(`/production/assembly/routes/product/${productId}`),
-  suggestMaterials: (productId) => api.get(`/production/assembly/routes/suggest-materials/${productId}`),
-};
-
 // ==================== 装配执行 ====================
 export const assemblyExecutionApi = {
   generateSteps: (taskId) => api.post(`/production/assembly/tasks/${taskId}/generate-steps`),

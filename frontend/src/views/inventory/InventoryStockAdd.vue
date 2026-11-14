@@ -150,7 +150,7 @@ const loadingMaterials = ref(false)
 const selectedMaterial = ref({})
 const submitting = ref(false)
 // ===== 组件属性和事件 =====
-const _props = defineProps({
+defineProps({
   modelValue: {
     type: Boolean,
     default: false

@@ -21,18 +21,16 @@
         <Tabbar class="app-tabbar" route :fixed="false" :safe-area-inset-bottom="false">
           <TabbarItem name="Home" to="/" icon="home-o" replace>首页</TabbarItem>
           <TabbarItem v-if="canScan" name="Scan" to="/scan" icon="scan" replace>扫码</TabbarItem>
-          <!-- 扫码和通知中间的圆形 AI 按钮 -->
+          <!-- 扫码和通知中间的 AI 助手入口 -->
           <TabbarItem class="ai-tabbar-item" @click="openAiChat">
             <template #icon>
-              <div class="ai-circle-btn">
-                <div class="ai-circle-inner">
-                  <svg class="ai-circle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                  </svg>
-                </div>
-              </div>
+              <span class="ai-tab-icon-wrap" aria-hidden="true">
+                <svg class="ai-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+              </span>
             </template>
-            <span class="ai-circle-text">AI</span>
+            <span class="ai-tab-text">AI</span>
           </TabbarItem>
           <TabbarItem name="Notifications" to="/system/notifications" icon="bell" replace>通知</TabbarItem>
           <TabbarItem name="Profile" to="/profile" icon="user-o" replace>我的</TabbarItem>
@@ -314,55 +312,40 @@
     background: transparent;
   }
 
-  /* 居中圆形 AI 按钮（高位悬浮凸起，全局无截断） */
+  /* 与底部导航齐平的 AI 入口项 */
   .app-container.has-tabbar .app-tabbar .ai-tabbar-item {
     cursor: pointer;
-    overflow: visible;
-    position: relative;
-    z-index: 10;
 
     .van-tabbar-item__icon {
-      margin-bottom: 2px;
-      overflow: visible;
+      margin-bottom: var(--van-tabbar-item-margin-bottom, 4px);
     }
 
-    .ai-circle-btn {
-      position: relative;
-      display: flex;
+    .ai-tab-icon-wrap {
+      display: inline-flex;
       align-items: center;
       justify-content: center;
-      margin-top: -14px;
-      z-index: 10;
-      transition: transform 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+      width: 24px;
+      height: 22px;
+      border-radius: 6px;
+      background: color-mix(in srgb, var(--color-primary, #2563eb) 10%, transparent);
+      color: var(--color-primary, #2563eb);
+      transition: background-color 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 
-      &:active {
-        transform: scale(0.92);
-      }
-
-      .ai-circle-inner {
-        width: 44px;
-        height: 44px;
-        border-radius: 50%;
-        background: var(--color-primary, #2563eb);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: #ffffff;
-        box-shadow: none;
-        border: 3px solid var(--app-tabbar-background, var(--bg-secondary));
-
-        .ai-circle-icon {
-          width: 20px;
-          height: 20px;
-        }
+      .ai-tab-icon {
+        width: 16px;
+        height: 16px;
       }
     }
 
-    .ai-circle-text {
-      font-size: 11px;
-      color: var(--text-secondary, #64748b);
-      font-weight: 600;
-      line-height: 1;
+    &:active .ai-tab-icon-wrap {
+      background: color-mix(in srgb, var(--color-primary, #2563eb) 18%, transparent);
+    }
+
+    .ai-tab-text {
+      font-size: inherit;
+      color: var(--color-primary, #2563eb);
+      font-weight: 500;
+      line-height: inherit;
     }
   }
 
@@ -499,22 +482,22 @@
    * 被 Requisitions、Receipts、Returns、Outbound 等页面共用
    * =================================================== */
   .global-list-card {
-    background: var(--bg-card, var(--bg-secondary, #fff));
+    background: var(--surface-card, var(--bg-secondary));
     border-radius: 12px;
     margin: 8px 0;
     padding: 14px 16px;
     border: 1px solid var(--surface-border, rgba(0, 0, 0, 0.05));
     box-shadow: var(--shadow-sm, 0 1px 4px rgba(0, 0, 0, 0.07));
     cursor: pointer;
-    transition: box-shadow 0.2s ease, transform 0.15s ease, border-color 0.2s ease;
+    transition: box-shadow 0.2s ease, background-color 0.15s ease, border-color 0.2s ease;
     -webkit-tap-highlight-color: transparent;
     position: relative;
     overflow: hidden;
   }
 
   .global-list-card:active {
-    transform: scale(0.99);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    background: var(--surface-active, var(--bg-tertiary));
+    border-color: var(--border-color);
   }
 
   /* 卡片头部：编号 + 状态标签 */

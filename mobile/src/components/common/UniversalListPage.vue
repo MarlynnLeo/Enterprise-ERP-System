@@ -173,7 +173,11 @@
   import dayjs from 'dayjs'
   import { useDebouncedRef } from '@/composables/useDebounce'
   import { usePagination } from '@/composables/usePagination'
-  import { getAiBusinessHandoff, getAiBusinessFilterParams, watchAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
+  import {
+    getAiBusinessHandoff,
+    getAiBusinessFilterParams,
+    watchAiBusinessHandoff
+  } from '@/utils/aiBusinessHandoff'
 
   const props = defineProps({
     config: { type: Object, required: true },
@@ -191,15 +195,25 @@
   let handoff = getAiBusinessHandoff(router.currentRoute?.value?.query)
   let handoffFilters = getAiBusinessFilterParams(handoff)
   const searchValue = ref(handoff.keyword || handoff.search || handoff.orderNo || '')
-  const debouncedSearch = useDebouncedRef(searchValue, 300)  // 搜索防抖 300ms
+  const debouncedSearch = useDebouncedRef(searchValue, 300) // 搜索防抖 300ms
   const activeTag = ref(handoff.status || 'all')
   const {
-    list: items, loading, finished, refreshing, error, initialized,
-    total: totalCount, payload, onLoad: loadNextPage, onRefresh: refreshPage, pageSize: queryPageSize,
-  } = usePagination(params => props.apiFunction(params), {
+    list: items,
+    loading,
+    finished,
+    refreshing,
+    error,
+    initialized,
+    total: totalCount,
+    payload,
+    onLoad: loadNextPage,
+    onRefresh: refreshPage,
+    pageSize: queryPageSize
+  } = usePagination((params) => props.apiFunction(params), {
     immediate: false,
-    initialPage: handoff.page, initPageSize: handoff.pageSize,
-    getItemKey: item => item?.[props.config.fields.id] ?? item?.id ?? item?._id,
+    initialPage: handoff.page,
+    initPageSize: handoff.pageSize,
+    getItemKey: (item) => item?.[props.config.fields.id] ?? item?.id ?? item?._id
   })
   const initialLoading = computed(() => !initialized.value)
   const statistics = computed(() => calculateStatistics(items.value, payload.value))
@@ -235,8 +249,10 @@
   })
 
   // A business-type filter can differ from the status badge (for example bank reconciliation).
-  const filterField = computed(() => props.config.filterField ||
-    props.config.fields.status?.field || props.config.fields.status)
+  const filterField = computed(
+    () =>
+      props.config.filterField || props.config.fields.status?.field || props.config.fields.status
+  )
 
   const getTabCount = (value) => {
     if (value === 'all') return totalCount.value > 0 ? totalCount.value : items.value.length
@@ -266,8 +282,11 @@
 
   // 搜索词变化时重新加载（服务端搜索）
   let routeSearch = null
-  watch(debouncedSearch, value => {
-    if (routeSearch === value) { routeSearch = null; return }
+  watch(debouncedSearch, (value) => {
+    if (routeSearch === value) {
+      routeSearch = null
+      return
+    }
     routeSearch = null
     loadData(true)
   })
@@ -334,16 +353,16 @@
     partial: 'accent-yellow',
     closed: 'accent-gray',
     // 中文状态（财务模块使用）
-    '草稿': 'accent-gray',
-    '已确认': 'accent-blue',
-    '部分付款': 'accent-yellow',
-    '已付款': 'accent-green',
-    '已逾期': 'accent-red',
-    '已取消': 'accent-gray',
-    '部分收款': 'accent-yellow',
-    '已收款': 'accent-green',
-    '正常': 'accent-blue',
-    '已作废': 'accent-gray'
+    草稿: 'accent-gray',
+    已确认: 'accent-blue',
+    部分付款: 'accent-yellow',
+    已付款: 'accent-green',
+    已逾期: 'accent-red',
+    已取消: 'accent-gray',
+    部分收款: 'accent-yellow',
+    已收款: 'accent-green',
+    正常: 'accent-blue',
+    已作废: 'accent-gray'
   }
   const getAccentColor = (item) => {
     if (props.config.fields.status) {
@@ -450,19 +469,20 @@
       ...handoffFilters,
       search: debouncedSearch.value || undefined,
       keyword: debouncedSearch.value || undefined,
-      [props.config.filterParam || 'status']: activeTag.value !== 'all' && !hasFilterAlias ? activeTag.value : undefined,
+      [props.config.filterParam || 'status']:
+        activeTag.value !== 'all' && !hasFilterAlias ? activeTag.value : undefined
     }
   }
-  const loadData = (refresh = false) => refresh
-    ? refreshPage(queryParams())
-    : loadNextPage(queryParams())
+  const loadData = (refresh = false) =>
+    refresh ? refreshPage(queryParams()) : loadNextPage(queryParams())
 
   const calculateStatistics = (data, responseData = {}) => {
     const stats = {}
     if (!props.config.stats) return stats
     props.config.stats.forEach((stat) => {
       if (stat.field === 'total' || stat.field === 'totalMaterials') {
-        stats[stat.field] = totalCount.value > 0 ? totalCount.value : (responseData.total || data.length)
+        stats[stat.field] =
+          totalCount.value > 0 ? totalCount.value : responseData.total || data.length
       } else if (stat.field === 'lowStock') {
         stats.lowStock = data.filter((i) => {
           const q = i.quantity || 0
@@ -519,14 +539,21 @@
 
   const onLoad = () => loadData()
   const onRefresh = () => loadData(true)
-  watchAiBusinessHandoff(router, next => {
+  watchAiBusinessHandoff(router, (next) => {
     handoff = next
     handoffFilters = getAiBusinessFilterParams(next)
     routeSearch = next.keyword || next.search || next.orderNo || ''
     searchValue.value = routeSearch
     activeTag.value = next.status || 'all'
     queryPageSize.value = next.pageSize
-    void refreshPage({ ...queryParams(), keyword: searchValue.value || undefined, search: searchValue.value || undefined }, next.page)
+    void refreshPage(
+      {
+        ...queryParams(),
+        keyword: searchValue.value || undefined,
+        search: searchValue.value || undefined
+      },
+      next.page
+    )
   })
   onMounted(onLoad)
 </script>
@@ -544,20 +571,30 @@
   .nav-actions {
     display: inline-flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
   }
 
   .nav-action {
     padding: 0;
     border: 0;
+    border-radius: var(--radius-sm);
     background: transparent;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     color: var(--text-primary);
+    transition:
+      background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+
+    &:active {
+      background: var(--surface-active);
+      transform: scale(0.98);
+    }
   }
 
   // ========== 统计概览 ==========
@@ -658,8 +695,10 @@
       line-height: 18px;
       text-align: center;
       font-size: 0.625rem;
-      font-weight: 700;
-      border-radius: 9px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      border-radius: 4px;
       background: var(--surface-border);
       color: var(--text-secondary);
       padding: 0 4px;
@@ -688,12 +727,11 @@
     border: 1px solid var(--surface-border);
     box-shadow: none;
     transition:
-      transform var(--transition-base),
+      background-color var(--transition-base),
       border-color var(--transition-base);
-    animation: fadeInUp 0.35s ease-out both;
     cursor: pointer;
     &:active {
-      transform: scale(0.98);
+      background: var(--surface-active, var(--bg-tertiary));
       box-shadow: none;
     }
   }
@@ -786,7 +824,7 @@
   }
   .item-title {
     font-size: 0.9375rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
@@ -798,7 +836,7 @@
     padding: 2px 10px;
     border-radius: var(--radius-sm);
     font-size: 0.625rem;
-    font-weight: 700;
+    font-weight: 600;
     flex-shrink: 0;
     &.st-draft,
     &.st-pending,
@@ -904,9 +942,10 @@
   }
   .progress-text {
     font-size: 0.6875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-secondary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     min-width: 30px;
     text-align: right;
   }

@@ -16,6 +16,12 @@ const {
 const { buildCloneSpecificationReview } = require('./aiMaterialModelFeatures');
 const { normalizeMaterialType, materialTypeLabel } = require('./AIMaterialCreationPolicy');
 const {
+  BOM_COLUMNS,
+  BOM_DETAIL_INHERITANCE_COLUMNS,
+  MATERIAL_REFERENCE_COLUMNS,
+  qualifyColumns,
+} = require('./aiSqlColumns');
+const {
   requireMaterial,
   resolveProductWithBom,
   findBomDetailItem,
@@ -80,18 +86,18 @@ const mutations = {
       context.cloneReference || (await resolveCloneReference(args, context, { lock: true }));
     const source = reference.source;
     const [sources] = await connection.query(
-      'SELECT * FROM materials WHERE id = ? AND status = 1 AND deleted_at IS NULL FOR SHARE',
+      `SELECT ${MATERIAL_REFERENCE_COLUMNS} FROM materials WHERE id = ? AND status = 1 AND deleted_at IS NULL FOR SHARE`,
       [source.id]
     );
     if (!sources.length) invalid('参考物料不存在或已停用');
     const sourceMaterial = sources[0];
     const [boms] = await connection.query(
-      'SELECT * FROM bom_masters WHERE id = ? AND product_id = ? AND (status = 1 OR approved_by IS NOT NULL) AND deleted_at IS NULL FOR SHARE',
+      `SELECT ${BOM_COLUMNS} FROM bom_masters WHERE id = ? AND product_id = ? AND (status = 1 OR approved_by IS NOT NULL) AND deleted_at IS NULL FOR SHARE`,
       [reference.bomId, source.id]
     );
     if (!boms.length) invalid('参考BOM不存在、已删除或没有可复制的有效版本');
     const [sourceDetails] = await connection.query(
-      `SELECT bd.*, m.code AS material_code, m.name AS material_name, m.specs AS material_specs,
+      `SELECT ${qualifyColumns(BOM_DETAIL_INHERITANCE_COLUMNS, 'bd')}, m.code AS material_code, m.name AS material_name, m.specs AS material_specs,
                 u.name AS unit_name FROM bom_details bd
          LEFT JOIN materials m ON bd.material_id = m.id
          LEFT JOIN units u ON bd.unit_id = u.id
@@ -108,9 +114,12 @@ const mutations = {
     const reviewRemark = specificationReview ? `；${specificationReview.message}` : '';
     const definition = context.materialDefinition;
     const code = definition?.codePrefix
-      ? args.newCode || await materialCodeService.nextCategoryCode(
-          definition.categoryId, definition.codePrefix, connection
-        )
+      ? args.newCode ||
+        (await materialCodeService.nextCategoryCode(
+          definition.categoryId,
+          definition.codePrefix,
+          connection
+        ))
       : await nextCloneCode(sourceMaterial, connection, args.newCode);
     const material = await materialService.createMaterial(
       {
@@ -163,16 +172,26 @@ const mutations = {
         (reference.bomDependencyReview ? `；${reference.bomDependencyReview.message}` : ''),
       data: {
         newMaterial: {
-          ...materialView(material), unit: materialUnits[0].name, safetyStock: material.safety_stock,
-          materialType: normalizeMaterialType(material.material_type) || material.material_type || null,
+          ...materialView(material),
+          unit: materialUnits[0].name,
+          safetyStock: material.safety_stock,
+          materialType:
+            normalizeMaterialType(material.material_type) || material.material_type || null,
         },
         sourceMaterial: {
           ...materialView(sourceMaterial),
           unit: source.unit_name || '',
-          materialType: normalizeMaterialType(sourceMaterial.material_type) || sourceMaterial.material_type || null,
+          materialType:
+            normalizeMaterialType(sourceMaterial.material_type) ||
+            sourceMaterial.material_type ||
+            null,
         },
         sourceBomId: boms[0].id,
-        referenceMother: { ...materialView(sourceMaterial), unit: source.unit_name || '', autoMatched: reference.autoMatched },
+        referenceMother: {
+          ...materialView(sourceMaterial),
+          unit: source.unit_name || '',
+          autoMatched: reference.autoMatched,
+        },
         bomCloned: true,
         bomCreated: true,
         bomId: savedBom.id,
@@ -253,7 +272,8 @@ const mutations = {
         unit: units[0].name,
         safetyStock: material.safety_stock,
         status: 1,
-        materialType: normalizeMaterialType(material.material_type) || material.material_type || null,
+        materialType:
+          normalizeMaterialType(material.material_type) || material.material_type || null,
         bomCreated: false,
         ...(definition?.presentation
           ? {

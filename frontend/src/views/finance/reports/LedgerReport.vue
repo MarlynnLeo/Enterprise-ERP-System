@@ -72,7 +72,7 @@
           <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[50, 100, 200]" :total="report.pagination?.total || 0" layout="total, sizes, prev, pager, next" @current-change="fetchPage" @size-change="changePageSize" />
         </div>
       </template>
-      <el-empty v-else-if="!loading" :description="type === 'quantity' ? '选择物料及期间后生成报表；物料留空可查询全部库存' : '选择期间并生成报表'" />
+      <EmptyState v-else-if="!loading" :description="type === 'quantity' ? '选择物料及期间后生成报表；物料留空可查询全部库存' : '选择期间并生成报表'" />
     </el-card>
   </div>
 </template>

@@ -85,7 +85,11 @@ beforeEach(() => {
     CREATE TABLE units (id INTEGER PRIMARY KEY, name TEXT, code TEXT, status INTEGER, deleted_at TEXT);
     CREATE TABLE coding_rules (id INTEGER PRIMARY KEY, business_type TEXT);
     CREATE TABLE materials (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, name TEXT, specs TEXT,
-      unit_id INTEGER, supplier_id INTEGER, status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, deleted_at TEXT);
+      unit_id INTEGER, supplier_id INTEGER, manager_id INTEGER, category_id INTEGER, product_category_id INTEGER,
+      material_source_id INTEGER, inspection_method_id INTEGER, location_id INTEGER, production_group_id INTEGER,
+      status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, min_stock REAL, max_stock REAL,
+      deleted_at TEXT, material_type TEXT, material TEXT, drawing_no TEXT, color_code TEXT,
+      location_detail TEXT, price REAL, cost_price REAL, tax_rate REAL, location_name TEXT);
     CREATE TABLE bom_masters (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, version TEXT,
       status INTEGER, remark TEXT, attachment TEXT, created_by TEXT, updated_by TEXT, approved_by TEXT,
       approved_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,

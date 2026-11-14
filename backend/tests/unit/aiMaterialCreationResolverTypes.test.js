@@ -29,6 +29,22 @@ beforeEach(() => {
       (101,'100001001','同系列成品','SHARED-10','finished_goods',1,NULL,11,1,1,1),
       (301,'300001001','同系列零部件','SHARED-10','component',1,NULL,31,3,1,2);
     ALTER TABLE materials ADD COLUMN manager_id INTEGER;
+    ALTER TABLE materials ADD COLUMN remark TEXT;
+    ALTER TABLE materials ADD COLUMN inspection_method_id INTEGER;
+    ALTER TABLE materials ADD COLUMN supplier_id INTEGER;
+    ALTER TABLE materials ADD COLUMN location_id INTEGER;
+    ALTER TABLE materials ADD COLUMN production_group_id INTEGER;
+    ALTER TABLE materials ADD COLUMN safety_stock REAL DEFAULT 0;
+    ALTER TABLE materials ADD COLUMN min_stock REAL;
+    ALTER TABLE materials ADD COLUMN max_stock REAL;
+    ALTER TABLE materials ADD COLUMN material TEXT;
+    ALTER TABLE materials ADD COLUMN drawing_no TEXT;
+    ALTER TABLE materials ADD COLUMN color_code TEXT;
+    ALTER TABLE materials ADD COLUMN location_detail TEXT;
+    ALTER TABLE materials ADD COLUMN price REAL;
+    ALTER TABLE materials ADD COLUMN cost_price REAL;
+    ALTER TABLE materials ADD COLUMN tax_rate REAL;
+    ALTER TABLE materials ADD COLUMN location_name TEXT;
     ALTER TABLE categories ADD COLUMN material_type TEXT;
     ALTER TABLE categories ADD COLUMN type TEXT;
     INSERT INTO users VALUES(7,'inherited','原负责人',1),(8,'zhangsan','张三',1),(9,'shadow','zhangsan',1),

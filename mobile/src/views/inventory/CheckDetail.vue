@@ -481,11 +481,15 @@
     }
     &.text-profit {
       color: var(--color-success-text);
-      font-weight: 700;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
     }
     &.text-loss {
       color: var(--color-danger-text);
-      font-weight: 700;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
     }
   }
 
@@ -500,29 +504,18 @@
     margin-bottom: 10px;
     overflow: hidden;
     border: 1px solid var(--surface-border, var(--border-subtle));
-    animation: fadeInUp 0.35s ease-out both;
-  }
-  @keyframes fadeInUp {
-    from {
-      opacity: 0;
-      transform: translateY(12px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
   }
   .card-accent {
     width: 4px;
     flex-shrink: 0;
     &.accent-green {
-      background: linear-gradient(180deg, var(--color-success), var(--ds-green-strong));
+      background: var(--color-success);
     }
     &.accent-red {
-      background: linear-gradient(180deg, var(--color-danger), var(--color-danger));
+      background: var(--color-danger);
     }
     &.accent-neutral {
-      background: linear-gradient(180deg, var(--text-secondary), var(--text-disabled));
+      background: var(--text-tertiary);
     }
   }
   .card-body {
@@ -545,7 +538,7 @@
   }
   .mat-name {
     font-size: 0.9375rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
@@ -554,16 +547,17 @@
   .mat-code {
     font-size: 0.6875rem;
     color: var(--text-tertiary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
     flex-shrink: 0;
   }
   .diff-badge {
-    padding: 2px 10px;
-    border-radius: 10px;
+    padding: 2px 8px;
+    border-radius: 4px;
     font-size: 0.75rem;
-    font-weight: 800;
+    font-weight: 600;
     flex-shrink: 0;
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     &.accent-green {
       background: rgba(16, 185, 129, 0.12);
       color: var(--color-success-text);

@@ -9,6 +9,7 @@ const { parsePagination } = require('../../utils/safePagination');
 const { releaseTransactionConnection } = require('../../utils/transactionConnection');
 const BomExplosionService = require('../BomExplosionService');
 const { findMaterial } = require('./AIMaterialResolver');
+const { BOM_COLUMNS, BOM_DETAIL_INHERITANCE_COLUMNS, qualifyColumns } = require('./aiSqlColumns');
 
 const MAX_BOM_ITEMS = 2000;
 const MAX_DISPLAY_ITEMS = 100;
@@ -84,7 +85,7 @@ async function queryBomDetails(args = {}) {
     const product = products[0];
     if (!product) return failure('物料不存在或已停用', 'MATERIAL_NOT_FOUND');
     const [boms] = await connection.query(
-      `SELECT bm.*, CAST(bm.status AS SIGNED) AS status
+      `SELECT ${qualifyColumns(BOM_COLUMNS, 'bm', ['status'])}, CAST(bm.status AS SIGNED) AS status
        FROM bom_masters bm
        WHERE bm.product_id = ? AND bm.status = 1 AND bm.deleted_at IS NULL
          ${requestedBomId === undefined ? '' : 'AND bm.id = ?'}
@@ -105,7 +106,7 @@ async function queryBomDetails(args = {}) {
         'BOM_NOT_FOUND'
       );
     const [rows] = await connection.query(
-      `SELECT bd.*, m.code AS material_code, m.name AS material_name,
+      `SELECT ${qualifyColumns(BOM_DETAIL_INHERITANCE_COLUMNS, 'bd')}, m.code AS material_code, m.name AS material_name,
               m.specs AS material_specs, u.name AS unit_name
        FROM bom_details bd LEFT JOIN materials m ON m.id = bd.material_id
        LEFT JOIN units u ON u.id = bd.unit_id

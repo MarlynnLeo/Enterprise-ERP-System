@@ -306,7 +306,6 @@ import { alphaColor } from '@/utils/designTokens';
 import { normalizeCostPeriods, isOpenCostPeriod, costPeriodLabel } from './costPeriods';
 // 状态定义
 const router = useRouter();
-const _loading = ref(false);
 const trendPeriod = ref('month');
 const trendChartRef = ref(null);
 const compositionChartRef = ref(null);

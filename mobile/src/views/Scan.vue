@@ -233,7 +233,7 @@
             class="action-card"
             @click="handleQuickAction(action)"
           >
-            <div class="action-icon" :style="{ background: action.gradient }">
+            <div class="action-icon" :style="{ background: action.bg, color: action.color }">
               <Icon :name="action.icon" size="1.25rem" />
             </div>
             <span class="action-label">{{ action.label }}</span>
@@ -401,25 +401,29 @@
       value: 'inbound',
       label: '入库扫码',
       icon: 'download',
-      gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--color-accent) 100%)'
+      bg: 'var(--ds-green-bg)',
+      color: 'var(--ds-green-text)'
     },
     {
       value: 'outbound',
       label: '出库扫码',
       icon: 'upload',
-      gradient: 'linear-gradient(135deg, var(--color-warning) 0%, var(--ds-orange-strong) 100%)'
+      bg: 'var(--ds-orange-bg)',
+      color: 'var(--ds-orange-text)'
     },
     {
       value: 'check',
       label: '盘点扫码',
       icon: 'clipboard-check',
-      gradient: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%)'
+      bg: 'var(--ds-blue-bg)',
+      color: 'var(--ds-blue-text)'
     },
     {
       value: 'transfer',
       label: '调拨扫码',
       icon: 'refresh',
-      gradient: 'linear-gradient(135deg, var(--ds-purple) 0%, var(--ds-pink) 100%)'
+      bg: 'var(--ds-purple-bg)',
+      color: 'var(--ds-purple-text)'
     }
   ].filter(action => action.value === 'check' ? canScanType('check') : canAccess(`inventory:${action.value}:view`)))
 
@@ -1106,8 +1110,7 @@
     justify-content: space-between;
     flex-shrink: 0;
     background: var(--bg-secondary);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    border-bottom: 1px solid var(--surface-border, var(--border-subtle));
   }
 
   .header-actions {
@@ -1123,19 +1126,19 @@
     border: none;
     color: var(--text-primary);
     cursor: pointer;
-    transition: color 0.2s ease, background-color 0.2s ease, transform 0.2s ease;
+    transition: color 0.2s ease, background-color 0.2s ease;
     display: flex;
     align-items: center;
     justify-content: center;
   }
 
   .header-btn:active {
-    transform: scale(0.95);
+    background: var(--surface-active, var(--bg-tertiary));
   }
 
   .header-title {
     font-size: 1.25rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
   }
 
@@ -1184,13 +1187,13 @@
   }
 
   .type-tab.active {
-    background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%);
-    border-color: transparent;
-    color: var(--text-primary);
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+    color: var(--color-on-primary, #ffffff);
   }
 
   .type-tab:active {
-    transform: scale(0.95);
+    opacity: 0.85;
   }
 
   /* 扫码区域 */
@@ -1303,8 +1306,6 @@
   .scan-result {
     margin-top: 1.5rem;
     background: var(--bg-secondary);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     border: 1px solid var(--surface-border, var(--border-subtle));
     border-radius: 0.75rem;
     padding: 1.25rem;
@@ -1363,7 +1364,7 @@
   }
 
   .result-actions :deep(.van-button--primary) {
-    background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%);
+    background: var(--color-primary);
     border: none;
     height: 2.75rem;
     font-size: 1rem;
@@ -1386,7 +1387,7 @@
   }
   .check-section-title {
     font-size: 0.8125rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-secondary);
     margin-bottom: 0.75rem;
   }
@@ -1413,9 +1414,9 @@
     border-radius: 10px;
     border: 1px solid var(--surface-border, var(--border-subtle));
     cursor: pointer;
-    transition: background-color 0.2s, border-color 0.2s, transform 0.2s;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
     &:active {
-      transform: scale(0.98);
+      background: var(--surface-active, var(--bg-tertiary));
       border-color: var(--color-primary);
     }
   }
@@ -1428,9 +1429,10 @@
   }
   .check-no {
     font-size: 0.875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
   .check-meta {
     font-size: 0.6875rem;
@@ -1464,8 +1466,6 @@
 
   .input-card {
     background: var(--bg-secondary);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     border: 1px solid var(--surface-border, var(--border-subtle));
     border-radius: 0.75rem;
     padding: 1rem 1.25rem;
@@ -1473,11 +1473,11 @@
     align-items: center;
     gap: 0.75rem;
     cursor: pointer;
-    transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
   }
 
   .input-card:active {
-    transform: scale(0.98);
+    background: var(--surface-active, var(--bg-tertiary));
   }
 
   .input-icon {
@@ -1514,8 +1514,6 @@
 
   .action-card {
     background: var(--bg-secondary);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     border: 1px solid var(--surface-border, var(--border-subtle));
     border-radius: 0.75rem;
     padding: 1rem;
@@ -1524,11 +1522,11 @@
     align-items: center;
     gap: 0.75rem;
     cursor: pointer;
-    transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
   }
 
   .action-card:active {
-    transform: scale(0.95);
+    background: var(--surface-active, var(--bg-tertiary));
   }
 
   .action-icon {
@@ -1589,7 +1587,7 @@
   }
 
   .popup-actions :deep(.van-button--primary) {
-    background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%);
+    background: var(--color-primary);
     border: none;
     height: 2.75rem;
     font-size: 1rem;

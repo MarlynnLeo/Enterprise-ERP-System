@@ -24,6 +24,7 @@ pnpm-debug.log*
 dist/
 build/
 backend/logs/
+/logs/
 backend/uploads/
 uploads/
 frontend/dist/

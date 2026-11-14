@@ -90,26 +90,29 @@ const submit = async () => {
 .force-card {
   width: 100%;
   max-width: 460px;
-  padding: 32px 28px;
-  border-radius: 16px;
+  padding: 32px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border-base);
   background: var(--color-bg-base, var(--el-bg-color));
-  box-shadow: 0 12px 40px rgb(0 0 0 / 8%);
+  box-shadow: none;
 }
 .force-card h2 {
   margin: 0 0 8px;
-  font-size: 22px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--color-text-primary);
 }
 .force-card p {
   margin: 0 0 24px;
-  color: var(--el-text-color-secondary);
+  color: var(--color-text-secondary);
   line-height: 1.6;
 }
 .password-rules {
   margin: 0 0 20px;
-  padding-left: 18px;
-  color: var(--el-text-color-secondary);
+  padding-left: 16px;
+  color: var(--color-text-secondary);
   font-size: 13px;
-  line-height: 1.7;
+  line-height: 1.6;
 }
 .submit-btn {
   width: 100%;

@@ -24,6 +24,10 @@ const SalesOutboundValuationService = require('../../../services/business/SalesO
 const { validationError } = SalesReturnEligibilityService;
 const { normalizeSalesDate } = require('../../../utils/sales/salesValidation');
 const { assertWorkbenchRevision } = require('../../../utils/workbenchRevision');
+const {
+  SALES_ORDER_COLUMNS,
+  SALES_ORDER_ITEMS_COLUMNS,
+} = require('../../../utils/sales/salesSqlColumns');
 const Precision = require('../../../utils/precision');
 
 async function prepareExchange(connection, body, exchangeId = null) {
@@ -486,7 +490,10 @@ exports.updateSalesExchange = async (req, res) => {
       sources.map((order) => order.id)
     );
     const [[current]] = await connection.query(
-      'SELECT * FROM sales_exchanges WHERE id=? AND deleted_at IS NULL FOR UPDATE',
+      `SELECT id, exchange_no, order_id, order_no, outbound_id, customer_id, customer_name,
+              contact_phone, exchange_date, exchange_reason, status, return_amount, new_amount,
+              difference_amount, remarks, created_by, created_at, updated_at, deleted_at
+         FROM sales_exchanges WHERE id=? AND deleted_at IS NULL FOR UPDATE`,
       [id]
     );
     if (!current) {
@@ -527,7 +534,10 @@ exports.updateSalesExchange = async (req, res) => {
       throw validationError(`换货状态不允许从 ${previousStatus} 变为 ${status}`);
     }
     const [saved] = await connection.query(
-      'SELECT * FROM sales_exchange_items WHERE exchange_id=? ORDER BY id',
+      `SELECT id, exchange_id, old_product_id, new_product_id, product_code, product_name,
+              specification, unit_name, original_quantity, quantity, unit_price, amount,
+              tax_percent, tax_amount, reason, item_type, created_at, updated_at
+         FROM sales_exchange_items WHERE exchange_id=? ORDER BY id`,
       [id]
     );
     const hasItems =
@@ -722,11 +732,11 @@ async function processExchangeInventory(connection, exchangeId, operator) {
 
 async function readLockedFollowUpSnapshot(connection, salesOrderId) {
   const [records] = await connection.execute(
-    'SELECT * FROM sales_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+    `SELECT ${SALES_ORDER_COLUMNS} FROM sales_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
     [salesOrderId]
   );
   const [rows] = await connection.execute(
-    'SELECT * FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE',
+    `SELECT ${SALES_ORDER_ITEMS_COLUMNS} FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE`,
     [salesOrderId]
   );
   return { record: records[0] || null, rows };

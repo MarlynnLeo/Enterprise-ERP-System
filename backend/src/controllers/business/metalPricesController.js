@@ -472,5 +472,4 @@ module.exports = {
   getMetalPriceHistory,
   getMetalPrice,
   updatePrice,
-  fetchRealMetalPrices,
 };

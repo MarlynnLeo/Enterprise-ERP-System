@@ -23,8 +23,6 @@ export const extractApiList = (res) => {
   return []
 }
 
-export const getResponseList = extractApiList
-
 export const toPagedResponse = (list = []) => ({
   data: {
     list,

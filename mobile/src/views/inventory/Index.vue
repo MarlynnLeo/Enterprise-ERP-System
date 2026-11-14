@@ -86,29 +86,25 @@
       label: '新建入库',
       path: '/inventory/inbound/create',
       icon: 'plus',
-      permission: 'inventory:inbound:create',
-      gradient: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%)'
+      permission: 'inventory:inbound:create'
     },
     {
       label: '新建出库',
       path: '/inventory/outbound/create',
       icon: 'clipboard-check',
-      permission: 'inventory:outbound:create',
-      gradient: 'linear-gradient(135deg, var(--ds-purple) 0%, var(--ds-pink) 100%)'
+      permission: 'inventory:outbound:create'
     },
     {
       label: '库存调拨',
       path: '/inventory/transfer/create',
       icon: 'exchange',
-      permission: 'inventory:transfer:create',
-      gradient: 'linear-gradient(135deg, var(--module-blue) 0%, var(--ds-cyan-strong) 100%)'
+      permission: 'inventory:transfer:create'
     },
     {
       label: '库存盘点',
       path: '/inventory/check/new',
       icon: 'document-text',
-      permission: 'inventory:check:create',
-      gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--ds-green-strong) 100%)'
+      permission: 'inventory:check:create'
     }
   ])
 

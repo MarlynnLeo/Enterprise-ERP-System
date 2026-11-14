@@ -369,7 +369,7 @@ onBeforeUnmount(() => {
 .dialog-page-tag {
   font-size: 12px;
   color: var(--color-text-secondary);
-  background: var(--color-fill-lighter, #f4f4f5);
+  background: var(--el-fill-color-light, var(--color-bg-hover));
   padding: 2px 8px;
   border-radius: 4px;
 }

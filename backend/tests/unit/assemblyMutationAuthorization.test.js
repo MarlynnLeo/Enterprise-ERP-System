@@ -41,7 +41,7 @@ beforeEach(() => {
     release: jest.fn(),
     query: jest.fn(async (sql) => {
       if (sql.startsWith('SELECT task_id FROM production_processes')) return [[{ task_id: 10 }]];
-      if (sql.startsWith('SELECT * FROM production_tasks')) {
+      if (sql.includes('FROM production_tasks')) {
         expect(sql).toContain('FOR UPDATE');
         events.push('task locked');
         return [[{ id: 10, status: 'in_progress' }]];

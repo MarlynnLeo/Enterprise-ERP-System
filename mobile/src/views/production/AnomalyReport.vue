@@ -525,7 +525,9 @@
 
     .stat-num {
       font-size: 1.25rem;
-      font-weight: 800;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       color: var(--text-primary);
       &.danger { color: var(--color-danger-text); }
       &.accent { color: var(--color-warning-text); }
@@ -563,15 +565,15 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 6px 14px;
-    border-radius: 20px;
+    padding: 6px 12px;
+    border-radius: var(--radius-sm, 6px);
     background: var(--bg-secondary);
-    border: 1.5px solid var(--surface-border, var(--border-subtle));
+    border: 1px solid var(--surface-border, var(--border-subtle));
     white-space: nowrap;
     flex-shrink: 0;
     font-size: 0.8125rem;
     color: var(--text-secondary);
-    transition: all 0.25s ease;
+    transition: background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s, color 0.2s;
     cursor: pointer;
 
     .chip-text { font-weight: 500; }
@@ -581,8 +583,10 @@
       line-height: 18px;
       text-align: center;
       font-size: 0.625rem;
-      font-weight: 700;
-      border-radius: 9px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      border-radius: 4px;
       background: var(--surface-border, var(--border-subtle));
       color: var(--text-secondary);
       padding: 0 4px;
@@ -594,7 +598,7 @@
       color: var(--color-accent-text, var(--color-primary));
       .chip-badge {
         background: var(--color-accent, var(--color-primary));
-        color: var(--text-primary);
+        color: var(--color-on-primary, #ffffff);
       }
     }
   }
@@ -607,27 +611,21 @@
     margin-bottom: 10px;
     overflow: hidden;
     border: 1px solid var(--surface-border, var(--border-subtle));
-    transition: all 0.2s ease;
-    animation: fadeInUp 0.35s ease-out both;
+    transition: background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s;
 
     &:active {
-      transform: scale(0.98);
+      background: var(--surface-active, var(--bg-tertiary));
     }
-  }
-
-  @keyframes fadeInUp {
-    from { opacity: 0; transform: translateY(12px); }
-    to { opacity: 1; transform: translateY(0); }
   }
 
   // 左侧色条（按严重程度）
   .card-accent {
     width: 4px;
     flex-shrink: 0;
-    &.sev-low { background: linear-gradient(180deg, var(--text-secondary), var(--text-disabled)); }
-    &.sev-medium { background: linear-gradient(180deg, var(--color-warning), var(--color-warning)); }
-    &.sev-high { background: linear-gradient(180deg, #f97316, #ea580c); }
-    &.sev-critical { background: linear-gradient(180deg, var(--color-danger), #dc2626); }
+    &.sev-low { background: var(--text-tertiary); }
+    &.sev-medium { background: var(--color-warning); }
+    &.sev-high { background: var(--ds-orange-strong); }
+    &.sev-critical { background: var(--color-error); }
   }
 
   .card-body {
@@ -652,32 +650,33 @@
 
   .item-code {
     font-size: 0.8125rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   // 严重程度标签
   .severity-tag {
     display: inline-flex;
     padding: 1px 8px;
-    border-radius: 10px;
+    border-radius: 4px;
     font-size: 0.625rem;
-    font-weight: 700;
+    font-weight: 600;
 
-    &.sev-low { background: rgba(148, 163, 184, 0.12); color: var(--text-secondary); }
-    &.sev-medium { background: rgba(245, 158, 11, 0.12); color: var(--color-warning-text); }
-    &.sev-high { background: rgba(249, 115, 22, 0.12); color: #f97316; }
-    &.sev-critical { background: rgba(239, 68, 68, 0.15); color: var(--color-danger-text); }
+    &.sev-low { background: var(--ds-gray-bg); color: var(--text-secondary); }
+    &.sev-medium { background: var(--color-warning-bg); color: var(--color-warning-text); }
+    &.sev-high { background: var(--ds-orange-bg); color: var(--ds-orange-text); }
+    &.sev-critical { background: var(--color-error-bg); color: var(--color-error-text); }
   }
 
   // 状态标签
   .status-tag {
     display: inline-flex;
     padding: 1px 8px;
-    border-radius: 10px;
+    border-radius: 4px;
     font-size: 0.625rem;
-    font-weight: 700;
+    font-weight: 600;
 
     &.st-open { background: rgba(239, 68, 68, 0.1); color: var(--color-danger-text); }
     &.st-processing { background: rgba(245, 158, 11, 0.12); color: var(--color-warning-text); }

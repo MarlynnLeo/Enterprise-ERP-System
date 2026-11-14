@@ -974,7 +974,9 @@ const submitForm = async (submitImmediately = false) => {
     // 先尝试获取最新的用户信息
     try {
       await authStore.fetchUserProfile();
-    } catch {}
+    } catch (error) {
+      console.warn('[PurchaseRequisitions] 刷新用户信息失败，继续使用现有会话:', error?.message || error);
+    }
 
     const processedMaterials = requisitionForm.materials.map((material) => ({
       materialId: material.materialId || null,
@@ -1044,7 +1046,6 @@ const addMaterialRow = () => {
 };
 // 过滤物料
 
-const _materialsLoading = ref(false);
 const filteredProducts = ref([]);
 // 组件引用管理
 
@@ -1114,26 +1115,6 @@ const handleMaterialSelect = (item, index) => {
       quantityInput.focus();
     }
   });
-};
-// 处理物料选择（保留兼容性）
-
-const _handleMaterialChange = (materialCode, index) => {
-  if (!materialCode) {
-    // 清空物料信息
-    requisitionForm.materials[index].materialId = null;
-    requisitionForm.materials[index].materialName = '';
-    requisitionForm.materials[index].specification = '';
-    requisitionForm.materials[index].unit = '';
-    requisitionForm.materials[index].unitId = null;
-    return;
-  }
-
-  // 从过滤结果中找到选中的物料
-
-  const selectedMaterial = filteredProducts.value.find((m) => m.code === materialCode);
-  if (selectedMaterial) {
-    handleMaterialSelect(selectedMaterial, index);
-  }
 };
 // 处理物料编码Enter键
 

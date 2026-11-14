@@ -7,6 +7,8 @@ const request = require('supertest');
 
 const originalNodeEnv = process.env.NODE_ENV;
 const originalAllowedOrigins = process.env.ALLOWED_ORIGINS;
+const originalAllowLocalhost = process.env.CORS_ALLOW_LOCALHOST;
+const originalAllowPrivate = process.env.CORS_ALLOW_PRIVATE_NETWORK;
 
 describe('cors config', () => {
   afterEach(() => {
@@ -15,6 +17,16 @@ describe('cors config', () => {
       delete process.env.ALLOWED_ORIGINS;
     } else {
       process.env.ALLOWED_ORIGINS = originalAllowedOrigins;
+    }
+    if (originalAllowLocalhost === undefined) {
+      delete process.env.CORS_ALLOW_LOCALHOST;
+    } else {
+      process.env.CORS_ALLOW_LOCALHOST = originalAllowLocalhost;
+    }
+    if (originalAllowPrivate === undefined) {
+      delete process.env.CORS_ALLOW_PRIVATE_NETWORK;
+    } else {
+      process.env.CORS_ALLOW_PRIVATE_NETWORK = originalAllowPrivate;
     }
   });
 
@@ -97,5 +109,17 @@ describe('cors config', () => {
     ])('rejects spoofed and invalid origins: %s', (origin) => {
       expect(isOriginAllowed(origin)).toBe(false);
     });
+  });
+
+  test('supports explicit opt-out for localhost and private network origins in production', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.ALLOWED_ORIGINS = 'https://erp.example.com';
+    process.env.CORS_ALLOW_LOCALHOST = 'false';
+    process.env.CORS_ALLOW_PRIVATE_NETWORK = 'false';
+
+    expect(isOriginAllowed('https://erp.example.com')).toBe(true);
+    expect(isOriginAllowed('http://localhost:5173')).toBe(false);
+    expect(isOriginAllowed('http://127.0.0.1:5173')).toBe(false);
+    expect(isOriginAllowed('http://192.168.1.251:18081')).toBe(false);
   });
 });

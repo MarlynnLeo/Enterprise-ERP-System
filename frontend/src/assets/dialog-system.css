@@ -11,8 +11,8 @@
   --app-dialog-modal-body-max-height: min(72vh, 780px);
   --app-dialog-z-index: 3000;
   --app-dialog-content-max-width: 100%;
-  --app-dialog-action-gap: 12px;
-  --app-dialog-action-group-gap: 24px;
+  --app-dialog-action-gap: 8px;
+  --app-dialog-action-group-gap: 16px;
 }
 
 /* ---------- 遮罩 + 全站弹窗居中 ---------- */
@@ -261,9 +261,9 @@
     margin-left: 0 !important;
   }
 
-  .el-dialog.app-dialog--form .el-form-item__content > :is(
-    .el-input, .el-input-number, .el-select, .el-cascader, .el-date-editor, .el-textarea
-  ) {
+  .el-dialog.app-dialog--form
+    .el-form-item__content
+    > :is(.el-input, .el-input-number, .el-select, .el-cascader, .el-date-editor, .el-textarea) {
     width: 100%;
     max-width: 100%;
   }
@@ -298,7 +298,9 @@
     display: block;
   }
 
-  .el-dialog .el-descriptions__table:not(.is-bordered):not(:has(.is-vertical-label)) .el-descriptions__cell {
+  .el-dialog
+    .el-descriptions__table:not(.is-bordered):not(:has(.is-vertical-label))
+    .el-descriptions__cell {
     display: grid;
     grid-template-columns: minmax(80px, 104px) minmax(0, 1fr);
     align-items: start;

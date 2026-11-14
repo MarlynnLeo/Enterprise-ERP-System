@@ -8,13 +8,6 @@
 -->
 <template>
   <div class="login-page">
-    <!-- 动态背景 -->
-    <div class="bg-layer">
-      <div class="bg-orb orb-1"></div>
-      <div class="bg-orb orb-2"></div>
-      <div class="bg-orb orb-3"></div>
-    </div>
-
     <!-- 主内容 -->
     <div class="login-wrapper">
       <!-- Logo 区域 -->
@@ -253,58 +246,6 @@
     -webkit-overflow-scrolling: touch;
   }
 
-  /* ======================== 动态背景光球 ======================== */
-  .bg-layer {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-
-  .bg-orb {
-    position: absolute;
-    border-radius: 50%;
-    filter: blur(80px);
-    opacity: 0.45;
-    animation: orbFloat 12s ease-in-out infinite;
-  }
-
-  .orb-1 {
-    width: 280px;
-    height: 280px;
-    background: radial-gradient(circle, var(--color-primary) 0%, transparent 70%);
-    top: -60px;
-    left: -40px;
-    animation-duration: 14s;
-  }
-
-  .orb-2 {
-    width: 220px;
-    height: 220px;
-    background: radial-gradient(circle, var(--ds-purple) 0%, transparent 70%);
-    bottom: 10%;
-    right: -30px;
-    animation-duration: 10s;
-    animation-delay: -4s;
-  }
-
-  .orb-3 {
-    width: 180px;
-    height: 180px;
-    background: radial-gradient(circle, var(--color-info) 0%, transparent 70%);
-    top: 50%;
-    left: 60%;
-    animation-duration: 16s;
-    animation-delay: -8s;
-  }
-
-  @keyframes orbFloat {
-    0%, 100% { transform: translate(0, 0) scale(1); }
-    33% { transform: translate(30px, -20px) scale(1.05); }
-    66% { transform: translate(-20px, 15px) scale(0.95); }
-  }
-
-  /* ======================== 主内容 ======================== */
   .login-wrapper {
     position: relative;
     z-index: 1;
@@ -330,18 +271,18 @@
     justify-content: center;
     width: 64px;
     height: 64px;
-    border-radius: 20px;
+    border-radius: 14px;
     background: var(--color-primary);
     color: var(--color-on-primary);
-    box-shadow: var(--shadow-glow);
+    box-shadow: none;
     margin-bottom: 16px;
   }
 
   .app-name {
     font-size: 1.75rem;
-    font-weight: 800;
+    font-weight: 600;
     color: var(--text-primary);
-    letter-spacing: 1px;
+    letter-spacing: 0.5px;
     margin: 0 0 6px;
   }
 
@@ -356,8 +297,8 @@
   .login-card {
     width: 100%;
     background: var(--bg-secondary);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     border: 1px solid var(--surface-border);
     border-radius: 20px;
     padding: 32px 24px 28px;
@@ -365,7 +306,7 @@
 
   .card-title {
     font-size: 1.25rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
     text-align: center;
     margin: 0 0 28px;
@@ -463,51 +404,27 @@
   /* ======================== 登录按钮 ======================== */
   .submit-btn {
     width: 100%;
-    height: 52px;
+    height: 48px;
     border: none;
-    border-radius: 14px;
+    border-radius: var(--radius-md, 10px);
     background: var(--color-primary);
     color: var(--color-on-primary, #fff);
     font-size: 1rem;
-    font-weight: 700;
-    letter-spacing: 4px;
+    font-weight: 600;
+    letter-spacing: 2px;
     cursor: pointer;
     margin-top: 8px;
     position: relative;
-    overflow: hidden;
-    transition: transform 0.15s, box-shadow 0.25s;
-    box-shadow: var(--shadow-glow);
+    transition: background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s;
 
     &:active:not(:disabled) {
-      transform: scale(0.97);
+      opacity: 0.9;
     }
 
     &:disabled {
       opacity: 0.7;
       cursor: not-allowed;
     }
-
-    /* 光泽扫过动画 */
-    &::after {
-      content: '';
-      position: absolute;
-      top: 0;
-      left: -100%;
-      width: 60%;
-      height: 100%;
-      background: linear-gradient(
-        90deg,
-        transparent,
-        rgba(255, 255, 255, 0.15),
-        transparent
-      );
-      animation: shimmer 3s ease-in-out infinite;
-    }
-  }
-
-  @keyframes shimmer {
-    0% { left: -100%; }
-    100% { left: 200%; }
   }
 
   /* 加载动画小点 */

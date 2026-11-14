@@ -131,8 +131,8 @@ const themePresets = Object.freeze([
     isDark: false,
     preview: {
       primary: '#2563EB',
-      accent: '#2563EB',
-      bg: '#F6F8FA'
+      accent: '#B45309',
+      bg: '#F7F4EE'
     }
   }
 ])

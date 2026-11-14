@@ -273,7 +273,7 @@
   }
   .hero-title {
     font-size: 1.0625rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
@@ -283,13 +283,13 @@
     font-size: 0.75rem;
     color: var(--text-tertiary);
     margin-top: 2px;
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
   }
   .hero-status {
-    padding: 4px 12px;
-    border-radius: 12px;
+    padding: 4px 10px;
+    border-radius: 4px;
     font-size: 0.6875rem;
-    font-weight: 700;
+    font-weight: 600;
     flex-shrink: 0;
     &.st-pending {
       background: rgba(148, 163, 184, 0.12);
@@ -339,9 +339,10 @@
   }
   .progress-value {
     font-size: 1.125rem;
-    font-weight: 800;
+    font-weight: 600;
     color: var(--text-primary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
   .progress-bar {
     height: 8px;
@@ -352,18 +353,18 @@
   .progress-fill {
     height: 100%;
     border-radius: 4px;
-    transition: width 0.5s;
+    transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
     &.fill-green {
-      background: linear-gradient(90deg, var(--color-success), var(--ds-green-strong));
+      background: var(--color-success);
     }
     &.fill-blue {
-      background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
+      background: var(--color-primary);
     }
     &.fill-yellow {
-      background: linear-gradient(90deg, var(--color-warning), var(--color-warning));
+      background: var(--color-warning);
     }
     &.fill-low {
-      background: linear-gradient(90deg, var(--color-danger), var(--color-danger));
+      background: var(--color-danger);
     }
   }
   .progress-meta {
@@ -374,13 +375,13 @@
 
   .info-section {
     background: var(--bg-secondary);
-    border-radius: 14px;
+    border-radius: 12px;
     padding: 16px;
     border: 1px solid var(--surface-border, var(--border-subtle));
   }
   .section-title {
     font-size: 0.875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
     margin-bottom: 12px;
   }
@@ -403,11 +404,12 @@
     font-weight: 500;
     color: var(--text-primary);
     &.mono {
-      font-family: var(--font-ui);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
     }
     &.highlight {
       color: var(--color-primary-text);
-      font-weight: 700;
+      font-weight: 600;
     }
   }
   .remark-text {

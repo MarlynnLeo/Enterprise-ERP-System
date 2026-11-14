@@ -247,7 +247,7 @@ const handleAction = (task) => {
 
 .todo-tab.active {
   color: var(--color-primary-text);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .todo-tab.active::after {
@@ -255,8 +255,8 @@ const handleAction = (task) => {
   right: 0;
   bottom: 0;
   left: 0;
-  height: 3px;
-  background: linear-gradient(90deg, var(--color-primary), var(--color-primary-dark-2));
+  height: 2px;
+  background: var(--color-primary);
   content: '';
 }
 

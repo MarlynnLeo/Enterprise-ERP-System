@@ -764,14 +764,16 @@ fetchOverrides()
 
 .calendar-cell {
   min-width: 0;
-  min-height: 78px;
-  padding: 6px;
+  min-height: 80px;
+  padding: 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-border-lighter);
-  transition: all 0.15s;
+  transition:
+    border-color 0.15s var(--transition-timing),
+    background-color 0.15s var(--transition-timing);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .calendar-cell[role="button"] { cursor: pointer; }

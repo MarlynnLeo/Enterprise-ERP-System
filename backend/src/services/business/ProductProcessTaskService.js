@@ -63,13 +63,24 @@ class ProductProcessTaskService {
 
   static async initializeTask(connection, taskId, options = {}) {
     const [tasks] = await connection.query(
-      'SELECT * FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+      `SELECT id, code, plan_id, product_id, quantity, completed_quantity, start_date, expected_end_date,
+              actual_start_time, actual_end_date, manager, status, remarks, batch_number,
+              pause_reason, pause_time, completed_at, created_at, updated_at, progress, deleted_at,
+              created_by, process_template_id, process_template_version, process_snapshot_at
+         FROM production_tasks
+        WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
       [taskId]
     );
     const task = tasks[0];
     if (!task) throw new BusinessError('生产任务不存在', null, 'PRODUCTION_TASK_NOT_FOUND', 404);
     const [existing] = await connection.query(
-      'SELECT * FROM production_processes WHERE task_id = ? ORDER BY sequence, id FOR UPDATE',
+      `SELECT id, task_id, process_name, sequence, quantity, planned_start_time, planned_end_time,
+              actual_start_time, actual_end_time, status, description, remarks, standard_hours,
+              efficiency_rate, created_at, updated_at, progress, sequence_number, template_detail_id,
+              station_id, operator_id, process_snapshot, legacy_assembly_step_id
+         FROM production_processes
+        WHERE task_id = ?
+        ORDER BY sequence, id FOR UPDATE`,
       [taskId]
     );
     if (existing.length && !options.replace)

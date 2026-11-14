@@ -11,7 +11,17 @@ describe('AI Markdown rendering', () => {
   test.each(['#part-01', '##### text', '#', '###'])('renders non-heading %s without getting stuck', text => {
     expect(documentFor(text).textContent).toBe(text);
   });
-  test.each(['javascript:alert(1)', 'data:text/html,unsafe', 'jav&#x61;script:alert(1)', 'javascript&#58;alert(1)', '//untrusted.test'])('does not create an active %s link', url => {
+  test.each([
+    'javascript:alert(1)',
+    'data:text/html,unsafe',
+    'jav&#x61;script:alert(1)',
+    'javascript&#58;alert(1)',
+    'javascript&colon;alert(1)',
+    'java&tab;script:alert(1)',
+    '&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;&colon;alert(1)',
+    '//untrusted.test',
+    '/\\evil.test',
+  ])('does not create an active %s link', url => {
     expect(documentFor(`[open](${url})`).querySelector('a')).toBeNull();
   });
   test('escapes raw HTML and does not create image or form elements', () => {

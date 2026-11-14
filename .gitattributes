@@ -2,3 +2,11 @@
 Dockerfile text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.mjs text eol=lf
+*.vue text eol=lf
+*.json text eol=lf
+*.css text eol=lf
+*.scss text eol=lf
+*.conf text eol=lf
