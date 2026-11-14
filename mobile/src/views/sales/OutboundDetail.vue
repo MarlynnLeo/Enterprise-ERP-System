@@ -341,8 +341,6 @@ onMounted(() => {
     color: var(--text-secondary);
     margin-bottom: 0.75rem;
     margin-top: 1.5rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
 }
 
 .info-card {
@@ -431,19 +429,19 @@ onMounted(() => {
 
 /* 状态颜色 */
 .bg-yellow-500 {
-    background: linear-gradient(135deg, var(--color-warning), var(--ds-orange-strong));
+    background: var(--color-warning);
 }
 
 .bg-blue-500 {
-    background: linear-gradient(135deg, var(--color-primary), var(--color-accent));
+    background: var(--color-primary);
 }
 
 .bg-green-500 {
-    background: linear-gradient(135deg, var(--color-success), var(--color-success));
+    background: var(--color-success);
 }
 
 .bg-gray-500 {
-    background: linear-gradient(135deg, var(--text-secondary), var(--text-secondary));
+    background: var(--text-secondary);
 }
 
 .basic-list-item {

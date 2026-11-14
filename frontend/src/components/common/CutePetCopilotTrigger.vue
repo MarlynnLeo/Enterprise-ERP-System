@@ -270,7 +270,7 @@ onBeforeUnmount(() => {
 .bubble-close-btn {
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--color-text-muted);
   font-size: 14px;
   line-height: 1;
   padding: 0 0 0 4px;
@@ -279,7 +279,7 @@ onBeforeUnmount(() => {
 }
 
 .bubble-close-btn:hover {
-  color: #f43f5e;
+  color: var(--color-danger);
 }
 
 .pet-bubble-fade-enter-active,
@@ -399,11 +399,11 @@ onBeforeUnmount(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #10b981;
+  background: var(--color-success);
 }
 
 .badge-dot.is-pulse {
-  background: #f59e0b;
+  background: var(--color-warning);
   animation: dotBlink 0.75s infinite alternate;
 }
 
@@ -421,8 +421,8 @@ onBeforeUnmount(() => {
 .svg-heart {
   width: 18px;
   height: 18px;
-  fill: #f43f5e;
-  filter: drop-shadow(0 2px 4px rgba(244, 63, 94, 0.45));
+  fill: var(--color-danger);
+  filter: drop-shadow(0 2px 4px color-mix(in srgb, var(--color-danger) 45%, transparent));
 }
 
 /* ==================== 7. 悬停与点击交互反馈 ==================== */

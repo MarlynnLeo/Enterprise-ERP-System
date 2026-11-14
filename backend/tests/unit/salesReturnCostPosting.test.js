@@ -64,10 +64,16 @@ beforeEach(() => {
     CREATE TABLE sales_outbound_items (id INTEGER PRIMARY KEY, outbound_id INTEGER, source_order_id INTEGER, product_id INTEGER, quantity NUMERIC);
     CREATE TABLE inventory_posting_documents (
       id INTEGER PRIMARY KEY, posting_no TEXT, source_type TEXT, source_id INTEGER, source_no TEXT,
-      posting_sequence INTEGER DEFAULT 1, posting_kind TEXT DEFAULT 'movement', finance_status TEXT DEFAULT 'pending',
-      business_approved_by_id INTEGER, business_approved_by TEXT, locked INTEGER DEFAULT 0,
+      posting_sequence INTEGER DEFAULT 1, posting_kind TEXT DEFAULT 'movement',
+      original_posting_document_id INTEGER, movement_direction TEXT DEFAULT 'inbound',
+      transaction_date TEXT DEFAULT '2026-10-17', finance_status TEXT DEFAULT 'pending',
+      business_approved_by_id INTEGER, business_approved_by TEXT, business_approved_at TEXT,
       finance_approved_by INTEGER, finance_approved_label TEXT, finance_approved_at TEXT,
-      total_quantity NUMERIC DEFAULT 0, total_value NUMERIC DEFAULT 0, snapshot_hash TEXT, updated_at TEXT
+      rejected_by INTEGER, rejected_label TEXT, rejected_at TEXT,
+      reversed_by INTEGER, reversed_label TEXT, reversed_at TEXT,
+      snapshot_hash TEXT, snapshot_version INTEGER DEFAULT 1, locked INTEGER DEFAULT 0,
+      is_legacy INTEGER DEFAULT 0, total_quantity NUMERIC DEFAULT 0, total_value NUMERIC DEFAULT 0,
+      remark TEXT, created_at TEXT, updated_at TEXT
     );
     CREATE TABLE inventory_posting_lines (
       id INTEGER PRIMARY KEY, posting_document_id INTEGER, line_no INTEGER, source_line_key TEXT,

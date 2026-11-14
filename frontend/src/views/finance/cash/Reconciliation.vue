@@ -1232,7 +1232,8 @@ const batchActions = createFinanceBatchActions('reconciliation', financeApi, { g
   gap: 16px;
   margin-bottom: 12px;
   padding: 12px 16px;
-  background: linear-gradient(135deg, var(--color-bg-hover) 0%, var(--color-border-lighter) 100%);
+  background: var(--color-bg-section);
+  border: 1px solid var(--color-border-base);
   border-radius: 6px;
 }
 

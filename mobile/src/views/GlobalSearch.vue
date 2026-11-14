@@ -284,15 +284,15 @@ const getTypeIcon = (type) => {
 // 获取类型颜色
 const getTypeColor = (type) => {
   const colorMap = {
-    'material': '#5E7BF6',
+    'material': 'var(--color-primary)',
     'customer': 'var(--color-success)',
     'supplier': 'var(--color-warning)',
     'order': 'var(--color-error)',
     'sales_order': 'var(--color-error)',
-    'purchase_order': '#FF8A65',
-    'task': '#A48BE0',
-    'location': '#FFC759',
-    'bom': '#FF8A80'
+    'purchase_order': 'var(--ds-orange)',
+    'task': 'var(--ds-purple)',
+    'location': 'var(--ds-yellow)',
+    'bom': 'var(--ds-pink)'
   };
   return colorMap[type] || 'var(--text-disabled)';
 };

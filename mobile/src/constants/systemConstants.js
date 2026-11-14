@@ -518,7 +518,9 @@ export const getInventoryTransactionTypeText = (type) => {
   try {
     const item = useDictionaryStore().getItem('inventory_transaction', type)
     if (item?.name) return item.name
-  } catch {}
+  } catch (error) {
+    console.debug('[systemConstants] 获取库存事务文本降级:', error?.message || error)
+  }
   return INVENTORY_TRANSACTION_TYPES[type] || type
 }
 
@@ -531,7 +533,9 @@ export const getInventoryTransactionTypeColor = (type) => {
   try {
     const item = useDictionaryStore().getItem('inventory_transaction', type)
     if (item?.tag_type) return item.tag_type
-  } catch {}
+  } catch (error) {
+    console.debug('[systemConstants] 获取库存事务颜色降级:', error?.message || error)
+  }
   return INVENTORY_TRANSACTION_COLORS[type] || 'info'
 }
 

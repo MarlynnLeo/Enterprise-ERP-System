@@ -37,7 +37,7 @@ watch(
   width: 100%;
   border: 1px solid var(--color-border-base, #e2e8f0);
   border-radius: 8px;
-  background: var(--color-bg-card, #fff);
+  background: var(--color-bg-base, #fff);
   color: var(--color-text-primary, #1e293b);
 }
 .ai-workbench-form-header {
@@ -63,7 +63,7 @@ watch(
   gap: 8px;
   padding: 12px 16px;
   border-top: 1px solid var(--color-border-base, #e2e8f0);
-  background: var(--color-bg-card, #fff);
+  background: var(--color-bg-base, #fff);
 }
 .ai-workbench-form-footer :deep(.dialog-footer) {
   display: flex;

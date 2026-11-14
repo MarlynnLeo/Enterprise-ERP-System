@@ -367,7 +367,9 @@
     cursor: pointer;
     .stat-num {
       font-size: 1.25rem;
-      font-weight: 800;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       color: var(--text-primary);
       &.draft {
         color: var(--text-secondary);
@@ -437,23 +439,14 @@
   .order-card {
     display: flex;
     background: var(--bg-secondary);
-    border-radius: 12px;
+    border-radius: 10px;
     margin-bottom: 10px;
     overflow: hidden;
     border: 1px solid var(--surface-border, var(--border-subtle));
-    animation: fadeInUp 0.35s ease-out both;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
     &:active {
-      transform: scale(0.98);
-    }
-  }
-  @keyframes fadeInUp {
-    from {
-      opacity: 0;
-      transform: translateY(12px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
+      background: var(--surface-active, var(--bg-tertiary));
+      border-color: var(--color-primary);
     }
   }
 
@@ -461,16 +454,16 @@
     width: 4px;
     flex-shrink: 0;
     &.status-draft {
-      background: linear-gradient(180deg, var(--text-secondary), var(--text-disabled));
+      background: var(--text-tertiary);
     }
     &.status-progress {
-      background: linear-gradient(180deg, var(--color-warning), var(--color-warning));
+      background: var(--color-warning);
     }
     &.status-completed {
-      background: linear-gradient(180deg, var(--color-success), var(--ds-green-strong));
+      background: var(--color-success);
     }
     &.status-cancelled {
-      background: linear-gradient(180deg, var(--color-danger), var(--color-danger));
+      background: var(--color-danger);
     }
   }
   .card-body {
@@ -491,16 +484,17 @@
   }
   .order-code {
     font-size: 0.875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
   .status-tag {
     display: inline-flex;
     padding: 1px 8px;
-    border-radius: 10px;
+    border-radius: 4px;
     font-size: 0.625rem;
-    font-weight: 700;
+    font-weight: 600;
     &.status-draft {
       background: rgba(148, 163, 184, 0.12);
       color: var(--text-secondary);

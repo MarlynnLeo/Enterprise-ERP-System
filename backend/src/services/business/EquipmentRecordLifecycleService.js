@@ -284,8 +284,14 @@ async function updateRecord(connection, kind, id, body, req) {
     [references[0].equipment_id]
   );
   if (!equipment.length) reject('设备不存在或已归档', 404, 'NOT_FOUND');
+  const recordColumns = {
+    equipment_maintenance:
+      'id, equipment_id, maintenance_type, maintenance_date, completed_date, maintenance_staff, description, parts_replaced, cost, status, next_maintenance_date, remarks, created_at, updated_at',
+    equipment_failure:
+      'id, equipment_id, failure_date, failure_type, description, reported_by, repair_status, resolution, resolved_date, resolved_by, downtime_hours, repair_cost, remarks, created_at, updated_at',
+  }[table];
   const [records] = await connection.query(
-    `SELECT * FROM ${table} WHERE id = ? AND equipment_id = ? FOR UPDATE`,
+    `SELECT ${recordColumns} FROM ${table} WHERE id = ? AND equipment_id = ? FOR UPDATE`,
     [id, equipment[0].id]
   );
   if (!records.length) reject('记录不存在', 404, 'NOT_FOUND');

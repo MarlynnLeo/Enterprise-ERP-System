@@ -923,14 +923,14 @@
 
 [data-theme] .el-dialog .el-dialog__header,
 [data-theme] .el-dialog__header {
-  background: var(--theme-dialog-header-bg) !important;
-  border-bottom: 1px solid var(--color-border-lighter) !important;
+  background: var(--theme-dialog-header-bg);
+  border-bottom: 1px solid var(--color-border-lighter);
 }
 
 [data-theme] .el-dialog .el-dialog__footer,
 [data-theme] .el-dialog__footer {
-  background: var(--theme-dialog-footer-bg) !important;
-  border-top: 1px solid var(--color-border-lighter) !important;
+  background: var(--theme-dialog-footer-bg);
+  border-top: 1px solid var(--color-border-lighter);
 }
 
 [data-theme] .el-table__empty-block,
@@ -1204,7 +1204,10 @@
 /* ======================================================
    el-dialog / el-drawer / el-popover — 暗色主题兜底
    ====================================================== */
-[data-theme] .el-dialog,
+[data-theme] .el-dialog {
+  color: var(--color-text-primary);
+}
+
 [data-theme] .el-drawer {
   background-color: var(--color-bg-section);
   color: var(--color-text-primary);

@@ -450,7 +450,7 @@
           </el-col>
           <el-col :span="8">
             <el-card shadow="never" class="role-card">
-              <div class="role-icon role-icon-warning">👤</div>
+              <div class="role-icon role-icon-warning"><el-icon><User /></el-icon></div>
               <div class="role-info">
                 <div class="role-title">主负责人 (Champion)</div>
                 <div class="role-name">{{ detailData.owner || '-' }}</div>
@@ -459,7 +459,7 @@
           </el-col>
           <el-col :span="8">
             <el-card shadow="never" class="role-card">
-              <div class="role-icon role-icon-info">👥</div>
+              <div class="role-icon role-icon-info"><el-icon><UserFilled /></el-icon></div>
               <div class="role-info">
                 <div class="role-title">D1团队组长</div>
                 <div class="role-name">{{ detailData.d1TeamLeader || '-' }}</div>
@@ -679,7 +679,7 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, reactive, computed, onMounted, onDeactivated, onBeforeUnmount, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
-import { Plus, MagicStick, Download, List } from '@element-plus/icons-vue'
+import { Plus, MagicStick, Download, List, User, UserFilled } from '@element-plus/icons-vue'
 import { eightDReportApi } from '@/api/quality'
 import nonconformingProductApi from '@/api/nonconformingProductApi'
 import { commonApi } from '@/api/common'

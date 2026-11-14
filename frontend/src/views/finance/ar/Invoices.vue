@@ -1388,13 +1388,17 @@ const batchActions = createFinanceBatchActions('arInvoices', financeApi)
 }
 
 .stat-card {
-  border-radius: 4px;
-  transition: all 0.3s;
+  border-radius: 8px;
+  transition:
+    border-color 0.2s var(--transition-timing),
+    background-color 0.2s var(--transition-timing);
 }
 
 .stat-value {
   font-size: 24px;
   font-weight: 600;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--color-primary);
   line-height: 1.2;
 }

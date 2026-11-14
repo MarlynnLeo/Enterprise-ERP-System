@@ -39,7 +39,7 @@
             class="quick-item"
             @click="$emit('navigate', action.path)"
           >
-            <div class="quick-icon" :style="{ '--quick-action-bg': action.gradient }">
+            <div class="quick-icon">
               <span class="quick-symbol"><SvgIcon :name="action.icon" size="1.25rem" /></span>
             </div>
             <span class="quick-text">{{ action.label }}</span>
@@ -200,7 +200,7 @@
 
   .section-title {
     font-size: 0.875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
   }
 
@@ -218,9 +218,9 @@
     padding: 10px 4px;
     border-radius: var(--radius-md);
     cursor: pointer;
-    transition: transform 0.15s ease;
+    transition: background-color 0.15s ease;
     &:active {
-      transform: scale(0.95);
+      background: var(--surface-active, var(--bg-tertiary));
     }
   }
 
@@ -295,25 +295,14 @@
     border: 1px solid var(--surface-border);
     box-shadow: none;
     transition:
-      transform 0.2s ease,
+      background-color 0.15s ease,
       border-color 0.2s ease;
-    animation: fadeInUp 0.35s ease-out both;
     cursor: pointer;
 
     &:active {
-      transform: scale(0.98);
+      background: var(--surface-active, var(--bg-tertiary));
+      border-color: var(--border-color);
       box-shadow: none;
-    }
-  }
-
-  @keyframes fadeInUp {
-    from {
-      opacity: 0;
-      transform: translateY(12px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
     }
   }
 
@@ -420,7 +409,9 @@
     background: var(--ds-red-bg);
     color: var(--ds-red-text);
     font-size: 0.625rem;
-    font-weight: 700;
+    font-weight: 600;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .card-arrow {

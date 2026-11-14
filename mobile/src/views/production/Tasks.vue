@@ -448,7 +448,9 @@
 
     .stat-num {
       font-size: 1.25rem;
-      font-weight: 800;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       color: var(--text-primary);
       &.accent {
         color: var(--color-warning-text);
@@ -516,8 +518,10 @@
       line-height: 18px;
       text-align: center;
       font-size: 0.625rem;
-      font-weight: 700;
-      border-radius: 9px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      border-radius: 4px;
       background: var(--surface-border, var(--border-subtle));
       color: var(--text-secondary);
       padding: 0 4px;
@@ -542,28 +546,17 @@
   .task-card {
     display: flex;
     background: var(--bg-secondary);
-    border-radius: 12px;
+    border-radius: 10px;
     margin-bottom: 10px;
     overflow: hidden;
     border: 1px solid var(--surface-border, var(--border-subtle));
     box-shadow: none;
-    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
-    animation: fadeInUp 0.35s ease-out both;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
 
     &:active {
-      transform: scale(0.98);
+      background: var(--surface-active, var(--bg-tertiary));
+      border-color: var(--color-primary);
       box-shadow: none;
-    }
-  }
-
-  @keyframes fadeInUp {
-    from {
-      opacity: 0;
-      transform: translateY(12px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
     }
   }
 
@@ -572,22 +565,22 @@
     width: 4px;
     flex-shrink: 0;
     &.status-pending {
-      background: linear-gradient(180deg, var(--text-secondary), var(--text-disabled));
+      background: var(--text-tertiary);
     }
     &.status-progress {
-      background: linear-gradient(180deg, var(--color-warning), var(--color-warning));
+      background: var(--color-warning);
     }
     &.status-inspection {
-      background: linear-gradient(180deg, var(--ds-purple), var(--ds-purple-strong));
+      background: var(--ds-purple);
     }
     &.status-completed {
-      background: linear-gradient(180deg, var(--color-success), var(--ds-green-strong));
+      background: var(--color-success);
     }
     &.status-cancelled {
-      background: linear-gradient(180deg, var(--color-danger), var(--color-danger));
+      background: var(--color-danger);
     }
     &.status-default {
-      background: linear-gradient(180deg, var(--text-secondary), var(--text-tertiary));
+      background: var(--text-secondary);
     }
   }
 
@@ -614,19 +607,19 @@
 
   .task-code {
     font-size: 0.875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .status-tag {
     display: inline-flex;
     align-items: center;
     padding: 1px 8px;
-    border-radius: 10px;
+    border-radius: 4px;
     font-size: 0.625rem;
-    font-weight: 700;
-    letter-spacing: 0.5px;
+    font-weight: 600;
 
     &.status-pending {
       background: rgba(148, 163, 184, 0.12);
@@ -695,26 +688,27 @@
   .progress-fill {
     height: 100%;
     border-radius: 3px;
-    transition: width 0.3s ease;
+    transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1);
     &.fill-low {
-      background: linear-gradient(90deg, var(--color-danger), var(--color-danger));
+      background: var(--color-danger);
     }
     &.fill-medium {
-      background: linear-gradient(90deg, var(--color-warning), var(--color-warning));
+      background: var(--color-warning);
     }
     &.fill-good {
-      background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
+      background: var(--color-primary);
     }
     &.fill-completed {
-      background: linear-gradient(90deg, var(--color-success), var(--ds-green-strong));
+      background: var(--color-success);
     }
   }
 
   .progress-text {
     font-size: 0.6875rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-secondary);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     min-width: 30px;
     text-align: right;
   }

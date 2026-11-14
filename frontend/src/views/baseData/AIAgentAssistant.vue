@@ -569,18 +569,19 @@ async function handleClearChat() {
 
 .agent-name {
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--color-text-primary);
 }
 
 .db-badge {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--color-success);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .model-sub {
-  font-size: 11.5px;
+  font-size: 12px;
+  font-family: var(--font-mono);
   color: var(--color-text-muted);
   margin-top: 2px;
 }
@@ -597,15 +598,15 @@ async function handleClearChat() {
   justify-content: center;
   cursor: pointer;
   transition:
-    background-color 0.2s ease,
-    border-color 0.2s ease,
-    color 0.2s ease;
+    background-color 0.2s var(--transition-timing),
+    border-color 0.2s var(--transition-timing),
+    color 0.2s var(--transition-timing);
 }
 
 .icon-pill-btn:hover:not(:disabled) {
   background: var(--color-danger-light);
-  color: var(--color-danger);
-  border-color: #fecaca;
+  color: var(--color-danger-text, var(--color-danger));
+  border-color: var(--el-color-danger-light-7);
 }
 
 .icon-pill-btn:disabled {
@@ -630,10 +631,10 @@ async function handleClearChat() {
   gap: 6px;
   background: var(--color-primary-light-9);
   color: var(--color-primary-dark-2);
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: var(--radius-lg);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--color-primary-light-7);
   margin-bottom: 12px;
 }
@@ -646,10 +647,10 @@ async function handleClearChat() {
 }
 
 .welcome-heading {
-  font-size: 24px;
-  font-weight: 800;
+  font-size: 22px;
+  font-weight: 600;
   color: var(--color-text-primary);
-  margin: 0 0 10px;
+  margin: 0 0 12px;
 }
 
 .welcome-sub {
@@ -692,14 +693,14 @@ async function handleClearChat() {
 
 .pill-category {
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: 4px;
 }
 
 .cat-purple {
-  background: #f3e8ff;
-  color: #7e22ce;
+  background: var(--ds-purple-bg);
+  color: var(--ds-purple);
 }
 .cat-emerald {
   background: var(--color-success-light);
@@ -721,7 +722,7 @@ async function handleClearChat() {
 
 .pill-title {
   font-size: 13.5px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--color-text-primary);
   margin-bottom: 4px;
 }
@@ -759,7 +760,7 @@ async function handleClearChat() {
 .av-user-img {
   background: var(--color-primary);
   color: var(--color-on-primary);
-  font-weight: 700;
+  font-weight: 600;
   box-shadow: none;
   border: 2px solid var(--color-bg-base);
 }
@@ -1202,14 +1203,15 @@ textarea.composer-textarea:focus-visible {
 
 .hero-title {
   font-size: 16px;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--color-text-primary);
 }
 
 .hero-code {
   font-size: 12px;
+  font-family: var(--font-mono);
   color: var(--color-text-muted);
-  margin-top: 3px;
+  margin-top: 4px;
 }
 .empty-workbench-guide {
   padding: 24px 16px;
@@ -1226,10 +1228,10 @@ textarea.composer-textarea:focus-visible {
   display: inline-block;
   background: var(--color-primary-light-9);
   color: var(--color-primary-dark-2);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm, 4px);
   margin-bottom: 8px;
   border: 1px solid var(--color-border-base);
 }
@@ -1237,13 +1239,13 @@ textarea.composer-textarea:focus-visible {
 .guide-title {
   margin: 0 0 6px;
   font-size: 18px;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--color-text-primary);
 }
 
 .guide-desc {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--color-text-muted);
 }
 
@@ -1257,12 +1259,12 @@ textarea.composer-textarea:focus-visible {
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
   border-radius: var(--radius-md);
-  padding: 14px;
+  padding: 16px;
   cursor: pointer;
   transition:
-    background-color 0.2s ease,
-    border-color 0.2s ease,
-    color 0.2s ease;
+    background-color 0.2s var(--transition-timing),
+    border-color 0.2s var(--transition-timing),
+    color 0.2s var(--transition-timing);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1275,12 +1277,12 @@ textarea.composer-textarea:focus-visible {
 
 .gc-icon {
   font-size: 20px;
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 
 .gc-title {
-  font-size: 13.5px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--color-text-primary);
 }
 
@@ -1373,16 +1375,16 @@ textarea.composer-textarea:focus-visible {
 }
 
 .rcpt-type-pill {
-  font-size: 10.5px;
-  font-weight: 700;
-  padding: 2px 7px;
-  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm, 4px);
 }
 
 .rcpt-type-pill.is-mutation {
   background: var(--color-danger-light);
-  color: var(--color-danger);
-  border: 1px solid #fecaca;
+  color: var(--color-danger-text, var(--color-danger));
+  border: 1px solid var(--el-color-danger-light-7);
 }
 
 .rcpt-type-pill.is-query {
@@ -1393,28 +1395,30 @@ textarea.composer-textarea:focus-visible {
 
 .rcpt-tool-lbl {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--color-text-primary);
 }
 
 .rcpt-time {
-  font-size: 11px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-placeholder);
 }
 .mutation-diff-box {
   background: var(--color-bg-base);
   border: 1px dashed var(--color-warning);
-  border-radius: var(--radius-lg);
-  padding: 10px 12px;
-  margin-bottom: 10px;
+  border-radius: var(--radius-md, 8px);
+  padding: 12px;
+  margin-bottom: 12px;
 }
 
 .mdb-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 12px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .mdb-k {
@@ -1423,25 +1427,25 @@ textarea.composer-textarea:focus-visible {
 
 .mdb-action {
   color: var(--color-warning);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .mdb-target {
   background: var(--color-bg-section);
   color: var(--color-text-primary);
-  padding: 1px 6px;
+  padding: 2px 8px;
   border-radius: 4px;
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 .mdb-diff-grid {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   background: var(--color-bg-light);
-  padding: 8px 10px;
-  border-radius: 6px;
-  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  margin-top: 8px;
 }
 
 .mdb-cell {
@@ -1458,7 +1462,7 @@ textarea.composer-textarea:focus-visible {
 }
 .mdb-arrow {
   color: var(--color-warning);
-  font-weight: 800;
+  font-weight: 600;
   font-size: 14px;
 }
 .mdb-cell.after .mdb-lbl {
@@ -1514,8 +1518,8 @@ textarea.composer-textarea:focus-visible {
 :deep(.bubble-text .md-h3),
 :deep(.bubble-text .md-h4) {
   color: var(--color-text-primary);
-  font-weight: 700;
-  margin: 14px 0 8px;
+  font-weight: 600;
+  margin: 16px 0 8px;
   line-height: 1.35;
 }
 :deep(.bubble-text .md-h1) {
@@ -1526,7 +1530,7 @@ textarea.composer-textarea:focus-visible {
 :deep(.bubble-text .md-h2) {
   font-size: 15px;
   border-bottom: 1px solid var(--color-border-base);
-  padding-bottom: 3px;
+  padding-bottom: 4px;
 }
 :deep(.bubble-text .md-h3) {
   font-size: 14px;
@@ -1539,7 +1543,7 @@ textarea.composer-textarea:focus-visible {
   width: 100%;
   overflow-x: auto;
   margin: 12px 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   border: 1px solid var(--color-border-base);
   box-shadow: none;
 }
@@ -1552,17 +1556,17 @@ textarea.composer-textarea:focus-visible {
 }
 
 :deep(.bubble-text .md-table th) {
-  background: var(--color-bg-light);
+  background: var(--color-bg-section);
   color: var(--color-text-regular);
-  font-weight: 700;
-  padding: 9px 14px;
+  font-weight: 600;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--color-border-darker);
   text-align: left;
   white-space: nowrap;
 }
 
 :deep(.bubble-text .md-table td) {
-  padding: 9px 14px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--color-bg-section);
   color: var(--color-text-primary);
 }
@@ -1576,10 +1580,10 @@ textarea.composer-textarea:focus-visible {
 }
 
 :deep(.bubble-text .md-blockquote) {
-  margin: 10px 0;
-  padding: 8px 14px;
+  margin: 12px 0;
+  padding: 8px 12px;
   background: var(--color-primary-light-9);
-  border-left: 3.5px solid var(--color-primary);
+  border-left: 3px solid var(--color-primary);
   border-radius: 0 8px 8px 0;
   color: var(--color-primary-dark-2);
   font-size: 13px;
@@ -1589,10 +1593,10 @@ textarea.composer-textarea:focus-visible {
 :deep(.bubble-text .md-inline-code) {
   background: var(--color-bg-section);
   color: var(--color-primary-dark-2);
-  padding: 2px 5px;
+  padding: 2px 6px;
   border-radius: 4px;
   font-size: 12.5px;
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 :deep(.bubble-text .md-code-block) {

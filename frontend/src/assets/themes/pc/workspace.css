@@ -1,15 +1,15 @@
 /**
- * PC 端经典主题。保留紧凑扁平布局，组件交互状态由 Element Plus 与公共主题映射负责。
+ * PC 端暖调工程纸张经典主题。保留紧凑扁平布局，组件交互状态由 Element Plus 与公共主题映射负责。
  */
 
 :root[data-theme="workspace"] {
-  --module-section-gap: 8px;
-  --module-panel-padding: 10px 12px;
+  --module-section-gap: 12px;
+  --module-panel-padding: 12px 16px;
   color-scheme: light;
 
   /* 颜色 */
 
-  /* 主色：纯正经典商务蓝 */
+  /* 主色：深钴工程蓝（保持对比与主题契约一致） */
   --color-primary: #2563EB;
   --color-primary-light-3: #6692F1;
   --color-primary-light-5: #92B1F5;
@@ -40,38 +40,38 @@
   --color-danger-gradient-end: var(--color-danger-dark);
   --color-on-danger: #FFFFFF;
 
-  --color-info: #475569;
-  --color-info-light: #F1F5F9;
-  --color-info-dark: #334155;
+  --color-info: #5E554A;
+  --color-info-light: #EFE9DF;
+  --color-info-dark: #3D362E;
   --color-info-gradient-end: var(--color-info);
   --color-on-info: #FFFFFF;
 
   --color-accent-light: var(--color-primary-light-9);
   --color-accent-dark: var(--color-primary-dark-2);
 
-  /* 文本颜色 */
-  --color-text-primary: #0F172A;
-  --color-text-regular: #334155;
-  --color-text-secondary: #475569;
-  --color-text-placeholder: #64748B;
-  --color-text-muted: #64748B;
-  --color-text-disabled: #94A3B8;
+  /* 文本颜色（暖调墨灰阶） */
+  --color-text-primary: #1F1B16;
+  --color-text-regular: #3D362E;
+  --color-text-secondary: #5E554A;
+  --color-text-placeholder: #6B6257;
+  --color-text-muted: #6E655A;
+  --color-text-disabled: #9E9487;
 
-  /* 边框 */
-  --color-border-darker: #CBD5E1;
-  --color-border-dark: #D8E0EB;
-  --color-border-base: #E2E8F0;
-  --color-border-light: #EDF2F7;
-  --color-border-lighter: #F1F5F9;
-  --color-border-extra-light: #F8FAFC;
+  /* 边框（暖灰细线） */
+  --color-border-darker: #C9C0B1;
+  --color-border-dark: #D4CBBF;
+  --color-border-base: #DFD8CC;
+  --color-border-light: #ECE6DA;
+  --color-border-lighter: #ECE6DA;
+  --color-border-extra-light: #F5F1E8;
 
-  /* 背景 */
-  --color-bg-base: #FFFFFF;
-  --color-bg-page: #F6F8FA;
-  --color-bg-overlay: rgba(15, 23, 42, 0.48);
-  --color-bg-hover: #EFF6FF;
-  --color-bg-light: #F8FAFC;
-  --color-bg-section: #F8FAFC;
+  /* 背景（暖调工程纸张） */
+  --color-bg-base: #FDFBF7;
+  --color-bg-page: #F7F4EE;
+  --color-bg-overlay: rgba(31, 27, 22, 0.48);
+  --color-bg-hover: #E7E0D3;
+  --color-bg-light: #F3EFE6;
+  --color-bg-section: #EFE9DF;
   --color-border: var(--color-border-base);
 
   /* 侧栏与顶栏差异；通用映射由 theme-compat 提供。 */
@@ -81,6 +81,7 @@
   --shell-control-hover-bg: var(--color-bg-hover);
   --shell-control-border: var(--color-border-base);
   --shell-radius-md: var(--radius-sm);
+  --shell-control-radius: var(--radius-md);
   --shell-sidebar-text: var(--color-text-regular);
   --shell-sidebar-text-muted: var(--color-text-muted);
   --shell-sidebar-hover-bg: var(--color-bg-hover);
@@ -96,14 +97,14 @@
   --shell-shadow-hover: none;
 
   --erp-table-fixed-cell-bg: var(--color-bg-base);
-  --erp-table-fixed-header-bg: #F6F8FA;
+  --erp-table-fixed-header-bg: #F3EFE6;
   --erp-table-header-image: none;
-  --erp-table-fixed-hover-bg: #EFF6FF;
-  --erp-table-fixed-current-bg: #DBEAFE;
-  --erp-table-fixed-striped-bg: #F8FAFC;
-  --theme-dialog-radius: var(--radius-md);
+  --erp-table-fixed-hover-bg: #EDE7DC;
+  --erp-table-fixed-current-bg: #E9EFFD;
+  --erp-table-fixed-striped-bg: #F9F6F0;
+  --theme-dialog-radius: var(--radius-lg);
   --theme-dialog-header-bg: var(--color-bg-section);
-  --theme-dialog-footer-bg: #F8FAFC;
+  --theme-dialog-footer-bg: #F3EFE6;
   --theme-dialog-shadow: none;
 
   --theme-feature-card-bg: var(--color-bg-base);
@@ -113,12 +114,12 @@
   --theme-feature-card-hover-shadow: none;
   --theme-feature-card-decor: none;
 
-  /* 紧凑间距 */
-  --spacing-xs: 3px;
-  --spacing-sm: 6px;
-  --spacing-md: 10px;
-  --spacing-lg: 14px;
-  --spacing-xl: 18px;
+  /* 4px 栅格紧凑间距 */
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 12px;
+  --spacing-lg: 16px;
+  --spacing-xl: 20px;
   --spacing-xxl: 24px;
 
   /* 字体层级随用户字号设置变化，紧凑文本不低于 12px。 */
@@ -138,14 +139,14 @@
   --font-weight-normal: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
-  --font-weight-bold: 700;
+  --font-weight-bold: 600;
   --line-height-base: 1.5;
   --line-height-heading: 1.3;
 
-  /* 圆角：现代工业级精致微圆角 */
+  /* 圆角：4px 栅格嵌套圆角（内/输入 4px / 面板 8px / 弹框 12px） */
   --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
   --radius-round: 999px;
 
   /* 平面层次由背景和边框区分，保留输入内描边。 */
@@ -156,7 +157,7 @@
   --shadow-xl: none;
   --shadow-card: none;
   --shadow-card-hover: none;
-  --shadow-inset: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-inset: inset 0 1px 2px rgba(31, 27, 22, 0.04);
   --shadow-glow-primary: none;
   --shadow-glow-success: none;
   --shadow-glow-warning: none;
@@ -165,7 +166,7 @@
   --transition-fast: 0.12s;
   --transition-base: 0.2s;
   --transition-slow: 0.3s;
-  --transition-timing: cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-timing: cubic-bezier(0.22, 1, 0.36, 1);
 
   --z-index-dropdown: 1000;
   --z-index-sticky: 1020;
@@ -189,15 +190,15 @@
   --el-disabled-text-color: var(--color-text-disabled);
   --el-disabled-border-color: var(--color-border-light);
   --theme-status-radius: var(--radius-sm);
-  --theme-status-padding: 0 6px;
-  --theme-status-font-weight: 600;
+  --theme-status-padding: 0 8px;
+  --theme-status-font-weight: 500;
   --theme-status-primary-color: var(--color-primary-dark-2);
   --theme-status-success-color: var(--color-success-dark);
   --theme-status-warning-color: var(--color-warning-dark);
   --theme-status-danger-color: var(--color-danger-dark);
   --theme-status-info-color: var(--color-info-dark);
-  --workspace-rail-bg: #1E3A8A;
-  --workspace-rail-text: #FFFFFF;
+  --workspace-rail-bg: #1F1B16;
+  --workspace-rail-text: #F7F4EE;
   /* 纯色按钮沿用语义色及各交互状态。 */
   --theme-button-primary-image: none;
   --theme-button-primary-hover-image: none;
@@ -209,7 +210,7 @@
   --theme-button-danger-hover-image: none;
   --theme-button-info-image: none;
   --theme-button-info-hover-image: none;
-  --el-dialog-padding-primary: 14px;
+  --el-dialog-padding-primary: 16px;
   --workspace-floating-shadow: none;
 }
 
@@ -369,7 +370,6 @@
   font-size: var(--font-size-xl) !important;
   font-weight: 600;
   line-height: 1.5 !important;
-  letter-spacing: -0.01em;
   color: var(--color-text-primary);
 }
 
@@ -581,11 +581,10 @@
   height: auto !important;
   margin: 0 !important;
   font-size: var(--font-size-xl) !important;
-  font-weight: 700 !important;
+  font-weight: 600 !important;
   line-height: 1.5 !important;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums lining-nums;
-  letter-spacing: -0.02em;
   overflow: visible !important;
 }
 

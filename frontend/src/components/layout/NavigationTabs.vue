@@ -218,10 +218,13 @@ const handleKeydown = async (event) => {
   flex: 0 0 auto;
   min-width: 0;
   max-width: 100cqi;
-  border-radius: var(--shell-radius-sm, 6px);
+  border-radius: var(--radius-sm, 4px);
   background: var(--shell-control-bg, var(--color-bg-base));
   border: 1px solid var(--shell-control-border, var(--color-border-base));
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .navigation-tabs__item:hover {
   background: var(--shell-control-hover-bg, var(--color-bg-hover));
@@ -233,15 +236,15 @@ const handleKeydown = async (event) => {
   border-color: color-mix(in srgb, var(--shell-accent, var(--color-primary)) 40%, var(--color-border-base));
   box-shadow: inset 0 -2px var(--shell-accent, var(--color-primary));
 }
-.navigation-tabs__tab { display: flex; align-items: center; min-width: 0; gap: 6px; padding: 0 10px; height: 34px; border-radius: inherit; }
+.navigation-tabs__tab { display: flex; align-items: center; min-width: 0; gap: 6px; padding: 0 12px; height: 32px; border-radius: inherit; }
 .navigation-tabs__label { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); line-height: 1.5; }
 .is-active .navigation-tabs__label { font-weight: 600; }
 .navigation-tabs__home { flex: 0 0 auto; font-size: 14px; }
-.navigation-tabs .navigation-tabs__close { display: grid; place-items: center; flex: none; width: 22px; height: 22px; margin-right: 5px; border-radius: 5px; font-size: 12px; }
+.navigation-tabs .navigation-tabs__close { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-right: 4px; border-radius: var(--radius-sm, 4px); font-size: 12px; }
 .navigation-tabs .navigation-tabs__close:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
-.navigation-tabs .navigation-tabs__scroll { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 29px; border-radius: 5px; font-size: 12px; }
+.navigation-tabs .navigation-tabs__scroll { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 28px; border-radius: var(--radius-sm, 4px); font-size: 12px; }
 .navigation-tabs .navigation-tabs__scroll:hover, .navigation-tabs .navigation-tabs__others:hover:not(:disabled) { background: var(--color-bg-hover); }
-.navigation-tabs .navigation-tabs__others { display: flex; align-items: center; justify-content: center; gap: 5px; flex: 0 0 auto; padding: 6px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
+.navigation-tabs .navigation-tabs__others { display: flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; padding: 4px 8px; border-radius: var(--radius-sm, 4px); font-size: 12px; white-space: nowrap; }
 .navigation-tabs__others > .el-icon { font-size: 16px; }
 .navigation-tabs .el-icon { color: inherit !important; }
 .navigation-tabs button:disabled { opacity: 0.45; cursor: default; }

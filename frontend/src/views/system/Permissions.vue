@@ -600,12 +600,12 @@
     </AppDialog>
   </div>
 </template>
+
 <script setup>
-import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, nextTick, computed, h, watch } from 'vue';
+import { ref, onMounted, onBeforeUnmount, onDeactivated, nextTick, h, watch } from 'vue';
 import { handleTableRowView } from '@/utils/tableRowView';
-import { ElMessage } from 'element-plus/es/components/message/index'
-import { ElMessageBox } from 'element-plus/es/components/message-box/index'
-import { ElLoading } from 'element-plus/es/components/loading/index';
+import { ElMessage } from 'element-plus/es/components/message/index';
+import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import {
   Check,
   Close,
@@ -617,97 +617,162 @@ import {
 } from '@element-plus/icons-vue';
 import { systemApi } from '@/api';
 import { getIconComponent } from '@/utils/menuIcons';
-import menuPermissions from '../../utils/menuPermissions';
 import { useAuthStore } from '../../stores/auth';
-import { getApiErrorMessage } from '@/utils/errorHandler'
+import { getApiErrorMessage } from '@/utils/errorHandler';
+import { usePermissionsMenus } from './composables/usePermissionsMenus';
+import { usePermissionsRoles } from './composables/usePermissionsRoles';
+import { usePermissionTreeHelpers } from './composables/usePermissionTreeHelpers';
+
 // 权限store
 const _authStore = useAuthStore();
 const canManagePermissions = () => _authStore.hasPermission('system:permissions:manage');
 const canGrantMenu = menu => Boolean(menu) && (!menu.permission || _authStore.hasPermission(menu.permission));
 // Existing grants outside the operator's scope can be removed, but not added.
 const isMenuSelectionDisabled = menu => !canManagePermissions() || (!canGrantMenu(menu) && !selectedMenuIds.value.includes(menu.id));
-// 菜单类型标签组件
-const MenuTypeTag = (props) => {
-  return h(
-    'el-tag',
-    {
-      type: props.type === 0 ? 'primary' : props.type === 1 ? 'success' : 'warning',
-      size: 'small',
-    },
-    props.type === 0 ? '目录' : props.type === 1 ? '菜单' : '按钮'
-  );
-};
-// 当前激活的标签页
+
 const activeTab = ref('roles');
-const roleTableRef = ref(null);
-const menuTableRef = ref(null);
-const roleDetailLoading = ref(false);
-const menuDetailLoading = ref(false);
+
+const {
+  MenuTypeTag,
+  menuTableRef,
+  menuDetailLoading,
+  menuList,
+  getParentMenuName,
+  menuTree,
+  menuLoading,
+  menuSaveLoading,
+  menuDialogVisible,
+  menuDialogTitle,
+  menuIsViewMode,
+  menuFormRef,
+  menuForm,
+  menuRules,
+  validMenuTree,
+  hasValidMenuTree,
+  topModules,
+  loadMenus,
+  convertToTree,
+  handleToggleMenuStatus,
+  showAddMenuDialog,
+  handleViewMenu,
+  handleAddChildMenu,
+  handleEditMenu,
+  handleDeleteMenu,
+  importMenuData,
+  menuBatchActions,
+} = usePermissionsMenus();
+
+const {
+  roleTableRef,
+  roleDetailLoading,
+  roleList,
+  roleLoading,
+  roleSaveLoading,
+  roleDialogVisible,
+  roleDialogTitle,
+  roleIsViewMode,
+  roleFormRef,
+  roleTotal,
+  rolePageSize,
+  roleCurrentPage,
+  currentRole,
+  currentRoleProfile,
+  formatRoleModules,
+  roleForm,
+  roleRules,
+  loadRoles,
+  handleRoleSizeChange,
+  handleRoleCurrentChange,
+  showAddRoleDialog,
+  handleViewRole,
+  handleEditRole,
+  handleToggleRoleStatus,
+  roleBatchActions,
+} = usePermissionsRoles();
+
 watch(activeTab, () => {
   if (roleIsViewMode.value) roleDialogVisible.value = false;
   if (menuIsViewMode.value) menuDialogVisible.value = false;
 });
-// 角色相关
-const roleList = ref([]);
-const roleLoading = ref(false);
-const roleSaveLoading = ref(false);
-const roleDialogVisible = ref(false);
-const roleDialogTitle = ref('新增角色');
-const roleIsViewMode = ref(false);
-const roleFormRef = ref(null);
-// 角色分页相关
-const roleTotal = ref(0);
-const rolePageSize = ref(10);
-const roleCurrentPage = ref(1);
-// 菜单相关
-const menuList = ref([]);
-// Both menu APIs may return nested records. Keep every menu visible once in the
-// list and use parentId to build the assignment/editor trees below.
-const flattenMenuRows = (source) => {
-  const rows = [];
-  const seenIds = new Set();
-  const seenNodes = new Set();
-  const visit = (items, parentId = 0) => {
-    if (!Array.isArray(items)) return;
-    for (const item of items) {
-      if (!item || typeof item !== 'object' || seenNodes.has(item)) continue;
-      seenNodes.add(item);
-      const row = {
-        ...item,
-        id: Number(item.id),
-        parentId: Number(item.parentId ?? item.parent_id ?? parentId),
-        sort: Number(item.sortOrder ?? item.sort ?? 0),
-        type: Number(item.type || 0),
-      };
-      delete row.children;
-      delete row.hasChildren;
-      if (!seenIds.has(row.id)) {
-        seenIds.add(row.id);
-        rows.push(row);
+
+// 保存菜单
+const saveMenu = async () => {
+  if (!menuFormRef.value || menuIsViewMode.value || menuDetailLoading.value) return;
+  // 防止重复提交：在验证之前就检查 loading 状态
+  if (menuSaveLoading.value) {
+    ElMessage.warning('正在保存中，请勿重复操作');
+    return;
+  }
+  menuSaveLoading.value = true;
+  try {
+    let valid;
+    try { valid = await menuFormRef.value.validate(); } catch { return; }
+    if (!valid) return;
+    if (menuForm.id) {
+      await systemApi.updateMenu(menuForm.id, { ...menuForm });
+      ElMessage.success('更新成功');
+    } else {
+      const response = await systemApi.createMenu({ ...menuForm });
+      ElMessage.success('添加成功');
+      if (response.data?.id) {
+        menuForm.id = response.data.id;
       }
-      visit(item.children, row.id);
     }
-  };
-  visit(source);
-  return rows;
+    menuDialogVisible.value = false;
+    loadMenus();
+  } catch (error) {
+    console.error('保存菜单失败:', error);
+    const errorMsg = getApiErrorMessage(error, '保存菜单失败');
+    if (error.response?.status === 409) {
+      ElMessage.warning(errorMsg);
+    } else {
+      ElMessage.error(errorMsg);
+    }
+  } finally {
+    menuSaveLoading.value = false;
+  }
 };
-const getParentMenuName = (parentId) => {
-  if (!parentId || Number(parentId) === 0) return '顶级菜单';
-  return menuList.value.find(menu => Number(menu.id) === Number(parentId))?.name || `菜单 #${parentId}`;
+
+// 保存角色
+const saveRole = async () => {
+  if (!roleFormRef.value || roleIsViewMode.value || roleDetailLoading.value) return;
+  // 防止重复提交：在验证之前就检查 loading 状态
+  if (roleSaveLoading.value) {
+    ElMessage.warning('正在保存中，请勿重复操作');
+    return;
+  }
+  roleSaveLoading.value = true;
+  try {
+    let valid;
+    try { valid = await roleFormRef.value.validate(); } catch { return; }
+    if (!valid) return;
+    if (roleForm.id) {
+      await systemApi.updateRole(roleForm.id, { ...roleForm });
+      ElMessage.success('更新成功');
+    } else {
+      await systemApi.createRole({ ...roleForm });
+      ElMessage.success('添加成功');
+    }
+    roleDialogVisible.value = false;
+    loadRoles();
+  } catch (error) {
+    console.error('保存角色失败:', error);
+    const errorMsg = getApiErrorMessage(error, '保存角色失败');
+    if (error.response?.status === 409) {
+      ElMessage.warning(errorMsg);
+    } else {
+      ElMessage.error(errorMsg);
+    }
+  } finally {
+    roleSaveLoading.value = false;
+  }
 };
-const menuTree = ref([]);
-const menuLoading = ref(false);
-const menuSaveLoading = ref(false);
-const menuDialogVisible = ref(false);
-const menuDialogTitle = ref('新增菜单');
-const menuIsViewMode = ref(false);
-const menuFormRef = ref(null);
+
 // 权限分配相关
 const permissionDialogVisible = ref(false);
 const permissionTreeRef = ref(null);
 const permissionSaveLoading = ref(false);
 const permissionLoading = ref(false);
-const currentRole = ref({});
 let rolePermissionRequestId = 0;
 let permissionReady = false;
 let permissionDisposed = false;
@@ -721,422 +786,42 @@ onBeforeUnmount(() => { permissionDisposed = true; rolePermissionRequestId += 1;
 onDeactivated(() => { rolePermissionRequestId += 1; permissionDialogVisible.value = false; });
 const selectedMenuIds = ref([]);
 const halfCheckedMenuIds = ref([]);
-const rolePermissionBaselines = new Map();
 const treeRenderFlag = ref(false); // 控制树组件的渲染
-// 权限搜索关键词
-const permSearchKeyword = ref('');
-// 角色表单
-const currentRoleProfile = computed(() => currentRole.value?.accessProfile || null);
-const formatRoleModules = (modules = []) => {
-  if (!Array.isArray(modules) || modules.length === 0) return '';
-  if (modules.includes('*')) return '全部模块';
-  return modules.join('、');
-};
-const roleForm = reactive({
-  id: null,
-  name: '',
-  code: '',
-  description: '',
-  status: 1,
+
+const {
+  permSearchKeyword,
+  permSelectedCount,
+  permCheckedCount,
+  permHalfCheckedCount,
+  filterNode,
+  toggleModuleCheck,
+  isModuleFullyChecked,
+  isModuleIndeterminate,
+  getModuleCheckedCount,
+  expandAll,
+  ensureNumericIds,
+  getRolePermissionBaseline,
+  setRolePermissionBaseline,
+  forceApplyCheckedState,
+  collapseAll,
+  refreshMenuTree,
+  handleCheckChange,
+  handleTreeCheck,
+} = usePermissionTreeHelpers({
+  permissionTreeRef,
+  permissionDialogVisible,
+  permissionSaveLoading,
+  menuLoading,
+  currentRole,
+  selectedMenuIds,
+  halfCheckedMenuIds,
+  loadMenus,
+  canGrantMenu,
+  isPermissionSessionCurrent,
+  getRequestId: () => rolePermissionRequestId,
+  isDisposed: () => permissionDisposed,
 });
-// 菜单表单
-const menuForm = reactive({
-  id: null,
-  parentId: null,
-  name: '',
-  path: '',
-  component: '',
-  permission: '',
-  type: 1,
-  icon: '',
-  sort: 0,
-  status: 1,
-});
-// 角色表单验证规则
-const roleRules = {
-  name: [
-    { required: true, message: '请输入角色名称', trigger: 'blur' },
-    { min: 2, max: 30, message: '角色名称长度在 2 到 30 个字符之间', trigger: 'blur' },
-  ],
-  code: [
-    { required: true, message: '请输入角色编码', trigger: 'blur' },
-    {
-      pattern: /^[a-zA-Z_][a-zA-Z0-9_]*$/,
-      message: '编码只能包含英文字母、数字和下划线，且必须以字母或下划线开头',
-      trigger: 'blur',
-    },
-  ],
-};
-// 菜单表单验证规则
-const menuRules = {
-  name: [{ required: true, message: '请输入菜单名称', trigger: 'blur' }],
-  path: [
-    {
-      validator: (_rule, value, callback) => {
-        if (menuForm.type !== 2 && (!value || String(value).trim() === '')) {
-          callback(new Error('请输入路由路径'));
-          return;
-        }
-        callback();
-      },
-      trigger: 'blur',
-    },
-  ],
-  type: [{ required: true, message: '请选择菜单类型', trigger: 'change' }],
-};
-// 添加计算属性来处理菜单树
-const validMenuTree = computed(() => {
-  if (!menuTree.value || !Array.isArray(menuTree.value) || menuTree.value.length === 0) {
-    return [];
-  }
-  // 直接返回原始引用，避免创建新对象
-  return menuTree.value;
-});
-// 计算菜单树是否有效
-const hasValidMenuTree = computed(() => {
-  return Array.isArray(validMenuTree.value) && validMenuTree.value.length > 0;
-});
-// 顶级模块列表（用于快捷操作弹出框）
-const topModules = computed(() => validMenuTree.value || []);
-// 已选权限计数
-const permSelectedCount = computed(() => {
-  return selectedMenuIds.value?.length || 0;
-});
-// 完整选中计数
-const permCheckedCount = computed(() => {
-  if (!permissionTreeRef.value) return selectedMenuIds.value?.length || 0;
-  try {
-    return permissionTreeRef.value.getCheckedKeys().length;
-  } catch {
-    return 0;
-  }
-});
-// 半选中计数
-const permHalfCheckedCount = computed(() => {
-  if (!permissionTreeRef.value) return 0;
-  try {
-    return permissionTreeRef.value.getHalfCheckedKeys().length;
-  } catch {
-    return 0;
-  }
-});
-// 搜索过滤树节点
-const filterNode = (value, data) => {
-  if (!value) return true;
-  const kw = value.toLowerCase();
-  return (
-    (data.name && data.name.toLowerCase().includes(kw)) ||
-    (data.permission && data.permission.toLowerCase().includes(kw))
-  );
-};
-// A module shortcut is an explicit bulk grant; individual checks never cascade.
-const collectModuleNodes = node => [node, ...(node.children || []).flatMap(collectModuleNodes)];
-const moduleGrantIds = node => {
-  return collectModuleNodes(node)
-    .filter(menu => canGrantMenu(menu) || selectedMenuIds.value.includes(menu.id))
-    .map(menu => menu.id);
-};
-// 切换模块全选/取消全选
-const toggleModuleCheck = (moduleData) => {
-  if (!permissionTreeRef.value || !isPermissionSessionCurrent()) return;
-  const leafIds = moduleGrantIds(moduleData);
-  const checked = permissionTreeRef.value.getCheckedKeys();
-  const allChecked = leafIds.length > 0 && leafIds.every((id) => checked.includes(id));
-  leafIds.forEach((id) => permissionTreeRef.value.setChecked(id, !allChecked, false));
-  handleTreeCheck();
-};
-// 模块是否全选
-const isModuleFullyChecked = (moduleData) => {
-  if (!permissionTreeRef.value) return false;
-  const leafIds = moduleGrantIds(moduleData);
-  if (leafIds.length === 0) return false;
-  const checked = permissionTreeRef.value.getCheckedKeys();
-  return leafIds.every((id) => checked.includes(id));
-};
-// 模块是否半选
-const isModuleIndeterminate = (moduleData) => {
-  if (!permissionTreeRef.value) return false;
-  const leafIds = moduleGrantIds(moduleData);
-  if (leafIds.length === 0) return false;
-  const checked = permissionTreeRef.value.getCheckedKeys();
-  const count = leafIds.filter((id) => checked.includes(id)).length;
-  return count > 0 && count < leafIds.length;
-};
-// 获取模块已选计数
-const getModuleCheckedCount = (moduleData) => {
-  if (!permissionTreeRef.value) return '0';
-  const leafIds = moduleGrantIds(moduleData);
-  const checked = permissionTreeRef.value.getCheckedKeys();
-  const count = leafIds.filter((id) => checked.includes(id)).length;
-  return `${count}/${leafIds.length}`;
-};
-// 监听搜索关键词变化，触发树过滤
-watch(permSearchKeyword, (val) => {
-  if (permissionTreeRef.value) {
-    permissionTreeRef.value.filter(val);
-  }
-});
-// 加载角色列表
-const loadRoles = async () => {
-  roleLoading.value = true;
-  try {
-    const params = {
-      page: roleCurrentPage.value,
-      limit: rolePageSize.value,
-    };
-    const response = await systemApi.getRoles(params);
 
-    // 确保处理的是数组数据
-    const responseData = response.data;
-    const rolesData =
-      responseData?.data ||
-      responseData?.list ||
-      responseData?.rows ||
-      (Array.isArray(responseData) ? responseData : []);
-
-    roleList.value = rolesData;
-
-    // 从多级结构中安全提取总数
-    let totalCount = 0;
-    if (responseData?.total !== undefined) {
-      totalCount = Number(responseData.total);
-    } else if (responseData?.count !== undefined) {
-      totalCount = Number(responseData.count);
-    } else if (Array.isArray(rolesData)) {
-      totalCount = rolesData.length;
-    }
-    roleTotal.value = totalCount;
-  } catch {
-    roleList.value = []; // 确保错误时也是空数组
-    roleTotal.value = 0;
-    ElMessage.error('加载角色列表失败');
-  } finally {
-    roleLoading.value = false;
-  }
-};
-// 角色分页处理
-const handleRoleSizeChange = (newSize) => {
-  rolePageSize.value = newSize;
-  loadRoles();
-};
-const handleRoleCurrentChange = (newPage) => {
-  roleCurrentPage.value = newPage;
-  loadRoles();
-};
-// 加载菜单数据
-const loadMenus = async () => {
-  try {
-    menuLoading.value = true;
-    // 先尝试使用直接从数据库获取菜单的API，这样可以绕过任何中间处理
-    try {
-      // 拦截器已解包，response.data 就是业务数据
-      const directResponse = await systemApi.getMenusDirect();
-      if (directResponse && directResponse.data && Array.isArray(directResponse.data)) {
-        const menuData = directResponse.data;
-
-        // 处理直接从数据库获取的菜单数据
-        menuList.value = flattenMenuRows(menuData);
-
-        // 构建菜单树
-        const treeData = convertToTree(menuList.value);
-        menuTree.value = treeData;
-
-        menuLoading.value = false;
-        return menuTree.value;
-      }
-    } catch {}
-
-    // 如果直接API失败，使用标准API获取菜单列表
-    const response = await systemApi.getMenus();
-
-    // 检查响应数据
-    if (!response || !response.data) {
-      ElMessage.error('加载菜单失败：响应数据无效');
-      menuList.value = [];
-      menuTree.value = [];
-      return [];
-    }
-
-    let menuData = response.data;
-    // 如果响应数据被包装在data字段中
-    if (!Array.isArray(menuData) && menuData.data) {
-      menuData = menuData.data;
-    }
-
-    if (Array.isArray(menuData)) {
-      // 修复：确保所有菜单项都有正确的 id / parentId 格式
-      menuList.value = flattenMenuRows(menuData);
-
-      // 构建菜单树
-      const treeData = convertToTree(menuList.value);
-
-      // 确保menuTree被正确赋值
-      menuTree.value = treeData;
-
-      return menuTree.value; // 返回菜单树数据
-    } else {
-      ElMessage.error('加载菜单失败：数据格式错误');
-      menuTree.value = []; // 确保菜单树是空数组而不是undefined
-    }
-  } catch (error) {
-    console.error('加载菜单失败:', error);
-
-    if (error.response?.status === 401) {
-      ElMessage.error('请先登录');
-    } else {
-      ElMessage.error(`加载菜单失败：${getApiErrorMessage(error, '请稍后重试')}`);
-    }
-    menuTree.value = []; // 确保菜单树是空数组而不是undefined
-  } finally {
-    menuLoading.value = false;
-  }
-
-  return menuTree.value; // 确保总是返回菜单树数据，即使是空数组
-};
-// 将平铺的菜单列表转换为树形结构
-const convertToTree = (flatList) => {
-  if (!flatList || !Array.isArray(flatList) || flatList.length === 0) {
-    return [];
-  }
-
-  // 创建映射表和结果容器
-  const map = {};
-  const result = [];
-
-  // 第一次遍历: 创建所有节点的映射
-  flatList.forEach((item) => {
-    if (!item || typeof item !== 'object') return;
-
-    const id = Number(item.id);
-    if (isNaN(id) || id <= 0) {
-      return;
-    }
-
-    let parentId = 0;
-    if (item.parentId !== undefined && item.parentId !== null) {
-      parentId = Number(item.parentId);
-    }
-
-    // 确保排序字段正确
-    const sortValue = Number(item.sortOrder || item.sort || 0);
-
-    map[id] = {
-      ...item,
-      id,
-      parentId,
-      sort: sortValue,
-      children: [],
-    };
-  });
-
-  // 第二次遍历: 构建树结构
-  Object.values(map).forEach((node) => {
-    const parentId = Number(node.parentId || 0);
-
-    if (parentId === 0) {
-      // 根节点直接添加到结果中
-      result.push(node);
-    } else if (map[parentId]) {
-      // 将当前节点添加为父节点的子节点
-      map[parentId].children.push(node);
-    } else {
-      // 找不到父节点，作为顶级节点添加
-      result.push(node);
-    }
-  });
-
-  // 对所有节点进行排序
-  const sortNodes = (nodes) => {
-    if (!nodes || !Array.isArray(nodes)) return;
-
-    // 按sort字段排序
-    nodes.sort((a, b) => (a.sort || 0) - (b.sort || 0));
-
-    // 递归对子节点排序
-    nodes.forEach((node) => {
-      if (node.children && node.children.length > 0) {
-        sortNodes(node.children);
-      }
-    });
-  };
-
-  sortNodes(result);
-
-  return result;
-};
-// 新增角色
-const showAddRoleDialog = () => {
-  if (roleSaveLoading.value) return;
-  roleDialogTitle.value = '新增角色';
-  roleIsViewMode.value = false;
-  resetRoleForm();
-  roleDialogVisible.value = true;
-};
-// 查看角色
-const handleViewRole = (row) => {
-  if (roleSaveLoading.value) return;
-  roleDialogTitle.value = '查看角色';
-  roleIsViewMode.value = true;
-  Object.assign(roleForm, row);
-  // 特殊处理状态展示
-  roleForm.status = Number(row.status);
-  roleDialogVisible.value = true;
-};
-// 编辑角色
-const handleEditRole = (row) => {
-  if (roleSaveLoading.value) return;
-  roleDialogTitle.value = '编辑角色';
-  roleIsViewMode.value = false;
-  resetRoleForm();
-
-  // 填充表单数据
-  Object.keys(roleForm).forEach((key) => {
-    if (key in row) {
-      roleForm[key] = row[key];
-    }
-  });
-  roleForm.status = Number(row.status);
-
-  roleDialogVisible.value = true;
-};
-// 切换角色状态（el-popconfirm 已在模板中处理确认，此处直接执行）
-const handleToggleRoleStatus = async (row) => {
-  if (roleDetailLoading.value) return;
-  const statusText = String(row.status) === '1' ? '禁用' : '启用';
-  const newStatus = String(row.status) === '1' ? 0 : 1;
-  roleDetailLoading.value = true;
-  try {
-    await systemApi.updateRoleStatus(row.id, { status: newStatus });
-    row.status = newStatus;
-    if (roleIsViewMode.value && roleForm.id === row.id) roleForm.status = newStatus;
-    ElMessage.success(`${statusText}成功`);
-    await loadRoles();
-  } catch (error) {
-    console.error(`${statusText}失败:`, error);
-    ElMessage.error(`${statusText}失败`);
-  } finally {
-    roleDetailLoading.value = false;
-  }
-};
-// 切换菜单显示状态（菜单状态不能复用角色接口）
-const handleToggleMenuStatus = async (row) => {
-  if (menuDetailLoading.value) return;
-  const statusText = String(row.status) === '1' ? '隐藏' : '显示';
-  const newStatus = String(row.status) === '1' ? 0 : 1;
-  menuDetailLoading.value = true;
-  try {
-    await systemApi.updateMenuStatus(row.id, { status: newStatus });
-    row.status = newStatus;
-    if (menuIsViewMode.value && menuForm.id === row.id) menuForm.status = newStatus;
-    ElMessage.success(`${statusText}成功`);
-    await loadMenus();
-  } catch (error) {
-    console.error(`${statusText}菜单失败:`, error);
-    ElMessage.error(getApiErrorMessage(error, `${statusText}失败`));
-  } finally {
-    menuDetailLoading.value = false;
-  }
-};
 // 分配权限
 const handleRolePermission = async (row) => {
   if (permissionSaveLoading.value || permissionDisposed || !row?.id || !canManagePermissions()) return;
@@ -1185,44 +870,7 @@ const handleRolePermission = async (row) => {
       generation === _authStore.getSessionGeneration?.()) permissionLoading.value = false;
   }
 };
-// 保存角色
-const saveRole = async () => {
-  if (!roleFormRef.value || roleIsViewMode.value || roleDetailLoading.value) return;
-  // ?? 防止重复提交：在验证之前就检查 loading 状态
-  if (roleSaveLoading.value) {
-    ElMessage.warning('正在保存中，请勿重复操作');
-    return;
-  }
-  roleSaveLoading.value = true;
-  try {
-    let valid;
-    try { valid = await roleFormRef.value.validate(); } catch { return; }
-    if (!valid) return;
-    if (roleForm.id) {
-      // 更新
-      await systemApi.updateRole(roleForm.id, { ...roleForm });
-      ElMessage.success('更新成功');
-    } else {
-      // 新增
-      await systemApi.createRole({ ...roleForm });
-      ElMessage.success('添加成功');
-    }
-    roleDialogVisible.value = false;
-    loadRoles();
-  } catch (error) {
-    console.error('保存角色失败:', error);
-    // 提取后端返回的错误信息
-    const errorMsg = getApiErrorMessage(error, '保存角色失败');
-    // 如果是重复提交错误（409状态码），显示警告
-    if (error.response?.status === 409) {
-      ElMessage.warning(errorMsg);
-    } else {
-      ElMessage.error(errorMsg);
-    }
-  } finally {
-    roleSaveLoading.value = false;
-  }
-};
+
 // 保存角色权限，确保严格按照用户勾选进行保存
 const saveRolePermission = async () => {
   if (permissionSaveLoading.value || permissionLoading.value || !isPermissionSessionCurrent()) return;
@@ -1277,7 +925,9 @@ const saveRolePermission = async () => {
           duration: 5000,
         });
       }
-    } catch {}
+    } catch (error) {
+      console.warn('[Permissions] 统计已取消权限展示失败:', error?.message || error);
+    }
 
     // 构建菜单ID列表 - 转换为数字格式并确保唯一性
     const menuIds = [...new Set(ensureNumericIds(checkedKeys))];
@@ -1454,210 +1104,7 @@ const submitRolePermissions = async (roleId, menuIds, halfCheckedIds, uncheckedI
     permissionSaveLoading.value = false;
   }
 };
-// 新增菜单
-const showAddMenuDialog = () => {
-  if (menuSaveLoading.value) return;
-  menuDialogTitle.value = '新增菜单';
-  menuIsViewMode.value = false;
-  resetMenuForm();
-  menuForm.parentId = 0; // 默认顶级菜单
-  menuDialogVisible.value = true;
-};
-// 查看菜单
-const handleViewMenu = (row) => {
-  if (menuSaveLoading.value) return;
-  menuDialogTitle.value = '查看菜单';
-  menuIsViewMode.value = false; // 重置编辑状态，确保表单可赋值
-  resetMenuForm();
 
-  menuIsViewMode.value = true;
-  Object.assign(menuForm, row);
-  menuForm.status = Number(row.status);
-  menuForm.type = Number(row.type);
-  menuDialogVisible.value = true;
-};
-// 添加子菜单
-const handleAddChildMenu = (row) => {
-  if (menuSaveLoading.value) return;
-  menuDialogTitle.value = '新增子菜单';
-  menuIsViewMode.value = false;
-  resetMenuForm();
-  menuForm.parentId = row.id;
-
-  // 如果父级是目录，则子级默认为菜单
-  if (row.type === 0) {
-    menuForm.type = 1;
-  }
-  // 如果父级是菜单，则子级默认为按钮
-  else if (row.type === 1) {
-    menuForm.type = 2;
-  }
-
-  menuDialogVisible.value = true;
-};
-// 编辑菜单
-const handleEditMenu = (row) => {
-  if (menuSaveLoading.value) return;
-  menuDialogTitle.value = '编辑菜单';
-  menuIsViewMode.value = false;
-  resetMenuForm();
-
-  // 填充表单数据
-  Object.keys(menuForm).forEach((key) => {
-    if (key in row) {
-      menuForm[key] = row[key];
-    }
-  });
-
-  menuDialogVisible.value = true;
-};
-// 删除菜单
-const handleDeleteMenu = (row) => {
-  if (menuDetailLoading.value) return;
-  ElMessageBox.confirm('确认要删除该菜单吗？删除后不可恢复！', '警告', {
-    confirmButtonText: '确认',
-    cancelButtonText: '取消',
-    type: 'warning',
-  })
-    .then(async () => {
-      if (menuDetailLoading.value) return;
-      menuDetailLoading.value = true;
-      try {
-        await systemApi.deleteMenu(row.id);
-        ElMessage.success('删除成功');
-        if (menuIsViewMode.value && menuForm.id === row.id) menuDialogVisible.value = false;
-        loadMenus(); // 重新加载菜单数据
-      } catch (error) {
-        console.error('删除失败:', error);
-        ElMessage.error(`删除失败：${getApiErrorMessage(error, '请稍后重试')}`);
-      } finally {
-        menuDetailLoading.value = false;
-      }
-    })
-    .catch(() => {});
-};
-// 保存菜单
-const saveMenu = async () => {
-  if (!menuFormRef.value || menuIsViewMode.value || menuDetailLoading.value) return;
-  // ?? 防止重复提交：在验证之前就检查 loading 状态
-  if (menuSaveLoading.value) {
-    ElMessage.warning('正在保存中，请勿重复操作');
-    return;
-  }
-  menuSaveLoading.value = true;
-  try {
-    let valid;
-    try { valid = await menuFormRef.value.validate(); } catch { return; }
-    if (!valid) return;
-    if (menuForm.id) {
-      // 更新
-      await systemApi.updateMenu(menuForm.id, { ...menuForm });
-      ElMessage.success('更新成功');
-    } else {
-      // 新增
-      const response = await systemApi.createMenu({ ...menuForm });
-      ElMessage.success('添加成功');
-      // 拦截器已解包，response.data 就是业务数据
-      // 如果API返回了新创建的菜单ID，更新表单
-      if (response.data?.id) {
-        menuForm.id = response.data.id;
-      }
-    }
-    menuDialogVisible.value = false;
-    loadMenus(); // 重新加载菜单数据
-  } catch (error) {
-    console.error('保存菜单失败:', error);
-    // 提取后端返回的错误信息
-    const errorMsg = getApiErrorMessage(error, '保存菜单失败');
-    // 如果是重复提交错误（409状态码），显示警告
-    if (error.response?.status === 409) {
-      ElMessage.warning(errorMsg);
-    } else {
-      ElMessage.error(errorMsg);
-    }
-  } finally {
-    menuSaveLoading.value = false;
-  }
-};
-// 重置角色表单
-const resetRoleForm = () => {
-  roleForm.id = null;
-  roleForm.name = '';
-  roleForm.code = '';
-  roleForm.description = '';
-  roleForm.status = 1;
-
-  // 清除校验
-  if (roleFormRef.value) {
-    roleFormRef.value.resetFields();
-  }
-};
-// 重置菜单表单
-const resetMenuForm = () => {
-  menuForm.id = null;
-  menuForm.parentId = null;
-  menuForm.name = '';
-  menuForm.path = '';
-  menuForm.component = '';
-  menuForm.permission = '';
-  menuForm.type = 1;
-  menuForm.icon = '';
-  menuForm.sort = 0;
-  menuForm.status = 1;
-
-  // 清除校验
-  if (menuFormRef.value) {
-    menuFormRef.value.resetFields();
-  }
-};
-// 导入菜单数据
-const importMenuData = async () => {
-  ElMessageBox.confirm('确认要导入完整的菜单数据吗？这将覆盖现有的菜单配置。', '确认导入', {
-    confirmButtonText: '确认',
-    cancelButtonText: '取消',
-    type: 'warning',
-  })
-    .then(async () => {
-      try {
-        await systemApi.importMenus(menuPermissions);
-        ElMessage.success('菜单数据导入成功');
-        loadMenus(); // 重新加载菜单数据
-      } catch (error) {
-        console.error('导入菜单数据失败:', error);
-        ElMessage.error(`导入菜单数据失败：${getApiErrorMessage(error, '请稍后重试')}`);
-      }
-    })
-    .catch(() => {});
-};
-// 展开所有节点
-const expandAll = () => {
-  if (!permissionTreeRef.value) {
-    return;
-  }
-  try {
-    // 使用Element Plus内置方法
-    if (typeof permissionTreeRef.value.expandAll === 'function') {
-      permissionTreeRef.value.expandAll();
-    } else {
-      // 手动展开所有节点
-      const store = permissionTreeRef.value.store;
-      if (store && store.nodesMap) {
-        Object.keys(store.nodesMap).forEach((nodeId) => {
-          const node = store.nodesMap[nodeId];
-          if (node && node.childNodes && node.childNodes.length > 0) {
-            node.expanded = true;
-          }
-        });
-      }
-    }
-    // 应用选中状态（使用 nextTick 代替定时器）
-    nextTick(() => {
-      forceApplyCheckedState();
-    });
-  } catch (error) {
-    console.error('展开所有节点失败:', error);
-  }
-};
 // 修改权限对话框打开事件处理函数，处理精确选中问题
 const onPermissionDialogOpened = async () => {
   // handleRolePermission already loaded this role's permissions. A second
@@ -1669,110 +1116,7 @@ const onPermissionDialogOpened = async () => {
   if (!isCurrent()) return;
   forceApplyCheckedState();
 };
-// 在选中值处理部分添加一个专门处理菜单ID的函数
-// 在convertToTree函数后面添加这个新函数
-// 添加专门处理菜单ID的函数，确保ID类型一致性
-const ensureNumericIds = (ids) => {
-  if (!Array.isArray(ids)) return [];
 
-  // 过滤并转换所有ID为数字类型
-  return ids
-    .map((id) => {
-      const numId = Number(id);
-      return !isNaN(numId) && numId > 0 ? numId : null;
-    })
-    .filter((id) => id !== null);
-};
-const getRolePermissionBaseline = (roleId) => rolePermissionBaselines.get(Number(roleId)) || [];
-const setRolePermissionBaseline = (roleId, checkedIds) => {
-  rolePermissionBaselines.set(Number(roleId), [...new Set(ensureNumericIds(checkedIds))]);
-};
-// 优化的权限状态应用函数，减少重试警告
-const forceApplyCheckedState = () => {
-  if (!permissionTreeRef.value || !permissionDialogVisible.value) return;
-  permissionTreeRef.value.setCheckedKeys(ensureNumericIds(selectedMenuIds.value));
-};
-// 已移除未使用的updateParentNodeStatus函数
-// 已移除未使用的saveCurrentTreeState函数
-// 折叠所有节点
-const collapseAll = () => {
-  if (!permissionTreeRef.value) {
-    return;
-  }
-  try {
-    // 使用Element Plus内置方法
-    if (typeof permissionTreeRef.value.collapseAll === 'function') {
-      permissionTreeRef.value.collapseAll();
-    } else {
-      // 手动折叠所有节点
-      const store = permissionTreeRef.value.store;
-      if (store && store.nodesMap) {
-        Object.keys(store.nodesMap).forEach((nodeId) => {
-          const node = store.nodesMap[nodeId];
-          if (node && node.level === 1) {
-            // 只折叠顶级节点
-            node.expanded = false;
-          }
-        });
-      }
-    }
-  } catch (error) {
-    console.error('折叠所有节点失败:', error);
-  }
-};
-// Refresh against the current permission dialog and always release the overlay.
-const refreshMenuTree = async () => {
-  if (permissionDisposed || permissionSaveLoading.value || menuLoading.value) return;
-  const requestId = rolePermissionRequestId;
-  const loading = ElLoading.service({
-    lock: true,
-    text: '正在刷新菜单数据...',
-    background: 'color-mix(in srgb, var(--ds-black) 70%, transparent)',
-  });
-  try {
-    const menus = await loadMenus();
-    if (permissionDisposed || requestId !== rolePermissionRequestId || !permissionDialogVisible.value) return;
-    if (!menus.length) {
-      ElMessage.error('菜单数据为空，请检查配置或重新刷新');
-      return;
-    }
-    await nextTick();
-    if (permissionDisposed || requestId !== rolePermissionRequestId || !permissionDialogVisible.value) return;
-    expandAll();
-    ElMessage.success('菜单数据刷新成功');
-  } catch (error) {
-    if (!permissionDisposed && requestId === rolePermissionRequestId) {
-      ElMessage.error(`刷新菜单树失败：${getApiErrorMessage(error, '请稍后重试')}`);
-    }
-  } finally {
-    loading.close();
-  }
-};
-// 同步树状态到当前对话框的响应式变量
-const handleCheckChange = () => {
-  handleTreeCheck();
-};
-// 优化handleTreeCheck函数，移除多余日志
-const handleTreeCheck = () => {
-  try {
-    if (permissionTreeRef.value && currentRole.value && currentRole.value.id) {
-      // 获取当前所有选中和半选状态
-      const checkedKeys = permissionTreeRef.value.getCheckedKeys();
-      const halfCheckedKeys = permissionTreeRef.value.getHalfCheckedKeys();
-
-      // 确保数据类型一致
-      const numericCheckedKeys = ensureNumericIds(checkedKeys);
-      const numericHalfCheckedKeys = ensureNumericIds(halfCheckedKeys);
-
-      // 保存当前选中状态到响应式变量，确保使用最新状态
-      selectedMenuIds.value = numericCheckedKeys;
-      halfCheckedMenuIds.value = numericHalfCheckedKeys;
-    }
-  } catch (err) {
-    console.error('处理树节点选中状态失败:', err);
-  }
-};
-// 页面加载时执行
 onMounted(async () => {
   try {
     // 先加载角色列表
@@ -1785,431 +1129,10 @@ onMounted(async () => {
     console.error('组件挂载时加载数据失败:', error);
   }
 });
-const roleBatchActions = [
-  { key: 'enable', label: '启用', type: 'success', permission: 'system:permissions:manage', canRun: row => String(row.status) !== '1', execute: row => systemApi.updateRoleStatus(row.id, { status: 1 }) },
-  { key: 'disable', label: '禁用', type: 'warning', permission: 'system:permissions:manage', canRun: row => String(row.status) === '1', execute: row => systemApi.updateRoleStatus(row.id, { status: 0 }) }
-]
-const menuDeleteDepth = row => {
-  let current = row
-  let depth = 0
-  const visited = new Set([String(row.id)])
-  while (current?.parentId) {
-    const parentId = String(current.parentId)
-    if (visited.has(parentId)) break
-    visited.add(parentId)
-    depth++
-    current = menuList.value.find(menu => String(menu.id) === parentId)
-  }
-  return depth
-}
-const isCoreMenu = row => !Number(row.parentId) && Number(row.type) === 0
-const menuBatchActions = [
-  { key: 'show', label: '显示', type: 'success', permission: 'system:permissions:manage', canRun: row => String(row.status) !== '1', execute: row => systemApi.updateMenuStatus(row.id, { status: 1 }) },
-  { key: 'hide', label: '隐藏', type: 'warning', permission: 'system:permissions:manage', canRun: row => String(row.status) === '1', execute: row => systemApi.updateMenuStatus(row.id, { status: 0 }) },
-  { key: 'delete', label: '删除', type: 'danger', permission: 'system:permissions:manage', canRun: row => String(row.status) !== '1' && !isCoreMenu(row), skipReason: row => isCoreMenu(row) ? '系统顶级目录不能删除' : '请先隐藏菜单', compareRows: (left, right) => menuDeleteDepth(right) - menuDeleteDepth(left), execute: row => systemApi.deleteMenu(row.id) }
-]
+
+defineExpose({
+  menuTree,
+  submitRolePermissions,
+});
 </script>
-<style scoped>
-.card-header,
-.role-header,
-.menu-header,
-.role-header-actions,
-.menu-header div,
-.perm-toolbar,
-.perm-toolbar-left,
-.perm-actions,
-.perm-actions-left,
-.perm-actions-right,
-.perm-dialog-footer {
-  flex-wrap: wrap;
-}
-
-.card-header,
-.role-header,
-.menu-header,
-.perm-toolbar,
-.perm-actions {
-  gap: 12px;
-}
-
-.perm-toolbar-left {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.perm-dialog-footer {
-  gap: 12px 24px;
-}
-
-.header-card {
-  margin-bottom: 20px;
-}
-.title-section h2 {
-  margin: 0 0 5px 0;
-  font-size: 20px;
-  color: var(--color-text-primary);
-}
-.subtitle {
-  margin: 0;
-  font-size: 14px;
-  color: var(--color-text-secondary);
-}
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.card-header span {
-  font-weight: 500;
-  color: var(--color-text-primary);
-}
-.role-header,
-.menu-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-lg);
-}
-.role-header-actions {
-  display: flex;
-  gap: 8px;
-}
-.role-scope-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.role-scope-modules {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  line-height: 1.4;
-}
-.role-header h3,
-.menu-header h3 {
-  margin: 0;
-}
-.current-role {
-  margin-bottom: 10px;
-  font-size: 16px;
-  font-weight: 500;
-}
-.permission-tips {
-  margin-bottom: 15px;
-}
-.tips-content {
-  margin-top: 5px;
-}
-.tips-content p {
-  margin: 5px 0;
-  font-size: 13px;
-}
-.permission-node {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.menu-type-tag {
-  font-size: 12px;
-  padding: 1px 6px;
-  margin-left: 8px;
-  border-radius: 3px;
-}
-.menu-type-tag.directory {
-  background-color: var(--ds-blue-bg);
-  color: var(--ds-blue);
-  border: 1px solid var(--ds-blue-strong);
-}
-.menu-type-tag.menu {
-  background-color: var(--ds-green-bg);
-  color: var(--color-success);
-  border: 1px solid var(--ds-green-strong);
-}
-.menu-type-tag.button {
-  background-color: var(--ds-yellow-bg);
-  color: var(--ds-orange);
-  border: 1px solid var(--ds-yellow-strong);
-}
-.permission-code {
-  color: var(--color-text-secondary);
-  font-size: 12px;
-  margin-left: 8px;
-}
-/* 添加半选状态的样式 */
-:deep(.is-half-checked) .el-checkbox__input {
-  background-color: var(--ds-yellow-bg) !important;
-  border-color: var(--ds-orange) !important;
-}
-:deep(.is-half-checked) .el-checkbox__inner {
-  background-color: var(--ds-yellow-bg) !important;
-  border-color: var(--ds-orange) !important;
-}
-:deep(.is-half-checked) .el-tree-node__content {
-  background-color: var(--ds-yellow-bg);
-}
-:deep(.is-half-checked) .permission-node:after {
-  content: '(半选)';
-  color: var(--ds-orange);
-  font-size: 12px;
-  margin-left: 5px;
-}
-.menu-header div {
-  display: flex;
-  gap: 10px;
-}
-.menu-icon {
-  margin-right: 5px;
-}
-.mt-10 {
-  margin-top: 10px;
-}
-.form-tip {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--color-text-secondary, var(--color-text-secondary));
-  line-height: 1.4;
-}
-.permission-examples {
-  border: none;
-  margin-top: 10px;
-}
-.example-content {
-  padding: 5px;
-  background-color: var(--color-bg-light);
-  border-radius: var(--radius-sm);
-}
-.example-content h4 {
-  margin: 0 0 10px 0;
-  font-weight: 500;
-  color: var(--color-text-primary);
-}
-.example-steps {
-  padding-left: 10px;
-  border-left: 2px solid var(--color-border-light);
-  margin-bottom: 10px;
-}
-.example-steps p {
-  margin: 5px 0;
-  font-size: 13px;
-}
-.example-result {
-  background-color: var(--color-success-light);
-  padding: 8px;
-  border-radius: var(--radius-sm);
-  margin-top: 10px;
-}
-.example-result p {
-  margin: 0;
-  font-size: 13px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.custom-tree-node {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-}
-.expand-icon {
-  cursor: pointer;
-  margin-right: 5px;
-  width: 16px;
-  height: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.expand-icon-placeholder {
-  width: 16px;
-  margin-right: 5px;
-}
-.expand-icon .is-expanded {
-  transform: rotate(90deg);
-  transition: transform 0.3s;
-}
-.menu-name {
-  margin-right: 8px;
-  font-weight: 500;
-}
-/* 添加鼠标悬停效果 */
-:deep(.el-tree-node__content:hover) {
-  background-color: var(--color-bg-hover);
-}
-/* 优化二级菜单样式 */
-:deep(.el-tree-node.is-expanded .el-tree-node__children .el-tree-node__content) {
-  padding-left: 20px !important;
-  position: relative;
-}
-:deep(.el-tree-node.is-expanded .el-tree-node__children .el-tree-node__content::before) {
-  content: '';
-  position: absolute;
-  left: 8px;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background-color: var(--color-border-light);
-}
-/* 注意：对话框基础样式已在全局主题中定义，这里只定义页面特定样式 */
-/* ========== 分配权限对话框样式 ========== */
-.perm-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--color-border-lighter);
-}
-.perm-toolbar-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.perm-role-label {
-  font-size: 15px;
-}
-.perm-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-}
-.perm-actions-left {
-  display: flex;
-  gap: 8px;
-}
-.perm-actions-right {
-  display: flex;
-  gap: 8px;
-}
-.module-quick-list {
-  max-height: 400px;
-  overflow-y: auto;
-}
-.module-quick-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 4px;
-  border-radius: 4px;
-  cursor: pointer;
-  transition: background-color 0.2s;
-}
-.module-quick-item:hover {
-  background-color: var(--color-bg-hover);
-}
-.module-quick-name {
-  flex: 1;
-  font-size: 13px;
-}
-.perm-tree-container {
-  border: 1px solid var(--color-border-lighter);
-  border-radius: 6px;
-  padding: 8px;
-  background-color: var(--color-bg-light);
-  max-height: 55vh;
-  overflow-y: auto;
-}
-.permission-menu-tree {
-  background: transparent;
-}
-/* 权限节点样式 */
-.perm-node {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  font-size: 13px;
-}
-.perm-node__name {
-  font-weight: 500;
-}
-.perm-node--type-2 .perm-node__name {
-  font-weight: 400;
-  color: var(--color-text-regular);
-}
-.perm-node__tag {
-  flex-shrink: 0;
-}
-.perm-node__code {
-  color: var(--color-text-secondary);
-  font-size: 11px;
-  font-family: var(--font-ui);
-  flex-shrink: 0;
-}
-.perm-node__select-all {
-  margin-left: auto;
-  font-size: 12px !important;
-  flex-shrink: 0;
-}
-.perm-dialog-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-}
-.perm-footer-stats {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-}
-/* 自定义树节点样式 */
-:deep(.el-tree-node__content) {
-  height: 36px;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  margin: 2px 0;
-  transition: background-color 0.3s;
-}
-:deep(.el-tree-node__content:hover) {
-  background-color: var(--color-bg-hover);
-}
-/* 修复展开图标样式 */
-:deep(.el-tree-node__expand-icon) {
-  padding: 6px;
-  font-size: 12px;
-  cursor: pointer;
-  transition: transform 0.3s;
-}
-:deep(.el-tree-node__expand-icon.expanded) {
-  transform: rotate(90deg);
-}
-/* 复选框样式优化 */
-:deep(.el-checkbox) {
-  margin-right: 8px;
-}
-:deep(.el-checkbox__input) {
-  vertical-align: middle;
-}
-/* 子菜单缩进样式 */
-:deep(.el-tree-node__children) {
-  padding-left: 20px;
-}
-:deep(.el-tree-node__children .el-tree-node__content) {
-  background-color: var(--color-bg-light);
-  border-left: 2px solid var(--color-border-light);
-  margin-left: 8px;
-  padding-left: 12px;
-}
-/* 三级菜单样式 */
-:deep(.el-tree-node__children .el-tree-node__children .el-tree-node__content) {
-  background-color: var(--color-bg-hover);
-  border-left: 2px solid var(--color-border-light);
-  margin-left: 16px;
-}
-.empty-tree-message {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 40px 0;
-  background-color: var(--color-bg-section);
-  border-radius: var(--radius-sm);
-}
-.empty-actions {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  margin-top: 10px;
-}
-:deep(.el-table__cell) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-</style>
+<style scoped src="./permissions.css"></style>

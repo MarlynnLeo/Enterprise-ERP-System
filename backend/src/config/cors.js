@@ -33,9 +33,19 @@ function parseAllowedOrigins(raw = process.env.ALLOWED_ORIGINS || '') {
     .filter(Boolean);
 }
 
+function isEnvDisabled(name) {
+  return ['0', 'false', 'no', 'off'].includes(
+    String(process.env[name] || '')
+      .trim()
+      .toLowerCase()
+  );
+}
+
 function isOriginAllowed(origin) {
   const isProd = process.env.NODE_ENV === 'production';
   const allowedOrigins = parseAllowedOrigins();
+  const allowPrivateNetwork = !isEnvDisabled('CORS_ALLOW_PRIVATE_NETWORK');
+  const allowLocalhost = !isEnvDisabled('CORS_ALLOW_LOCALHOST');
 
   if (isProd) {
     if (allowedOrigins.length === 0) {
@@ -44,16 +54,16 @@ function isOriginAllowed(origin) {
     if (!origin) return true;
     return (
       allowedOrigins.includes(origin) ||
-      isPrivateNetworkOrigin(origin) ||
-      LOCAL_DEV_ORIGIN.test(origin)
+      (allowPrivateNetwork && isPrivateNetworkOrigin(origin)) ||
+      (allowLocalhost && LOCAL_DEV_ORIGIN.test(origin))
     );
   }
 
   if (!origin) return true;
   return (
     allowedOrigins.includes(origin) ||
-    LOCAL_DEV_ORIGIN.test(origin) ||
-    isPrivateNetworkOrigin(origin)
+    (allowLocalhost && LOCAL_DEV_ORIGIN.test(origin)) ||
+    (allowPrivateNetwork && isPrivateNetworkOrigin(origin))
   );
 }
 

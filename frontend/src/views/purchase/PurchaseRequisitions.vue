@@ -974,7 +974,9 @@ const submitForm = async (submitImmediately = false) => {
     // 先尝试获取最新的用户信息
     try {
       await authStore.fetchUserProfile();
-    } catch {}
+    } catch (error) {
+      console.warn('[PurchaseRequisitions] 刷新用户信息失败，继续使用现有会话:', error?.message || error);
+    }
 
     const processedMaterials = requisitionForm.materials.map((material) => ({
       materialId: material.materialId || null,

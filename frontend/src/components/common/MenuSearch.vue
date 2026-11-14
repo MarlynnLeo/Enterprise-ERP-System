@@ -23,7 +23,7 @@
         <el-input
           ref="inputRef"
           v-model="keyword"
-          placeholder="搜索菜单..."
+          placeholder="输入页面名称或菜单关键字"
           size="large"
           clearable
           container-role="combobox"
@@ -262,7 +262,8 @@ onUnmounted(() => {
   --app-dialog-content-min-height: 0px;
   border-radius: var(--theme-dialog-radius, var(--radius-lg));
   overflow: hidden;
-  box-shadow: var(--theme-dialog-shadow, var(--shadow-lg));
+  border: 1px solid var(--color-border-base);
+  box-shadow: var(--theme-dialog-shadow, none);
 }
 
 :global(.search-dialog .el-dialog__header) {
@@ -398,7 +399,7 @@ onUnmounted(() => {
   background-color: var(--color-bg-base);
   padding: 2px 6px;
   border-radius: var(--shell-radius-sm, var(--radius-sm));
-  box-shadow: var(--shadow-xs, none);
+  box-shadow: var(--shadow-sm, none);
   font-family: var(--font-ui);
   min-width: 16px;
   text-align: center;

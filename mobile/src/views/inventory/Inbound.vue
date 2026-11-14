@@ -297,27 +297,23 @@ onMounted(() => {
   margin-bottom: 8px;
   overflow: hidden;
   border: 1px solid var(--surface-border, var(--border-subtle));
-  transition: background-color 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s, opacity 0.2s, transform 0.2s;
-  animation: fadeInUp 0.35s ease-out both;
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s, opacity 0.2s;
   cursor: pointer;
   &:active {
-    transform: scale(0.98);
+    background: var(--surface-active, var(--bg-tertiary));
+    border-color: var(--color-primary);
   }
-}
-@keyframes fadeInUp {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 // 左侧色条
 .card-accent {
   width: 3px;
   flex-shrink: 0;
-  &.accent-blue { background: linear-gradient(180deg, var(--module-blue), var(--ds-blue-strong)); }
-  &.accent-green { background: linear-gradient(180deg, var(--color-success), var(--ds-green-strong)); }
-  &.accent-yellow { background: linear-gradient(180deg, var(--color-warning), var(--ds-yellow-strong)); }
-  &.accent-red { background: linear-gradient(180deg, var(--color-error), var(--color-danger)); }
-  &.accent-gray { background: linear-gradient(180deg, var(--text-tertiary), var(--text-disabled)); }
+  &.accent-blue { background: var(--module-blue); }
+  &.accent-green { background: var(--color-success); }
+  &.accent-yellow { background: var(--color-warning); }
+  &.accent-red { background: var(--color-error); }
+  &.accent-gray { background: var(--text-tertiary); }
 }
 
 .card-body {
@@ -353,7 +349,7 @@ onMounted(() => {
 }
 .item-title {
   font-size: 0.9375rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -362,10 +358,10 @@ onMounted(() => {
 
 // 状态标签
 .status-tag {
-  padding: 2px 10px;
-  border-radius: 10px;
+  padding: 2px 8px;
+  border-radius: 4px;
   font-size: 0.625rem;
-  font-weight: 700;
+  font-weight: 600;
   flex-shrink: 0;
   &.st-draft { background: color-mix(in srgb, var(--text-tertiary) 12%, transparent); color: var(--text-tertiary); }
   &.st-confirmed { background: rgba(59, 130, 246, 0.1); color: var(--module-blue-text); }

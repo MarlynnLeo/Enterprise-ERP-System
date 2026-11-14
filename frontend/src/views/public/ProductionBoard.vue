@@ -605,7 +605,7 @@ onUnmounted(() => {
 <style scoped>
 .production-board {
   min-height: 100vh;
-  background: linear-gradient(135deg, var(--color-bg-page) 0%, var(--color-bg-hover) 50%, var(--color-bg-section) 100%);
+  background: var(--color-bg-page);
   padding: 20px;
 }
 .board-header {
@@ -852,7 +852,7 @@ onUnmounted(() => {
   font-size: 14px;
 }
 .flow-step.has-data .step-number {
-  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark-2, var(--color-primary)) 100%);
+  background: var(--color-primary);
   color: var(--color-on-primary);
 }
 .step-content {

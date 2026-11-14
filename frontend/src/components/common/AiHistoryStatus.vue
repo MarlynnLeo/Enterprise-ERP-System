@@ -25,10 +25,10 @@ defineEmits(['refresh', 'more']);
 </script>
 
 <style scoped>
-.ai-history-status { margin-bottom: 16px; font-size: 12px; color: #64748b; }
+.ai-history-status { margin-bottom: 16px; font-size: 12px; color: var(--color-text-secondary); }
 .history-actions, .history-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .history-actions > span, .history-error > span { flex: 1; min-width: 150px; }
-button { padding: 5px 9px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #334155; cursor: pointer; }
+button { padding: 5px 9px; border: 1px solid var(--color-border-darker); border-radius: 6px; background: var(--color-bg-base); color: var(--color-text-regular); cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
-.history-error { margin-top: 8px; padding: 9px; border-radius: 6px; background: #fff7ed; color: #9a3412; }
+.history-error { margin-top: 8px; padding: 9px; border-radius: 6px; background: var(--color-warning-light); color: var(--color-warning-text); }
 </style>

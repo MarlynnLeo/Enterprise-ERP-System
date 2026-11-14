@@ -24,8 +24,8 @@ const PASSWORD_POLICY = {
   specialChars: '!@#$%^&*()_+-=[]{}|;:,.<>?',
   maxAttempts: 5, // 最大登录尝试次数（超过后锁定账户）
   lockoutDuration: 15 * 60 * 1000, // 锁定时间（毫秒）
-  passwordHistory: 5, // 记住最近5个密码
-  passwordExpiryDays: 90,
+  passwordHistory: 0, // 已关闭历史密码重复限制（与 PasswordSecurity 运行策略保持一致）
+  passwordExpiryDays: 0, // 已关闭密码过期策略（与 PasswordSecurity 运行策略保持一致）
 };
 
 // JWT 配置

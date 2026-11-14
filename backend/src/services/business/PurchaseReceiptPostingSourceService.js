@@ -39,7 +39,13 @@ class PurchaseReceiptPostingSourceService {
     }
     if (!LEGACY_TYPES.has(posting.source_type)) return null;
     const [lines] = await connection.execute(
-      'SELECT * FROM inventory_posting_lines WHERE posting_document_id = ? ORDER BY line_no',
+      `SELECT id, posting_document_id, line_no, source_line_key, material_id, location_id,
+              transaction_type, reference_type, reference_no, signed_quantity, unit_id,
+              batch_number, unit_cost, total_value, transaction_date, operator,
+              payload_json, snapshot_hash, posted_quantity, posted_value
+         FROM inventory_posting_lines
+        WHERE posting_document_id = ?
+        ORDER BY line_no`,
       [posting.id]
     );
     const payloads = lines.map(parsePayload);

@@ -7,6 +7,12 @@ const {
   getElectricalModelFeatures,
   hasElectricalVoltageToken,
 } = require('./aiMaterialModelFeatures');
+const {
+  BOM_COLUMNS,
+  BOM_DETAIL_INHERITANCE_COLUMNS,
+  MATERIAL_REFERENCE_COLUMNS,
+  qualifyColumns,
+} = require('./aiSqlColumns');
 
 function invalid(message, code = 'VALIDATION_ERROR', extra = {}, status = 400) {
   const error = operationError(message, status, code);
@@ -225,7 +231,7 @@ async function voltageVariantReferenceSelection(targetSpecs, candidates, context
   if (new Set(bomIds).size !== selected.length) return null;
   const connection = connectionFrom(context);
   const [details] = await connection.query(
-    'SELECT bd.*, m.code AS material_code, m.name AS material_name, ' +
+    `SELECT ${qualifyColumns(BOM_DETAIL_INHERITANCE_COLUMNS, 'bd')}, m.code AS material_code, m.name AS material_name, ` +
       'm.specs AS material_specs, u.name AS unit_name ' +
       'FROM bom_details bd LEFT JOIN materials m ON m.id = bd.material_id ' +
       'LEFT JOIN units u ON u.id = bd.unit_id ' +
@@ -272,7 +278,7 @@ async function findBestMotherProduct(targetSpecs, context) {
   const connection = connectionFrom(context);
   const scope = locationScope(context);
   const [rows] = await connection.query(
-    `SELECT m.*, u.name AS unit_name, bm.id AS bom_id, c.name AS category_name
+    `SELECT ${qualifyColumns(MATERIAL_REFERENCE_COLUMNS, 'm')}, u.name AS unit_name, bm.id AS bom_id, c.name AS category_name
      FROM materials m
      JOIN bom_masters bm ON bm.product_id = m.id
        AND bm.deleted_at IS NULL AND bm.approved_by IS NOT NULL
@@ -305,7 +311,7 @@ async function findExplicitReference(keyword, context) {
   const scope = locationScope(context);
   const escaped = keyword.replace(/[=%_]/g, '=$&');
   const [rows] = await connection.query(
-    `SELECT m.*, u.name AS unit_name FROM materials m
+    `SELECT ${qualifyColumns(MATERIAL_REFERENCE_COLUMNS, 'm')}, u.name AS unit_name FROM materials m
      LEFT JOIN units u ON u.id = m.unit_id AND u.status = 1 AND u.deleted_at IS NULL
      WHERE m.status = 1 AND m.deleted_at IS NULL${scope.sql}
        AND (m.code = ? OR m.specs = ? OR m.name = ?
@@ -395,7 +401,7 @@ async function resolveCloneReference(input, context, { lock = false } = {}) {
   } else if (hint) {
     const scope = locationScope(context);
     const [rows] = await connection.query(
-      `SELECT m.*, u.name AS unit_name FROM materials m
+      `SELECT ${qualifyColumns(MATERIAL_REFERENCE_COLUMNS, 'm')}, u.name AS unit_name FROM materials m
        LEFT JOIN units u ON u.id = m.unit_id AND u.status = 1 AND u.deleted_at IS NULL
        WHERE m.id = ? AND m.status = 1 AND m.deleted_at IS NULL${scope.sql}`,
       [hint.sourceId, ...scope.params]
@@ -416,7 +422,7 @@ async function resolveCloneReference(input, context, { lock = false } = {}) {
   if (lock) await lockCloneNamespace(selected, connection);
   const scope = locationScope(context);
   const [sources] = await connection.query(
-    `SELECT m.*, u.name AS unit_name FROM materials m
+    `SELECT ${qualifyColumns(MATERIAL_REFERENCE_COLUMNS, 'm')}, u.name AS unit_name FROM materials m
      LEFT JOIN units u ON u.id = m.unit_id AND u.status = 1 AND u.deleted_at IS NULL
      WHERE m.id = ? AND m.status = 1 AND m.deleted_at IS NULL${scope.sql}${lock ? ' FOR UPDATE' : ''}`,
     [selected.id, ...scope.params]
@@ -437,7 +443,7 @@ async function resolveCloneReference(input, context, { lock = false } = {}) {
     );
   }
   const [boms] = await connection.query(
-    `SELECT * FROM bom_masters WHERE product_id = ? AND deleted_at IS NULL
+    `SELECT ${BOM_COLUMNS} FROM bom_masters WHERE product_id = ? AND deleted_at IS NULL
        ${hint ? 'AND id = ?' : ''}
        ${autoMatched ? 'AND approved_by IS NOT NULL' : 'AND (status = 1 OR approved_by IS NOT NULL)'}
      ORDER BY ${autoMatched ? 'approved_at DESC, id DESC' : '(status = 1) DESC, id DESC'}

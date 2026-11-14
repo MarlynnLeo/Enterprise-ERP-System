@@ -3,6 +3,12 @@ const { canonicalJson, operationError } = require('./operationIdentity');
 const { normalizeId } = require('./safeParseId');
 const { parseBomQuantity } = require('./bomQuantity');
 
+const BOM_COLUMNS =
+  'id, product_id, version, status, remark, created_at, created_by, updated_at, updated_by, attachment, approved_by, approved_at, deleted_at';
+const BOM_DETAIL_INHERITANCE_COLUMNS =
+  'id, bom_id, material_id, position, quantity, base_quantity, is_critical, unit_id, remark, level, parent_id, has_sub_bom, ref_bom_id';
+const MATERIAL_MINIMAL_COLUMNS = 'id, code, name, unit_id, status, deleted_at';
+
 const MAX_DEPTH = 20;
 const proofs = new WeakMap();
 const ids = (values) =>
@@ -92,9 +98,10 @@ async function collect(sourceBomId, connection, lock) {
   async function loadMasters(values) {
     const missing = ids(values).filter((id) => !masters.has(id));
     if (!missing.length) return;
-    const [rows] = await db.query('SELECT * FROM bom_masters WHERE id IN (?) ORDER BY id', [
-      missing,
-    ]);
+    const [rows] = await db.query(
+      `SELECT ${BOM_COLUMNS} FROM bom_masters WHERE id IN (?) ORDER BY id`,
+      [missing]
+    );
     const found = new Map(rows.map((row) => [Number(row.id), plain(row)]));
     for (const id of missing) masters.set(id, found.get(id) || null);
   }
@@ -104,7 +111,10 @@ async function collect(sourceBomId, connection, lock) {
     if (!origins.has(id)) {
       const bom = masters.get(id);
       const [rows] = bom
-        ? await db.query('SELECT * FROM bom_details WHERE bom_id = ? ORDER BY level, id', [id])
+        ? await db.query(
+            `SELECT ${BOM_DETAIL_INHERITANCE_COLUMNS} FROM bom_details WHERE bom_id = ? ORDER BY level, id`,
+            [id]
+          )
         : [[]];
       origins.set(id, {
         bomId: id,
@@ -199,7 +209,10 @@ async function collect(sourceBomId, connection, lock) {
     ])
   );
   const [materialRows] = materialIds.length
-    ? await db.query('SELECT * FROM materials WHERE id IN (?) ORDER BY id', [materialIds])
+    ? await db.query(
+        `SELECT ${MATERIAL_MINIMAL_COLUMNS} FROM materials WHERE id IN (?) ORDER BY id`,
+        [materialIds]
+      )
     : [[]];
   const materials = new Map(materialRows.map((row) => [Number(row.id), plain(row)]));
   const lineOrigins = new Map();
@@ -316,7 +329,7 @@ async function validateBomDraftInheritance(proof, details, connection) {
   if (!materialIds.length || details.some((line) => normalizeId(line?.material_id) === null))
     invalid('BOM明细缺少有效物料');
   const [rows] = await connection.query(
-    'SELECT * FROM materials WHERE id IN (?) ORDER BY id FOR UPDATE',
+    `SELECT ${MATERIAL_MINIMAL_COLUMNS} FROM materials WHERE id IN (?) ORDER BY id FOR UPDATE`,
     [materialIds]
   );
   const materials = new Map(rows.map((row) => [Number(row.id), row]));

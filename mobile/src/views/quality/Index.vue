@@ -81,29 +81,25 @@
       label: '来料检验',
       path: '/quality/incoming/create',
       icon: 'cube',
-      permission: 'quality:incoming:create',
-      gradient: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%)'
+      permission: 'quality:incoming:create'
     },
     {
       label: '过程检验',
       path: '/quality/process/create',
       icon: 'clipboard-check',
-      permission: 'quality:process:create',
-      gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--color-accent) 100%)'
+      permission: 'quality:process:create'
     },
     {
       label: '成品检验',
       path: '/quality/final/create',
       icon: 'badge-check',
-      permission: 'quality:final:create',
-      gradient: 'linear-gradient(135deg, var(--color-error) 0%, var(--color-danger) 100%)'
+      permission: 'quality:final:create'
     },
     {
       label: '质量追溯',
       path: '/quality/traceability',
       icon: 'search',
-      permission: 'quality:traceability:view',
-      gradient: 'linear-gradient(135deg, var(--color-warning) 0%, var(--ds-orange-strong) 100%)'
+      permission: 'quality:traceability:view'
     }
   ])
 

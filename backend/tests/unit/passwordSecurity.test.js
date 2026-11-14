@@ -37,6 +37,23 @@ describe('PasswordSecurity policy (unrestricted)', () => {
     }
   });
 
+  test('rejects passwords exceeding bcrypt 72-byte UTF-8 limit to prevent silent truncation', async () => {
+    const asciiTooLong = 'a'.repeat(73);
+    const utf8TooLong = '密'.repeat(25); // 75 bytes in UTF-8
+
+    for (const password of [asciiTooLong, utf8TooLong]) {
+      const result = PasswordSecurity.validatePasswordStrength(password);
+      expect(result.isValid).toBe(false);
+      expect(result.errors.join(' ')).toContain('72 字节');
+      await expect(PasswordSecurity.hashPassword(password)).rejects.toThrow('72 字节');
+    }
+
+    const boundaryPassword = 'a'.repeat(72);
+    expect(PasswordSecurity.validatePasswordStrength(boundaryPassword)).toEqual(
+      expect.objectContaining({ isValid: true, errors: [] })
+    );
+  });
+
   test('never requires password change or flags as expired', () => {
     expect(PasswordSecurity.isPasswordExpired(new Date('2020-01-01'))).toBe(false);
     expect(PasswordSecurity.isPasswordChangeRequired({ force_password_change: 1 })).toBe(false);

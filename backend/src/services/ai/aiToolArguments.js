@@ -1,5 +1,9 @@
 const { normalizeMaterialType } = require('./AIMaterialCreationPolicy');
 const aliases = Object.freeze({
+  query_materials: {
+    materialType: ['material_type'],
+    hasBom: ['has_bom'],
+  },
   query_product_bom_details: {
     productKeyword: ['product_code', 'productCode', 'model'],
     bomId: ['bom_id'],
@@ -85,7 +89,10 @@ function normalizeToolArguments(name, input) {
       delete args[alias];
     }
   }
-  if (['clone_material_and_bom', 'create_material'].includes(name) && args.materialType !== undefined) {
+  if (
+    ['clone_material_and_bom', 'create_material', 'query_materials'].includes(name) &&
+    args.materialType !== undefined
+  ) {
     const type = normalizeMaterialType(args.materialType);
     if (type) args.materialType = type;
   }

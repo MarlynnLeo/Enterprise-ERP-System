@@ -342,11 +342,14 @@ const clearAllEditing = () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 10px;
-  border: 1px solid var(--color-border-lighter);
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-base);
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color 0.15s var(--transition-timing),
+    border-color 0.15s var(--transition-timing),
+    color 0.15s var(--transition-timing);
 }
 
 .menu-picker-item:hover {

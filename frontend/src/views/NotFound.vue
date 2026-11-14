@@ -73,20 +73,13 @@ const goBack = () => {
 }
 
 .error-code {
-  font-size: 8rem;
-  font-weight: 900;
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-dark-2, var(--color-primary)));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  font-size: 6rem;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-primary);
   line-height: 1;
-  margin-bottom: 0.5rem;
-  animation: pulse 2s ease-in-out infinite;
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.7; }
+  margin-bottom: 16px;
 }
 
 .error-title {

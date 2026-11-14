@@ -21,7 +21,7 @@
         <!-- 基本信息 -->
         <div class="form-section">
           <div class="section-title">
-            <span class="section-icon">📋</span>基本信息
+            <van-icon name="orders-o" class="section-icon" />基本信息
           </div>
           <Field
             v-model="selectedProductCategoryName"
@@ -81,7 +81,7 @@
         <!-- 来源与检验 -->
         <div class="form-section">
           <div class="section-title">
-            <span class="section-icon">🔍</span>来源与检验
+            <van-icon name="search" class="section-icon" />来源与检验
           </div>
           <Field
             v-model="selectedInspectionMethodName"
@@ -124,7 +124,7 @@
         <!-- 物料特征 -->
         <div class="form-section">
           <div class="section-title">
-            <span class="section-icon">🏷️</span>物料特征
+            <van-icon name="label-o" class="section-icon" />物料特征
           </div>
           <Field
             v-model="form.drawingNo"
@@ -143,7 +143,7 @@
         <!-- 存储信息 -->
         <div class="form-section">
           <div class="section-title">
-            <span class="section-icon">🏭</span>存储信息
+            <van-icon name="logistics" class="section-icon" />存储信息
           </div>
           <Field
             v-model="selectedLocationName"
@@ -174,7 +174,7 @@
         <!-- 价格信息 -->
         <div class="form-section">
           <div class="section-title">
-            <span class="section-icon">💰</span>价格信息
+            <van-icon name="gold-coin-o" class="section-icon" />价格信息
           </div>
           <Field
             v-model="form.price"
@@ -205,7 +205,7 @@
         <!-- 库存参数 -->
         <div class="form-section">
           <div class="section-title">
-            <span class="section-icon">📦</span>库存参数
+            <van-icon name="records-o" class="section-icon" />库存参数
           </div>
           <Field
             v-model="form.safetyStock"
@@ -233,7 +233,7 @@
         <!-- 备注 -->
         <div class="form-section">
           <div class="section-title">
-            <span class="section-icon">📝</span>备注信息
+            <van-icon name="notes-o" class="section-icon" />备注信息
           </div>
           <Field
             v-model="form.remark"
@@ -866,6 +866,7 @@
 
       .section-icon {
         font-size: 1rem;
+        color: var(--color-primary-text);
       }
     }
   }

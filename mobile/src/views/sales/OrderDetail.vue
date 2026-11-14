@@ -317,8 +317,6 @@ onMounted(() => {
     color: var(--text-secondary);
     margin-bottom: 0.75rem;
     margin-top: 1.5rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
 }
 
 .info-card {
@@ -347,7 +345,8 @@ onMounted(() => {
 
 .highlight-money {
     color: var(--color-warning-text);
-    font-family: var(--font-ui);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
 }
 
@@ -393,27 +392,27 @@ onMounted(() => {
 
 /* 状态颜色 */
 .bg-yellow-500 {
-    background: linear-gradient(135deg, var(--color-warning), var(--ds-orange-strong));
+    background: var(--color-warning);
 }
 
 .bg-blue-500 {
-    background: linear-gradient(135deg, var(--color-primary), var(--color-accent));
+    background: var(--color-primary);
 }
 
 .bg-indigo-500 {
-    background: linear-gradient(135deg, var(--ds-purple), var(--module-purple));
+    background: var(--ds-purple);
 }
 
 .bg-green-500 {
-    background: linear-gradient(135deg, var(--color-success), var(--color-success));
+    background: var(--color-success);
 }
 
 .bg-gray-500 {
-    background: linear-gradient(135deg, var(--text-secondary), var(--text-secondary));
+    background: var(--text-secondary);
 }
 
 .bg-red-500 {
-    background: linear-gradient(135deg, var(--color-error), var(--color-danger));
+    background: var(--color-danger);
 }
 
 .basic-list-item {
