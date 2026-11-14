@@ -99,13 +99,16 @@
   border-bottom: 1px solid color-mix(in srgb, var(--workspace-rail-text) 20%, transparent);
 }
 .workspace-layout .workspace-rail__brand img {
-  width: 26px;
-  height: 26px;
+  max-width: 52px;
+  max-height: 24px;
+  width: auto;
+  height: auto;
   padding: 0;
-  border-radius: 50%;
+  border-radius: 0;
   background: transparent;
   box-sizing: border-box;
   box-shadow: none;
+  object-fit: contain;
 }
 .workspace-layout .workspace-rail__modules { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--workspace-rail-text) 30%, transparent) transparent; padding: 4px 0; }
 .workspace-layout .workspace-module {

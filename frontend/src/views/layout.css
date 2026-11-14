@@ -79,9 +79,15 @@ html.dark .app-shell {
   border-radius: var(--shell-radius-md) var(--shell-radius-md) 0 0;
   gap: 12px; /* 使用gap替代margin-left，更好的对齐 */
 }
+.logo-container .title {
+  display: none;
+}
 .logo {
-  width: 32px;
-  height: 32px;
+  max-width: 150px;
+  max-height: 38px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
 }
 .app-title {
   background: linear-gradient(90deg, var(--shell-accent), var(--shell-accent-strong));
@@ -511,6 +517,10 @@ html.dark .app-shell {
 .sidebar.is-mini .logo-container {
   padding-left: 0;
   justify-content: center;
+}
+.sidebar.is-mini .logo {
+  max-width: 48px;
+  max-height: 24px;
 }
 .sidebar.is-mini .logo-container .title {
   width: 0;

@@ -45,26 +45,18 @@
         </el-form-item>
       </template>
       <template #actions>
-        <el-button
-          v-if="canExport"
-          type="success"
-          :icon="Download"
-          @click="handleExportMaterials"
-        >
-          导出物料
-        </el-button>
-        <el-dropdown @command="handleMoreCommand" v-if="canExport || canImport" class="ml-sm">
-          <el-button class="action-btn">
-            更多操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
-          </el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="copy" :icon="DocumentCopy">复制物料</el-dropdown-item>
-              <el-dropdown-item command="export" :icon="Download" v-if="canExport">导出物料</el-dropdown-item>
-              <el-dropdown-item command="import" :icon="Upload" v-if="canImport">导入物料</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+          <el-dropdown @command="handleMoreCommand" v-if="canExport || canImport" class="ml-sm">
+            <el-button type="success" class="action-btn">
+              更多操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="copy" :icon="DocumentCopy">复制物料</el-dropdown-item>
+                <el-dropdown-item command="export" :icon="Download" v-if="canExport">导出物料</el-dropdown-item>
+                <el-dropdown-item command="import" :icon="Upload" v-if="canImport">导入物料</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
       </template>
     </FinanceQueryCard>
 

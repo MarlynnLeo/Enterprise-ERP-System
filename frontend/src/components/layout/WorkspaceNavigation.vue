@@ -8,7 +8,7 @@
   >
     <div class="workspace-rail">
       <div class="workspace-rail__brand" title="KACON ERP">
-        <img src="../../assets/logo.svg" alt="KACON" />
+        <img src="../../assets/logo.png" alt="KACON" />
       </div>
       <nav class="workspace-rail__modules" :aria-label="t('workspaceNavigation.modules')">
         <button
