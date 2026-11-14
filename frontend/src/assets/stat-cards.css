@@ -295,12 +295,12 @@
 .stat-card .number,
 .stat-card .animated-number {
   font-size: 22px !important;
-  font-weight: 600 !important;
+  font-weight: 700 !important;
   line-height: 1.2 !important;
   color: var(--color-text-primary);
-  margin: 0 0 4px !important;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums lining-nums;
+  margin: 0 0 2px !important;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
 }
 
 .stat-card:not(.el-card).stat-card--auto-icon > strong {
@@ -480,13 +480,11 @@
   position: relative;
   z-index: 2;
   font-size: 22px !important;
-  font-weight: 600 !important;
+  font-weight: 700 !important;
   line-height: 1.2 !important;
   height: 28px !important;
   display: flex !important;
   align-items: center !important;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums lining-nums;
   color: var(--color-text-primary) !important;
   margin: 0 !important;
   white-space: nowrap !important;

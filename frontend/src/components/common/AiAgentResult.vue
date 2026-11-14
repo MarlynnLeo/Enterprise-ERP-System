@@ -1201,7 +1201,7 @@ const workbenchFallbackActions = computed(() => {
   padding: 14px;
   border: 1px solid var(--color-border-base, #e2e8f0);
   border-radius: 8px;
-  background: var(--color-bg-base, #fff);
+  background: var(--color-bg-card, var(--color-bg-base, #fff));
   color: var(--color-text-primary, #1e293b);
   font-size: 13px;
   overflow: hidden;

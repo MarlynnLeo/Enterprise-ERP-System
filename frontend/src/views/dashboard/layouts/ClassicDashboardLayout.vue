@@ -6,7 +6,7 @@
         <div class="dashboard-heading-copy">
           <div class="heading-title-row">
             <h1>工作概览</h1>
-            <span class="heading-dot" aria-hidden="true"></span>
+            <span class="heading-badge">实时动态</span>
           </div>
           <p>掌握今日待办、团队协作与工业行情</p>
         </div>
@@ -225,18 +225,22 @@ const {
 .dashboard-heading h1 {
   margin: 0;
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--color-text-primary);
   line-height: 1.2;
 }
 
-.heading-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-success, #047857);
-  flex-shrink: 0;
+.heading-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  color: var(--color-primary);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 20%, transparent);
 }
 
 .dashboard-heading p {
@@ -326,7 +330,7 @@ const {
 }
 
 .dashboard-stat:hover .dashboard-stat-icon {
-  transform: none;
+  transform: scale(1.05);
 }
 
 .dashboard-stat-icon .el-icon {
@@ -348,9 +352,9 @@ const {
 .dashboard-stat-value {
   color: var(--color-text-primary);
   font-size: 24px;
-  font-weight: 600;
-  font-family: var(--font-mono);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
   line-height: 1.15;
 }
 
@@ -442,7 +446,7 @@ const {
   color: var(--color-text-secondary);
   cursor: pointer;
   padding: 0;
-  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+  transition: all var(--transition-fast) ease;
 }
 
 .month-arrow-btn:hover {
@@ -453,7 +457,7 @@ const {
 
 .month-title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--color-text-primary);
   min-width: 72px;
   text-align: center;
@@ -541,7 +545,7 @@ const {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   cursor: default;
-  transition: background-color var(--transition-fast), color var(--transition-fast);
+  transition: all var(--transition-fast) ease;
 }
 
 .day-number:hover:not(.current) {
@@ -551,7 +555,7 @@ const {
 
 .day-number.has-events {
   color: var(--color-primary);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .day-number.has-events::after {
@@ -567,7 +571,7 @@ const {
 .day-number.current {
   background: var(--color-primary);
   color: var(--color-on-primary);
-  font-weight: 600;
+  font-weight: 700;
   box-shadow: none;
 }
 

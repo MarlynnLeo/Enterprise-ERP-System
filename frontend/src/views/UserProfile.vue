@@ -619,7 +619,7 @@ const formatOnlineTime = (seconds) => {
   margin: 0;
   color: var(--el-text-color-primary);
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 800;
   line-height: 1.25;
 }
 

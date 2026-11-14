@@ -82,12 +82,7 @@ class ProductProcessExecutionService {
     if (!refs.length) fail('生产工序不存在', 'PROCESS_NOT_FOUND', 404);
     const taskId = refs[0].task_id;
     const [tasks] = await connection.query(
-      `SELECT id, code, plan_id, product_id, quantity, completed_quantity, start_date, expected_end_date,
-              actual_start_time, actual_end_date, manager, status, remarks, batch_number,
-              pause_reason, pause_time, completed_at, created_at, updated_at, progress, deleted_at,
-              created_by, process_template_id, process_template_version, process_snapshot_at
-         FROM production_tasks
-        WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+      'SELECT * FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [taskId]
     );
     if (!tasks.length) fail('生产任务不存在', 'PRODUCTION_TASK_NOT_FOUND', 404);
@@ -95,12 +90,7 @@ class ProductProcessExecutionService {
     if (operator.assertTaskAccess) await operator.assertTaskAccess(connection, taskId);
     const task = tasks[0];
     const [[process]] = await connection.query(
-      `SELECT id, task_id, process_name, sequence, quantity, planned_start_time, planned_end_time,
-              actual_start_time, actual_end_time, status, description, remarks, standard_hours,
-              efficiency_rate, created_at, updated_at, progress, sequence_number, template_detail_id,
-              station_id, operator_id, process_snapshot, legacy_assembly_step_id
-         FROM production_processes
-        WHERE id = ? FOR UPDATE`,
+      'SELECT * FROM production_processes WHERE id = ? FOR UPDATE',
       [processId]
     );
     if (!process) fail('生产工序已更换，请刷新任务', 'PROCESS_NOT_FOUND', 404);

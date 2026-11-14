@@ -439,9 +439,7 @@ export function usePricing() {
             Object.assign(settingsForm, settings);
             // 同步到后端
             saveSettings();
-          } catch (parseError) {
-            console.warn('[usePricing] 解析本地定价配置失败，忽略缓存:', parseError?.message || parseError);
-          }
+          } catch {}
         }
       }
     } catch (error) {
@@ -452,9 +450,7 @@ export function usePricing() {
         try {
           const settings = JSON.parse(saved);
           Object.assign(settingsForm, settings);
-        } catch (parseError) {
-          console.warn('[usePricing] 降级读取本地定价配置失败:', parseError?.message || parseError);
-        }
+        } catch {}
       }
     }
   };

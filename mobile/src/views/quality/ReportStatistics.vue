@@ -66,14 +66,7 @@
   const materialList = ref([])
 
   const dispositionLabels = { return: '退货', rework: '返工', scrap: '报废', use_as_is: '让步接收', pending: '待处理', replacement: '换货' }
-  const dispositionColors = {
-    return: 'var(--color-error)',
-    rework: 'var(--color-warning)',
-    scrap: 'var(--text-tertiary)',
-    use_as_is: 'var(--color-success)',
-    pending: 'var(--color-primary)',
-    replacement: 'var(--ds-cyan)'
-  }
+  const dispositionColors = { return: '#F56C6C', rework: '#E6A23C', scrap: '#909399', use_as_is: '#67C23A', pending: '#5E7BF6', replacement: '#00b4d8' }
 
   const formatCost = (v) => {
     if (v == null) return '0.00'
@@ -93,12 +86,12 @@
       // 概览
       const ov = ovRes.status === 'fulfilled' ? extractApiData(ovRes.value) : {}
       overviewCards.value = [
-        { label: '不合格品总数', value: ov.total_ncp ?? 0, color: 'var(--color-primary-text)' },
-        { label: '待处理', value: ov.pending_count ?? 0, color: 'var(--color-warning-text)' },
-        { label: '退货', value: ov.return_count ?? 0, color: 'var(--color-error-text)' },
-        { label: '返工', value: ov.rework_count ?? 0, color: 'var(--color-warning-text)' },
-        { label: '报废', value: ov.scrap_count ?? 0, color: 'var(--text-secondary)' },
-        { label: '让步接收', value: ov.use_as_is_count ?? 0, color: 'var(--color-success-text)' }
+        { label: '不合格品总数', value: ov.total_ncp ?? 0, color: '#5E7BF6' },
+        { label: '待处理', value: ov.pending_count ?? 0, color: '#FFAA00' },
+        { label: '退货', value: ov.return_count ?? 0, color: '#F56C6C' },
+        { label: '返工', value: ov.rework_count ?? 0, color: '#E6A23C' },
+        { label: '报废', value: ov.scrap_count ?? 0, color: '#909399' },
+        { label: '让步接收', value: ov.use_as_is_count ?? 0, color: '#67C23A' }
       ]
 
       // 处置分布
@@ -109,7 +102,7 @@
         label: dispositionLabels[d.disposition] || d.disposition,
         count: d.count || 0,
         percent: Math.round(((d.count || 0) / maxCount) * 100),
-        color: dispositionColors[d.disposition] || 'var(--color-primary)'
+        color: dispositionColors[d.disposition] || '#5E7BF6'
       }))
 
       // 成本
@@ -142,15 +135,15 @@
     border: 1px solid var(--van-border-color);
     border-radius: 10px; padding: 12px 8px; text-align: center;
   }
-  .stat-value { font-size: 1.25rem; font-weight: 600; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .stat-value { font-size: 1.25rem; font-weight: 700; }
   .stat-label { font-size: 0.7rem; color: var(--text-secondary); margin-top: 2px; }
 
   .bar-row { display: flex; align-items: center; gap: 6px; min-width: 120px; }
-  .bar-fill { height: 14px; border-radius: 4px; min-width: 4px; transition: width 0.3s; }
-  .bar-num { font-size: 0.75rem; font-weight: 600; font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-primary); }
+  .bar-fill { height: 14px; border-radius: 7px; min-width: 4px; transition: width 0.3s; }
+  .bar-num { font-size: 0.75rem; font-weight: 600; color: var(--text-primary); }
 
-  :deep(.cost-blue) { color: var(--color-primary-text) !important; font-weight: 600; }
-  :deep(.cost-red) { color: var(--color-error-text) !important; font-weight: 600; }
-  :deep(.cost-orange) { color: var(--color-warning-text) !important; font-weight: 600; }
-  :deep(.cost-bold) { color: var(--text-primary) !important; font-weight: 600; font-size: 1rem; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  :deep(.cost-blue) { color: #5E7BF6 !important; font-weight: 600; }
+  :deep(.cost-red) { color: #F56C6C !important; font-weight: 600; }
+  :deep(.cost-orange) { color: #E6A23C !important; font-weight: 600; }
+  :deep(.cost-bold) { color: var(--text-primary) !important; font-weight: 700; font-size: 1rem; }
 </style>

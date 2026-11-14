@@ -89,7 +89,7 @@ const motivation = computed(() => {
 .page-title {
   margin: 0;
   font-size: 26px;
-  font-weight: 600;
+  font-weight: 800;
   color: var(--color-text-primary);
   line-height: 1.2;
 }
@@ -117,7 +117,7 @@ const motivation = computed(() => {
   border-color: color-mix(in srgb, var(--color-on-primary) 10%, transparent);
 }
 .motivation-section:hover {
-  border-color: var(--el-color-primary-light-6, var(--color-primary-light-5));
+  border-color: var(--color-primary-light-6);
   background: var(--color-bg-base);
 }
 .motivation-icon-wrapper {
@@ -142,7 +142,7 @@ const motivation = computed(() => {
 }
 .motivation-title {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--color-text-primary);
 }
 .highlight-name {
@@ -152,10 +152,9 @@ const motivation = computed(() => {
 .highlight-days {
   color: var(--color-warning);
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 800;
   margin: 0 4px;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-ui);
 }
 .motivation-desc {
   max-width: 440px;

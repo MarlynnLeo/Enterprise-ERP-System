@@ -11,7 +11,7 @@
   border: 1px solid var(--color-border-base);
   border-radius: var(--radius-md, 6px);
   box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
-  transition: border-color var(--transition-base) ease, box-shadow var(--transition-base) ease;
+  transition: all var(--transition-base) ease;
 }
 
 :where(.dashboard--classic) .price-exchange-panel:hover {
@@ -26,7 +26,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 14px;
-  background: var(--color-bg-section);
+  background: linear-gradient(180deg, var(--color-bg-light) 0%, var(--color-bg-base) 100%);
   border-bottom: 1px solid var(--color-border-lighter);
   box-sizing: border-box;
 }
@@ -52,7 +52,7 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--transition-fast) ease, color var(--transition-fast) ease, box-shadow var(--transition-fast) ease;
+  transition: all var(--transition-fast) ease;
   user-select: none;
 }
 
@@ -79,7 +79,7 @@
   justify-content: center;
   padding: 0;
   cursor: pointer;
-  transition: border-color var(--transition-fast) ease, color var(--transition-fast) ease, background-color var(--transition-fast) ease;
+  transition: all var(--transition-fast) ease;
 }
 
 :where(.dashboard--classic) .price-refresh-btn:hover {
@@ -126,7 +126,7 @@
   background: var(--color-bg-section);
   border: 1px solid var(--color-border-lighter);
   box-sizing: border-box;
-  transition: background-color var(--transition-fast) ease, border-color var(--transition-fast) ease;
+  transition: all var(--transition-fast) ease;
 }
 
 :where(.dashboard--classic) .price-card:hover,
@@ -174,7 +174,7 @@
 :where(.dashboard--classic) .price-value,
 :where(.dashboard--classic) .rate-value {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
   font-family: var(--font-mono);
@@ -214,21 +214,21 @@
 }
 
 :where(.dashboard--classic) .is-up {
-  background: var(--color-danger-light);
-  color: var(--color-danger-text, var(--color-danger));
-  border: 1px solid var(--el-color-danger-light-7);
+  background: #FEF2F2;
+  color: #DC2626;
+  border: 1px solid #FECACA;
 }
 
 :where(.dashboard--classic) .is-down {
-  background: var(--color-success-light);
-  color: var(--color-success-text, var(--color-success));
-  border: 1px solid var(--el-color-success-light-7);
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid #A7F3D0;
 }
 
 :where(.dashboard--classic) .is-neutral {
-  background: var(--color-bg-section);
-  color: var(--color-text-secondary);
-  border: 1px solid var(--color-border-base);
+  background: #F8FAFC;
+  color: #64748B;
+  border: 1px solid #E2E8F0;
 }
 
 :where(.dashboard--classic) .exchange-rate-chart {

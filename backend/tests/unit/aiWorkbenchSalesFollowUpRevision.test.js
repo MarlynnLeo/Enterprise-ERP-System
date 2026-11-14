@@ -42,10 +42,6 @@ const {
 const {
   autoGenerateFollowUpDocuments,
 } = require('../../src/controllers/business/sales/salesExchangeController');
-const {
-  SALES_ORDER_COLUMNS,
-  SALES_ORDER_ITEMS_COLUMNS,
-} = require('../../src/utils/sales/salesSqlColumns');
 
 const ORDER_ID = 42;
 const actor = { id: 8, username: 'seller', real_name: 'Seller' };
@@ -125,22 +121,14 @@ function transactionStore() {
       savepoints.delete(normalized.slice(18));
       return [[]];
     }
-    if (
-      normalized.startsWith('SELECT ') &&
-      normalized.includes('FROM sales_orders') &&
-      normalized.includes('customer_id')
-    ) {
+    if (normalized.startsWith('SELECT * FROM sales_orders')) {
       const exists =
         state.head &&
         state.head.id === Number(params[0]) &&
         (!normalized.includes('deleted_at IS NULL') || !state.head.deleted_at);
       return [exists ? [copy(state.head)] : []];
     }
-    if (
-      normalized.startsWith('SELECT ') &&
-      normalized.includes('FROM sales_order_items') &&
-      normalized.includes('discount_percent')
-    ) {
+    if (normalized.startsWith('SELECT * FROM sales_order_items')) {
       return [
         copy(state.rows.filter((item) => item.order_id === Number(params[0]))).sort(
           (left, right) => left.id - right.id
@@ -389,11 +377,11 @@ describe('guarded sales follow-up serializes against the actual saved revision',
       const connection = store.connection;
       await connection.beginTransaction();
       const [records] = await connection.execute(
-        `SELECT ${SALES_ORDER_COLUMNS} FROM sales_orders WHERE id = ? FOR UPDATE`,
+        'SELECT * FROM sales_orders WHERE id = ? FOR UPDATE',
         [ORDER_ID]
       );
       const [rows] = await connection.execute(
-        `SELECT ${SALES_ORDER_ITEMS_COLUMNS} FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE`,
+        'SELECT * FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE',
         [ORDER_ID]
       );
       assertWorkbenchRevision('sales-order', expected, records[0], rows);
@@ -481,10 +469,10 @@ describe('guarded follow-up derives demand from complete locked rows', () => {
     expect(reservation.getAvailableStock).toHaveBeenCalledWith(1, 1, store.connection);
     const firstWrite = store.events.findIndex((event) => /^(?:INSERT|UPDATE|DELETE)\b/.test(event));
     expect(store.events.slice(0, firstWrite)).toContain(
-      `SELECT ${SALES_ORDER_COLUMNS} FROM sales_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE`
+      'SELECT * FROM sales_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE'
     );
     expect(store.events.slice(0, firstWrite)).toContain(
-      `SELECT ${SALES_ORDER_ITEMS_COLUMNS} FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE`
+      'SELECT * FROM sales_order_items WHERE order_id = ? ORDER BY id FOR UPDATE'
     );
     expect(store.events.slice(0, firstWrite)).toContain('SAVEPOINT sales_workbench_follow_up');
   });
@@ -658,7 +646,7 @@ describe('infrastructure errors cannot fall back to an unconditional status writ
       if (kind === 'commit') store.faults.commit = new Error('提交失败');
       let headReads = 0;
       store.faults.query = (sql) => {
-        if (sql.startsWith(`SELECT ${SALES_ORDER_COLUMNS} FROM sales_orders`)) {
+        if (sql.startsWith('SELECT * FROM sales_orders')) {
           headReads += 1;
           if (kind === 'head read' || (kind === 'final read' && headReads === 2))
             return new Error('锁内读取失败');
@@ -714,9 +702,9 @@ test.each([{}, { workbenchRevision: undefined }])(
     expect(outcome).toEqual({ status: 'completed' });
     expect(outcome.workbenchRevisionSnapshot).toBeUndefined();
     expect(db.query).toHaveBeenCalled();
-    expect(
-      store.events.some((event) => event.startsWith(`SELECT ${SALES_ORDER_COLUMNS} FROM sales_orders`))
-    ).toBe(false);
+    expect(store.events.some((event) => event.startsWith('SELECT * FROM sales_orders'))).toBe(
+      false
+    );
     expect(store.events.some((event) => event.startsWith('UPDATE sales_orders SET status'))).toBe(
       false
     );

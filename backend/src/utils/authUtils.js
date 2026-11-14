@@ -1,12 +1,43 @@
 /**
  * 认证和权限验证工具类
- * 统一处理权限检查逻辑
+ * 统一处理JWT验证和权限检查逻辑
  *
  * v2.0 重构: 管理员检查和权限中间件已统一到专用服务。
- * - JWT 签发与校验请使用 middleware/authEnhanced.js 与 config/jwtEnhanced.js
  * - 管理员检查请使用 PermissionService.isAdmin(userId)
  * - 权限中间件请使用 requirePermission.js
  */
+
+const jwt = require('jsonwebtoken');
+
+/**
+ * JWT工具类
+ */
+class JWTUtils {
+  /**
+   * 验证JWT token
+   * @param {string} token - JWT token
+   * @returns {Object} 解码后的用户信息
+   */
+  static verifyToken(token) {
+    if (!process.env.JWT_SECRET) {
+      throw new Error('JWT_SECRET environment variable is required');
+    }
+    return jwt.verify(token, process.env.JWT_SECRET);
+  }
+
+  /**
+   * 生成JWT token
+   * @param {Object} payload - 用户信息
+   * @param {string} expiresIn - 过期时间
+   * @returns {string} JWT token
+   */
+  static generateToken(payload, expiresIn = '24h') {
+    if (!process.env.JWT_SECRET) {
+      throw new Error('JWT_SECRET environment variable is required');
+    }
+    return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn });
+  }
+}
 
 /**
  * 权限验证工具类
@@ -76,5 +107,6 @@ class PermissionUtils {
 }
 
 module.exports = {
+  JWTUtils,
   PermissionUtils,
 };

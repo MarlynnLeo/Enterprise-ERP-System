@@ -1,23 +1,23 @@
 const FALLBACK_COLORS = Object.freeze({
-  primary: '#2563EB',
-  success: '#047857',
-  warning: '#B45309',
-  danger: '#DC2626',
-  info: '#5E554A',
-  textPrimary: '#1F1B16',
-  textSecondary: '#3D362E',
-  textMuted: '#5E554A',
-  border: '#DFD8CC',
-  borderLight: '#ECE6DA',
-  surface: '#FDFBF7',
-  page: '#F7F4EE',
-  overlay: 'rgba(31, 27, 22, 0.92)',
+  primary: '#409EFF',
+  success: '#67C23A',
+  warning: '#E6A23C',
+  danger: '#F56C6C',
+  info: '#909399',
+  textPrimary: '#303133',
+  textSecondary: '#606266',
+  textMuted: '#909399',
+  border: '#DCDFE6',
+  borderLight: '#EBEEF5',
+  surface: '#FFFFFF',
+  page: '#F2F3F5',
+  overlay: 'rgba(25, 28, 34, 0.95)',
   white: '#FFFFFF',
-  black: '#1F1B16',
-  purple: '#4F46E5',
-  orange: '#C2410C',
-  pink: '#9F1239',
-  cyan: '#0E7490'
+  black: '#000000',
+  purple: '#7C3AED',
+  orange: '#EA580C',
+  pink: '#DB2777',
+  cyan: '#00B4D8'
 })
 
 const CSS_TOKEN_MAP = Object.freeze({
@@ -59,11 +59,11 @@ export const getChartPalette = () => [
   getCssTokenValue('primary'),
   getCssTokenValue('success'),
   getCssTokenValue('warning'),
-  getCssTokenValue('info'),
-  getCssTokenValue('orange'),
-  getCssTokenValue('cyan'),
   getCssTokenValue('danger'),
-  getCssTokenValue('purple')
+  getCssTokenValue('purple'),
+  getCssTokenValue('cyan'),
+  getCssTokenValue('orange'),
+  getCssTokenValue('info')
 ]
 
 export const alphaColor = (token, alpha = 1) => {

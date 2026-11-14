@@ -135,14 +135,14 @@ const viewPlan = (plan) => {
   box-sizing: border-box;
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md, 8px);
-  box-shadow: none;
-  transition: border-color var(--transition-base) var(--transition-timing), background-color var(--transition-base) var(--transition-timing);
+  border-radius: var(--radius-md, 6px);
+  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
+  transition: all var(--transition-base) ease;
 }
 
 .dashboard-plan-list:hover {
-  border-color: var(--color-border-darker);
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-base));
+  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
 }
 
 .plan-header {
@@ -150,13 +150,13 @@ const viewPlan = (plan) => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 44px;
-  flex: 0 0 44px;
+  min-height: 46px;
+  flex: 0 0 46px;
   box-sizing: border-box;
-  padding: 0 12px;
-  background: var(--color-bg-section);
-  border-bottom: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md, 8px) var(--radius-md, 8px) 0 0;
+  padding: 0 14px;
+  background: linear-gradient(180deg, var(--color-bg-light) 0%, var(--color-bg-base) 100%);
+  border-bottom: 1px solid var(--color-border-lighter);
+  border-radius: var(--radius-md, 6px) var(--radius-md, 6px) 0 0;
 }
 
 .plan-heading {
@@ -166,9 +166,9 @@ const viewPlan = (plan) => {
 }
 
 .heading-icon-wrap {
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
   background: color-mix(in srgb, var(--color-primary) 10%, transparent);
   color: var(--color-primary);
   display: flex;
@@ -177,28 +177,26 @@ const viewPlan = (plan) => {
 }
 
 .heading-icon {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .plan-heading h2 {
   margin: 0;
   color: var(--color-text-primary);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .plan-count {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 4px;
-  background: var(--color-bg-base);
-  border: 1px solid var(--color-border-base);
+  border-radius: 999px;
+  background: var(--color-bg-section);
+  border: 1px solid var(--color-border-light);
   color: var(--color-text-secondary);
-  font-size: 12px;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-size: 11px;
   font-weight: 500;
 }
 

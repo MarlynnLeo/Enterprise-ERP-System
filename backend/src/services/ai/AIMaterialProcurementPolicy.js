@@ -3,11 +3,6 @@ const { normalizeId } = require('../../utils/safeParseId');
 const { operationError } = require('../../utils/operationIdentity');
 const { scoreMotherProduct } = require('./AIMaterialCloneResolver');
 const { getElectricalModelFeatures } = require('./aiMaterialModelFeatures');
-const {
-  MATERIAL_REFERENCE_COLUMNS,
-  MATERIAL_SOURCE_COLUMNS,
-  qualifyColumns,
-} = require('./aiSqlColumns');
 
 const normalized = (value) =>
   String(value ?? '')
@@ -62,7 +57,7 @@ async function loadMaterialSources(connection, ids, { lock = false } = {}) {
   const valid = [...new Set(ids.map(normalizeId))].filter((id) => id !== null);
   if (!valid.length) return [];
   const result = await connection.query(
-    `SELECT ${MATERIAL_SOURCE_COLUMNS} FROM material_sources WHERE id IN (${valid.map(() => '?').join(',')})${lock ? ' FOR UPDATE' : ''}`,
+    `SELECT * FROM material_sources WHERE id IN (${valid.map(() => '?').join(',')})${lock ? ' FOR UPDATE' : ''}`,
     valid
   );
   if (!Array.isArray(result) || !Array.isArray(result[0]))
@@ -78,7 +73,7 @@ async function isVerifiedPurchasedMaterialCreation(args, context = {}) {
   const connection = context.connection || pool;
   const scope = materialCatalogueScope(context, 'm');
   const catalogueResult = await connection.query(
-    `SELECT ${qualifyColumns(MATERIAL_REFERENCE_COLUMNS, 'm')} FROM materials m WHERE m.status = 1 AND m.deleted_at IS NULL${scope.sql} ORDER BY m.id`,
+    `SELECT m.* FROM materials m WHERE m.status = 1 AND m.deleted_at IS NULL${scope.sql} ORDER BY m.id`,
     scope.params
   );
   if (!Array.isArray(catalogueResult) || !Array.isArray(catalogueResult[0]))
@@ -143,7 +138,7 @@ async function resolveMaterialSourceSelection(args, reference, connection, { loc
   if (requestedName !== undefined && (typeof requestedName !== 'string' || !requestedName.trim()))
     sourceError('请选择有效的物料来源名称或代码');
   const [rows] = await connection.query(
-    `SELECT ${MATERIAL_SOURCE_COLUMNS} FROM material_sources WHERE status = 1 AND deleted_at IS NULL ORDER BY id${lock ? ' FOR UPDATE' : ''}`
+    `SELECT * FROM material_sources WHERE status = 1 AND deleted_at IS NULL ORDER BY id${lock ? ' FOR UPDATE' : ''}`
   );
   let candidates = rows;
   if (requestedId !== undefined)

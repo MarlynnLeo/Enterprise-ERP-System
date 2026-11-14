@@ -865,12 +865,12 @@ import { getBusinessDate } from '@/utils/format'
     margin-bottom: 8px;
 
     &.pending {
-      background: color-mix(in srgb, var(--color-warning) 15%, transparent);
-      color: var(--color-warning-text);
+      background: rgba(255, 170, 0, 0.15);
+      color: #ffaa00;
     }
     &.in-progress {
-      background: color-mix(in srgb, var(--color-primary) 15%, transparent);
-      color: var(--color-primary-text);
+      background: rgba(94, 123, 246, 0.15);
+      color: #5E7BF6;
     }
     &.completed {
       background: color-mix(in srgb, var(--color-success) 15%, transparent);
@@ -1153,7 +1153,7 @@ import { getBusinessDate } from '@/utils/format'
       width: 20px;
       height: 20px;
       background: rgba(0, 0, 0, 0.65);
-      color: var(--text-on-dark);
+      color: #ffffff;
       border-radius: 50%;
       display: flex;
       align-items: center;
@@ -1175,9 +1175,10 @@ import { getBusinessDate } from '@/utils/format'
     justify-content: center;
     cursor: pointer;
     background: var(--bg-secondary, #f8fafc);
-    transition: border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s, opacity 0.2s;
+    transition: all 0.2s;
 
     &:active {
+      transform: scale(0.96);
       opacity: 0.85;
     }
 
@@ -1194,26 +1195,26 @@ import { getBusinessDate } from '@/utils/format'
     }
 
     &.camera-btn {
-      border-color: color-mix(in srgb, var(--color-primary) 60%, transparent);
-      background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+      border-color: rgba(59, 130, 246, 0.6);
+      background: rgba(59, 130, 246, 0.06);
 
       .trigger-svg-icon {
-        color: var(--color-primary-text);
+        color: #2563eb;
       }
       .trigger-text {
-        color: var(--color-primary-text);
+        color: #2563eb;
       }
     }
 
     &.album-btn {
-      border-color: color-mix(in srgb, var(--color-success) 60%, transparent);
-      background: color-mix(in srgb, var(--color-success) 6%, transparent);
+      border-color: rgba(16, 185, 129, 0.6);
+      background: rgba(16, 185, 129, 0.06);
 
       .trigger-svg-icon {
-        color: var(--color-success-text);
+        color: #059669;
       }
       .trigger-text {
-        color: var(--color-success-text);
+        color: #059669;
       }
     }
   }

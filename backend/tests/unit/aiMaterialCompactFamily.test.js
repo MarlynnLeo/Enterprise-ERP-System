@@ -209,7 +209,7 @@ describe('compact custom model references preserve the actual model identity', (
     const query = context.connection.query.bind(context.connection);
     context.connection.query = async (sql, parameters) => {
       if (
-        /SELECT m\.[^;]+, u\.name AS unit_name FROM materials m/u.test(sql) &&
+        /SELECT m\.\*, u\.name AS unit_name FROM materials m/u.test(sql) &&
         /m\.id = \?/u.test(sql)
       ) {
         sandbox.database

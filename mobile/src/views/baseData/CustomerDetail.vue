@@ -193,15 +193,15 @@
     font-weight: 500;
 
     &.active {
-      background-color: var(--color-primary-bg);
+      background-color: rgba(99, 102, 241, 0.1);
       color: var(--color-primary-text);
-      border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--border-subtle));
+      border: 1px solid #bae6fd;
     }
 
     &.inactive {
       background-color: var(--bg-secondary);
       color: var(--text-secondary);
-      border: 1px solid var(--surface-border);
+      border: 1px solid #d1d5db;
     }
   }
 

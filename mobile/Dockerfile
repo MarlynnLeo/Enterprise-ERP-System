@@ -21,13 +21,10 @@ ARG APK_MIRROR=mirrors.tuna.tsinghua.edu.cn
 
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY nginx-security-headers.conf /etc/nginx/snippets/security-headers.conf
 
 # Public assets can retain restrictive modes from the release archive.
 RUN find /usr/share/nginx/html -type d -exec chmod 755 {} + && \
-    find /usr/share/nginx/html -type f -exec chmod 644 {} + && \
-    chmod 755 /etc/nginx/snippets && \
-    chmod 644 /etc/nginx/snippets/security-headers.conf
+    find /usr/share/nginx/html -type f -exec chmod 644 {} +
 
 RUN sed -i "s|dl-cdn.alpinelinux.org|${APK_MIRROR}|g" /etc/apk/repositories && \
     apk add --no-cache tzdata

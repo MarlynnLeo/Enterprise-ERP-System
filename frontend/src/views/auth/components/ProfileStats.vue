@@ -154,7 +154,7 @@ const handleError = (failedAvatar) => {
   max-width: 100%;
   overflow: hidden;
   font-size: 22px;
-  font-weight: 600;
+  font-weight: 800;
   color: var(--color-text-primary);
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -165,8 +165,8 @@ const handleError = (failedAvatar) => {
   color: var(--color-primary);
   background: var(--color-primary-light-9);
   padding: 5px 12px;
-  border-radius: 4px;
-  font-weight: 600;
+  border-radius: 20px;
+  font-weight: 700;
 }
 .user-stats {
   display: flex;
@@ -185,7 +185,7 @@ const handleError = (failedAvatar) => {
   transition: border-color var(--transition-base), background-color var(--transition-base);
 }
 .stat-item:hover {
-  border-color: var(--el-color-primary-light-6, var(--color-primary-light-5));
+  border-color: var(--color-primary-light-6);
   background: var(--color-bg-base);
 }
 .stat-icon-wrapper {
@@ -220,9 +220,7 @@ const handleError = (failedAvatar) => {
 }
 .stat-value {
   font-size: 20px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-weight: 800;
   color: var(--color-text-primary);
   line-height: 1.2;
 }
@@ -257,9 +255,8 @@ const handleError = (failedAvatar) => {
 }
 .time-value {
   color: var(--color-primary);
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  font-family: var(--font-ui);
   font-size: 15px;
   white-space: nowrap;
 }

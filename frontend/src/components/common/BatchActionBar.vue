@@ -308,7 +308,7 @@ const retryFailures = async () => {
 .batch-action-bar__reasons li + li { margin-top: 12px; }
 .batch-action-bar__fields { margin: 12px 0; }
 .batch-action-bar__field { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: start; gap: 12px; margin-bottom: 12px; white-space: normal; }
-.batch-action-bar__field input, .batch-action-bar__field textarea, .batch-action-bar__field select { min-width: 0; width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--color-border-base); border-radius: 4px; color: var(--color-text-regular); background: var(--color-bg-base); font: inherit; }
+.batch-action-bar__field input, .batch-action-bar__field textarea, .batch-action-bar__field select { min-width: 0; width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-regular); background: var(--color-bg); font: inherit; }
 .batch-action-bar__error, .batch-action-bar__state--failed { color: var(--color-danger); white-space: normal; }
 .batch-action-bar__state--success { color: var(--color-success); }
 .batch-action-bar__state--skipped { color: var(--color-text-secondary); }
@@ -319,5 +319,5 @@ const retryFailures = async () => {
 .batch-action-bar__preview th:first-child { width: 28%; }
 .batch-action-bar__preview th:nth-child(2) { width: 15%; }
 .batch-action-bar__quantity { display: grid; grid-template-columns: minmax(0, 1fr) 110px 110px; align-items: center; gap: 12px; margin: 8px 0; }
-.batch-action-bar__quantity input { min-width: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--color-border-base); border-radius: 4px; color: var(--color-text-regular); background: var(--color-bg-base); }
+.batch-action-bar__quantity input { min-width: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-regular); background: var(--color-bg); }
 </style>

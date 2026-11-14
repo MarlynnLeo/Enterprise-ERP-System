@@ -1003,16 +1003,16 @@
           gap: 6px;
 
           .main-title {
-            font-size: 0.90625rem;
+            font-size: 14.5px;
             font-weight: 600;
-            color: var(--text-primary);
+            color: var(--text-primary, #0f172a);
           }
 
           .online-tag {
             display: inline-flex;
             align-items: center;
             gap: 3px;
-            font-size: 0.6875rem;
+            font-size: 10.5px;
             color: var(--color-success-text);
             background: var(--color-success-bg);
             padding: 1px 5px;
@@ -1022,14 +1022,14 @@
               width: 5px;
               height: 5px;
               border-radius: 50%;
-              background: var(--color-success);
+              background: #10b981;
             }
           }
         }
 
         .sub-title {
-          font-size: 0.6875rem;
-          color: var(--text-secondary);
+          font-size: 10.5px;
+          color: var(--text-secondary, #64748b);
         }
       }
     }
@@ -1043,18 +1043,18 @@
         width: 30px;
         height: 30px;
         border-radius: var(--radius-sm);
-        border: 1px solid var(--border-subtle);
-        background: var(--bg-secondary);
-        color: var(--text-secondary);
+        border: 1px solid var(--border-subtle, #e2e8f0);
+        background: var(--bg-primary, #ffffff);
+        color: var(--text-secondary, #64748b);
         display: flex;
         align-items: center;
         justify-content: center;
         cursor: pointer;
-        transition: background-color 0.2s ease, border-color 0.2s ease;
+        transition: all 0.2s ease;
 
         &:active {
-          background: var(--surface-active);
-          border-color: var(--border-color);
+          background: var(--active-color, #e2e8f0);
+          transform: scale(0.95);
         }
 
         &:disabled {
@@ -1144,14 +1144,14 @@
       display: flex;
       align-items: center;
       gap: 6px;
-      font-size: 0.75rem;
+      font-size: 12px;
       font-weight: 600;
-      color: var(--text-secondary);
+      color: var(--text-secondary, #64748b);
 
       .label-icon {
         width: 14px;
         height: 14px;
-        color: var(--color-primary);
+        color: #2563eb;
       }
     }
 
@@ -1168,28 +1168,28 @@
         gap: 8px;
         padding: 9px 10px;
         border-radius: var(--radius-sm);
-        border: 1px solid var(--border-subtle);
-        background: var(--bg-secondary);
-        color: var(--text-primary);
-        font-size: 0.78125rem;
+        border: 1px solid var(--border-subtle, #e2e8f0);
+        background: var(--bg-secondary, #f8fafc);
+        color: var(--text-primary, #334155);
+        font-size: 12.5px;
         text-align: left;
         cursor: pointer;
-        transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+        transition: all 0.2s ease;
         width: 100%;
         box-sizing: border-box;
 
         &:active {
-          background: var(--color-primary-bg);
-          border-color: color-mix(in srgb, var(--color-primary) 45%, var(--border-subtle));
-          color: var(--color-primary-active, var(--color-primary-text));
+          background: #eff6ff;
+          border-color: #93c5fd;
+          color: #1d4ed8;
           transform: translateY(1px);
         }
 
         .chip-badge {
-          font-size: 0.6875rem;
+          font-size: 10.5px;
           font-weight: 600;
-          color: var(--color-primary-text);
-          background: var(--color-primary-bg);
+          color: #2563eb;
+          background: rgba(37, 99, 235, 0.1);
           padding: 2px 5px;
           border-radius: var(--radius-sm);
           flex-shrink: 0;
@@ -1205,7 +1205,7 @@
         .chip-arrow {
           width: 13px;
           height: 13px;
-          color: var(--text-disabled);
+          color: #94a3b8;
           flex-shrink: 0;
         }
       }
@@ -1278,9 +1278,9 @@
 
       &.is-error-msg {
         .message-bubble {
-          background: var(--color-error-bg);
-          border-color: color-mix(in srgb, var(--color-error) 28%, var(--border-subtle));
-          color: var(--color-error-text);
+          background: #fef2f2;
+          border-color: #fecaca;
+          color: #991b1b;
         }
       }
 
@@ -1307,7 +1307,7 @@
         &.user-avatar {
           background: var(--color-primary);
           color: var(--color-on-primary);
-          font-size: 0.8125rem;
+          font-size: 13px;
           font-weight: 600;
           user-select: none;
 
@@ -1326,7 +1326,7 @@
             width: 100%;
             height: 100%;
             line-height: 1;
-            color: var(--color-on-primary);
+            color: #ffffff;
           }
         }
       }
@@ -1345,9 +1345,9 @@
         }
 
         .meta-sender-tag {
-          font-size: 0.6875rem;
+          font-size: 11px;
           font-weight: 500;
-          color: var(--text-tertiary);
+          color: #64748b;
           line-height: 1.2;
         }
 
@@ -1355,10 +1355,10 @@
           display: inline-flex;
           align-items: center;
           gap: 5px;
-          font-size: 0.6875rem;
-          color: var(--color-primary-text);
-          background: var(--color-primary-bg);
-          border: 1px solid color-mix(in srgb, var(--color-primary) 30%, var(--border-subtle));
+          font-size: 11px;
+          color: #1e40af;
+          background: #eff6ff;
+          border: 1px solid #bfdbfe;
           padding: 3px 8px;
           border-radius: var(--radius-sm);
           margin-bottom: 6px;
@@ -1371,7 +1371,7 @@
           .tool-svg-icon {
             width: 13px;
             height: 13px;
-            color: var(--color-primary-text);
+            color: #2563eb;
             flex-shrink: 0;
           }
 
@@ -1438,7 +1438,7 @@
           span {
             width: 5px;
             height: 5px;
-            background: var(--color-primary);
+            background: #3b82f6;
             border-radius: 50%;
             animation: dotBounce 1.4s infinite ease-in-out both;
 
@@ -1452,8 +1452,8 @@
         }
 
         .thinking-label {
-          font-size: 0.75rem;
-          color: var(--text-tertiary);
+          font-size: 12px;
+          color: #64748b;
         }
       }
     }
@@ -1492,12 +1492,12 @@
     }
 
     .md-inline-code {
-      background: var(--ds-black-soft);
+      background: rgba(0, 0, 0, 0.06);
       padding: 1px 4px;
       border-radius: var(--radius-sm);
       font-family: monospace;
-      font-size: 0.75rem;
-      color: var(--color-primary-text);
+      font-size: 11.5px;
+      color: #0284c7;
       word-break: break-all;
       white-space: pre-wrap;
     }
@@ -1509,7 +1509,7 @@
       padding: 8px 10px;
       border-radius: var(--radius-md);
       font-family: monospace;
-      font-size: 0.75rem;
+      font-size: 11.5px;
       line-height: 1.4;
       margin: 6px 0;
       white-space: pre-wrap;
@@ -1590,16 +1590,16 @@
     .md-quote {
       margin: 5px 0;
       padding: 5px 8px;
-      border-left: 3px solid var(--color-primary);
-      background: color-mix(in srgb, var(--color-primary) 5%, transparent);
-      color: var(--text-secondary);
-      font-size: 0.75rem;
+      border-left: 3px solid #3b82f6;
+      background: rgba(59, 130, 246, 0.05);
+      color: #475569;
+      font-size: 12px;
       word-break: break-word;
       overflow-wrap: anywhere;
     }
 
     .md-link {
-      color: var(--color-primary-text);
+      color: #2563eb;
       text-decoration: underline;
       word-break: break-all;
     }
@@ -1682,7 +1682,7 @@
         align-items: center;
         justify-content: center;
         cursor: not-allowed;
-        transition: background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s;
+        transition: all 0.2s ease;
         flex-shrink: 0;
 
         .send-icon {
@@ -1697,7 +1697,7 @@
           box-shadow: none;
 
           &:active {
-            opacity: 0.88;
+            transform: scale(0.92);
           }
         }
       }
@@ -1723,10 +1723,11 @@
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      transition: background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s;
+      transition: all 0.2s ease;
 
       &:active {
         background: var(--surface-active);
+        transform: scale(0.97);
       }
 
       .nav-arrow-icon {

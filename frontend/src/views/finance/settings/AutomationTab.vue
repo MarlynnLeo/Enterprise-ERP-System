@@ -1202,8 +1202,8 @@ const failedJobBatchActions = createFinanceBatchActions('failedJobs', financeApi
 
 .status-card {
   padding: 16px;
-  background: var(--color-bg-section);
-  border: 1px solid var(--color-border-base);
+  background: linear-gradient(135deg, var(--color-bg-hover) 0%, var(--color-bg-base) 100%);
+  border: 1px solid var(--color-border-lighter);
   border-radius: var(--radius-md, 8px);
 }
 

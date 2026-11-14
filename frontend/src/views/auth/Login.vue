@@ -10,57 +10,45 @@
       </div>
 
       <div class="panel-copy">
-        <p class="eyebrow">KACON ERP · 离散制造运营平台</p>
-        <h1>企业级工业 ERP 工作台</h1>
-        <p>统一连接财务、供应链、生产、质量与组织协同，让核心业务单据保持清晰、可追踪、可闭环。</p>
+        <p class="eyebrow">Enterprise Resource Planning</p>
+        <h1>企业级 AI ERP 工作台</h1>
+        <p>统一连接财务、供应链、生产、质量和组织协同，让核心业务流程保持清晰、可追踪、可闭环。</p>
       </div>
 
-      <div class="engineering-blueprint" aria-hidden="true">
-        <div class="blueprint-meta">
-          <span>DOC // KACON-SYS-ARCH</span>
-          <span>ERP · MES · QMS</span>
+      <div class="workspace-preview" aria-hidden="true">
+        <div class="preview-header">
+          <span></span>
+          <span></span>
+          <span></span>
+          <strong>运营示意（示例数据）</strong>
         </div>
-        <svg class="blueprint-svg" viewBox="0 0 480 184" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <pattern id="bp-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-              <path d="M 24 0 L 0 0 0 24" stroke="#DFD8CC" stroke-width="0.75" />
-            </pattern>
-          </defs>
-          <rect width="480" height="184" fill="#FDFBF7" />
-          <rect width="480" height="184" fill="url(#bp-grid)" opacity="0.7" />
-          <rect x="8" y="8" width="464" height="168" stroke="#C9C0B1" stroke-width="1" />
-          <!-- 左侧开关端子输入回路 -->
-          <line x1="36" y1="60" x2="108" y2="60" stroke="#1F1B16" stroke-width="1.5" />
-          <line x1="36" y1="124" x2="108" y2="124" stroke="#1F1B16" stroke-width="1.5" />
-          <circle cx="36" cy="60" r="4" fill="#FDFBF7" stroke="#1F1B16" stroke-width="1.5" />
-          <circle cx="36" cy="124" r="4" fill="#FDFBF7" stroke="#1F1B16" stroke-width="1.5" />
-          <rect x="108" y="36" width="96" height="112" rx="4" fill="#EFE9DF" stroke="#1F1B16" stroke-width="1.5" />
-          <path d="M132 64 H180 M132 92 H164 L180 78 M132 120 H180" stroke="#2563EB" stroke-width="1.75" stroke-linecap="square" />
-          <circle cx="164" cy="92" r="3" fill="#2563EB" />
-          <circle cx="180" cy="78" r="3" fill="#B45309" />
-          <!-- 中央物料/工单流转总线 -->
-          <line x1="204" y1="60" x2="268" y2="60" stroke="#2563EB" stroke-width="1.5" />
-          <line x1="204" y1="124" x2="268" y2="124" stroke="#5E554A" stroke-width="1.5" stroke-dasharray="4 3" />
-          <rect x="268" y="36" width="108" height="48" rx="4" fill="#FDFBF7" stroke="#2563EB" stroke-width="1.5" />
-          <rect x="268" y="100" width="108" height="48" rx="4" fill="#FDFBF7" stroke="#1F1B16" stroke-width="1.5" />
-          <path d="M284 60 H360 M284 124 H360" stroke="#DFD8CC" stroke-width="1" />
-          <rect x="284" y="48" width="44" height="8" rx="2" fill="#2563EB" opacity="0.22" />
-          <rect x="284" y="112" width="52" height="8" rx="2" fill="#B45309" opacity="0.24" />
-          <!-- 右侧闭环校准输出 -->
-          <path d="M376 60 H424 V124 H376" stroke="#1F1B16" stroke-width="1.5" />
-          <circle cx="424" cy="92" r="14" fill="#EFE9DF" stroke="#1F1B16" stroke-width="1.5" />
-          <path d="M417 92 L422 97 L432 87" stroke="#047857" stroke-width="1.75" stroke-linecap="square" />
-          <!-- 工程节点标尺字样 -->
-          <text x="118" y="164" fill="#5E554A" font-size="10" font-family="monospace">BOM / WO</text>
-          <text x="278" y="164" fill="#5E554A" font-size="10" font-family="monospace">MES / QC</text>
-          <text x="404" y="164" fill="#047857" font-size="10" font-family="monospace">FIN</text>
-        </svg>
+        <div class="preview-metrics">
+          <div class="metric-block">
+            <span>本月收入</span>
+            <strong>¥ 8.42M</strong>
+          </div>
+          <div class="metric-block">
+            <span>库存准确率</span>
+            <strong>92.6%</strong>
+          </div>
+          <div class="metric-block">
+            <span>生产达成</span>
+            <strong>96.8%</strong>
+          </div>
+        </div>
+        <div class="preview-chart">
+          <i></i>
+          <i></i>
+          <i></i>
+          <i></i>
+          <i></i>
+        </div>
       </div>
 
       <div class="value-list">
-        <span>财务总账与采购、销售、库存单据同源联动</span>
-        <span>生产工单、BOM 变更与质量追溯全流程闭环</span>
-        <span>桌面端与移动端统一权限、审批及审计留痕</span>
+        <span>财务凭证与业务单据一致</span>
+        <span>审批、权限、审计日志全链路留痕</span>
+        <span>移动端和桌面端体验统一</span>
       </div>
     </aside>
 
@@ -295,14 +283,14 @@ async function completeLogin() {
 }
 
 .brand-icon {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
 }
 
 .brand-text {
   color: var(--color-text-primary);
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 28px;
+  font-weight: 800;
   letter-spacing: 0;
 }
 
@@ -313,67 +301,137 @@ async function completeLogin() {
 .eyebrow {
   margin: 0 0 12px;
   color: var(--color-primary);
-  font-size: 13px;
-  font-family: var(--font-mono);
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 700;
   letter-spacing: 0;
+  text-transform: uppercase;
 }
 
 .panel-copy h1 {
   margin: 0;
   color: var(--color-text-primary);
-  font-size: 40px;
-  font-weight: 600;
-  line-height: 1.2;
+  font-size: 42px;
+  line-height: 1.18;
   letter-spacing: 0;
 }
 
 .panel-copy p:last-child {
-  margin: 16px 0 0;
+  margin: 18px 0 0;
   color: var(--color-text-secondary);
-  font-size: 15px;
-  line-height: 1.7;
+  font-size: 16px;
+  line-height: 1.8;
 }
 
-.engineering-blueprint {
+.workspace-preview {
   width: min(100%, 560px);
-  padding: 16px;
-  border: 1px solid var(--color-border-base);
-  border-radius: 12px;
-  background: var(--color-bg-section);
+  padding: 20px;
+  border: 1px solid var(--color-border-lighter);
+  border-radius: 8px;
+  background: var(--color-bg-base);
   box-shadow: none;
 }
 
-.blueprint-meta {
+.preview-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding-bottom: 12px;
-  margin-bottom: 12px;
-  border-bottom: 1px solid var(--color-border-base);
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 500;
+  gap: 8px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-border-lighter);
 }
 
-.blueprint-svg {
-  display: block;
-  width: 100%;
-  height: auto;
+.preview-header span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-border-base);
+}
+
+.preview-header strong {
+  margin-left: auto;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.preview-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.metric-block {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--color-border-lighter);
   border-radius: 8px;
-  border: 1px solid var(--color-border-base);
+  background: var(--color-bg-section);
+}
+
+.metric-block span {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.metric-block strong {
+  display: block;
+  margin-top: 8px;
+  overflow: hidden;
+  color: var(--color-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.preview-chart {
+  height: 112px;
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--color-border-lighter);
+  border-radius: 8px;
+  background: var(--color-bg-base);
+}
+
+.preview-chart i {
+  flex: 1;
+  min-width: 0;
+  border-radius: 6px 6px 0 0;
+  background: var(--color-primary);
+}
+
+.preview-chart i:nth-child(1) {
+  height: 42%;
+}
+.preview-chart i:nth-child(2) {
+  height: 70%;
+}
+.preview-chart i:nth-child(3) {
+  height: 54%;
+}
+.preview-chart i:nth-child(4) {
+  height: 86%;
+}
+.preview-chart i:nth-child(5) {
+  height: 62%;
 }
 
 .value-list {
   width: min(100%, 560px);
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 
 .value-list span {
   position: relative;
-  padding-left: 16px;
+  padding-left: 18px;
   color: var(--color-text-secondary);
   font-size: 14px;
   line-height: 1.6;
@@ -401,24 +459,24 @@ async function completeLogin() {
 .login-card {
   width: min(100%, 420px);
   padding: 36px;
-  border: 1px solid var(--color-border-base);
-  border-radius: 12px;
+  border: 1px solid var(--color-border-lighter);
+  border-radius: 8px;
   background: var(--color-bg-base);
   box-shadow: none;
 }
 
 .form-header {
-  margin-bottom: 28px;
+  margin-bottom: 30px;
 }
 
 .form-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 20px;
+  gap: 10px;
+  margin-bottom: 22px;
   color: var(--color-text-primary);
-  font-size: 22px;
-  font-weight: 600;
+  font-size: 24px;
+  font-weight: 800;
   letter-spacing: 0;
 }
 

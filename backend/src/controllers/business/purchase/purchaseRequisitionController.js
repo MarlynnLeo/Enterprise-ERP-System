@@ -22,10 +22,6 @@ const {
   normalizePurchaseDate,
   normalizeRequisitionMaterials,
 } = require('../../../utils/purchase/purchaseValidation');
-const {
-  PURCHASE_REQUISITION_COLUMNS,
-  PURCHASE_REQUISITION_ITEMS_COLUMNS,
-} = require('../../../utils/purchase/purchaseSqlColumns');
 
 const toNullableInteger = (value) => {
   if (value === undefined || value === null || value === '') return null;
@@ -320,7 +316,8 @@ const getRequisition = async (req, res) => {
     connection = await db.pool.getConnection();
     await connection.beginTransaction();
     transactionStarted = true;
-    const query = `SELECT ${PURCHASE_REQUISITION_COLUMNS} FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR SHARE`;
+    const query =
+      'SELECT * FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR SHARE';
     const [rows] = await connection.execute(query, [id]);
 
     if (rows.length === 0) {
@@ -547,11 +544,11 @@ const updateRequisition = async (req, res) => {
       // Locking reads use the current committed content, even if earlier
       // validation established a repeatable-read snapshot in this transaction.
       const [currentRows] = await connection.execute(
-        `SELECT ${PURCHASE_REQUISITION_COLUMNS} FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+        'SELECT * FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
         [id]
       );
       const [currentItems] = await connection.execute(
-        `SELECT ${PURCHASE_REQUISITION_ITEMS_COLUMNS} FROM purchase_requisition_items WHERE requisition_id = ? ORDER BY id FOR UPDATE`,
+        'SELECT * FROM purchase_requisition_items WHERE requisition_id = ? ORDER BY id FOR UPDATE',
         [id]
       );
       assertWorkbenchRevision(

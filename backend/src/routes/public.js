@@ -1,6 +1,6 @@
 /**
  * public.js
- * @description 公共看板挂载路由（需登录认证与生产看板查看权限）
+ * @description 公开路由（无需认证）
  * @date 2025-10-30
  * @version 1.0.0
  */

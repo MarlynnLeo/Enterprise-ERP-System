@@ -4,7 +4,8 @@
     <div class="settings-hero-card">
       <div class="hero-left">
         <div class="hero-badge">
-          <span>模型引擎与接口设置</span>
+          <span class="badge-dot"></span>
+          <span>ENTERPRISE AI ENGINE CONFIGURATION</span>
         </div>
         <h2 class="hero-title">AI 智能中枢与 API 统一管理</h2>
         <p class="hero-desc">
@@ -30,7 +31,7 @@
       <div class="settings-main-card">
         <div class="card-header-bar">
           <div class="ch-left">
-            <el-icon class="ch-icon"><Setting /></el-icon>
+            <span class="ch-icon">⚙️</span>
             <span class="ch-title">API 接口与模型参数</span>
           </div>
           <el-tag type="success" effect="plain" size="small">实时热生效已启用</el-tag>
@@ -287,7 +288,7 @@
 <script setup>
 import { ref, reactive, computed, watch } from 'vue';
 import { ElMessage } from 'element-plus';
-import { Link, Key, View, Hide, Connection, Check, Refresh, Lightning, Lock, Setting } from '@element-plus/icons-vue';
+import { Link, Key, View, Hide, Connection, Check, Refresh, Lightning, Lock } from '@element-plus/icons-vue';
 import { aiAgentApi } from '@/api/aiAgent';
 import { useAuthStore } from '@/stores/auth';
 
@@ -308,12 +309,7 @@ const form = reactive({ ...defaults });
 let requestRevision = 0;
 const timeoutSeconds = computed({
   get: () => form.timeoutMs / 1000,
-  set: value => {
-    if (value === null || value === '' || value === undefined) return;
-    const seconds = Number(value);
-    if (!Number.isFinite(seconds) || seconds <= 0) return;
-    form.timeoutMs = Math.round(seconds * 1000);
-  },
+  set: value => { form.timeoutMs = Number(value) * 1000; },
 });
 const rules = {
   baseUrl: [{ required: true, whitespace: true, message: '请输入 API 基础地址', trigger: 'blur' }],
@@ -419,14 +415,14 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
 <style scoped>
 .ai-settings-page {
   padding: 18px 24px 36px;
-  background: var(--color-bg-page);
+  background: #f8fafc;
   min-height: calc(100vh - 84px);
   box-sizing: border-box;
 }
 
 /* 顶部深邃科技卡片 */
 .settings-hero-card {
-  background: var(--workspace-rail-bg, #1F1B16);
+  background: linear-gradient(135deg, #090d16 0%, #0f172a 60%, #1e293b 100%);
   border-radius: 14px;
   padding: 24px 28px;
   display: flex;
@@ -441,34 +437,35 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
   align-items: center;
   gap: 6px;
   padding: 2px 10px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 4px;
-  color: #F7F4EE;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 999px;
+  color: #38bdf8;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.5px;
   margin-bottom: 8px;
 }
 
 .badge-dot {
   width: 6px;
   height: 6px;
-  background: #F59E0B;
+  background: #38bdf8;
   border-radius: 50%;
-  box-shadow: none;
+  box-shadow: 0 0 8px #38bdf8;
 }
 
 .hero-title {
   margin: 0 0 6px 0;
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
   color: #ffffff;
 }
 
 .hero-desc {
   margin: 0;
   font-size: 13px;
-  color: #C4BDB3;
+  color: #94a3b8;
   max-width: 720px;
   line-height: 1.5;
 }
@@ -489,11 +486,11 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
 .settings-main-card,
 .side-status-card,
 .side-info-card {
-  background: var(--color-bg-base);
+  background: #ffffff;
   border-radius: 12px;
-  border: 1px solid var(--color-border-base);
+  border: 1px solid #e2e8f0;
   padding: 20px 24px;
-  box-shadow: var(--shadow-card, none);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.02);
 }
 
 .settings-side-cards {
@@ -507,7 +504,7 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
   justify-content: space-between;
   align-items: center;
   padding-bottom: 14px;
-  border-bottom: 1px solid var(--color-border-lighter);
+  border-bottom: 1px solid #f1f5f9;
   margin-bottom: 18px;
 }
 
@@ -523,24 +520,24 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
 
 .ch-title {
   font-size: 15px;
-  font-weight: 600;
-  color: var(--color-text-primary);
+  font-weight: 700;
+  color: #0f172a;
 }
 
 .form-item-tip {
   font-size: 12px;
-  color: var(--color-text-secondary);
+  color: #64748b;
   margin-top: 4px;
   line-height: 1.4;
 }
 
 .form-item-tip code,
 .code-badge {
-  background: var(--color-bg-light);
-  color: var(--color-primary-text);
+  background: #f1f5f9;
+  color: #0284c7;
   padding: 1px 5px;
   border-radius: 4px;
-  font-family: var(--font-mono, monospace);
+  font-family: monospace;
 }
 
 .model-input-row {
@@ -562,17 +559,15 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
 
 .slider-val {
   font-size: 14px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-primary-text);
+  font-weight: 700;
+  color: #0284c7;
   width: 36px;
   text-align: right;
 }
 
 .timeout-unit {
   margin-left: 10px;
-  color: var(--color-text-secondary);
+  color: #64748b;
   font-size: 13px;
 }
 
@@ -581,7 +576,7 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
   gap: 14px;
   margin-top: 24px;
   padding-top: 18px;
-  border-top: 1px solid var(--color-border-lighter);
+  border-top: 1px solid #f1f5f9;
 }
 
 /* 连通性测试面板 */
@@ -593,13 +588,13 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
 }
 
 .status-badge.is-success {
-  background: var(--color-success-light);
-  color: var(--color-success-text);
+  background: #dcfce7;
+  color: #15803d;
 }
 
 .status-badge.is-error {
-  background: var(--color-danger-light);
-  color: var(--color-danger-text);
+  background: #fee2e2;
+  color: #b91c1c;
 }
 
 .test-body {
@@ -611,7 +606,7 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 10px;
-  background: var(--color-bg-section);
+  background: #f8fafc;
   padding: 12px;
   border-radius: 8px;
   margin-bottom: 12px;
@@ -620,36 +615,34 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
 
 .metric-val {
   font-size: 18px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-weight: 800;
 }
 
 .metric-lbl {
   font-size: 11px;
-  color: var(--color-text-secondary);
+  color: #64748b;
   margin-top: 2px;
 }
 
-.text-success { color: var(--color-success-text); }
-.text-primary { color: var(--color-primary-text); }
-.text-purple { color: var(--ds-purple); }
+.text-success { color: #16a34a; }
+.text-primary { color: #0284c7; }
+.text-purple { color: #9333ea; }
 
 .result-feedback-box {
-  background: var(--color-bg-light);
+  background: #f1f5f9;
   border-radius: 8px;
   padding: 10px 12px;
   font-size: 12px;
 }
 
 .rf-title {
-  font-weight: 600;
-  color: var(--color-text-regular);
+  font-weight: 700;
+  color: #334155;
   margin-bottom: 4px;
 }
 
 .rf-content {
-  color: var(--color-text-primary);
+  color: #0f172a;
   word-break: break-all;
   line-height: 1.4;
   max-height: 120px;
@@ -659,9 +652,9 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
 .test-empty-box {
   padding: 24px 16px;
   text-align: center;
-  background: var(--color-bg-section);
+  background: #f8fafc;
   border-radius: 8px;
-  border: 1px dashed var(--color-border-darker);
+  border: 1px dashed #cbd5e1;
 }
 
 .empty-icon {
@@ -671,7 +664,7 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
 
 .empty-text {
   font-size: 12.5px;
-  color: var(--color-text-secondary);
+  color: #64748b;
   line-height: 1.4;
 }
 
@@ -687,12 +680,12 @@ watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
   align-items: flex-start;
   gap: 8px;
   font-size: 12.5px;
-  color: var(--color-text-regular);
+  color: #334155;
   line-height: 1.5;
 }
 
 .info-bullet {
-  color: var(--color-primary-text);
+  color: #0284c7;
   font-size: 10px;
   margin-top: 2px;
 }

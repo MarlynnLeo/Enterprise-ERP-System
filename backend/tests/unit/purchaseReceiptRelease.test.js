@@ -75,11 +75,10 @@ function fixture(overrides = {}) {
     query: jest.fn(async (sql) => {
       if (sql.includes('SELECT qi.reference_id')) return [[inspection]];
       if (sql.includes('SELECT id FROM purchase_orders')) return [[{ id: order.id }]];
-      if (/FROM nonconforming_products\b/.test(sql)) return [[ncp]];
-      if (/FROM quality_inspections\b/.test(sql)) return [[inspection]];
+      if (sql.includes('SELECT * FROM nonconforming_products')) return [[ncp]];
+      if (sql.includes('SELECT * FROM quality_inspections')) return [[inspection]];
       if (sql.includes('SELECT po.*')) return [[order]];
-      if (/SELECT\b[\s\S]*\bFROM purchase_order_items\b/.test(sql) && !sql.includes('JOIN'))
-        return [overrides.items || [item]];
+      if (sql.includes('SELECT * FROM purchase_order_items')) return [overrides.items || [item]];
       if (sql.includes('SELECT DISTINCT r.id AS receipt_id')) return [allocations];
       if (sql.includes('SELECT dl.source_id')) return [overrides.links || [{ source_id: ncp.id }]];
       throw new Error(`Unexpected SQL: ${sql}`);

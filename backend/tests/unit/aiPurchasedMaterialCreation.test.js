@@ -32,22 +32,6 @@ beforeEach(() => {
     INSERT INTO categories VALUES(20,'按钮开关','1028',NULL,1,1,NULL),(254,'带灯自复按钮开关','102804',20,2,1,NULL);
     INSERT INTO locations VALUES(4,'成品库',1,NULL);
     INSERT INTO materials VALUES(3268,'102804052','带灯自复按钮开关','T16-371HCPY 3.3VDC',1,NULL,1,2,254,20,4,'finished_goods');
-    ALTER TABLE materials ADD COLUMN remark TEXT;
-    ALTER TABLE materials ADD COLUMN inspection_method_id INTEGER;
-    ALTER TABLE materials ADD COLUMN supplier_id INTEGER;
-    ALTER TABLE materials ADD COLUMN production_group_id INTEGER;
-    ALTER TABLE materials ADD COLUMN manager_id INTEGER;
-    ALTER TABLE materials ADD COLUMN safety_stock REAL DEFAULT 0;
-    ALTER TABLE materials ADD COLUMN min_stock REAL;
-    ALTER TABLE materials ADD COLUMN max_stock REAL;
-    ALTER TABLE materials ADD COLUMN material TEXT;
-    ALTER TABLE materials ADD COLUMN drawing_no TEXT;
-    ALTER TABLE materials ADD COLUMN color_code TEXT;
-    ALTER TABLE materials ADD COLUMN location_detail TEXT;
-    ALTER TABLE materials ADD COLUMN price REAL;
-    ALTER TABLE materials ADD COLUMN cost_price REAL;
-    ALTER TABLE materials ADD COLUMN tax_rate REAL;
-    ALTER TABLE materials ADD COLUMN location_name TEXT;
   `);
 });
 afterEach(() => database.close());
@@ -210,8 +194,7 @@ test('a no-BOM internal reference still supports explicitly requested standalone
 
 test('same-rank purchase and manufacturing references never imply purchase by absence of a BOM', async () => {
   database.exec(`UPDATE materials SET specs='T16-371HCPY' WHERE id=3268;
-    INSERT INTO materials (id,code,name,specs,status,deleted_at,material_source_id,unit_id,category_id,product_category_id,location_id,material_type)
-      VALUES(4000,'MAKE-001','带灯自复按钮开关','T16-371HCPY',1,NULL,2,2,254,20,4,'finished_goods');`);
+    INSERT INTO materials VALUES(4000,'MAKE-001','带灯自复按钮开关','T16-371HCPY',1,NULL,2,2,254,20,4,'finished_goods');`);
   expect(await isVerifiedPurchasedMaterialCreation({ specs: 'T16-371HCPY' }, { connection })).toBe(
     false
   );
@@ -219,8 +202,7 @@ test('same-rank purchase and manufacturing references never imply purchase by ab
 
 test('purchased reference ties return actual candidates instead of picking the first', async () => {
   database.exec(
-    `INSERT INTO materials (id,code,name,specs,status,deleted_at,material_source_id,unit_id,category_id,product_category_id,location_id,material_type)
-       VALUES(4000,'BUY-SECOND','带灯自复按钮开关','T16-371HCPY 12VDC',1,NULL,1,2,254,20,4,'finished_goods');`
+    `INSERT INTO materials VALUES(4000,'BUY-SECOND','带灯自复按钮开关','T16-371HCPY 12VDC',1,NULL,1,2,254,20,4,'finished_goods');`
   );
   expect(
     await isVerifiedPurchasedMaterialCreation({ specs: 'T16-371HCPY/D4' }, { connection })

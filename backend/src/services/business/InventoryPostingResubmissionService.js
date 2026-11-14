@@ -12,14 +12,7 @@ class InventoryPostingResubmissionService {
     let receiptSource = null;
     if (sourceType === 'purchase_receipt') {
       const [candidates] = await connection.execute(
-        `SELECT id, posting_no, source_type, source_id, source_no, posting_sequence, posting_kind,
-                original_posting_document_id, movement_direction, transaction_date, finance_status,
-                business_approved_by_id, business_approved_by, business_approved_at,
-                finance_approved_by, finance_approved_label, finance_approved_at,
-                rejected_by, rejected_label, rejected_at, reversed_by, reversed_label, reversed_at,
-                snapshot_hash, snapshot_version, locked, is_legacy, total_quantity, total_value,
-                remark, created_at, updated_at
-           FROM inventory_posting_documents
+        `SELECT * FROM inventory_posting_documents
           WHERE source_type IN ('purchase_receipt', 'inbound', 'purchase_inbound', 'batch_create')
             AND source_no = ? AND posting_kind = 'movement' ORDER BY id DESC FOR UPDATE`,
         [sourceNo]
@@ -34,14 +27,7 @@ class InventoryPostingResubmissionService {
       }
     } else {
       [[document]] = await connection.execute(
-        `SELECT id, posting_no, source_type, source_id, source_no, posting_sequence, posting_kind,
-                original_posting_document_id, movement_direction, transaction_date, finance_status,
-                business_approved_by_id, business_approved_by, business_approved_at,
-                finance_approved_by, finance_approved_label, finance_approved_at,
-                rejected_by, rejected_label, rejected_at, reversed_by, reversed_label, reversed_at,
-                snapshot_hash, snapshot_version, locked, is_legacy, total_quantity, total_value,
-                remark, created_at, updated_at
-           FROM inventory_posting_documents
+        `SELECT * FROM inventory_posting_documents
           WHERE source_type = ? AND source_no = ? AND posting_kind = 'movement'
           ORDER BY posting_sequence DESC, id DESC LIMIT 1 FOR UPDATE`,
         [sourceType, sourceNo]
@@ -57,13 +43,7 @@ class InventoryPostingResubmissionService {
     );
     if (!period.allowed) throw Object.assign(new Error(period.message), { statusCode: 400 });
     const [rows] = await connection.execute(
-      `SELECT id, posting_document_id, line_no, source_line_key, material_id, location_id,
-              transaction_type, reference_type, reference_no, signed_quantity, unit_id,
-              batch_number, unit_cost, total_value, transaction_date, operator,
-              payload_json, snapshot_hash, posted_quantity, posted_value
-         FROM inventory_posting_lines
-        WHERE posting_document_id = ?
-        ORDER BY line_no FOR UPDATE`,
+      'SELECT * FROM inventory_posting_lines WHERE posting_document_id = ? ORDER BY line_no FOR UPDATE',
       [document.id]
     );
     if (!rows.length)

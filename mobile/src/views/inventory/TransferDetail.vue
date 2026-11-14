@@ -461,7 +461,7 @@
     width: 4px;
     flex-shrink: 0;
     &.accent-purple {
-      background: var(--ds-purple);
+      background: linear-gradient(180deg, var(--ds-purple), var(--ds-purple-strong));
     }
   }
   .card-body {
@@ -484,7 +484,7 @@
   }
   .material-name {
     font-size: 0.9375rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
@@ -493,16 +493,15 @@
   .material-code {
     font-size: 0.6875rem;
     color: var(--text-tertiary);
-    font-family: var(--font-mono);
+    font-family: var(--font-ui);
     flex-shrink: 0;
   }
   .material-qty {
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: 800;
     color: var(--module-purple-text);
     flex-shrink: 0;
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+    font-family: var(--font-ui);
     .qty-unit {
       font-size: 0.625rem;
       font-weight: 500;

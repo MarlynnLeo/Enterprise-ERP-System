@@ -79,25 +79,29 @@
       label: '销售订单',
       path: '/sales/orders',
       icon: 'document-text',
-      permission: 'sales:orders:view'
+      permission: 'sales:orders:view',
+      gradient: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%)'
     },
     {
       label: '新建订单',
       path: '/sales/orders/create',
       icon: 'plus',
-      permission: 'sales:orders:create'
+      permission: 'sales:orders:create',
+      gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--color-accent) 100%)'
     },
     {
       label: '销售出库',
       path: '/sales/outbound',
       icon: 'truck',
-      permission: 'sales:outbound:view'
+      permission: 'sales:outbound:view',
+      gradient: 'linear-gradient(135deg, var(--color-error) 0%, var(--color-danger) 100%)'
     },
     {
       label: '客户管理',
       path: '/sales/customers',
       icon: 'users',
-      permission: 'basedata:customers:view'
+      permission: 'basedata:customers:view',
+      gradient: 'linear-gradient(135deg, var(--color-warning) 0%, var(--ds-orange-strong) 100%)'
     }
   ])
 
