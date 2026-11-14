@@ -14,7 +14,7 @@
   >
     <el-descriptions :column="3" border class="mb-20">
       <el-descriptions-item label="检验单号">{{ inspection?.inspectionNo }}</el-descriptions-item>
-      <el-descriptions-item label="生产任务">{{ inspection?.task_code }}</el-descriptions-item>
+      <el-descriptions-item label="生产任务">{{ inspection?.taskCode || inspection?.task_code }}</el-descriptions-item>
       <el-descriptions-item label="产品名称">{{ inspection?.productName }}</el-descriptions-item>
       <el-descriptions-item label="批次号">{{ inspection?.batchNo }}</el-descriptions-item>
       <el-descriptions-item label="检验数量">{{ inspection?.quantity }} {{ inspection?.unit }}</el-descriptions-item>
@@ -187,6 +187,7 @@ const autoCalcResult = () => {
 
   if (hasFailedItem) {
     form.value.firstArticleResult = 'failed'
+    form.value.productionCanContinue = false
     // 同时更新不合格数量
     form.value.unqualifiedQuantity = props.inspection?.quantity || 0
     form.value.qualifiedQuantity = 0
@@ -194,6 +195,7 @@ const autoCalcResult = () => {
   } else {
     // 所有项目都合格
     form.value.firstArticleResult = 'passed'
+    form.value.productionCanContinue = true
     form.value.qualifiedQuantity = props.inspection?.quantity || 0
     form.value.unqualifiedQuantity = 0
   }

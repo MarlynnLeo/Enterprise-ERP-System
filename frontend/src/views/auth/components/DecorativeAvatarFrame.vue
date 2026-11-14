@@ -233,7 +233,7 @@ function onFrameImageError() {
   height: var(--avatar-size) !important;
   flex: 0 0 var(--avatar-size);
   border: 2px solid var(--el-bg-color, var(--color-bg-base));
-  background: var(--el-fill-color, var(--color-bg-hover));
+  background: var(--el-fill-color, var(--color-fill-light));
   color: var(--el-text-color-secondary);
   font-size: calc(var(--avatar-size) * 0.32);
   font-weight: 600;

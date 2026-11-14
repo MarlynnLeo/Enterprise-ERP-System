@@ -351,10 +351,7 @@ exports.updateSalesReturn = async (req, res) => {
     ]);
     const lockedOrderIds = await lockSalesOrders(connection, [source?.order_id, body.order_id]);
     const [[current]] = await connection.query(
-      `SELECT id, return_no, order_id, outbound_id, status, return_date, return_reason,
-              remarks, updated_at, deleted_at
-         FROM sales_returns
-        WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+      'SELECT * FROM sales_returns WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [id]
     );
     if (!current) {
@@ -401,7 +398,7 @@ exports.updateSalesReturn = async (req, res) => {
       throw validationError('已审批退货单只能通过状态操作完成或取消，不可改写明细');
 
     const [savedItems] = await connection.query(
-      'SELECT id, return_id, product_id, quantity, reason FROM sales_return_items WHERE return_id = ? ORDER BY id',
+      'SELECT * FROM sales_return_items WHERE return_id = ? ORDER BY id',
       [id]
     );
     const items = body.items === undefined ? savedItems : normalizeReturnItems(body.items);

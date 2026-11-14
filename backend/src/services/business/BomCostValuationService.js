@@ -53,10 +53,7 @@ async function calculateMaterialCosts(
     while (unread.length) {
       unread.forEach((id) => readBoms.add(id));
       const [rows] = await connection.query(
-        `SELECT id, bom_id, material_id, quantity, base_quantity, unit_id, level, parent_id, has_sub_bom, ref_bom_id
-           FROM bom_details
-          WHERE bom_id IN (?)
-          ORDER BY bom_id, level, id`,
+        'SELECT * FROM bom_details WHERE bom_id IN (?) ORDER BY bom_id, level, id',
         [unread]
       );
       unread.forEach((id) => details.set(id, []));
@@ -71,10 +68,7 @@ async function calculateMaterialCosts(
         const ids = [...referenceIds];
         ids.forEach((id) => readReferences.add(id));
         const [referenced] = await connection.query(
-          `SELECT id, product_id, version, status, remark, attachment, approved_by, approved_at,
-                  created_by, updated_by, created_at, updated_at, deleted_at
-             FROM bom_masters
-            WHERE id IN (?) AND approved_by IS NOT NULL AND deleted_at IS NULL`,
+          'SELECT * FROM bom_masters WHERE id IN (?) AND approved_by IS NOT NULL AND deleted_at IS NULL',
           [ids]
         );
         referenced.forEach((bom) => boms.set(Number(bom.id), bom));

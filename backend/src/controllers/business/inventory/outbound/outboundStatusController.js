@@ -328,14 +328,15 @@ const updateOutboundStatus = async (req, res) => {
           logger.debug(`生产计划 ${referenceId} 物料发放完成，状态已更新为 material_issued`);
         }
 
-        // 同时更新该计划下所有未完成的生产任务状态为"已发料"
+        // 同时更新该计划下所有未开始发料的生产任务状态为"已发料"并生成生产工序
         const [tasks] = await connection.execute(
-          "SELECT id, status FROM production_tasks WHERE plan_id = ? AND status IN ('pending', 'preparing')",
+          "SELECT id, status FROM production_tasks WHERE plan_id = ? AND status IN ('pending', 'allocated', 'preparing') AND deleted_at IS NULL",
           [referenceId]
         );
 
         if (tasks.length > 0) {
           const { apiStatusToDbStatus } = require('../../../../utils/statusMapper');
+          const ProductionProcessService = require('../../../../services/business/ProductionProcessService');
           const dbStatus = apiStatusToDbStatus(
             STATUS.PRODUCTION_TASK.MATERIAL_ISSUED,
             'productionTask'
@@ -346,7 +347,15 @@ const updateOutboundStatus = async (req, res) => {
               'UPDATE production_tasks SET status = ? WHERE id = ? AND deleted_at IS NULL',
               [dbStatus, task.id]
             );
-            logger.debug(`生产任务 ${task.id} 状态已更新为 ${dbStatus}（出库单完成）`);
+            await ProductionProcessService.createProductionProcessIfNeeded(
+              connection,
+              task.id,
+              dbStatus,
+              '按计划出库单完成后自动创建'
+            );
+            logger.debug(
+              `生产任务 ${task.id} 状态已更新为 ${dbStatus}，并已初始化生产工序（出库单完成）`
+            );
           }
         }
       } catch (planError) {

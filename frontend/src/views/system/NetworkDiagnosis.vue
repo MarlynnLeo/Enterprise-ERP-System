@@ -14,7 +14,7 @@
             <el-input :model-value="serverUrl" readonly class="server-input" />
           </div>
           <el-button type="primary" size="large" :loading="testing" class="start-btn" @click="startDiagnosis">
-            <template #icon v-if="!testing"><el-icon><Promotion /></el-icon></template>
+            <template #icon v-if="!testing">⚡</template>
             {{ testing ? '正在体检中...' : '开始全面性能体检' }}
           </el-button>
         </div>
@@ -39,7 +39,7 @@
           <!-- 维度 1: 客户端环境与硬件 -->
           <div class="test-item">
             <div class="test-item-header">
-              <div class="test-item-title"><el-icon><Monitor /></el-icon> 电脑与浏览器环境</div>
+              <div class="test-item-title">💻 电脑与浏览器环境</div>
               <el-tag :type="badgeType.client" size="small">{{ badgeText.client }}</el-tag>
             </div>
             <div class="test-item-metrics">
@@ -53,7 +53,7 @@
           <!-- 维度 2: API 接口网络延迟 -->
           <div class="test-item">
             <div class="test-item-header">
-              <div class="test-item-title"><el-icon><Connection /></el-icon> 后端 API 网络延迟</div>
+              <div class="test-item-title">🌐 后端 API 网络延迟</div>
               <el-tag :type="badgeType.api" size="small">{{ badgeText.api }}</el-tag>
             </div>
             <div class="test-item-metrics">
@@ -68,7 +68,7 @@
           <!-- 维度 3: 静态资源下载与 Gzip -->
           <div class="test-item">
             <div class="test-item-header">
-              <div class="test-item-title"><el-icon><Files /></el-icon> 静态资源传输带宽</div>
+              <div class="test-item-title">📦 静态资源传输带宽</div>
               <el-tag :type="badgeType.asset" size="small">{{ badgeText.asset }}</el-tag>
             </div>
             <div class="test-item-metrics">
@@ -83,7 +83,7 @@
           <!-- 维度 4: JavaScript 与 DOM 渲染 -->
           <div class="test-item">
             <div class="test-item-header">
-              <div class="test-item-title"><el-icon><Odometer /></el-icon> 渲染与 JS 计算跑分</div>
+              <div class="test-item-title">⚡ 渲染与 JS 计算跑分</div>
               <el-tag :type="badgeType.render" size="small">{{ badgeText.render }}</el-tag>
             </div>
             <div class="test-item-metrics">
@@ -98,7 +98,7 @@
 
         <!-- 诊断结论与优化措施 -->
         <div class="recommendation-panel">
-          <h3 class="panel-title">诊断体检报告与针对性建议</h3>
+          <h3 class="panel-title">📋 诊断体检报告与针对性建议</h3>
           <ul class="recommendation-list">
             <li v-for="(item, idx) in recommendations" :key="idx" :class="item.type">
               <strong>{{ item.title }}：</strong>{{ item.content }}
@@ -108,8 +108,8 @@
 
         <!-- 底部按钮 -->
         <div class="footer-actions">
-          <el-button @click="copyReport">复制体检报告</el-button>
-          <el-button @click="goToLogin">返回登录页</el-button>
+          <el-button @click="copyReport">📋 复制体检报告</el-button>
+          <el-button @click="goToLogin">🚪 返回登录页</el-button>
         </div>
       </div>
     </div>
@@ -120,7 +120,6 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { Promotion, Monitor, Connection, Files, Odometer } from '@element-plus/icons-vue'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { api } from '../../services/axiosInstance'
 
@@ -246,9 +245,9 @@ const scoreColor = computed(() => {
 
 const scoreTitle = computed(() => {
   if (score.value === null) return '等待开始体检'
-  if (score.value >= 90) return '本次检测链路表现良好'
-  if (score.value >= 70) return '检测到轻微瓶颈'
-  return '检测到明显卡顿风险'
+  if (score.value >= 90) return '🌟 本次检测链路表现良好'
+  if (score.value >= 70) return '⚠️ 检测到轻微瓶颈'
+  return '❌ 检测到明显卡顿风险'
 })
 
 const scoreDesc = computed(() => {
@@ -533,7 +532,7 @@ function copyReport() {
     return
   }
   navigator.clipboard.writeText(reportSummaryText).then(() => {
-    ElMessage.success('体检报告已复制到剪贴板')
+    ElMessage.success('✅ 体检报告已复制到剪贴板！')
   }).catch(() => {
     ElMessage.error('复制失败，请手动选取屏幕内容复制。')
   })
@@ -565,9 +564,11 @@ function goToLogin() {
 }
 
 .gradient-title {
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--color-text-primary);
+  font-size: 26px;
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-light-3, var(--color-primary)));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
   margin-bottom: 8px;
 }
 
@@ -581,7 +582,7 @@ function goToLogin() {
   border: 1px solid var(--color-border-base);
   border-radius: var(--radius-lg, 12px);
   padding: 24px;
-  box-shadow: none;
+  box-shadow: var(--shadow-card, 0 4px 16px rgba(0, 0, 0, 0.06));
 }
 
 .control-panel {
@@ -596,7 +597,7 @@ function goToLogin() {
 .server-input-group {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex: 1;
   min-width: min(280px, 100%);
 }
@@ -608,21 +609,20 @@ function goToLogin() {
 }
 
 .server-input :deep(.el-input__wrapper) {
-  background: var(--color-bg-section, var(--color-bg-page));
+  background: var(--color-bg-hover, var(--color-bg-page));
   border: 1px solid var(--color-border-base);
   box-shadow: none;
 }
 
 .server-input :deep(input) {
   color: var(--color-text-primary);
-  font-family: var(--font-mono);
 }
 
 .start-btn {
   background: var(--color-primary) !important;
   border: none !important;
   font-weight: 600;
-  box-shadow: none;
+  box-shadow: var(--shadow-glow-primary, 0 4px 12px rgba(0, 0, 0, 0.1));
 }
 
 .score-banner {
@@ -630,32 +630,29 @@ function goToLogin() {
   align-items: center;
   padding: 20px;
   border-radius: var(--radius-md, 8px);
-  background: var(--color-bg-section, var(--color-bg-page));
-  border: 1px solid var(--color-border-base);
+  background: var(--color-bg-hover, var(--color-bg-page));
+  border: 1px solid var(--color-border-light, var(--color-border-base));
   margin-bottom: 24px;
 }
 
 .score-circle {
-  width: 96px;
-  height: 96px;
+  width: 95px;
+  height: 95px;
   border-radius: 50%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   border: 4px solid var(--color-primary);
-  font-size: 24px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-size: 26px;
+  font-weight: 700;
   margin-right: 20px;
   flex-shrink: 0;
   background: var(--color-bg-base);
 }
 
 .score-label {
-  font-size: 12px;
-  font-family: var(--font-ui);
+  font-size: 11px;
   color: var(--color-text-secondary);
   font-weight: 400;
 }
@@ -677,17 +674,17 @@ function goToLogin() {
 
 .progress-bar-wrap {
   width: 100%;
-  height: 8px;
+  height: 6px;
   background: var(--color-border-light, var(--color-border-base));
-  border-radius: 4px;
+  border-radius: 3px;
   overflow: hidden;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .progress-bar-inner {
   height: 100%;
-  background: var(--color-primary);
-  transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  background: linear-gradient(90deg, var(--color-primary), var(--color-success));
+  transition: width 0.3s ease;
 }
 
 .test-grid {

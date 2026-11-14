@@ -251,12 +251,12 @@
     font-weight: 500;
     margin-bottom: 8px;
     &.pending {
-      background: color-mix(in srgb, var(--color-warning) 15%, transparent);
-      color: var(--color-warning-text);
+      background: rgba(255, 170, 0, 0.15);
+      color: #ffaa00;
     }
     &.in-progress {
-      background: color-mix(in srgb, var(--color-primary) 15%, transparent);
-      color: var(--color-primary-text);
+      background: rgba(94, 123, 246, 0.15);
+      color: #5e7bf6;
     }
     &.completed,
     &.received {

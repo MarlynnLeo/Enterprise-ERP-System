@@ -32,9 +32,7 @@ let cleanupListeners = []
 function isLowEndDevice() {
   try {
     if (window.localStorage.getItem('erp_low_end_mode') === 'true') return true
-  } catch (error) {
-    console.debug('[performanceMode] 读取本地低配模式偏好失败:', error?.message || error)
-  }
+  } catch {}
 
   // Metadata only: creating a Canvas/WebGL context here can synchronously
   // initialize a Windows graphics driver and stall startup for seconds.

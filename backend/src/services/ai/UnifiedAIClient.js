@@ -176,16 +176,15 @@ class UnifiedAIClient {
       };
       if (Array.isArray(tools) && tools.length) payload.tools = tools;
       if (toolChoice !== undefined) {
-        const named =
-          toolChoice?.type === 'function' &&
-          tools?.some((tool) => tool.function?.name === toolChoice.function?.name);
+        const named = toolChoice?.type === 'function' && tools?.some(
+          tool => tool.function?.name === toolChoice.function?.name
+        );
         if (!['auto', 'none', 'required'].includes(toolChoice) && !named)
           throw new Error('AI tool choice must reference an available function');
         payload.tool_choice = toolChoice;
       }
       if (parallelToolCalls !== undefined) {
-        if (typeof parallelToolCalls !== 'boolean')
-          throw new Error('AI parallel tool calls must be boolean');
+        if (typeof parallelToolCalls !== 'boolean') throw new Error('AI parallel tool calls must be boolean');
         payload.parallel_tool_calls = parallelToolCalls;
       }
 

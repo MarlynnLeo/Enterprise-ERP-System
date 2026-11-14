@@ -427,7 +427,7 @@ describe('real SQL standalone component attributes and reference selection', () 
   test('a reference whose family changes before its row lock cannot be silently copied', async () => {
     addNumericComponent();
     sandbox.faults.query = (sql) => {
-      if (/SELECT\b[\s\S]*\bFROM materials WHERE id = \?/.test(sql))
+      if (/SELECT \* FROM materials WHERE id = \?/.test(sql))
         sandbox.database.prepare('UPDATE materials SET specs = ? WHERE id = 350').run('PC-CAP-11');
       return null;
     };

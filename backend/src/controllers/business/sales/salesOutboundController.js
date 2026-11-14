@@ -1393,9 +1393,7 @@ exports.updateSalesOutbound = async (req, res) => {
       const [savedItems] =
         items && items.length > 0
           ? await connection.query(
-              `SELECT id, outbound_id, product_id, quantity, source_order_id, source_order_no,
-                price, amount, unit_id, remarks
-           FROM sales_outbound_items WHERE outbound_id = ? ORDER BY id`,
+              'SELECT * FROM sales_outbound_items WHERE outbound_id = ? ORDER BY id',
               [id]
             )
           : [currentItems];

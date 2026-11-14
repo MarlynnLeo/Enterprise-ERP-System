@@ -232,6 +232,6 @@ test('stored descendants keep the same material-state boundary even when their q
     message: expect.stringContaining(BAD_MATERIAL_CODE),
     extra: expect.objectContaining({ dependencyRole: 'bom_component', materialState: 'inactive' }),
   });
-  expect(statements.some((sql) => /SELECT\b[\s\S]*\bFROM bom_details WHERE bom_id/.test(sql))).toBe(true);
+  expect(statements.some((sql) => /SELECT \* FROM bom_details WHERE bom_id/.test(sql))).toBe(true);
   expect(statements.every((sql) => /^\s*SELECT/i.test(sql))).toBe(true);
 });

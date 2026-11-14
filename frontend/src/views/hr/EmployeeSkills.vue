@@ -84,7 +84,7 @@
                     :effect="row.skills[skill].expired ? 'dark' : 'light'"
                   >
                     {{ levelLabel[row.skills[skill].level] }}
-                    <span v-if="row.skills[skill].expired"> (过期)</span>
+                    <span v-if="row.skills[skill].expired"> ⚠</span>
                   </el-tag>
                 </template>
                 <span v-else class="skill-empty">—</span>

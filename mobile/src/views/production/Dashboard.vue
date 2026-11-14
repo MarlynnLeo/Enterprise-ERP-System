@@ -303,6 +303,8 @@ onMounted(() => {
   position: absolute;
   inset: 0;
   background: var(--bg-primary);
+  backdrop-filter: blur(48px);
+  -webkit-backdrop-filter: blur(48px);
   z-index: -1;
 }
 
@@ -313,7 +315,8 @@ onMounted(() => {
   justify-content: space-between;
   flex-shrink: 0;
   background: var(--bg-secondary);
-  border-bottom: 1px solid var(--van-border-color);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
 .header-btn {
@@ -322,21 +325,21 @@ onMounted(() => {
   border-radius: 50%;
   background: none;
   border: none;
-  color: var(--text-secondary);
+  color: rgb(226, 232, 240);
   cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .header-btn:active {
-  opacity: 0.75;
+  transform: scale(0.95);
 }
 
 .header-title {
   font-size: 1.25rem;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-primary);
 }
 
@@ -370,6 +373,8 @@ onMounted(() => {
 
 .overview-card {
   background: var(--bg-secondary);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--van-border-color);
   border-radius: 0.75rem;
   padding: 1rem;
@@ -378,8 +383,8 @@ onMounted(() => {
 }
 
 .card-icon {
-  width: 2.75rem;
-  height: 2.75rem;
+  width: 3rem;
+  height: 3rem;
   border-radius: 0.5rem;
   display: flex;
   align-items: center;
@@ -387,29 +392,20 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
-.card-icon svg {
-  width: 20px;
-  height: 20px;
-}
-
 .card-icon.bg-blue {
-  background: rgba(37, 99, 235, 0.1);
-  color: var(--color-primary);
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%);
 }
 
 .card-icon.bg-green {
-  background: rgba(21, 128, 61, 0.1);
-  color: var(--color-success);
+  background: linear-gradient(135deg, var(--color-success) 0%, var(--color-accent) 100%);
 }
 
 .card-icon.bg-yellow {
-  background: rgba(180, 83, 9, 0.1);
-  color: var(--color-warning);
+  background: linear-gradient(135deg, var(--color-warning) 0%, var(--ds-orange-strong) 100%);
 }
 
 .card-icon.bg-purple {
-  background: rgba(109, 40, 217, 0.1);
-  color: var(--ds-purple);
+  background: linear-gradient(135deg, var(--ds-purple) 0%, var(--module-purple) 100%);
 }
 
 .card-content {
@@ -426,9 +422,7 @@ onMounted(() => {
 
 .card-value {
   font-size: 1.5rem;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-weight: 700;
   color: var(--text-primary);
   line-height: 1;
 }
@@ -439,7 +433,7 @@ onMounted(() => {
 }
 
 .card-trend.success {
-  color: var(--color-success-text, #047857);
+  color: rgb(134, 239, 172);
 }
 
 /* 生产效率 */
@@ -449,6 +443,8 @@ onMounted(() => {
 
 .efficiency-card {
   background: var(--bg-secondary);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--van-border-color);
   border-radius: 0.75rem;
   padding: 1rem;
@@ -477,8 +473,6 @@ onMounted(() => {
 .label-value {
   font-size: 0.875rem;
   font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
   color: var(--text-primary);
 }
 
@@ -491,13 +485,13 @@ onMounted(() => {
 
 .progress-fill {
   height: 100%;
-  background: var(--color-primary);
+  background: linear-gradient(90deg, var(--color-primary) 0%, var(--color-accent) 100%);
   border-radius: 0.25rem;
-  transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: width 0.3s ease;
 }
 
 .progress-fill.success {
-  background: var(--color-success);
+  background: linear-gradient(90deg, var(--color-success) 0%, var(--color-accent) 100%);
 }
 
 /* 实时任务 */
@@ -513,6 +507,8 @@ onMounted(() => {
 
 .task-card {
   background: var(--bg-secondary);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--van-border-color);
   border-radius: 0.75rem;
   padding: 1rem;

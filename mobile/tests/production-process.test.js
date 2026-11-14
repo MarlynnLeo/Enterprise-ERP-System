@@ -6,7 +6,7 @@ import { List, NoticeBar, PullRefresh, Search, showDialog, showToast } from 'van
 
 const { auth, router } = vi.hoisted(() => ({
   auth: { hasPermission: vi.fn() },
-  router: { back: vi.fn() }
+  router: { back: vi.fn(), push: vi.fn(), currentRoute: { value: { query: {} } } }
 }))
 vi.mock('vue-router', () => ({ useRouter: () => router }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
@@ -17,7 +17,7 @@ vi.mock('vant', async importOriginal => ({
   ...await importOriginal(), showToast: vi.fn(), showDialog: vi.fn(async () => {})
 }))
 
-const allStatuses = 'material_issued,material_partial_issued,in_progress,inspection,warehousing,completed'
+const allStatuses = 'material_issued,material_partial_issued,in_progress,paused,inspection,warehousing,completed'
 const taskRecord = (changes = {}) => ({
   id: 7, code: 'SC-007', productName: '装配产品', quantity: 10, completedQuantity: 0,
   expectedEndDate: '2026-10-12', progress: 0, status: 'material_issued',
@@ -31,6 +31,7 @@ const response = (task = taskRecord(), total = 1) => ({ data: { items: [task], t
 let wrapper
 beforeEach(() => {
   vi.clearAllMocks()
+  router.currentRoute.value.query = {}
   auth.hasPermission.mockReturnValue(true)
   productionApi.getProductionTasks.mockReset().mockResolvedValue(response())
   productionApi.startProductionTask.mockReset().mockResolvedValue({ data: {} })
@@ -274,4 +275,36 @@ describe('mobile production process workflow', () => {
       expect(wrapper.find('.process-actions').exists()).toBe(false)
     }
   )
+
+  test('renders paused filter, resume action, initial keyword query, and open inspection deep links', async () => {
+    router.currentRoute.value.query = { keyword: 'SC-PAUSED' }
+    await open(taskRecord({
+      status: 'paused',
+      openInspections: [
+        { id: 91, inspectionType: 'first_article', inspectionNo: 'FA-091' },
+        { id: 92, inspectionType: 'process', inspectionNo: 'IPQC-092' }
+      ]
+    }))
+    expect(productionApi.getProductionTasks).toHaveBeenCalledWith(expect.objectContaining({
+      page: 1,
+      keyword: 'SC-PAUSED',
+      statusList: allStatuses
+    }))
+    expect(wrapper.text()).toContain('FA-091、IPQC-092')
+    await button(wrapper, '去首检').trigger('click')
+    await button(wrapper, '去过程检').trigger('click')
+    expect(router.push).toHaveBeenCalledWith('/quality/first-article/91')
+    expect(router.push).toHaveBeenCalledWith('/quality/process/92')
+
+    await button(wrapper, '恢复生产').trigger('click')
+    await flushPromises()
+    expect(productionApi.startProductionTask).toHaveBeenCalledWith(7)
+
+    await wrapper.findAll('.filter-chip').find(item => item.text() === '已暂停').trigger('click')
+    await flushPromises()
+    expect(productionApi.getProductionTasks).toHaveBeenLastCalledWith(expect.objectContaining({
+      page: 1,
+      statusList: 'paused'
+    }))
+  })
 })

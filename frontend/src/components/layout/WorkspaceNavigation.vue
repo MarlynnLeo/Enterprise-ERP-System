@@ -354,10 +354,7 @@ const selectModule = (menu) => {
   color: var(--color-text-primary);
   text-decoration: none;
   cursor: pointer;
-  transition:
-    background-color var(--transition-fast, 0.15s) cubic-bezier(0.22, 1, 0.36, 1),
-    border-color var(--transition-fast, 0.15s) cubic-bezier(0.22, 1, 0.36, 1),
-    color var(--transition-fast, 0.15s) cubic-bezier(0.22, 1, 0.36, 1);
+  transition: all var(--transition-fast, 0.15s) ease;
   position: relative;
   box-sizing: border-box;
 }
@@ -405,7 +402,7 @@ const selectModule = (menu) => {
 }
 
 .favorite-item-link:hover .favorite-icon-badge {
-  transform: none;
+  transform: scale(1.08);
 }
 
 .favorite-label {
@@ -498,9 +495,7 @@ const selectModule = (menu) => {
   color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 12%, transparent);
   padding: 1px 6px;
-  border-radius: 4px;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  border-radius: 10px;
   font-weight: 500;
 }
 

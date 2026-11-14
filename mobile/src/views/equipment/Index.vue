@@ -65,25 +65,29 @@
       label: '设备台账',
       path: '/equipment/list',
       icon: 'desktop-o',
-      permission: 'production:equipment:view'
+      permission: 'production:equipment:view',
+      gradient: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%)'
     },
     {
       label: '新建点检',
       path: '/equipment/check/create',
       icon: 'passed',
-      permission: 'production:equipment:update'
+      permission: 'production:equipment:update',
+      gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--ds-green-strong) 100%)'
     },
     {
       label: '故障报修',
       path: '/equipment/repair/create',
       icon: 'warning-o',
-      permission: 'production:equipment:update'
+      permission: 'production:equipment:update',
+      gradient: 'linear-gradient(135deg, var(--ds-purple) 0%, var(--ds-pink) 100%)'
     },
     {
       label: '保养计划',
       path: '/equipment/maintenance',
       icon: 'clock-o',
-      permission: 'production:equipment:view'
+      permission: 'production:equipment:view',
+      gradient: 'linear-gradient(135deg, var(--module-blue) 0%, var(--ds-cyan-strong) 100%)'
     }
   ])
 

@@ -262,7 +262,7 @@ describe('8D AI 功能复审回归 F5–F7', () => {
 
   test.each([undefined, ''])('F6 print preview keeps unknown occurrence date %j blank', async occurrenceDate => {
     await open()
-    await wrapper.vm.printCustomerReport({ reportNo: '8D-81', d2OccurrenceDate: occurrenceDate })
+    await wrapper.vm._printCustomerReport({ reportNo: '8D-81', d2OccurrenceDate: occurrenceDate })
     await flushPromises()
     const date = wrapper.get('#printable-8d-report .print-meta-row').findAll('span')[1]
     expect(date.text()).toBe('发生日期:')

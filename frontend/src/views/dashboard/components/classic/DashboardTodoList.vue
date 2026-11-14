@@ -195,14 +195,14 @@ const handleAction = (task) => {
   box-sizing: border-box;
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md, 8px);
-  box-shadow: none;
-  transition: border-color var(--transition-base) var(--transition-timing), background-color var(--transition-base) var(--transition-timing);
+  border-radius: var(--radius-md, 6px);
+  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
+  transition: all var(--transition-base) ease;
 }
 
 .dashboard-todo-list:hover {
-  border-color: var(--color-border-darker);
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-base));
+  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
 }
 
 /* 顶部操作区与分段切换器 */
@@ -210,21 +210,21 @@ const handleAction = (task) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex: 0 0 44px;
+  flex: 0 0 46px;
   min-width: 0;
-  padding: 0 12px;
+  padding: 0 14px;
   box-sizing: border-box;
-  background: var(--color-bg-section);
-  border-bottom: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md, 8px) var(--radius-md, 8px) 0 0;
+  background: linear-gradient(180deg, var(--color-bg-light) 0%, var(--color-bg-base) 100%);
+  border-bottom: 1px solid var(--color-border-lighter);
+  border-radius: var(--radius-md, 6px) var(--radius-md, 6px) 0 0;
 }
 
 .todo-segmented-control {
   display: inline-flex;
-  padding: 4px;
+  padding: 3px;
   border-radius: 6px;
-  background: var(--color-bg-light);
-  border: 1px solid var(--color-border-base);
+  background: var(--color-bg-hover);
+  border: 1px solid var(--color-border-lighter);
 }
 
 .segmented-btn {
@@ -240,9 +240,7 @@ const handleAction = (task) => {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition:
-    color var(--transition-fast) var(--transition-timing),
-    background-color var(--transition-fast) var(--transition-timing);
+  transition: all var(--transition-fast) ease;
 }
 
 .segmented-btn:hover {
@@ -253,22 +251,21 @@ const handleAction = (task) => {
   background: var(--color-bg-base);
   color: var(--color-primary);
   font-weight: 600;
-  box-shadow: none;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
 .segmented-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
+  min-width: 18px;
   height: 18px;
-  padding: 0 6px;
-  border-radius: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--color-primary) 12%, transparent);
   color: var(--color-primary);
-  font-size: 12px;
-  font-weight: 600;
-  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
@@ -284,9 +281,7 @@ const handleAction = (task) => {
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 4px;
-  transition:
-    color var(--transition-fast) var(--transition-timing),
-    background-color var(--transition-fast) var(--transition-timing);
+  transition: all var(--transition-fast) ease;
 }
 
 .todo-all-action:hover {
@@ -416,10 +411,7 @@ const handleAction = (task) => {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition:
-    background-color var(--transition-fast) var(--transition-timing),
-    border-color var(--transition-fast) var(--transition-timing),
-    color var(--transition-fast) var(--transition-timing);
+  transition: all var(--transition-fast) ease;
 }
 
 .todo-action-button:hover {

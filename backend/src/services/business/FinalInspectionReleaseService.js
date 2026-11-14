@@ -10,10 +10,7 @@ class FinalInspectionReleaseService {
   static async validatePosting(connection, document, lines) {
     if (document.source_type !== 'inbound' || document.posting_kind !== 'movement') return;
     const [[inbound]] = await connection.execute(
-      `SELECT id, inbound_no, inbound_date, inbound_type, reference_type, reference_id, reference_no,
-              location_id, status, total_amount, total_amount_unit, operator, inspection_id, inspection_no,
-              remark, created_by, updated_by, is_deleted, created_at, updated_at, deleted_at
-         FROM inventory_inbound
+      `SELECT * FROM inventory_inbound
         WHERE (id = ? OR (? IS NULL AND inbound_no = ?))
           AND deleted_at IS NULL AND COALESCE(is_deleted, 0) = 0 LIMIT 1 FOR UPDATE`,
       [document.source_id || null, document.source_id || null, document.source_no]

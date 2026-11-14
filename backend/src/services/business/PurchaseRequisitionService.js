@@ -6,7 +6,6 @@ const { softDelete } = require('../../utils/softDelete');
 const { getRequestActorLabel } = require('../../utils/userUtils');
 const { normalizeId } = require('../../utils/safeParseId');
 const { buildWorkbenchRevision } = require('../../utils/workbenchRevision');
-const { PURCHASE_REQUISITION_COLUMNS } = require('../../utils/purchase/purchaseSqlColumns');
 const {
   normalizePurchaseDate,
   normalizeRequisitionMaterials,
@@ -57,7 +56,7 @@ const PurchaseRequisitionService = {
         transactionStarted = true;
       }
       const [rows] = await readConnection.execute(
-        `SELECT ${PURCHASE_REQUISITION_COLUMNS} FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR SHARE`,
+        'SELECT * FROM purchase_requisitions WHERE id = ? AND deleted_at IS NULL FOR SHARE',
         [id]
       );
       let record = null;

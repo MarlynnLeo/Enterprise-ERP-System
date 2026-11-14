@@ -49,25 +49,29 @@
       label: '员工考勤',
       path: '/hr/attendance',
       icon: 'calendar-o',
-      permission: 'hr:attendance'
+      permission: 'hr:attendance',
+      gradient: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%)'
     },
     {
       label: '请假申请',
       path: '/hr/leave/create',
       icon: 'notes-o',
-      permission: ['hr:attendance:create', 'hr:attendance:update']
+      permission: ['hr:attendance:create', 'hr:attendance:update'],
+      gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--ds-green-strong) 100%)'
     },
     {
       label: '加班申请',
       path: '/hr/overtime/create',
       icon: 'clock-o',
-      permission: ['hr:attendance:create', 'hr:attendance:update']
+      permission: ['hr:attendance:create', 'hr:attendance:update'],
+      gradient: 'linear-gradient(135deg, var(--ds-purple) 0%, var(--ds-pink) 100%)'
     },
     {
       label: '考勤规则与花名册',
       path: '/hr/schedule',
       icon: 'todo-list-o',
-      permission: 'hr:attendance'
+      permission: 'hr:attendance',
+      gradient: 'linear-gradient(135deg, var(--module-blue) 0%, var(--ds-cyan-strong) 100%)'
     }
   ])
 

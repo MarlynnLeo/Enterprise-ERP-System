@@ -121,6 +121,15 @@
             >
               判定
             </el-button>
+            <el-tooltip
+              v-else-if="['pending', 'in_progress'].includes(scope.row.status) && canInspect"
+              content="请先点击「巡检」完成打卡后再判定"
+              placement="top"
+            >
+              <span>
+                <el-button size="small" type="success" disabled>判定</el-button>
+              </span>
+            </el-tooltip>
             <el-button
               v-if="['failed', 'partial'].includes(scope.row.status)"
               size="small"
@@ -222,9 +231,9 @@
           />
         </el-form-item>
 
-        <el-form-item label="备注" prop="note">
+        <el-form-item label="备注" prop="remark">
           <el-input
-            v-model="form.note"
+            v-model="form.remark"
             type="textarea"
             placeholder="请输入备注信息"
             :rows="3"

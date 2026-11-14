@@ -51,6 +51,11 @@ const generateSalesOrderNo = async (connection) => {
   return await CodeGenerators.generateSalesOrderCode(connection);
 };
 
+// 生成交易编号
+const generateTransactionNo = async (connection) => {
+  return await CodeGenerators.generateTransactionCode(connection);
+};
+
 // 生成销售出库编号
 const generateSalesOutboundNo = async (conn) => {
   return await CodeGenerators.generateOutboundCode(conn);
@@ -68,6 +73,7 @@ module.exports = {
   connection,
   getConnection,
   generateSalesOrderNo,
+  generateTransactionNo,
   generateSalesOutboundNo,
   formatDateToMySQLDate,
   // 向后兼容别名

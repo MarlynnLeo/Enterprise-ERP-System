@@ -798,9 +798,7 @@ onMounted(() => {
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
   cursor: pointer;
-  transition:
-    border-color 0.2s var(--transition-timing),
-    background-color 0.2s var(--transition-timing);
+  transition: all 0.3s;
 }
 
 .cost-section:hover {

@@ -59,7 +59,7 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { qualityApi } from '@/api/quality'
 import { productionApi } from '@/api/production'
@@ -87,19 +87,25 @@ const selectedTask = ref(null)
 // 使用常量定义默认值
 const { DEFAULT_QTY, DEFAULT_FULL_INSPECTION_THRESHOLD } = FIRST_ARTICLE_CONFIG
 
-const form = ref({
-  task_id: null,
-  batch_no: '',
-  first_article_qty: DEFAULT_QTY,
-  planned_date: new Date(),
-  inspector_name: authStore.user?.realName || authStore.user?.username || '',
+const createDefaultForm = () => ({
+  taskId: null,
+  batchNo: '',
+  firstArticleQty: DEFAULT_QTY,
+  plannedDate: new Date(),
+  inspectorName: authStore.user?.realName || authStore.user?.username || '',
   note: ''
 })
 
+const form = ref(createDefaultForm())
+
 const rules = {
-  task_id: [{ required: true, message: '请选择生产任务', trigger: 'change' }],
-  planned_date: [{ required: true, message: '请选择计划日期', trigger: 'change' }]
+  taskId: [{ required: true, message: '请选择生产任务', trigger: 'change' }],
+  plannedDate: [{ required: true, message: '请选择计划日期', trigger: 'change' }]
 }
+
+watch(dialogVisible, (open) => {
+  if (open) fetchTasks()
+})
 
 const isFullInspection = computed(() => {
   if (!selectedTask.value) return false
@@ -176,6 +182,7 @@ const handleSubmit = async () => {
 
 const handleClose = () => {
   formRef.value?.resetFields()
+  form.value = createDefaultForm()
   selectedTask.value = null
 }
 

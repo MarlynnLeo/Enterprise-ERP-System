@@ -87,10 +87,10 @@
   const chartPoints = ref([])
 
   const cpkColor = (v) => {
-    if (v == null) return 'var(--text-tertiary)'
-    if (v >= 1.33) return 'var(--color-success-text)'
-    if (v >= 1.0) return 'var(--color-warning-text)'
-    return 'var(--color-error-text)'
+    if (v == null) return '#909399'
+    if (v >= 1.33) return '#67C23A'
+    if (v >= 1.0) return '#E6A23C'
+    return '#F56C6C'
   }
 
   const formatTime = (ts) => dayjs(ts).format('MM-DD HH:mm')
@@ -164,6 +164,6 @@
     border: 1px solid var(--van-border-color);
     border-radius: 8px; padding: 10px; text-align: center;
   }
-  .cpk-val { font-size: 1.125rem; font-weight: 600; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .cpk-val { font-size: 1.125rem; font-weight: 700; }
   .cpk-label { font-size: 0.7rem; color: var(--text-secondary); margin-top: 2px; }
 </style>

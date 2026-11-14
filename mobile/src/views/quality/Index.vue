@@ -66,6 +66,8 @@
 
   const addTargets = [
     { permission: 'quality:incoming:create', path: '/quality/incoming/create' },
+    { permission: 'quality:inspections:create', path: '/quality/first-article/create' },
+    { permission: 'quality:first-article:create', path: '/quality/first-article/create' },
     { permission: 'quality:process:create', path: '/quality/process/create' },
     { permission: 'quality:final:create', path: '/quality/final/create' }
   ]
@@ -81,25 +83,29 @@
       label: '来料检验',
       path: '/quality/incoming/create',
       icon: 'cube',
-      permission: 'quality:incoming:create'
+      permission: 'quality:incoming:create',
+      gradient: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%)'
     },
     {
       label: '过程检验',
       path: '/quality/process/create',
       icon: 'clipboard-check',
-      permission: 'quality:process:create'
+      permission: 'quality:process:create',
+      gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--color-accent) 100%)'
     },
     {
       label: '成品检验',
       path: '/quality/final/create',
       icon: 'badge-check',
-      permission: 'quality:final:create'
+      permission: 'quality:final:create',
+      gradient: 'linear-gradient(135deg, var(--color-error) 0%, var(--color-danger) 100%)'
     },
     {
       label: '质量追溯',
       path: '/quality/traceability',
       icon: 'search',
-      permission: 'quality:traceability:view'
+      permission: 'quality:traceability:view',
+      gradient: 'linear-gradient(135deg, var(--color-warning) 0%, var(--ds-orange-strong) 100%)'
     }
   ])
 
@@ -111,6 +117,14 @@
       path: '/quality/incoming',
       icon: 'cube',
       permission: 'quality:incoming:view',
+      badge: 0
+    },
+    {
+      title: '首件检验',
+      desc: '首件试产质量把关',
+      path: '/quality/first-article',
+      icon: 'clipboard-check',
+      permission: ['quality:first-article:view', 'quality:inspections:view'],
       badge: 0
     },
     {
@@ -232,9 +246,14 @@
         passRate: total > 0 ? Math.round((passed / total) * 1000) / 10 : 0
       }
 
-      inspectionModules.value[0].badge = toNumber(data.incoming?.pending)
-      inspectionModules.value[1].badge = toNumber(data.process?.pending)
-      inspectionModules.value[2].badge = toNumber(data.final?.pending)
+      const setBadge = (path, count) => {
+        const mod = inspectionModules.value.find((item) => item.path === path)
+        if (mod) mod.badge = toNumber(count)
+      }
+      setBadge('/quality/incoming', data.incoming?.pending)
+      setBadge('/quality/first-article', data.firstArticle?.pending ?? data.first_article?.pending)
+      setBadge('/quality/process', data.process?.pending)
+      setBadge('/quality/final', data.final?.pending)
     } catch (error) {
       console.error('加载质量统计失败:', error)
     }

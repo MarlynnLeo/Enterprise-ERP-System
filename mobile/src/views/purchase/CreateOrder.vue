@@ -194,7 +194,7 @@
               </div>
             </div>
             <div class="supplier-status" v-if="supplier.status === 1">
-              <VanIcon name="success" color="var(--color-success)" />
+              <VanIcon name="success" color="#52c41a" />
             </div>
           </div>
 

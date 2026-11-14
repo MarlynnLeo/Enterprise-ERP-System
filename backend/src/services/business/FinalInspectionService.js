@@ -6,7 +6,10 @@
 const QualityInspection = require('../../models/qualityInspection');
 const { generateBatchNo } = require('./TaskLifecycleService');
 const { QUALITY_INSPECTION_TYPES } = require('../../constants/documentReferences');
-const { resolveTemplateData } = require('./ProductionQualityInspectionService');
+const {
+  resolveTemplateData,
+  resolveAutoSamplingConfig,
+} = require('./ProductionQualityInspectionService');
 
 class FinalInspectionService {
   /**
@@ -56,6 +59,11 @@ class FinalInspectionService {
       task.product_id,
       null
     );
+    const finalSampling = await resolveAutoSamplingConfig(
+      connection,
+      task.quantity || 0,
+      templateData.template
+    );
 
     const created = await QualityInspection.createInspection(
       {
@@ -70,6 +78,7 @@ class FinalInspectionService {
         unit: task.unit_name || null,
         planned_date: new Date(),
         status: 'pending',
+        ...finalSampling,
         template_id: templateData.templateId,
         items: templateData.items,
         note: options.note || null,

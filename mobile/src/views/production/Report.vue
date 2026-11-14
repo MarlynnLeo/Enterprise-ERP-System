@@ -318,10 +318,9 @@
     margin-bottom: 6px;
     cursor: pointer;
     border: 1px solid var(--surface-border, var(--border-subtle));
-    transition: background-color 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s, opacity 0.2s;
+    transition: background-color 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s, opacity 0.2s, transform 0.2s;
     &:active {
-      background: var(--surface-active, var(--bg-tertiary));
-      border-color: var(--color-primary);
+      transform: scale(0.98);
     }
     &.active {
       border-color: var(--color-primary);

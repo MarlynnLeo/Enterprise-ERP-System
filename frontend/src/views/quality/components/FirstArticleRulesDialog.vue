@@ -140,11 +140,11 @@ const ruleFormRef = ref(null)
 
 // 默认表单值
 const getDefaultRuleForm = () => ({
-  product_id: null,
-  first_article_qty: DEFAULT_QTY,
-  full_inspection_threshold: DEFAULT_FULL_INSPECTION_THRESHOLD,
-  template_id: null,
-  is_mandatory: true,
+  productId: null,
+  firstArticleQty: DEFAULT_QTY,
+  fullInspectionThreshold: DEFAULT_FULL_INSPECTION_THRESHOLD,
+  templateId: null,
+  isMandatory: true,
   note: ''
 })
 
@@ -154,7 +154,7 @@ const openAddRule = () => {
   ruleForm.value = getDefaultRuleForm()
   showAddRule.value = true
 }
-const ruleFormRules = { product_id: [{ required: true, message: '请选择产品', trigger: 'change' }] }
+const ruleFormRules = { productId: [{ required: true, message: '请选择产品', trigger: 'change' }] }
 
 const fetchRules = async () => {
   const session = loadSession
@@ -231,7 +231,11 @@ const fetchTemplates = async () => {
 
 const handleEdit = (row) => {
   editingRule.value = row
-  ruleForm.value = { ...row }
+  ruleForm.value = {
+    ...getDefaultRuleForm(),
+    ...row,
+    isMandatory: row.isMandatory === undefined ? true : Boolean(row.isMandatory)
+  }
   showAddRule.value = true
 }
 

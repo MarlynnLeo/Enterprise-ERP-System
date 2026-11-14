@@ -372,6 +372,7 @@ import { searchSupplierOptions } from '@/utils/optionLoaders'
 import dayjs from 'dayjs'
 import { formatDate } from '@/utils/helpers/dateUtils'
 const route = useRoute()
+const inspectionQueryId = ref(route.query.inspectionId || route.query.inspection_id || '')
 const pageRequests = usePageRequestScope({
   onResume: () => { fetchData(); fetchStatistics() },
   onLeave: () => {
@@ -446,7 +447,7 @@ const fetchData = async () => {
       pageSize: pageSize.value,
       keyword: searchKeyword.value,
       ...searchForm,
-      inspectionId: route.query.inspection_id || undefined
+      inspectionId: inspectionQueryId.value || undefined
     }
     // 添加日期范围
     if (dateRange.value && dateRange.value.length === 2) {
@@ -502,6 +503,7 @@ const handleReset = () => {
   searchForm.disposition = ''
   searchForm.severity = ''
   dateRange.value = []
+  inspectionQueryId.value = ''
   currentPage.value = 1
   fetchData()
 }
@@ -725,11 +727,19 @@ const handleDelete = async (row) => {
   }
 }
 import {
+  getNonconformingSeverityText,
+  getNonconformingSeverityColor,
   getNonconformingStatusText,
   getNonconformingStatusColor
 } from '@/constants/systemConstants'
 
 // Helper functions (统一调用配置中心)
+const _getSeverityType = (severity) => {
+  return getNonconformingSeverityColor(severity)
+}
+const _getSeverityLabel = (severity) => {
+  return getNonconformingSeverityText(severity)
+}
 const getDispositionLabel = (disposition) => {
   const labels = {
     return: '退货',
@@ -778,9 +788,11 @@ const fetchSuppliers = async (query = '') => {
   }
 }
 onMounted(() => {
-  // 如果URL中有inspection_id参数,则自动筛选
-  if (route.query.inspection_id) {
-    fetchNcpByInspection(route.query.inspection_id)
+  // 如果URL中有inspectionId或inspection_id参数,则自动筛选
+  const targetInspectionId = route.query.inspectionId || route.query.inspection_id
+  if (targetInspectionId) {
+    inspectionQueryId.value = targetInspectionId
+    fetchNcpByInspection(targetInspectionId)
   } else {
     fetchData()
   }

@@ -4,6 +4,25 @@
  */
 
 /**
+ * 确保值为数字类型
+ * @param {any} value - 要转换的值
+ * @param {number} defaultValue - 默认值，默认为0
+ * @returns {number} 数字类型的值
+ */
+export function ensureNumber(value, defaultValue = 0) {
+  if (typeof value === 'number' && !isNaN(value)) {
+    return value;
+  }
+
+  if (typeof value === 'string') {
+    const parsed = parseFloat(value);
+    return isNaN(parsed) ? defaultValue : parsed;
+  }
+
+  return defaultValue;
+}
+
+/**
  * 确保值为整数类型
  * @param {any} value - 要转换的值
  * @param {number} defaultValue - 默认值，默认为0
@@ -17,6 +36,60 @@ export function ensureInteger(value, defaultValue = 0) {
   if (typeof value === 'string') {
     const parsed = parseInt(value, 10);
     return isNaN(parsed) ? defaultValue : parsed;
+  }
+
+  return defaultValue;
+}
+
+/**
+ * 确保值为字符串类型
+ * @param {any} value - 要转换的值
+ * @param {string} defaultValue - 默认值，默认为空字符串
+ * @returns {string} 字符串类型的值
+ */
+export function ensureString(value, defaultValue = '') {
+  if (typeof value === 'string') {
+    return value;
+  }
+
+  if (value === null || value === undefined) {
+    return defaultValue;
+  }
+
+  return String(value);
+}
+
+/**
+ * 确保值为数组类型
+ * @param {any} value - 要转换的值
+ * @param {Array} defaultValue - 默认值，默认为空数组
+ * @returns {Array} 数组类型的值
+ */
+export function ensureArray(value, defaultValue = []) {
+  if (Array.isArray(value)) {
+    return value;
+  }
+
+  return defaultValue;
+}
+
+/**
+ * 确保值为布尔类型
+ * @param {any} value - 要转换的值
+ * @param {boolean} defaultValue - 默认值，默认为false
+ * @returns {boolean} 布尔类型的值
+ */
+export function ensureBoolean(value, defaultValue = false) {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  if (typeof value === 'string') {
+    return value.toLowerCase() === 'true';
+  }
+
+  if (typeof value === 'number') {
+    return value !== 0;
   }
 
   return defaultValue;
@@ -73,4 +146,17 @@ export function normalizePaginationData(response) {
   }
 
   return result;
+}
+
+/**
+ * Element Plus 分页组件安全属性
+ * @param {Object} paginationData - 分页数据
+ * @returns {Object} 类型安全的分页属性
+ */
+export function safePaginationProps(paginationData) {
+  return {
+    total: ensureInteger(paginationData.total, 0),
+    pageSize: ensureInteger(paginationData.pageSize, 10),
+    currentPage: ensureInteger(paginationData.currentPage || paginationData.page, 1)
+  };
 }

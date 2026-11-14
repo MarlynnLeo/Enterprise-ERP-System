@@ -399,11 +399,6 @@ export default {
     menuLoadFailed: 'Menu loading failed, please refresh and try again'
   },
 
-  dashboard: {
-    todoItems: 'Todo Items',
-    completed: 'Completed'
-  },
-
   // Page titles and content
   page: {
     // Dashboard

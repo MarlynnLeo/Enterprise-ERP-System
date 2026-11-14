@@ -166,4 +166,58 @@ async function assertTaskQualityReleased(connection, task) {
   }
 }
 
-module.exports = { assertTaskQualityReleased, getReleasedTaskFirstArticleIds };
+/** Batch-load open first-article/process inspections keyed by task ID for list views. */
+async function findOpenTaskInspectionsMap(connection, taskIds = []) {
+  const resultMap = new Map();
+  const ids = [...new Set(taskIds.map((id) => Number(id)).filter((id) => id > 0))];
+  if (!ids.length) return resultMap;
+
+  const placeholders = ids.map(() => '?').join(',');
+  const [rows] = await connection.query(
+    `SELECT id, task_id, reference_id, inspection_no, inspection_type, status,
+            first_article_result, production_can_continue, inspector_id, actual_date,
+            note, quantity, unqualified_quantity, process_id, process_name
+     FROM quality_inspections
+     WHERE (task_id IN (${placeholders}) OR (task_id IS NULL AND reference_id IN (${placeholders})))
+       AND inspection_type IN ('first_article', 'process')
+       AND deleted_at IS NULL
+       AND (status IS NULL OR status <> 'cancelled')
+     ORDER BY FIELD(inspection_type, 'first_article', 'process'), id ASC`,
+    [...ids, ...ids]
+  );
+
+  const byTask = new Map();
+  for (const row of rows) {
+    const tid = Number(row.task_id || row.reference_id);
+    if (!tid) continue;
+    if (!byTask.has(tid)) byTask.set(tid, []);
+    byTask.get(tid).push(row);
+  }
+
+  for (const [tid, taskInspections] of byTask.entries()) {
+    const firstArticles = taskInspections.filter((item) => item.inspection_type === 'first_article');
+    const releasedFirstIds = firstArticles.length
+      ? await releasedThroughRework(connection, firstArticles)
+      : new Set();
+
+    const open = taskInspections.filter((item) => {
+      if (item.inspection_type === 'first_article') {
+        return !['passed', 'completed'].includes(item.status) && !releasedFirstIds.has(Number(item.id));
+      }
+      return !['passed', 'completed'].includes(item.status);
+    });
+    if (open.length > 0) {
+      resultMap.set(tid, open);
+    }
+  }
+
+  return resultMap;
+}
+
+module.exports = {
+  assertTaskQualityReleased,
+  getReleasedTaskFirstArticleIds,
+  isReleased,
+  releasedThroughRework,
+  findOpenTaskInspectionsMap,
+};

@@ -854,6 +854,7 @@ const canResubmitInbound = computed(() => viewDialogVisible.value && !viewLoadin
   canUpdate.value && currentInbound.status === 'completed' && currentInbound.financeStatus === 'rejected')
 // 基础数据
 const locations = ref([])
+const _materials = ref([])
 const units = ref([])
 // 物料选择对话框相关
 const materialDialogVisible = ref(false)

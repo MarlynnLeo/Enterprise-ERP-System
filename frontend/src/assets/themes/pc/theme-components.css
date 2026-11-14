@@ -62,7 +62,7 @@
 
 [data-theme] .el-table .el-button.is-link,
 [data-theme] .el-table .el-button.is-text {
-  padding: 4px 8px !important;
+  padding: 2px 6px !important;
   font-size: var(--font-size-sm, var(--font-size-base)) !important;
   font-weight: 500;
   border-radius: var(--radius-sm, 4px) !important;
@@ -155,7 +155,7 @@
 [data-theme] .el-pagination .btn-next,
 [data-theme] .el-pagination .el-pager li {
   margin: 0 !important;
-  border-radius: var(--radius-sm, 6px) !important;
+  border-radius: var(--radius-round, 999px) !important;
   background-color: var(--color-bg-base) !important;
   border: 1px solid var(--color-border-base);
 }
@@ -168,10 +168,13 @@
 
 [data-theme] .el-pagination .el-pager li.is-active,
 [data-theme] .el-pagination.is-background .el-pager li:not(.is-disabled).is-active {
-  background: var(--color-primary) !important;
-  border-color: var(--color-primary) !important;
+  background: linear-gradient(
+    135deg,
+    var(--color-primary),
+    var(--color-primary-dark-2, var(--color-primary))
+  ) !important;
   color: var(--color-on-primary, #fff) !important;
-  box-shadow: none !important;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-primary) 28%, transparent) !important;
 }
 
 [data-theme] .el-pagination .el-pager li:hover:not(.is-active):not(.is-disabled) {
@@ -209,22 +212,19 @@
 /* ========== 按钮（纯色表面，语义状态走 token） ========== */
 [data-theme] .el-button {
   border-radius: var(--radius-sm, 6px) !important;
-  font-weight: 500;
   box-shadow: none;
   transition:
-    background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
-    color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.15s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 0.15s cubic-bezier(0.4, 0, 0.2, 1),
+    border-color 0.15s cubic-bezier(0.4, 0, 0.2, 1),
+    color 0.15s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 [data-theme] .el-button:hover {
   transform: none;
 }
 
-[data-theme] .el-button:not(.is-disabled):not(.is-link):not(.is-text):active {
-  transform: scale(0.98);
+[data-theme] .el-button:active {
+  transform: none !important;
 }
 
 [data-theme] .el-button:focus-visible {
@@ -639,7 +639,7 @@
 [data-theme] .user-info {
   background: var(--shell-control-bg, transparent) !important;
   border: 1px solid var(--shell-control-border, var(--color-border-base)) !important;
-  border-radius: var(--shell-control-radius, var(--radius-round, 999px)) !important;
+  border-radius: var(--radius-round, 999px) !important;
   transition:
     background-color var(--transition-fast, 0.15s) var(--transition-timing, ease),
     border-color var(--transition-fast, 0.15s) var(--transition-timing, ease);
@@ -880,15 +880,14 @@
 [data-theme] .stat-card .stat-card__value,
 [data-theme] .stat-card .number,
 [data-theme] .stat-card .animated-number {
-  font-weight: 600 !important;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums lining-nums;
+  font-weight: 800 !important;
+  font-variant-numeric: tabular-nums;
 }
 
 [data-theme] .stat-card .stat-label,
 [data-theme] .stat-card .stat-title,
 [data-theme] .stat-card .stat-card__label {
-  font-weight: 500 !important;
+  font-weight: 600 !important;
   font-size: var(--font-size-xs, 12px) !important;
 }
 

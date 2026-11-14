@@ -1684,12 +1684,19 @@ class QualityInspection {
           }
         }
 
-        // 首件/工序检验通过后：若工序已全部完成，尝试推进任务进入待检并创建终检
-        if (
-          ['first_article', 'process'].includes(inspection.inspection_type) &&
-          data.status &&
-          ['passed', 'completed'].includes(String(data.status))
-        ) {
+        // 首件/工序检验通过（含首检有条件放行）后：若工序已全部完成，尝试推进任务进入待检并创建终检
+        const postUpdateStatus = String(data.status ?? inspection.status ?? '');
+        const postUpdateCanContinue =
+          Number(data.production_can_continue ?? inspection.production_can_continue) === 1;
+        const isReleasedFirstArticle =
+          inspection.inspection_type === 'first_article' &&
+          (['passed', 'completed'].includes(postUpdateStatus) ||
+            (postUpdateStatus === 'partial' && postUpdateCanContinue));
+        const isPassedProcessInspection =
+          inspection.inspection_type === 'process' &&
+          ['passed', 'completed'].includes(postUpdateStatus);
+
+        if (isReleasedFirstArticle || isPassedProcessInspection) {
           const taskIdForPromote = inspection.task_id || inspection.reference_id;
           if (taskIdForPromote) {
             try {

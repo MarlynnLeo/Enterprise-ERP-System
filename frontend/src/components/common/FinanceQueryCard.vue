@@ -9,15 +9,13 @@
     >
       <slot name="basic" />
       <el-form-item class="finance-query-card__actions">
-        <el-button
-          type="primary"
-          :loading="searchLoading"
-          :disabled="searchLoading"
-          @click="handleSearch"
-          >{{ searchLabel }}</el-button
-        >
+        <el-button type="primary" :loading="searchLoading" :disabled="searchLoading" @click="handleSearch">{{ searchLabel }}</el-button>
         <el-button @click="$emit('reset')">{{ resetLabel }}</el-button>
-        <el-button v-if="hasAdvanced" class="advanced-search-btn" @click="toggleExpanded">
+        <el-button
+          v-if="hasAdvanced"
+          class="advanced-search-btn"
+          @click="toggleExpanded"
+        >
           <span>{{ isExpanded ? collapseLabel : expandLabel }}</span>
           <el-icon class="finance-query-card__toggle-icon" :class="{ 'is-expanded': isExpanded }">
             <ArrowDown />
@@ -35,7 +33,10 @@
       @before-leave="beforeAdvancedLeave"
       @leave="advancedLeave"
     >
-      <div v-if="hasAdvanced && isExpanded" class="finance-query-card__advanced-wrap">
+      <div
+        v-if="hasAdvanced && isExpanded"
+        class="finance-query-card__advanced-wrap"
+      >
         <el-form
           :inline="true"
           :model="model"
@@ -57,38 +58,38 @@ import { ArrowDown } from '@element-plus/icons-vue';
 const props = defineProps({
   model: {
     type: Object,
-    default: () => ({}),
+    default: () => ({})
   },
   expanded: {
     type: Boolean,
-    default: false,
+    default: false
   },
   // loading prop kept for backward compatibility (65+ pages pass it).
   // It is intentionally NOT bound to any button to prevent spinner flash on page load.
   loading: {
     type: Boolean,
-    default: false,
+    default: false
   },
   searchLoading: {
     type: Boolean,
-    default: false,
+    default: false
   },
   searchLabel: {
     type: String,
-    default: '查询',
+    default: '查询'
   },
   resetLabel: {
     type: String,
-    default: '重置',
+    default: '重置'
   },
   expandLabel: {
     type: String,
-    default: '高级筛选',
+    default: '高级筛选'
   },
   collapseLabel: {
     type: String,
-    default: '收起筛选',
-  },
+    default: '收起筛选'
+  }
 });
 
 const emit = defineEmits(['search', 'reset', 'update:expanded']);
@@ -104,7 +105,7 @@ const enterManagedControlSelector = [
   '.el-tree-select',
   '.el-mention',
   '[role="combobox"]',
-  'input[list]',
+  'input[list]'
 ].join(', ');
 
 const isSearchInput = (target) => {
@@ -226,34 +227,15 @@ const advancedLeave = (element, done) => {
    2. input 自然填满容器（Element Plus 默认 width:100%）
    3. clearable 的 × 出现/消失只影响 input 内部文字区域缩放，不改变外层容器宽度
    4. 按钮区域位置完全不受影响 */
-.finance-query-card__basic
-  :deep(.el-form-item:not(.finance-query-card__actions) .el-form-item__content),
+.finance-query-card__basic :deep(.el-form-item:not(.finance-query-card__actions) .el-form-item__content),
 .finance-query-card__advanced :deep(.el-form-item .el-form-item__content) {
   --finance-query-control-width: 200px;
   width: var(--finance-query-control-width);
   flex: 0 0 var(--finance-query-control-width);
 }
 
-.finance-query-card__basic
-  :deep(
-    .el-form-item:not(.finance-query-card__actions)
-      .el-form-item__content:has(
-        .el-date-editor--daterange,
-        .el-date-editor--datetimerange,
-        .el-date-editor--monthrange,
-        .el-date-editor--yearrange
-      )
-  ),
-.finance-query-card__advanced
-  :deep(
-    .el-form-item
-      .el-form-item__content:has(
-        .el-date-editor--daterange,
-        .el-date-editor--datetimerange,
-        .el-date-editor--monthrange,
-        .el-date-editor--yearrange
-      )
-  ) {
+.finance-query-card__basic :deep(.el-form-item:not(.finance-query-card__actions) .el-form-item__content:has(.el-date-editor--daterange, .el-date-editor--datetimerange, .el-date-editor--monthrange, .el-date-editor--yearrange)),
+.finance-query-card__advanced :deep(.el-form-item .el-form-item__content:has(.el-date-editor--daterange, .el-date-editor--datetimerange, .el-date-editor--monthrange, .el-date-editor--yearrange)) {
   --finance-query-control-width: 280px;
 }
 
@@ -265,22 +247,12 @@ const advancedLeave = (element, done) => {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--module-action-gap, 8px);
+  gap: var(--module-action-gap, 12px);
 }
 
 /* Legacy width utilities must not leave short controls inside a full-width field. */
-.finance-query-card__basic
-  :deep(
-    .el-form-item:not(.finance-query-card__actions)
-      .el-form-item__content
-      > :is(.el-input, .el-select, .el-cascader, .el-date-editor, .el-input-number)
-  ),
-.finance-query-card__advanced
-  :deep(
-    .el-form-item
-      .el-form-item__content
-      > :is(.el-input, .el-select, .el-cascader, .el-date-editor, .el-input-number)
-  ) {
+.finance-query-card__basic :deep(.el-form-item:not(.finance-query-card__actions) .el-form-item__content > :is(.el-input, .el-select, .el-cascader, .el-date-editor, .el-input-number)),
+.finance-query-card__advanced :deep(.el-form-item .el-form-item__content > :is(.el-input, .el-select, .el-cascader, .el-date-editor, .el-input-number)) {
   width: 100% !important;
   max-width: 100%;
 }
@@ -306,8 +278,7 @@ const advancedLeave = (element, done) => {
 
 .finance-query-card-expand-enter-active,
 .finance-query-card-expand-leave-active {
-  transition:
-    height 0.22s cubic-bezier(0.2, 0, 0, 1),
+  transition: height 0.22s cubic-bezier(0.2, 0, 0, 1),
     opacity 0.16s ease,
     transform 0.22s cubic-bezier(0.2, 0, 0, 1);
 }
@@ -318,29 +289,17 @@ const advancedLeave = (element, done) => {
   border-top: 1px solid var(--color-border-lighter);
 }
 
-/* Unslop Quiet Chrome: only the primary 查询 button uses solid accent fill in the filter bar;
-   advanced toggle and slot auxiliary buttons (导出 / 更多操作) stay on quiet neutral surfaces. */
-.finance-query-card__actions
-  :deep(.el-button:not(:first-child):not(.is-link):not(.is-text):not(.is-disabled)),
 .advanced-search-btn {
-  --el-button-bg-color: var(--color-bg-base);
-  --el-button-border-color: var(--color-border-base);
-  --el-button-text-color: var(--color-text-regular);
-  --el-button-hover-bg-color: var(--color-bg-hover);
-  --el-button-hover-border-color: var(--color-border-dark, var(--color-primary-light-5));
-  --el-button-hover-text-color: var(--color-text-primary);
-  --theme-button-image: none;
-  --theme-button-hover-image: none;
-  color: var(--color-text-regular);
-  border-color: var(--color-border-base);
-  background-color: var(--color-bg-base);
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-base));
+  background-color: color-mix(in srgb, var(--color-primary) 8%, var(--color-bg-base));
 }
 
 .advanced-search-btn:hover,
 .advanced-search-btn:focus {
-  color: var(--color-text-primary);
-  border-color: var(--color-border-dark, var(--color-primary-light-5));
-  background-color: var(--color-bg-hover);
+  color: var(--color-primary-dark-2, var(--color-primary));
+  border-color: var(--color-primary);
+  background-color: color-mix(in srgb, var(--color-primary) 12%, var(--color-bg-base));
 }
 
 .finance-query-card__toggle-icon {
@@ -358,8 +317,7 @@ const advancedLeave = (element, done) => {
     row-gap: 10px;
   }
 
-  .finance-query-card__basic
-    :deep(.el-form-item:not(.finance-query-card__actions) .el-form-item__content),
+  .finance-query-card__basic :deep(.el-form-item:not(.finance-query-card__actions) .el-form-item__content),
   .finance-query-card__advanced :deep(.el-form-item .el-form-item__content) {
     --finance-query-control-width: 100%;
     flex: 1 1 auto;

@@ -90,4 +90,25 @@ describe('mobile final route permission contracts', () => {
     expect(await state.guard({ ...route, fullPath: route.path })).toBe(true)
     expect(showToast).not.toHaveBeenCalled()
   })
+
+  test('applies dedicated first-article route permissions and blocks unrelated permissions', async () => {
+    expect(state.routes.find(route => route.path === '/quality/first-article').meta.permission).toEqual([
+      'quality:first-article:view',
+      'quality:inspections:view'
+    ])
+    expect(state.routes.find(route => route.path === '/quality/first-article/create').meta.permission).toEqual([
+      'quality:first-article:create',
+      'quality:inspections:create'
+    ])
+
+    state.permissions = ['quality:incoming:view']
+    const detailRoute = state.routes.find(route => route.path === '/quality/first-article/:id')
+    expect(await state.guard({ ...detailRoute, fullPath: '/quality/first-article/9' })).toBe('/')
+    expect(showToast).toHaveBeenCalledWith('您没有权限访问此页面')
+
+    showToast.mockClear()
+    state.permissions = ['quality:inspections:view']
+    expect(await state.guard({ ...detailRoute, fullPath: '/quality/first-article/9' })).toBe(true)
+    expect(showToast).not.toHaveBeenCalled()
+  })
 })

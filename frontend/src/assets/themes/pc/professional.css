@@ -183,8 +183,8 @@
   --z-index-modal: 1050;
   --z-index-popover: 1060;
   --z-index-tooltip: 1070;
-  --theme-button-primary-image: none;
-  --theme-button-primary-hover-image: none;
+  --theme-button-primary-image: linear-gradient(180deg, var(--color-primary), var(--color-primary-hover-fill));
+  --theme-button-primary-hover-image: linear-gradient(180deg, var(--color-primary-hover-fill), var(--color-primary));
   --erp-table-header-image: linear-gradient(180deg, #F8FAFC 0%, #EEF2F7 100%);
   --theme-input-border-color: var(--color-border-dark);
   --theme-input-hover-border-color: var(--color-primary-light-3);

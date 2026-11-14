@@ -609,6 +609,7 @@ module.exports = {
   mergeRequirementRows,
   normalizeOutboundItem,
   normalizeIssueQuantities,
+  toQuantityNumber,
   isProductionOutboundReference,
   STATUS,
   STOCK_SUBQUERY,

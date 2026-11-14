@@ -155,6 +155,25 @@
           >申请换料</VanButton
         >
         <VanButton
+          v-if="canStartTask"
+          v-permission="'production:tasks:update'"
+          type="primary"
+          block
+          round
+          :loading="startLoading"
+          @click="handleStartTask"
+          >{{ task.status === 'paused' ? '恢复生产' : '开始生产' }}</VanButton
+        >
+        <VanButton
+          v-if="canViewProcesses"
+          type="primary"
+          plain
+          block
+          round
+          @click="handleViewProcesses"
+          >查看工序</VanButton
+        >
+        <VanButton
           v-if="task.status === 'in_progress'"
           v-permission="'production:reports:create'"
           type="warning"
@@ -262,6 +281,7 @@
     Cell,
     Picker,
     showToast,
+    showDialog,
     showConfirmDialog
   } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
@@ -277,6 +297,7 @@
   const authStore = useAuthStore()
   const loading = ref(true)
   const issueLoading = ref(false)
+  const startLoading = ref(false)
   const task = ref(null)
   const taskProgress = computed(() => getProductionTaskProgress(task.value))
   let disposed = false
@@ -296,6 +317,14 @@
   )
   const isRunningTask = computed(() =>
     ['material_issued', 'material_partial_issued', 'in_progress'].includes(task.value?.status)
+  )
+  const canStartTask = computed(() =>
+    authStore.hasPermission('production:tasks:update') &&
+    ['material_issued', 'material_partial_issued', 'paused'].includes(task.value?.status)
+  )
+  const canViewProcesses = computed(() =>
+    (authStore.hasPermission('production:process:view') || authStore.hasPermission('production:tasks:view')) &&
+    ['material_issued', 'material_partial_issued', 'in_progress', 'paused', 'inspection', 'warehousing', 'completed'].includes(task.value?.status)
   )
   const canShowIssue = computed(() => {
     const s = task.value?.status
@@ -317,7 +346,10 @@
       s === 'allocated' ||
       s === 'preparing' ||
       s === 'in_progress' ||
+      s === 'paused' ||
       canShowIssue.value ||
+      canStartTask.value ||
+      canViewProcesses.value ||
       (canApplyMaterial.value && isRunningTask.value)
     )
   })
@@ -377,6 +409,43 @@
     } finally {
       if (!disposed && revision === detailRevision) loading.value = false
     }
+  }
+
+  const handleStartTask = async () => {
+    if (!canStartTask.value || !task.value || startLoading.value) return
+    const isPaused = task.value.status === 'paused'
+    startLoading.value = true
+    try {
+      const response = await productionApi.startProductionTask(task.value.id)
+      const data = extractApiData(response, {})
+      const warnings = response?.warnings || response?.data?.warnings || data?.warnings || []
+      if (Array.isArray(warnings) && warnings.length > 0) {
+        await showDialog({
+          title: isPaused ? '任务已恢复生产' : '任务已开始',
+          message: warnings.join('\n'),
+          confirmButtonText: '知道了'
+        })
+      } else {
+        showToast(isPaused ? '任务已恢复生产' : '任务已开始')
+      }
+      await loadTaskDetail()
+    } catch (error) {
+      showToast({
+        message: getApiErrorMessage(error, isPaused ? '恢复生产失败' : '开始任务失败'),
+        duration: 5000
+      })
+    } finally {
+      startLoading.value = false
+    }
+  }
+
+  const handleViewProcesses = () => {
+    if (!task.value) return
+    const keyword = task.value.code || task.value.taskCode || ''
+    router.push({
+      path: '/production/processes',
+      query: keyword ? { keyword } : {}
+    })
   }
 
   // 生产报工
@@ -744,7 +813,7 @@
   }
   .hero-title {
     font-size: 1.0625rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
@@ -754,13 +823,13 @@
     font-size: 0.75rem;
     color: var(--text-tertiary);
     margin-top: 2px;
-    font-family: var(--font-mono);
+    font-family: var(--font-ui);
   }
   .hero-status {
-    padding: 4px 10px;
-    border-radius: 4px;
+    padding: 4px 12px;
+    border-radius: 12px;
     font-size: 0.6875rem;
-    font-weight: 600;
+    font-weight: 700;
     flex-shrink: 0;
     &.st-pending {
       background: rgba(148, 163, 184, 0.12);
@@ -806,10 +875,9 @@
   }
   .progress-value {
     font-size: 1.125rem;
-    font-weight: 600;
+    font-weight: 800;
     color: var(--text-primary);
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+    font-family: var(--font-ui);
   }
   .progress-bar {
     height: 8px;
@@ -820,18 +888,18 @@
   .progress-fill {
     height: 100%;
     border-radius: 4px;
-    transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: width 0.5s;
     &.fill-green {
-      background: var(--color-success);
+      background: linear-gradient(90deg, var(--color-success), var(--ds-green-strong));
     }
     &.fill-blue {
-      background: var(--color-primary);
+      background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
     }
     &.fill-yellow {
-      background: var(--color-warning);
+      background: linear-gradient(90deg, var(--color-warning), var(--color-warning));
     }
     &.fill-low {
-      background: var(--color-danger);
+      background: linear-gradient(90deg, var(--color-danger), var(--color-danger));
     }
   }
   .progress-meta {
@@ -848,7 +916,7 @@
   }
   .section-title {
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
     margin-bottom: 12px;
   }
@@ -871,12 +939,11 @@
     font-weight: 500;
     color: var(--text-primary);
     &.mono {
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
+      font-family: var(--font-ui);
     }
     &.highlight {
       color: var(--module-purple-text);
-      font-weight: 600;
+      font-weight: 700;
     }
   }
   .remark-text {
@@ -897,7 +964,7 @@
   }
   .request-title {
     font-size: 1rem;
-    font-weight: 600;
+    font-weight: 700;
     margin-bottom: 8px;
   }
   .request-actions {

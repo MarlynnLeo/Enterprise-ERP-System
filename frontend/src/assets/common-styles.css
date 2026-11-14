@@ -7,7 +7,7 @@
 
 :root {
   --module-section-gap: 12px;
-  --module-panel-padding: 16px;
+  --module-panel-padding: 14px 16px;
   --module-action-gap: 8px;
 }
 
@@ -52,24 +52,11 @@
   padding: 0 !important;
 }
 
-.module-page:not(.dashboard-page)
-  > :is(
-    .header-card,
-    .search-card,
-    .filter-card,
-    .action-card,
-    .data-card,
-    .table-card,
-    .list-card,
-    .empty-card,
-    .box-card,
-    .history-panel,
-    .statistics-row,
-    .stats-row,
-    .stats-cards,
-    .stat-cards,
-    .stats-grid
-  ) {
+.module-page:not(.dashboard-page) > :is(
+  .header-card, .search-card, .filter-card, .action-card, .data-card, .table-card,
+  .list-card, .empty-card, .box-card, .history-panel,
+  .statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid
+) {
   margin-top: 0 !important;
   margin-bottom: var(--module-section-gap) !important;
 }
@@ -85,24 +72,14 @@
 }
 
 /* Direct tables and component-wrapped tables use the same panel padding. */
-.module-page:not(.dashboard-page)
-  .el-card:is(
-    .data-card,
-    .table-card,
-    .box-card,
-    .list-card,
-    .search-card,
-    .filter-card,
-    .action-card
-  )
-  > .el-card__body {
+.module-page:not(.dashboard-page) .el-card:is(
+  .data-card, .table-card, .box-card, .list-card, .search-card, .filter-card, .action-card
+) > .el-card__body {
   padding: var(--module-panel-padding) !important;
 }
 
 /* Inside a data panel, the query component is a toolbar, not a second card. */
-.module-page:not(.dashboard-page)
-  :is(.data-card, .table-card, .box-card, .history-panel)
-  .el-card.finance-query-card {
+.module-page:not(.dashboard-page) :is(.data-card, .table-card, .box-card, .history-panel) .el-card.finance-query-card {
   margin: 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
@@ -112,17 +89,13 @@
   -webkit-backdrop-filter: none;
 }
 
-.module-page:not(.dashboard-page)
-  :is(.data-card, .table-card, .box-card, .history-panel)
-  .el-card.finance-query-card
-  > .el-card__body {
+.module-page:not(.dashboard-page) :is(.data-card, .table-card, .box-card, .history-panel) .el-card.finance-query-card > .el-card__body {
   padding: 0 !important;
 }
 
-.module-page:not(.dashboard-page)
-  :is(.data-card, .table-card, .box-card)
-  > .el-card__body
-  > :is(.filter-bar, .filter-section, .search-container, .finance-query-card, .el-form--inline),
+.module-page:not(.dashboard-page) :is(.data-card, .table-card, .box-card) > .el-card__body > :is(
+  .filter-bar, .filter-section, .search-container, .finance-query-card, .el-form--inline
+),
 .module-page:not(.dashboard-page) .history-panel > .search-bar {
   margin: 0 0 var(--module-section-gap) !important;
   padding: 0 0 var(--module-section-gap) !important;
@@ -132,11 +105,9 @@
   box-shadow: none !important;
 }
 
-.module-page:not(.dashboard-page)
-  :is(.data-card, .table-card, .box-card)
-  > .el-card__body
-  > :is(.filter-bar, .filter-section, .search-container, .finance-query-card, .el-form--inline)
-  + .el-table {
+.module-page:not(.dashboard-page) :is(.data-card, .table-card, .box-card) > .el-card__body > :is(
+  .filter-bar, .filter-section, .search-container, .finance-query-card, .el-form--inline
+) + .el-table {
   margin-top: 0 !important;
 }
 
@@ -216,10 +187,7 @@
   min-width: 0;
 }
 
-.module-page
-  :is(.page-header-actions, .action-section, .tab-switch-header)
-  > .el-button
-  + .el-button {
+.module-page :is(.page-header-actions, .action-section, .tab-switch-header) > .el-button + .el-button {
   margin-left: 0 !important;
 }
 
@@ -240,7 +208,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 
 .module-page .search-form .el-button + .el-button,
@@ -269,10 +237,8 @@
 
 .module-page .statistics-row .stat-value {
   font-size: 24px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  margin-bottom: 8px;
+  font-weight: 700;
+  margin-bottom: 10px;
 }
 
 .module-page .statistics-row .stat-label {
@@ -364,15 +330,10 @@
 }
 
 /* Legacy wrappers and bare pagers share one footer; only the outer node has spacing. */
-.module-page:not(.dashboard-page)
-  :is(
-    .pagination-container,
-    .pagination-wrapper,
-    .table-pagination,
-    .pagination-bar,
-    .pagination-end,
-    .pagination
-  ),
+.module-page:not(.dashboard-page) :is(
+  .pagination-container, .pagination-wrapper, .table-pagination,
+  .pagination-bar, .pagination-end, .pagination
+),
 .module-page:not(.dashboard-page) .flex-end:has(> .el-pagination),
 .module-page:not(.dashboard-page) :is(.el-card__body, .el-tab-pane) > .el-pagination {
   display: flex;
@@ -413,17 +374,17 @@
 
   /* Several fixed identity columns can cover the entire phone viewport.
      Keep every column reachable through the table's own horizontal scroll. */
-  .business-journal
-    .el-table
-    .el-table__cell:is(.el-table-fixed-column--left, .el-table-fixed-column--right) {
+  .business-journal .el-table .el-table__cell:is(
+    .el-table-fixed-column--left, .el-table-fixed-column--right
+  ) {
     position: static !important;
     left: auto !important;
     right: auto !important;
   }
 
-  .business-journal
-    .el-table
-    .el-table__cell:is(.el-table-fixed-column--left, .el-table-fixed-column--right)::before {
+  .business-journal .el-table .el-table__cell:is(
+    .el-table-fixed-column--left, .el-table-fixed-column--right
+  )::before {
     display: none;
   }
 }
@@ -522,34 +483,14 @@
   background-color: var(--erp-table-fixed-current-bg) !important;
 }
 
-.el-table
-  .el-table__body-wrapper
-  tr:hover:not(.current-row)
-  > td.el-table__cell.el-table-fixed-column--left,
-.el-table
-  .el-table__body-wrapper
-  tr:hover:not(.current-row)
-  > td.el-table__cell.el-table-fixed-column--right,
-.el-table
-  .el-table__body-wrapper
-  tr.hover-row:not(.current-row)
-  > td.el-table__cell.el-table-fixed-column--left,
-.el-table
-  .el-table__body-wrapper
-  tr.hover-row:not(.current-row)
-  > td.el-table__cell.el-table-fixed-column--right,
+.el-table .el-table__body-wrapper tr:hover:not(.current-row) > td.el-table__cell.el-table-fixed-column--left,
+.el-table .el-table__body-wrapper tr:hover:not(.current-row) > td.el-table__cell.el-table-fixed-column--right,
+.el-table .el-table__body-wrapper tr.hover-row:not(.current-row) > td.el-table__cell.el-table-fixed-column--left,
+.el-table .el-table__body-wrapper tr.hover-row:not(.current-row) > td.el-table__cell.el-table-fixed-column--right,
 .el-table .el-table__fixed-body-wrapper tr:hover:not(.current-row) > td.el-table__cell,
 .el-table .el-table__fixed-body-wrapper tr.hover-row:not(.current-row) > td.el-table__cell,
-.el-table
-  .el-table__fixed-right
-  .el-table__fixed-body-wrapper
-  tr:hover:not(.current-row)
-  > td.el-table__cell,
-.el-table
-  .el-table__fixed-right
-  .el-table__fixed-body-wrapper
-  tr.hover-row:not(.current-row)
-  > td.el-table__cell {
+.el-table .el-table__fixed-right .el-table__fixed-body-wrapper tr:hover:not(.current-row) > td.el-table__cell,
+.el-table .el-table__fixed-right .el-table__fixed-body-wrapper tr.hover-row:not(.current-row) > td.el-table__cell {
   background: var(--erp-table-fixed-hover-bg) !important;
   background-color: var(--erp-table-fixed-hover-bg) !important;
 }
@@ -610,8 +551,7 @@
   container: business-list / inline-size;
 }
 
-:is(.module-page, .business-table)
-  :is(.journal-toolbar, .journal-heading, .journal-actions, .journal-selection) {
+:is(.module-page, .business-table) :is(.journal-toolbar, .journal-heading, .journal-actions, .journal-selection) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -621,7 +561,7 @@
 
 /* One flat list toolbar. Its height stays stable as row actions change. */
 :is(.module-page, .business-table) .journal-toolbar {
-  --journal-control-height: max(32px, calc(var(--font-size-xs, 12px) * 1.5 + 16px));
+  --journal-control-height: max(34px, calc(var(--font-size-xs, 12px) * 1.5 + 16px));
   box-sizing: border-box;
   display: var(--journal-toolbar-layout, flex) !important;
   justify-content: flex-start;
@@ -631,9 +571,9 @@
   gap: 12px !important;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   grid-template-rows: repeat(2, var(--journal-control-height));
-  height: var(--journal-toolbar-height, calc(var(--journal-control-height) + 8px)) !important;
-  min-height: var(--journal-toolbar-height, calc(var(--journal-control-height) + 8px)) !important;
-  padding: 4px 0 !important;
+  height: var(--journal-toolbar-height, calc(var(--journal-control-height) + 10px)) !important;
+  min-height: var(--journal-toolbar-height, calc(var(--journal-control-height) + 10px)) !important;
+  padding: 4px 0 5px !important;
   margin-bottom: 8px !important;
   background: var(--color-bg-base) !important;
   border: 0 !important;
@@ -649,7 +589,7 @@
   max-width: 30%;
   flex-direction: row !important;
   flex-wrap: nowrap !important;
-  gap: 8px;
+  gap: 6px;
   padding: 0 !important;
   border: 0 !important;
 }
@@ -665,7 +605,7 @@
   padding: 0;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px !important;
+  gap: 6px !important;
   overflow-x: auto;
   overflow-y: hidden;
   white-space: nowrap;
@@ -673,12 +613,9 @@
 }
 
 :is(.module-page, .business-table) .journal-toolbar > .journal-actions,
-:is(.module-page, .business-table)
-  .journal-toolbar
-  > .journal-actions
-  :is(.journal-actions, .table-actions, .operation-buttons, .operation-btns, .row-actions) {
+:is(.module-page, .business-table) .journal-toolbar > .journal-actions :is(.journal-actions, .table-actions, .operation-buttons, .operation-btns, .row-actions) {
   flex-wrap: nowrap !important;
-  gap: 8px !important;
+  gap: 6px !important;
 }
 
 :is(.module-page, .business-table) .journal-toolbar > .journal-actions > *,
@@ -690,141 +627,63 @@
 :is(.module-page, .business-table) .journal-toolbar .business-table__actions {
   display: inline-flex;
   align-items: center;
-  gap: 8px !important;
+  gap: 6px !important;
   padding-left: 8px;
-  margin-left: 4px;
+  margin-left: 2px;
   border-left: 1px solid var(--color-border-base);
 }
 
-/* Unslop Quiet Chrome Command Button Hierarchy (全站操作按钮四级静默层级：唯一主强调流转、常规编辑中性描边、审核低饱和语义、删除克制警示) */
-:is(
-    :is(.module-page, .business-table) .journal-toolbar .journal-actions,
-    .el-table .operation-column,
-    .table-actions,
-    .operation-buttons,
-    .operation-btns,
-    .operation-column-actions,
-    .row-actions,
-    .app-dialog__record-actions
-  )
-  .el-button:not(.is-link):not(.is-text) {
-  height: 28px !important;
-  padding: 0 12px !important;
-  gap: 4px;
-  font-size: var(--font-size-xs, 12px) !important;
+/* ERP Command Bar Button Hierarchy (四级语义分层：核心流转实心强调、常规编辑浅色描边、审核琥珀、删除克制警示) */
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button:not(.is-link) {
+  height: 26px !important;
+  padding: 0 10px !important;
+  font-size: 12px !important;
   font-weight: 500 !important;
-  border-radius: var(--radius-sm, 6px) !important;
-  box-shadow: none !important;
+  border-radius: var(--radius-sm, 4px) !important;
 }
 
-/* 1. Core Workflow Progression Action (提交 / 提交审核 / 到货 / 发货 / 确认): Single solid accent CTA, no glow */
-:is(
-    :is(.module-page, .business-table) .journal-toolbar .journal-actions,
-    .el-table .operation-column,
-    .table-actions,
-    .operation-buttons,
-    .operation-btns,
-    .operation-column-actions,
-    .row-actions,
-    .app-dialog__record-actions
-  )
-  .el-button--success:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+/* 1. Core Workflow Action (提交 / 提交审核 / 到货 / 确认): Crisp solid primary/emerald CTA */
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--success:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
   --el-button-bg-color: var(--color-primary);
   --el-button-border-color: var(--color-primary);
   --el-button-text-color: var(--color-on-primary);
   --el-button-hover-bg-color: var(--color-primary-hover-fill, var(--color-primary-dark-2));
   --el-button-hover-border-color: var(--color-primary-hover-fill, var(--color-primary-dark-2));
   --el-button-hover-text-color: var(--color-on-primary);
-  --theme-button-image: none;
-  --theme-button-hover-image: none;
-  box-shadow: none !important;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-primary) 20%, transparent);
 }
 
-/* 2. Routine Record Edit / Secondary Action (编辑 / 解锁): Quiet surface with subtle hairline, tinted surface step on hover */
-:is(
-    :is(.module-page, .business-table) .journal-toolbar .business-table__actions,
-    .el-table .operation-column,
-    .table-actions,
-    .operation-buttons,
-    .operation-btns,
-    .operation-column-actions,
-    .row-actions,
-    .app-dialog__record-actions
-  )
-  .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
-  --el-button-bg-color: var(--color-bg-base);
-  --el-button-border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-base));
+/* 2. Routine Record Edit Action (编辑): Soft primary tinted command button, solid on hover */
+:is(.module-page, .business-table) .journal-toolbar .business-table__actions .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+  --el-button-bg-color: var(--color-primary-light-9);
+  --el-button-border-color: color-mix(in srgb, var(--color-primary) 36%, var(--color-border-base));
   --el-button-text-color: var(--color-primary-text, var(--color-primary-dark-2));
-  --el-button-hover-bg-color: var(--color-primary-light-9);
+  --el-button-hover-bg-color: var(--color-primary);
   --el-button-hover-border-color: var(--color-primary);
-  --el-button-hover-text-color: var(--color-primary-text, var(--color-primary-dark-2));
+  --el-button-hover-text-color: var(--color-on-primary);
   --theme-button-image: none;
-  --theme-button-hover-image: none;
 }
 
-:is(
-    :is(.module-page, .business-table) .journal-toolbar .journal-actions,
-    .el-table .operation-column,
-    .table-actions,
-    .operation-buttons,
-    .operation-btns,
-    .operation-column-actions,
-    .row-actions,
-    .app-dialog__record-actions
-  )
-  .el-button--info:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
-  --el-button-bg-color: var(--color-bg-base);
-  --el-button-border-color: var(--color-border-base);
-  --el-button-text-color: var(--color-text-regular);
-  --el-button-hover-bg-color: var(--color-bg-hover);
-  --el-button-hover-border-color: var(--color-border-dark, var(--color-primary-light-5));
-  --el-button-hover-text-color: var(--color-text-primary);
-  --theme-button-image: none;
-  --theme-button-hover-image: none;
-}
-
-/* 3. Approval / Caution Action (审核 / 锁定 / 禁用): Toned semantic surface with hairline */
-:is(
-    :is(.module-page, .business-table) .journal-toolbar .journal-actions,
-    .el-table .operation-column,
-    .table-actions,
-    .operation-buttons,
-    .operation-btns,
-    .operation-column-actions,
-    .row-actions,
-    .app-dialog__record-actions
-  )
-  .el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
-  --el-button-bg-color: color-mix(in srgb, var(--color-warning) 10%, var(--color-bg-base));
-  --el-button-border-color: color-mix(in srgb, var(--color-warning) 32%, var(--color-border-base));
+/* 3. Approval / Caution Action (审核 / 锁定): Soft amber command button, solid on hover */
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+  --el-button-bg-color: var(--color-warning-light);
+  --el-button-border-color: color-mix(in srgb, var(--color-warning) 42%, var(--color-border-base));
   --el-button-text-color: var(--color-warning-text, var(--color-warning-dark));
-  --el-button-hover-bg-color: color-mix(in srgb, var(--color-warning) 18%, var(--color-bg-base));
+  --el-button-hover-bg-color: var(--color-warning);
   --el-button-hover-border-color: var(--color-warning);
-  --el-button-hover-text-color: var(--color-warning-text, var(--color-warning-dark));
+  --el-button-hover-text-color: var(--color-on-warning);
   --theme-button-image: none;
-  --theme-button-hover-image: none;
 }
 
-/* 4. Destructive Action (删除 / 作废 / 驳回): Restrained neutral surface with danger hairline, soft tint on hover */
-:is(
-    :is(.module-page, .business-table) .journal-toolbar .journal-actions,
-    .el-table .operation-column,
-    .table-actions,
-    .operation-buttons,
-    .operation-btns,
-    .operation-column-actions,
-    .row-actions,
-    .app-dialog__record-actions
-  )
-  .el-button--danger:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+/* 4. Destructive Action (删除 / 作废): Restrained outline danger command button, solid red on hover */
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--danger:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
   --el-button-bg-color: var(--color-bg-base);
-  --el-button-border-color: color-mix(in srgb, var(--color-danger) 28%, var(--color-border-base));
+  --el-button-border-color: color-mix(in srgb, var(--color-danger) 34%, var(--color-border-base));
   --el-button-text-color: var(--color-danger-text, var(--color-danger));
-  --el-button-hover-bg-color: color-mix(in srgb, var(--color-danger) 12%, var(--color-bg-base));
+  --el-button-hover-bg-color: var(--color-danger);
   --el-button-hover-border-color: var(--color-danger);
-  --el-button-hover-text-color: var(--color-danger-text, var(--color-danger));
+  --el-button-hover-text-color: var(--color-on-danger);
   --theme-button-image: none;
-  --theme-button-hover-image: none;
 }
 
 :is(.module-page, .business-table) .journal-heading strong {
@@ -866,17 +725,16 @@
   text-overflow: ellipsis;
 }
 
-:is(.module-page, .business-table)
-  :is(.journal-hint, .journal-selection, .journal-pagination-note) {
+:is(.module-page, .business-table) :is(.journal-hint, .journal-selection, .journal-pagination-note) {
   font-size: var(--font-size-xs, 12px);
   color: var(--color-text-secondary);
 }
 
 :is(.module-page, .business-table) .journal-selection {
   box-sizing: border-box;
-  height: max(40px, calc(var(--font-size-xs, 12px) * 1.5 + 22px)) !important;
-  min-height: max(40px, calc(var(--font-size-xs, 12px) * 1.5 + 22px)) !important;
-  padding: 4px 12px !important;
+  height: max(42px, calc(var(--font-size-xs, 12px) * 1.5 + 24px)) !important;
+  min-height: max(42px, calc(var(--font-size-xs, 12px) * 1.5 + 24px)) !important;
+  padding: 4px 10px !important;
   flex-wrap: nowrap !important;
   overflow-x: auto;
   overflow-y: hidden;
@@ -906,10 +764,7 @@
   border-radius: 0 !important;
 }
 
-:is(.module-page, .business-table)
-  .journal-toolbar
-  > .journal-selection
-  > :is(.business-table__selection-label, .business-table__checked-label) {
+:is(.module-page, .business-table) .journal-toolbar > .journal-selection > :is(.business-table__selection-label, .business-table__checked-label) {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -917,15 +772,12 @@
 }
 
 /* Rich record summaries remain readable by keyboard and horizontal scroll. */
-:is(.module-page, .business-table) .journal-toolbar > .journal-selection[tabindex='0'] {
+:is(.module-page, .business-table) .journal-toolbar > .journal-selection[tabindex="0"] {
   overflow-x: auto;
   overflow-y: hidden;
 }
 
-:is(.module-page, .business-table)
-  .journal-selection
-  :is(.business-table__selection-label, .business-table__checked-label)
-  strong {
+:is(.module-page, .business-table) .journal-selection :is(.business-table__selection-label, .business-table__checked-label) strong {
   color: var(--color-primary-text, var(--color-primary));
   font-weight: 600;
 }
@@ -942,11 +794,9 @@
 }
 
 :is(.module-page, .business-table) .journal-actions,
-:is(.module-page, .business-table)
-  .journal-actions
-  :is(.table-actions, .operation-buttons, .operation-btns, .row-actions) {
+:is(.module-page, .business-table) .journal-actions :is(.table-actions, .operation-buttons, .operation-btns, .row-actions) {
   flex-wrap: wrap !important;
-  gap: 8px !important;
+  gap: 6px !important;
 }
 
 :is(.module-page, .business-table) .journal-actions .el-button,
@@ -983,27 +833,16 @@
   cursor: pointer;
 }
 
-:is(.module-page, .business-table)
-  .journal-table.el-table
-  .el-table__body
-  tr.current-row
-  > td.el-table__cell {
+:is(.module-page, .business-table) .journal-table.el-table .el-table__body tr.current-row > td.el-table__cell {
   background: var(--erp-table-fixed-current-bg, var(--color-primary-light-9)) !important;
   color: var(--color-text-primary) !important;
 }
 
-:is(.module-page, .business-table)
-  .journal-table.el-table
-  .el-table__body
-  tr.current-row
-  > td.el-table__cell:first-child {
+:is(.module-page, .business-table) .journal-table.el-table .el-table__body tr.current-row > td.el-table__cell:first-child {
   box-shadow: inset 3px 0 0 var(--color-primary) !important;
 }
 
-:is(.module-page, .business-table)
-  .journal-table.el-table
-  tr.current-row
-  :is(.el-link, .el-button.is-link, .el-button.is-text) {
+:is(.module-page, .business-table) .journal-table.el-table tr.current-row :is(.el-link, .el-button.is-link, .el-button.is-text) {
   color: var(--color-primary-text, var(--color-primary)) !important;
 }
 
@@ -1031,9 +870,7 @@
     gap: 6px;
   }
 
-  :is(.module-page, .business-table)
-    .journal-toolbar:not(:has(> .journal-selection))
-    > .journal-heading {
+  :is(.module-page, .business-table) .journal-toolbar:not(:has(> .journal-selection)) > .journal-heading {
     grid-column: 1 / -1;
   }
 }
@@ -1057,9 +894,7 @@
     gap: 6px;
   }
 
-  :is(.module-page, .business-table)
-    .journal-toolbar:not(:has(> .journal-selection))
-    > .journal-heading {
+  :is(.module-page, .business-table) .journal-toolbar:not(:has(> .journal-selection)) > .journal-heading {
     grid-column: 1 / -1;
   }
 }
@@ -1081,7 +916,7 @@
 }
 
 .module-page .el-table .el-button + .el-button {
-  margin-left: 8px;
+  margin-left: 6px;
 }
 
 /* 全局表格单元格不换行 — 超出内容显示省略号，配合 show-overflow-tooltip 悬浮查看 */
@@ -1113,7 +948,7 @@
   justify-content: flex-start;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   white-space: nowrap;
   /* 操作列按钮不可被全局 ellipsis 裁切，否则 fixed 列上点击无响应 */
@@ -1139,7 +974,7 @@
 .el-table .operation-column .cell > .flex-wrap,
 .el-table .operation-column .cell > .row-actions {
   flex-wrap: nowrap !important;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -1148,7 +983,7 @@
   align-items: center;
   justify-content: flex-start;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   white-space: nowrap;
 }

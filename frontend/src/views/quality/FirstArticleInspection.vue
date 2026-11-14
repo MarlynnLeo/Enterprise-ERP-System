@@ -94,7 +94,8 @@
 
             <el-button v-permission="'quality:inspections:update'" v-if="row.firstArticleResult === 'pending'" size="small" type="primary" @click="handleInspect(row)">检验</el-button>
             <el-button v-permission="'quality:inspections:update'" v-if="row.firstArticleResult === 'failed'" size="small" type="warning" @click="handleReinspect(row)">重检</el-button>
-            <el-button v-permission="'quality:inspections:view'" v-if="row.firstArticleResult === 'passed'" size="small" type="success" @click="handlePrint(row)">打印</el-button>
+            <el-button v-permission="'quality:inspections:update'" v-if="row.firstArticleResult === 'conditional' && !row.productionCanContinue" size="small" type="warning" @click="handleReinspect(row)">放行/重检</el-button>
+            <el-button v-permission="'quality:inspections:view'" v-if="row.firstArticleResult === 'passed' || (row.firstArticleResult === 'conditional' && row.productionCanContinue)" size="small" type="success" @click="handlePrint(row)">打印</el-button>
           </template>
       </BusinessTable>
 

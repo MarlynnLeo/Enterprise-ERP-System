@@ -16,7 +16,7 @@ class PasswordSecurity {
   }
 
   /**
-   * 验证密码强度（保持允许简单非空密码，同时拦截超出 bcrypt 72 字节上限的输入）
+   * 验证密码强度（已解除所有复杂度限制，允许任意非空密码）
    */
   validatePasswordStrength(password) {
     if (typeof password !== 'string') {
@@ -30,14 +30,6 @@ class PasswordSecurity {
       return {
         isValid: false,
         errors: ['密码不能为空'],
-        strength: { level: 'weak', score: 0, text: '弱' },
-      };
-    }
-    const maxBcryptBytes = this.config.maxBcryptBytes || 72;
-    if (Buffer.byteLength(password, 'utf8') > maxBcryptBytes) {
-      return {
-        isValid: false,
-        errors: [`密码长度不能超过 ${maxBcryptBytes} 字节`],
         strength: { level: 'weak', score: 0, text: '弱' },
       };
     }
@@ -81,11 +73,7 @@ class PasswordSecurity {
    * 加密密码
    */
   async hashPassword(password) {
-    // 密码强度验证已禁用 - 允许任意非空密码包括 123456，但拒绝超出 bcrypt 72 字节静默截断长度的输入
-    const maxBcryptBytes = this.config.maxBcryptBytes || 72;
-    if (typeof password !== 'string' || Buffer.byteLength(password, 'utf8') > maxBcryptBytes) {
-      throw new Error(`密码长度不能超过 ${maxBcryptBytes} 字节`);
-    }
+    // 密码强度验证已禁用 - 允许任意密码包括 123456
     const saltRounds = 12;
     return await bcrypt.hash(password, saltRounds);
   }

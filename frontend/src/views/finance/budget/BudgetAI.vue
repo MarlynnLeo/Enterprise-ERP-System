@@ -166,25 +166,25 @@
         <div v-if="anomalies && !loading.anomalies && !anomalies.aiSummary">
           <el-row :gutter="20" class="summary-row">
             <el-col :span="6">
-              <el-card shadow="hover" class="stat-card">
+              <el-card shadow="hover" class="stat-card gradient-blue">
                 <div class="stat-label">平均执行率</div>
                 <div class="stat-value">{{ anomalies.statistics?.meanExecutionRate || 0 }}%</div>
               </el-card>
             </el-col>
             <el-col :span="6">
-              <el-card shadow="hover" class="stat-card">
+              <el-card shadow="hover" class="stat-card gradient-red">
                 <div class="stat-label">风险评分</div>
-                <div class="stat-value text-red">{{ anomalies.riskScore || 0 }}<small>/100</small></div>
+                <div class="stat-value">{{ anomalies.riskScore || 0 }}<small>/100</small></div>
               </el-card>
             </el-col>
             <el-col :span="6">
-              <el-card shadow="hover" class="stat-card">
+              <el-card shadow="hover" class="stat-card gradient-orange">
                 <div class="stat-label">发现异常</div>
-                <div class="stat-value text-amber">{{ anomalies.summary?.total || 0 }} <small>项</small></div>
+                <div class="stat-value">{{ anomalies.summary?.total || 0 }} <small>项</small></div>
               </el-card>
             </el-col>
             <el-col :span="6">
-              <el-card shadow="hover" class="stat-card">
+              <el-card shadow="hover" class="stat-card gradient-purple">
                 <div class="stat-label">严重问题</div>
                 <div class="stat-value text-red">{{ anomalies.summary?.critical || 0 }} <small>项</small></div>
               </el-card>
@@ -220,7 +220,7 @@
               <el-table-column label="执行率" width="85">
                 <template #default="{ row }">
                   <span
-                    class="font-weight-600 font-mono-num"
+                    class="font-weight-700"
                     :class="row.executionRate > 100 ? 'text-danger' : row.executionRate < 20 ? 'text-warning' : 'text-success'"
                   >{{ row.executionRate }}%</span>
                 </template>
@@ -272,19 +272,19 @@
               </el-card>
             </el-col>
             <el-col :span="6">
-              <el-card shadow="hover" class="stat-card">
+              <el-card shadow="hover" class="stat-card gradient-green">
                 <div class="stat-label">可调配资金</div>
-                <div class="stat-value text-green">{{ formatMoney(optimization.transferableAmount) }}</div>
+                <div class="stat-value">{{ formatMoney(optimization.transferableAmount) }}</div>
               </el-card>
             </el-col>
             <el-col :span="6">
-              <el-card shadow="hover" class="stat-card">
+              <el-card shadow="hover" class="stat-card gradient-red">
                 <div class="stat-label">资金缺口</div>
-                <div class="stat-value text-red">{{ formatMoney(optimization.shortfallAmount) }}</div>
+                <div class="stat-value">{{ formatMoney(optimization.shortfallAmount) }}</div>
               </el-card>
             </el-col>
             <el-col :span="6">
-              <el-card shadow="hover" class="stat-card">
+              <el-card shadow="hover" class="stat-card gradient-blue">
                 <div class="stat-label">整体执行率</div>
                 <div class="stat-value">{{ optimization.summary?.overallRate || 0 }}%</div>
                 <div class="ai-model-tag"><el-icon class="icon-mid-sm"><Cpu /></el-icon> {{ optimization.aiModel }}</div>
@@ -370,21 +370,21 @@
 
         <div v-if="comparison && !loading.comparison">
           <el-row :gutter="20" class="summary-row">
-            <el-col :span="6"><el-card shadow="hover" class="stat-card">
+            <el-col :span="6"><el-card shadow="hover" class="stat-card gradient-blue">
               <div class="stat-label">{{ cmpYear1 }}年总预算</div>
               <div class="stat-value-sm">{{ formatMoney(comparison.summary?.year1TotalBudget) }}</div>
             </el-card></el-col>
-            <el-col :span="6"><el-card shadow="hover" class="stat-card">
+            <el-col :span="6"><el-card shadow="hover" class="stat-card gradient-purple">
               <div class="stat-label">{{ cmpYear2 }}年总预算</div>
               <div class="stat-value-sm">{{ formatMoney(comparison.summary?.year2TotalBudget) }}</div>
             </el-card></el-col>
-            <el-col :span="6"><el-card shadow="hover" class="stat-card">
+            <el-col :span="6"><el-card shadow="hover" class="stat-card gradient-green">
               <div class="stat-label">对比科目数</div>
-              <div class="stat-value text-green">{{ comparison.summary?.totalAccounts || 0 }} <small>个</small></div>
+              <div class="stat-value">{{ comparison.summary?.totalAccounts || 0 }} <small>个</small></div>
             </el-card></el-col>
-            <el-col :span="6"><el-card shadow="hover" class="stat-card">
+            <el-col :span="6"><el-card shadow="hover" class="stat-card gradient-orange">
               <div class="stat-label">关键变化</div>
-              <div class="stat-value text-amber">{{ comparison.keyChanges?.length || 0 }} <small>项</small></div>
+              <div class="stat-value">{{ comparison.keyChanges?.length || 0 }} <small>项</small></div>
             </el-card></el-col>
           </el-row>
 
@@ -1059,24 +1059,24 @@ onBeforeUnmount(() => {
 /* ===== 统计卡片 ===== */
 .summary-row { margin-bottom: 16px; }
 .summary-row :deep(.el-col) { display: flex; }
-.stat-card { text-align: center; padding: 16px; transition: border-color .2s var(--transition-timing), background-color .2s var(--transition-timing); width: 100%; box-shadow: none; display: flex; flex-direction: column; justify-content: center; min-height: 112px; }
-.stat-card:hover { box-shadow: none; transform: none; background: var(--color-bg-section); }
+.stat-card { text-align: center; padding: 16px; transition: border-color .2s ease, background-color .2s ease; width: 100%; box-shadow: 0 2px 12px 0 color-mix(in srgb, var(--ds-black) 5%, transparent); display: flex; flex-direction: column; justify-content: center; min-height: 110px; }
+.stat-card:hover { box-shadow: 0 2px 12px 0 color-mix(in srgb, var(--ds-black) 5%, transparent); transform: none; background: var(--color-bg-section); }
 .stat-label { font-size: 13px; color: var(--color-text-secondary); margin-bottom: 8px; }
-.stat-value { font-size: 24px; font-weight: 600; font-family: var(--font-mono); font-variant-numeric: tabular-nums lining-nums; color: var(--color-text-primary); }
-.stat-value small { font-size: 14px; font-weight: 400; color: var(--color-text-secondary); margin-left: 4px; }
-.stat-value-sm { font-size: 16px; font-weight: 600; font-family: var(--font-mono); color: var(--color-text-primary); }
-.ai-model-tag { font-size: 12px; font-family: var(--font-mono); color: var(--color-text-secondary); margin-top: 4px; }
+.stat-value { font-size: 24px; font-weight: 700; color: var(--color-text-primary); }
+.stat-value small { font-size: 14px; font-weight: 400; color: var(--color-text-secondary); margin-left: 2px; }
+.stat-value-sm { font-size: 16px; font-weight: 600; color: var(--color-text-primary); }
+.ai-model-tag { font-size: 12px; color: var(--color-text-secondary); margin-top: 4px; }
 
-/* ===== 指标语义强调（统一纸张边框，仅用文本语义色区分） ===== */
-.gradient-blue,
-.gradient-purple,
-.gradient-green,
-.gradient-orange,
-.gradient-red { border-top: 1px solid var(--color-border-base); }
+/* ===== 渐变卡片 ===== */
+.gradient-blue { border-top: 3px solid var(--color-primary); }
 .gradient-blue .stat-value { color: var(--color-primary); }
+.gradient-purple { border-top: 3px solid var(--color-info); }
 .gradient-purple .stat-value { color: var(--color-info); }
+.gradient-green { border-top: 3px solid var(--color-success); }
 .gradient-green .stat-value { color: var(--color-success); }
+.gradient-orange { border-top: 3px solid var(--color-warning); }
 .gradient-orange .stat-value { color: var(--color-warning); }
+.gradient-red { border-top: 3px solid var(--color-danger); }
 .gradient-red .stat-value { color: var(--color-danger); }
 
 /* ===== 颜色工具 ===== */
@@ -1089,53 +1089,69 @@ onBeforeUnmount(() => {
 .ai-alert { margin-top: 12px; margin-bottom: 4px; border-radius: 8px; }
 .ai-alert :deep(.el-alert__description) { font-size: 14px; line-height: 1.8; white-space: pre-wrap; }
 
-/* ===== AI 思考状态（暖调纸张静态工程风） ===== */
+/* ===== AI 思考动画（浅色科技风） ===== */
 .ai-thinking {
   display: flex; align-items: center; justify-content: center;
-  flex-direction: column; padding: 48px 20px;
-  border-radius: 12px;
-  background: var(--color-bg-section);
-  border: 1px solid var(--color-border-base);
+  flex-direction: column; padding: 50px 20px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--ds-blue-bg) 0%, var(--ds-blue-bg) 50%, var(--ds-blue-bg) 100%);
+  border: 1px solid var(--color-primary-light-8);
   min-height: 240px;
-  gap: 24px;
+  gap: 28px;
 }
 
-/* 静态进度指示器 */
+/* 雷达环 */
 .ai-radar-wrap {
-  position: relative; width: 64px; height: 64px;
+  position: relative; width: 100px; height: 100px;
   display: flex; align-items: center; justify-content: center;
 }
 .ai-radar-ring {
   position: absolute; inset: 0;
   border-radius: 50%;
-  border: 2px solid var(--color-border-darker);
+  border: 2px solid color-mix(in srgb, var(--color-primary) 15%, transparent);
+  animation: radar-spin 6s linear infinite;
 }
 .ai-radar-ring::before {
-  content: none;
+  content: ''; position: absolute;
+  top: -2px; left: 50%; width: 8px; height: 8px;
+  background: var(--color-primary); border-radius: 50%;
+  transform: translateX(-50%);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--color-primary) 60%, transparent);
 }
 .ai-radar-ring-2 {
-  inset: 8px;
-  border-color: var(--color-border-base);
+  inset: 10px;
+  border-color: color-mix(in srgb, var(--color-primary) 25%, transparent);
+  animation-direction: reverse;
+  animation-duration: 4s;
 }
 .ai-radar-ring-2::before {
-  content: none;
+  background: var(--color-success);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--color-success) 60%, transparent);
 }
+@keyframes radar-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
-/* 扫描扇形（精简为透明，避免霓虹渐变旋转） */
+/* 扫描扇形 */
 .ai-radar-sweep {
-  display: none;
+  position: absolute; inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0deg, color-mix(in srgb, var(--color-primary) 12%, transparent) 60deg, transparent 120deg);
+  animation: radar-spin 3s linear infinite;
 }
 
 /* 中心核心 */
 .ai-radar-core {
-  width: 40px; height: 40px; border-radius: 50%;
+  width: 44px; height: 44px; border-radius: 50%;
   background: var(--color-bg-base);
-  border: 1px solid var(--color-border-base);
   display: flex; align-items: center; justify-content: center;
-  box-shadow: none;
+  box-shadow: 0 2px 16px color-mix(in srgb, var(--color-primary) 20%, transparent);
   z-index: 2;
+  animation: core-breathe 2s ease-in-out infinite;
 }
 .ai-radar-icon { display: flex; align-items: center; justify-content: center; }
+@keyframes core-breathe {
+  0%, 100% { box-shadow: 0 2px 16px color-mix(in srgb, var(--color-primary) 20%, transparent); }
+  50% { box-shadow: 0 2px 24px color-mix(in srgb, var(--color-primary) 40%, transparent), 0 0 40px color-mix(in srgb, var(--color-primary) 10%, transparent); }
+}
 
 /* 文字区 */
 .ai-thinking-info {
@@ -1143,6 +1159,7 @@ onBeforeUnmount(() => {
 }
 .ai-thinking-title {
   font-size: 16px; font-weight: 600; color: var(--color-text-primary);
+  letter-spacing: 0.5px;
 }
 .ai-thinking-sub {
   font-size: 13px; color: var(--color-text-secondary);
@@ -1150,14 +1167,14 @@ onBeforeUnmount(() => {
 
 /* 进度条 */
 .ai-progress-bar {
-  width: 200px; height: 4px; border-radius: 4px;
-  background: var(--color-border-light);
+  width: 200px; height: 3px; border-radius: 3px;
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
   margin-top: 4px; overflow: hidden;
 }
 .ai-progress-fill {
-  width: 40%; height: 100%; border-radius: 4px;
-  background: var(--color-primary);
-  animation: progress-slide 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  width: 40%; height: 100%; border-radius: 3px;
+  background: linear-gradient(90deg, var(--color-primary), var(--color-success));
+  animation: progress-slide 2s ease-in-out infinite;
 }
 @keyframes progress-slide {
   0% { width: 20%; margin-left: 0; }

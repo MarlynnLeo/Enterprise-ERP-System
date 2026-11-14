@@ -28,8 +28,6 @@ const mutations = require('./AIBusinessMutationService');
 const PREVIEW_TTL_MS = 15 * 60 * 1000;
 const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const TOKEN_PATTERN = /^[a-f0-9]{64}$/i;
-const AI_OPERATION_COLUMNS =
-  'id, user_id, auth_version, scope_hash, tool_name, args_json, snapshot_json, snapshot_hash, preview_json, confirmation_token, status, response_json, expires_at, created_at, completed_at';
 
 function definition(name) {
   const registry = require('./AIAgentService').TOOLS;
@@ -187,7 +185,7 @@ async function loadOperation(connection, id, request) {
   // an in-flight confirmation or session change releases that user lock.
   const actorContext = await lockActor(connection, actor);
   const [rows] = await connection.query(
-    `SELECT ${AI_OPERATION_COLUMNS}, UNIX_TIMESTAMP(expires_at) AS expires_epoch
+    `SELECT *, UNIX_TIMESTAMP(expires_at) AS expires_epoch
      FROM ai_operations WHERE id = ? AND user_id = ? FOR UPDATE`,
     [id, actor.id]
   );

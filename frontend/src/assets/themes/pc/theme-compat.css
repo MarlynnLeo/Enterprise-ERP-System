@@ -715,8 +715,8 @@
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-primary) 70%, var(--color-primary));
   --el-button-disabled-bg-color: color-mix(in srgb, var(--color-primary) 50%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
-  --theme-button-image: var(--theme-button-primary-image, none);
-  --theme-button-hover-image: var(--theme-button-primary-hover-image, none);
+  --theme-button-image: var(--theme-button-primary-image, linear-gradient(135deg, var(--color-primary), var(--color-primary-hover-fill)));
+  --theme-button-hover-image: var(--theme-button-primary-hover-image, linear-gradient(135deg, var(--color-primary-hover-fill), var(--color-primary)));
   --theme-button-active-image: none;
 }
 
@@ -755,8 +755,8 @@
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-success) 70%, var(--color-success));
   --el-button-disabled-bg-color: color-mix(in srgb, var(--color-success) 50%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
-  --theme-button-image: var(--theme-button-success-image, none);
-  --theme-button-hover-image: var(--theme-button-success-hover-image, none);
+  --theme-button-image: var(--theme-button-success-image, linear-gradient(135deg, var(--color-success), var(--color-success-hover-fill)));
+  --theme-button-hover-image: var(--theme-button-success-hover-image, linear-gradient(135deg, var(--color-success-hover-fill), var(--color-success)));
   --theme-button-active-image: none;
 }
 
@@ -795,8 +795,8 @@
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-warning) 70%, var(--color-warning));
   --el-button-disabled-bg-color: color-mix(in srgb, var(--color-warning) 50%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
-  --theme-button-image: var(--theme-button-warning-image, none);
-  --theme-button-hover-image: var(--theme-button-warning-hover-image, none);
+  --theme-button-image: var(--theme-button-warning-image, linear-gradient(135deg, var(--color-warning), var(--color-warning-hover-fill)));
+  --theme-button-hover-image: var(--theme-button-warning-hover-image, linear-gradient(135deg, var(--color-warning-hover-fill), var(--color-warning)));
   --theme-button-active-image: none;
 }
 
@@ -835,8 +835,8 @@
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-danger) 70%, var(--color-danger));
   --el-button-disabled-bg-color: color-mix(in srgb, var(--color-danger) 50%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
-  --theme-button-image: var(--theme-button-danger-image, none);
-  --theme-button-hover-image: var(--theme-button-danger-hover-image, none);
+  --theme-button-image: var(--theme-button-danger-image, linear-gradient(135deg, var(--color-danger), var(--color-danger-hover-fill)));
+  --theme-button-hover-image: var(--theme-button-danger-hover-image, linear-gradient(135deg, var(--color-danger-hover-fill), var(--color-danger)));
   --theme-button-active-image: none;
 }
 
@@ -875,8 +875,8 @@
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-info) 70%, var(--color-info));
   --el-button-disabled-bg-color: color-mix(in srgb, var(--color-info) 50%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
-  --theme-button-image: var(--theme-button-info-image, none);
-  --theme-button-hover-image: var(--theme-button-info-hover-image, none);
+  --theme-button-image: var(--theme-button-info-image, linear-gradient(135deg, var(--color-info), var(--color-info-hover-fill)));
+  --theme-button-hover-image: var(--theme-button-info-hover-image, linear-gradient(135deg, var(--color-info-hover-fill), var(--color-info)));
   --theme-button-active-image: none;
 }
 
@@ -923,14 +923,14 @@
 
 [data-theme] .el-dialog .el-dialog__header,
 [data-theme] .el-dialog__header {
-  background: var(--theme-dialog-header-bg);
-  border-bottom: 1px solid var(--color-border-lighter);
+  background: var(--theme-dialog-header-bg) !important;
+  border-bottom: 1px solid var(--color-border-lighter) !important;
 }
 
 [data-theme] .el-dialog .el-dialog__footer,
 [data-theme] .el-dialog__footer {
-  background: var(--theme-dialog-footer-bg);
-  border-top: 1px solid var(--color-border-lighter);
+  background: var(--theme-dialog-footer-bg) !important;
+  border-top: 1px solid var(--color-border-lighter) !important;
 }
 
 [data-theme] .el-table__empty-block,
@@ -1204,10 +1204,7 @@
 /* ======================================================
    el-dialog / el-drawer / el-popover — 暗色主题兜底
    ====================================================== */
-[data-theme] .el-dialog {
-  color: var(--color-text-primary);
-}
-
+[data-theme] .el-dialog,
 [data-theme] .el-drawer {
   background-color: var(--color-bg-section);
   color: var(--color-text-primary);

@@ -15,6 +15,15 @@ export const codingRuleApi = {
   resetSequence: (data) => api.post('/enhanced/coding-rules/reset-sequence', data),
 }
 
+// 单据关联
+export const docLinkApi = {
+  getLinks: (businessType, businessId) => api.get('/enhanced/document-links', { params: { businessType, businessId } }),
+  getFullChain: (businessType, businessId) => api.get('/enhanced/document-links/chain', { params: { businessType, businessId } }),
+  getTypeLabels: () => api.get('/enhanced/document-links/types'),
+  create: (data) => api.post('/enhanced/document-links', data),
+  delete: (id) => api.delete(`/enhanced/document-links/${id}`),
+}
+
 // 汇率
 export const exchangeRateApi = {
   getList: (params) => api.get('/enhanced/exchange-rates', { params }),

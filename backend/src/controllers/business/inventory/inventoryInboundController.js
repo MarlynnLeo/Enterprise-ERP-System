@@ -23,7 +23,6 @@ const STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity)
 const InboundTransactionService = require('../../../services/business/InboundTransactionService');
 const ProductionReturnService = require('../../../services/business/ProductionReturnService');
 const { getRequestActorLabel } = require('../../../utils/userUtils');
-const { INVENTORY_INBOUND_ITEM_COLUMNS } = require('../../../utils/inventory/inventorySqlColumns');
 const { inventoryInboundMap } = require('../../../utils/inventory/inventoryFieldMap');
 const BusinessError = require('../../../utils/BusinessError');
 
@@ -864,6 +863,7 @@ const createInboundFromQuality = async (req, res) => {
         // ✅ 使用合格数量而不是检验数量
         const inspectionQuantity =
           inspectionInfo[0].qualified_quantity || inspectionInfo[0].quantity || 0;
+        const _inspectionUnit = inspectionInfo[0].unit || '';
 
         // 如果是成品检验，直接使用product_id作为物料ID
         if (inspectionType === 'final' && productId) {
@@ -1151,7 +1151,7 @@ const updateInboundStatus = async (req, res) => {
         InboundTransactionService.assertStandaloneInboundAccountingSource(inboundData[0]);
         if (['production', 'production_return'].includes(inboundData[0].inbound_type)) {
           const [items] = await connection.execute(
-            `SELECT ${INVENTORY_INBOUND_ITEM_COLUMNS} FROM inventory_inbound_items WHERE inbound_id = ?`,
+            'SELECT * FROM inventory_inbound_items WHERE inbound_id = ?',
             [id]
           );
           await InboundTransactionService.validateProductionSource(

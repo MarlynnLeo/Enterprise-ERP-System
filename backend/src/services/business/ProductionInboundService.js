@@ -205,15 +205,7 @@ class ProductionInboundService {
   static async createDraftFromFinalConcession(connection, params = {}) {
     if (!connection) throw new Error('成品让步入库必须在事务中调用');
     const [[ncp]] = await connection.query(
-      `SELECT id, ncp_no, inspection_id, inspection_no, material_id, material_code, material_name,
-              product_id, product_code, product_name, batch_no, quantity, unit,
-              defect_type, defect_description, severity, supplier_id, supplier_name,
-              disposition, disposition_reason, disposition_by, disposition_date,
-              handled_quantity, handling_cost, status, current_location, isolation_area,
-              responsible_party, responsible_person, concession_status, concession_reason,
-              concession_approver_id, concession_approval_date, type, attachments, note,
-              created_by, created_at, updated_by, updated_at, deleted_at
-         FROM nonconforming_products
+      `SELECT * FROM nonconforming_products
         WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
       [params.ncpId]
     );
@@ -226,16 +218,7 @@ class ProductionInboundService {
       throw new Error('成品让步入库必须关联已批准的特采处置单');
     }
     const [[inspection]] = await connection.query(
-      `SELECT id, inspection_no, inspection_type, source_type, reference_id, reference_no,
-              purchase_order_item_id, material_id, supplier_id, product_id, product_name, product_code,
-              process_id, process_name, batch_no, quantity, qualified_quantity, unqualified_quantity,
-              sample_quantity, sampling_plan, unit, unit_id, status, planned_date, actual_date,
-              inspector_id, inspector_name, punch_time, standard_type, standard_no, template_id,
-              note, traceability_id, traceability_batch, chain_id, chain_step_id,
-              is_first_article, first_article_qty, is_full_inspection, first_article_result,
-              production_can_continue, task_id, is_aql, aql_standard_id, aql_level,
-              accept_limit, reject_limit, created_at, updated_at, deleted_at
-         FROM quality_inspections
+      `SELECT * FROM quality_inspections
         WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
       [ncp.inspection_id]
     );

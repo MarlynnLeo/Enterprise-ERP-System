@@ -293,17 +293,24 @@
   // 批次卡片
   .batch-card {
     background: var(--bg-secondary);
-    border-radius: 10px;
+    border-radius: 12px;
     border: 1px solid var(--van-border-color);
     margin-bottom: 10px;
     overflow: hidden;
     box-shadow: none;
-    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
+    animation: fadeInUp 0.35s ease-out both;
 
     &:active {
-      background: var(--surface-active, var(--bg-tertiary));
-      border-color: var(--color-primary);
+      transform: scale(0.98);
       box-shadow: none;
+    }
+
+    // 渐进动画
+    @for $i from 1 through 20 {
+      &:nth-child(#{$i}) {
+        animation-delay: #{$i * 0.04}s;
+      }
     }
   }
 
@@ -340,7 +347,7 @@
 
     &.type-product {
       background: color-mix(in srgb, var(--color-primary) 15%, transparent);
-      color: var(--color-primary-text);
+      color: #4ba8c0;
     }
 
     &.type-material {

@@ -101,7 +101,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="启用状态">
-        <el-switch v-model="ruleForm.is_enabled" />
+        <el-switch v-model="ruleForm.isEnabled" />
       </el-form-item>
       <el-form-item label="备注">
         <el-input v-model="ruleForm.note" type="textarea" placeholder="请输入备注" />
@@ -155,13 +155,13 @@ const ruleFormRef = ref(null)
 
 // 默认表单值
 const getDefaultRuleForm = () => ({
-  process_id: null,
-  product_id: null,
-  inspection_interval: DEFAULT_INTERVAL,
-  sample_rate: DEFAULT_SAMPLE_RATE,
-  punch_interval: DEFAULT_PUNCH_INTERVAL,
-  template_id: null,
-  is_enabled: true,
+  processId: null,
+  productId: null,
+  inspectionInterval: DEFAULT_INTERVAL,
+  sampleRate: DEFAULT_SAMPLE_RATE,
+  punchInterval: DEFAULT_PUNCH_INTERVAL,
+  templateId: null,
+  isEnabled: true,
   note: ''
 })
 
@@ -172,8 +172,8 @@ const openAddRule = () => {
   showAddRule.value = true
 }
 const ruleFormRules = {
-  inspection_interval: [{ required: true, message: '请输入检验间隔', trigger: 'blur' }],
-  sample_rate: [{ required: true, message: '请输入抽检比例', trigger: 'blur' }]
+  inspectionInterval: [{ required: true, message: '请输入检验间隔', trigger: 'blur' }],
+  sampleRate: [{ required: true, message: '请输入抽检比例', trigger: 'blur' }]
 }
 
 const fetchRules = async () => {
@@ -260,7 +260,11 @@ const fetchTemplates = async () => {
 
 const handleEdit = (row) => {
   editingRule.value = row
-  ruleForm.value = { ...row }
+  ruleForm.value = {
+    ...getDefaultRuleForm(),
+    ...row,
+    isEnabled: row.isEnabled === undefined ? true : Boolean(row.isEnabled)
+  }
   showAddRule.value = true
 }
 

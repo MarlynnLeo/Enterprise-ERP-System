@@ -212,7 +212,7 @@ const getMessageIcon = (type) => {
 // 获取消息颜色
 const getMessageColor = (type) => {
   const colorMap = {
-    'task': 'var(--color-primary)',
+    'task': '#5E7BF6',
     'approval': 'var(--color-success)',
     'exception': 'var(--color-error)',
     'system': 'var(--color-warning)'

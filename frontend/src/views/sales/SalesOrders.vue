@@ -646,7 +646,8 @@ import { salesApi } from '@/api'
 import { usePaginatedFetching } from '@/composables/useDataFetching'
 import { parseListData, parseResponseData } from '@/utils/responseParser'
 import dayjs from 'dayjs'
-import { useRoute } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
+const _router = useRouter()
 const route = useRoute()
 import { useFormKeyboardNav } from '@/composables/useFormKeyboardNav'
 import { ArrowDown, Plus, Upload, Download, Rank } from '@element-plus/icons-vue'

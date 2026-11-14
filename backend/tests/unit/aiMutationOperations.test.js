@@ -249,10 +249,7 @@ beforeEach(() => {
     CREATE TABLE units (id INTEGER PRIMARY KEY, name TEXT, code TEXT, status INTEGER, deleted_at TEXT);
     CREATE TABLE materials (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, name TEXT, specs TEXT,
       unit_id INTEGER, supplier_id INTEGER, manager_id INTEGER, category_id INTEGER, product_category_id INTEGER,
-      material_source_id INTEGER, inspection_method_id INTEGER, location_id INTEGER, production_group_id INTEGER,
-      status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, min_stock REAL, max_stock REAL,
-      deleted_at TEXT, material_type TEXT, material TEXT, drawing_no TEXT, color_code TEXT,
-      location_detail TEXT, price REAL, cost_price REAL, tax_rate REAL, location_name TEXT);
+      material_source_id INTEGER, location_id INTEGER, status INTEGER, remark TEXT, safety_stock REAL DEFAULT 0, deleted_at TEXT, material_type TEXT);
     CREATE TABLE categories (id INTEGER PRIMARY KEY, parent_id INTEGER, name TEXT, code TEXT, level INTEGER, status INTEGER, deleted_at TEXT);
     CREATE TABLE coding_rules (id INTEGER PRIMARY KEY, business_type TEXT);
     CREATE TABLE material_sources (id INTEGER PRIMARY KEY, name TEXT, code TEXT, type TEXT, status INTEGER, deleted_at TEXT);
@@ -577,7 +574,7 @@ describe('purchased products create archives without requiring or writing a BOM'
   test('a source lookup failure stops normalization before any material or BOM transaction', async () => {
     const before = businessSnapshot();
     faults.query = (sql) =>
-      /SELECT\b[\s\S]*\bFROM\s+materials(?:\s+m)?\b/i.test(sql)
+      /SELECT\s+(?:m\.\*|\*)\s+FROM\s+materials(?:\s+m)?/i.test(sql)
         ? Object.assign(new Error('Fixture source lookup failed'), { code: 'ECONNRESET' })
         : null;
     planMaterialClone({ newSpecs: 'T16-371HCPY/D4' });

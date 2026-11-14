@@ -153,7 +153,7 @@
   }
   .hero-title {
     font-size: 1.0625rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
   }
   .hero-sub {
@@ -162,10 +162,10 @@
     margin-top: 2px;
   }
   .hero-status {
-    padding: 4px 10px;
-    border-radius: 4px;
+    padding: 4px 12px;
+    border-radius: 12px;
     font-size: 0.6875rem;
-    font-weight: 600;
+    font-weight: 700;
     flex-shrink: 0;
     &.success {
       background: rgba(16, 185, 129, 0.1);
@@ -178,23 +178,20 @@
   }
 
   .balance-card {
-    background: var(--bg-secondary);
-    border: 1px solid var(--surface-border, var(--border-subtle));
-    border-radius: 12px;
+    background: linear-gradient(135deg, var(--color-primary), var(--color-accent));
+    border-radius: 14px;
     padding: 20px;
     color: var(--text-primary);
   }
   .balance-label {
     font-size: 0.75rem;
-    color: var(--text-secondary);
+    opacity: 0.8;
   }
   .balance-amount {
     font-size: 1.75rem;
-    font-weight: 600;
+    font-weight: 800;
     margin: 6px 0 14px;
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
-    color: var(--color-primary-text);
+    font-family: var(--font-ui);
   }
   .balance-row {
     display: flex;
@@ -207,24 +204,23 @@
   }
   .balance-sub-label {
     font-size: 0.6875rem;
-    color: var(--text-tertiary);
+    opacity: 0.7;
   }
   .balance-sub-value {
     font-size: 0.875rem;
     font-weight: 600;
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+    font-family: var(--font-ui);
   }
 
   .info-section {
     background: var(--bg-secondary);
-    border-radius: 12px;
+    border-radius: 14px;
     padding: 16px;
     border: 1px solid var(--surface-border, var(--border-subtle));
   }
   .section-title {
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
     margin-bottom: 12px;
   }

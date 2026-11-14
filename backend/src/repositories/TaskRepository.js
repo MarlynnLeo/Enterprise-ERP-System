@@ -17,6 +17,9 @@ const { parsePagination, appendPaginationSQL } = require('../utils/safePaginatio
 const { softDelete } = require('../utils/softDelete');
 const { PRODUCTION_STATUS_KEYS } = require('../constants/systemConstants');
 const ProductProcessTaskService = require('../services/business/ProductProcessTaskService');
+const {
+  findOpenTaskInspectionsMap,
+} = require('../services/business/ProductionQualityHoldService');
 
 class TaskRepository {
   // ======================== 查询类 ========================
@@ -158,6 +161,14 @@ class TaskRepository {
       });
       tasks.forEach((t) => {
         t.processes = processesMap[t.id] || [];
+      });
+
+      const openInspectionsMap =
+        typeof findOpenTaskInspectionsMap === 'function'
+          ? await findOpenTaskInspectionsMap(pool, taskIds)
+          : new Map();
+      tasks.forEach((t) => {
+        t.openInspections = openInspectionsMap.get(Number(t.id)) || [];
       });
     }
 

@@ -8,8 +8,13 @@ const { normalizeTaskBatchNo } = require('../../../services/business/TaskLifecyc
 async function getProductionSources(req, res) {
   try {
     const type = req.query.inspectionType;
-    if (!['final', 'process'].includes(type)) {
-      return ResponseHandler.error(res, '检验类型必须为 final 或 process', 'VALIDATION_ERROR', 400);
+    if (!['final', 'process', 'first_article'].includes(type)) {
+      return ResponseHandler.error(
+        res,
+        '检验类型必须为 final、process 或 first_article',
+        'VALIDATION_ERROR',
+        400
+      );
     }
     const pagination = parsePagination(req.query.page, req.query.pageSize, {
       defaultPageSize: 50,

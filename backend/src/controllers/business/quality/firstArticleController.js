@@ -19,6 +19,11 @@ const {
   normalizeTaskBatchNo,
   promoteTaskToInProgress,
 } = require('../../../services/business/TaskLifecycleService');
+const {
+  resolveTemplateData,
+  resolveAutoSamplingConfig,
+} = require('../../../services/business/ProductionQualityInspectionService');
+const ProductProcessExecutionService = require('../../../services/business/ProductProcessExecutionService');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const { qualityInspectionItemMap } = require('../../../utils/quality/qualityFieldMap');
@@ -287,10 +292,24 @@ const firstArticleController = {
         ? normalizeTaskBatchNo(batch_no, taskCode)
         : await generateBatchNo(taskCode);
 
+      const templateData = await resolveTemplateData(
+        db.pool,
+        'first_article',
+        product_id,
+        template_id || rule.template_id || null
+      );
+      const autoSampling = await resolveAutoSamplingConfig(
+        db.pool,
+        firstArticleQty,
+        templateData.template
+      );
+
       const insertData = {
         inspection_no: inspectionNo,
         inspection_type: 'first_article',
         task_id,
+        reference_id: task_id,
+        reference_no: taskCode,
         product_id,
         product_code: product_code || '',
         product_name: product_name || '',
@@ -301,10 +320,11 @@ const firstArticleController = {
         status: businessConfig.status.approval.PENDING,
         is_first_article: true,
         first_article_qty: firstArticleQty,
-        is_full_inspection: isFullInspection,
+        ...autoSampling,
         first_article_result: 'pending',
         production_can_continue: false,
-        template_id: template_id || rule.template_id || null,
+        template_id: templateData.templateId,
+        items: templateData.items,
         inspector_id,
         inspector_name,
         note:
@@ -602,7 +622,9 @@ const firstArticleController = {
         }
       }
 
-      // 如果首检通过或有条件放行，自动恢复暂停的生产任务
+      let lifecycleResult = {};
+
+      // 如果首检通过或有条件放行，自动恢复暂停的生产任务并尝试推进待终检链
       if (canContinue && taskId) {
         const [tasks] = await connection.query(
           'SELECT id, status, pause_reason FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
@@ -621,13 +643,44 @@ const firstArticleController = {
             logger.info(`首检结果已保存，任务 ${taskId} 仍有其他首检未放行，保持暂停`);
           }
         }
+
+        if (typeof ProductProcessExecutionService?.finishIfReady === 'function') {
+          try {
+            lifecycleResult = await ProductProcessExecutionService.finishIfReady(
+              connection,
+              taskId,
+              {
+                operatorId:
+                  Number.isInteger(releaseUserId) && releaseUserId > 0
+                    ? releaseUserId
+                    : inspector_id || null,
+                operatorName: inspector_name || req.user?.realName || req.user?.username || null,
+              }
+            );
+          } catch (promoteErr) {
+            if (promoteErr.code === 'OPEN_INSPECTIONS') {
+              logger.info(`首检更新后仍有未关闭检验，暂不推进任务: ${promoteErr.message}`);
+              lifecycleResult = {
+                warnings: [promoteErr.message],
+              };
+            } else {
+              throw promoteErr;
+            }
+          }
+        }
       }
 
       await connection.commit();
 
       ResponseHandler.success(
         res,
-        { id, first_article_result, production_can_continue: canContinue, ...closureResult },
+        {
+          id,
+          first_article_result,
+          production_can_continue: canContinue,
+          ...closureResult,
+          ...lifecycleResult,
+        },
         '首检结果更新成功'
       );
     } catch (error) {

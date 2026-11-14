@@ -325,6 +325,8 @@ async function promoteTaskToInspection(connection, taskId, options = {}) {
     );
     params.push(planQty, planQty);
     sets.push('progress = 100');
+  } else if (planQty > 0 && Number(task.completed_quantity || 0) >= planQty) {
+    sets.push('progress = 100');
   }
 
   params.push(taskId);
