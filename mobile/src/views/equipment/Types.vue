@@ -155,7 +155,7 @@
   .editor-title {
     padding: 8px 16px 12px;
     font-size: 17px;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
   }
 

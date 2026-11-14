@@ -17,43 +17,22 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;')
 }
 
-const SAFE_ENTITY_MAP = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  colon: ':',
-  tab: '\t',
-  newline: '\n',
-}
-
-function decodeHtmlEntitiesOnce(value) {
-  return String(value).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (match, entity) => {
-    if (entity[0] === '#') {
-      const isHex = entity[1]?.toLowerCase() === 'x'
-      const codePoint = Number.parseInt(entity.slice(isHex ? 2 : 1), isHex ? 16 : 10)
-      return Number.isSafeInteger(codePoint) && codePoint > 0 && codePoint <= 0x10ffff
-        ? String.fromCodePoint(codePoint)
-        : match
-    }
-    const lower = entity.toLowerCase()
-    return Object.prototype.hasOwnProperty.call(SAFE_ENTITY_MAP, lower)
-      ? SAFE_ENTITY_MAP[lower]
-      : match
-  })
-}
-
 /**
  * 校验 URL 安全性，阻止 javascript:、data:、vbscript: 及协议相对路径等 XSS 向量
  */
 function isSafeUrl(rawUrl) {
   if (!rawUrl) return false
-  // 两轮实体解码（覆盖数字与命名实体如 &colon;、&#x3a;），防双重编码绕过
-  const decodedOnce = decodeHtmlEntitiesOnce(rawUrl)
-  const decoded = decodeHtmlEntitiesOnce(decodedOnce)
-    .replace(/[\u00ad\u200b-\u200f\u2028-\u202f\ufeff]/g, '')
+  const decoded = rawUrl
+    .replace(/&#x?[0-9a-fA-F]+;/g, (match) => {
+      try {
+        if (match.startsWith('&#x')) {
+          return String.fromCharCode(parseInt(match.slice(3, -1), 16))
+        }
+        return String.fromCharCode(parseInt(match.slice(2, -1), 10))
+      } catch {
+        return ''
+      }
+    })
     .trim()
     .toLowerCase()
 
@@ -268,10 +247,6 @@ export function parseMarkdownToHtml(md) {
   }
 
   return output.join('')
-}
-
-export function renderMarkdown(md) {
-  return parseMarkdownToHtml(md)
 }
 
 export default parseMarkdownToHtml

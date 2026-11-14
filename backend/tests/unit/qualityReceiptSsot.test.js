@@ -2,7 +2,7 @@ const PurchaseOrderQuantityService = require('../../src/services/business/Purcha
 
 const connectionFor = ({ orders, inspections = [], receipts = [], returns = [] }) => ({
   query: jest.fn(async (sql, params = []) => {
-    if (/SELECT\b[\s\S]*\bFROM purchase_order_items\b/.test(sql) && !sql.includes('JOIN')) return [orders];
+    if (sql.includes('SELECT * FROM purchase_order_items')) return [orders];
     if (sql.includes('FROM quality_inspections WHERE')) return [inspections];
     if (sql.includes('FROM purchase_receipt_items ri JOIN purchase_receipts'))
       return [receipts.filter(receipt => receipt.status !== 'cancelled' && (!params[1] || Number(receipt.id) !== Number(params[1])))];

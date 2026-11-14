@@ -69,8 +69,8 @@
   .logo-circle {
     width: 72px;
     height: 72px;
-    border-radius: 14px;
-    background: var(--color-primary);
+    border-radius: 18px;
+    background: linear-gradient(135deg, var(--color-primary), var(--ds-purple));
     display: flex;
     align-items: center;
     justify-content: center;
@@ -79,13 +79,13 @@
 
   .logo-text {
     font-size: 2rem;
-    font-weight: 600;
-    color: var(--color-on-primary, #ffffff);
+    font-weight: 800;
+    color: var(--text-primary);
   }
 
   .app-name {
     font-size: 1.5rem;
-    font-weight: 600;
+    font-weight: 800;
     color: var(--text-primary);
     margin: 0;
   }

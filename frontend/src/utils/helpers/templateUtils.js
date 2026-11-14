@@ -6,8 +6,16 @@
  */
 
 import { PREVIEW_DATA } from '../../constants/printConstants';
+import { getCssTokenValue } from '@/utils/designTokens';
+import { getAppFontFamily } from '@/utils/typography';
 import { normalizePrintData } from '@/services/printService';
 import { renderPrintTemplate } from '@/utils/cspSafePrintRenderer';
+
+const templateTokens = {
+  heading: getCssTokenValue('textPrimary'),
+  border: getCssTokenValue('textPrimary'),
+  headerBg: getCssTokenValue('page')
+};
 
 /**
  * 获取预览数据
@@ -49,4 +57,207 @@ export function previewTemplate(template) {
 
   const previewData = getPreviewData(template.template_type ?? template.templateType);
   return processTemplate(template.content, previewData);
+}
+
+/**
+ * 验证模板语法
+ * @param {string} content 模板内容
+ * @returns {object} { isValid: boolean, errors: string[] }
+ */
+export function validateTemplate(content) {
+  const result = {
+    isValid: true,
+    errors: []
+  };
+
+  if (!content || content.trim() === '') {
+    result.isValid = false;
+    result.errors.push('模板内容不能为空');
+    return result;
+  }
+
+  // 检查基本HTML结构
+  if (!content.includes('<html') && !content.includes('<!DOCTYPE')) {
+    result.errors.push('建议包含完整的HTML结构（<!DOCTYPE html>）');
+  }
+
+  // 检查未闭合的变量标签
+  const openBraces = (content.match(/{{/g) || []).length;
+  const closeBraces = (content.match(/}}/g) || []).length;
+
+  if (openBraces !== closeBraces) {
+    result.isValid = false;
+    result.errors.push('变量标签不匹配，请检查 {{ 和 }} 是否成对');
+  }
+
+  // 检查循环语法
+  const itemsStart = (content.match(/{{#items}}/g) || []).length;
+  const itemsEnd = (content.match(/{{\/items}}/g) || []).length;
+
+  if (itemsStart !== itemsEnd) {
+    result.isValid = false;
+    result.errors.push('循环语法不匹配，请检查 {{#items}} 和 {{/items}} 标签');
+  }
+
+  const eachStart = (content.match(/{{#each/g) || []).length;
+  const eachEnd = (content.match(/{{\/each}}/g) || []).length;
+
+  if (eachStart !== eachEnd) {
+    result.isValid = false;
+    result.errors.push('循环语法不匹配，请检查 {{#each}} 和 {{/each}} 标签');
+  }
+
+  return result;
+}
+
+/**
+ * 获取模板中使用的变量列表
+ * @param {string} content 模板内容
+ * @returns {array} 变量列表
+ */
+export function extractTemplateVariables(content) {
+  if (!content) return [];
+
+  const variablePattern = /{{([^}#/]+)}}/g;
+  const variables = [];
+  let match;
+
+  while ((match = variablePattern.exec(content)) !== null) {
+    const variable = match[1].trim();
+    if (!variables.includes(variable)) {
+      variables.push(variable);
+    }
+  }
+
+  return variables;
+}
+
+/**
+ * 格式化模板内容（美化HTML）
+ * @param {string} content 模板内容
+ * @returns {string} 格式化后的内容
+ */
+export function formatTemplate(content) {
+  if (!content) return '';
+
+  // 简单的HTML格式化
+  const formatted = content
+    .replace(/></g, '>\n<')
+    .replace(/^\s+|\s+$/gm, '')
+    .split('\n')
+    .filter(line => line.trim() !== '')
+    .join('\n');
+
+  return formatted;
+}
+
+/**
+ * 通用空白模板
+ */
+const BLANK_TEMPLATE = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>打印模板</title>
+  <style>
+    body {
+      font-family: ${getAppFontFamily()};
+      margin: 0;
+      padding: 20px;
+      font-size: 14px;
+    }
+    .header {
+      text-align: center;
+      margin-bottom: 20px;
+      border-bottom: 2px solid ${templateTokens.heading};
+      padding-bottom: 10px;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 24px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 15px 0;
+    }
+    th, td {
+      border: 1px solid ${templateTokens.border};
+      padding: 8px;
+      text-align: left;
+    }
+    th {
+      background-color: ${templateTokens.headerBg};
+      font-weight: bold;
+    }
+    .footer {
+      margin-top: 30px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .signature-box {
+      width: 30%;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>{{title}}</h1>
+  </div>
+
+  <div class="info">
+    <p>单据编号：{{document_no}}</p>
+    <p>日期：{{date}}</p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>序号</th>
+        <th>名称</th>
+        <th>数量</th>
+        <th>备注</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#items}}
+      <tr>
+        <td>{{index}}</td>
+        <td>{{name}}</td>
+        <td>{{quantity}}</td>
+        <td>{{remark}}</td>
+      </tr>
+      {{/items}}
+    </tbody>
+  </table>
+
+  <div class="footer">
+    <div class="signature-box">制单人：________________</div>
+    <div class="signature-box">审核人：________________</div>
+    <div class="signature-box">日期：________________</div>
+  </div>
+</body>
+</html>`;
+
+/**
+ * 创建默认模板数据
+ * @param {string} templateType 模板类型
+ * @param {string} module 模块
+ * @returns {object} 默认模板数据
+ */
+export function createDefaultTemplateData(templateType, module) {
+  return {
+    name: `${templateType}默认模板`,
+    module: module,
+    template_type: templateType,
+    content: BLANK_TEMPLATE,
+    paper_size: 'A4',
+    orientation: 'portrait',
+    margin_top: 10,
+    margin_right: 10,
+    margin_bottom: 10,
+    margin_left: 10,
+    is_default: 1,
+    status: 1
+  };
 }

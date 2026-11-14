@@ -435,9 +435,7 @@
 
     .stat-num {
       font-size: 1.25rem;
-      font-weight: 600;
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
+      font-weight: 800;
       color: var(--text-primary);
       &.accent {
         color: var(--color-primary-text);
@@ -530,16 +528,16 @@
   .report-card {
     display: flex;
     background: var(--bg-secondary);
-    border-radius: 10px;
+    border-radius: 12px;
     margin-bottom: 10px;
     overflow: hidden;
     border: 1px solid var(--surface-border, var(--border-subtle));
     box-shadow: none;
-    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
+    animation: fadeInUp 0.35s ease-out both;
 
     &:active {
-      background: var(--surface-active, var(--bg-tertiary));
-      border-color: var(--color-primary);
+      transform: scale(0.98);
       box-shadow: none;
     }
   }
@@ -561,19 +559,19 @@
     flex-shrink: 0;
 
     &.accent-green {
-      background: var(--color-success);
+      background: linear-gradient(180deg, var(--color-success), var(--ds-green-strong));
     }
     &.accent-red {
-      background: var(--color-danger);
+      background: linear-gradient(180deg, var(--color-danger), var(--color-danger));
     }
     &.accent-purple {
-      background: var(--ds-purple);
+      background: linear-gradient(180deg, var(--ds-purple), var(--ds-purple-strong));
     }
     &.accent-yellow {
-      background: var(--color-warning);
+      background: linear-gradient(180deg, var(--color-warning), var(--color-warning));
     }
     &.accent-blue {
-      background: var(--color-primary);
+      background: linear-gradient(180deg, var(--color-primary), var(--color-accent));
     }
   }
 
@@ -600,7 +598,7 @@
 
   .item-title {
     font-size: 0.9375rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
@@ -610,7 +608,7 @@
   .item-code {
     font-size: 0.6875rem;
     color: var(--text-tertiary);
-    font-family: var(--font-mono);
+    font-family: var(--font-ui);
     flex-shrink: 0;
   }
 
@@ -621,13 +619,12 @@
   }
 
   .qty-badge {
-    padding: 2px 8px;
-    border-radius: 4px;
+    padding: 2px 10px;
+    border-radius: 10px;
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: 700;
     flex-shrink: 0;
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+    font-family: var(--font-ui);
 
     &.accent-green {
       background: rgba(16, 185, 129, 0.12);
@@ -648,10 +645,10 @@
   }
 
   .status-tag {
-    padding: 2px 8px;
-    border-radius: 4px;
+    padding: 2px 10px;
+    border-radius: 10px;
     font-size: 0.625rem;
-    font-weight: 600;
+    font-weight: 700;
     flex-shrink: 0;
 
     &.tag-danger {

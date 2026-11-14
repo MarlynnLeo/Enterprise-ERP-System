@@ -639,7 +639,7 @@
 [data-theme] .user-info {
   background: var(--shell-control-bg, transparent) !important;
   border: 1px solid var(--shell-control-border, var(--color-border-base)) !important;
-  border-radius: var(--shell-control-radius, var(--radius-round, 999px)) !important;
+  border-radius: var(--radius-round, 999px) !important;
   transition:
     background-color var(--transition-fast, 0.15s) var(--transition-timing, ease),
     border-color var(--transition-fast, 0.15s) var(--transition-timing, ease);
@@ -880,15 +880,14 @@
 [data-theme] .stat-card .stat-card__value,
 [data-theme] .stat-card .number,
 [data-theme] .stat-card .animated-number {
-  font-weight: 600 !important;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums lining-nums;
+  font-weight: 800 !important;
+  font-variant-numeric: tabular-nums;
 }
 
 [data-theme] .stat-card .stat-label,
 [data-theme] .stat-card .stat-title,
 [data-theme] .stat-card .stat-card__label {
-  font-weight: 500 !important;
+  font-weight: 600 !important;
   font-size: var(--font-size-xs, 12px) !important;
 }
 

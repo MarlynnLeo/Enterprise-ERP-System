@@ -252,12 +252,12 @@
     margin-bottom: 8px;
 
     &.pending {
-      background: color-mix(in srgb, var(--color-warning) 15%, transparent);
-      color: var(--color-warning-text);
+      background: rgba(255, 170, 0, 0.15);
+      color: #ffaa00;
     }
     &.in-progress {
-      background: color-mix(in srgb, var(--color-primary) 15%, transparent);
-      color: var(--color-primary-text);
+      background: rgba(94, 123, 246, 0.15);
+      color: #5E7BF6;
     }
     &.completed {
       background: color-mix(in srgb, var(--color-success) 15%, transparent);
@@ -271,9 +271,7 @@
 
   .status-card .record-no {
     font-size: 1.125rem;
-    font-weight: 600;
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+    font-weight: 700;
     color: var(--van-text-color);
   }
 

@@ -1369,9 +1369,13 @@ const isOutOfStock = (row) => {
 
 /* 总金额卡片 */
 .amount-total-card {
-  background: var(--color-warning-light, var(--el-color-warning-light-9));
+  background: linear-gradient(
+    135deg,
+    var(--el-color-warning-light-9) 0%,
+    var(--el-color-warning-light-8) 100%
+  );
   border: 1px solid var(--el-color-warning-light-5);
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .amount-total-content {
@@ -1485,7 +1489,7 @@ const isOutOfStock = (row) => {
 .category-value-bar-wrapper {
   flex: 1;
   height: 8px;
-  background: var(--el-fill-color-light, var(--color-bg-hover));
+  background: var(--color-fill-light, var(--el-fill-color-light));
   border-radius: 4px;
   overflow: hidden;
   min-width: 60px;
@@ -1494,18 +1498,16 @@ const isOutOfStock = (row) => {
 .category-value-bar {
   height: 100%;
   border-radius: 4px;
-  background: var(--color-primary);
-  transition: width 0.4s var(--transition-timing);
+  background: linear-gradient(90deg, var(--color-primary) 0%, var(--color-primary-light-3, var(--color-primary-light-3, var(--color-primary))) 100%);
+  transition: width 0.6s ease;
   min-width: 4px;
 }
 
 .category-value-amount {
   font-size: 13px;
   font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
-  min-width: 96px;
+  min-width: 90px;
   text-align: right;
   flex-shrink: 0;
 }
@@ -1522,13 +1524,13 @@ const isOutOfStock = (row) => {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  background: var(--el-fill-color-blank, var(--color-bg-base));
+  background: var(--color-fill-lighter, var(--el-fill-color-blank));
   border-radius: 6px;
-  transition: background-color 0.2s;
+  transition: background 0.2s;
 }
 
 .location-value-item:hover {
-  background: var(--el-fill-color-light, var(--color-bg-hover));
+  background: var(--color-fill-light, var(--el-fill-color-light));
 }
 
 .location-value-label {

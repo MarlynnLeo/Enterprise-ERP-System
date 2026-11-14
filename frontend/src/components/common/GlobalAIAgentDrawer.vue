@@ -384,8 +384,8 @@ async function handleClearChat() {
 
 .hdr-btn.close-btn:hover {
   background: var(--color-danger-light);
-  color: var(--color-danger-text, var(--color-danger));
-  border-color: var(--el-color-danger-light-7);
+  color: var(--color-danger);
+  border-color: #fecaca;
 }
 .drawer-chat-stream {
   flex: 1;
@@ -490,8 +490,8 @@ async function handleClearChat() {
 }
 
 .tag-purple {
-  background: var(--ds-purple-bg);
-  color: var(--ds-purple);
+  background: #f3e8ff;
+  color: #7e22ce;
 }
 .tag-emerald {
   background: var(--color-success-light);
@@ -521,13 +521,13 @@ async function handleClearChat() {
 
 .card-title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--color-text-primary);
   margin-bottom: 4px;
 }
 
 .card-prompt {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--color-text-muted);
   line-height: 1.45;
   display: -webkit-box;
@@ -576,7 +576,7 @@ async function handleClearChat() {
 .av-user-img {
   background: var(--color-primary);
   color: var(--color-on-primary);
-  font-weight: 600;
+  font-weight: 700;
   box-shadow: none;
   border: 1px solid var(--color-bg-base);
 }
@@ -811,8 +811,8 @@ textarea.drawer-composer-textarea:focus-visible {
 :deep(.bubble-markdown .md-h3),
 :deep(.bubble-markdown .md-h4) {
   color: var(--color-text-primary);
-  font-weight: 600;
-  margin: 16px 0 8px;
+  font-weight: 700;
+  margin: 14px 0 8px;
   line-height: 1.35;
 }
 :deep(.bubble-markdown .md-h1) {
@@ -823,7 +823,7 @@ textarea.drawer-composer-textarea:focus-visible {
 :deep(.bubble-markdown .md-h2) {
   font-size: 15px;
   border-bottom: 1px solid var(--color-border-base);
-  padding-bottom: 4px;
+  padding-bottom: 3px;
 }
 :deep(.bubble-markdown .md-h3) {
   font-size: 14px;
@@ -835,7 +835,7 @@ textarea.drawer-composer-textarea:focus-visible {
   width: 100%;
   overflow-x: auto;
   margin: 12px 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-base);
   box-shadow: none;
 }
@@ -848,9 +848,9 @@ textarea.drawer-composer-textarea:focus-visible {
 }
 
 :deep(.bubble-markdown .md-table th) {
-  background: var(--color-bg-section);
+  background: var(--color-bg-light);
   color: var(--color-text-regular);
-  font-weight: 600;
+  font-weight: 700;
   padding: 8px 12px;
   border-bottom: 1px solid var(--color-border-darker);
   text-align: left;
@@ -883,10 +883,10 @@ textarea.drawer-composer-textarea:focus-visible {
 :deep(.bubble-markdown .md-inline-code) {
   background: var(--color-bg-section);
   color: var(--color-primary-dark-2);
-  padding: 2px 6px;
+  padding: 2px 5px;
   border-radius: 4px;
   font-size: 12px;
-  font-family: var(--font-mono);
+  font-family: monospace;
 }
 
 :deep(.bubble-markdown .md-code-block) {

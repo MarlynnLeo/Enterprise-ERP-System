@@ -7,7 +7,7 @@
 
 :root {
   --module-section-gap: 12px;
-  --module-panel-padding: 16px;
+  --module-panel-padding: 14px 16px;
   --module-action-gap: 8px;
 }
 
@@ -237,10 +237,8 @@
 
 .module-page .statistics-row .stat-value {
   font-size: 24px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  margin-bottom: 8px;
+  font-weight: 700;
+  margin-bottom: 10px;
 }
 
 .module-page .statistics-row .stat-label {

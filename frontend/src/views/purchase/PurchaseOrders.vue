@@ -1022,6 +1022,8 @@ const resetSearch = () => {
 }
 const handleSizeChange = (val) => { pagination.size = val; pagination.current = 1; loadOrders() }
 const handleCurrentChange = (val) => { pagination.current = val; loadOrders() }
+// 到货数量相关
+const _checkItemSelectable = (row) => parseFloat(row.pendingQuantity || 0) > 0
 // ========== 生命周期 ==========
 watch([() => route.path, () => route.query.id, () => route.query.orderId], ([path, id, linkedId]) => {
   const directId = Array.isArray(id) ? id[0] : id

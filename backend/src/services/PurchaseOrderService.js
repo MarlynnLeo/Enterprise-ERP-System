@@ -10,10 +10,6 @@ const { lineAmount, normalizeTaxRate, roundMoney, taxAmount } = require('../util
 const { resolveUnitPrice } = require('../utils/unitPriceFields');
 const { purchaseQuantity } = require('../utils/purchase/purchaseValidation');
 const { assertWorkbenchRevision } = require('../utils/workbenchRevision');
-const {
-  PURCHASE_ORDER_COLUMNS,
-  PURCHASE_ORDER_ITEMS_COLUMNS,
-} = require('../utils/purchase/purchaseSqlColumns');
 
 function createBusinessError(message, statusCode = 400) {
   const error = new Error(message);
@@ -540,11 +536,11 @@ class PurchaseOrderService {
 
     if (expectedRevision !== undefined) {
       const [orders] = await connection.query(
-        `SELECT ${PURCHASE_ORDER_COLUMNS} FROM purchase_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+        'SELECT * FROM purchase_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
         [orderId]
       );
       const [items] = await connection.query(
-        `SELECT ${PURCHASE_ORDER_ITEMS_COLUMNS} FROM purchase_order_items WHERE order_id = ? ORDER BY id FOR UPDATE`,
+        'SELECT * FROM purchase_order_items WHERE order_id = ? ORDER BY id FOR UPDATE',
         [orderId]
       );
       assertWorkbenchRevision('purchase-order', expectedRevision, orders[0] ?? null, items);

@@ -183,7 +183,7 @@ const emptyRunnerSlots = computed(() => {
   min-width: 0;
   color: var(--color-text-primary);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .title-icon {
@@ -250,16 +250,16 @@ const emptyRunnerSlots = computed(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 16px;
-  background: var(--ds-yellow-bg);
-  border-color: color-mix(in srgb, var(--ds-yellow) 36%, var(--color-border-base));
+  padding: 14px;
+  background: linear-gradient(135deg, var(--ds-yellow-bg), var(--color-bg-base));
+  border-color: color-mix(in srgb, var(--ds-yellow) 36%, var(--color-border-lighter));
 }
 
 .champion-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   margin-bottom: 8px;
 }
 
@@ -270,11 +270,9 @@ const emptyRunnerSlots = computed(() => {
   align-items: center;
   height: 22px;
   padding: 0 8px;
-  border-radius: var(--radius-sm, 4px);
+  border-radius: 999px;
   font-size: 12px;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .rank-pill {
@@ -338,9 +336,7 @@ const emptyRunnerSlots = computed(() => {
 .champion-time {
   color: var(--ds-yellow-strong);
   font-size: 18px;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 800;
   white-space: nowrap;
 }
 
@@ -349,18 +345,18 @@ const emptyRunnerSlots = computed(() => {
   height: 6px;
   overflow: hidden;
   background: var(--ds-gray-bg);
-  border-radius: 4px;
+  border-radius: 999px;
 }
 
 .time-bar {
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 .time-bar span,
 .mini-bar span {
   display: block;
   height: 100%;
-  background: var(--color-primary);
+  background: linear-gradient(90deg, var(--ds-yellow), var(--ds-blue));
   border-radius: inherit;
 }
 
@@ -475,17 +471,33 @@ const emptyRunnerSlots = computed(() => {
 .skeleton-champion,
 .skeleton-row span {
   border-radius: 8px;
-  background: var(--color-bg-section);
+  background: linear-gradient(
+    90deg,
+    var(--color-bg-section) 25%,
+    var(--color-bg-hover) 50%,
+    var(--color-bg-section) 75%
+  );
+  background-size: 220px 100%;
+  animation: skeletonLoading 1.4s ease-in-out infinite;
 }
 
 .skeleton-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .skeleton-row span {
-  height: 92px;
+  height: 94px;
+}
+
+@keyframes skeletonLoading {
+  from {
+    background-position: -220px 0;
+  }
+  to {
+    background-position: calc(220px + 100%) 0;
+  }
 }
 
 @media (max-width: 1200px) {

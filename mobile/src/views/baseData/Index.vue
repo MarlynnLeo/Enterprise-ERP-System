@@ -75,25 +75,29 @@
       label: '物料管理',
       path: '/basedata/materials',
       icon: 'cube',
-      permission: 'basedata:materials:view'
+      permission: 'basedata:materials:view',
+      gradient: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%)'
     },
     {
       label: '客户管理',
       path: '/basedata/customers',
       icon: 'people',
-      permission: 'basedata:customers:view'
+      permission: 'basedata:customers:view',
+      gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--ds-green-strong) 100%)'
     },
     {
       label: '供应商管理',
       path: '/basedata/suppliers',
       icon: 'briefcase',
-      permission: 'basedata:suppliers:view'
+      permission: 'basedata:suppliers:view',
+      gradient: 'linear-gradient(135deg, var(--ds-purple) 0%, var(--ds-pink) 100%)'
     },
     {
       label: '仓库管理',
       path: '/basedata/locations',
       icon: 'home',
-      permission: 'basedata:locations:view'
+      permission: 'basedata:locations:view',
+      gradient: 'linear-gradient(135deg, var(--module-blue) 0%, var(--ds-cyan-strong) 100%)'
     }
   ])
 

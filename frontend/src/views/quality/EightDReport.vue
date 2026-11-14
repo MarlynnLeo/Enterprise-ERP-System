@@ -103,8 +103,8 @@
         </el-table-column>
         <template #actions="{ row }">
 
-            <el-button v-permission="'quality:8d:view'" size="small" @click="viewLogs(row)">日志</el-button>
-            <el-button v-permission="'quality:8d:view'" size="small" @click="printCustomerReport(row)">打印</el-button>
+            <el-button v-permission="'quality:8d:view'" size="small" @click="_viewLogs(row)">日志</el-button>
+            <el-button v-permission="'quality:8d:view'" size="small" @click="_printCustomerReport(row)">打印</el-button>
             <el-button size="small" type="primary" @click="handleEdit(row)" v-if="canEditReport(row)"
               v-permission="'quality:8d:update'">编辑</el-button>
             <!-- 根据当前阶段显示不同的流程按钮 -->
@@ -450,7 +450,7 @@
           </el-col>
           <el-col :span="8">
             <el-card shadow="never" class="role-card">
-              <div class="role-icon role-icon-warning"><el-icon><User /></el-icon></div>
+              <div class="role-icon role-icon-warning">👤</div>
               <div class="role-info">
                 <div class="role-title">主负责人 (Champion)</div>
                 <div class="role-name">{{ detailData.owner || '-' }}</div>
@@ -459,7 +459,7 @@
           </el-col>
           <el-col :span="8">
             <el-card shadow="never" class="role-card">
-              <div class="role-icon role-icon-info"><el-icon><UserFilled /></el-icon></div>
+              <div class="role-icon role-icon-info">👥</div>
               <div class="role-info">
                 <div class="role-title">D1团队组长</div>
                 <div class="role-name">{{ detailData.d1TeamLeader || '-' }}</div>
@@ -679,12 +679,14 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, reactive, computed, onMounted, onDeactivated, onBeforeUnmount, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
-import { Plus, MagicStick, Download, List, User, UserFilled } from '@element-plus/icons-vue'
+import { Plus, MagicStick, Download, List } from '@element-plus/icons-vue'
 import { eightDReportApi } from '@/api/quality'
 import nonconformingProductApi from '@/api/nonconformingProductApi'
+import { commonApi } from '@/api/common'
 import dayjs from 'dayjs'
 import { formatDate } from '@/utils/helpers/dateUtils'
 import printService from '@/services/printService'
+import { buildResourceUrl } from '@/config/app'
 import { loadHtml2Pdf } from '@/utils/lazyVendors'
 import { parseResponseData } from '@/utils/responseParser'
 import { loadUserListOptions } from '@/utils/optionLoaders'
@@ -695,7 +697,7 @@ const logsDialogVisible = ref(false)
 const isPrintMode = ref(false)
 const auditLogs = ref([])
 const currentPrintRow = ref(null)
-const viewLogs = async (row) => {
+const _viewLogs = async (row) => {
   try {
     const res = await eightDReportApi.getReportLogs(row.id)
     auditLogs.value = parseResponseData(res)
@@ -705,7 +707,7 @@ const viewLogs = async (row) => {
     ElMessage.error('获取审计日志失败')
   }
 }
-const printCustomerReport = async (row) => {
+const _printCustomerReport = async (row) => {
   currentPrintRow.value = row
   isPrintMode.value = true
   logsDialogVisible.value = true
@@ -1144,6 +1146,36 @@ const submitAiGenerate = async () => {
     if (request === aiRequestRevision) aiLoading.value = false
     if (aiRequestController === controller) aiRequestController = null
   }
+}
+// ===================== 附件上传 =====================
+const _handleFileUpload = async (options, targetArray) => {
+  try {
+    const fd = new FormData()
+    fd.append('file', options.file)
+    const res = await commonApi.uploadFile(fd)
+    const fileInfo = parseResponseData(res)
+    if (fileInfo && fileInfo.url) {
+      targetArray.push({
+        name: fileInfo.filename || options.file.name,
+        url: fileInfo.url, // save raw url for db, prepend base URL for viewing
+      })
+      options.onSuccess(fileInfo)
+      ElMessage.success('上传成功')
+    } else {
+      throw new Error('Upload config err')
+    }
+  } catch (error) {
+    options.onError(error)
+    ElMessage.error('上传失败')
+  }
+}
+const _handleRemoveFile = (file, targetArray) => {
+  const index = targetArray.findIndex(item => item.name === file.name || item.uid === file.uid)
+  if (index !== -1) targetArray.splice(index, 1)
+}
+const _getFullUrl = (url) => {
+  if (!url) return '';
+  return buildResourceUrl(url);
 }
 const formatList = (value) => {
   if (Array.isArray(value)) return value.filter(Boolean).join(', ')

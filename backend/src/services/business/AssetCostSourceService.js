@@ -18,8 +18,6 @@ const MANUAL_TYPES = [
   '期初凭证',
   'opening_balance',
 ];
-const ASSET_COST_ALLOCATION_COLUMNS =
-  'id, target_type, target_id, gl_entry_id, gl_entry_item_id, amount, source_date, reconciles_existing, created_by, created_at';
 const idOf = (value) => {
   const id = Number(value);
   if (!Number.isSafeInteger(id) || id <= 0) fail('请选择有效的已过账成本来源凭证明细');
@@ -71,15 +69,9 @@ class AssetCostSourceService {
       idOf(sourceId),
     ]);
     if (!ref) fail('成本来源凭证明细不存在');
-    const [[entry]] = await connection.query(
-      `SELECT id, entry_number, entry_date, posting_date, document_type, document_number, period_id,
-              description, is_posted, is_reversed, reversal_entry_id, voucher_word, voucher_number,
-              created_by, approved_by, created_at, updated_at, active_document_number, status,
-              transaction_type, transaction_id, posted_by, posting_method
-         FROM gl_entries
-        WHERE id = ? FOR UPDATE`,
-      [ref.entry_id]
-    );
+    const [[entry]] = await connection.query('SELECT * FROM gl_entries WHERE id = ? FOR UPDATE', [
+      ref.entry_id,
+    ]);
     const [[line]] = await connection.query(
       `SELECT i.*, g.account_code, g.is_active FROM gl_entry_items i JOIN gl_accounts g ON g.id = i.account_id WHERE i.id = ? FOR UPDATE`,
       [idOf(sourceId)]
@@ -153,7 +145,7 @@ class AssetCostSourceService {
     }
     // The locked source header serializes allocation across different assets/projects.
     const [allocations] = await connection.query(
-      `SELECT ${ASSET_COST_ALLOCATION_COLUMNS} FROM asset_cost_allocations WHERE gl_entry_item_id = ? FOR UPDATE`,
+      'SELECT * FROM asset_cost_allocations WHERE gl_entry_item_id = ? FOR UPDATE',
       [sourceId]
     );
     const [unreconciledLinks] = await connection.query(
@@ -217,7 +209,7 @@ class AssetCostSourceService {
 
   static async assertCipBalance(connection, project, capitalizationDate) {
     const [sources] = await connection.query(
-      `SELECT ${ASSET_COST_ALLOCATION_COLUMNS} FROM asset_cost_allocations WHERE target_type = ? AND target_id = ? ORDER BY gl_entry_id, gl_entry_item_id FOR UPDATE`,
+      'SELECT * FROM asset_cost_allocations WHERE target_type = ? AND target_id = ? ORDER BY gl_entry_id, gl_entry_item_id FOR UPDATE',
       ['cip', project.id]
     );
     const total = sources.reduce((sum, row) => sum + toCents(row.amount), 0);

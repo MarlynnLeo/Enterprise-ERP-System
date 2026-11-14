@@ -455,7 +455,7 @@ td > input[type='number'] {
   padding: 6px 8px;
   border: 1px solid var(--color-border-base, #cbd5e1);
   border-radius: 4px;
-  background: var(--color-bg-base, #fff);
+  background: var(--color-bg-card, #fff);
   color: var(--color-text-primary, #1e293b);
   font: inherit;
 }

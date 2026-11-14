@@ -340,9 +340,7 @@
     gap: 2px;
     .stat-num {
       font-size: 1.25rem;
-      font-weight: 600;
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
+      font-weight: 800;
       color: var(--text-primary);
       &.in {
         color: var(--ds-green-strong);
@@ -434,15 +432,26 @@
   .order-card {
     display: flex;
     background: var(--bg-secondary);
-    border-radius: 10px;
+    border-radius: 12px;
     margin-bottom: 10px;
     overflow: hidden;
     border: 1px solid var(--surface-border, var(--border-subtle));
     box-shadow: none;
-    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
+    animation: fadeInUp 0.35s ease-out both;
     &:active {
-      background: var(--surface-active, var(--bg-tertiary));
-      border-color: var(--color-primary);
+      transform: scale(0.98);
+    }
+  }
+
+  @keyframes fadeInUp {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
     }
   }
 
@@ -450,19 +459,19 @@
     width: 4px;
     flex-shrink: 0;
     &.accent-green {
-      background: var(--color-success);
+      background: linear-gradient(180deg, var(--color-success), var(--ds-green-strong));
     }
     &.accent-red {
-      background: var(--color-danger);
+      background: linear-gradient(180deg, var(--color-danger), var(--color-danger));
     }
     &.accent-purple {
-      background: var(--ds-purple);
+      background: linear-gradient(180deg, var(--ds-purple), var(--ds-purple-strong));
     }
     &.accent-yellow {
-      background: var(--color-warning);
+      background: linear-gradient(180deg, var(--color-warning), var(--color-warning));
     }
     &.accent-blue {
-      background: var(--color-primary);
+      background: linear-gradient(180deg, var(--color-primary), var(--color-accent));
     }
   }
 
@@ -517,15 +526,14 @@
 
   .type-text {
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
   }
 
   .tx-qty {
     font-size: 1rem;
-    font-weight: 600;
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+    font-weight: 800;
+    font-family: var(--font-ui);
     flex-shrink: 0;
     &.qty-in {
       color: var(--color-success-text);

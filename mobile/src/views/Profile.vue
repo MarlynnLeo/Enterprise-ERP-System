@@ -302,7 +302,7 @@ onMounted(() => { loadStatistics() })
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: var(--color-primary);
+  background: linear-gradient(135deg, var(--color-primary), var(--ds-purple));
   padding: 2px;
   display: flex;
   align-items: center;
@@ -337,7 +337,7 @@ onMounted(() => { loadStatistics() })
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-on-primary, #ffffff);
+  color: var(--text-primary);
 }
 
 /* 用户文字 */
@@ -347,7 +347,7 @@ onMounted(() => { loadStatistics() })
 }
 .user-name {
   font-size: 1.0625rem;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-primary);
   margin: 0 0 3px;
   line-height: 1.2;
@@ -391,8 +391,10 @@ onMounted(() => { loadStatistics() })
 }
 .section-label {
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   margin: 0 0 8px 4px;
 }
 
@@ -410,15 +412,15 @@ onMounted(() => { loadStatistics() })
   padding: 12px 4px;
   background: var(--bg-secondary);
   border: 1px solid var(--border-subtle, color-mix(in srgb, var(--ds-black) 6%, transparent));
-  border-radius: 10px;
+  border-radius: 12px;
   cursor: pointer;
-  transition: background-color 0.15s ease;
-  &:active { background: var(--bg-tertiary, var(--bg-primary)); }
+  transition: transform 0.15s;
+  &:active { transform: scale(0.95); }
 }
 .stat-icon {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -433,9 +435,7 @@ onMounted(() => { loadStatistics() })
 }
 .stat-num {
   font-size: 1.25rem;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-weight: 800;
   color: var(--text-primary);
   line-height: 1;
 }
@@ -528,6 +528,7 @@ onMounted(() => { loadStatistics() })
   transition: background-color 0.15s, border-color 0.15s, transform 0.15s;
   &:active {
     background: color-mix(in srgb, var(--ds-red) 12%, transparent);
+    transform: scale(0.98);
   }
 }
 
@@ -544,7 +545,7 @@ onMounted(() => { loadStatistics() })
 }
 .popup-title {
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-primary);
   margin: 0 0 16px;
   text-align: center;

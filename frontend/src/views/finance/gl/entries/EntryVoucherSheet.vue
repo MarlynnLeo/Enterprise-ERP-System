@@ -67,7 +67,7 @@
                 <span class="total-caption">合　计</span>
                 <span class="total-chinese">大写：人民币 {{ chineseAmount }}</span>
                 <span v-if="isBalanced" class="balance-tag is-balanced">✓ 借贷平衡</span>
-                <span v-else class="balance-tag is-unbalanced">借贷不平(差: {{ formatAmount(Math.abs(totals.debit - totals.credit)) }})</span>
+                <span v-else class="balance-tag is-unbalanced">⚠ 借贷不平(差: {{ formatAmount(Math.abs(totals.debit - totals.credit)) }})</span>
               </div>
             </th>
             <td class="amount" aria-label="借方合计">{{ formatAmount(totals.debit) }}</td>
@@ -210,8 +210,8 @@ const handleRowClick = (item, index) => {
   position: absolute;
   top: 14px;
   right: 28px;
-  border: 2px solid var(--color-danger);
-  color: var(--color-danger);
+  border: 2px solid #ef4444;
+  color: #ef4444;
   font-size: 13px;
   font-weight: 700;
   padding: 2px 8px;
@@ -221,12 +221,12 @@ const handleRowClick = (item, index) => {
   opacity: 0.85;
   user-select: none;
   pointer-events: none;
-  background: color-mix(in srgb, var(--color-danger-light) 40%, transparent);
+  background: rgba(254, 242, 242, 0.4);
 }
 
 .voucher-stamp-reversed {
-  border-color: var(--color-warning);
-  color: var(--color-warning);
+  border-color: #f59e0b;
+  color: #f59e0b;
 }
 
 .voucher-total-header {
@@ -253,13 +253,13 @@ const handleRowClick = (item, index) => {
 }
 
 .balance-tag.is-balanced {
-  color: var(--color-success-text);
-  background: var(--color-success-light);
+  color: #16a34a;
+  background: #f0fdf4;
 }
 
 .balance-tag.is-unbalanced {
-  color: var(--color-danger-text);
-  background: var(--color-danger-light);
+  color: #dc2626;
+  background: #fef2f2;
 }
 
 .voucher-sheet { position: relative;

@@ -351,7 +351,7 @@
 
     &.badge-product {
       background: color-mix(in srgb, var(--color-primary) 15%, transparent);
-      color: var(--color-primary-text);
+      color: #4ba8c0;
     }
 
     &.badge-material {

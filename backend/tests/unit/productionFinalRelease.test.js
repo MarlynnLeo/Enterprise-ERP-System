@@ -55,7 +55,7 @@ function fixture(overrides = {}) {
       if (sql.includes('FROM production_processes') || sql.includes("inspection_type IN ('first_article'")) return [[]];
       if (sql.includes('SELECT quantity, handled_quantity')) return [[ncp]];
       if (sql.includes('SELECT ii.quantity FROM inventory_inbound')) return [items.filter(item => inbounds.some(ib => ib.id === item.inbound_id && ib.inspection_id === args[0]))];
-      if (!sql.includes('COALESCE(') && /FROM nonconforming_products\b/.test(sql)) return [[ncp]];
+      if (sql.includes('SELECT * FROM nonconforming_products')) return [[ncp]];
       if (sql.includes('FROM quality_inspections') || sql.includes('SELECT qi.*')) {
         if (args[0] === 70) return [[{ ...inspection, id: 70, inspection_no: 'FQC-REWORK', status: 'passed', quantity: 10, qualified_quantity: 10, unqualified_quantity: 0 }]];
         return [[inspection]];

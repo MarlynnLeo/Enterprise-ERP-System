@@ -15,10 +15,7 @@ async function approveBom(bomId, actorId) {
   try {
     await connection.beginTransaction();
     const [boms] = await connection.query(
-      `SELECT id, product_id, version, status, remark, attachment, approved_by, approved_at,
-              created_by, updated_by, created_at, updated_at, deleted_at
-         FROM bom_masters
-        WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+      'SELECT * FROM bom_masters WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [bomId]
     );
     if (boms.length !== 1) throw operationError('BOM不存在或已删除', 404, 'NOT_FOUND');
@@ -31,7 +28,7 @@ async function approveBom(bomId, actorId) {
     if (products.length !== 1)
       throw operationError('BOM对应的产品主档不存在或已停用', 400, 'VALIDATION_ERROR');
     const [details] = await connection.query(
-      'SELECT id, bom_id, material_id, quantity, base_quantity, unit_id, level, parent_id, has_sub_bom, ref_bom_id FROM bom_details WHERE bom_id = ? ORDER BY level, id FOR UPDATE',
+      'SELECT * FROM bom_details WHERE bom_id = ? ORDER BY level, id FOR UPDATE',
       [bomId]
     );
     // Approval checks the actual pinned references that production will use;

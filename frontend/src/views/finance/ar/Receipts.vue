@@ -1235,17 +1235,13 @@ const batchActions = createFinanceBatchActions('arReceipts', financeApi)
 }
 
 .stat-card {
-  border-radius: 8px;
-  transition:
-    border-color 0.2s var(--transition-timing),
-    background-color 0.2s var(--transition-timing);
+  border-radius: 4px;
+  transition: all 0.3s;
 }
 
 .stat-value {
   font-size: 24px;
   font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums lining-nums;
   color: var(--color-primary);
   line-height: 1.2;
 }
@@ -1392,7 +1388,7 @@ const batchActions = createFinanceBatchActions('arReceipts', financeApi)
 .dialog-page-tag {
   font-size: 12px;
   color: var(--color-text-secondary);
-  background: var(--el-fill-color-light, var(--color-bg-hover));
+  background: var(--color-fill-lighter, #f4f4f5);
   padding: 2px 8px;
   border-radius: 4px;
 }

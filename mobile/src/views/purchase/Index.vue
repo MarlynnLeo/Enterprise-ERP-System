@@ -86,25 +86,29 @@
       label: '新建申请',
       path: '/purchase/requisitions/new',
       icon: 'document-text',
-      permission: 'purchase:requisitions:create'
+      permission: 'purchase:requisitions:create',
+      gradient: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%)'
     },
     {
       label: '新建订单',
       path: '/purchase/orders/create',
       icon: 'cart',
-      permission: 'purchase:orders:create'
+      permission: 'purchase:orders:create',
+      gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--color-accent) 100%)'
     },
     {
       label: '采购入库',
       path: '/purchase/receipts/create',
       icon: 'cube',
-      permission: 'purchase:receipts:create'
+      permission: 'purchase:receipts:create',
+      gradient: 'linear-gradient(135deg, var(--color-error) 0%, var(--color-danger) 100%)'
     },
     {
       label: '采购概览',
       path: '/purchase/dashboard',
       icon: 'chart-trending-o',
-      permission: 'purchase:reports:view'
+      permission: 'purchase:reports:view',
+      gradient: 'linear-gradient(135deg, var(--color-warning) 0%, var(--ds-orange-strong) 100%)'
     }
   ])
 

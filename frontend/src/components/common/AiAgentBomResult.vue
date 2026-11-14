@@ -387,15 +387,15 @@ strong.bom-code { color: var(--color-primary, #2563eb); font-size: 14px; }
 .diff-kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .fea-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .bom-kpi-cell { min-width: 0; padding: 10px 8px; border-radius: 8px; border: 1px solid var(--color-border-base, #e2e8f0); background: var(--color-bg-section, #f8fafc); text-align: center; }
-.bom-kpi-value { font-size: 18px; font-weight: 600; font-family: var(--font-mono); font-variant-numeric: tabular-nums; line-height: 1.3; overflow-wrap: anywhere; }
-.bom-kpi-label { margin-top: 4px; color: var(--color-text-secondary, #5E554A); font-size: 12px; }
+.bom-kpi-value { font-size: 18px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
+.bom-kpi-label { margin-top: 3px; color: var(--color-text-secondary, #64748b); font-size: 12px; }
 .primary .bom-kpi-value { color: var(--color-primary, #2563eb); }
-.success .bom-kpi-value { color: var(--color-success, #047857); }
-.warning .bom-kpi-value { color: var(--color-warning, #b45309); }
-.danger .bom-kpi-value { color: var(--color-danger, #dc2626); }
-.bom-bottleneck { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; padding: 12px; border: 1px solid var(--color-danger, #dc2626); border-radius: 8px; background: var(--color-danger-light, #fef2f2); color: var(--color-danger, #dc2626); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.success .bom-kpi-value { color: var(--color-success, #15803d); }
+.warning .bom-kpi-value { color: var(--color-warning, #a16207); }
+.danger .bom-kpi-value { color: var(--color-danger, #b91c1c); }
+.bom-bottleneck { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--color-danger, #b91c1c); border-radius: 8px; background: var(--color-danger-light, #fef2f2); color: var(--color-danger, #b91c1c); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .bom-table-box { margin-top: 12px; }
-.bom-table-caption { margin: 0 0 8px; font-size: 12px; font-weight: 600; line-height: 1.5; }
+.bom-table-caption { margin: 0 0 8px; font-size: 12px; font-weight: 700; line-height: 1.5; }
 .bom-table-box.danger .bom-table-caption { color: var(--color-danger, #b91c1c); }
 .bom-table-box.warning .bom-table-caption { color: var(--color-warning, #a16207); }
 .bom-table-wrap { max-width: 100%; max-height: 340px; overflow: auto; border: 1px solid var(--color-border-base, #e2e8f0); border-radius: 6px; }

@@ -1242,6 +1242,20 @@ const adjustInventory = async (req, res) => {
   }
 };
 
+// 状态映射检查API
+
+const checkStatusMappings = async (req, res) => {
+  try {
+    const { generateStatusMappingReport } = require('../../../utils/statusMappingValidator');
+    const report = generateStatusMappingReport();
+
+    ResponseHandler.success(res, report, '状态映射检查完成');
+  } catch (error) {
+    logger.error('状态映射检查失败:', error);
+    ResponseHandler.error(res, '状态映射检查失败', 'SERVER_ERROR', 500, error);
+  }
+};
+
 // 批量库存查询API（优化版）
 
 module.exports = {
@@ -1255,4 +1269,5 @@ module.exports = {
   submitCheckResult,
   updateCheckStatus,
   adjustInventory,
+  checkStatusMappings,
 };

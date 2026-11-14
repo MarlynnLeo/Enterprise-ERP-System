@@ -1,7 +1,6 @@
 'use strict';
 
 const { purchaseValidationError } = require('../../utils/purchase/purchaseValidation');
-const { PURCHASE_ORDER_ITEMS_COLUMNS } = require('../../utils/purchase/purchaseSqlColumns');
 const {
   INCOMING_INSPECTION_COUNTED_STATUSES,
   PURCHASE_RECEIPT_COUNTED_STATUSES,
@@ -13,7 +12,7 @@ class PurchaseOrderQuantityService {
   // An inspection and its receipt describe one delivery and count only once.
   static async read(connection, orderId, { receiptId = null, inspectionId = null } = {}) {
     const [orderItems] = await connection.query(
-      `SELECT ${PURCHASE_ORDER_ITEMS_COLUMNS} FROM purchase_order_items WHERE order_id = ? ORDER BY id FOR UPDATE`,
+      'SELECT * FROM purchase_order_items WHERE order_id = ? ORDER BY id FOR UPDATE',
       [orderId]
     );
     const lines = new Map(

@@ -321,9 +321,7 @@
     gap: 2px;
     .stat-num {
       font-size: 1.25rem;
-      font-weight: 600;
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
+      font-weight: 800;
       color: var(--text-primary);
       &.draft {
         color: var(--text-secondary);
@@ -409,14 +407,23 @@
   .order-card {
     display: flex;
     background: var(--bg-secondary);
-    border-radius: 10px;
+    border-radius: 12px;
     margin-bottom: 10px;
     overflow: hidden;
     border: 1px solid var(--surface-border, var(--border-subtle));
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    animation: fadeInUp 0.35s ease-out both;
     &:active {
-      background: var(--surface-active, var(--bg-tertiary));
-      border-color: var(--color-primary);
+      transform: scale(0.98);
+    }
+  }
+  @keyframes fadeInUp {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
     }
   }
 
@@ -424,19 +431,19 @@
     width: 4px;
     flex-shrink: 0;
     &.status-draft {
-      background: var(--text-tertiary);
+      background: linear-gradient(180deg, var(--text-secondary), var(--text-disabled));
     }
     &.status-pending {
-      background: var(--color-warning);
+      background: linear-gradient(180deg, var(--color-warning), var(--color-warning));
     }
     &.status-approved {
-      background: var(--color-primary);
+      background: linear-gradient(180deg, var(--color-primary), var(--color-accent));
     }
     &.status-completed {
-      background: var(--color-success);
+      background: linear-gradient(180deg, var(--color-success), var(--ds-green-strong));
     }
     &.status-cancelled {
-      background: var(--color-danger);
+      background: linear-gradient(180deg, var(--color-danger), var(--color-danger));
     }
   }
   .card-body {
@@ -457,17 +464,16 @@
   }
   .order-code {
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+    font-family: var(--font-ui);
   }
   .status-tag {
     display: inline-flex;
     padding: 1px 8px;
-    border-radius: 4px;
+    border-radius: 10px;
     font-size: 0.625rem;
-    font-weight: 600;
+    font-weight: 700;
     &.status-draft {
       background: rgba(148, 163, 184, 0.12);
       color: var(--text-secondary);

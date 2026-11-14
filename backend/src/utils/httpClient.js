@@ -12,10 +12,6 @@
 
 const https = require('https');
 const http = require('http');
-const net = require('node:net');
-const { assertSafeOutboundUrl, createSafeDnsLookup, normalizeHost } = require('./networkSecurity');
-
-const SAFE_DNS_LOOKUP = createSafeDnsLookup();
 
 const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
@@ -65,7 +61,6 @@ const request = (method, urlString, options = {}) => {
     if (!['http:', 'https:'].includes(url.protocol)) {
       throw new Error(`Unsupported protocol for HTTP request: ${url.protocol}`);
     }
-    assertSafeOutboundUrl(url);
     if (
       signal &&
       (typeof signal.addEventListener !== 'function' ||
@@ -160,7 +155,6 @@ const request = (method, urlString, options = {}) => {
           port: url.port || (isHttps ? 443 : 80),
           headers: requestHeaders,
           timeout: remainingMs,
-          ...(net.isIP(normalizeHost(url.hostname)) === 0 ? { lookup: SAFE_DNS_LOOKUP } : {}),
         };
 
         if (isHttps) {
@@ -252,13 +246,7 @@ const request = (method, urlString, options = {}) => {
           return result;
         } catch (error) {
           remainingTime();
-          if (
-            error.code === 'HTTP_RESPONSE_TOO_LARGE' ||
-            error.code === 'SSRF_BLOCKED_ADDRESS' ||
-            attempt === retries
-          ) {
-            throw error;
-          }
+          if (error.code === 'HTTP_RESPONSE_TOO_LARGE' || attempt === retries) throw error;
           await waitBeforeRetry(RETRY_BASE_DELAY_MS * (attempt + 1));
         }
       }

@@ -19,15 +19,6 @@ const {
   getBomDraftInheritanceSnapshot,
 } = require('../../utils/bomDraftInheritance');
 const { buildBomDependencyReview } = require('../../utils/bomDependencyReview');
-const {
-  BOM_COLUMNS,
-  SALES_ORDER_REFERENCE_COLUMNS,
-  PURCHASE_REQUISITION_COLUMNS,
-  PURCHASE_REQUISITION_ITEM_COLUMNS,
-  queryMaterialWithUnit,
-  queryBomDetailsWithUnits,
-  queryUnits,
-} = require('./aiSqlColumns');
 
 const materialView = (material) => ({
   id: material.id,
@@ -60,7 +51,12 @@ function invalid(message, code = 'VALIDATION_ERROR', extra = {}) {
 async function requireMaterial(keyword, connection = pool, lock = false) {
   const found = await findMaterial(keyword, { strict: true, connection });
   if (!found.success) invalid(found.message, found.code, { candidates: found.candidates });
-  const [rows] = await queryMaterialWithUnit(connection, found.material.id, lock);
+  const [rows] = await connection.query(
+    `SELECT m.*, u.name AS unit_name FROM materials m
+     LEFT JOIN units u ON m.unit_id = u.id
+     WHERE m.id = ? AND m.status = 1 AND m.deleted_at IS NULL${lock ? ' FOR UPDATE' : ''}`,
+    [found.material.id]
+  );
   if (!rows.length) invalid('物料不存在或已停用');
   return rows[0];
 }
@@ -71,9 +67,9 @@ async function resolveProductWithBom(keyword, connection = pool, lock = false, b
   const product = await requireMaterial(keyword, connection, lock);
   const [boms] = await connection.query(
     pinnedId === undefined
-      ? `SELECT ${BOM_COLUMNS} FROM bom_masters WHERE product_id = ? AND status = 1 AND deleted_at IS NULL
+      ? `SELECT * FROM bom_masters WHERE product_id = ? AND status = 1 AND deleted_at IS NULL
          ORDER BY id DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`
-      : `SELECT ${BOM_COLUMNS} FROM bom_masters WHERE id = ? AND product_id = ? AND status = 1 AND deleted_at IS NULL${lock ? ' FOR UPDATE' : ''}`,
+      : `SELECT * FROM bom_masters WHERE id = ? AND product_id = ? AND status = 1 AND deleted_at IS NULL${lock ? ' FOR UPDATE' : ''}`,
     pinnedId === undefined ? [product.id] : [pinnedId, product.id]
   );
   if (!boms.length && pinnedId !== undefined)
@@ -114,7 +110,15 @@ function findBomDetailItem(details, keyword) {
 }
 
 async function fetchBomDetails(bomId, connection = pool, lock = false) {
-  const [items] = await queryBomDetailsWithUnits(connection, bomId, lock);
+  const [items] = await connection.query(
+    `SELECT bd.*, m.code AS material_code, m.name AS material_name, m.specs AS material_specs,
+            m.status AS material_status, m.deleted_at AS material_deleted_at,
+            u.name AS unit_name, u.status AS unit_status, u.deleted_at AS unit_deleted_at
+     FROM bom_details bd LEFT JOIN materials m ON bd.material_id = m.id
+     LEFT JOIN units u ON bd.unit_id = u.id
+     WHERE bd.bom_id = ? ORDER BY bd.level, bd.id${lock ? ' FOR UPDATE' : ''}`,
+    [bomId]
+  );
   return items;
 }
 
@@ -315,8 +319,8 @@ async function findReferenceComponent(
       if (Number(line.has_sub_bom)) {
         const [boms] = await connection.query(
           line.ref_bom_id
-            ? `SELECT ${BOM_COLUMNS} FROM bom_masters WHERE id = ? AND deleted_at IS NULL${lock ? ' FOR UPDATE' : ''}`
-            : `SELECT ${BOM_COLUMNS} FROM bom_masters WHERE product_id = ? AND approved_by IS NOT NULL
+            ? `SELECT * FROM bom_masters WHERE id = ? AND deleted_at IS NULL${lock ? ' FOR UPDATE' : ''}`
+            : `SELECT * FROM bom_masters WHERE product_id = ? AND approved_by IS NOT NULL
                AND deleted_at IS NULL ORDER BY approved_at DESC, id DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
           [line.ref_bom_id || line.material_id]
         );
@@ -378,9 +382,9 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
       snapshot.codes = codes;
     }
     if (unitName) {
-      const [units] = await queryUnits(
-        connection,
-        `name = ? AND status = 1 AND deleted_at IS NULL ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
+      const [units] = await connection.query(
+        `SELECT * FROM units WHERE name = ? AND status = 1 AND deleted_at IS NULL
+         ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
         [unitName]
       );
       if (units.length !== 1) invalid('计量单位不存在、已停用或不唯一，请维护单位档案');
@@ -419,7 +423,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
         throw operationError('无权为该销售订单创建采购申请', 403, 'FORBIDDEN');
       }
       const [orders] = await connection.query(
-        `SELECT ${SALES_ORDER_REFERENCE_COLUMNS} FROM sales_orders WHERE id = ? AND deleted_at IS NULL${lock ? ' FOR UPDATE' : ''}`,
+        `SELECT * FROM sales_orders WHERE id = ? AND deleted_at IS NULL${lock ? ' FOR UPDATE' : ''}`,
         [id]
       );
       if (!orders.length) invalid('销售订单不存在');
@@ -437,7 +441,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
     targetName = '采购申请';
   } else if (tool === 'delete_purchase_requisition') {
     const [rows] = await connection.query(
-      `SELECT ${PURCHASE_REQUISITION_COLUMNS} FROM purchase_requisitions WHERE requisition_number = ? AND deleted_at IS NULL${lock ? ' FOR UPDATE' : ''}`,
+      `SELECT * FROM purchase_requisitions WHERE requisition_number = ? AND deleted_at IS NULL${lock ? ' FOR UPDATE' : ''}`,
       [args.requisitionNumber]
     );
     if (rows.length !== 1) throw operationError('采购申请不存在', 404, 'NOT_FOUND');
@@ -455,7 +459,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
     );
     if (orders.length) invalid('采购申请已关联采购订单，不能删除');
     const [items] = await connection.query(
-      `SELECT ${PURCHASE_REQUISITION_ITEM_COLUMNS} FROM purchase_requisition_items WHERE requisition_id = ? ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
+      `SELECT * FROM purchase_requisition_items WHERE requisition_id = ? ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
       [requisition.id]
     );
     snapshot.requisition = requisition;
@@ -523,16 +527,12 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
       const requestedType = normalizeMaterialType(args.materialType);
       const referenceType = normalizeMaterialType(base.product.material_type);
       const resolvesReferenceDefinition = Boolean(
-        args.categoryKeyword ||
-        args.managerKeyword ||
+        args.categoryKeyword || args.managerKeyword ||
         (requestedType && requestedType !== referenceType) ||
-        args.materialSourceType ||
-        args.materialSource
+        args.materialSourceType || args.materialSource
       );
       if (
-        resolvesReferenceDefinition ||
-        args.unitName !== undefined ||
-        args.safetyStock !== undefined
+        resolvesReferenceDefinition || args.unitName !== undefined || args.safetyStock !== undefined
       ) {
         const creation = await resolveMaterialCreation(
           {
@@ -541,15 +541,7 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
             referenceMaterialKeyword: base.product.code,
             ...(args.newCode ? { code: args.newCode } : {}),
             ...Object.fromEntries(
-              [
-                'materialType',
-                'categoryKeyword',
-                'managerKeyword',
-                'materialSourceType',
-                'materialSource',
-                'unitName',
-                'safetyStock',
-              ]
+              ['materialType', 'categoryKeyword', 'managerKeyword', 'materialSourceType', 'materialSource', 'unitName', 'safetyStock']
                 .filter((key) => args[key] !== undefined)
                 .map((key) => [key, args[key]])
             ),
@@ -603,12 +595,9 @@ async function resolveTargets(tool, input, context, { lock = false } = {}) {
           name: args.newName || base.product.name,
           specs: args.newSpecs,
           unit: snapshot.materialCreation?.unit?.name || base.product.unit_name || '',
-          safetyStock:
-            materialDefinition?.referenceAttributes?.safety_stock !== undefined
-              ? materialDefinition.referenceAttributes.safety_stock
-              : base.product.safety_stock === undefined
-                ? 0
-                : base.product.safety_stock,
+          safetyStock: materialDefinition?.referenceAttributes?.safety_stock !== undefined
+            ? materialDefinition.referenceAttributes.safety_stock
+            : base.product.safety_stock === undefined ? 0 : base.product.safety_stock,
           materialType: materialDefinition?.materialType || base.product.material_type || null,
         },
         detailsCount: details.length,

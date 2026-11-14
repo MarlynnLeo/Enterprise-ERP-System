@@ -14,10 +14,6 @@ const DataScopeService = require('../DataScopeService');
 const ScopeGuard = require('../../authorization/ScopeGuard');
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-const AI_CHAT_MESSAGE_COLUMNS =
-  'id, user_id, generation, role, client_message_id, request_hash, request_state, content, payload_json, operation_ids_json, authorization_hash, business_result, failed, source_hash, source_message_hash, client_time, created_at, updated_at';
-const AI_OPERATION_HISTORY_COLUMNS =
-  'id, user_id, auth_version, scope_hash, tool_name, status, preview_json, response_json';
 const RESTRICTED_TEXT = '该记录涉及的业务权限或数据范围已变化，内容已隐藏。可按当前权限重新提问。';
 const INTERRUPTED_TEXT = '这条提问的处理已中断，尚未取得最终结果。已保留原提问，请使用新提问继续。';
 const PENDING_TIMEOUT_MS = 180000;
@@ -200,7 +196,7 @@ async function expirePending(connection, context, generation, rows) {
     );
   }
   const [stored] = await connection.query(
-    `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND generation = ? AND client_message_id IN (?)`,
+    'SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ? AND client_message_id IN (?)',
     [context.userId, generation, ids]
   );
   const byId = new Map(stored.map((row) => [String(row.id), row]));
@@ -252,7 +248,7 @@ async function olderBomConversationObservation(connection, context, generation, 
   ).join(' OR ');
   for (let batch = 0; batch < BOM_CONTEXT_CANDIDATE_BATCHES; batch += 1) {
     const [rows] = await connection.query(
-      `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+      `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
        AND role = 'assistant' AND request_state = 'completed' AND failed = 0
        AND business_result = 1 AND source_hash IS NULL AND payload_json IS NOT NULL
        AND (${toolMarkers})
@@ -363,7 +359,7 @@ function replayEnvelope(userRow, assistantRow, context, generation) {
 async function beginChat(input, context) {
   return lockedTimeline(context.userId, async (connection, generation) => {
     const [[existing]] = await connection.query(
-      `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND client_message_id = ?
+      `SELECT * FROM ai_chat_messages WHERE user_id = ? AND client_message_id = ?
        AND role = 'user' FOR UPDATE`,
       [context.userId, input.clientMessageId]
     );
@@ -375,7 +371,7 @@ async function beginChat(input, context) {
         throw operationError('同一请求标识不能用于不同提问', 409, 'AI_CHAT_REQUEST_CONFLICT');
       }
       const [[assistant]] = await connection.query(
-        `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND client_message_id = ?
+        `SELECT * FROM ai_chat_messages WHERE user_id = ? AND client_message_id = ?
          AND role = 'assistant'`,
         [context.userId, input.clientMessageId]
       );
@@ -420,7 +416,7 @@ async function beginChat(input, context) {
       return { replay: replayEnvelope(existing, assistant, context, generation) };
     }
     const [previous] = await connection.query(
-      `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+      `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
        AND request_state IN ('completed', 'imported', 'pending', 'failed')
        ORDER BY created_at DESC, id DESC LIMIT 40`,
       [context.userId, generation]
@@ -448,9 +444,7 @@ async function beginChat(input, context) {
       { userId: context.userId, generation }
     );
     const materialRequestContinuation = deriveMaterialRequestContinuation(input.message, previous, {
-      userId: context.userId,
-      generation,
-      authorizationHash: context.hash,
+      userId: context.userId, generation, authorizationHash: context.hash,
     });
     const history = visiblePrevious
       .slice(-6)
@@ -499,7 +493,7 @@ async function checkpointChatOperation(input, started, context, operation, conne
   // Share prepare's transaction: the operation and its chat reference commit
   // together. No second pool connection or timeline lock is acquired here.
   const [[row]] = await connection.query(
-    `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+    `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
      AND client_message_id = ? AND role = 'assistant' AND request_state = 'pending' FOR UPDATE`,
     [context.userId, started.generation, input.clientMessageId]
   );
@@ -546,7 +540,7 @@ async function writeChatResult(input, started, context, envelope, failure = null
   return lockedTimeline(context.userId, async (connection, generation) => {
     if (generation !== started.generation) return { cleared: true, generation };
     const [[assistant]] = await connection.query(
-      `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+      `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
        AND client_message_id = ? AND role = 'assistant' FOR UPDATE`,
       [context.userId, generation, input.clientMessageId]
     );
@@ -570,8 +564,7 @@ async function writeChatResult(input, started, context, envelope, failure = null
        WHERE user_id = ? AND generation = ? AND client_message_id = ? AND role = 'user'`,
       [failure ? 'failed' : 'completed', context.userId, generation, input.clientMessageId]
     );
-    const business =
-      results(safeEnvelope).length > 0 || Boolean(safeEnvelope.pendingMaterialRequest);
+    const business = results(safeEnvelope).length > 0 || Boolean(safeEnvelope.pendingMaterialRequest);
     await connection.query(
       `UPDATE ai_chat_messages SET request_state = ?, content = ?, payload_json = ?,
        operation_ids_json = ?, business_result = ?, failed = ?, updated_at = CURRENT_TIMESTAMP
@@ -589,7 +582,7 @@ async function writeChatResult(input, started, context, envelope, failure = null
       ]
     );
     const [rows] = await connection.query(
-      `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+      `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
        AND client_message_id = ? ORDER BY id ASC`,
       [context.userId, generation, input.clientMessageId]
     );
@@ -716,10 +709,10 @@ async function readableOperation(record, request, context, connection = pool) {
 }
 
 async function importedOperation(id, request, context) {
-  const [[record]] = await pool.query(
-    `SELECT ${AI_OPERATION_HISTORY_COLUMNS} FROM ai_operations WHERE id = ? AND user_id = ?`,
-    [id, context.userId]
-  );
+  const [[record]] = await pool.query('SELECT * FROM ai_operations WHERE id = ? AND user_id = ?', [
+    id,
+    context.userId,
+  ]);
   if (!record) throw operationError('待迁移的操作记录不存在或不属于当前账号', 404, 'NOT_FOUND');
   return readableOperation(record, request, context);
 }
@@ -729,7 +722,7 @@ async function repairOperationRows(rows, context, connection) {
   const ids = [...new Set(rows.flatMap(linkedOperationIds))];
   if (!ids.length) return recovered;
   const [records] = await connection.query(
-    `SELECT ${AI_OPERATION_HISTORY_COLUMNS} FROM ai_operations WHERE user_id = ? AND id IN (?) AND status IN ('pending', 'completed')`,
+    "SELECT * FROM ai_operations WHERE user_id = ? AND id IN (?) AND status IN ('pending', 'completed')",
     [context.userId, ids]
   );
   const byId = new Map(
@@ -846,8 +839,7 @@ class AIChatHistoryService {
           ? { cloneCandidateContinuation: started.cloneCandidateContinuation }
           : {}),
         ...(started.materialRequestContinuation
-          ? { materialRequestContinuation: started.materialRequestContinuation }
-          : {}),
+          ? { materialRequestContinuation: started.materialRequestContinuation } : {}),
         req: request,
         request,
         onMutationPrepared: (operation, connection) =>
@@ -953,7 +945,7 @@ class AIChatHistoryService {
       }
       values.push(limit + 1);
       const [rows] = await connection.query(
-        `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+        `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
          AND request_state <> 'cleared'${clause} ORDER BY created_at DESC, id DESC LIMIT ?`,
         values
       );
@@ -1108,7 +1100,7 @@ class AIChatHistoryService {
     const context = await authorization(request);
     return lockedTimeline(context.userId, async (connection, generation) => {
       const [rows] = await connection.query(
-        `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND generation = ?
+        `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ?
          AND role = 'assistant' AND JSON_CONTAINS(operation_ids_json, ?)`,
         [context.userId, generation, JSON.stringify(id)]
       );
@@ -1132,7 +1124,7 @@ class AIChatHistoryService {
       }
       if (!updatedIds.length) return { generation, messages: [] };
       const [updated] = await connection.query(
-        `SELECT ${AI_CHAT_MESSAGE_COLUMNS} FROM ai_chat_messages WHERE user_id = ? AND generation = ? AND id IN (?)
+        `SELECT * FROM ai_chat_messages WHERE user_id = ? AND generation = ? AND id IN (?)
          ORDER BY created_at ASC, id ASC`,
         [context.userId, generation, updatedIds]
       );

@@ -370,16 +370,32 @@ onUnmounted(() => {
 }
 
 .notification-bell :deep(.el-badge__content) {
-  border-radius: var(--radius-sm, 4px);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  border-radius: var(--theme-status-radius, 999px);
   font-size: 11px;
   height: 18px;
   line-height: 18px;
   padding: 0 6px;
   border: 2px solid var(--color-bg-base);
-  box-shadow: none;
+  box-shadow: var(--shadow-sm);
   background-color: var(--color-danger);
+  animation: pulseBadge 2s infinite;
+}
+
+@keyframes pulseBadge {
+  0% { box-shadow: var(--notification-badge-pulse-start); }
+  70% { box-shadow: var(--notification-badge-pulse-end); }
+  100% { box-shadow: var(--notification-badge-pulse-start); }
+}
+
+.notification-bell:hover :deep(.el-icon) {
+  animation: bellRing 0.5s ease;
+}
+
+@keyframes bellRing {
+  0%, 100% { transform: rotate(0deg); }
+  10%, 30% { transform: rotate(-10deg); }
+  20%, 40% { transform: rotate(10deg); }
+  50% { transform: rotate(0deg); }
 }
 
 .notification-panel {

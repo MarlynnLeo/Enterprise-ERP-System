@@ -27,7 +27,7 @@
 }
 /* 黄金卡片 - 金色主题 */
 :where(.dashboard--shared) .price-card-gold {
-  background: var(--ds-yellow-bg);
+  background: linear-gradient(135deg, var(--ds-yellow-bg) 0%, var(--ds-yellow-strong) 100%);
   border: 1px solid var(--ds-yellow);
   animation-delay: 0.1s;
 }
@@ -37,7 +37,7 @@
 }
 /* 白银卡片 - 银白色主题 */
 :where(.dashboard--shared) .price-card-silver {
-  background: var(--ds-gray-bg);
+  background: linear-gradient(135deg, var(--color-bg-hover) 0%, var(--ds-gray-bg) 100%);
   border: 1px solid var(--ds-gray);
   animation-delay: 0.2s;
 }
@@ -47,7 +47,7 @@
 }
 /* 铝卡片 - 蓝色主题 */
 :where(.dashboard--shared) .price-card-aluminum {
-  background: var(--ds-blue-bg);
+  background: linear-gradient(135deg, var(--ds-blue-bg) 0%, var(--ds-blue-strong) 100%);
   border: 1px solid var(--ds-blue);
   animation-delay: 0.3s;
 }
@@ -57,7 +57,7 @@
 }
 /* 铜卡片 - 橙红色主题 */
 :where(.dashboard--shared) .price-card-copper {
-  background: var(--ds-orange-bg);
+  background: linear-gradient(135deg, var(--ds-orange-bg) 0%, var(--ds-orange-strong) 100%);
   border: 1px solid var(--ds-orange);
   animation-delay: 0.4s;
 }
@@ -137,11 +137,12 @@
 }
 :where(.dashboard--shared) .price-value {
   font-size: 18px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums lining-nums;
+  font-weight: 700;
   margin-bottom: 4px;
-  transition: background-color 0.2s var(--transition-timing), border-color 0.2s var(--transition-timing), color 0.2s var(--transition-timing);
+  background: linear-gradient(135deg, currentColor 0%, currentColor 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease, box-shadow 0.3s ease, opacity 0.3s ease, transform 0.3s ease;
 }
 /* 不同金属价格的颜色 */
 :where(.dashboard--shared) .price-card-gold .price-value {
@@ -221,14 +222,14 @@
 }
 :where(.dashboard--shared) .price-panel-tabs .tab.active {
   color: var(--color-primary);
-  font-weight: 600;
+  font-weight: 700;
 }
 :where(.dashboard--shared) .price-panel-tabs .tab.active::after {
   content: '';
   position: absolute;
-  right: 12px;
+  right: 15px;
   bottom: 0;
-  left: 12px;
+  left: 15px;
   height: 2px;
   background: var(--color-primary);
   border-radius: 2px 2px 0 0;
@@ -246,7 +247,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  padding: 12px;
+  padding: 10px;
   margin-bottom: 12px;
 }
 :where(.dashboard--shared) .rate-card {
@@ -256,34 +257,38 @@
   color: var(--theme-feature-card-color);
   position: relative;
   overflow: hidden;
-  transition: background-color var(--transition-base) var(--transition-timing),
-    border-color var(--transition-base) var(--transition-timing),
-    color var(--transition-base) var(--transition-timing);
-  box-shadow: none;
+  transition: background-color var(--transition-base) ease, border-color var(--transition-base) ease,
+    color var(--transition-base) ease, box-shadow var(--transition-base) ease,
+    opacity var(--transition-base) ease, transform var(--transition-base) ease;
+  box-shadow: 0 2px 4px color-mix(in srgb, var(--ds-black) 5%, transparent);
   border: 1px solid var(--theme-feature-card-border);
   /* 不设 min-height，高度由内容与金属卡片一致 */
+  animation: cardFadeIn 0.6s ease-out;
 }
 :where(.dashboard--shared) .rate-card:hover {
-  border-color: var(--color-border-darker);
-  box-shadow: none;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--ds-black) 10%, transparent);
 }
 :where(.dashboard--shared) .rate-card:nth-child(1) {
   background: var(--theme-feature-card-bg);
+  animation-delay: 0.1s;
 }
 :where(.dashboard--shared) .rate-card:nth-child(2) {
   background: var(--theme-status-danger-bg);
   border-color: var(--theme-status-danger-border);
   color: var(--theme-status-danger-color);
+  animation-delay: 0.2s;
 }
 :where(.dashboard--shared) .rate-card:nth-child(3) {
   background: var(--theme-status-primary-bg);
   border-color: var(--theme-status-primary-border);
   color: var(--theme-status-primary-color);
+  animation-delay: 0.3s;
 }
 :where(.dashboard--shared) .rate-card:nth-child(4) {
   background: var(--theme-status-success-bg);
   border-color: var(--theme-status-success-border);
   color: var(--theme-status-success-color);
+  animation-delay: 0.4s;
 }
 :where(.dashboard--shared) .rate-card-header {
   display: flex;
@@ -301,16 +306,15 @@
 }
 :where(.dashboard--shared) .rate-value {
   font-size: 18px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums lining-nums;
+  font-weight: 700;
   margin-bottom: 4px;
   line-height: 1.3;
 }
 :where(.dashboard--shared) .rate-unit {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--color-text-secondary);
   margin-bottom: 8px;
+  opacity: 0.9;
 }
 :where(.dashboard--shared) .rate-trend {
   height: 40px;

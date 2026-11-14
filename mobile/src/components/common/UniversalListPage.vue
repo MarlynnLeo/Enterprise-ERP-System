@@ -658,10 +658,8 @@
       line-height: 18px;
       text-align: center;
       font-size: 0.625rem;
-      font-weight: 600;
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-      border-radius: 4px;
+      font-weight: 700;
+      border-radius: 9px;
       background: var(--surface-border);
       color: var(--text-secondary);
       padding: 0 4px;
@@ -689,10 +687,13 @@
     overflow: hidden;
     border: 1px solid var(--surface-border);
     box-shadow: none;
-    transition: background-color var(--transition-base), border-color var(--transition-base);
+    transition:
+      transform var(--transition-base),
+      border-color var(--transition-base);
+    animation: fadeInUp 0.35s ease-out both;
     cursor: pointer;
     &:active {
-      background: var(--surface-active, var(--bg-tertiary));
+      transform: scale(0.98);
       box-shadow: none;
     }
   }
@@ -785,7 +786,7 @@
   }
   .item-title {
     font-size: 0.9375rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
@@ -797,7 +798,7 @@
     padding: 2px 10px;
     border-radius: var(--radius-sm);
     font-size: 0.625rem;
-    font-weight: 600;
+    font-weight: 700;
     flex-shrink: 0;
     &.st-draft,
     &.st-pending,
@@ -903,10 +904,9 @@
   }
   .progress-text {
     font-size: 0.6875rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-secondary);
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+    font-family: var(--font-ui);
     min-width: 30px;
     text-align: right;
   }

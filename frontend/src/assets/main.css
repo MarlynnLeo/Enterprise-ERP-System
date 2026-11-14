@@ -13,11 +13,11 @@
 
 /* ==================== Global Design Tokens ==================== */
 :root {
-  /* 正文/标题使用无衬线字体，代码与工程数值使用真实等宽字体 + tabular-nums */
-  --font-ui: 'Inter', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei',
-    'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', sans-serif;
+  /* 统一正文、数字和标题；旧字体 token 保留为兼容别名。 */
+  --font-ui: 'Microsoft YaHei', '微软雅黑', 'Microsoft YaHei UI',
+    'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', sans-serif;
   --font-sans: var(--font-ui);
-  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, 'SFMono-Regular', monospace;
+  --font-mono: var(--font-ui);
   --font-display: var(--font-ui);
 }
 
@@ -77,8 +77,8 @@ button, input, select, textarea, optgroup, option, code, kbd, pre, samp {
    every descendant makes large Element Plus tables and menus animate style
    recalculation whenever their DOM changes. */
 html {
-  transition: background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-              color 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+              color 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* Light theme compatibility */
@@ -141,9 +141,9 @@ body {
 
 /* 对话框布局见 dialog-system.css；此处只保留视觉默认（主题可覆盖） */
 .el-dialog .el-dialog__header {
-  background: var(--theme-dialog-header-bg, var(--color-bg-section));
+  background: var(--theme-dialog-header-bg, linear-gradient(135deg, var(--el-fill-color-light, var(--color-bg-hover)) 0%, var(--el-bg-color, var(--color-bg-base)) 100%));
   border-bottom: 1px solid var(--el-border-color-lighter, var(--color-border-lighter));
-  padding: 16px 24px;
+  padding: 18px 24px;
   margin: 0;
 }
 

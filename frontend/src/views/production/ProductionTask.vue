@@ -412,8 +412,8 @@
               show-icon
             >
               <template #title>
-                <span>预计耗时：<b>{{ scheduleInfo.totalHours }}小时</b>（{{ scheduleInfo.totalMinutes }}分钟）</span>
-                <span class="ml-16">预计结束：<b>{{ scheduleInfo.estimatedEndTime }}</b></span>
+                <span>⏱ 预计耗时：<b>{{ scheduleInfo.totalHours }}小时</b>（{{ scheduleInfo.totalMinutes }}分钟）</span>
+                <span class="ml-16">📅 预计结束：<b>{{ scheduleInfo.estimatedEndTime }}</b></span>
               </template>
             </el-alert>
           </el-col>
@@ -423,7 +423,7 @@
         <el-row :gutter="20" v-if="conflictInfo.hasConflict" class="mt-8">
           <el-col :span="24">
             <el-alert type="warning" :closable="false" show-icon>
-              <template #title>时间冲突检测</template>
+              <template #title>⚠️ 时间冲突检测</template>
               <template #default>
                 <div v-for="(c, i) in conflictInfo.conflicts" :key="i" class="mt-sm text-md">
                   <span>• 任务 <b>{{ c.taskCode }}</b>（{{ c.productName }} {{ c.quantity }}件）占用 {{ c.occupiedFrom }} ~ {{ c.occupiedTo }}</span>
@@ -571,7 +571,7 @@
         <div v-if="batchResult.some(r => r.warning || r.deliveryStatus === 'overdue')" class="mb-sm">
           <el-alert
             v-if="batchResult.filter(r => r.warning).length > 0"
-            :title="`${batchResult.filter(r => r.warning).length} 个任务缺少工时数据，排程时间不准确（按默认1天排程）`"
+            :title="`⚠️ ${batchResult.filter(r => r.warning).length} 个任务缺少工时数据，排程时间不准确（按默认1天排程）`"
             type="warning"
             :closable="false"
             show-icon
@@ -579,7 +579,7 @@
           />
           <el-alert
             v-if="batchResult.filter(r => r.deliveryStatus === 'overdue').length > 0"
-            :title="`预警：${batchResult.filter(r => r.deliveryStatus === 'overdue').length} 个任务超出客户交期`"
+            :title="`🔴 ${batchResult.filter(r => r.deliveryStatus === 'overdue').length} 个任务超出客户交期！`"
             type="error"
             :closable="false"
             show-icon

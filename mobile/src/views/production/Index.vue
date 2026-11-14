@@ -79,37 +79,43 @@
       label: '新建计划',
       path: '/production/plans/create',
       icon: 'calendar',
-      permission: 'production:plans:create'
+      permission: 'production:plans:create',
+      gradient: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%)'
     },
     {
       label: '新建任务',
       path: '/production/tasks/create',
       icon: 'clipboard-check',
-      permission: 'production:tasks:create'
+      permission: 'production:tasks:create',
+      gradient: 'linear-gradient(135deg, var(--ds-purple) 0%, var(--ds-pink) 100%)'
     },
     {
       label: '生产过程',
       path: '/production/process',
       icon: 'cog',
-      permission: 'production:process'
+      permission: 'production:process',
+      gradient: 'linear-gradient(135deg, var(--color-warning) 0%, var(--color-primary) 100%)'
     },
     {
       label: '生产报工',
       path: '/production/report',
       icon: 'document-text',
-      permission: 'production:reports:create'
+      permission: 'production:reports:create',
+      gradient: 'linear-gradient(135deg, var(--module-blue) 0%, var(--ds-cyan-strong) 100%)'
     },
     {
       label: '生产看板',
       path: '/production/dashboard',
       icon: 'chart-trending-o',
-      permission: ['production:data-view', 'production:plans:view', 'production:tasks:view', 'production:reports:view']
+      permission: ['production:data-view', 'production:plans:view', 'production:tasks:view', 'production:reports:view'],
+      gradient: 'linear-gradient(135deg, var(--color-success) 0%, var(--ds-green-strong) 100%)'
     },
     {
       label: '异常上报',
       path: '/production/anomaly',
       icon: 'shield',
-      permission: ['production:anomaly', 'production:tasks:update']
+      permission: ['production:anomaly', 'production:tasks:update'],
+      gradient: 'linear-gradient(135deg, var(--color-danger) 0%, #f97316 100%)'
     }
   ])
 

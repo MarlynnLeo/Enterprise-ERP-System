@@ -17,6 +17,10 @@ const { getCurrentUserName } = require('../../../utils/userHelper');
 const { _insertInventoryLedgerLocal } = require('./inventoryLedgerController');
 const { getRequestActorLabel } = require('../../../utils/userUtils');
 
+let businessTypeCache = null;
+let businessTypeCacheTime = 0;
+const BUSINESS_TYPE_CACHE_TTL = 5 * 60 * 1000;
+
 // 统一库存查询子查询（基于 inventory_ledger 单表架构聚合计算当前库存）
 // DRY: 两处引用相同子查询，统一使用 STOCK_SUBQUERY
 
@@ -1159,12 +1163,36 @@ const deleteManualTransaction = async (req, res) => {
   }
 };
 
+const loadBusinessTypeCache = async () => {
+  const now = Date.now();
+  if (businessTypeCache && now - businessTypeCacheTime < BUSINESS_TYPE_CACHE_TTL) {
+    return businessTypeCache;
+  }
+
+  try {
+    const [rows] = await db.pool.execute('SELECT code, name FROM business_types WHERE status = 1');
+    businessTypeCache = {};
+    rows.forEach((row) => {
+      businessTypeCache[row.code] = row.name;
+    });
+    businessTypeCacheTime = now;
+    return businessTypeCache;
+  } catch (error) {
+    logger.error('加载业务类型缓存失败:', error);
+    return businessTypeCache || {};
+  }
+};
+
+// 获取库存统计数据
+
 module.exports = {
   getManualTransactions,
   getManualTransaction,
   createManualTransaction,
+  createManualTransactionInternal,
   createExchange,
   approveManualTransaction,
   updateManualTransaction,
   deleteManualTransaction,
+  loadBusinessTypeCache,
 };
