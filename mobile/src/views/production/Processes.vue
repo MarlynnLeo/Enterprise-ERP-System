@@ -62,25 +62,9 @@
             <h2>{{ task.productName || '未知产品' }}</h2>
             <div class="task-meta">
               <span v-if="task.productCode">{{ task.productCode }}</span>
-              <span v-if="task.specification">型号：{{ task.specification }}</span>
               <span>完成 {{ task.completedQuantity || 0 }} / {{ task.quantity || 0 }} {{ task.unit || '件' }}</span>
               <span v-if="task.manager">负责人：{{ task.manager }}</span>
               <span v-if="task.expectedEndDate">计划完成：{{ formatDate(task.expectedEndDate) }}</span>
-            </div>
-            <div v-if="task.openInspections?.length" class="open-inspections-bar">
-              <div class="open-inspections-hint">
-                待闭环质检：{{ task.openInspections.map(item => item.inspectionNo || getInspectionTypeLabel(item)).join('、') }}
-              </div>
-              <div class="open-inspections-actions">
-                <VanButton
-                  v-for="insp in task.openInspections"
-                  :key="insp.id"
-                  size="mini"
-                  type="warning"
-                  plain
-                  @click="goToInspection(insp)"
-                >{{ getInspectionActionLabel(insp) }}</VanButton>
-              </div>
             </div>
             <div class="progress-row">
               <Progress
@@ -102,14 +86,14 @@
                 <Icon :name="isExpanded(task.id) ? 'arrow-up' : 'arrow-down'" />
               </button>
               <VanButton
-                v-if="canUpdate && canUpdateTask && canStartOrResumeTask(task)"
+                v-if="canUpdate && canUpdateTask && isIssued(task)"
                 size="small"
                 type="primary"
                 plain
                 :loading="pendingAction === `task:${task.id}`"
                 :disabled="Boolean(pendingAction)"
                 @click="startTask(task)"
-              >{{ task.status === 'paused' ? '恢复生产' : '开始生产' }}</VanButton>
+              >开始生产</VanButton>
             </div>
 
             <div v-if="isExpanded(task.id)" class="process-list">
@@ -120,22 +104,7 @@
                   <h3>{{ process.processName || '未命名工序' }}</h3>
                   <Tag :type="statusType(process.status)" plain>{{ processStatusText(process.status) }}</Tag>
                 </div>
-                <div v-if="task.openInspections?.length" class="open-inspections-bar">
-              <div class="open-inspections-hint">
-                待闭环质检：{{ task.openInspections.map(item => item.inspectionNo || getInspectionTypeLabel(item)).join('、') }}
-              </div>
-              <div class="open-inspections-actions">
-                <VanButton
-                  v-for="insp in task.openInspections"
-                  :key="insp.id"
-                  size="mini"
-                  type="warning"
-                  plain
-                  @click="goToInspection(insp)"
-                >{{ getInspectionActionLabel(insp) }}</VanButton>
-              </div>
-            </div>
-            <div class="progress-row">
+                <div class="progress-row">
                   <Progress
                     class="progress-bar"
                     :percentage="process.progressPercent"
@@ -254,9 +223,8 @@ const router = useRouter()
 const authStore = useAuthStore()
 const canUpdate = computed(() => authStore.hasPermission('production:process:update'))
 const canUpdateTask = computed(() => authStore.hasPermission('production:tasks:update'))
-const initialKeyword = String(router?.currentRoute?.value?.query?.keyword || '').trim()
-const searchValue = ref(initialKeyword)
-const submittedKeyword = ref(initialKeyword)
+const searchValue = ref('')
+const submittedKeyword = ref('')
 const activeStatus = ref('all')
 const expandedTasks = ref(new Set())
 const pendingAction = ref('')
@@ -271,7 +239,6 @@ const statusTabs = [
   { value: 'material_issued', label: '已发料' },
   { value: 'material_partial_issued', label: '部分发料' },
   { value: 'in_progress', label: '生产中' },
-  { value: 'paused', label: '已暂停' },
   { value: 'inspection', label: '待检验' },
   { value: 'warehousing', label: '待入库' },
   { value: 'completed', label: '已完成' }
@@ -303,7 +270,7 @@ const taskList = computed(() => rawTasks.value.map(task => ({
 const queryParams = () => ({
   keyword: submittedKeyword.value || undefined,
   statusList: activeStatus.value === 'all'
-    ? 'material_issued,material_partial_issued,in_progress,paused,inspection,warehousing,completed'
+    ? 'material_issued,material_partial_issued,in_progress,inspection,warehousing,completed'
     : activeStatus.value
 })
 const onLoad = () => loadPage(queryParams())
@@ -334,15 +301,8 @@ const completedProcessCount = task => task.processes.filter(process => terminalP
 const previousProcessesDone = (task, process) => task.processes.every(previous =>
   Number(previous.sequence) >= Number(process.sequence) || terminalProcessStatuses.has(previous.status)
 )
-const canStartOrResumeTask = task => ['material_issued', 'material_partial_issued', 'paused'].includes(task?.status)
+const isIssued = task => ['material_issued', 'material_partial_issued'].includes(task.status)
 const canEditProcess = (task, process) => canUpdate.value && startableStatuses.has(task?.status) && ['pending', 'in_progress'].includes(process?.status)
-const getInspectionTypeLabel = insp => (insp?.inspectionType === 'process' ? '过程检' : '首件检')
-const getInspectionActionLabel = insp => (insp?.inspectionType === 'process' ? '去过程检' : '去首检')
-const goToInspection = insp => {
-  if (!insp?.id || typeof router?.push !== 'function') return
-  const basePath = insp.inspectionType === 'process' ? '/quality/process' : '/quality/first-article'
-  router.push(`${basePath}/${insp.id}`)
-}
 
 const handleOperationError = async (error, fallback) => {
   const message = getApiErrorMessage(error, fallback)
@@ -370,13 +330,8 @@ const runOperation = async (key, operation, successMessage, closeEditor = false)
   }
 }
 const startTask = task => {
-  if (!canUpdateTask.value || !canStartOrResumeTask(task)) return
-  const isPaused = task.status === 'paused'
-  return runOperation(
-    `task:${task.id}`,
-    () => productionApi.startProductionTask(task.id),
-    isPaused ? '生产任务已恢复' : '生产任务已开始'
-  )
+  if (!canUpdateTask.value || !isIssued(task)) return
+  return runOperation(`task:${task.id}`, () => productionApi.startProductionTask(task.id), '生产任务已开始')
 }
 const startProcess = (task, process) => {
   if (!canEditProcess(task, process) || process.status !== 'pending' || !previousProcessesDone(task, process)) return
@@ -501,27 +456,6 @@ h3 { flex: 1; min-width: 0; font-size: 0.875rem; overflow-wrap: anywhere; }
 .task-code { min-width: 0; overflow-wrap: anywhere; font-size: 0.8125rem; font-weight: 600; }
 .card-heading :deep(.van-tag), .process-heading :deep(.van-tag) { flex-shrink: 0; }
 .task-meta, .process-meta { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; overflow-wrap: anywhere; }
-.open-inspections-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.25);
-}
-.open-inspections-hint {
-  color: var(--color-warning-text, var(--text-secondary));
-  font-size: 0.75rem;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.open-inspections-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 .progress-row { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
 .progress-bar { flex: 1; }
 .progress-row > span { min-width: 36px; text-align: right; color: var(--text-secondary); font-size: 0.75rem; }

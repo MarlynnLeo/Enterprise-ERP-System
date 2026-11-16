@@ -102,7 +102,6 @@
         <el-table-column prop="code" label="任务编号" min-width="140" />
         <el-table-column prop="productCode" label="物料编码" min-width="140" />
         <el-table-column prop="productName" label="产品名称" min-width="180" />
-        <el-table-column prop="specification" label="规格型号" min-width="150" show-overflow-tooltip />
         <el-table-column label="关联单据" min-width="140">
           <template #default="scope">
             <template v-if="scope.row.planCode">
@@ -145,14 +144,6 @@
             >
               {{ getTaskStatusText(scope.row.status) }}
             </el-tag>
-            <el-tag
-              v-if="getPrimaryOpenInspection(scope.row)"
-              type="warning"
-              size="small"
-              style="margin-left: 6px"
-            >
-              {{ getPrimaryOpenInspection(scope.row).inspectionType === 'process' ? '待过程检' : '待首检' }}
-            </el-tag>
           </template>
         </el-table-column>
         <template #actions="scope">
@@ -166,16 +157,7 @@
               开始
             </el-button>
             <el-button
-              v-if="getPrimaryOpenInspection(scope.row)"
-              size="small"
-              type="warning"
-              @click="openQualityInspection(getPrimaryOpenInspection(scope.row))"
-              v-permission="'quality:inspections:view'"
-            >
-              {{ getOpenInspectionLabel(getPrimaryOpenInspection(scope.row)) }}
-            </el-button>
-            <el-button
-              v-if="canCompleteTask(scope.row)"
+              v-if="scope.row.status === 'in_progress'"
               size="small"
               type="primary"
               @click="handleCompleteTask(scope.row)"
@@ -262,29 +244,7 @@
       :detail-loading="modalVisible || instructionDocsVisible || allInstructionDocsVisible || previewVisible || completionDialogVisible || applyPartsVisible || applyExchangeVisible || returnMaterialVisible"
     >
       <div v-if="currentProcessTask" class="process-detail">
-        <p>{{ currentProcessTask.code }} · {{ currentProcessTask.productName }}<span v-if="currentProcessTask.specification"> · {{ currentProcessTask.specification }}</span></p>
-        <el-alert
-          v-if="getOpenInspections(currentProcessTask).length > 0"
-          type="warning"
-          :closable="false"
-          style="margin-bottom: 12px"
-          :title="`当前任务有 ${getOpenInspections(currentProcessTask).length} 条未闭环质检单（${getOpenInspections(currentProcessTask).map(item => item.inspectionNo).filter(Boolean).join('、')}），请完成检验后再推进至待终检`"
-        >
-          <template #default>
-            <div style="margin-top: 6px; display: flex; flex-wrap: wrap; gap: 8px">
-              <el-button
-                v-for="insp in getOpenInspections(currentProcessTask)"
-                :key="insp.id"
-                size="small"
-                type="warning"
-                v-permission="'quality:inspections:view'"
-                @click="openQualityInspection(insp)"
-              >
-                {{ getOpenInspectionLabel(insp) }} ({{ insp.inspectionNo }})
-              </el-button>
-            </div>
-          </template>
-        </el-alert>
+        <p>{{ currentProcessTask.code }} · {{ currentProcessTask.productName }}</p>
         <h4>工序列表</h4>
         <el-table :data="currentProcessTask.processes" border empty-text="暂无工序">
           <el-table-column prop="processName" label="工序名称" min-width="150" />
@@ -1453,7 +1413,7 @@ const fetchTaskList = async () => {
       manager: searchForm.value.manager,
       // 只显示已发料及之后状态的任务（这些任务才有生产过程）
       // 使用数据库实际的状态值（下划线命名）
-      statusList: 'material_issued,material_partial_issued,paused,in_progress,inspection,warehousing,completed'
+      statusList: 'material_issued,material_partial_issued,in_progress,inspection,warehousing,completed'
     }
 
     // 添加时间范围参数
@@ -1734,17 +1694,16 @@ const handleQuickStart = async (row, task) => {
   try {
     loading.value = true
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss')
-    const res = await productionApi.updateProductionProcess(row.id, {
+    await productionApi.updateProductionProcess(row.id, {
       status: 'in_progress',
       actualStartTime: now,
       progress: 0
     })
     ElMessage.success('工序已开始')
-    showBusinessWarnings(res)
     await fetchTaskList()
   } catch (error) {
     console.error('开始工序失败:', error)
-    await handleProcessUpdateError(error, '开始工序失败')
+    ElMessage.error(`操作失败：${getApiErrorMessage(error, '请稍后重试')}`)
   } finally {
     loading.value = false
   }
@@ -1873,27 +1832,6 @@ const hasInstructionDocs = (task) => {
 const processStartableTaskStatuses = new Set(['material_issued', 'material_partial_issued', 'in_progress'])
 const canStartProcess = (task) => processStartableTaskStatuses.has(task?.status)
 const canCompleteProcess = (task) => task?.status === 'in_progress'
-const hasUncompletedProcesses = (row) => Array.isArray(row?.processes) && row.processes.some(p => p.status !== 'completed' && p.status !== 'cancelled')
-const getRemainingQuantity = (row) => Math.max(0, (Number(row?.quantity) || 0) - (Number(row?.completedQuantity) || 0))
-const getOpenInspections = (row) => (Array.isArray(row?.openInspections) ? row.openInspections : [])
-const getPrimaryOpenInspection = (row) => getOpenInspections(row)[0] || null
-const getInspectionRoute = (inspection) => {
-  if (!inspection?.id) return null
-  return inspection.inspectionType === 'process'
-    ? `/quality/process?inspectionId=${inspection.id}`
-    : `/quality/first-article?inspectionId=${inspection.id}`
-}
-const getOpenInspectionLabel = (inspection) => (
-  inspection?.inspectionType === 'process' ? '去过程检' : '去首检'
-)
-const openQualityInspection = (inspection) => {
-  const routePath = getInspectionRoute(inspection)
-  if (routePath) router.push(routePath)
-}
-const hasOpenInspectionBlocker = (row) => (
-  getOpenInspections(row).length > 0 && (!hasUncompletedProcesses(row) || getRemainingQuantity(row) <= 0)
-)
-const canCompleteTask = (row) => row?.status === 'in_progress' && !hasOpenInspectionBlocker(row)
 
 const handleModalOk = async () => {
   try {
@@ -1966,13 +1904,12 @@ const getProgressStatus = (progress) => {
 const handleStartTask = async (row) => {
   try {
     loading.value = true
-    const res = await productionApi.updateProductionTaskStatus(row.id, { status: 'in_progress' })
+    await productionApi.updateProductionTaskStatus(row.id, { status: 'in_progress' })
     ElMessage.success('任务已开始')
-    showBusinessWarnings(res)
     fetchTaskList()
   } catch (error) {
     console.error('开始任务失败:', error)
-    await handleProcessUpdateError(error, '开始任务失败')
+    ElMessage.error(`开始任务失败：${getApiErrorMessage(error, '请稍后重试')}`)
   } finally {
     loading.value = false
   }
@@ -2040,7 +1977,7 @@ const submitCompletion = async () => {
     fetchTaskList()
   } catch (error) {
     console.error('完工失败:', error)
-    await handleProcessUpdateError(error, '完工失败')
+    ElMessage.error(`完工失败：${getApiErrorMessage(error, '请稍后重试')}`)
   } finally {
     submittingCompletion.value = false
   }

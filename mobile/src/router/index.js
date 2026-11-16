@@ -116,14 +116,6 @@ const ROUTE_PERMISSION_RULES = [
   { pattern: /^\/quality\/incoming\/create$/, permission: 'quality:incoming:create' },
   { pattern: /^\/quality\/incoming\/:id\/inspect$/, permission: 'quality:incoming:update' },
   { pattern: /^\/quality\/incoming(\/:id)?$/, permission: 'quality:incoming:view' },
-  {
-    pattern: /^\/quality\/first-article\/create$/,
-    permission: ['quality:first-article:create', 'quality:inspections:create']
-  },
-  {
-    pattern: /^\/quality\/first-article(\/:id)?$/,
-    permission: ['quality:first-article:view', 'quality:inspections:view']
-  },
   { pattern: /^\/quality\/process\/create$/, permission: 'quality:process:create' },
   { pattern: /^\/quality\/process\/:id\/inspect$/, permission: 'quality:process:update' },
   { pattern: /^\/quality\/process(\/:id)?$/, permission: 'quality:process:view' },

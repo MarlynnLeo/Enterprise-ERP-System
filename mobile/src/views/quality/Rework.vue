@@ -12,12 +12,7 @@ const config = {
   title: '返工任务', searchPlaceholder: '搜索返工单号',
   filterTabs: [{ label: '全部', value: 'all' }, ...Object.entries(statuses).map(([value,item]) => ({ value, label: item.text }))],
   fields: { id: 'id', title: 'reworkNo', subtitle: 'materialName', icon: 'replay', status: 'status',
-    details: [
-      { label: '规格型号', field: (item) => item.materialSpecs || '--' },
-      { label: '不合格品单', field: 'ncpNo' },
-      { label: '数量', field: 'quantity' },
-      { label: '负责人', field: 'assignedTo' }
-    ],
+    details: [{ label: '不合格品单', field: 'ncpNo' }, { label: '数量', field: 'quantity' }, { label: '负责人', field: 'assignedTo' }],
     tags: [{ field: 'status', type: 'status', map: statuses }] },
   detailRoute: '/quality/rework/:id'
 }

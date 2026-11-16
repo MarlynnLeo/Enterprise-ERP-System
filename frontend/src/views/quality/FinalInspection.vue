@@ -95,10 +95,7 @@
       @row-open="(row, column, event) => handleTableRowView(row, column, event, () => handleView(row))">
         <el-table-column prop="inspectionNo" label="检验单号" min-width="130" />
         <el-table-column prop="itemName" label="产品名称" min-width="180" />
-        <el-table-column prop="itemCode" label="产品编码" min-width="130" show-overflow-tooltip />
-        <el-table-column prop="itemSpecs" label="产品型号" min-width="150" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.itemSpecs || '-' }}</template>
-        </el-table-column>
+        <el-table-column prop="itemCode" label="产品型号" min-width="150" />
         <el-table-column prop="referenceNo" label="工单号" min-width="150" />
         <el-table-column prop="batchNo" label="批次号" min-width="170" />
         <el-table-column prop="quantity" label="检验数量" min-width="80">
@@ -270,12 +267,8 @@
           <el-input v-model="form.productName" disabled />
         </el-form-item>
 
-        <el-form-item label="产品编码" prop="productCode">
+        <el-form-item label="产品型号" prop="productCode">
           <el-input v-model="form.productCode" disabled />
-        </el-form-item>
-
-        <el-form-item label="产品型号" prop="productSpecs">
-          <el-input v-model="form.productSpecs" disabled placeholder="-" />
         </el-form-item>
 
         <el-form-item label="批次号" prop="batchNo">
@@ -355,9 +348,8 @@
       <InspectionSamplingFields v-model="inspectionSampling" :quantity="inspectForm.quantity" />
       <el-form ref="inspectFormRef" :model="inspectForm" :rules="inspectRules" label-width="100px">
         <!-- 产品信息头部面板 -->
-        <el-descriptions :column="3" border size="small" class="mb-md">
+        <el-descriptions :column="4" border size="small" class="mb-md">
           <el-descriptions-item label="产品名称">{{ inspectForm.productName || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="产品型号">{{ inspectForm.productSpecs || '-' }}</el-descriptions-item>
           <el-descriptions-item label="工单号">{{ inspectForm.referenceNo || '-' }}</el-descriptions-item>
           <el-descriptions-item label="批次号">{{ inspectForm.batchNo || '-' }}</el-descriptions-item>
           <el-descriptions-item label="检验数量">{{ inspectForm.quantity }} {{ inspectForm.unit || '' }}</el-descriptions-item>
@@ -518,7 +510,6 @@
         <el-descriptions :column="3" border>
           <el-descriptions-item label="检验单号">{{ currentInspection.inspectionNo }}</el-descriptions-item>
           <el-descriptions-item label="产品名称">{{ currentInspection.itemName || currentInspection.productName }}</el-descriptions-item>
-          <el-descriptions-item label="产品型号">{{ currentInspection.itemSpecs || '-' }}</el-descriptions-item>
           <el-descriptions-item label="检验状态">
             <el-tag :type="getStatusType(currentInspection.status)">
               {{ getStatusText(currentInspection.status) }}
@@ -599,12 +590,8 @@
             <span class="info-value">{{ currentInspection.itemName || currentInspection.productName }}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">产品编码：</span>
-            <span class="info-value">{{ currentInspection.itemCode || currentInspection.productCode || '-' }}</span>
-          </div>
-          <div class="info-row">
             <span class="info-label">产品型号：</span>
-            <span class="info-value">{{ currentInspection.itemSpecs || '-' }}</span>
+            <span class="info-value">{{ currentInspection.itemCode || currentInspection.productCode }}</span>
           </div>
           <div class="info-row">
             <span class="info-label">工单号：</span>
@@ -715,12 +702,8 @@
             <span class="info-value">{{ currentInspection.itemName || currentInspection.productName }}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">产品编码：</span>
-            <span class="info-value">{{ currentInspection.itemCode || currentInspection.productCode || '-' }}</span>
-          </div>
-          <div class="info-row">
             <span class="info-label">产品型号：</span>
-            <span class="info-value">{{ currentInspection.itemSpecs || '-' }}</span>
+            <span class="info-value">{{ currentInspection.itemCode || currentInspection.productCode }}</span>
           </div>
           <div class="info-row">
             <span class="info-label">批次号：</span>
@@ -897,7 +880,6 @@ const form = reactive({
   productId: null,
   productName: '',
   productCode: '',
-  productSpecs: '',
   batchNo: '',
   quantity: 1,
   unit: '',
@@ -973,26 +955,25 @@ const handleDefectDisposition = (row) => {
 const fetchProductionOrders = async () => {
   try {
     const response = await productionApi.getProductionTasks({
-      statusList: 'inspection,completed',
+      status: 'completed',
       pageSize: 50
     });
     const taskItems = parseListData(response, { enableLog: false });
     if (taskItems.length > 0) {
       productionOrderOptions.value = taskItems
-        .filter(task => ['inspection', 'completed'].includes(task.status))
+        .filter(task => task.status === 'completed')
         .map(task => ({
           id: task.id,
           orderNo: task.code || task.taskNo,
           productId: task.productId || task.materialId || null, // 关键：保存物料/产品ID
           productName: task.productName || '未知产品',
-          productCode: task.productCode || '',
-          productSpecs: task.specification || '',
+          productCode: task.specs || task.productCode || '未知型号',
           batchNo: task.batchNo || '',
           unit: task.unit || '个'
         }));
     }
     if (productionOrderOptions.value.length === 0) {
-      ElMessage.info('暂无待检或已完成的生产工单');
+      ElMessage.info('暂无已完成的生产工单');
     }
   } catch (error) {
     console.error('获取生产工单失败:', error);
@@ -1091,7 +1072,6 @@ const handleOrderChange = (orderNo) => {
     form.productId = order.productId || null
     form.productName = order.productName
     form.productCode = order.productCode
-    form.productSpecs = order.productSpecs || ''
     form.unit = order.unit
     form.batchNo = order.batchNo || ''
     fetchInspectionTemplate(order.productId)
@@ -1106,7 +1086,6 @@ const handleSourceTypeChange = () => {
   form.productId = null
   form.productName = ''
   form.productCode = ''
-  form.productSpecs = ''
   form.batchNo = ''
   form.unit = ''
   purchaseMaterialOptions.value = []
@@ -1149,7 +1128,6 @@ const handlePurchaseOrderChange = async (orderNo) => {
       id: item.materialId,
       name: item.materialName || item.materialCode,
       code: item.materialCode,
-      specs: item.materialSpecs || item.specification || item.specs || '',
       unit: item.unitName || item.unit,
       quantity: item.quantity,
     }))
@@ -1158,7 +1136,6 @@ const handlePurchaseOrderChange = async (orderNo) => {
       form.productId = first.id
       form.productName = first.name
       form.productCode = first.code
-      form.productSpecs = first.specs || ''
       form.unit = first.unit || '个'
       form.quantity = Number(first.quantity) || 1
       fetchInspectionTemplate(first.id)
@@ -1175,7 +1152,6 @@ const handleOdmMaterialChange = (materialId) => {
   form.productId = item.id
   form.productName = item.name
   form.productCode = item.code
-  form.productSpecs = item.specs || ''
   form.unit = item.unit || '个'
   form.quantity = Number(item.quantity) || form.quantity
   fetchInspectionTemplate(item.id)
@@ -1466,7 +1442,6 @@ const inspectForm = reactive({
   // 产品相关字段
   productId: '',
   productName: '',
-  productSpecs: '',
   quantity: 0,
   qualifiedQuantity: 0,
   unqualifiedQuantity: 0,
@@ -1548,7 +1523,6 @@ const handleInspect = async (row) => {
     // 设置产品相关信息
     inspectForm.productId = inspection.productId;
     inspectForm.productName = inspection.productName || inspection.itemName || '';
-    inspectForm.productSpecs = inspection.itemSpecs || '';
     inspectForm.quantity = inspection.quantity || 1;
     inspectForm.qualifiedQuantity = inspection.qualifiedQuantity ?? inspection.quantity ?? 0;
     inspectForm.unqualifiedQuantity = inspection.unqualifiedQuantity || 0;
@@ -1839,7 +1813,6 @@ const getFinalInspectionPrintData = () => {
   const inspectionNo = inspection.inspectionNo || ''
   const productName = inspection.itemName || inspection.productName || ''
   const productCode = inspection.itemCode || inspection.productCode || ''
-  const productSpecs = inspection.itemSpecs || ''
 
   return {
     fqcNo: inspectionNo,
@@ -1852,11 +1825,8 @@ const getFinalInspectionPrintData = () => {
     status: getStatusText(inspection.status),
     productCode,
     productName,
-    productSpecs,
-    specification: productSpecs,
     itemCode: productCode,
     itemName: productName,
-    itemSpecs: productSpecs,
     referenceNo: inspection.referenceNo || '',
     batchNo: inspection.batchNo || '',
     quantity: inspection.quantity || '',

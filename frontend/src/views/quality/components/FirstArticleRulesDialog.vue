@@ -24,9 +24,6 @@
     <el-table :data="rulesList" border :aria-busy="loading">
       <el-table-column prop="productCode" label="产品编码" min-width="120" />
       <el-table-column prop="productName" label="产品名称" min-width="150" />
-      <el-table-column prop="productSpecs" label="产品型号" min-width="130" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.productSpecs || '-' }}</template>
-      </el-table-column>
       <el-table-column prop="firstArticleQty" label="首检数量" width="100" />
       <el-table-column prop="fullInspectionThreshold" label="全检阈值" width="100">
         <template #default="{ row }">
@@ -143,11 +140,11 @@ const ruleFormRef = ref(null)
 
 // 默认表单值
 const getDefaultRuleForm = () => ({
-  productId: null,
-  firstArticleQty: DEFAULT_QTY,
-  fullInspectionThreshold: DEFAULT_FULL_INSPECTION_THRESHOLD,
-  templateId: null,
-  isMandatory: true,
+  product_id: null,
+  first_article_qty: DEFAULT_QTY,
+  full_inspection_threshold: DEFAULT_FULL_INSPECTION_THRESHOLD,
+  template_id: null,
+  is_mandatory: true,
   note: ''
 })
 
@@ -157,7 +154,7 @@ const openAddRule = () => {
   ruleForm.value = getDefaultRuleForm()
   showAddRule.value = true
 }
-const ruleFormRules = { productId: [{ required: true, message: '请选择产品', trigger: 'change' }] }
+const ruleFormRules = { product_id: [{ required: true, message: '请选择产品', trigger: 'change' }] }
 
 const fetchRules = async () => {
   const session = loadSession
@@ -234,11 +231,7 @@ const fetchTemplates = async () => {
 
 const handleEdit = (row) => {
   editingRule.value = row
-  ruleForm.value = {
-    ...getDefaultRuleForm(),
-    ...row,
-    isMandatory: row.isMandatory === undefined ? true : Boolean(row.isMandatory)
-  }
+  ruleForm.value = { ...row }
   showAddRule.value = true
 }
 

@@ -58,6 +58,32 @@ describe('menu navigation tree', () => {
     expect(options[0].breadcrumbs).toEqual(['Production', 'Tasks'])
   })
 
+  test('filters out the retired /basedata/ai-agent menu while keeping other base-data menus', () => {
+    const tree = prepareMenuTree([
+      {
+        id: 3,
+        name: '基础数据',
+        path: '/basedata',
+        children: [
+          { id: 31, name: '物料管理', path: '/basedata/materials' },
+          { id: 32, name: 'AI 助手', path: '/basedata/ai-agent' },
+          { id: 33, name: 'AI 助手(带斜杠)', path: '/basedata/ai-agent/' },
+          { id: 34, name: 'BOM管理', path: '/basedata/boms' }
+        ]
+      }
+    ])
+
+    expect(tree).toHaveLength(1)
+    expect(tree[0].children.map(item => item.path)).toEqual([
+      '/basedata/materials',
+      '/basedata/boms'
+    ])
+    expect(buildMenuSearchOptions(tree).map(option => option.path)).toEqual([
+      '/basedata/materials',
+      '/basedata/boms'
+    ])
+  })
+
   test('matches query subsets while preserving queryless parent and home matches', () => {
     expect(isRouteMatch('/finance/settings?tab=automation', '/finance/settings?page=2&tab=automation#rules')).toBe(true)
     expect(isRouteMatch('/finance/settings?tab=automation', '/finance/settings?tab=general')).toBe(false)

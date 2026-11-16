@@ -6,10 +6,7 @@
 const QualityInspection = require('../../models/qualityInspection');
 const { generateBatchNo } = require('./TaskLifecycleService');
 const { QUALITY_INSPECTION_TYPES } = require('../../constants/documentReferences');
-const {
-  resolveTemplateData,
-  resolveAutoSamplingConfig,
-} = require('./ProductionQualityInspectionService');
+const { resolveTemplateData } = require('./ProductionQualityInspectionService');
 
 class FinalInspectionService {
   /**
@@ -53,36 +50,11 @@ class FinalInspectionService {
       throw new Error('生产任务不存在或已被删除');
     }
     const task = tasks[0];
-    const [scrapRows] = await connection.query(
-      `SELECT COALESCE(SUM(sr.quantity), 0) AS scrap_quantity
-         FROM scrap_records sr
-         JOIN nonconforming_products ncp
-           ON ncp.id = sr.ncp_id
-          AND ncp.deleted_at IS NULL
-         JOIN quality_inspections qi
-           ON qi.id = ncp.inspection_id
-          AND qi.deleted_at IS NULL
-        WHERE sr.status = 'completed'
-          AND qi.inspection_type IN ('first_article', 'process', 'final')
-          AND (qi.task_id = ? OR qi.reference_id = ?)`,
-      [taskId, taskId]
-    );
-    const scrappedQty = parseFloat(scrapRows[0]?.scrap_quantity) || 0;
-    const expectedQuantity = Math.max(0, (Number(task.quantity) || 0) - scrappedQty);
-    if (expectedQuantity <= 0) {
-      return { created: false, inspectionId: null, reason: 'all_scrapped' };
-    }
-
     const templateData = await resolveTemplateData(
       connection,
       QUALITY_INSPECTION_TYPES.FINAL,
       task.product_id,
       null
-    );
-    const finalSampling = await resolveAutoSamplingConfig(
-      connection,
-      expectedQuantity,
-      templateData.template
     );
 
     const created = await QualityInspection.createInspection(
@@ -93,12 +65,11 @@ class FinalInspectionService {
         task_id: taskId,
         product_id: task.product_id,
         batch_no: await generateBatchNo(task.code, connection),
-        quantity: expectedQuantity,
+        quantity: task.quantity || 0,
         unit_id: task.unit_id || null,
         unit: task.unit_name || null,
         planned_date: new Date(),
         status: 'pending',
-        ...finalSampling,
         template_id: templateData.templateId,
         items: templateData.items,
         note: options.note || null,

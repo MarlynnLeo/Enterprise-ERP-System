@@ -92,7 +92,7 @@ async function resolveTemplateData(connection, inspectionType, productId, explic
 
     if (template) {
       const items = await InspectionTemplateResolver.getTemplateItems(connection, template.id);
-      if (items.length > 0) return { templateId: template.id, items, template };
+      if (items.length > 0) return { templateId: template.id, items };
     }
   } catch (error) {
     // A missing or stale template must not prevent the task from entering production.
@@ -102,63 +102,7 @@ async function resolveTemplateData(connection, inspectionType, productId, explic
   return {
     templateId: null,
     items: cloneItems(FALLBACK_ITEMS[inspectionType] || []),
-    template: null,
   };
-}
-
-/**
- * Resolve default sampling fields for auto-generated task inspections.
- * Without an AQL template, default to inspecting the generated inspection batch
- * in full so operators can submit immediately without unconfigured sampling deadlocks.
- */
-async function resolveAutoSamplingConfig(connection, quantity, template) {
-  const numericQty = Number(quantity);
-  const templateUsesAql = [true, 1, '1'].includes(template?.is_aql);
-
-  if (templateUsesAql) {
-    const config = {
-      is_full_inspection: false,
-      is_aql: true,
-      aql_level: template.aql_level || null,
-      aql_standard_id: null,
-    };
-    const aqlLevel = Number(template.aql_level);
-    if (
-      connection &&
-      Number.isInteger(numericQty) &&
-      numericQty > 0 &&
-      Number.isFinite(aqlLevel) &&
-      aqlLevel > 0
-    ) {
-      try {
-        const [standards] = await connection.query(
-          `SELECT id
-           FROM quality_aql_standards
-           WHERE status = 'active'
-             AND aql_level = ?
-             AND ((batch_min <= ? OR (batch_min = 2 AND ? = 1)) AND batch_max >= ?)
-           ORDER BY id ASC
-           LIMIT 2`,
-          [aqlLevel, numericQty, numericQty, numericQty]
-        );
-        if (standards.length === 1) {
-          config.aql_standard_id = standards[0].id;
-        }
-      } catch (error) {
-        logger.warn(`[生产质检] 自动匹配 AQL 标准失败，将由检验员手动选择: ${error.message}`);
-      }
-    }
-    return config;
-  }
-
-  if (Number.isFinite(numericQty) && numericQty > 0) {
-    return {
-      is_full_inspection: true,
-      is_aql: false,
-    };
-  }
-
-  return {};
 }
 
 async function getTask(connection, taskId) {
@@ -231,12 +175,6 @@ async function ensureTaskQualityInspections(connection, taskId) {
       rule.template_id
     );
 
-    const firstArticleSampling = await resolveAutoSamplingConfig(
-      connection,
-      firstArticleQty,
-      templateData.template
-    );
-
     const created = await QualityInspection.createInspection(
       {
         inspection_type: 'first_article',
@@ -254,7 +192,7 @@ async function ensureTaskQualityInspections(connection, taskId) {
         status: 'pending',
         is_first_article: true,
         first_article_qty: firstArticleQty,
-        ...firstArticleSampling,
+        is_full_inspection: fullInspection,
         first_article_result: 'pending',
         production_can_continue: false,
         template_id: templateData.templateId,
@@ -301,11 +239,6 @@ async function ensureTaskQualityInspections(connection, taskId) {
       task.product_id,
       rule.template_id
     );
-    const processSampling = await resolveAutoSamplingConfig(
-      connection,
-      sampleQty,
-      templateData.template
-    );
 
     const created = await QualityInspection.createInspection(
       {
@@ -324,7 +257,6 @@ async function ensureTaskQualityInspections(connection, taskId) {
         unit_id: task.unit_id || null,
         planned_date: new Date(),
         status: 'pending',
-        ...processSampling,
         template_id: templateData.templateId,
         items: templateData.items,
         note: `生产任务开始时自动创建（抽样比例 ${sampleRate}%）`,
@@ -340,6 +272,5 @@ async function ensureTaskQualityInspections(connection, taskId) {
 module.exports = {
   FALLBACK_ITEMS,
   resolveTemplateData,
-  resolveAutoSamplingConfig,
   ensureTaskQualityInspections,
 };

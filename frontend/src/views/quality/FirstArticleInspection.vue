@@ -68,9 +68,6 @@
         <el-table-column prop="taskCode" label="生产任务号" min-width="130" />
         <el-table-column prop="productName" label="产品名称" min-width="160" />
         <el-table-column prop="productCode" label="产品编码" min-width="120" />
-        <el-table-column prop="productSpecs" label="产品型号" min-width="140" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.productSpecs || '-' }}</template>
-        </el-table-column>
         <el-table-column prop="batchNo" label="批次号" min-width="160" />
         <el-table-column label="检验数量" min-width="120">
           <template #default="{ row }">
@@ -97,8 +94,7 @@
 
             <el-button v-permission="'quality:inspections:update'" v-if="row.firstArticleResult === 'pending'" size="small" type="primary" @click="handleInspect(row)">检验</el-button>
             <el-button v-permission="'quality:inspections:update'" v-if="row.firstArticleResult === 'failed'" size="small" type="warning" @click="handleReinspect(row)">重检</el-button>
-            <el-button v-permission="'quality:inspections:update'" v-if="row.firstArticleResult === 'conditional' && !row.productionCanContinue" size="small" type="warning" @click="handleReinspect(row)">放行/重检</el-button>
-            <el-button v-permission="'quality:inspections:view'" v-if="row.firstArticleResult === 'passed' || (row.firstArticleResult === 'conditional' && row.productionCanContinue)" size="small" type="success" @click="handlePrint(row)">打印</el-button>
+            <el-button v-permission="'quality:inspections:view'" v-if="row.firstArticleResult === 'passed'" size="small" type="success" @click="handlePrint(row)">打印</el-button>
           </template>
       </BusinessTable>
 
@@ -352,7 +348,6 @@ const handlePrint = async (row) => {
       task_no: data.taskCode || data.taskNo || '-',
       product_name: data.productName || '-',
       product_code: data.productCode || '-',
-      product_specs: data.productSpecs || data.itemSpecs || '-',
       batch_no: data.batchNo || '-',
       quantity: data.quantity || 0,
       unit: data.unit || '',

@@ -70,7 +70,7 @@
         <el-table-column label="工位" width="150"><template #default="{ row }"><el-select v-model="row.stationId" filterable clearable placeholder="可不指定"><el-option v-for="station in stations" :key="station.id" :label="station.name" :value="station.id" /></el-select></template></el-table-column>
         <el-table-column label="操作" min-width="220" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"><template #default="{ row, $index }"><TableRowActions><el-button size="small" @click="editStep(row)">作业内容与用料</el-button><el-button size="small" type="danger" @click="draft.details.splice($index, 1)">移除</el-button></TableRowActions></template></el-table-column>
       </el-table>
-      <template #footer><el-button @click="editVisible = false">取消</el-button><el-button :loading="saving" @click="saveDraft(false)">保存草稿</el-button><el-button v-if="canUpdate" type="success" :loading="saving" @click="saveDraft(true)">保存并启用</el-button></template>
+      <template #footer><el-button @click="editVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveDraft">保存草稿</el-button></template>
     </AppDialog>
 
     <AppDialog v-model="stepVisible" title="工序作业内容与用料" mode="form" content-width="wide" width="850px">
@@ -221,33 +221,20 @@ const editStep = row => {
   materialOptions.value = row.materials.map(mat => ({ id: mat.materialId, code: mat.materialCode || '', name: mat.materialName || String(mat.materialId) }))
   stepVisible.value = true
 }
-const saveDraft = async (enableAfterSave = false) => {
+const saveDraft = async () => {
   if (saving.value || !await formRef.value.validate().catch(() => false)) return
   const validation = validateRouteDetails(draft.value.details)
   if (validation) return ElMessage.warning(validation)
   saving.value = true
-  let savedId = draft.value.id || null
   try {
     const payload = buildRoutePayload(draft.value)
-    const res = draft.value.id
-      ? await baseDataApi.updateProcessTemplate(draft.value.id, payload)
-      : await baseDataApi.createProcessTemplate(payload)
-    savedId = res?.data?.id ?? res?.id ?? savedId
-    if (savedId) draft.value.id = savedId
-    if (enableAfterSave && savedId) {
-      await baseDataApi.updateProcessTemplateStatus(savedId, 1)
-    }
+    if (draft.value.id) await baseDataApi.updateProcessTemplate(draft.value.id, payload)
+    else await baseDataApi.createProcessTemplate(payload)
     editVisible.value = false
-    ElMessage.success(enableAfterSave ? '工艺已保存并启用，新任务将选用此版本' : '工艺草稿已保存，可在列表启用')
+    ElMessage.success('工艺草稿已保存，可在列表启用')
     await loadRoutes()
-  } catch (error) {
-    if (enableAfterSave && savedId) {
-      errorMessage(error, '工艺草稿已保存，但启用失败，请在列表中重试启用')
-      await loadRoutes()
-      return
-    }
-    errorMessage(error, '保存工艺失败')
-  } finally { saving.value = false }
+  } catch (error) { errorMessage(error, '保存工艺失败') }
+  finally { saving.value = false }
 }
 const viewRoute = async row => {
   if (row?.id == null) return

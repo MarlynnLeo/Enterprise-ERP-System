@@ -19,11 +19,6 @@ const {
   normalizeTaskBatchNo,
   promoteTaskToInProgress,
 } = require('../../../services/business/TaskLifecycleService');
-const {
-  resolveTemplateData,
-  resolveAutoSamplingConfig,
-} = require('../../../services/business/ProductionQualityInspectionService');
-const ProductProcessExecutionService = require('../../../services/business/ProductProcessExecutionService');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const { qualityInspectionItemMap } = require('../../../utils/quality/qualityFieldMap');
@@ -91,8 +86,8 @@ const firstArticleController = {
 
       if (keyword) {
         whereClause +=
-          ' AND (qi.inspection_no LIKE ? OR qi.batch_no LIKE ? OR qi.product_name LIKE ? OR qi.product_code LIKE ? OR m.specs LIKE ?)';
-        params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
+          ' AND (qi.inspection_no LIKE ? OR qi.batch_no LIKE ? OR qi.product_name LIKE ? OR qi.product_code LIKE ?)';
+        params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
       }
 
       if (status) {
@@ -111,11 +106,7 @@ const firstArticleController = {
       }
 
       const countResult = await db.query(
-        `SELECT COUNT(*) as total
-         FROM quality_inspections qi
-         LEFT JOIN production_tasks pt ON qi.task_id = pt.id
-         LEFT JOIN materials m ON COALESCE(qi.product_id, pt.product_id) = m.id
-         ${scopeClause.join || ''} ${whereClause}`,
+        `SELECT COUNT(*) as total FROM quality_inspections qi ${scopeClause.join || ''} ${whereClause}`,
         params
       );
 
@@ -125,11 +116,9 @@ const firstArticleController = {
         SELECT
           qi.*,
           pt.code as task_code,
-          pt.quantity as production_quantity,
-          m.specs as product_specs
+          pt.quantity as production_quantity
         FROM quality_inspections qi
         LEFT JOIN production_tasks pt ON qi.task_id = pt.id
-        LEFT JOIN materials m ON COALESCE(qi.product_id, pt.product_id) = m.id
         ${scopeClause.join || ''}
         ${whereClause}
         ORDER BY qi.created_at DESC
@@ -298,24 +287,10 @@ const firstArticleController = {
         ? normalizeTaskBatchNo(batch_no, taskCode)
         : await generateBatchNo(taskCode);
 
-      const templateData = await resolveTemplateData(
-        db.pool,
-        'first_article',
-        product_id,
-        template_id || rule.template_id || null
-      );
-      const autoSampling = await resolveAutoSamplingConfig(
-        db.pool,
-        firstArticleQty,
-        templateData.template
-      );
-
       const insertData = {
         inspection_no: inspectionNo,
         inspection_type: 'first_article',
         task_id,
-        reference_id: task_id,
-        reference_no: taskCode,
         product_id,
         product_code: product_code || '',
         product_name: product_name || '',
@@ -326,11 +301,10 @@ const firstArticleController = {
         status: businessConfig.status.approval.PENDING,
         is_first_article: true,
         first_article_qty: firstArticleQty,
-        ...autoSampling,
+        is_full_inspection: isFullInspection,
         first_article_result: 'pending',
         production_can_continue: false,
-        template_id: templateData.templateId,
-        items: templateData.items,
+        template_id: template_id || rule.template_id || null,
         inspector_id,
         inspector_name,
         note:
@@ -628,9 +602,7 @@ const firstArticleController = {
         }
       }
 
-      let lifecycleResult = {};
-
-      // 如果首检通过或有条件放行，自动恢复暂停的生产任务并尝试推进待终检链
+      // 如果首检通过或有条件放行，自动恢复暂停的生产任务
       if (canContinue && taskId) {
         const [tasks] = await connection.query(
           'SELECT id, status, pause_reason FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
@@ -649,44 +621,13 @@ const firstArticleController = {
             logger.info(`首检结果已保存，任务 ${taskId} 仍有其他首检未放行，保持暂停`);
           }
         }
-
-        if (typeof ProductProcessExecutionService?.finishIfReady === 'function') {
-          try {
-            lifecycleResult = await ProductProcessExecutionService.finishIfReady(
-              connection,
-              taskId,
-              {
-                operatorId:
-                  Number.isInteger(releaseUserId) && releaseUserId > 0
-                    ? releaseUserId
-                    : inspector_id || null,
-                operatorName: inspector_name || req.user?.realName || req.user?.username || null,
-              }
-            );
-          } catch (promoteErr) {
-            if (promoteErr.code === 'OPEN_INSPECTIONS') {
-              logger.info(`首检更新后仍有未关闭检验，暂不推进任务: ${promoteErr.message}`);
-              lifecycleResult = {
-                warnings: [promoteErr.message],
-              };
-            } else {
-              throw promoteErr;
-            }
-          }
-        }
       }
 
       await connection.commit();
 
       ResponseHandler.success(
         res,
-        {
-          id,
-          first_article_result,
-          production_can_continue: canContinue,
-          ...closureResult,
-          ...lifecycleResult,
-        },
+        { id, first_article_result, production_can_continue: canContinue, ...closureResult },
         '首检结果更新成功'
       );
     } catch (error) {
@@ -717,7 +658,6 @@ const firstArticleController = {
           far.*,
           m.code as product_code,
           m.name as product_name,
-          m.specs as product_specs,
           it.template_name as template_name
         FROM first_article_rules far
         LEFT JOIN materials m ON far.product_id = m.id

@@ -64,10 +64,6 @@
             ><span class="info-value mono">{{ plan.productCode || '—' }}</span>
           </div>
           <div class="info-item">
-            <span class="info-label">规格型号</span
-            ><span class="info-value">{{ plan.specification || '—' }}</span>
-          </div>
-          <div class="info-item">
             <span class="info-label">计划数量</span
             ><span class="info-value highlight">{{ plan.quantity }} {{ plan.unit || '件' }}</span>
           </div>
@@ -194,7 +190,6 @@
     ...data,
     productName: data.productName || data.materialName,
     productCode: data.productCode || data.materialCode,
-    specification: data.specification || data.specs || '—',
     completedQuantity: Number(data.completedQuantity ?? data.completed_quantity) || 0,
     taskQuantity: Number(data.taskQuantity ?? data.task_quantity) || 0,
     progress: Number(data.progress) || 0,

@@ -66,8 +66,6 @@
 
   const addTargets = [
     { permission: 'quality:incoming:create', path: '/quality/incoming/create' },
-    { permission: 'quality:inspections:create', path: '/quality/first-article/create' },
-    { permission: 'quality:first-article:create', path: '/quality/first-article/create' },
     { permission: 'quality:process:create', path: '/quality/process/create' },
     { permission: 'quality:final:create', path: '/quality/final/create' }
   ]
@@ -117,14 +115,6 @@
       path: '/quality/incoming',
       icon: 'cube',
       permission: 'quality:incoming:view',
-      badge: 0
-    },
-    {
-      title: '首件检验',
-      desc: '首件试产质量把关',
-      path: '/quality/first-article',
-      icon: 'clipboard-check',
-      permission: ['quality:first-article:view', 'quality:inspections:view'],
       badge: 0
     },
     {
@@ -246,14 +236,9 @@
         passRate: total > 0 ? Math.round((passed / total) * 1000) / 10 : 0
       }
 
-      const setBadge = (path, count) => {
-        const mod = inspectionModules.value.find((item) => item.path === path)
-        if (mod) mod.badge = toNumber(count)
-      }
-      setBadge('/quality/incoming', data.incoming?.pending)
-      setBadge('/quality/first-article', data.firstArticle?.pending ?? data.first_article?.pending)
-      setBadge('/quality/process', data.process?.pending)
-      setBadge('/quality/final', data.final?.pending)
+      inspectionModules.value[0].badge = toNumber(data.incoming?.pending)
+      inspectionModules.value[1].badge = toNumber(data.process?.pending)
+      inspectionModules.value[2].badge = toNumber(data.final?.pending)
     } catch (error) {
       console.error('加载质量统计失败:', error)
     }

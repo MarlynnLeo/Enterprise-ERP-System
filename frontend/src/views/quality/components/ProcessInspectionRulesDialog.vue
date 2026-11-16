@@ -28,9 +28,6 @@
       <el-table-column prop="productName" label="产品名称" min-width="150">
         <template #default="{ row }">{{ row.productName || '全部产品' }}</template>
       </el-table-column>
-      <el-table-column prop="productSpecs" label="产品型号" min-width="130" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.productSpecs || '-' }}</template>
-      </el-table-column>
       <el-table-column prop="inspectionInterval" label="检验间隔(分钟)" width="130" />
       <el-table-column prop="punchInterval" label="打卡间隔(分钟)" width="130">
         <template #default="{ row }">{{ row.punchInterval || DEFAULT_PUNCH_INTERVAL }}</template>
@@ -104,7 +101,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="启用状态">
-        <el-switch v-model="ruleForm.isEnabled" />
+        <el-switch v-model="ruleForm.is_enabled" />
       </el-form-item>
       <el-form-item label="备注">
         <el-input v-model="ruleForm.note" type="textarea" placeholder="请输入备注" />
@@ -158,13 +155,13 @@ const ruleFormRef = ref(null)
 
 // 默认表单值
 const getDefaultRuleForm = () => ({
-  processId: null,
-  productId: null,
-  inspectionInterval: DEFAULT_INTERVAL,
-  sampleRate: DEFAULT_SAMPLE_RATE,
-  punchInterval: DEFAULT_PUNCH_INTERVAL,
-  templateId: null,
-  isEnabled: true,
+  process_id: null,
+  product_id: null,
+  inspection_interval: DEFAULT_INTERVAL,
+  sample_rate: DEFAULT_SAMPLE_RATE,
+  punch_interval: DEFAULT_PUNCH_INTERVAL,
+  template_id: null,
+  is_enabled: true,
   note: ''
 })
 
@@ -175,8 +172,8 @@ const openAddRule = () => {
   showAddRule.value = true
 }
 const ruleFormRules = {
-  inspectionInterval: [{ required: true, message: '请输入检验间隔', trigger: 'blur' }],
-  sampleRate: [{ required: true, message: '请输入抽检比例', trigger: 'blur' }]
+  inspection_interval: [{ required: true, message: '请输入检验间隔', trigger: 'blur' }],
+  sample_rate: [{ required: true, message: '请输入抽检比例', trigger: 'blur' }]
 }
 
 const fetchRules = async () => {
@@ -263,11 +260,7 @@ const fetchTemplates = async () => {
 
 const handleEdit = (row) => {
   editingRule.value = row
-  ruleForm.value = {
-    ...getDefaultRuleForm(),
-    ...row,
-    isEnabled: row.isEnabled === undefined ? true : Boolean(row.isEnabled)
-  }
+  ruleForm.value = { ...row }
   showAddRule.value = true
 }
 

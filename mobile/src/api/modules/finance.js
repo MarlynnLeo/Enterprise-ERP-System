@@ -325,17 +325,6 @@ export const financeApi = {
 
   getSupplementReasons() {
     return api.get('/finance/cost/supplement-reasons')
-  },
-
-  // 库存过账审核
-  inventoryPostings: {
-    list: (params) => api.get('/finance/inventory-postings', { params }),
-    getBySource: (params) => api.get('/finance/inventory-postings/by-source', { params }),
-    get: (id) => api.get(`/finance/inventory-postings/${id}`),
-    approve: (id) => api.post(`/finance/inventory-postings/${id}/approve`),
-    batchApprove: (data) => api.post('/finance/inventory-postings/batch-approve', data, { timeout: 120000 }),
-    reject: (id, data) => api.post(`/finance/inventory-postings/${id}/reject`, data),
-    reverse: (id, data) => api.post(`/finance/inventory-postings/${id}/reverse`, data)
   }
 }
 

@@ -916,22 +916,12 @@ exports.updateProductionTaskStatus = async (req, res) => {
 
     const taskData = taskCheck[0];
     const planId = taskData.plan_id;
-    const warnings = [];
 
-    // 任务状态更新为生产中时，先兜底确保工序已初始化，再自动创建首检/过程检单。
+    // 任务状态更新为生产中时，自动创建首检/过程检单。
     if (status === TASK_STATUS.IN_PROGRESS) {
-      if (typeof ProductProcessTaskService?.initializeTask === 'function') {
-        await ProductProcessTaskService.initializeTask(connection, id);
-      }
       try {
         const inspectionResult = await ensureTaskQualityInspections(connection, id);
         logger.info('生产任务首检/过程检单已确保存在', { taskId: id, inspectionResult });
-        const createdLabels = [];
-        if (inspectionResult?.firstArticle?.created) createdLabels.push('首件检验单');
-        if (inspectionResult?.process?.created) createdLabels.push('过程检验单');
-        if (createdLabels.length > 0) {
-          warnings.push(`已自动创建${createdLabels.join('和')}，请及时安排检验。`);
-        }
       } catch (inspectionError) {
         logger.error('自动创建首检/过程检验单失败:', inspectionError);
         throw inspectionError;
@@ -968,7 +958,6 @@ exports.updateProductionTaskStatus = async (req, res) => {
     return ResponseHandler.success(res, {
       message: '生产任务状态更新成功',
       status,
-      ...(warnings.length ? { warnings } : {}),
     });
   } catch (error) {
     if (transactionStarted) {
@@ -1131,19 +1120,10 @@ exports.completeTask = async (req, res) => {
         });
       } catch (promoteErr) {
         if (promoteErr.code === 'OPEN_INSPECTIONS') {
-          const firstOpen = promoteErr.openInspections?.[0];
-          const isFirstArticle = firstOpen?.inspection_type === 'first_article';
-          const targetBase = isFirstArticle ? '/quality/first-article' : '/quality/process';
-          const route = firstOpen?.id ? `${targetBase}?inspectionId=${firstOpen.id}` : targetBase;
-          throw new BusinessError(
-            promoteErr.message,
-            {
-              route,
-              buttonText: isFirstArticle ? '去处理首检' : '去处理过程检',
-            },
-            'OPEN_INSPECTIONS',
-            409
-          );
+          throw new BusinessError(promoteErr.message, {
+            route: `/quality/process?taskId=${id}`,
+            buttonText: '去处理检验单',
+          });
         }
         throw promoteErr;
       }

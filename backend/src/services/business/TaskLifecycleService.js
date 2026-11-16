@@ -15,7 +15,7 @@ const { pool } = require('../../config/db');
 const { logger } = require('../../utils/logger');
 const {
   assertTaskQualityReleased,
-  filterOpenTaskInspections,
+  getReleasedTaskFirstArticleIds,
 } = require('./ProductionQualityHoldService');
 
 // ===================== 1. 任务状态机 =====================
@@ -289,15 +289,22 @@ async function promoteTaskToInspection(connection, taskId, options = {}) {
 
   if (requireOpenInspectionClear) {
     let [openInspections] = await connection.query(
-      `SELECT id, inspection_no, inspection_type, status, quantity, unqualified_quantity
+      `SELECT id, inspection_no, inspection_type, status
        FROM quality_inspections
-       WHERE (task_id = ? OR (task_id IS NULL AND reference_id = ?))
+       WHERE task_id = ?
          AND inspection_type IN ('first_article', 'process')
          AND deleted_at IS NULL
          AND (status IS NULL OR status NOT IN ('passed', 'completed', 'cancelled'))`,
-      [taskId, taskId]
+      [taskId]
     );
-    openInspections = await filterOpenTaskInspections(connection, taskId, openInspections);
+    if (openInspections.some((inspection) => inspection.inspection_type === 'first_article')) {
+      const releasedFirstArticles = await getReleasedTaskFirstArticleIds(connection, taskId);
+      openInspections = openInspections.filter(
+        (inspection) =>
+          inspection.inspection_type !== 'first_article' ||
+          !releasedFirstArticles.has(Number(inspection.id))
+      );
+    }
     if (openInspections.length > 0) {
       const err = new Error(
         `任务 ${task.code} 仍有 ${openInspections.length} 个首检/过程检验未关闭，不能进入待检`
@@ -317,8 +324,6 @@ async function promoteTaskToInspection(connection, taskId, options = {}) {
       'completed_quantity = CASE WHEN COALESCE(completed_quantity, 0) < ? THEN ? ELSE completed_quantity END'
     );
     params.push(planQty, planQty);
-    sets.push('progress = 100');
-  } else if (planQty > 0 && Number(task.completed_quantity || 0) >= planQty) {
     sets.push('progress = 100');
   }
 

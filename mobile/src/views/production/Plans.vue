@@ -44,7 +44,6 @@
       // 详情字段
       details: [
         { label: '产品', field: 'productName' },
-        { label: '规格型号', field: 'specification' },
         { label: '计划数量', field: 'quantity', suffix: 'unit' },
         { label: '开始时间', field: 'startDate', type: 'date' },
         { label: '结束时间', field: 'endDate', type: 'date' }
@@ -97,7 +96,6 @@
     ...plan,
     productName: plan.productName || plan.materialName,
     productCode: plan.productCode || plan.materialCode,
-    specification: plan.specification || plan.specs || '--',
     startDate: plan.startDate,
     endDate: plan.endDate,
     deliveryDate: plan.deliveryDate,

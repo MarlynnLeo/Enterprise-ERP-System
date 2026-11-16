@@ -481,7 +481,7 @@ class QualityInspection {
         CASE
           WHEN qi.inspection_type = 'incoming' THEN m.specs
           WHEN qi.inspection_type = 'final' AND task_m.specs IS NOT NULL THEN task_m.specs
-          ELSE COALESCE(proc_m.specs, task_m.specs)
+          ELSE proc_m.specs
         END AS item_specs,
         COALESCE((SELECT COUNT(*) FROM process_inspection_punch_records WHERE inspection_id = qi.id), 0) AS punch_count,
         pt.status AS task_status,
@@ -503,10 +503,8 @@ class QualityInspection {
     query += `
       FROM quality_inspections qi
       LEFT JOIN materials m ON qi.inspection_type = 'incoming' AND qi.material_id = m.id
-      LEFT JOIN materials proc_m ON qi.inspection_type IN('first_article', 'process', 'final') AND qi.product_id = proc_m.id
-      LEFT JOIN production_tasks pt ON qi.inspection_type IN('first_article', 'process', 'final')
-        AND COALESCE(qi.source_type, '') <> 'odm'
-        AND COALESCE(qi.task_id, qi.reference_id) = pt.id
+      LEFT JOIN materials proc_m ON qi.inspection_type IN('process', 'final') AND qi.product_id = proc_m.id
+      LEFT JOIN production_tasks pt ON qi.inspection_type IN('process', 'final') AND qi.reference_id = pt.id
       LEFT JOIN materials task_m ON pt.product_id = task_m.id
       LEFT JOIN users inspector_user ON qi.inspector_id = inspector_user.id
       ${scopeClause.join || ''}
@@ -558,10 +556,8 @@ class QualityInspection {
       SELECT COUNT(*) as total
       FROM quality_inspections qi
       LEFT JOIN materials m ON qi.inspection_type = 'incoming' AND qi.material_id = m.id
-      LEFT JOIN materials proc_m ON qi.inspection_type IN('first_article', 'process', 'final') AND qi.product_id = proc_m.id
-      LEFT JOIN production_tasks pt ON qi.inspection_type IN('first_article', 'process', 'final')
-        AND COALESCE(qi.source_type, '') <> 'odm'
-        AND COALESCE(qi.task_id, qi.reference_id) = pt.id
+      LEFT JOIN materials proc_m ON qi.inspection_type IN('process', 'final') AND qi.product_id = proc_m.id
+      LEFT JOIN production_tasks pt ON qi.inspection_type IN('process', 'final') AND qi.reference_id = pt.id
       LEFT JOIN materials task_m ON pt.product_id = task_m.id
       ${scopeClause.join || ''}
       `;
@@ -655,7 +651,7 @@ class QualityInspection {
         CASE
               WHEN qi.inspection_type = 'incoming' THEN m.specs
               WHEN qi.inspection_type = 'final' AND task_m.specs IS NOT NULL THEN task_m.specs
-              ELSE COALESCE(proc_m.specs, task_m.specs)
+              ELSE proc_m.specs
             END AS item_specs,
         it.template_code,
         it.template_name,
@@ -677,10 +673,8 @@ class QualityInspection {
         query += `
           FROM quality_inspections qi
           LEFT JOIN materials m ON qi.inspection_type = 'incoming' AND qi.material_id = m.id
-          LEFT JOIN materials proc_m ON qi.inspection_type IN('first_article', 'process', 'final') AND qi.product_id = proc_m.id
-          LEFT JOIN production_tasks pt ON qi.inspection_type IN('first_article', 'process', 'final')
-            AND COALESCE(qi.source_type, '') <> 'odm'
-            AND COALESCE(qi.task_id, qi.reference_id) = pt.id
+          LEFT JOIN materials proc_m ON qi.inspection_type IN('process', 'final') AND qi.product_id = proc_m.id
+          LEFT JOIN production_tasks pt ON qi.inspection_type = 'final' AND qi.reference_id = pt.id
           LEFT JOIN materials task_m ON pt.product_id = task_m.id
           LEFT JOIN inspection_templates it ON qi.template_id = it.id
           LEFT JOIN quality_aql_standards aql ON qi.aql_standard_id = aql.id
@@ -1690,19 +1684,12 @@ class QualityInspection {
           }
         }
 
-        // 首件/工序检验通过（含首检有条件放行）后：若工序已全部完成，尝试推进任务进入待检并创建终检
-        const postUpdateStatus = String(data.status ?? inspection.status ?? '');
-        const postUpdateCanContinue =
-          Number(data.production_can_continue ?? inspection.production_can_continue) === 1;
-        const isReleasedFirstArticle =
-          inspection.inspection_type === 'first_article' &&
-          (['passed', 'completed'].includes(postUpdateStatus) ||
-            (postUpdateStatus === 'partial' && postUpdateCanContinue));
-        const isPassedProcessInspection =
-          inspection.inspection_type === 'process' &&
-          ['passed', 'completed'].includes(postUpdateStatus);
-
-        if (isReleasedFirstArticle || isPassedProcessInspection) {
+        // 首件/工序检验通过后：若工序已全部完成，尝试推进任务进入待检并创建终检
+        if (
+          ['first_article', 'process'].includes(inspection.inspection_type) &&
+          data.status &&
+          ['passed', 'completed'].includes(String(data.status))
+        ) {
           const taskIdForPromote = inspection.task_id || inspection.reference_id;
           if (taskIdForPromote) {
             try {

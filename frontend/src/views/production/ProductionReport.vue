@@ -108,7 +108,6 @@
             </template>
 
             <el-table-column prop="productName" label="产品名称" min-width="180" />
-            <el-table-column prop="specification" label="规格型号" min-width="140" show-overflow-tooltip />
             <el-table-column prop="plannedQuantity" label="计划数量" width="100" />
             <el-table-column prop="actualQuantity" label="完成数量" width="100" />
             <el-table-column prop="completionRate" label="完成率" width="100">
@@ -143,7 +142,6 @@
 
             <el-table-column prop="taskCode" label="任务编号" min-width="150" />
             <el-table-column prop="productName" label="产品名称" min-width="180" />
-            <el-table-column prop="specification" label="规格型号" min-width="140" show-overflow-tooltip />
             <el-table-column prop="processName" label="工序名称" min-width="150" />
             <el-table-column prop="reportDate" label="报工日期" width="120" />
             <el-table-column prop="completedQuantity" label="完成数量" width="100" />
@@ -211,7 +209,6 @@
       <el-descriptions :column="2" border size="medium">
         <el-descriptions-item label="任务编号" label-align="right" width="120px">{{ reportDetail.taskCode }}</el-descriptions-item>
         <el-descriptions-item label="产品名称" label-align="right" width="120px">{{ reportDetail.productName }}</el-descriptions-item>
-        <el-descriptions-item label="规格型号" label-align="right">{{ reportDetail.specification || '-' }}</el-descriptions-item>
         <el-descriptions-item label="工序名称" label-align="right">{{ reportDetail.processName }}</el-descriptions-item>
         <el-descriptions-item label="报工日期" label-align="right">{{ reportDetail.reportDate }}</el-descriptions-item>
         <el-descriptions-item label="计划数量" label-align="right">{{ reportDetail.plannedQuantity }}</el-descriptions-item>
@@ -276,12 +273,12 @@
                 <el-option
                   v-for="task in taskList"
                   :key="task.id"
-                  :label="`${task.code} - ${task.productName}${task.specification ? ` (${task.specification})` : ''}`"
+                  :label="`${task.code} - ${task.productName}`"
                   :value="task.id"
                 >
                   <div style="display: flex; justify-content: space-between; align-items: center; width: 100%">
                     <span class="font-weight-700">{{ task.code }}</span>
-                    <span class="text-muted text-md">{{ task.productName }}<template v-if="task.specification"> · {{ task.specification }}</template></span>
+                    <span class="text-muted text-md">{{ task.productName }}</span>
                   </div>
                 </el-option>
               </el-select>
@@ -658,7 +655,6 @@ const fetchSummaryData = async () => {
       return {
         taskCode: item.taskCode,
         productName: item.productName,
-        specification: item.specification || '-',
         plannedQuantity,
         actualQuantity: conflict ? '待核对' : totalQuantity,
         completedQuantity: totalQuantity,
@@ -715,7 +711,6 @@ const fetchDetailData = async () => {
       process_id: item.processId,
       taskCode: item.taskCode,
       productName: item.productName,
-      specification: item.specification || '-',
       processName: item.processName || '-',
       reportDate: dayjs(item.reportTime).format('YYYY-MM-DD'),
       plannedQuantity: item.reportQuantity || 0,

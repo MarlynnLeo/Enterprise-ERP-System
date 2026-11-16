@@ -16,19 +16,16 @@
     <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
       <el-form-item label="生产任务" prop="taskId">
         <el-select v-model="form.taskId" placeholder="选择生产任务" filterable class="w-full" @change="handleTaskChange">
-          <el-option v-for="task in taskOptions" :key="task.id" :label="`${task.code} - ${task.productName}${task.specification ? ` (${task.specification})` : ''}`" :value="task.id">
+          <el-option v-for="task in taskOptions" :key="task.id" :label="`${task.code} - ${task.productName}`" :value="task.id">
             <div class="flex-between">
               <span>{{ task.code }}</span>
-              <span class="text-muted text-sm">{{ task.productName }}<template v-if="task.specification"> · {{ task.specification }}</template> ({{ task.quantity }}件)</span>
+              <span class="text-muted text-sm">{{ task.productName }} ({{ task.quantity }}件)</span>
             </div>
           </el-option>
         </el-select>
       </el-form-item>
       <el-form-item label="产品信息">
         <el-input :value="selectedTask ? `${selectedTask.productCode} - ${selectedTask.productName}` : ''" disabled />
-      </el-form-item>
-      <el-form-item label="产品型号">
-        <el-input :value="selectedTask?.specification || '-'" disabled />
       </el-form-item>
       <el-form-item label="生产数量">
         <el-input :value="selectedTask ? `${selectedTask.quantity} 件` : ''" disabled />
@@ -62,7 +59,7 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { qualityApi } from '@/api/quality'
 import { productionApi } from '@/api/production'
@@ -90,25 +87,19 @@ const selectedTask = ref(null)
 // 使用常量定义默认值
 const { DEFAULT_QTY, DEFAULT_FULL_INSPECTION_THRESHOLD } = FIRST_ARTICLE_CONFIG
 
-const createDefaultForm = () => ({
-  taskId: null,
-  batchNo: '',
-  firstArticleQty: DEFAULT_QTY,
-  plannedDate: new Date(),
-  inspectorName: authStore.user?.realName || authStore.user?.username || '',
+const form = ref({
+  task_id: null,
+  batch_no: '',
+  first_article_qty: DEFAULT_QTY,
+  planned_date: new Date(),
+  inspector_name: authStore.user?.realName || authStore.user?.username || '',
   note: ''
 })
 
-const form = ref(createDefaultForm())
-
 const rules = {
-  taskId: [{ required: true, message: '请选择生产任务', trigger: 'change' }],
-  plannedDate: [{ required: true, message: '请选择计划日期', trigger: 'change' }]
+  task_id: [{ required: true, message: '请选择生产任务', trigger: 'change' }],
+  planned_date: [{ required: true, message: '请选择计划日期', trigger: 'change' }]
 }
-
-watch(dialogVisible, (open) => {
-  if (open) fetchTasks()
-})
 
 const isFullInspection = computed(() => {
   if (!selectedTask.value) return false
@@ -185,7 +176,6 @@ const handleSubmit = async () => {
 
 const handleClose = () => {
   formRef.value?.resetFields()
-  form.value = createDefaultForm()
   selectedTask.value = null
 }
 

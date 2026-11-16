@@ -11,10 +11,9 @@
     @closed="$emit('closed')">
     <el-descriptions :column="2" border>
       <el-descriptions-item label="检验单号">{{ inspection?.inspectionNo }}</el-descriptions-item>
-      <el-descriptions-item label="生产任务号">{{ inspection?.taskCode || inspection?.task_code }}</el-descriptions-item>
+      <el-descriptions-item label="生产任务号">{{ inspection?.task_code }}</el-descriptions-item>
       <el-descriptions-item label="产品编码">{{ inspection?.productCode }}</el-descriptions-item>
       <el-descriptions-item label="产品名称">{{ inspection?.productName }}</el-descriptions-item>
-      <el-descriptions-item label="产品型号">{{ inspection?.productSpecs || inspection?.itemSpecs || '-' }}</el-descriptions-item>
       <el-descriptions-item label="批次号">{{ inspection?.batchNo }}</el-descriptions-item>
       <el-descriptions-item label="检验类型">
         <el-tag :type="inspection?.isFullInspection ? 'warning' : 'primary'" size="small">

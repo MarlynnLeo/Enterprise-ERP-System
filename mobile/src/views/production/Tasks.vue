@@ -118,18 +118,17 @@
                 <!-- 第四行: 信息 + 操作 -->
                 <div class="card-bottom">
                   <div class="meta-area">
-                    <span class="meta-item" v-if="task.specification">型号：{{ task.specification }}</span>
                     <span class="meta-item" v-if="task.planName">{{ task.planName }}</span>
                     <span class="meta-item">{{ formatDate(task.createdAt) }}</span>
                   </div>
                   <div class="card-actions" @click.stop>
                     <div
-                      v-if="['material_issued', 'material_partial_issued', 'paused'].includes(task.status)"
+                      v-if="task.status === 'pending' || task.status === 'allocated'"
                       v-permission="'production:tasks:update'"
                       class="action-btn start"
                       @click="startTask(task)"
                     >
-                      {{ task.status === 'paused' ? '恢复' : '开始' }}
+                      开始
                     </div>
                     <div
                       v-if="task.status === 'in_progress'"
@@ -164,10 +163,6 @@
             <div class="info-row">
               <span class="info-label">产品名称</span>
               <span class="info-value">{{ currentTask.productName }}</span>
-            </div>
-            <div class="info-row">
-              <span class="info-label">规格型号</span>
-              <span class="info-value">{{ currentTask.specification || '—' }}</span>
             </div>
             <div class="info-row">
               <span class="info-label">计划数量</span>
@@ -218,14 +213,12 @@
     Popup,
     Field,
     Button as VanButton,
-    showDialog,
     showToast
   } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { productionApi } from '@/api'
   import dayjs from 'dayjs'
   import { usePagination } from '@/composables/usePagination'
-  import { extractApiData } from '@/utils/apiHelper'
   import { getProductionTaskProgress } from '@/utils/productionTask'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import ReportProcessSelector from './components/ReportProcessSelector.vue'
@@ -368,22 +361,12 @@
 
   const startTask = async (task) => {
     try {
-      const response = await productionApi.startProductionTask(task.id)
-      const data = extractApiData(response, {})
-      const warnings = response?.warnings || response?.data?.warnings || data?.warnings || []
-      if (Array.isArray(warnings) && warnings.length > 0) {
-        await showDialog({
-          title: task.status === 'paused' ? '任务已恢复生产' : '任务已开始',
-          message: warnings.join('\n'),
-          confirmButtonText: '知道了'
-        })
-      } else {
-        showToast(task.status === 'paused' ? '任务已恢复生产' : '任务已开始')
-      }
+      await productionApi.startProductionTask(task.id)
+      showToast('任务已开始')
       onRefresh()
     } catch (error) {
       console.error('开始任务失败:', error)
-      showToast({ message: getApiErrorMessage(error, '操作失败'), duration: 5000 })
+      showToast('操作失败')
     }
   }
 

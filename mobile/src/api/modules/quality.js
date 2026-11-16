@@ -57,23 +57,6 @@ export const qualityApi = {
     })
   },
 
-  // 首件检验
-  getFirstArticleInspections(params) {
-    return api.get('/quality/inspections/first-article', { params })
-  },
-
-  getFirstArticleInspection(id) {
-    return api.get(`/quality/inspections/${id}`)
-  },
-
-  createFirstArticleInspection(data) {
-    return api.post('/quality/inspections/first-article', data)
-  },
-
-  updateFirstArticleResult(id, data) {
-    return api.put(`/quality/inspections/first-article/${id}/result`, data)
-  },
-
   // 过程检验
   getProcessInspections(params) {
     return api.get('/quality/inspections/process', { params })

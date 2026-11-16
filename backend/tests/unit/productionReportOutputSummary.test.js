@@ -18,12 +18,12 @@ const call = async (method, query = {}) => {
 beforeEach(() => {
   jest.clearAllMocks();
   fixture = new DatabaseSync(':memory:');
-  fixture.exec(`CREATE TABLE materials (id INTEGER PRIMARY KEY, name TEXT, specs TEXT);
+  fixture.exec(`CREATE TABLE materials (id INTEGER PRIMARY KEY, name TEXT);
     CREATE TABLE production_tasks (id INTEGER PRIMARY KEY, code TEXT, quantity NUMERIC, product_id INTEGER, deleted_at TEXT);
     CREATE TABLE production_processes (id INTEGER PRIMARY KEY, task_id INTEGER, sequence INTEGER, status TEXT);
     CREATE TABLE production_reports (id INTEGER PRIMARY KEY, task_id INTEGER, process_id INTEGER, completed_quantity NUMERIC,
       qualified_quantity NUMERIC, defective_quantity NUMERIC, work_hours NUMERIC, operator_name TEXT, report_time TEXT);
-    INSERT INTO materials VALUES (1, '主产品', 'SPEC-1');
+    INSERT INTO materials VALUES (1, '主产品');
     INSERT INTO production_tasks VALUES (1, 'PT-1', 100, 1, NULL), (2, 'PT-2', 80, 1, NULL), (3, 'PT-3', 10, 1, NULL), (4, 'PT-4', 20, 1, '2026-10-01');
     INSERT INTO production_processes VALUES (11,1,1,'completed'), (12,1,2,'in_progress'), (13,1,3,'cancelled'), (31,3,1,'in_progress');
     INSERT INTO production_reports VALUES

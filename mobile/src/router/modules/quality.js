@@ -35,24 +35,6 @@ export const qualityRoutes = [
     meta: { title: '执行检验', permission: 'quality' }
   },
   {
-    path: '/quality/first-article',
-    name: 'QualityFirstArticle',
-    component: () => import('@/views/quality/FirstArticle.vue'),
-    meta: { title: '首件检验', permission: 'quality' }
-  },
-  {
-    path: '/quality/first-article/create',
-    name: 'CreateFirstArticleInspection',
-    component: () => import('@/views/quality/CreateFirstArticle.vue'),
-    meta: { title: '新建首件检验', permission: 'quality' }
-  },
-  {
-    path: '/quality/first-article/:id',
-    name: 'FirstArticleInspectionDetail',
-    component: () => import('@/views/quality/FirstArticleDetail.vue'),
-    meta: { title: '首件检验详情', permission: 'quality' }
-  },
-  {
     path: '/quality/process',
     name: 'QualityProcess',
     component: () => import('@/views/quality/Process.vue'),

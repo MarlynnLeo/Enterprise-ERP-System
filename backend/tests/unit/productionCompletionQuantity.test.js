@@ -28,7 +28,6 @@ test.each([
         return [[{ total_qty: total }]];
       }
       if (sql.includes('SUM(COALESCE(qualified_quantity')) return [[{ q: 10 }]];
-      if (sql.includes('FROM scrap_records')) return [[{ scrap_quantity: 0 }]];
       throw new Error('Unexpected query: ' + sql);
     }),
     execute: jest.fn(async (_sql, params) => { task.status = params[0]; return [{ affectedRows: 1 }]; }),

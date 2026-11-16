@@ -78,18 +78,6 @@ const productionTaskMap = {
               p.completed_quantity != null ? toNumber(p.completed_quantity, 0) : null,
           }))
         : (row.processes ?? undefined),
-      openInspections: Array.isArray(row.openInspections)
-        ? row.openInspections.map((qi) => ({
-            id: qi.id,
-            inspectionNo: qi.inspection_no ?? qi.inspectionNo ?? null,
-            inspectionType: qi.inspection_type ?? qi.inspectionType ?? null,
-            status: qi.status ?? null,
-            firstArticleResult: qi.first_article_result ?? qi.firstArticleResult ?? null,
-            productionCanContinue: Boolean(qi.production_can_continue ?? qi.productionCanContinue),
-            processId: qi.process_id ?? qi.processId ?? null,
-            processName: qi.process_name ?? qi.processName ?? null,
-          }))
-        : (row.openInspections ?? undefined),
     };
   },
   fromApi(body = {}) {

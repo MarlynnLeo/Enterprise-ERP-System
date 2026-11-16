@@ -11,7 +11,6 @@
       <CellGroup inset title="基本信息">
         <Cell title="物料名称" :value="record.materialName || '--'" />
         <Cell title="物料编码" :value="record.materialCode || '--'" />
-        <Cell title="规格型号" :value="record.materialSpecs || '--'" />
         <Cell title="批次号" :value="record.batchNo || '--'" />
         <Cell title="不合格数量" :value="`${record.quantity ?? 0} ${record.unit || '个'}`" />
         <Cell title="严重程度" :value="severityLabel" />
@@ -37,11 +36,10 @@
       <Popup :show="!!picker" position="bottom" round @update:show="value => { if (!value) picker = '' }">
         <Picker :columns="picker === 'disposition' ? dispositionOptions : partyOptions" @confirm="chooseDecision" @cancel="picker = ''" />
       </Popup>
-      <CellGroup v-if="['use_as_is', 'concession'].includes(record.disposition) || ['pending', 'approved', 'rejected'].includes(record.concessionStatus)" inset title="特采申请与审批">
+      <CellGroup v-if="record.disposition === 'use_as_is'" inset title="特采申请与审批">
         <Cell title="审批状态" :value="({ pending: '待审批', approved: '已批准', rejected: '已驳回' })[record.concessionStatus] || '未申请'" />
-        <Cell v-if="['pending', 'approved'].includes(record.concessionStatus)" title="申请理由" :value="record.concessionReason || '—'" />
-        <Field v-else v-model="concessionReason" label="申请理由" placeholder="请说明让步接收理由" />
-        <Button v-if="['pending', 'processing'].includes(record.status) && !['pending', 'approved'].includes(record.concessionStatus)" v-permission="'quality:nonconforming:update'" block :loading="saving" @click="submitConcession">提交特采申请</Button>
+        <Field v-model="concessionReason" label="申请理由" placeholder="请说明让步接收理由" />
+        <Button v-if="!record.concessionStatus || record.concessionStatus === 'rejected'" v-permission="'quality:nonconforming:update'" block :loading="saving" @click="submitConcession">提交特采申请</Button>
         <div v-if="record.concessionStatus === 'pending'" v-permission="'quality:nonconforming:approve'">
           <Button block :loading="saving" @click="reviewConcession('approved')">批准特采</Button>
           <Button block :loading="saving" @click="reviewConcession('rejected')">驳回特采</Button>
@@ -62,7 +60,7 @@
       <div class="action-section" v-permission="'quality:nonconforming:update'" v-if="record.status === 'pending'">
         <Button type="primary" block round @click="handleStartProcess">开始处理</Button>
       </div>
-      <div class="action-section" v-permission="'quality:nonconforming:update'" v-else-if="record.status === 'processing' && record.concessionStatus !== 'pending'">
+      <div class="action-section" v-permission="'quality:nonconforming:update'" v-else-if="record.status === 'processing'">
         <Button type="success" block round @click="handleComplete">完成处理</Button>
       </div>
     </div>
@@ -126,11 +124,8 @@
     try {
       const res = await qualityApi.getNonconformanceRecord(route.params.id)
       record.value = extractApiData(res, null)
-      if (record.value) {
-        decision.value = { disposition: record.value.disposition === 'pending' ? '' : record.value.disposition,
-          responsibleParty: record.value.responsibleParty || '', dispositionReason: record.value.dispositionReason || '' }
-        concessionReason.value = record.value.concessionReason || ''
-      }
+      if (record.value) decision.value = { disposition: record.value.disposition === 'pending' ? '' : record.value.disposition,
+        responsibleParty: record.value.responsibleParty || '', dispositionReason: record.value.dispositionReason || '' }
       if (!record.value) {
         errorMessage.value = '不合格品记录不存在或已被删除'
       }
@@ -200,7 +195,7 @@
       await showConfirmDialog({ title: '确认', message: '确定开始处理此不合格品记录？' })
       await qualityApi.processNonconformance(record.value.id, 'start', {})
       showToast('已开始处理')
-      await loadDetail()
+      record.value.status = 'processing'
     } catch (e) {
       if (e !== 'cancel' && e?.message !== 'cancel') {
         const errorMsg = getApiErrorMessage(e, '操作失败')
@@ -217,7 +212,7 @@
       await showConfirmDialog({ title: '确认完成', message: '确定完成此不合格品处理？' })
       await qualityApi.processNonconformance(record.value.id, 'complete', { handledQuantity: Number(record.value.quantity) - Number(record.value.handledQuantity || 0) })
       showToast('处理完成')
-      await loadDetail()
+      record.value.status = 'completed'
     } catch (e) {
       if (e !== 'cancel' && e?.message !== 'cancel') {
         const errorMsg = getApiErrorMessage(e, '操作失败')

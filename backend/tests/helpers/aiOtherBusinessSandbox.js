@@ -54,7 +54,7 @@ function createAiOtherBusinessSandbox() {
   });
   db.function('regexp', (pattern, value) => Number(new RegExp(pattern).test(String(value || ''))));
 
-  schema('materials', { specs: 'TEXT', ...auditFields });
+  schema('materials', { ...auditFields });
   schema('users', { deleted_at: 'TEXT', signature_code: 'TEXT' });
   schema('departments', { code: 'TEXT', parent_id: 'INTEGER' });
   schema('suppliers', columnTypes('code contact_person contact_phone'));
@@ -194,16 +194,13 @@ function createAiOtherBusinessSandbox() {
     material_id: 'INTEGER',
     product_id: 'INTEGER',
     reference_id: 'INTEGER',
-    task_id: 'INTEGER',
-    process_id: 'INTEGER',
     inspector_id: 'INTEGER',
-    production_can_continue: 'INTEGER',
     quantity: 'REAL',
     qualified_quantity: 'REAL',
     unqualified_quantity: 'REAL',
     sample_quantity: 'REAL',
     ...columnTypes(
-      'source_type inspection_no inspection_type product_name product_code reference_no batch_no planned_date actual_date inspection_date status first_article_result process_name note unit result inspector'
+      'inspection_no inspection_type product_name product_code reference_no batch_no planned_date inspection_date status unit result inspector'
     ),
     ...auditFields,
   });

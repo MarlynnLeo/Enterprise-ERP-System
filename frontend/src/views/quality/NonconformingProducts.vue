@@ -104,9 +104,6 @@
         <el-table-column prop="inspectionNo" label="检验单号" width="130" show-overflow-tooltip />
         <el-table-column prop="materialName" label="物料名称" width="150" show-overflow-tooltip />
         <el-table-column prop="materialCode" label="物料编码" width="120" show-overflow-tooltip />
-        <el-table-column prop="materialSpecs" label="规格型号" width="140" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.materialSpecs || '-' }}</template>
-        </el-table-column>
         <el-table-column prop="batchNo" label="批次号" width="200" show-overflow-tooltip />
         <el-table-column prop="quantity" label="数量" width="80">
           <template #default="scope">
@@ -197,7 +194,6 @@
         <el-descriptions-item label="检验单号">{{ currentNcp.inspectionNo }}</el-descriptions-item>
         <el-descriptions-item label="物料编码">{{ currentNcp.materialCode }}</el-descriptions-item>
         <el-descriptions-item label="物料名称">{{ currentNcp.materialName }}</el-descriptions-item>
-        <el-descriptions-item label="规格型号">{{ currentNcp.materialSpecs || '-' }}</el-descriptions-item>
         <el-descriptions-item label="批次号">{{ currentNcp.batchNo }}</el-descriptions-item>
         <el-descriptions-item label="数量">{{ Math.floor(currentNcp.quantity || 0) }} {{ currentNcp.unit }}</el-descriptions-item>
         <el-descriptions-item label="占比">
@@ -249,7 +245,7 @@
       width="500px"
     >
         <el-descriptions border :column="1" class="mb-20">
-          <el-descriptions-item label="申请理由">{{ currentNcp?.concessionReason || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="申请理由">{{ currentNcp?.concession_reason || '-' }}</el-descriptions-item>
         </el-descriptions>
         <el-form :model="approveConcessionForm" label-width="100px">
           <el-form-item label="审批结果" required>
@@ -376,7 +372,6 @@ import { searchSupplierOptions } from '@/utils/optionLoaders'
 import dayjs from 'dayjs'
 import { formatDate } from '@/utils/helpers/dateUtils'
 const route = useRoute()
-const inspectionQueryId = ref(route.query.inspectionId || route.query.inspection_id || '')
 const pageRequests = usePageRequestScope({
   onResume: () => { fetchData(); fetchStatistics() },
   onLeave: () => {
@@ -451,7 +446,7 @@ const fetchData = async () => {
       pageSize: pageSize.value,
       keyword: searchKeyword.value,
       ...searchForm,
-      inspectionId: inspectionQueryId.value || undefined
+      inspectionId: route.query.inspection_id || undefined
     }
     // 添加日期范围
     if (dateRange.value && dateRange.value.length === 2) {
@@ -507,7 +502,6 @@ const handleReset = () => {
   searchForm.disposition = ''
   searchForm.severity = ''
   dateRange.value = []
-  inspectionQueryId.value = ''
   currentPage.value = 1
   fetchData()
 }
@@ -792,11 +786,9 @@ const fetchSuppliers = async (query = '') => {
   }
 }
 onMounted(() => {
-  // 如果URL中有inspectionId或inspection_id参数,则自动筛选
-  const targetInspectionId = route.query.inspectionId || route.query.inspection_id
-  if (targetInspectionId) {
-    inspectionQueryId.value = targetInspectionId
-    fetchNcpByInspection(targetInspectionId)
+  // 如果URL中有inspection_id参数,则自动筛选
+  if (route.query.inspection_id) {
+    fetchNcpByInspection(route.query.inspection_id)
   } else {
     fetchData()
   }

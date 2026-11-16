@@ -155,25 +155,6 @@
           >申请换料</VanButton
         >
         <VanButton
-          v-if="canStartTask"
-          v-permission="'production:tasks:update'"
-          type="primary"
-          block
-          round
-          :loading="startLoading"
-          @click="handleStartTask"
-          >{{ task.status === 'paused' ? '恢复生产' : '开始生产' }}</VanButton
-        >
-        <VanButton
-          v-if="canViewProcesses"
-          type="primary"
-          plain
-          block
-          round
-          @click="handleViewProcesses"
-          >查看工序</VanButton
-        >
-        <VanButton
           v-if="task.status === 'in_progress'"
           v-permission="'production:reports:create'"
           type="warning"
@@ -281,7 +262,6 @@
     Cell,
     Picker,
     showToast,
-    showDialog,
     showConfirmDialog
   } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
@@ -297,7 +277,6 @@
   const authStore = useAuthStore()
   const loading = ref(true)
   const issueLoading = ref(false)
-  const startLoading = ref(false)
   const task = ref(null)
   const taskProgress = computed(() => getProductionTaskProgress(task.value))
   let disposed = false
@@ -317,14 +296,6 @@
   )
   const isRunningTask = computed(() =>
     ['material_issued', 'material_partial_issued', 'in_progress'].includes(task.value?.status)
-  )
-  const canStartTask = computed(() =>
-    authStore.hasPermission('production:tasks:update') &&
-    ['material_issued', 'material_partial_issued', 'paused'].includes(task.value?.status)
-  )
-  const canViewProcesses = computed(() =>
-    (authStore.hasPermission('production:process:view') || authStore.hasPermission('production:tasks:view')) &&
-    ['material_issued', 'material_partial_issued', 'in_progress', 'paused', 'inspection', 'warehousing', 'completed'].includes(task.value?.status)
   )
   const canShowIssue = computed(() => {
     const s = task.value?.status
@@ -346,10 +317,7 @@
       s === 'allocated' ||
       s === 'preparing' ||
       s === 'in_progress' ||
-      s === 'paused' ||
       canShowIssue.value ||
-      canStartTask.value ||
-      canViewProcesses.value ||
       (canApplyMaterial.value && isRunningTask.value)
     )
   })
@@ -409,43 +377,6 @@
     } finally {
       if (!disposed && revision === detailRevision) loading.value = false
     }
-  }
-
-  const handleStartTask = async () => {
-    if (!canStartTask.value || !task.value || startLoading.value) return
-    const isPaused = task.value.status === 'paused'
-    startLoading.value = true
-    try {
-      const response = await productionApi.startProductionTask(task.value.id)
-      const data = extractApiData(response, {})
-      const warnings = response?.warnings || response?.data?.warnings || data?.warnings || []
-      if (Array.isArray(warnings) && warnings.length > 0) {
-        await showDialog({
-          title: isPaused ? '任务已恢复生产' : '任务已开始',
-          message: warnings.join('\n'),
-          confirmButtonText: '知道了'
-        })
-      } else {
-        showToast(isPaused ? '任务已恢复生产' : '任务已开始')
-      }
-      await loadTaskDetail()
-    } catch (error) {
-      showToast({
-        message: getApiErrorMessage(error, isPaused ? '恢复生产失败' : '开始任务失败'),
-        duration: 5000
-      })
-    } finally {
-      startLoading.value = false
-    }
-  }
-
-  const handleViewProcesses = () => {
-    if (!task.value) return
-    const keyword = task.value.code || task.value.taskCode || ''
-    router.push({
-      path: '/production/processes',
-      query: keyword ? { keyword } : {}
-    })
   }
 
   // 生产报工

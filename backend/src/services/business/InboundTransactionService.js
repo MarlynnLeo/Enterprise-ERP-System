@@ -463,182 +463,6 @@ class InboundTransactionService {
     this._handleSideEffects(inboundId, inboundInfo[0], inboundItems, inspection_id, operator);
   }
 
-  /**
-   * 汇总指定生产任务在首检/过程检验/终检链路中已完成的报废数量。
-   */
-  static async getTaskCompletedScrapQuantity(connection, taskId) {
-    if (!taskId) return 0;
-    const [scrapRows] = await connection.query(
-      `SELECT COALESCE(SUM(sr.quantity), 0) AS scrap_quantity
-         FROM scrap_records sr
-         JOIN nonconforming_products ncp
-           ON ncp.id = sr.ncp_id
-          AND ncp.deleted_at IS NULL
-         JOIN quality_inspections qi
-           ON qi.id = ncp.inspection_id
-          AND qi.deleted_at IS NULL
-        WHERE sr.status = 'completed'
-          AND qi.inspection_type IN ('first_article', 'process', 'final')
-          AND (qi.task_id = ? OR qi.reference_id = ?)`,
-      [taskId, taskId]
-    );
-    return parseFloat(scrapRows[0]?.scrap_quantity) || 0;
-  }
-
-  /**
-   * 当质量报废在生产入库之后（或全部报废无须入库时）完成，
-   * 重新核算并推进关联生产任务与生产计划的完工闭环状态。
-   */
-  static async syncProductionCompletionFromScrap(connection, taskId) {
-    if (!taskId) return { taskCompleted: false, eventId: null };
-
-    const [taskResult] = await connection.query(
-      `SELECT id, plan_id, code, status, quantity, product_id
-         FROM production_tasks
-        WHERE id = ? AND deleted_at IS NULL
-        FOR UPDATE`,
-      [taskId]
-    );
-    if (taskResult.length === 0) return { taskCompleted: false, eventId: null };
-
-    const task = taskResult[0];
-    if (['completed', 'cancelled'].includes(task.status)) {
-      return { taskCompleted: task.status === 'completed', eventId: null };
-    }
-
-    const [warehousedRows] = await connection.query(
-      `SELECT COALESCE(SUM(items.quantity), 0) AS total_qty
-         FROM inventory_inbound ii
-         JOIN inventory_inbound_items items ON ii.id = items.inbound_id
-        WHERE COALESCE(ii.is_deleted, 0) = 0
-          AND ii.deleted_at IS NULL
-          AND ii.inbound_type = 'production'
-          AND ii.status = 'completed'
-          AND (
-            ii.reference_id = ?
-            OR ii.inspection_id IN (
-              SELECT id FROM quality_inspections
-               WHERE (task_id = ? OR reference_id = ?)
-                 AND inspection_type = 'final'
-                 AND deleted_at IS NULL
-            )
-          )
-          AND (items.material_id = ? OR ? IS NULL)
-        FOR UPDATE`,
-      [taskId, taskId, taskId, task.product_id, task.product_id]
-    );
-    const totalWarehoused = parseFloat(warehousedRows[0]?.total_qty) || 0;
-    const totalScrapped = await this.getTaskCompletedScrapQuantity(connection, taskId);
-    const planQty = parseFloat(task.quantity) || 0;
-    const totalAccounted = totalWarehoused + totalScrapped;
-    const isFullComplete =
-      planQty <= 0 ? totalAccounted > 0 : totalAccounted + 0.0001 >= planQty;
-
-    if (!isFullComplete) {
-      try {
-        const ProductProcessExecutionService = require('./ProductProcessExecutionService');
-        await ProductProcessExecutionService.finishIfReady(connection, taskId);
-      } catch (promoteErr) {
-        if (promoteErr.code !== 'OPEN_INSPECTIONS') throw promoteErr;
-      }
-      return { taskCompleted: false, eventId: null };
-    }
-
-    // 仅允许处于检验中或入库中的任务因报废补足尾差而闭环；
-    // 若仍在生产中且已报废满额、且工序/前置检验已关闭，则先推进至 inspection 再闭环。
-    let currentStatus = task.status;
-    if (currentStatus === 'in_progress' && totalWarehoused <= 0) {
-      const { promoteTaskToInspection } = require('./TaskLifecycleService');
-      try {
-        const promoted = await promoteTaskToInspection(connection, taskId, {
-          setCompletedQuantityToPlan: false,
-          requireOpenInspectionClear: true,
-        });
-        currentStatus = promoted.status;
-      } catch (err) {
-        if (err.code === 'OPEN_INSPECTIONS') {
-          return { taskCompleted: false, eventId: null };
-        }
-        throw err;
-      }
-    }
-
-    if (!['warehousing', 'inspection'].includes(currentStatus)) {
-      return { taskCompleted: false, eventId: null };
-    }
-
-    const transition = validateTaskTransition(currentStatus, 'completed');
-    if (!transition.valid) {
-      return { taskCompleted: false, eventId: null };
-    }
-
-    await connection.execute(
-      `UPDATE production_tasks
-          SET status = 'completed',
-              progress = 100,
-              completed_at = COALESCE(completed_at, NOW()),
-              actual_end_date = COALESCE(actual_end_date, CURDATE()),
-              updated_at = NOW()
-        WHERE id = ? AND deleted_at IS NULL`,
-      [taskId]
-    );
-
-    if (task.plan_id) {
-      const { syncPlanStatus } = require('./TaskLifecycleService');
-      await syncPlanStatus(task.plan_id, connection);
-    }
-
-    logger.info(
-      `质量报废闭环完成任务 ${task.code || taskId}: warehoused=${totalWarehoused}, scrapped=${totalScrapped}, plan=${planQty}`
-    );
-
-    let eventId = null;
-    if (totalWarehoused > 0) {
-      const [latestInbound] = await connection.query(
-        `SELECT ii.inbound_no
-           FROM inventory_inbound ii
-          WHERE COALESCE(ii.is_deleted, 0) = 0
-            AND ii.deleted_at IS NULL
-            AND ii.inbound_type = 'production'
-            AND ii.status = 'completed'
-            AND (
-              ii.reference_id = ?
-              OR ii.inspection_id IN (
-                SELECT id FROM quality_inspections
-                 WHERE (task_id = ? OR reference_id = ?)
-                   AND inspection_type = 'final'
-                   AND deleted_at IS NULL
-              )
-            )
-          ORDER BY ii.id DESC
-          LIMIT 1`,
-        [taskId, taskId, taskId]
-      );
-      try {
-        const DomainEventService = require('./DomainEventService');
-        eventId = await DomainEventService.enqueue(
-          'PRODUCTION_TASK_COMPLETED',
-          {
-            taskId,
-            taskCode: task.code || taskId,
-            isFullComplete: true,
-            inboundNo: latestInbound[0]?.inbound_no || null,
-          },
-          {
-            connection,
-            aggregateType: 'production_task',
-            aggregateId: taskId,
-            dedupKey: `PRODUCTION_TASK_COMPLETED:${taskId}`,
-          }
-        );
-      } catch (emitErr) {
-        logger.warn(`质量报废后入队成本事件失败: ${emitErr.message}`);
-      }
-    }
-
-    return { taskCompleted: true, eventId };
-  }
-
   static async syncProductionCompletion(connection, inboundData, inboundItems, inspection_id) {
     if (inboundData.inbound_type !== 'production') return;
 
@@ -728,14 +552,12 @@ class InboundTransactionService {
       throw new Error(`生产入库累计数量 ${totalWarehoused} 超过任务/终检上限 ${qtyCap}，禁止过账`);
     }
 
-    // 入库 90/100 若剩余数量已完成报废（入库 + 报废 >= 计划数），则任务同样闭环完工。
-    const totalScrapped = await this.getTaskCompletedScrapQuantity(connection, taskId);
+    // 入库 90/100 仅完成合格部分；剩余 10 件待返工复检或批准让步后继续入库。
     const completionQuantity = planQty || qtyCap;
-    const totalAccounted = totalWarehoused + totalScrapped;
     const isFullComplete =
       completionQuantity <= 0
-        ? totalAccounted > 0
-        : totalAccounted + 0.0001 >= completionQuantity;
+        ? totalWarehoused > 0
+        : totalWarehoused + 0.0001 >= completionQuantity;
 
     let targetStatus = isFullComplete ? 'completed' : 'warehousing';
     // 若仍处于 inspection，至少推进到 warehousing
@@ -800,7 +622,7 @@ class InboundTransactionService {
     }
 
     logger.info(
-      `生产入库 ${inboundData.inbound_no} 同步任务 ${task.code || taskId}: warehoused=${totalWarehoused}/${completionQuantity}, scrapped=${totalScrapped}, released=${qtyCap}, full=${isFullComplete}`
+      `生产入库 ${inboundData.inbound_no} 同步任务 ${task.code || taskId}: warehoused=${totalWarehoused}/${completionQuantity}, released=${qtyCap}, full=${isFullComplete}`
     );
 
     // 仅在完全完工时：同事务入队 DomainEvent（对齐销售/采购，可 DLQ 重放）

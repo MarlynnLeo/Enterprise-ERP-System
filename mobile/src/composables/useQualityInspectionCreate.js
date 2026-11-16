@@ -24,7 +24,6 @@ export function useQualityInspectionCreate({
     batchNo: '',
     productName: '',
     productCode: '',
-    productSpecs: '',
     referenceNo: '',
     quantity: '',
     unit: '件',
@@ -101,7 +100,7 @@ export function useQualityInspectionCreate({
         tasks.push(...next)
       }
       sourceOptions.value = tasks.map((task) => ({
-        text: (task.code || task.taskNo) + ' · ' + (task.productName || task.materialName || '') + ((task.specification || task.productSpecs) ? ` (${task.specification || task.productSpecs})` : ''),
+        text: (task.code || task.taskNo) + ' · ' + (task.productName || task.materialName || ''),
         value: task.id,
         task
       }))
@@ -170,8 +169,7 @@ export function useQualityInspectionCreate({
       referenceNo: task.code || task.taskNo,
       productId,
       productName: task.productName || task.materialName,
-      productCode: task.productCode || task.materialCode || '',
-      productSpecs: task.productSpecs || task.specification || task.specs || '',
+      productCode: task.productCode || task.materialCode || task.specs || '',
       batchNo: task.batchNo || form.value.batchNo,
       unit: task.unit || '件',
       quantity: task.completedQuantity || task.quantity || '',

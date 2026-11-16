@@ -30,7 +30,7 @@
         </div>
         <div class="report-info-item">
           <span class="report-info-label">产品型号:</span>
-          <span>{{ inspection?.itemSpecs || inspection?.specs || '-' }}</span>
+          <span>{{ inspection?.productCode || inspection?.itemSpecs || inspection?.specs || inspection?.material_specs || '-' }}</span>
         </div>
         <div class="report-info-item">
           <span class="report-info-label">供应商:</span>
