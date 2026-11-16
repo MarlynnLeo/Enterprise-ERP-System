@@ -16,16 +16,19 @@
     <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
       <el-form-item label="生产任务" prop="taskId">
         <el-select v-model="form.taskId" placeholder="选择生产任务" filterable class="w-full" @change="handleTaskChange">
-          <el-option v-for="task in taskOptions" :key="task.id" :label="`${task.code} - ${task.productName}`" :value="task.id">
+          <el-option v-for="task in taskOptions" :key="task.id" :label="`${task.code} - ${task.productName}${task.specification ? ` (${task.specification})` : ''}`" :value="task.id">
             <div class="flex-between">
               <span>{{ task.code }}</span>
-              <span class="text-muted text-sm">{{ task.productName }} ({{ task.quantity }}件)</span>
+              <span class="text-muted text-sm">{{ task.productName }}<template v-if="task.specification"> · {{ task.specification }}</template> ({{ task.quantity }}件)</span>
             </div>
           </el-option>
         </el-select>
       </el-form-item>
       <el-form-item label="产品信息">
         <el-input :value="selectedTask ? `${selectedTask.productCode} - ${selectedTask.productName}` : ''" disabled />
+      </el-form-item>
+      <el-form-item label="产品型号">
+        <el-input :value="selectedTask?.specification || '-'" disabled />
       </el-form-item>
       <el-form-item label="生产数量">
         <el-input :value="selectedTask ? `${selectedTask.quantity} 件` : ''" disabled />

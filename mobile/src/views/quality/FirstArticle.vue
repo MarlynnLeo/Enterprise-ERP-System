@@ -32,6 +32,7 @@
 
       details: [
         { label: '产品名称', field: (item) => `${item.productName || item.itemName || '—'}` },
+        { label: '产品型号', field: (item) => `${item.productSpecs || item.itemSpecs || '—'}` },
         { label: '关联工单', field: (item) => `${item.taskCode || item.referenceNo || '—'}` },
         { label: '首检数量', field: (item) => `${item.firstArticleQty ?? item.quantity ?? 0} ${item.unit || '件'}` },
         { label: '合格/不合格', field: (item) => `${item.qualifiedQuantity ?? 0} / ${item.unqualifiedQuantity ?? 0}` }

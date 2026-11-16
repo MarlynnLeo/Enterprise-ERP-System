@@ -91,8 +91,8 @@ const firstArticleController = {
 
       if (keyword) {
         whereClause +=
-          ' AND (qi.inspection_no LIKE ? OR qi.batch_no LIKE ? OR qi.product_name LIKE ? OR qi.product_code LIKE ?)';
-        params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
+          ' AND (qi.inspection_no LIKE ? OR qi.batch_no LIKE ? OR qi.product_name LIKE ? OR qi.product_code LIKE ? OR m.specs LIKE ?)';
+        params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
       }
 
       if (status) {
@@ -111,7 +111,11 @@ const firstArticleController = {
       }
 
       const countResult = await db.query(
-        `SELECT COUNT(*) as total FROM quality_inspections qi ${scopeClause.join || ''} ${whereClause}`,
+        `SELECT COUNT(*) as total
+         FROM quality_inspections qi
+         LEFT JOIN production_tasks pt ON qi.task_id = pt.id
+         LEFT JOIN materials m ON COALESCE(qi.product_id, pt.product_id) = m.id
+         ${scopeClause.join || ''} ${whereClause}`,
         params
       );
 
@@ -121,9 +125,11 @@ const firstArticleController = {
         SELECT
           qi.*,
           pt.code as task_code,
-          pt.quantity as production_quantity
+          pt.quantity as production_quantity,
+          m.specs as product_specs
         FROM quality_inspections qi
         LEFT JOIN production_tasks pt ON qi.task_id = pt.id
+        LEFT JOIN materials m ON COALESCE(qi.product_id, pt.product_id) = m.id
         ${scopeClause.join || ''}
         ${whereClause}
         ORDER BY qi.created_at DESC
@@ -711,6 +717,7 @@ const firstArticleController = {
           far.*,
           m.code as product_code,
           m.name as product_name,
+          m.specs as product_specs,
           it.template_name as template_name
         FROM first_article_rules far
         LEFT JOIN materials m ON far.product_id = m.id

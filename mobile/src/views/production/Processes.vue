@@ -62,6 +62,7 @@
             <h2>{{ task.productName || '未知产品' }}</h2>
             <div class="task-meta">
               <span v-if="task.productCode">{{ task.productCode }}</span>
+              <span v-if="task.specification">型号：{{ task.specification }}</span>
               <span>完成 {{ task.completedQuantity || 0 }} / {{ task.quantity || 0 }} {{ task.unit || '件' }}</span>
               <span v-if="task.manager">负责人：{{ task.manager }}</span>
               <span v-if="task.expectedEndDate">计划完成：{{ formatDate(task.expectedEndDate) }}</span>

@@ -50,6 +50,7 @@ const processInspectionController = {
           pp.process_name as process_name,
           m.code as product_code,
           m.name as product_name,
+          m.specs as product_specs,
           it.template_name as template_name
         FROM process_inspection_rules pir
         LEFT JOIN production_processes pp ON pir.process_id = pp.id

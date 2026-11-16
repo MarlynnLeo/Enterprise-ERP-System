@@ -84,6 +84,11 @@
             {{ scope.row.productName || scope.row.itemName || '-' }}
           </template>
         </el-table-column>
+        <el-table-column prop="itemSpecs" label="产品型号" min-width="140" show-overflow-tooltip>
+          <template #default="scope">
+            {{ scope.row.itemSpecs || '-' }}
+          </template>
+        </el-table-column>
         <el-table-column prop="batchNo" label="批次号" min-width="190" />
         <el-table-column prop="quantity" label="检验数量" min-width="100">
           <template #default="scope">
@@ -199,6 +204,10 @@
           <el-input v-model="form.productName" disabled />
         </el-form-item>
 
+        <el-form-item label="产品型号">
+          <el-input v-model="form.productSpecs" disabled placeholder="-" />
+        </el-form-item>
+
         <el-form-item label="工序" prop="processId">
           <el-select
             v-model="form.processId"
@@ -268,6 +277,7 @@
           <el-descriptions-item label="检验单号">{{ viewData.inspectionNo }}</el-descriptions-item>
           <el-descriptions-item label="工单号">{{ viewData.referenceNo }}</el-descriptions-item>
           <el-descriptions-item label="产品名称">{{ viewData.productName || viewData.itemName || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="产品型号">{{ viewData.itemSpecs || '-' }}</el-descriptions-item>
           <el-descriptions-item label="工序名称">{{ viewData.processName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="检验数量">{{ viewData.quantity }} {{ viewData.unit }}</el-descriptions-item>
           <el-descriptions-item label="计划日期">
@@ -310,7 +320,15 @@
     <RulesDialog v-model:visible="showRulesDialog" />
 
     <AppDialog v-model="judgeDialogVisible" title="过程检验逐项判定" width="1000px">
-      <el-alert title="逐项记录实测值和判定；合格、不合格数量决定本批次流转。" type="info" :closable="false" />
+      <el-alert title="逐项记录实测值和判定；合格、不合格数量决定本批次流转。" type="info" :closable="false" class="mb-md" />
+      <el-descriptions :column="3" border size="small" class="mb-md">
+        <el-descriptions-item label="检验单号">{{ judgeForm.inspectionNo || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="产品名称">{{ judgeForm.productName || judgeForm.itemName || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="产品型号">{{ judgeForm.itemSpecs || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="工单号">{{ judgeForm.referenceNo || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="工序名称">{{ judgeForm.processName || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="批次号">{{ judgeForm.batchNo || '-' }}</el-descriptions-item>
+      </el-descriptions>
       <InspectionSamplingFields v-model="inspectionSampling" :quantity="judgeForm.quantity" />
       <el-table :data="judgeForm.items" border>
         <el-table-column prop="itemName" label="检验项目" min-width="130" />
@@ -416,6 +434,7 @@ const formRef = ref(null)
 const form = reactive({
   productionOrderNo: '',
   productName: '',
+  productSpecs: '',
   processId: '',
   processName: '',
   batchNo: '',
@@ -536,6 +555,7 @@ const fetchPurchaseOrders = async (query = '') => {
       productId: task.productId,
       productName: task.productName,
       productCode: task.productCode,
+      productSpecs: task.specification || '',
       unit: task.unit || task.unitName,
       unitId: task.unitId
     }))
@@ -574,6 +594,7 @@ const handleOrderChange = async (orderNo) => {
   }
 
   form.productName = order.productName
+  form.productSpecs = order.productSpecs || ''
   form.unit = order.unit
 
   // 1. 优先按工单 taskId 精确获取该任务的工序列表

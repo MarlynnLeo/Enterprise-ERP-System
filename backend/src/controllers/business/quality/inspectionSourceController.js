@@ -36,7 +36,7 @@ async function getProductionSources(req, res) {
     const [rows] = await pool.query(
       appendPaginationSQL(
         `SELECT pt.id, pt.code,
-      pt.product_id, m.name AS product_name, m.code AS product_code, u.name AS unit,
+      pt.product_id, m.name AS product_name, m.code AS product_code, m.specs AS specification, u.name AS unit,
       pt.quantity, pt.completed_quantity,
       (SELECT qi.batch_no FROM quality_inspections qi WHERE qi.reference_id = pt.id AND qi.inspection_type IN ('first_article', 'process', 'final')
         AND qi.batch_no IS NOT NULL AND qi.batch_no <> '' ORDER BY qi.id ASC LIMIT 1) AS batch_no
@@ -57,6 +57,8 @@ async function getProductionSources(req, res) {
       materialId: row.product_id,
       productName: row.product_name,
       productCode: row.product_code,
+      specification: row.specification || null,
+      productSpecs: row.specification || null,
       batchNo: normalizeTaskBatchNo(
         row.batch_no?.startsWith('BATCH') ? null : row.batch_no,
         row.code

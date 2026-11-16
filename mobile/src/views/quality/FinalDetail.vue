@@ -26,6 +26,7 @@
         <!-- 适配 FQC 特有字段 -->
         <Cell title="关联单号" :value="inspection.referenceNo || '--'" />
         <Cell title="产品名称" :value="inspection.itemName || inspection.productName || '--'" />
+        <Cell title="产品型号" :value="inspection.itemSpecs || inspection.productSpecs || '--'" />
         <Cell title="检验标准" :value="inspectionBasisLabel(inspection)" />
         <Cell title="检验日期" :value="formatDate(inspection.actualDate || inspection.createdAt)" />
       </CellGroup>

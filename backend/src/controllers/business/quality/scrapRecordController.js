@@ -151,9 +151,11 @@ const getScrapRecords = async (req, res) => {
       SELECT
         sr.*,
         ncp.inspection_no,
-        ncp.defect_description
+        ncp.defect_description,
+        m.specs as material_specs
       FROM scrap_records sr
       LEFT JOIN nonconforming_products ncp ON sr.ncp_id = ncp.id
+      LEFT JOIN materials m ON COALESCE(sr.material_id, ncp.material_id) = m.id
       ${whereClause}
       ORDER BY sr.created_at DESC
     `,
@@ -194,9 +196,11 @@ const getScrapRecordById = async (req, res) => {
         ncp.inspection_no,
         ncp.inspection_id,
         ncp.defect_description,
-        ncp.quantity as defect_quantity
+        ncp.quantity as defect_quantity,
+        m.specs as material_specs
       FROM scrap_records sr
       LEFT JOIN nonconforming_products ncp ON sr.ncp_id = ncp.id
+      LEFT JOIN materials m ON COALESCE(sr.material_id, ncp.material_id) = m.id
       WHERE sr.id = ?
     `;
 

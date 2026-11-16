@@ -104,6 +104,9 @@
         <el-table-column prop="inspectionNo" label="检验单号" width="130" show-overflow-tooltip />
         <el-table-column prop="materialName" label="物料名称" width="150" show-overflow-tooltip />
         <el-table-column prop="materialCode" label="物料编码" width="120" show-overflow-tooltip />
+        <el-table-column prop="materialSpecs" label="规格型号" width="140" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.materialSpecs || '-' }}</template>
+        </el-table-column>
         <el-table-column prop="batchNo" label="批次号" width="200" show-overflow-tooltip />
         <el-table-column prop="quantity" label="数量" width="80">
           <template #default="scope">
@@ -194,6 +197,7 @@
         <el-descriptions-item label="检验单号">{{ currentNcp.inspectionNo }}</el-descriptions-item>
         <el-descriptions-item label="物料编码">{{ currentNcp.materialCode }}</el-descriptions-item>
         <el-descriptions-item label="物料名称">{{ currentNcp.materialName }}</el-descriptions-item>
+        <el-descriptions-item label="规格型号">{{ currentNcp.materialSpecs || '-' }}</el-descriptions-item>
         <el-descriptions-item label="批次号">{{ currentNcp.batchNo }}</el-descriptions-item>
         <el-descriptions-item label="数量">{{ Math.floor(currentNcp.quantity || 0) }} {{ currentNcp.unit }}</el-descriptions-item>
         <el-descriptions-item label="占比">

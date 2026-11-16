@@ -118,6 +118,7 @@
                 <!-- 第四行: 信息 + 操作 -->
                 <div class="card-bottom">
                   <div class="meta-area">
+                    <span class="meta-item" v-if="task.specification">型号：{{ task.specification }}</span>
                     <span class="meta-item" v-if="task.planName">{{ task.planName }}</span>
                     <span class="meta-item">{{ formatDate(task.createdAt) }}</span>
                   </div>
@@ -163,6 +164,10 @@
             <div class="info-row">
               <span class="info-label">产品名称</span>
               <span class="info-value">{{ currentTask.productName }}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">规格型号</span>
+              <span class="info-value">{{ currentTask.specification || '—' }}</span>
             </div>
             <div class="info-row">
               <span class="info-label">计划数量</span>

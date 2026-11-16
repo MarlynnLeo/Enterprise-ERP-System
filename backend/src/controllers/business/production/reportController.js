@@ -118,6 +118,7 @@ exports.getReportSummary = async (req, res) => {
         pr.task_id,
         pt.code as task_code,
         m.name as product_name,
+        m.specs as specification,
         pt.quantity as planned_quantity,
         SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.completed_quantity ELSE 0 END) as total_quantity,
         SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.qualified_quantity ELSE 0 END) as total_qualified,
@@ -129,7 +130,7 @@ exports.getReportSummary = async (req, res) => {
       LEFT JOIN materials m ON pt.product_id = m.id
       ${scope.join || ''}
       ${whereClause}
-      GROUP BY pr.task_id, pt.id, pt.code, pt.quantity, m.name
+      GROUP BY pr.task_id, pt.id, pt.code, pt.quantity, m.name, m.specs
     `;
 
     const [summary] = await pool.query(query, params);
@@ -210,7 +211,7 @@ exports.getReportDetail = async (req, res) => {
     );
 
     const query = `
-      SELECT pr.*, pt.code as task_code, m.code as product_code, m.name as product_name, u.name as unit
+      SELECT pr.*, pt.code as task_code, m.code as product_code, m.name as product_name, m.specs as specification, u.name as unit
       FROM production_reports pr
       JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
       LEFT JOIN materials m ON pt.product_id = m.id
@@ -286,6 +287,7 @@ exports.exportReport = async (req, res) => {
         pr.id,
         pt.code as task_code,
         m.name as product_name,
+        m.specs as specification,
         pr.process_name,
         pr.operator_name as operator,
         DATE(pr.report_time) as report_date,
@@ -311,6 +313,7 @@ exports.exportReport = async (req, res) => {
       { header: 'ID', key: 'id', width: 10 },
       { header: '任务编号', key: 'task_code', width: 15 },
       { header: '产品名称', key: 'product_name', width: 20 },
+      { header: '规格型号', key: 'specification', width: 20 },
       { header: '工序名称', key: 'process_name', width: 15 },
       { header: '操作员', key: 'operator', width: 15 },
       { header: '报工日期', key: 'report_date', width: 15 },
@@ -346,7 +349,7 @@ exports.getReportById = async (req, res) => {
 
     const [reports] = await pool.query(
       `
-      SELECT pr.*, pt.code as task_code, m.name as product_name
+      SELECT pr.*, pt.code as task_code, m.name as product_name, m.specs as specification
       FROM production_reports pr
       JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
       LEFT JOIN materials m ON pt.product_id = m.id

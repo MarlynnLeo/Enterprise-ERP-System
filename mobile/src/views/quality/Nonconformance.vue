@@ -28,6 +28,7 @@
       icon: 'warning-o',
       status: 'status',
       details: [
+        { label: '规格型号', field: (item) => item.materialSpecs || '--' },
         { label: '严重程度', field: (item) => ({ critical: '致命', major: '严重', minor: '轻微' })[item.severity] || item.severity || '--' },
         { label: '数量', field: (item) => `${item.quantity ?? 0} ${item.unit || '个'}` },
         { label: '处置方式', field: (item) => ({ return: '退货', rework: '返工', scrap: '报废', concession: '让步接收', use_as_is: '让步接收', replacement: '换货', pending: '待决定' })[item.disposition] || item.disposition || '--' },

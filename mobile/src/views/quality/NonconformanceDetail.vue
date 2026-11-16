@@ -11,6 +11,7 @@
       <CellGroup inset title="基本信息">
         <Cell title="物料名称" :value="record.materialName || '--'" />
         <Cell title="物料编码" :value="record.materialCode || '--'" />
+        <Cell title="规格型号" :value="record.materialSpecs || '--'" />
         <Cell title="批次号" :value="record.batchNo || '--'" />
         <Cell title="不合格数量" :value="`${record.quantity ?? 0} ${record.unit || '个'}`" />
         <Cell title="严重程度" :value="severityLabel" />

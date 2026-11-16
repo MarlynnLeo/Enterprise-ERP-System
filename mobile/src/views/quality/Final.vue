@@ -41,6 +41,7 @@
       // 详情字段 — 精简为4列（后端 camel）
       details: [
         { label: '产品名称', field: (item) => `${item.itemName || item.productName || '—'}` },
+        { label: '产品型号', field: (item) => `${item.itemSpecs || '—'}` },
         { label: '批次号', field: (item) => `${item.batchNo || '—'}` },
         { label: '检验数量', field: (item) => `${item.quantity ?? 0} ${item.unit || '个'}` },
         { label: '合格/不合格', field: (item) => `${item.qualifiedQuantity ?? 0} / ${item.unqualifiedQuantity ?? 0}` }

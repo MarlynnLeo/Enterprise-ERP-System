@@ -249,9 +249,15 @@ class NonconformingProduct {
     // 关键字搜索
     if (keyword) {
       query +=
-        ' AND (ncp.ncp_no LIKE ? OR ncp.material_name LIKE ? OR m.code LIKE ? OR ncp.material_code LIKE ?)';
+        ' AND (ncp.ncp_no LIKE ? OR ncp.material_name LIKE ? OR m.code LIKE ? OR ncp.material_code LIKE ? OR m.specs LIKE ?)';
       const keywordPattern = `%${keyword}%`;
-      queryParams.push(keywordPattern, keywordPattern, keywordPattern, keywordPattern);
+      queryParams.push(
+        keywordPattern,
+        keywordPattern,
+        keywordPattern,
+        keywordPattern,
+        keywordPattern
+      );
     }
 
     if (status) {
@@ -292,6 +298,7 @@ class NonconformingProduct {
     const filteredQuery = query;
     query = appendPaginationSQL(
       `SELECT ncp.*, COALESCE(m.code, ncp.material_code) AS material_code,
+        m.specs AS material_specs,
         ROUND((ncp.quantity / NULLIF(qi.quantity, 0)) * 100, 2) AS unqualified_rate,
         COUNT(*) OVER() AS total_count
        ${query} ORDER BY ncp.created_at DESC`,
@@ -324,8 +331,10 @@ class NonconformingProduct {
   static async getById(id) {
     const query = `
       SELECT ncp.*,
+        m.specs AS material_specs,
         ROUND((ncp.quantity / NULLIF(qi.quantity, 0)) * 100, 2) as unqualified_rate
       FROM nonconforming_products ncp
+      LEFT JOIN materials m ON ncp.material_id = m.id
       LEFT JOIN quality_inspections qi ON ncp.inspection_id = qi.id
       WHERE ncp.id = ? AND ncp.deleted_at IS NULL
     `;
@@ -338,7 +347,7 @@ class NonconformingProduct {
    */
   static async getByInspectionId(inspectionId) {
     const query =
-      'SELECT id, ncp_no, inspection_id, inspection_no, material_id, material_code, material_name, batch_no, quantity, unit, defect_type, defect_description, severity, supplier_id, supplier_name, disposition, disposition_reason, disposition_by, disposition_date, handled_quantity, handling_cost, status, current_location, isolation_area, responsible_party, responsible_person, attachments, note, created_by, created_at, updated_by, updated_at, concession_reason, concession_approver_id, concession_approval_date, concession_status, deleted_at FROM nonconforming_products WHERE inspection_id = ? AND deleted_at IS NULL ORDER BY created_at DESC';
+      'SELECT ncp.id, ncp.ncp_no, ncp.inspection_id, ncp.inspection_no, ncp.material_id, ncp.material_code, ncp.material_name, m.specs AS material_specs, ncp.batch_no, ncp.quantity, ncp.unit, ncp.defect_type, ncp.defect_description, ncp.severity, ncp.supplier_id, ncp.supplier_name, ncp.disposition, ncp.disposition_reason, ncp.disposition_by, ncp.disposition_date, ncp.handled_quantity, ncp.handling_cost, ncp.status, ncp.current_location, ncp.isolation_area, ncp.responsible_party, ncp.responsible_person, ncp.attachments, ncp.note, ncp.created_by, ncp.created_at, ncp.updated_by, ncp.updated_at, ncp.concession_reason, ncp.concession_approver_id, ncp.concession_approval_date, ncp.concession_status, ncp.deleted_at FROM nonconforming_products ncp LEFT JOIN materials m ON ncp.material_id = m.id WHERE ncp.inspection_id = ? AND ncp.deleted_at IS NULL ORDER BY ncp.created_at DESC';
     const [rows] = await db.pool.query(query, [inspectionId]);
     return rows;
   }

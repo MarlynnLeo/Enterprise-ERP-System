@@ -39,6 +39,10 @@
             }}</span>
           </div>
           <div class="info-item">
+            <span class="info-label">规格型号</span
+            ><span class="info-value">{{ selectedTask.specification || '—' }}</span>
+          </div>
+          <div class="info-item">
             <span class="info-label">计划数量</span
             ><span class="info-value highlight"
               >{{ selectedTask.quantity ?? selectedTask.plannedQuantity }}
@@ -110,7 +114,7 @@
         >
           <div class="picker-item-title">{{ task.productName }}</div>
           <div class="picker-item-sub">
-            {{ task.code || task.taskCode }} · {{ task.quantity ?? task.plannedQuantity }}
+            {{ task.code || task.taskCode }}<template v-if="task.specification"> · {{ task.specification }}</template> · {{ task.quantity ?? task.plannedQuantity }}
             {{ task.unitName || task.unit || '件' }}
           </div>
         </div>

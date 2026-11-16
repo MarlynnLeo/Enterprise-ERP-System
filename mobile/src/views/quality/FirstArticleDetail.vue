@@ -28,6 +28,7 @@
       <CellGroup inset title="基本信息">
         <Cell title="产品名称" :value="inspection.productName || inspection.itemName || '—'" />
         <Cell title="产品编码" :value="inspection.productCode || '—'" />
+        <Cell title="产品型号" :value="inspection.itemSpecs || inspection.productSpecs || '—'" />
         <Cell title="关联工单" :value="inspection.taskCode || inspection.referenceNo || '—'" />
         <Cell title="批次号" :value="inspection.batchNo || '—'" />
         <Cell

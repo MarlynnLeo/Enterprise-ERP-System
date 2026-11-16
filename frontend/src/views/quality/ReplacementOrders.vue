@@ -91,6 +91,9 @@
         <el-table-column prop="supplierName" label="供应商" width="150" show-overflow-tooltip />
         <el-table-column prop="materialCode" label="物料编码" width="120" />
         <el-table-column prop="materialName" label="物料名称" width="150" show-overflow-tooltip />
+        <el-table-column prop="materialSpecs" label="规格型号" width="140" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.materialSpecs || '-' }}</template>
+        </el-table-column>
         <el-table-column label="换货数量" width="100">
           <template #default="{ row }">
             {{ row.quantity }}
@@ -266,7 +269,8 @@
         <el-descriptions-item label="检验单号">{{ detailData.inspectionNo }}</el-descriptions-item>
         <el-descriptions-item label="供应商">{{ detailData.supplierName }}</el-descriptions-item>
         <el-descriptions-item label="物料编码">{{ detailData.materialCode }}</el-descriptions-item>
-        <el-descriptions-item label="物料名称" :span="2">{{ detailData.materialName }}</el-descriptions-item>
+        <el-descriptions-item label="物料名称">{{ detailData.materialName }}</el-descriptions-item>
+        <el-descriptions-item label="规格型号">{{ detailData.materialSpecs || '-' }}</el-descriptions-item>
         <el-descriptions-item label="换货数量">{{ detailData.quantity }}</el-descriptions-item>
         <el-descriptions-item label="已收货数量">{{ detailData.receivedQuantity || 0 }}</el-descriptions-item>
         <el-descriptions-item label="预计到货日期">{{ detailData.expectedDate }}</el-descriptions-item>

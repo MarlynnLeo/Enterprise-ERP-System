@@ -7,6 +7,7 @@
         <Cell title="任务编号" :value="task.reworkNo" />
         <Cell title="状态" :value="statusLabel" />
         <Cell title="物料" :value="task.materialName || task.materialCode || '--'" />
+        <Cell title="规格型号" :value="task.materialSpecs || '--'" />
         <Cell title="返工数量" :value="`${task.quantity} ${task.unit || '件'}`" />
         <Cell title="原检验单" :value="task.inspectionNo" />
         <Cell title="不合格品单" :value="task.ncpNo" is-link @click="openNcp" />

@@ -24,6 +24,9 @@
     <el-table :data="rulesList" border :aria-busy="loading">
       <el-table-column prop="productCode" label="产品编码" min-width="120" />
       <el-table-column prop="productName" label="产品名称" min-width="150" />
+      <el-table-column prop="productSpecs" label="产品型号" min-width="130" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.productSpecs || '-' }}</template>
+      </el-table-column>
       <el-table-column prop="firstArticleQty" label="首检数量" width="100" />
       <el-table-column prop="fullInspectionThreshold" label="全检阈值" width="100">
         <template #default="{ row }">

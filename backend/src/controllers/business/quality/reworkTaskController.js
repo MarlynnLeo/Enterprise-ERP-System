@@ -226,10 +226,12 @@ const getReworkTasks = async (req, res) => {
         ncp.inspection_no,
         ncp.inspection_id,
         qi.inspection_type,
-        ncp.defect_description
+        ncp.defect_description,
+        m.specs as material_specs
       FROM rework_tasks rt
       LEFT JOIN nonconforming_products ncp ON rt.ncp_id = ncp.id
       LEFT JOIN quality_inspections qi ON qi.id = ncp.inspection_id
+      LEFT JOIN materials m ON COALESCE(rt.material_id, ncp.material_id) = m.id
       ${whereClause}
       ORDER BY rt.created_at DESC
     `,
@@ -271,10 +273,12 @@ const getReworkTaskById = async (req, res) => {
         ncp.inspection_id,
         qi.inspection_type,
         ncp.defect_description,
-        ncp.quantity as defect_quantity
+        ncp.quantity as defect_quantity,
+        m.specs as material_specs
       FROM rework_tasks rt
       LEFT JOIN nonconforming_products ncp ON rt.ncp_id = ncp.id
       LEFT JOIN quality_inspections qi ON qi.id = ncp.inspection_id
+      LEFT JOIN materials m ON COALESCE(rt.material_id, ncp.material_id) = m.id
       WHERE rt.id = ?
     `;
 

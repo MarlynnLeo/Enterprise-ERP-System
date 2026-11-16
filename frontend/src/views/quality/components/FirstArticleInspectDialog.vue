@@ -16,6 +16,7 @@
       <el-descriptions-item label="检验单号">{{ inspection?.inspectionNo }}</el-descriptions-item>
       <el-descriptions-item label="生产任务">{{ inspection?.taskCode || inspection?.task_code }}</el-descriptions-item>
       <el-descriptions-item label="产品名称">{{ inspection?.productName }}</el-descriptions-item>
+      <el-descriptions-item label="产品型号">{{ inspection?.productSpecs || inspection?.itemSpecs || '-' }}</el-descriptions-item>
       <el-descriptions-item label="批次号">{{ inspection?.batchNo }}</el-descriptions-item>
       <el-descriptions-item label="检验数量">{{ inspection?.quantity }} {{ inspection?.unit }}</el-descriptions-item>
       <el-descriptions-item label="检验类型">

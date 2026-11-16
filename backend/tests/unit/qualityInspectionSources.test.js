@@ -53,6 +53,8 @@ test.each([
     materialId: 4,
     productName: '零件',
     productCode: 'P4',
+    specification: null,
+    productSpecs: null,
     batchNo: 'B-PT1',
     unit: '件',
     quantity: 100,

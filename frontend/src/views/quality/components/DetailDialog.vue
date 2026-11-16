@@ -33,7 +33,7 @@
           </el-descriptions-item>
           <el-descriptions-item label="物料编码">{{ inspection.itemCode || inspection.materialCode || '-' }}</el-descriptions-item>
           <el-descriptions-item label="物料名称">{{ inspection.itemName || inspection.materialName || inspection.productName || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="产品型号">{{ inspection.productCode || inspection.itemSpecs || inspection.specs || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="产品型号">{{ inspection.itemSpecs || inspection.specs || '-' }}</el-descriptions-item>
           <el-descriptions-item label="供应商">{{ inspection.supplierName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="批次号">{{ inspection.batchNo || '-' }}</el-descriptions-item>
           <el-descriptions-item label="到货数量">{{ Math.floor(inspection.quantity || 0) }}</el-descriptions-item>

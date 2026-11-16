@@ -37,6 +37,13 @@
             placeholder="请输入产品编码"
           />
           <Field
+            v-model="form.productSpecs"
+            name="productSpecs"
+            readonly
+            label="产品型号"
+            placeholder="选择任务后自动填充"
+          />
+          <Field
             v-model="form.referenceNo"
             name="referenceNo"
             label="关联工单号"

@@ -54,7 +54,7 @@ function createAiOtherBusinessSandbox() {
   });
   db.function('regexp', (pattern, value) => Number(new RegExp(pattern).test(String(value || ''))));
 
-  schema('materials', { ...auditFields });
+  schema('materials', { specs: 'TEXT', ...auditFields });
   schema('users', { deleted_at: 'TEXT', signature_code: 'TEXT' });
   schema('departments', { code: 'TEXT', parent_id: 'INTEGER' });
   schema('suppliers', columnTypes('code contact_person contact_phone'));
@@ -203,7 +203,7 @@ function createAiOtherBusinessSandbox() {
     unqualified_quantity: 'REAL',
     sample_quantity: 'REAL',
     ...columnTypes(
-      'inspection_no inspection_type product_name product_code reference_no batch_no planned_date actual_date inspection_date status first_article_result process_name note unit result inspector'
+      'source_type inspection_no inspection_type product_name product_code reference_no batch_no planned_date actual_date inspection_date status first_article_result process_name note unit result inspector'
     ),
     ...auditFields,
   });

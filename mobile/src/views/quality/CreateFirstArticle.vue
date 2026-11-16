@@ -31,6 +31,13 @@
             placeholder="选择任务后自动填充"
           />
           <Field
+            v-model="form.productSpecs"
+            name="productSpecs"
+            readonly
+            label="产品型号"
+            placeholder="选择任务后自动填充"
+          />
+          <Field
             v-model="form.batchNo"
             name="batchNo"
             label="批次号"

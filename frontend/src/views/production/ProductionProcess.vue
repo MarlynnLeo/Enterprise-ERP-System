@@ -102,6 +102,7 @@
         <el-table-column prop="code" label="任务编号" min-width="140" />
         <el-table-column prop="productCode" label="物料编码" min-width="140" />
         <el-table-column prop="productName" label="产品名称" min-width="180" />
+        <el-table-column prop="specification" label="规格型号" min-width="150" show-overflow-tooltip />
         <el-table-column label="关联单据" min-width="140">
           <template #default="scope">
             <template v-if="scope.row.planCode">
@@ -261,7 +262,7 @@
       :detail-loading="modalVisible || instructionDocsVisible || allInstructionDocsVisible || previewVisible || completionDialogVisible || applyPartsVisible || applyExchangeVisible || returnMaterialVisible"
     >
       <div v-if="currentProcessTask" class="process-detail">
-        <p>{{ currentProcessTask.code }} · {{ currentProcessTask.productName }}</p>
+        <p>{{ currentProcessTask.code }} · {{ currentProcessTask.productName }}<span v-if="currentProcessTask.specification"> · {{ currentProcessTask.specification }}</span></p>
         <el-alert
           v-if="getOpenInspections(currentProcessTask).length > 0"
           type="warning"

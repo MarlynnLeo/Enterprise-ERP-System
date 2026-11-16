@@ -28,6 +28,9 @@
       <el-table-column prop="productName" label="产品名称" min-width="150">
         <template #default="{ row }">{{ row.productName || '全部产品' }}</template>
       </el-table-column>
+      <el-table-column prop="productSpecs" label="产品型号" min-width="130" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.productSpecs || '-' }}</template>
+      </el-table-column>
       <el-table-column prop="inspectionInterval" label="检验间隔(分钟)" width="130" />
       <el-table-column prop="punchInterval" label="打卡间隔(分钟)" width="130">
         <template #default="{ row }">{{ row.punchInterval || DEFAULT_PUNCH_INTERVAL }}</template>

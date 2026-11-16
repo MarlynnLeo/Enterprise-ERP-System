@@ -53,6 +53,10 @@
         <!-- 报工详情 -->
         <div class="list-card-body">
           <div class="info-row">
+            <span class="info-label">规格型号</span>
+            <span class="info-value">{{ report.specification || '—' }}</span>
+          </div>
+          <div class="info-row">
             <span class="info-label">完成数量</span>
             <span class="info-value">{{ report.completedQuantity }} {{ report.unit }}</span>
           </div>
@@ -152,6 +156,7 @@ const normalizeReport = row => {
     reportNo: row.reportNo || '—',
     taskCode: row.taskCode || '',
     productName: row.productName || '',
+    specification: row.specification || '—',
     completedQuantity, qualifiedQuantity, defectiveQuantity,
     workHours: numericValue(row.actualHours ?? row.workHours),
     unit: row.unit || '',
@@ -169,7 +174,7 @@ const statsData = computed(() => [
 ])
 const reportDetailFields = computed(() => {
   const report = currentReport.value
-  return report ? { 报工单号: report.reportNo, 任务号: report.taskCode, 产品: report.productName,
+  return report ? { 报工单号: report.reportNo, 任务号: report.taskCode, 产品: report.productName, 规格型号: report.specification,
     完成数量: `${report.completedQuantity} ${report.unit}`, 合格数量: `${report.qualifiedQuantity} ${report.unit}`,
     不良数量: `${report.defectiveQuantity} ${report.unit}`, 工时: `${report.workHours} 小时`, 报工时间: report.reportDate, 操作工: report.operator } : {}
 })

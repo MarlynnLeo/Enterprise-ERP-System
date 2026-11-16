@@ -96,9 +96,11 @@ const getReplacementOrders = async (req, res) => {
       SELECT
         ro.*,
         ncp.inspection_no,
-        ncp.defect_description
+        ncp.defect_description,
+        m.specs as material_specs
       FROM replacement_orders ro
       LEFT JOIN nonconforming_products ncp ON ro.ncp_id = ncp.id
+      LEFT JOIN materials m ON COALESCE(ro.material_id, ncp.material_id) = m.id
       ${whereClause}
       ORDER BY ro.created_at DESC
     `,
@@ -139,9 +141,11 @@ const getReplacementOrderById = async (req, res) => {
         ncp.inspection_id,
         ncp.defect_description,
         ncp.quantity as defect_quantity,
-        pr.status as return_status
+        pr.status as return_status,
+        m.specs as material_specs
       FROM replacement_orders ro
       LEFT JOIN nonconforming_products ncp ON ro.ncp_id = ncp.id
+      LEFT JOIN materials m ON COALESCE(ro.material_id, ncp.material_id) = m.id
       LEFT JOIN purchase_returns pr ON ro.return_no = pr.return_no
       WHERE ro.id = ?
     `;

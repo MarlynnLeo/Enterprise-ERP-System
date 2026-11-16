@@ -68,6 +68,9 @@
         <el-table-column prop="taskCode" label="生产任务号" min-width="130" />
         <el-table-column prop="productName" label="产品名称" min-width="160" />
         <el-table-column prop="productCode" label="产品编码" min-width="120" />
+        <el-table-column prop="productSpecs" label="产品型号" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.productSpecs || '-' }}</template>
+        </el-table-column>
         <el-table-column prop="batchNo" label="批次号" min-width="160" />
         <el-table-column label="检验数量" min-width="120">
           <template #default="{ row }">
@@ -349,6 +352,7 @@ const handlePrint = async (row) => {
       task_no: data.taskCode || data.taskNo || '-',
       product_name: data.productName || '-',
       product_code: data.productCode || '-',
+      product_specs: data.productSpecs || data.itemSpecs || '-',
       batch_no: data.batchNo || '-',
       quantity: data.quantity || 0,
       unit: data.unit || '',
