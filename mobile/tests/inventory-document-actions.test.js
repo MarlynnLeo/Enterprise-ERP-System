@@ -1,7 +1,9 @@
 import { reactive } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import { mount, shallowMount, flushPromises } from '@vue/test-utils'
 import { Button, Loading } from 'vant'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { useAuthStore } from '@/stores/auth'
 import Inbound from '@/views/inventory/InboundDetail.vue'
 import Outbound from '@/views/inventory/OutboundDetail.vue'
 import Transfer from '@/views/inventory/TransferDetail.vue'
@@ -11,9 +13,20 @@ import CheckList from '@/views/inventory/Check.vue'
 
 const mocks = vi.hoisted(() => ({
   api: Object.fromEntries(['getInboundDetail', 'updateInboundStatus', 'getOutboundDetail', 'updateOutboundStatus', 'cancelOutbound', 'deleteOutbound', 'getTransferDetail', 'updateTransferStatus', 'getCheckDetail', 'updateCheckStatus', 'submitCheckResult', 'adjustInventory', 'getTransferList', 'getCheckList', 'getCheckStatistics'].map(key => [key, vi.fn()])),
+  finance: {
+    inventoryPostings: {
+      getBySource: vi.fn(),
+      approve: vi.fn(),
+      reject: vi.fn(),
+    },
+  },
   toast: vi.fn(), confirm: vi.fn(), push: vi.fn(), back: vi.fn(),
 }))
-vi.mock('@/api', () => ({ inventoryApi: mocks.api }))
+vi.mock('@/api', () => ({
+  default: { defaults: { headers: { common: {} } } },
+  inventoryApi: mocks.api,
+  financeApi: mocks.finance,
+}))
 vi.mock('vant', async original => ({ ...await original(), showToast: mocks.toast, showConfirmDialog: mocks.confirm }))
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: mocks.push, back: mocks.back }) }))
 vi.mock('@/components/icons/index.vue', () => ({ default: { template: '<span />' } }))
@@ -36,6 +49,7 @@ const record = (id, status = 'draft') => ({
 })
 beforeEach(() => {
   Object.values(mocks.api).forEach(mock => mock.mockReset().mockResolvedValue({ data: {} }))
+  Object.values(mocks.finance.inventoryPostings).forEach(mock => mock.mockReset().mockResolvedValue({ data: {} }))
   mocks.confirm.mockReset().mockResolvedValue(undefined)
   mocks.toast.mockReset(); mocks.push.mockReset(); mocks.back.mockReset()
   route = reactive({ params: { id: '1' } })
@@ -166,4 +180,86 @@ test.each([
   expect(mocks.confirm).toHaveBeenCalledTimes(1)
   confirmation.resolve(); await running
   expect(mocks.api[entry.write]).toHaveBeenCalledTimes(1)
+})
+
+describe('InboundDetail finance posting review', () => {
+  const mountInboundWithAuth = async ({ user, permissions, postingPayload }) => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const authStore = useAuthStore(pinia)
+    authStore.user = user
+    authStore.permissions = permissions
+    authStore.permissionsLoaded = true
+
+    mocks.api.getInboundDetail.mockResolvedValue({ data: record(1, 'completed') })
+    mocks.finance.inventoryPostings.getBySource.mockResolvedValue({ data: postingPayload })
+
+    wrapper = mount(Inbound, {
+      global: {
+        plugins: [pinia],
+        components: { VanButton: Button, VanLoading: Loading },
+        directives: { permission: (el, binding) => { el.dataset.permission = binding.value } },
+      },
+    })
+    await flushPromises()
+  }
+
+  test('blocks approve/reject under separation-of-duties when operator equals business actor', async () => {
+    await mountInboundWithAuth({
+      user: { id: 10, username: 'warehouse_user', realName: '仓管员' },
+      permissions: ['finance:inventory:view', 'finance:inventory:approve'],
+      postingPayload: {
+        movement: {
+          id: 88,
+          postingNo: 'POST-88',
+          financeStatus: 'pending',
+          businessApprovedById: 10,
+          businessApprovedBy: '仓管员',
+        },
+      },
+    })
+    expect(wrapper.text()).toContain('POST-88')
+    expect(wrapper.text()).toContain('制单/业务审核人与财务审核人必须分离')
+    const approveBtn = wrapper.findAll('button').find(b => b.text() === '财务审核')
+    expect(approveBtn.attributes('disabled')).toBeDefined()
+  })
+
+  test('independent finance user approves and rejects inbound posting via mobile UI', async () => {
+    await mountInboundWithAuth({
+      user: { id: 20, username: 'finance_user', realName: '财务审核员' },
+      permissions: ['finance:inventory:view', 'finance:inventory:approve'],
+      postingPayload: {
+        movement: {
+          id: 88,
+          postingNo: 'POST-88',
+          financeStatus: 'pending',
+          businessApprovedById: 10,
+          businessApprovedBy: '仓管员',
+        },
+      },
+    })
+
+    await click('财务审核')
+    await flushPromises()
+    expect(mocks.finance.inventoryPostings.approve).toHaveBeenCalledWith(88)
+    expect(mocks.toast).toHaveBeenCalledWith({ type: 'success', message: '财务审核通过，已确认入账' })
+
+    mocks.finance.inventoryPostings.getBySource.mockResolvedValue({
+      data: {
+        movement: {
+          id: 88,
+          postingNo: 'POST-88',
+          financeStatus: 'pending',
+          businessApprovedById: 10,
+          businessApprovedBy: '仓管员',
+        },
+      },
+    })
+    await click('驳回')
+    await flushPromises()
+    await wrapper.find('textarea').setValue('单价需财务复核')
+    await click('确认驳回')
+    await flushPromises()
+    expect(mocks.finance.inventoryPostings.reject).toHaveBeenCalledWith(88, { remark: '单价需财务复核' })
+  })
 })

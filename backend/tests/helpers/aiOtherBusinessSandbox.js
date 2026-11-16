@@ -194,13 +194,16 @@ function createAiOtherBusinessSandbox() {
     material_id: 'INTEGER',
     product_id: 'INTEGER',
     reference_id: 'INTEGER',
+    task_id: 'INTEGER',
+    process_id: 'INTEGER',
     inspector_id: 'INTEGER',
+    production_can_continue: 'INTEGER',
     quantity: 'REAL',
     qualified_quantity: 'REAL',
     unqualified_quantity: 'REAL',
     sample_quantity: 'REAL',
     ...columnTypes(
-      'inspection_no inspection_type product_name product_code reference_no batch_no planned_date inspection_date status unit result inspector'
+      'inspection_no inspection_type product_name product_code reference_no batch_no planned_date actual_date inspection_date status first_article_result process_name note unit result inspector'
     ),
     ...auditFields,
   });

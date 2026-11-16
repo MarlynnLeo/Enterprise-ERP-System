@@ -127,6 +127,30 @@ module.exports = {
              WHERE id = ?`,
           [approverName, ncpId]
         );
+
+        // 若该特采解除了过程/首件检验的最后一项品质阻塞且工序已全完，尝试推进任务进入终检
+        if (ncp.inspection_id) {
+          const [inspRows] = await connection.query(
+            `SELECT inspection_type, task_id, reference_id
+               FROM quality_inspections
+              WHERE id = ? AND deleted_at IS NULL
+              LIMIT 1`,
+            [ncp.inspection_id]
+          );
+          const src = inspRows[0];
+          const taskId =
+            src && ['first_article', 'process'].includes(src.inspection_type)
+              ? src.task_id || src.reference_id
+              : null;
+          if (taskId) {
+            try {
+              const ProductProcessExecutionService = require('../ProductProcessExecutionService');
+              await ProductProcessExecutionService.finishIfReady(connection, taskId);
+            } catch (promoteErr) {
+              if (promoteErr.code !== 'OPEN_INSPECTIONS') throw promoteErr;
+            }
+          }
+        }
       } else {
         await connection.query(
           `UPDATE nonconforming_products

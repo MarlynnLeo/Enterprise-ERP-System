@@ -1,4 +1,5 @@
 const { logger } = require('../../utils/logger');
+const BusinessError = require('../../utils/BusinessError');
 const purchaseModel = require('../../models/purchase');
 const InventoryService = require('../InventoryService');
 const DocumentLinkService = require('./DocumentLinkService');
@@ -411,11 +412,98 @@ class QualityIntegrationService {
     );
   }
 
+  /**
+   * 判定报废记录是否应扣减仓库现存量：
+   * 首检/过程检验/终检/来料检验产生的不合格品若未办理不良品入库，
+   * 其物料从未进入正式仓库账面，报废时不得扣减良品库存；
+   * 仅在库物料（手工报废、无检验单关联、或确已通过不良品入库单入库的不良品）才执行库存扣减。
+   */
+  static async resolveScrapInventoryContext(scrapRecord, connection) {
+    if (!scrapRecord?.ncp_id) {
+      return { shouldDeductWarehouseStock: true, reason: 'manual_or_warehouse_scrap' };
+    }
+
+    const [ncpRows] = await connection.query(
+      `SELECT ncp.id, ncp.inspection_id, ncp.inspection_no,
+              qi.inspection_type, qi.reference_id, qi.task_id
+         FROM nonconforming_products ncp
+         LEFT JOIN quality_inspections qi
+           ON qi.id = ncp.inspection_id
+          AND qi.deleted_at IS NULL
+        WHERE ncp.id = ?
+          AND ncp.deleted_at IS NULL
+        LIMIT 1`,
+      [scrapRecord.ncp_id]
+    );
+    const ncp = ncpRows[0];
+    if (!ncp || !ncp.inspection_id || !ncp.inspection_type) {
+      return { shouldDeductWarehouseStock: true, reason: 'unlinked_inspection_scrap' };
+    }
+
+    const productionTaskId = ['first_article', 'process', 'final'].includes(ncp.inspection_type)
+      ? ncp.task_id || ncp.reference_id || null
+      : null;
+
+    // 仅当该检验单曾通过 defective_return 入库并完成，才说明不良品确在仓库账面内
+    const [defectiveInbounds] = await connection.query(
+      `SELECT id, location_id
+         FROM inventory_inbound
+        WHERE inspection_id = ?
+          AND inbound_type = 'defective_return'
+          AND status = 'completed'
+          AND COALESCE(is_deleted, 0) = 0
+          AND deleted_at IS NULL
+        ORDER BY id DESC
+        LIMIT 1`,
+      [ncp.inspection_id]
+    );
+
+    if (defectiveInbounds.length > 0) {
+      return {
+        shouldDeductWarehouseStock: true,
+        reason: 'warehoused_defective_scrap',
+        locationId: defectiveInbounds[0].location_id || null,
+        inspectionId: ncp.inspection_id,
+        inspectionNo: ncp.inspection_no,
+        inspectionType: ncp.inspection_type,
+        taskId: productionTaskId,
+      };
+    }
+
+    if (['first_article', 'process', 'final', 'incoming'].includes(ncp.inspection_type)) {
+      return {
+        shouldDeductWarehouseStock: false,
+        reason: 'unwarehoused_inspection_scrap',
+        inspectionId: ncp.inspection_id,
+        inspectionNo: ncp.inspection_no,
+        inspectionType: ncp.inspection_type,
+        taskId: productionTaskId,
+      };
+    }
+
+    return {
+      shouldDeductWarehouseStock: true,
+      reason: 'other_scrap',
+      inspectionId: ncp.inspection_id,
+      inspectionNo: ncp.inspection_no,
+      inspectionType: ncp.inspection_type,
+      taskId: productionTaskId,
+    };
+  }
+
   static async handleScrapInventory(scrapRecord, connection) {
     try {
       logger.info(
         `Handle scrap inventory: scrap=${scrapRecord.scrap_no}, material=${scrapRecord.material_code}, qty=${scrapRecord.quantity}`
       );
+
+      const scrapContext = await this.resolveScrapInventoryContext(scrapRecord, connection);
+      if (!scrapContext.shouldDeductWarehouseStock) {
+        logger.info(
+          `Skipped warehouse stock deduction for un-warehoused inspection scrap: scrap=${scrapRecord.scrap_no}, type=${scrapContext.inspectionType}, inspection=${scrapContext.inspectionNo || scrapContext.inspectionId}`
+        );
+        return { stockAdjusted: false, ...scrapContext };
+      }
 
       const [materials] = await connection.query(
         'SELECT id, location_id, unit_id FROM materials WHERE code = ? AND deleted_at IS NULL',
@@ -423,13 +511,25 @@ class QualityIntegrationService {
       );
 
       if (materials.length === 0) {
-        throw new Error(
-          `报废入库找不到物料“${scrapRecord.material_code || '所选物料'}”，请检查物料基础资料`
+        throw new BusinessError(
+          `报废入库找不到物料“${scrapRecord.material_code || '所选物料'}”，请检查物料基础资料`,
+          null,
+          'VALIDATION_ERROR',
+          400
         );
       }
 
       const material = materials[0];
-      const locationId = await InventoryService.getMaterialLocation(material.id, connection);
+      const locationId =
+        scrapContext.locationId || (await InventoryService.getMaterialLocation(material.id, connection));
+      if (!locationId) {
+        throw new BusinessError(
+          `物料“${scrapRecord.material_code || '所选物料'}”未配置默认仓位，无法扣减在库报废库存`,
+          null,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
 
       await InventoryService.updateStock(
         {
@@ -448,6 +548,7 @@ class QualityIntegrationService {
       );
 
       logger.info(`Scrap inventory deducted: ${scrapRecord.scrap_no}`);
+      return { stockAdjusted: true, locationId, ...scrapContext };
     } catch (error) {
       logger.error('Failed to deduct scrap inventory:', error);
       throw error;

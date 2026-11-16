@@ -1,7 +1,7 @@
 'use strict';
 
 const BusinessError = require('../../utils/BusinessError');
-const { getReleasedTaskFirstArticleIds } = require('./ProductionQualityHoldService');
+const { filterOpenTaskInspections } = require('./ProductionQualityHoldService');
 const invalid = (message) =>
   Object.assign(new BusinessError(message, null, 'VALIDATION_ERROR', 400), {
     statusCode: 400,
@@ -39,17 +39,12 @@ class FinalInspectionReadinessService {
     );
     if (processes.length) throw invalid('生产工序尚未完成，不能创建、提交或放行终检');
     let [open] = await connection.query(
-      `SELECT id, inspection_type FROM quality_inspections WHERE (task_id = ? OR (task_id IS NULL AND reference_id = ?))
+      `SELECT id, inspection_type, status, quantity, unqualified_quantity FROM quality_inspections WHERE (task_id = ? OR (task_id IS NULL AND reference_id = ?))
         AND inspection_type IN ('first_article', 'process') AND deleted_at IS NULL
         AND (status IS NULL OR status NOT IN ('passed', 'completed', 'cancelled')) FOR UPDATE`,
       [taskId, taskId]
     );
-    if (open.some((row) => row.inspection_type === 'first_article')) {
-      const releasedIds = await getReleasedTaskFirstArticleIds(connection, taskId);
-      open = open.filter(
-        (row) => row.inspection_type !== 'first_article' || !releasedIds.has(Number(row.id))
-      );
-    }
+    open = await filterOpenTaskInspections(connection, taskId, open);
     if (open.length) throw invalid('首检或过程检验尚未关闭，不能进行终检');
   }
 }

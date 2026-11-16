@@ -107,6 +107,54 @@
                     </div>
                 </div>
             </div>
+
+            <!-- 财务过账审核 -->
+            <template v-if="inboundOrder.status === 'completed' && canViewFinanceApproval && (financeLoading || activePosting || financeError)">
+                <div class="section-title">财务过账审核</div>
+                <div class="detail-card info-card">
+                    <div class="info-row" v-if="financeLoading">
+                        <span class="info-label">审核状态</span>
+                        <span class="info-value">加载中...</span>
+                    </div>
+                    <div class="info-row" v-else-if="financeError">
+                        <span class="info-label">审核状态</span>
+                        <span class="info-value text-error">{{ financeError }}</span>
+                    </div>
+                    <template v-else-if="activePosting">
+                        <div class="info-row">
+                            <span class="info-label">审核状态</span>
+                            <span class="info-value">
+                                <van-tag :type="getFinanceStatusTagType(financeDisplayStatus)">
+                                    {{ getFinanceStatusText(financeDisplayStatus) }}
+                                </van-tag>
+                            </span>
+                        </div>
+                        <div class="info-row" v-if="activePosting.postingNo">
+                            <span class="info-label">过账号</span>
+                            <span class="info-value accent">{{ activePosting.postingNo }}</span>
+                        </div>
+                        <div class="info-row" v-if="activePosting.businessApprovedBy">
+                            <span class="info-label">业务完成人</span>
+                            <span class="info-value">{{ activePosting.businessApprovedBy }}</span>
+                        </div>
+                        <div class="info-row" v-if="activePosting.financeApprovedLabel">
+                            <span class="info-label">财务审核人</span>
+                            <span class="info-value">{{ activePosting.financeApprovedLabel }}</span>
+                        </div>
+                        <div class="info-row" v-if="activePosting.rejectedLabel">
+                            <span class="info-label">驳回人</span>
+                            <span class="info-value">{{ activePosting.rejectedLabel }}</span>
+                        </div>
+                        <div class="info-row" v-if="activePosting.remark">
+                            <span class="info-label">审核意见</span>
+                            <span class="info-value">{{ activePosting.remark }}</span>
+                        </div>
+                        <div class="sod-notice" v-if="financeSeparationReason && activePosting.financeStatus === 'pending'">
+                            内控提示：{{ financeSeparationReason }}
+                        </div>
+                    </template>
+                </div>
+            </template>
         </div>
 
         <!-- 加载中 -->
@@ -122,32 +170,80 @@
         </div>
 
         <!-- 底部操作栏 - 根据状态显示不同操作按钮（与网页端一致） -->
-        <div class="bottom-actions" v-if="inboundOrder && showActions" v-permission="'inventory:inbound:update'">
+        <div class="bottom-actions" v-if="inboundOrder && (showActions || showFinanceActions)">
             <!-- 草稿状态: 取消 + 确认 -->
             <template v-if="inboundOrder.status === 'draft'">
-                <van-button type="warning" plain :loading="submitting" @click="handleCancel" class="action-btn">
+                <van-button v-permission="'inventory:inbound:update'" type="warning" plain :loading="submitting" @click="handleCancel" class="action-btn">
                     取消
                 </van-button>
-                <van-button type="primary" :loading="submitting" @click="handleConfirm" class="action-btn flex-1">
+                <van-button v-permission="'inventory:inbound:update'" type="primary" :loading="submitting" @click="handleConfirm" class="action-btn flex-1">
                     确认入库
                 </van-button>
             </template>
 
             <!-- 已确认状态: 完成入库 -->
             <template v-else-if="inboundOrder.status === 'confirmed'">
-                <van-button type="primary" block :loading="submitting" @click="handleComplete">
+                <van-button v-permission="'inventory:inbound:update'" type="primary" block :loading="submitting" @click="handleComplete">
                     完成入库
                 </van-button>
             </template>
+
+            <!-- 已完成且存在待审核库存过账: 驳回 + 财务审核 -->
+            <template v-else-if="showFinanceActions">
+                <van-button
+                    v-permission="'finance:inventory:approve'"
+                    type="danger"
+                    plain
+                    :disabled="Boolean(financeSeparationReason)"
+                    :loading="financeActionLoading"
+                    @click="openRejectPopup"
+                    class="action-btn"
+                >
+                    驳回
+                </van-button>
+                <van-button
+                    v-permission="'finance:inventory:approve'"
+                    type="success"
+                    :disabled="Boolean(financeSeparationReason)"
+                    :loading="financeActionLoading"
+                    @click="handleFinanceApprove"
+                    class="action-btn flex-1"
+                >
+                    {{ isReversalPending ? '通过反审' : '财务审核' }}
+                </van-button>
+            </template>
         </div>
+
+        <van-popup v-model:show="rejectVisible" position="bottom" round safe-area-inset-bottom>
+            <div class="reject-popup">
+                <div class="reject-popup__title">驳回财务过账</div>
+                <van-field
+                    v-model="rejectRemark"
+                    type="textarea"
+                    rows="3"
+                    maxlength="1000"
+                    show-word-limit
+                    placeholder="请输入驳回原因（1至1000字）"
+                />
+                <div class="reject-popup__actions">
+                    <van-button plain class="action-btn" @click="rejectVisible = false">取消</van-button>
+                    <van-button type="danger" class="action-btn flex-1" :loading="financeActionLoading" @click="submitFinanceReject">
+                        确认驳回
+                    </van-button>
+                </div>
+            </div>
+        </van-popup>
     </div>
 </template>
 
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showToast, showConfirmDialog } from 'vant'
-import { inventoryApi } from '@/api'
+import { getActivePinia } from 'pinia'
+import { showToast, showConfirmDialog, Tag as VanTag, Popup as VanPopup, Field as VanField } from 'vant'
+import { inventoryApi, financeApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
+import { canAccessPermission } from '@/composables/usePermission'
 import Icon from '@/components/icons/index.vue'
 import dayjs from 'dayjs'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -158,15 +254,108 @@ const router = useRouter()
 const loading = ref(true)
 const submitting = ref(false)
 const inboundOrder = ref(null)
+const financeLoading = ref(false)
+const financeActionLoading = ref(false)
+const financeError = ref('')
+const financeApproval = ref({ movement: null, reversal: null, current: null })
+const rejectVisible = ref(false)
+const rejectRemark = ref('')
 let detailRequest = 0
 let disposed = false
 const isCurrentOrder = id => !disposed && String(route.params.id) === String(id)
 
-// 是否显示操作栏
+const authStore = computed(() => (getActivePinia() ? useAuthStore() : null))
+const canViewFinanceApproval = computed(() => {
+    if (!financeApi?.inventoryPostings?.getBySource) return false
+    if (!authStore.value) return false
+    return canAccessPermission(authStore.value, 'finance:inventory:view')
+})
+const canApproveFinancePosting = computed(() => {
+    if (!authStore.value) return false
+    return canAccessPermission(authStore.value, 'finance:inventory:approve')
+})
+
+// 是否显示仓库操作栏
 const showActions = computed(() => {
     const s = inboundOrder.value?.status
     return s === 'draft' || s === 'confirmed'
 })
+
+const activePosting = computed(() => {
+    if (['pending', 'approved'].includes(financeApproval.value.reversal?.financeStatus)) {
+        return financeApproval.value.reversal
+    }
+    return financeApproval.value.movement || financeApproval.value.current
+})
+const isReversalPending = computed(() => financeApproval.value.reversal?.financeStatus === 'pending')
+const financeDisplayStatus = computed(() => {
+    if (isReversalPending.value) return 'reversal_pending'
+    if (financeApproval.value.reversal?.financeStatus === 'approved') return 'reversed'
+    return financeApproval.value.movement?.financeStatus || activePosting.value?.financeStatus || ''
+})
+
+const getSeparationReason = (posting, reversalPosting, movementPosting, user) => {
+    if (!posting) return ''
+    if (!user) return '用户身份尚未加载'
+    const isReversal = reversalPosting?.financeStatus === 'pending' && String(posting.id) === String(reversalPosting.id)
+    const ids = [posting.businessApprovedById]
+    const labels = [posting.businessApprovedBy]
+    if (isReversal) {
+        ids.push(movementPosting?.businessApprovedById, movementPosting?.financeApprovedBy)
+        labels.push(movementPosting?.businessApprovedBy, movementPosting?.financeApprovedLabel)
+    }
+    const actorLabels = [user.realName, user.name, user.username]
+        .map(value => String(value || '').trim())
+        .filter(Boolean)
+    const matchesId = Number(user.id) > 0 && ids.some(id => Number(id) > 0 && Number(id) === Number(user.id))
+    const matchesLabel = labels.some(label => label && actorLabels.includes(String(label).trim()))
+    if (!matchesId && !matchesLabel) return ''
+    return isReversal
+        ? '冲销审核人须与申请人、原业务审核人及原财务审核人分离'
+        : '制单/业务审核人与财务审核人必须分离'
+}
+
+const financeSeparationReason = computed(() => {
+    if (!activePosting.value || activePosting.value.financeStatus !== 'pending') return ''
+    return getSeparationReason(
+        activePosting.value,
+        financeApproval.value.reversal,
+        financeApproval.value.movement,
+        authStore.value?.user
+    )
+})
+const showFinanceActions = computed(() =>
+    inboundOrder.value?.status === 'completed' &&
+    canViewFinanceApproval.value &&
+    canApproveFinancePosting.value &&
+    activePosting.value?.financeStatus === 'pending'
+)
+
+const fetchFinancePosting = async (order, isCurrent) => {
+    financeApproval.value = { movement: null, reversal: null, current: null }
+    financeError.value = ''
+    if (!order?.id || order.status !== 'completed' || !canViewFinanceApproval.value) return
+    financeLoading.value = true
+    try {
+        const res = await financeApi.inventoryPostings.getBySource({
+            sourceType: 'inbound',
+            sourceId: order.id,
+            ...(order.inboundNo ? { sourceNo: order.inboundNo } : {})
+        })
+        if (!isCurrent()) return
+        const payload = res?.data ?? res ?? {}
+        financeApproval.value = {
+            movement: payload.movement || null,
+            reversal: payload.reversal || null,
+            current: payload.current || null
+        }
+    } catch (error) {
+        if (!isCurrent()) return
+        financeError.value = getApiErrorMessage(error, '获取财务审核状态失败')
+    } finally {
+        if (isCurrent()) financeLoading.value = false
+    }
+}
 
 // 获取详情
 const fetchDetail = async () => {
@@ -175,10 +364,14 @@ const fetchDetail = async () => {
     const isCurrent = () => isCurrentOrder(id) && request === detailRequest
     loading.value = true
     inboundOrder.value = null
+    financeApproval.value = { movement: null, reversal: null, current: null }
+    financeError.value = ''
+    financeLoading.value = false
     try {
         const res = await inventoryApi.getInboundDetail(id)
         if (!isCurrent()) return
         inboundOrder.value = res.data || res
+        await fetchFinancePosting(inboundOrder.value, isCurrent)
     } catch (error) {
         if (!isCurrent()) return
         console.error('获取入库单详情失败:', error)
@@ -328,6 +521,82 @@ const handleCancel = async () => {
         }
     } finally {
         submitting.value = false
+    }
+}
+
+const getFinanceStatusText = (status) => ({
+    pending: '待财务审核',
+    approved: '已审',
+    rejected: '已驳回',
+    reversed: '已反审',
+    reversal_pending: '反审待审核'
+}[status] || status || '-')
+
+const getFinanceStatusTagType = (status) => ({
+    pending: 'warning',
+    approved: 'success',
+    rejected: 'danger',
+    reversed: 'default',
+    reversal_pending: 'warning'
+}[status] || 'default')
+
+const handleFinanceApprove = async () => {
+    if (financeActionLoading.value || loading.value || !inboundOrder.value?.id || !activePosting.value?.id) return
+    if (financeSeparationReason.value || !showFinanceActions.value) return
+    const id = inboundOrder.value.id
+    const postingId = activePosting.value.id
+    const wasReversal = isReversalPending.value
+    financeActionLoading.value = true
+    try {
+        await showConfirmDialog({
+            title: '财务审核确认',
+            message: wasReversal
+                ? '确认通过反审核申请？通过后将冲销原库存流水并更新业务单据。'
+                : '确认通过财务审核？通过后确认存货成本并正式入账。'
+        })
+        if (!isCurrentOrder(id)) return
+        await financeApi.inventoryPostings.approve(postingId)
+        if (!isCurrentOrder(id)) return
+        showToast({ type: 'success', message: wasReversal ? '反审核已通过，库存已冲销' : '财务审核通过，已确认入账' })
+        await fetchDetail()
+    } catch (error) {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
+            showToast(getApiErrorMessage(error, '财务审核失败'))
+        }
+    } finally {
+        financeActionLoading.value = false
+    }
+}
+
+const openRejectPopup = () => {
+    if (financeActionLoading.value || financeSeparationReason.value || !showFinanceActions.value) return
+    rejectRemark.value = ''
+    rejectVisible.value = true
+}
+
+const submitFinanceReject = async () => {
+    if (financeActionLoading.value || !inboundOrder.value?.id || !activePosting.value?.id) return
+    const remark = String(rejectRemark.value || '').trim()
+    if (!remark || remark.length > 1000) {
+        showToast('请填写 1 至 1000 字的驳回原因')
+        return
+    }
+    const id = inboundOrder.value.id
+    const postingId = activePosting.value.id
+    financeActionLoading.value = true
+    try {
+        await financeApi.inventoryPostings.reject(postingId, { remark })
+        if (!isCurrentOrder(id)) return
+        rejectVisible.value = false
+        rejectRemark.value = ''
+        showToast({ type: 'success', message: '审批已驳回' })
+        await fetchDetail()
+    } catch (error) {
+        if (isCurrentOrder(id)) {
+            showToast(getApiErrorMessage(error, '驳回失败'))
+        }
+    } finally {
+        financeActionLoading.value = false
     }
 }
 
@@ -530,4 +799,28 @@ onBeforeUnmount(() => { disposed = true; detailRequest += 1 })
 }
 .action-btn { flex-shrink: 0; }
 .flex-1 { flex: 1; }
+.text-error { color: var(--color-error-text); }
+.sod-notice {
+    margin-top: 4px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 0.75rem;
+    color: var(--module-blue-text);
+    background: rgba(59, 130, 246, 0.1);
+}
+.reject-popup {
+    padding: 16px;
+    background: var(--bg-secondary);
+}
+.reject-popup__title {
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 12px;
+}
+.reject-popup__actions {
+    display: flex;
+    gap: 12px;
+    margin-top: 12px;
+}
 </style>

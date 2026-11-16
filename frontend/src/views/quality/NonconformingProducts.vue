@@ -245,7 +245,7 @@
       width="500px"
     >
         <el-descriptions border :column="1" class="mb-20">
-          <el-descriptions-item label="申请理由">{{ currentNcp?.concession_reason || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="申请理由">{{ currentNcp?.concessionReason || '-' }}</el-descriptions-item>
         </el-descriptions>
         <el-form :model="approveConcessionForm" label-width="100px">
           <el-form-item label="审批结果" required>

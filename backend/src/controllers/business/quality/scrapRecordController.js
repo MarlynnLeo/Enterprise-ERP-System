@@ -9,6 +9,8 @@ const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const db = require('../../../config/db');
 const pool = db.pool;
 const QualityIntegrationService = require('../../../services/business/QualityIntegrationService');
+const InboundTransactionService = require('../../../services/business/InboundTransactionService');
+const DomainEventService = require('../../../services/business/DomainEventService');
 const businessConfig = require('../../../config/businessConfig');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const { getRequestActorLabel } = require('../../../utils/userUtils');
@@ -17,6 +19,66 @@ const { getRequestActorLabel } = require('../../../utils/userUtils');
 const STATUS = {
   SCRAP: businessConfig.status.scrap,
 };
+
+function resolveErrorStatus(error) {
+  return Number(error?.httpStatus || error?.statusCode) || 500;
+}
+
+function sendControllerError(res, fallbackMessage, error) {
+  const status = resolveErrorStatus(error);
+  const code = error?.errorCode || error?.code || (status < 500 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR');
+  const message = status < 500 && error?.message ? error.message : fallbackMessage;
+  return ResponseHandler.error(res, message, code, status, error);
+}
+
+/**
+ * 统一报废完成闭环处理（completeScrap 与 updateStatus('completed') 共用）：
+ * 1) 写完成状态与报废成本
+ * 2) 在库物料扣减库存；首检/过程/终检/来料未入库不良跳过良品库扣减
+ * 3) 记录质量损失成本
+ * 4) 若属于生产任务检验闭环，检查并推进任务/计划完工或解锁终检
+ */
+async function executeScrapCompletion(connection, record, effectiveCost) {
+  await connection.query(
+    `UPDATE scrap_records
+        SET scrap_cost = ?, status = 'completed', updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?`,
+    [effectiveCost, record.id]
+  );
+
+  const inventoryResult = await QualityIntegrationService.handleScrapInventory(record, connection);
+  await QualityIntegrationService.recordQualityCost(
+    {
+      costType: 'scrap',
+      referenceNo: record.scrap_no,
+      materialCode: record.material_code,
+      quantity: record.quantity,
+      cost: effectiveCost,
+      operator: record.created_by,
+    },
+    connection
+  );
+
+  let completionSync = { taskCompleted: false, eventId: null };
+  if (inventoryResult?.taskId) {
+    completionSync = await InboundTransactionService.syncProductionCompletionFromScrap(
+      connection,
+      inventoryResult.taskId
+    );
+  }
+  return { inventoryResult, completionSync };
+}
+
+function dispatchDeferredEvent(eventId) {
+  if (!eventId) return;
+  setImmediate(() => {
+    try {
+      DomainEventService.dispatchSoon(eventId);
+    } catch (err) {
+      logger.warn(`报废闭环后派发完工事件失败: ${err.message}`);
+    }
+  });
+}
 
 /**
  * 获取报废记录列表
@@ -301,33 +363,20 @@ const completeScrap = async (req, res) => {
       return ResponseHandler.error(res, '只有审批通过的报废记录才能完成', 'VALIDATION_ERROR', 400);
     }
 
-    // 完成报废
-    await connection.query(
-      `UPDATE scrap_records
-       SET scrap_cost = ?, status = 'completed', updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [scrap_cost, id]
-    );
+    const effectiveCost =
+      scrap_cost != null && scrap_cost !== ''
+        ? Number(scrap_cost)
+        : Number(record.scrap_cost || 0);
 
-    await QualityIntegrationService.handleScrapInventory(record, connection);
-    await QualityIntegrationService.recordQualityCost(
-      {
-        costType: 'scrap',
-        referenceNo: record.scrap_no,
-        materialCode: record.material_code,
-        quantity: record.quantity,
-        cost: scrap_cost,
-        operator: record.created_by,
-      },
-      connection
-    );
+    const { completionSync } = await executeScrapCompletion(connection, record, effectiveCost);
 
     await connection.commit();
+    dispatchDeferredEvent(completionSync?.eventId);
     return ResponseHandler.success(res, null, '报废完成');
   } catch (error) {
     await connection.rollback();
     logger.error('完成报废失败:', error);
-    return ResponseHandler.error(res, '完成报废失败', 'OPERATION_ERROR', 500, error);
+    return sendControllerError(res, '完成报废失败', error);
   } finally {
     connection.release();
   }
@@ -340,6 +389,7 @@ const completeScrap = async (req, res) => {
  */
 const updateStatus = async (req, res) => {
   const connection = await pool.getConnection();
+  let deferredEventId = null;
   try {
     await connection.beginTransaction();
 
@@ -369,7 +419,7 @@ const updateStatus = async (req, res) => {
       return ResponseHandler.error(res, '已完成的报废记录不能变更状态', 'VALIDATION_ERROR', 400);
     }
 
-    // 🔒 闭环保护：completed 状态必须走正规流程（库存扣减 + 质量成本）
+    // 🔒 闭环保护：completed 状态必须走统一闭环处理
     if (status === 'completed') {
       if (record.status === STATUS.SCRAP.COMPLETED) {
         await connection.rollback();
@@ -385,24 +435,12 @@ const updateStatus = async (req, res) => {
         );
       }
 
-      // 更新状态为已完成
-      await connection.query(
-        `UPDATE scrap_records SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        [id]
+      const { completionSync } = await executeScrapCompletion(
+        connection,
+        record,
+        Number(record.scrap_cost || 0)
       );
-
-      await QualityIntegrationService.handleScrapInventory(record, connection);
-      await QualityIntegrationService.recordQualityCost(
-        {
-          costType: 'scrap',
-          referenceNo: record.scrap_no,
-          materialCode: record.material_code,
-          quantity: record.quantity,
-          cost: record.scrap_cost || 0,
-          operator: record.created_by,
-        },
-        connection
-      );
+      deferredEventId = completionSync?.eventId || null;
 
       logger.info(`Scrap record completed through status update: scrapNo=${record.scrap_no}`);
     } else {
@@ -435,11 +473,12 @@ const updateStatus = async (req, res) => {
     }
 
     await connection.commit();
+    dispatchDeferredEvent(deferredEventId);
     return ResponseHandler.success(res, null, '状态更新成功');
   } catch (error) {
     await connection.rollback();
     logger.error('更新报废状态失败:', error);
-    return ResponseHandler.error(res, '更新报废状态失败', 'OPERATION_ERROR', 500, error);
+    return sendControllerError(res, '更新报废状态失败', error);
   } finally {
     connection.release();
   }

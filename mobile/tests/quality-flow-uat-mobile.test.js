@@ -324,6 +324,9 @@ for (const [kind, component, creator] of [
 
 describe('Mobile quality UAT / nonconformance disposition', () => {
   test('M-N01 pending record starts processing through its visible action', async () => {
+    qualityApi.getNonconformanceRecord
+      .mockResolvedValueOnce({ data: ncp({ status: 'pending' }) })
+      .mockResolvedValue({ data: ncp({ status: 'processing' }) })
     await open(NonconformanceDetail)
     await click('开始处理')
     expect(qualityApi.processNonconformance).toHaveBeenCalledWith(52, 'start', {})
@@ -428,6 +431,22 @@ describe('Mobile quality repaired flow regressions', () => {
     await input('申请理由', '不影响装配且经客户确认')
     await click('提交特采申请')
     expect(qualityApi.applyConcession).toHaveBeenCalledWith(52, { reason: '不影响装配且经客户确认' })
+  })
+  test('concession submit button remains visible when DB default concessionStatus is none and approver views submitted reason', async () => {
+    qualityApi.getNonconformanceRecord.mockResolvedValue({
+      data: ncp({ status: 'processing', disposition: 'use_as_is', concessionStatus: 'none' }),
+    })
+    await open(NonconformanceDetail)
+    await input('申请理由', '外观微小划痕让步接收')
+    qualityApi.getNonconformanceRecord.mockResolvedValue({
+      data: ncp({ status: 'processing', disposition: 'use_as_is', concessionStatus: 'pending', concessionReason: '外观微小划痕让步接收' }),
+    })
+    await click('提交特采申请')
+    expect(qualityApi.applyConcession).toHaveBeenCalledWith(52, { reason: '外观微小划痕让步接收' })
+    expect(wrapper.text()).toContain('外观微小划痕让步接收')
+    expect(wrapper.text()).not.toContain('完成处理')
+    await click('批准特采')
+    expect(qualityApi.approveConcession).toHaveBeenCalledWith(52, { status: 'approved' })
   })
 })
 

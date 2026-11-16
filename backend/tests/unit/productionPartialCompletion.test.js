@@ -19,7 +19,7 @@ jest.mock('../../src/services/business/DomainEventService', () => ({
 const service = require('../../src/services/business/InboundTransactionService');
 const events = require('../../src/services/business/DomainEventService');
 
-function fixture({ warehoused = 90, qualified = 90, concession = 0 } = {}) {
+function fixture({ warehoused = 90, qualified = 90, concession = 0, scrap = 0 } = {}) {
   const task = { id: 41, code: 'TASK-41', status: 'warehousing', quantity: 100, product_id: 9 };
   const connection = {
     query: jest.fn(async (sql) => {
@@ -27,6 +27,7 @@ function fixture({ warehoused = 90, qualified = 90, concession = 0 } = {}) {
       if (sql.includes('SUM(ii.quantity)')) return [[{ total_qty: warehoused }]];
       if (sql.includes('SUM(COALESCE(qualified_quantity'))
         return [[{ q: qualified, concession_quantity: concession }]];
+      if (sql.includes('FROM scrap_records')) return [[{ scrap_quantity: scrap }]];
       throw new Error(`Unexpected query: ${sql}`);
     }),
     execute: jest.fn(async (_sql, args) => {
@@ -94,4 +95,15 @@ test('concession allowance is derived from completed approved handling, not repo
   expect(sql).toContain('LEAST(ncp.quantity, COALESCE(ncp.handled_quantity, 0))');
   expect(sql).toContain('source.deleted_at IS NULL AND ncp.deleted_at IS NULL');
   expect(args).toEqual([41, 41]);
+});
+
+test('completed scrap closes the remaining defective units so 90 warehoused + 10 scrap completes the 100-unit task', async () => {
+  const f = fixture({ warehoused: 90, qualified: 90, concession: 0, scrap: 10 });
+  await service.syncProductionCompletion(f.connection, inbound, [], null);
+  expect(f.task.status).toBe('completed');
+  expect(events.enqueue).toHaveBeenCalledWith(
+    'PRODUCTION_TASK_COMPLETED',
+    expect.objectContaining({ taskId: 41 }),
+    expect.any(Object)
+  );
 });
