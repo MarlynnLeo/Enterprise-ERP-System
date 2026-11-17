@@ -14,6 +14,44 @@ const {
   financeConfig,
 } = require('./runtime');
 
+function buildMovementPostingValuationSql({
+  documentScopeCondition,
+  lineDirectionCondition,
+  lineKeyMatchCondition,
+  materialIdColumn,
+}) {
+  return {
+    selectColumns: `
+            COALESCE(SUM(ABS(COALESCE(il.quantity, pl.signed_quantity))), 0) as posting_quantity,
+            COALESCE(SUM(
+              ABS(
+                (CASE WHEN COALESCE(il.quantity, pl.signed_quantity) < 0 THEN -1 ELSE 1 END) *
+                COALESCE(
+                  NULLIF(ABS(il.total_value), 0),
+                  NULLIF(ABS(pl.total_value), 0),
+                  ABS(COALESCE(il.quantity, pl.signed_quantity)) * COALESCE(NULLIF(il.unit_cost, 0), NULLIF(pl.unit_cost, 0), 0)
+                ) + COALESCE(
+                  (SELECT SUM(iva.value_delta) FROM inventory_valuation_adjustments iva WHERE iva.ledger_id = il.id),
+                  0
+                )
+              )
+            ), 0) as posting_total_value`,
+    joins: `
+         LEFT JOIN inventory_posting_documents pd
+           ON pd.posting_kind = 'movement'
+          AND pd.finance_status IN ('pending', 'approved')
+          AND (${documentScopeCondition})
+         LEFT JOIN inventory_posting_lines pl
+           ON pl.posting_document_id = pd.id
+          AND pl.material_id = ${materialIdColumn}
+          AND ${lineDirectionCondition}
+          AND (${lineKeyMatchCondition})
+         LEFT JOIN inventory_ledger il
+           ON il.posting_document_id = pd.id
+          AND il.posting_line_id = pl.id`,
+  };
+}
+
 module.exports = {
   normalizeInventoryCostingMethod(method = this.COSTING_METHOD.WEIGHTED_AVERAGE) {
     const normalizedKey = String(method || this.COSTING_METHOD.WEIGHTED_AVERAGE)
@@ -59,6 +97,15 @@ module.exports = {
   },
 
   getMovementUnitCost(row, quantity) {
+    const postingTotalValue = this.toNumber(row.posting_total_value, 0);
+    const postingQuantity = this.toNumber(row.posting_quantity, 0);
+    if (postingTotalValue > 0 && postingQuantity > 0) {
+      return postingTotalValue / postingQuantity;
+    }
+
+    const postingUnitCost = this.toNumber(row.posting_unit_cost, 0);
+    if (postingUnitCost > 0) return postingUnitCost;
+
     const explicitPrice = this.toNumber(row.price, 0);
     if (explicitPrice > 0) return explicitPrice;
 
@@ -203,6 +250,48 @@ module.exports = {
       queryParams.push(options.cutoffDate);
     }
 
+    const outboundLineKeyExpr =
+      'CONVERT(pl.source_line_key USING utf8mb4) COLLATE utf8mb4_unicode_ci';
+    const outboundValuationSql = buildMovementPostingValuationSql({
+      documentScopeCondition: `
+        pd.source_type IN ('outbound', 'production_outbound', 'outbound_supplement')
+        AND (
+          pd.source_id = io.id
+          OR (
+            pd.source_id IS NULL
+            AND (
+              (pd.source_type IN ('outbound', 'production_outbound') AND pd.source_no = io.outbound_no COLLATE utf8mb4_unicode_ci)
+              OR (pd.source_type = 'outbound_supplement' AND pd.source_no = CONCAT(io.outbound_no, '-补发') COLLATE utf8mb4_unicode_ci)
+            )
+          )
+        )`,
+      lineDirectionCondition: 'pl.signed_quantity < 0',
+      lineKeyMatchCondition: `
+        (
+          pd.source_type IN ('outbound', 'production_outbound')
+          AND (
+            ${outboundLineKeyExpr} LIKE CONCAT('outbound:', io.id, ':item:', ioi.id, ':%') COLLATE utf8mb4_unicode_ci
+            OR ${outboundLineKeyExpr} LIKE CONCAT('outbound:', io.outbound_no, ':item:', ioi.id, ':%') COLLATE utf8mb4_unicode_ci
+            OR ${outboundLineKeyExpr} = CONCAT('outbound:', io.id, ':item:', ioi.id) COLLATE utf8mb4_unicode_ci
+            OR ${outboundLineKeyExpr} = CONCAT('outbound:', io.outbound_no, ':item:', ioi.id) COLLATE utf8mb4_unicode_ci
+            OR pl.source_line_key IS NULL
+            OR (
+              ${outboundLineKeyExpr} NOT LIKE 'outbound:%:item:%' COLLATE utf8mb4_unicode_ci
+              AND ${outboundLineKeyExpr} NOT LIKE 'outbound_supplement:%' COLLATE utf8mb4_unicode_ci
+            )
+          )
+        )
+        OR (
+          pd.source_type = 'outbound_supplement'
+          AND (
+            SUBSTRING_INDEX(SUBSTRING_INDEX(${outboundLineKeyExpr}, ':', 3), ':', -1) = CAST(ioi.id AS CHAR) COLLATE utf8mb4_unicode_ci
+            OR pl.source_line_key IS NULL
+            OR ${outboundLineKeyExpr} NOT LIKE 'outbound_supplement:%:%:%' COLLATE utf8mb4_unicode_ci
+          )
+        )`,
+      materialIdColumn: 'ioi.material_id',
+    });
+
     const [outboundRows] = await connection.execute(
       `SELECT
             io.id as document_id,
@@ -222,13 +311,17 @@ module.exports = {
             m.name as material_name,
             m.code as material_code,
             m.product_category_id as category,
-            m.cost_price
+            m.cost_price,
+            ${outboundValuationSql.selectColumns}
          FROM inventory_outbound io
          JOIN inventory_outbound_items ioi ON ioi.outbound_id = io.id
          JOIN materials m ON ioi.material_id = m.id
-         WHERE io.status IN (?, ?)
+         ${outboundValuationSql.joins}
+         WHERE io.deleted_at IS NULL
+           AND io.status IN (?, ?)
            ${dateFilter}
            AND (${relationConditions.join(' OR ')})
+         GROUP BY ioi.id
          ORDER BY COALESCE(io.outbound_date, DATE(io.created_at)), io.id, ioi.id`,
       [...queryParams, ...relationParams]
     );
@@ -278,6 +371,26 @@ module.exports = {
       inboundParams.push(options.cutoffDate);
     }
 
+    const returnLineKeyExpr =
+      'CONVERT(pl.source_line_key USING utf8mb4) COLLATE utf8mb4_unicode_ci';
+    const returnValuationSql = buildMovementPostingValuationSql({
+      documentScopeCondition: `
+        pd.source_type IN ('inbound', 'production_return')
+        AND (
+          pd.source_id = ii.id
+          OR (pd.source_id IS NULL AND pd.source_no = ii.inbound_no COLLATE utf8mb4_unicode_ci)
+        )`,
+      lineDirectionCondition: 'pl.signed_quantity > 0',
+      lineKeyMatchCondition: `
+        ${returnLineKeyExpr} LIKE CONCAT('inbound:', ii.id, ':item:', iii.id, ':%') COLLATE utf8mb4_unicode_ci
+        OR ${returnLineKeyExpr} LIKE CONCAT('inbound:', ii.inbound_no, ':item:', iii.id, ':%') COLLATE utf8mb4_unicode_ci
+        OR ${returnLineKeyExpr} = CONCAT('inbound:', ii.id, ':item:', iii.id) COLLATE utf8mb4_unicode_ci
+        OR ${returnLineKeyExpr} = CONCAT('inbound:', ii.inbound_no, ':item:', iii.id) COLLATE utf8mb4_unicode_ci
+        OR pl.source_line_key IS NULL
+        OR ${returnLineKeyExpr} NOT LIKE 'inbound:%:item:%' COLLATE utf8mb4_unicode_ci`,
+      materialIdColumn: 'iii.material_id',
+    });
+
     const [returnRows] = await connection.execute(
       `SELECT
             ii.id as document_id,
@@ -295,14 +408,19 @@ module.exports = {
             m.name as material_name,
             m.code as material_code,
             m.product_category_id as category,
-            m.cost_price
+            m.cost_price,
+            ${returnValuationSql.selectColumns}
          FROM inventory_inbound ii
          JOIN inventory_inbound_items iii ON iii.inbound_id = ii.id
          JOIN materials m ON iii.material_id = m.id
+         ${returnValuationSql.joins}
          WHERE ii.inbound_type = 'production_return'
+           AND COALESCE(ii.is_deleted, 0) = 0
+           AND ii.deleted_at IS NULL
            AND ii.status IN (?, ?)
            ${inboundDateFilter}
            AND (${inboundRelationConditions.join(' OR ')})
+         GROUP BY iii.id
          ORDER BY COALESCE(ii.inbound_date, DATE(ii.created_at)), ii.id, iii.id`,
       [...inboundParams, ...inboundRelationParams]
     );

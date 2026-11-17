@@ -8,8 +8,8 @@
     <FinanceQueryCard :model="filters" :loading="loading" @search="search" @reset="reset">
       <template #basic>
         <el-form-item label="关联产品">
-          <el-select v-model="filters.productId" placeholder="输入产品名称或编码" clearable filterable remote :remote-method="searchProducts" @change="search">
-            <el-option v-for="product in products" :key="product.id" :label="`${product.code} - ${product.name}`" :value="product.id" />
+          <el-select v-model="filters.productId" placeholder="输入产品名称、编码或规格型号" clearable filterable remote :remote-method="searchFilterProducts" @change="search">
+            <el-option v-for="product in filterProducts" :key="product.id" :label="materialOptionLabel(product)" :value="product.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="工艺名称"><el-input v-model="filters.name" placeholder="名称、编号或产品" clearable @keyup.enter="search" /></el-form-item>
@@ -52,8 +52,8 @@
       <el-form ref="formRef" :model="draft" :rules="rules" label-width="100px">
         <el-row :gutter="20">
           <el-col :xs="24" :sm="12"><el-form-item label="关联产品" prop="productId">
-            <el-select v-model="draft.productId" :disabled="Boolean(draft.sourceTemplateId)" placeholder="输入产品名称或编码" filterable remote :remote-method="searchProducts" class="w-full">
-              <el-option v-for="product in products" :key="product.id" :label="`${product.code} - ${product.name}`" :value="product.id" />
+            <el-select v-model="draft.productId" :disabled="Boolean(draft.sourceTemplateId)" placeholder="输入产品名称、编码或规格型号" filterable remote :remote-method="searchProducts" class="w-full">
+              <el-option v-for="product in products" :key="product.id" :label="materialOptionLabel(product)" :value="product.id" />
             </el-select>
           </el-form-item></el-col>
           <el-col :xs="24" :sm="12"><el-form-item label="工艺名称" prop="name"><el-input v-model="draft.name" maxlength="100" placeholder="例如：盖板生产工艺" /></el-form-item></el-col>
@@ -95,7 +95,7 @@
         </el-form>
         <div class="process-toolbar"><strong>工序物料（单件用量）</strong><el-button size="small" @click="editingStep.materials.push({ materialId: null, quantity: 1, isScanRequired: false })">添加物料</el-button></div>
         <el-table :data="editingStep.materials" border>
-          <el-table-column label="物料" min-width="220"><template #default="{ row }"><el-select v-model="row.materialId" placeholder="名称或编码" filterable remote :remote-method="searchStepMaterials"><el-option v-for="mat in materialOptions" :key="mat.id" :label="`${mat.code} - ${mat.name}`" :value="mat.id" /></el-select></template></el-table-column>
+          <el-table-column label="物料" min-width="220"><template #default="{ row }"><el-select v-model="row.materialId" placeholder="名称、编码或规格型号" filterable remote :remote-method="searchStepMaterials"><el-option v-for="mat in materialOptions" :key="mat.id" :label="materialOptionLabel(mat)" :value="mat.id" /></el-select></template></el-table-column>
           <el-table-column label="单件用量" width="160"><template #default="{ row }"><el-input-number v-model="row.quantity" :min="0.000001" :precision="6" controls-position="right" class="w-full" /></template></el-table-column>
           <el-table-column label="完成前扫码" width="120"><template #default="{ row }"><el-switch v-model="row.isScanRequired" /></template></el-table-column>
           <el-table-column label="操作" width="85" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"><template #default="{ $index }"><el-button size="small" type="danger" @click="editingStep.materials.splice($index, 1)">移除</el-button></template></el-table-column>
@@ -110,7 +110,7 @@
       <template v-if="viewData">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="工艺">{{ viewData.name }}</el-descriptions-item><el-descriptions-item label="版本">{{ viewData.version }}</el-descriptions-item>
-          <el-descriptions-item label="产品">{{ viewData.productCode }} · {{ viewData.productName }}</el-descriptions-item><el-descriptions-item label="状态">{{ routeStatusLabel(viewData) }}</el-descriptions-item>
+          <el-descriptions-item label="产品">{{ viewData.productCode }} · {{ viewData.productName }}<template v-if="viewData.productSpecs"> ({{ viewData.productSpecs }})</template></el-descriptions-item><el-descriptions-item label="状态">{{ routeStatusLabel(viewData) }}</el-descriptions-item>
           <el-descriptions-item label="单件标准工时">{{ formatStandardHours(totalStandardHours(viewData.details)) }} h/件</el-descriptions-item><el-descriptions-item label="工艺说明">{{ viewData.description || '—' }}</el-descriptions-item>
         </el-descriptions>
         <el-card v-for="step in viewData.details" :key="step.id" class="process-detail-card" shadow="never">
@@ -143,7 +143,7 @@ import { parsePaginatedData, parseListData } from '@/utils/responseParser'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { useAuthStore } from '@/stores/auth'
-import { createRouteDraft, newProcessDetail, normalizeProcessDetail, buildRoutePayload, validateRouteDetails, formatStandardHours, totalStandardHours, routeStatusLabel, hasProductProcessPermission } from '@/utils/productProcessRoute'
+import { createRouteDraft, newProcessDetail, normalizeProcessDetail, buildRoutePayload, validateRouteDetails, formatStandardHours, totalStandardHours, routeStatusLabel, materialOptionLabel, hasProductProcessPermission } from '@/utils/productProcessRoute'
 import TableRowActions from '@/components/common/TableRowActions.vue'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 
@@ -156,7 +156,7 @@ const canExport = computed(() => hasProductProcessPermission(auth, 'export'))
 const route = useRoute()
 const filters = reactive({ productId: Number(route.query.productId) || '', name: String(route.query.name || ''), status: '' })
 const page = ref(1), pageSize = ref(getThemeDefaultPageSize(10)), total = ref(0), routes = ref([]), loading = ref(false), saving = ref(false)
-const products = ref([]), departments = ref([]), stations = ref([]), materialOptions = ref([])
+const filterProducts = ref([]), products = ref([]), departments = ref([]), stations = ref([]), materialOptions = ref([])
 const draft = ref(createRouteDraft()), formRef = ref(null), editVisible = ref(false), stepVisible = ref(false), editingStep = ref(null)
 const viewData = ref(null), viewVisible = ref(false), previewVisible = ref(false), previewDoc = ref(null)
 const detailTableRef = ref(null), detailLoading = ref(false), detailActionLoading = ref(false)
@@ -180,7 +180,7 @@ const rules = {
 }
 const isDraft = row => Number(row.status) !== 1 && !row.publishedAt
 const errorMessage = (error, fallback) => ElMessage.error(getApiErrorMessage(error, fallback))
-let listRequest = 0, productRequest = 0, materialRequest = 0
+let listRequest = 0
 const loadRoutes = async () => {
   const current = ++listRequest
   loading.value = true
@@ -192,33 +192,36 @@ const loadRoutes = async () => {
 }
 const search = () => { page.value = 1; return loadRoutes() }
 const reset = () => { Object.assign(filters, { productId: '', name: '', status: '' }); return search() }
-const searchProducts = async query => {
-  const current = ++productRequest
-  try {
-    const rows = parseListData(await baseDataApi.getProcessMaterialOptions({ keyword: query, pageSize: 50 }))
-    if (current === productRequest) products.value = rows
-  } catch (error) { errorMessage(error, '搜索产品失败') }
+const createMaterialSearch = (target, errorText) => {
+  let latestRequest = 0
+  return async (query = '') => {
+    const current = ++latestRequest
+    try {
+      const rows = parseListData(await baseDataApi.getProcessMaterialOptions({ keyword: query, pageSize: 50 }))
+      if (current === latestRequest) target.value = rows
+    } catch (error) { errorMessage(error, errorText) }
+  }
 }
-const searchStepMaterials = async query => {
-  const current = ++materialRequest
-  try {
-    const rows = parseListData(await baseDataApi.getProcessMaterialOptions({ keyword: query, pageSize: 50 }))
-    if (current === materialRequest) materialOptions.value = rows
-  } catch (error) { errorMessage(error, '搜索工序物料失败') }
-}
+const searchFilterProducts = createMaterialSearch(filterProducts, '搜索产品失败')
+const searchProducts = createMaterialSearch(products, '搜索产品失败')
+const searchStepMaterials = createMaterialSearch(materialOptions, '搜索工序物料失败')
 const openDraft = async (row = null, copy = false) => {
   viewVisible.value = false
   try {
     const source = row ? (await baseDataApi.getProcessTemplate(row.id)).data : null
     draft.value = createRouteDraft(source, copy)
-    if (source && !products.value.some(p => Number(p.id) === Number(source.productId))) products.value.unshift({ id: source.productId, code: source.productCode, name: source.productName })
+    if (source && !products.value.some(p => Number(p.id) === Number(source.productId))) {
+      products.value.unshift({ id: source.productId, code: source.productCode, name: source.productName, specs: source.productSpecs })
+    } else if (!source) {
+      void searchProducts('')
+    }
     editVisible.value = true
   } catch (error) { errorMessage(error, '加载工艺失败') }
 }
 const addStep = () => draft.value.details.push(newProcessDetail(Math.max(0, ...draft.value.details.map(step => Number(step.orderNum) || 0)) + 1))
 const editStep = row => {
   editingStep.value = row
-  materialOptions.value = row.materials.map(mat => ({ id: mat.materialId, code: mat.materialCode || '', name: mat.materialName || String(mat.materialId) }))
+  materialOptions.value = row.materials.map(mat => ({ id: mat.materialId, code: mat.materialCode || '', name: mat.materialName || String(mat.materialId), specs: mat.materialSpecs || '' }))
   stepVisible.value = true
 }
 const saveDraft = async () => {
@@ -301,12 +304,15 @@ const uploadInstruction = async (options, step, image = false) => {
 }
 const preview = doc => { previewDoc.value = doc; previewVisible.value = true }
 onMounted(async () => {
-  await Promise.allSettled([loadRoutes(), searchProducts(''),
+  await Promise.allSettled([
+    loadRoutes(),
+    searchFilterProducts('').then(() => { if (!products.value.length) products.value = [...filterProducts.value] }),
     loadDepartmentOptions().then(rows => { departments.value = rows }),
-    workStationApi.getList({ pageSize: 100, isActive: 1 }).then(response => { stations.value = parseListData(response) })])
+    workStationApi.getList({ pageSize: 100, isActive: 1 }).then(response => { stations.value = parseListData(response) })
+  ])
   const selectedProduct = routes.value.find(row => Number(row.productId) === Number(filters.productId))
-  if (selectedProduct && !products.value.some(product => Number(product.id) === Number(selectedProduct.productId))) {
-    products.value.unshift({ id: selectedProduct.productId, code: selectedProduct.productCode, name: selectedProduct.productName })
+  if (selectedProduct && !filterProducts.value.some(product => Number(product.id) === Number(selectedProduct.productId))) {
+    filterProducts.value.unshift({ id: selectedProduct.productId, code: selectedProduct.productCode, name: selectedProduct.productName, specs: selectedProduct.productSpecs })
   }
 })
 const batchActions = [

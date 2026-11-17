@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { ref } from 'vue'
 import { baseDataApi } from '@/api/baseData'
 import { useProductProcessSelection } from '@/composables/useProductProcessSelection'
-import { createRouteDraft, buildRoutePayload, validateRouteDetails, processSnapshotInstructions, formatStandardHours, routeStatusLabel } from '@/utils/productProcessRoute'
+import { createRouteDraft, buildRoutePayload, validateRouteDetails, processSnapshotInstructions, formatStandardHours, routeStatusLabel, materialOptionLabel } from '@/utils/productProcessRoute'
 import productionRoutes from '@/router/modules/production'
 import basedataRoutes from '@/router/modules/basedata'
 import { prepareMenuTree } from '@/utils/menuTree'
@@ -126,5 +126,13 @@ describe('product process drafts and navigation', () => {
     expect(canonical.meta.permission).toBe('basedata:processtemplates')
     expect(prepareMenuTree([{ id: 1, path: '/production/process-routes' }, { id: 2, path: '/basedata/process-templates' }]).map(menu => menu.path))
       .toEqual(['/basedata/process-templates'])
+  })
+
+  test('materialOptionLabel includes specs to distinguish identically named products', () => {
+    expect(materialOptionLabel({ code: '105209100', name: '脚踏开关', specs: 'HRF-MD212Y-3M' }))
+      .toBe('105209100 - 脚踏开关 (HRF-MD212Y-3M)')
+    expect(materialOptionLabel({ code: '105201001', name: '脚踏开关', specs: '' }))
+      .toBe('105201001 - 脚踏开关')
+    expect(materialOptionLabel(null)).toBe('')
   })
 })

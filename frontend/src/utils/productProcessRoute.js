@@ -27,6 +27,12 @@ export const routeStatusLabel = (route) => Number(route.status) === 1
 
 export const routeOptionLabel = (route) => `${route.name || '产品工艺'} · ${route.version || '历史版本'}${Number(route.status) === 1 ? '' : '（已停用）'}`
 
+export const materialOptionLabel = (material) => {
+  if (!material) return ''
+  const title = [material.code, material.name].filter(Boolean).join(' - ')
+  return material.specs ? (title ? `${title} (${material.specs})` : material.specs) : title
+}
+
 export const newProcessDetail = (orderNum = 1) => ({
   orderNum, stepCode: '', name: '', standardHours: 0, department: '', stationId: null,
   description: '', remark: '', instructionDocs: [], sopContent: '', sopImages: [], materials: []

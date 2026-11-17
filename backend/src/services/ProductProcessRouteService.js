@@ -149,12 +149,13 @@ async function validateReferences(connection, data) {
     }
     for (const material of step.materials || []) {
       const [rows] = await connection.query(
-        'SELECT id, code, name FROM materials WHERE id = ? AND deleted_at IS NULL',
+        'SELECT id, code, name, specs FROM materials WHERE id = ? AND deleted_at IS NULL',
         [material.material_id]
       );
       if (!rows.length) fail(`工序「${step.name}」的物料不存在`);
       material.material_code = rows[0].code;
       material.material_name = rows[0].name;
+      material.material_specs = rows[0].specs || '';
     }
   }
 }
@@ -228,12 +229,31 @@ async function activate(connection, id, productId) {
 const service = {
   async getMaterialOptions({ keyword = '', pageSize = 50 } = {}) {
     const size = Math.min(Math.max(parseInt(pageSize, 10) || 50, 1), 100);
-    const search = `%${String(keyword).trim()}%`;
+    const trimmed = String(keyword ?? '').trim();
+    if (!trimmed) {
+      const [rows] = await pool.query(
+        `SELECT id, code, name, specs, unit_id FROM materials
+         WHERE deleted_at IS NULL AND status = 1
+         ORDER BY code, id LIMIT ?`,
+        [size]
+      );
+      return rows;
+    }
+    const search = `%${trimmed}%`;
+    const prefix = `${trimmed}%`;
     const [rows] = await pool.query(
       `SELECT id, code, name, specs, unit_id FROM materials
-       WHERE deleted_at IS NULL AND status = 1 AND (code LIKE ? OR name LIKE ?)
-       ORDER BY code LIMIT ?`,
-      [search, search, size]
+       WHERE deleted_at IS NULL AND status = 1
+         AND (code LIKE ? OR name LIKE ? OR specs LIKE ? OR drawing_no LIKE ?)
+       ORDER BY
+         CASE
+           WHEN code = ? OR specs = ? OR name = ? THEN 0
+           WHEN code LIKE ? OR specs LIKE ? OR name LIKE ? THEN 1
+           ELSE 2
+         END,
+         code, id
+       LIMIT ?`,
+      [search, search, search, search, trimmed, trimmed, trimmed, prefix, prefix, prefix, size]
     );
     return rows;
   },
@@ -244,8 +264,9 @@ const service = {
     let where = 'WHERE pt.deleted_at IS NULL';
     const params = [];
     if (filters.name) {
-      where += ' AND (pt.name LIKE ? OR pt.code LIKE ? OR m.name LIKE ? OR m.code LIKE ?)';
-      params.push(...Array(4).fill(`%${filters.name}%`));
+      where +=
+        ' AND (pt.name LIKE ? OR pt.code LIKE ? OR m.name LIKE ? OR m.code LIKE ? OR m.specs LIKE ?)';
+      params.push(...Array(5).fill(`%${filters.name}%`));
     }
     if (filters.productId) {
       where += ' AND pt.product_id = ?';
@@ -261,7 +282,7 @@ const service = {
       params
     );
     const [list] = await connection.query(
-      `SELECT pt.*, m.code AS product_code, m.name AS product_name ${join} ${where}
+      `SELECT pt.*, m.code AS product_code, m.name AS product_name, m.specs AS product_specs ${join} ${where}
        ORDER BY pt.created_at DESC, pt.id DESC ${size == null ? '' : 'LIMIT ? OFFSET ?'}`,
       size == null ? params : [...params, size, (safePage - 1) * size]
     );
