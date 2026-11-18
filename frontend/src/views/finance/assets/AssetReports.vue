@@ -362,7 +362,7 @@ const exportReports = () => {
     [],
     ['类别分布'],
     ['类别', '数量', '金额'],
-    ...reportSnapshot.categoryStats.map(item => [item.category, item.count, item.totalValue ?? item.amount ?? 0]),
+    ...reportSnapshot.categoryStats.map(item => [item.category, item.count, item.amount]),
     [],
     ['资产新增趋势'],
     ['月份', '新增数量', '新增原值'],

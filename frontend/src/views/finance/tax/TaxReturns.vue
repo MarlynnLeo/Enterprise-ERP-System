@@ -323,7 +323,6 @@
               <el-select v-model="createForm.returnType" placeholder="请选择" class="w-full" @change="handleTypeChange">
                 <el-option label="增值税" value="增值税" />
                 <el-option label="企业所得税" value="企业所得税" />
-                <el-option label="个人所得税" value="个人所得税" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -342,14 +341,6 @@
           </el-form-item>
           <el-form-item label="期初核对依据">
             <el-input v-model="createForm.openingCreditNote" type="textarea" :maxlength="500" placeholder="首次或旧版衔接必填，例如上期申报表日期及留抵金额；无留抵也需确认。" />
-          </el-form-item>
-        </template>
-
-        <!-- 个人所得税表单 -->
-        <template v-if="createForm.returnType === '个人所得税'">
-          <el-divider content-position="left">个人所得税数据</el-divider>
-          <el-form-item label="应纳个税额">
-            <el-input-number v-model="createForm.incomeTaxPayable" :precision="2" :min="0" class="w-full" />
           </el-form-item>
         </template>
 
@@ -787,12 +778,10 @@ const getStatusType = (status) => {
 
 // 计算企业所得税
 const calcIncomeTax = () => {
-  const revCents = Math.round((Number(createForm.totalRevenue) || 0) * 100);
-  const costCents = Math.round((Number(createForm.totalCost) || 0) * 100);
-  const expCents = Math.round((Number(createForm.totalExpense) || 0) * 100);
-  const taxableCents = Math.max(0, revCents - costCents - expCents);
-  createForm.taxableIncome = taxableCents / 100;
-  createForm.incomeTaxPayable = Math.round((taxableCents * (Number(createForm.incomeTaxRate) || 0)) / 100) / 100;
+  createForm.taxableIncome = Math.max(0,
+    (createForm.totalRevenue || 0) - (createForm.totalCost || 0) - (createForm.totalExpense || 0)
+  );
+  createForm.incomeTaxPayable = createForm.taxableIncome * (createForm.incomeTaxRate / 100);
 };
 
 // 申报类型切换时重置金额

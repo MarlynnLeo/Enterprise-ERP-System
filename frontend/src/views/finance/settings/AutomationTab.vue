@@ -304,56 +304,6 @@
           </div>
         </el-col>
       </el-row>
-      <el-row :gutter="24" style="margin-top: 16px">
-        <el-col :xs="24" :sm="8">
-          <div class="task-card">
-            <div class="task-card-header">
-              <el-icon class="task-icon" color="var(--color-primary)"><Refresh /></el-icon>
-              <div class="task-info">
-                <h4>期末外币调汇</h4>
-                <p>外币货币资金及应收应付客商月末汇兑重估</p>
-              </div>
-            </div>
-            <div class="task-card-body">
-              <el-button type="primary" plain @click="goToMonthEndWizard('fx')">
-                前往调汇向导
-              </el-button>
-            </div>
-          </div>
-        </el-col>
-        <el-col :xs="24" :sm="8">
-          <div class="task-card">
-            <div class="task-card-header">
-              <el-icon class="task-icon" color="var(--color-warning)"><Money /></el-icon>
-              <div class="task-info">
-                <h4>增值税及附加计提</h4>
-                <p>转出未交增值税、出口免抵及城建教育附加计提</p>
-              </div>
-            </div>
-            <div class="task-card-body">
-              <el-button type="primary" plain @click="goToMonthEndWizard('vat')">
-                前往税金计提
-              </el-button>
-            </div>
-          </div>
-        </el-col>
-        <el-col :xs="24" :sm="8">
-          <div class="task-card">
-            <div class="task-card-header">
-              <el-icon class="task-icon" color="var(--color-danger)"><Document /></el-icon>
-              <div class="task-info">
-                <h4>应收坏账准备计提</h4>
-                <p>按应收账款账龄区间差额补提或冲回坏账准备</p>
-              </div>
-            </div>
-            <div class="task-card-body">
-              <el-button type="primary" plain @click="goToMonthEndWizard('badDebt')">
-                前往坏账计提
-              </el-button>
-            </div>
-          </div>
-        </el-col>
-      </el-row>
     </el-card>
 
     <!-- 年度结存区域 -->
@@ -408,52 +358,32 @@
                   <div class="status-row">
                     <span class="status-label">本年利润：</span>
                     <span
-                      :class="displayYearNetProfit >= 0 ? 'text-success' : 'text-danger'"
+                      :class="financeYearStatus.netProfit >= 0 ? 'text-success' : 'text-danger'"
                     >
-                      {{ displayYearNetProfit >= 0 ? '+' : ''
-                      }}{{ Number(displayYearNetProfit || 0).toFixed(2) }}
+                      {{ financeYearStatus.netProfit >= 0 ? '+' : ''
+                      }}{{ Number(financeYearStatus.netProfit || 0).toFixed(2) }}
                     </span>
-                  </div>
-                  <div class="status-row" v-if="financeYearStatus.warning">
-                    <span class="text-danger">{{ financeYearStatus.warning }}</span>
                   </div>
                   <div class="status-row" v-if="financeYearStatus.isTransferred">
                     <el-tag type="success" size="small">已完成年度结转</el-tag>
                   </div>
                 </div>
-                <div class="button-group">
-                  <el-button
-                    v-permission="'finance:periodEnd:execute'"
-                    type="primary"
-                    class="w-full"
-                    @click="executeFinanceYearEnd"
-                    :loading="financeYearEndLoading"
-                    :disabled="automationBusy || financeYearStatusLoading ||
-                      String(financeStatusYear) !== String(yearEndForm.year) ||
-                      !yearEndForm.year ||
-                      financeYearStatus.isTransferred ||
-                      financeYearStatus.canTransfer === false ||
-                      !financeYearStatus.allPeriodsClosed
-                    "
-                  >
-                    <el-icon><VideoPlay /></el-icon>
-                    执行年度结转
-                  </el-button>
-                  <el-button
-                    v-if="financeYearStatus.isTransferred"
-                    v-permission="'finance:periodEnd:execute'"
-                    type="warning"
-                    plain
-                    @click="reverseFinanceYearEnd"
-                    :loading="financeYearEndLoading"
-                    :disabled="automationBusy || financeYearStatusLoading ||
-                      String(financeStatusYear) !== String(yearEndForm.year) ||
-                      financeYearStatus.canReverseTransfer === false
-                    "
-                  >
-                    冲回年度结转
-                  </el-button>
-                </div>
+                <el-button
+                  v-permission="'finance:periodEnd:execute'"
+                  type="primary"
+                  class="w-full"
+                  @click="executeFinanceYearEnd"
+                  :loading="financeYearEndLoading"
+                  :disabled="automationBusy || financeYearStatusLoading ||
+                    String(financeStatusYear) !== String(yearEndForm.year) ||
+                    !yearEndForm.year ||
+                    financeYearStatus.isTransferred ||
+                    !financeYearStatus.allPeriodsClosed
+                  "
+                >
+                  <el-icon><VideoPlay /></el-icon>
+                  执行年度结转
+                </el-button>
               </el-form>
             </div>
           </div>
@@ -695,26 +625,10 @@ const inventoryStatusYear = ref(null);
 let financeStatusVersion = 0;
 let inventoryStatusVersion = 0;
 
-// 可选年度列表（合并已创建的会计期间年度与近5年+下1年跨度）
-const periodYears = ref([]);
+// 可选年度列表
 const availableYears = computed(() => {
   const currentYear = new Date().getFullYear();
-  const base = [];
-  for (let y = currentYear - 5; y <= currentYear + 1; y += 1) {
-    base.push(y);
-  }
-  const merged = new Set([...base, ...periodYears.value]);
-  return [...merged].filter((y) => Number.isInteger(y) && y > 2000).sort((a, b) => a - b);
-});
-const displayYearNetProfit = computed(() => {
-  if (
-    financeYearStatus.value?.isTransferred &&
-    financeYearStatus.value?.transferredNetProfit !== null &&
-    financeYearStatus.value?.transferredNetProfit !== undefined
-  ) {
-    return Number(financeYearStatus.value.transferredNetProfit) || 0;
-  }
-  return Number(financeYearStatus.value?.netProfit || 0);
+  return [currentYear - 2, currentYear - 1, currentYear, currentYear + 1];
 });
 
 const hasRunningScheduledTask = computed(() => {
@@ -791,10 +705,6 @@ const stopScheduledTasks = async () => {
 
 const goToPeriodClosing = () => {
   router.push('/finance/gl/period-closing');
-};
-
-const goToMonthEndWizard = (wizard) => {
-  router.push({ path: '/finance/gl/period-closing', query: { wizard } });
 };
 
 const formatDateTime = (value) => {
@@ -1042,7 +952,6 @@ const getTaskTypeName = (type) => {
     depreciation: '折旧计提', periodEnd: '期末结转', production: '生产成本',
     repair: '异常补生成', financeYearEnd: '财务年度结转',
     inventoryYearEnd: '仓库年度结存', inventoryYearFreeze: '仓库结存冻结',
-    fxRevaluation: '期末外币调汇', vatSurcharges: '增值税及附加计提', badDebtProvision: '坏账准备计提',
   };
   return typeMap[type] || '未知类型';
 };
@@ -1053,7 +962,6 @@ const getTaskTypeColor = (type) => {
     depreciation: 'primary', periodEnd: 'success', production: 'warning',
     repair: 'primary', financeYearEnd: 'danger',
     inventoryYearEnd: 'info', inventoryYearFreeze: 'warning',
-    fxRevaluation: 'primary', vatSurcharges: 'warning', badDebtProvision: 'danger',
   };
   return colorMap[type] || 'info';
 };
@@ -1110,41 +1018,6 @@ const executeFinanceYearEnd = async () => {
       console.error('年度结转执行失败:', error);
       ElMessage.error(getApiErrorMessage(error, '年度结转执行失败'));
       addToHistory('financeYearEnd', `${yearEndForm.year}年度`, 'failed', getApiErrorMessage(error, '执行失败'));
-    }
-  } finally {
-    financeYearEndLoading.value = false;
-  }
-};
-
-// 冲回财务年度结转
-const reverseFinanceYearEnd = async () => {
-  if (
-    automationBusy.value ||
-    financeYearStatusLoading.value ||
-    String(financeStatusYear.value) !== String(yearEndForm.year) ||
-    !financeYearStatus.value.isTransferred ||
-    financeYearStatus.value.canReverseTransfer === false
-  ) {
-    return;
-  }
-  const year = yearEndForm.year;
-  financeYearEndLoading.value = true;
-  try {
-    await ElMessageBox.confirm(
-      `确定要冲回 ${year} 年度的财务年度结转吗？系统将红冲年度结转凭证并恢复未结转状态（仅在下一年度无已结账期间时允许执行）。`,
-      '确认冲回年度结转',
-      { confirmButtonText: '确定冲回', cancelButtonText: '取消', type: 'warning' }
-    );
-    const response = await financeApi.automation.reverseFinanceYearEnd(year, `${year}年度结转受控反冲`);
-    if (response?.data) {
-      ElMessage.success(response.data.message || '年度结转已冲回');
-      addToHistory('financeYearEnd', `${year}年度`, 'success', response.data.message || '年度结转已冲回');
-      await loadYearEndStatus();
-    }
-  } catch (error) {
-    if (error !== 'cancel' && error !== 'close') {
-      console.error('冲回年度结转失败:', error);
-      ElMessage.error(getApiErrorMessage(error, '冲回年度结转失败'));
     }
   } finally {
     financeYearEndLoading.value = false;
@@ -1259,25 +1132,11 @@ const refreshHistory = async () => {
   }
 };
 
-const loadPeriodYears = async () => {
-  if (typeof financeApi.periods?.getList !== 'function') return;
-  try {
-    const res = await financeApi.periods.getList();
-    const list = res?.data?.periods || res?.data?.list || (Array.isArray(res?.data) ? res.data : []);
-    periodYears.value = list
-      .map((p) => Number(p.fiscalYear ?? p.fiscal_year ?? String(p.periodName || '').slice(0, 4)))
-      .filter((y) => Number.isInteger(y) && y > 2000);
-  } catch {
-    // 忽略期间列表加载异常，使用默认年份区间兜底
-  }
-};
-
 // 组件挂载时获取初始数据
 onMounted(() => {
   refreshTaskStatus();
   loadFailedJobs();
   refreshHistory();
-  loadPeriodYears();
 });
 
 const {

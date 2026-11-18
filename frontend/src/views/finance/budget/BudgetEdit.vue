@@ -231,11 +231,7 @@ const accounts = ref([]);
 
 // 计算总金额
 const totalAmount = computed(() => {
-  const sumCents = formData.details.reduce(
-    (sum, item) => sum + Math.round((parseFloat(item.budgetAmount) || 0) * 100),
-    0
-  );
-  return sumCents / 100;
+  return formData.details.reduce((sum, item) => sum + (parseFloat(item.budgetAmount) || 0), 0);
 });
 
 // 获取部门列表

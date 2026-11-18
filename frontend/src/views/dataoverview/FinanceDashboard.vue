@@ -256,11 +256,11 @@ async function loadFinanceData({ isCurrent }) {
       let incomeCount = 0;
       let expenseCount = 0;
       byType.forEach((item) => {
-        const type = item.transactionType ?? item.transaction_type;
-        const count = parseInt(item.transactionCount ?? item.transaction_count ?? 0, 10);
-        if (['存款', '转入', '利息', 'income', '收入', 'deposit', 'transfer_in', 'interest'].includes(type)) {
+        const type = item.transactionType;
+        const count = parseInt(item.transaction_count || 0);
+        if (['存款', '转入', '利息', 'income', '收入'].includes(type)) {
           incomeCount += count;
-        } else if (['取款', '转出', '费用', 'expense', '支出', 'withdrawal', 'transfer_out', 'fee'].includes(type)) {
+        } else if (['取款', '转出', '费用', 'expense', '支出'].includes(type)) {
           expenseCount += count;
         }
       });
@@ -319,8 +319,8 @@ function summarizePayablesAging(result) {
     due: list.filter(
       (item) =>
         parseFloat(item.within30Days || 0) > 0 ||
-        parseFloat((item.within60Days ?? item.days31to60) || 0) > 0 ||
-        parseFloat((item.within90Days ?? item.days61to90) || 0) > 0 ||
+        parseFloat(item.days31to60 || 0) > 0 ||
+        parseFloat(item.days61to90 || 0) > 0 ||
         parseFloat(item.over90Days || 0) > 0
     ).length,
   };

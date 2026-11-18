@@ -33,7 +33,8 @@ describe('theme runtime', () => {
 
   test.each([
     ['preset defaults', DEFAULT_THEME_SETTINGS],
-    ['migrated legacy palette with custom font', normalizeThemeAppearance({ preset: 'dark', primaryColor: '#AABBCC', fontSize: 18 })]
+    ['dark preset with custom font', normalizeThemeAppearance({ preset: 'dark', fontSize: 18 })],
+    ['migrated legacy palette with custom font', normalizeThemeAppearance({ preset: 'tech', primaryColor: '#AABBCC', fontSize: 18 })]
   ])('replays the cached account theme without root mutations (%s)', async (_label, settings) => {
     await store.updateAppearance(settings)
     const html = document.documentElement
@@ -62,8 +63,8 @@ describe('theme runtime', () => {
     }
   })
 
-  test('migrates cached settings to classic while preserving the font after startup CSS is ready', async () => {
-    localStorage.setItem('theme_settings', JSON.stringify({ preset: 'dark', primaryColor: '#abc', fontSize: 18 }))
+  test('migrates archived cached settings to classic while preserving the font after startup CSS is ready', async () => {
+    localStorage.setItem('theme_settings', JSON.stringify({ preset: 'tech', primaryColor: '#abc', fontSize: 18 }))
     const html = document.documentElement
     html.classList.remove('light', 'dark')
     html.removeAttribute('style')
@@ -87,7 +88,7 @@ describe('theme runtime', () => {
   })
 
   test('repairs externally changed theme attributes when the account returns unchanged settings', async () => {
-    const settings = normalizeThemeAppearance({ preset: 'dark', primaryColor: '#123456', fontSize: 18 })
+    const settings = normalizeThemeAppearance({ preset: 'tech', primaryColor: '#123456', fontSize: 18 })
     await store.updateAppearance(settings)
     const html = document.documentElement
     html.classList.remove('light')
@@ -248,7 +249,7 @@ describe('theme runtime', () => {
     const startupCss = deferred()
     ensureThemeCss.mockReturnValueOnce(startupCss.promise)
     const startup = store.initTheme()
-    userApi.getTheme.mockResolvedValueOnce({ data: { preset: 'dark', fontSize: 18 } })
+    userApi.getTheme.mockResolvedValueOnce({ data: { preset: 'tech', fontSize: 18 } })
     expect(await store.loadThemeForUser(7)).toBe(true)
     if (outcome === 'resolve') startupCss.resolve('workspace')
     else startupCss.reject(new Error('offline'))
@@ -316,6 +317,7 @@ describe('theme runtime', () => {
     const update = store.updateAppearance({ preset: 'dark', primaryColor: '#123456', fontSize: 18 })
     await flushPromises()
     expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('18px')
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
     expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('')
     store.resetForSession()
     expect(document.documentElement.classList.contains('dark')).toBe(false)
@@ -392,7 +394,22 @@ describe('theme runtime', () => {
     expect(normalizeThemeAppearance({ fontSize }).fontSize).toBe(DEFAULT_THEME_SETTINGS.fontSize)
   })
 
-  test.each(['default', 'tech', 'business', 'vibrant', 'nature', 'dark', 'premium', 'professional', 'kacon'])('rejects archived preset %s without changing state or saving', async (preset) => {
+  test.each([
+    ['dark', 'dark', '#60A5FA'],
+    ['kacon', 'light', '#15803D'],
+    ['workspace', 'light', '#2563EB']
+  ])('switches to enabled preset %s and syncs mode and primary color', async (presetId, mode, primaryColor) => {
+    ensureThemeCss.mockResolvedValueOnce(presetId)
+    expect(await store.applyPreset(presetId)).toBe(true)
+    expect(store.appearance.preset).toBe(presetId)
+    expect(store.appearance.theme).toBe(mode)
+    expect(store.appearance.primaryColor).toBe(primaryColor)
+    expect(document.documentElement.dataset.theme).toBe(presetId)
+    expect(document.documentElement.classList.contains('dark')).toBe(mode === 'dark')
+    expect(document.documentElement.classList.contains('light')).toBe(mode === 'light')
+  })
+
+  test.each(['default', 'tech', 'business', 'vibrant', 'nature', 'premium', 'professional'])('rejects archived preset %s without changing state or saving', async (preset) => {
     expect(await store.applyPreset(preset)).toBe(false)
     expect(store.appearance).toEqual(DEFAULT_THEME_SETTINGS)
     expect(userApi.updateTheme).not.toHaveBeenCalled()

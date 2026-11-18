@@ -26,14 +26,29 @@
   min-width: 0;
   gap: 12px;
 }
-.workspace-layout .header-right { flex-shrink: 0; gap: 8px; }
-.workspace-layout .app-header .icon-button,
-.workspace-layout .app-header .theme-selector,
-.workspace-layout .app-header .notification-bell,
-.workspace-layout .app-header .search-trigger {
+.workspace-layout .header-right {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+}
+.workspace-layout .app-header .icon-button-wrapper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   width: 32px;
   height: 32px;
+  margin: 0;
+  padding: 0;
+}
+.workspace-layout .app-header .icon-button,
+.workspace-layout .app-header .theme-selector,
+.workspace-layout .app-header .notification-bell {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
@@ -44,9 +59,33 @@
     background-color var(--transition-fast) var(--transition-timing),
     border-color var(--transition-fast) var(--transition-timing);
 }
-.workspace-layout .app-header :is(.icon-button, .theme-selector, .notification-bell, .search-trigger):hover {
+.workspace-layout .app-header .search-trigger {
+  flex-shrink: 0;
+  height: 32px;
+  min-width: 32px;
+  margin: 0;
+  padding: 0 8px 0 10px;
+  gap: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-base);
+  background: var(--color-bg-light);
+  color: var(--color-text-secondary);
+  box-shadow: none;
+  transition:
+    color var(--transition-fast) var(--transition-timing),
+    background-color var(--transition-fast) var(--transition-timing),
+    border-color var(--transition-fast) var(--transition-timing);
+}
+.workspace-layout .app-header :is(.icon-button, .theme-selector, .notification-bell):hover,
+.workspace-layout .app-header .theme-selector.is-open {
   background: var(--color-bg-hover);
   border-color: var(--color-border-light);
+  color: var(--color-text-primary);
+  box-shadow: none;
+}
+.workspace-layout .app-header .search-trigger:hover {
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-darker, var(--color-border-base));
   color: var(--color-text-primary);
   box-shadow: none;
 }

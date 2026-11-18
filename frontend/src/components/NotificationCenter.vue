@@ -29,7 +29,7 @@
     <template #reference>
       <div class="notification-bell">
         <el-badge :value="unreadCount" :hidden="unreadCount === 0" :max="99">
-          <el-icon :size="20">
+          <el-icon :size="16">
             <Bell />
           </el-icon>
         </el-badge>
@@ -351,15 +351,17 @@ onUnmounted(() => {
 
 <style scoped>
 .notification-bell {
-  --notification-badge-pulse-start: 0 0 0 0 color-mix(in srgb, var(--color-danger) 38%, transparent);
-  --notification-badge-pulse-end: 0 0 0 6px transparent;
   cursor: pointer;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm, 6px);
   display: flex;
   align-items: center;
   justify-content: center;
   transition:
-    color var(--transition-base),
-    background-color var(--transition-base);
+    color var(--transition-fast, 0.15s) var(--transition-timing, ease),
+    background-color var(--transition-fast, 0.15s) var(--transition-timing, ease),
+    border-color var(--transition-fast, 0.15s) var(--transition-timing, ease);
   position: relative;
 }
 
@@ -370,32 +372,17 @@ onUnmounted(() => {
 }
 
 .notification-bell :deep(.el-badge__content) {
-  border-radius: var(--theme-status-radius, 999px);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
-  height: 18px;
-  line-height: 18px;
-  padding: 0 6px;
-  border: 2px solid var(--color-bg-base);
-  box-shadow: var(--shadow-sm);
+  height: 16px;
+  min-width: 16px;
+  line-height: 14px;
+  padding: 0 4px;
+  border: 1px solid var(--color-bg-base);
+  box-shadow: none;
   background-color: var(--color-danger);
-  animation: pulseBadge 2s infinite;
-}
-
-@keyframes pulseBadge {
-  0% { box-shadow: var(--notification-badge-pulse-start); }
-  70% { box-shadow: var(--notification-badge-pulse-end); }
-  100% { box-shadow: var(--notification-badge-pulse-start); }
-}
-
-.notification-bell:hover :deep(.el-icon) {
-  animation: bellRing 0.5s ease;
-}
-
-@keyframes bellRing {
-  0%, 100% { transform: rotate(0deg); }
-  10%, 30% { transform: rotate(-10deg); }
-  20%, 40% { transform: rotate(10deg); }
-  50% { transform: rotate(0deg); }
 }
 
 .notification-panel {

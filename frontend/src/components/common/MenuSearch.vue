@@ -7,7 +7,9 @@
       aria-label="搜索菜单"
       @click="openSearch"
     >
-      <el-icon><Search /></el-icon>
+      <el-icon :size="16"><Search /></el-icon>
+      <span class="search-trigger__label">搜索</span>
+      <kbd class="search-trigger__kbd" aria-hidden="true">Ctrl K</kbd>
     </button>
 
     <AppDialog
@@ -23,7 +25,7 @@
         <el-input
           ref="inputRef"
           v-model="keyword"
-          placeholder="搜索菜单..."
+          placeholder="搜索菜单"
           size="large"
           clearable
           container-role="combobox"
@@ -229,33 +231,71 @@ onUnmounted(() => {
 
 <style scoped>
 .search-trigger {
-  width: 40px;
-  height: 40px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px 0 10px;
+  margin: 0;
+  gap: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  border: 1px solid transparent;
-  border-radius: var(--shell-radius-md, var(--radius-md));
-  color: var(--color-text-regular);
-  background: transparent;
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--shell-radius-sm, var(--radius-sm));
+  color: var(--color-text-secondary);
+  background: var(--color-bg-light);
   transition:
-    background-color var(--transition-base),
-    border-color var(--transition-base),
-    color var(--transition-base);
-  margin-right: 12px;
+    background-color var(--transition-fast, 0.15s) var(--transition-timing, ease),
+    border-color var(--transition-fast, 0.15s) var(--transition-timing, ease),
+    color var(--transition-fast, 0.15s) var(--transition-timing, ease);
 }
 
 .search-trigger:hover,
 .search-trigger:focus-visible {
   background-color: var(--shell-control-hover-bg, var(--color-bg-hover));
-  border-color: var(--shell-control-border, var(--color-border-light));
-  color: var(--shell-accent, var(--color-primary));
+  border-color: var(--color-border-darker, var(--color-border-base));
+  color: var(--color-text-primary);
   outline: none;
 }
 
+.search-trigger__label {
+  font-size: var(--font-size-xs, 12px);
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.search-trigger__kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-base);
+  background: var(--color-bg-base);
+  color: var(--color-text-muted, var(--color-text-secondary));
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+  .search-trigger {
+    width: 32px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .search-trigger__label,
+  .search-trigger__kbd {
+    display: none;
+  }
+}
+
 .search-icon {
-  font-size: 20px;
+  font-size: 16px;
 }
 
 :global(.el-dialog.search-dialog) {
@@ -397,10 +437,12 @@ onUnmounted(() => {
 .key {
   background-color: var(--color-bg-base);
   padding: 2px 6px;
-  border-radius: var(--shell-radius-sm, var(--radius-sm));
-  box-shadow: var(--shadow-xs, none);
-  font-family: var(--font-ui);
-  min-width: 16px;
+  border: 1px solid var(--color-border-base);
+  border-radius: 4px;
+  box-shadow: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  min-width: 18px;
   text-align: center;
 }
 </style>

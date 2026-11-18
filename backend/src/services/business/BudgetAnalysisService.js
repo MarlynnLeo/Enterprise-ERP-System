@@ -115,24 +115,8 @@ class BudgetAnalysisService {
         [budgetId]
       );
       if (budgets.length === 0) throw new Error('预算不存在');
-      const budget = budgets[0];
 
-      const hasPeriodRange =
-        startDate &&
-        endDate &&
-        /^\d{4}-\d{2}-\d{2}$/.test(String(startDate)) &&
-        /^\d{4}-\d{2}-\d{2}$/.test(String(endDate));
-      const periodActualSql = hasPeriodRange
-        ? budgetDetailActualAmountSql({
-            budgetAlias: 'b',
-            detailAlias: 'bd',
-            startDateExpr: '?',
-            endDateExpr: '?',
-          })
-        : budgetDetailActualAmountSql({ budgetAlias: 'b', detailAlias: 'bd' });
-      const detailParams = hasPeriodRange ? [startDate, endDate, budgetId] : [budgetId];
-
-      // 获取预算明细（带实时实际金额与期间实际金额）
+      // 获取预算明细（带实时实际金额）
       const [details] = await db.pool.execute(
         `
         SELECT
@@ -140,21 +124,20 @@ class BudgetAnalysisService {
           a.account_code as account_code,
           a.account_name as account_name,
           d.name as department_name,
-          ${budgetDetailActualAmountSql({ budgetAlias: 'b', detailAlias: 'bd' })} as actual_used,
-          ${periodActualSql} as period_actual_used
+          ${budgetDetailActualAmountSql({ budgetAlias: 'b', detailAlias: 'bd' })} as actual_used
         FROM budget_details bd
         JOIN budgets b ON b.id = bd.budget_id
         LEFT JOIN gl_accounts a ON bd.account_id = a.id
         LEFT JOIN departments d ON bd.department_id = d.id
         WHERE bd.budget_id = ?
       `,
-        detailParams
+        [budgetId]
       );
 
-      // 批量获取所有明细的执行记录笔数（消除 N+1）
+      // 批量获取所有明细的执行情况（消除 N+1）
       const analysisResults = [];
       let execMap = new Map();
-      if (details.length > 0 && hasPeriodRange) {
+      if (details.length > 0) {
         const detailIds = details.map((d) => d.id);
         const detailPh = detailIds.map(() => '?').join(',');
         const [allExecs] = await db.pool.execute(
@@ -172,11 +155,9 @@ class BudgetAnalysisService {
 
       for (const detail of details) {
         const exec = execMap.get(detail.id) || { period_amount: 0, execution_count: 0 };
-        const actualUsed = hasPeriodRange
-          ? parseFloat(detail.period_actual_used) || 0
-          : parseFloat(detail.actual_used) || 0;
-        const periodAmount = parseFloat(detail.period_actual_used ?? exec.period_amount) || 0;
+        const periodAmount = exec.period_amount || 0;
         const executionCount = exec.execution_count || 0;
+        const actualUsed = parseFloat(detail.actual_used) || 0;
 
         // 计算差异（使用实时数据）
         const variance = parseFloat(detail.budget_amount) - actualUsed;
@@ -186,7 +167,6 @@ class BudgetAnalysisService {
         analysisResults.push({
           ...detail,
           used_amount: actualUsed,
-          total_used_amount: parseFloat(detail.actual_used) || 0,
           remaining_amount: parseFloat(detail.budget_amount) - actualUsed,
           period_amount: periodAmount,
           execution_count: executionCount,
@@ -198,10 +178,7 @@ class BudgetAnalysisService {
 
       return {
         budgetId: budgetId,
-        period: {
-          startDate: startDate || budget.start_date,
-          endDate: endDate || budget.end_date,
-        },
+        period: { startDate, endDate },
         details: analysisResults,
       };
     } catch (error) {
@@ -213,27 +190,10 @@ class BudgetAnalysisService {
   /**
    * 获取部门预算对比分析
    * @param {number} budgetYear - 预算年度
-   * @param {string|null} budgetType - 预算类型（可选；未指定时同部门优先取年度预算避免年/季/月3倍叠加）
    * @returns {Promise<Array>} 分析结果
    */
-  static async getDepartmentBudgetComparison(budgetYear, budgetType = null) {
+  static async getDepartmentBudgetComparison(budgetYear) {
     try {
-      const params = [budgetYear];
-      let typeFilter = `AND (
-            b.budget_type = '年度预算'
-            OR NOT EXISTS (
-              SELECT 1 FROM budgets b_ann
-              WHERE b_ann.budget_year = b.budget_year
-                AND b_ann.budget_type = '年度预算'
-                AND b_ann.status IN ('已审批', '执行中', '已完成')
-                AND COALESCE(b_ann.department_id, 0) = COALESCE(b.department_id, 0)
-            )
-          )`;
-      if (budgetType) {
-        typeFilter = 'AND b.budget_type = ?';
-        params.push(budgetType);
-      }
-
       const [departments] = await db.pool.execute(
         `
         SELECT
@@ -252,12 +212,11 @@ class BudgetAnalysisService {
         JOIN departments d ON d.id = COALESCE(bd.department_id, b.department_id)
         WHERE b.budget_year = ?
           AND b.status IN ('已审批', '执行中', '已完成')
-          ${typeFilter}
         GROUP BY d.id, d.name
         HAVING total_budget > 0
         ORDER BY execution_rate DESC
       `,
-        params
+        [budgetYear]
       );
 
       return departments;
@@ -272,28 +231,10 @@ class BudgetAnalysisService {
    * @param {number} accountId - 会计科目ID
    * @param {number} startYear - 开始年度
    * @param {number} endYear - 结束年度
-   * @param {string|null} budgetType - 预算类型（可选）
    * @returns {Promise<Array>} 趋势数据
    */
-  static async getAccountBudgetTrend(accountId, startYear, endYear, budgetType = null) {
+  static async getAccountBudgetTrend(accountId, startYear, endYear) {
     try {
-      const params = [accountId, startYear, endYear];
-      let typeFilter = `AND (
-            b.budget_type = '年度预算'
-            OR NOT EXISTS (
-              SELECT 1 FROM budgets b_ann
-              JOIN budget_details bd_ann ON bd_ann.budget_id = b_ann.id
-              WHERE b_ann.budget_year = b.budget_year
-                AND b_ann.budget_type = '年度预算'
-                AND b_ann.status IN ('已审批', '执行中', '已完成')
-                AND bd_ann.account_id = bd.account_id
-            )
-          )`;
-      if (budgetType) {
-        typeFilter = 'AND b.budget_type = ?';
-        params.push(budgetType);
-      }
-
       const [trends] = await db.pool.execute(
         `
         SELECT
@@ -310,12 +251,10 @@ class BudgetAnalysisService {
         WHERE bd.account_id = ?
           AND b.budget_year >= ?
           AND b.budget_year <= ?
-          AND b.status IN ('已审批', '执行中', '已完成')
-          ${typeFilter}
         GROUP BY b.budget_year
         ORDER BY b.budget_year
       `,
-        params
+        [accountId, startYear, endYear]
       );
 
       return trends;

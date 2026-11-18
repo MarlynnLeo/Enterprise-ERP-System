@@ -123,30 +123,12 @@ class PeriodValidationService {
   static async checkYearEndTransferred(year) {
     try {
       const [result] = await db.pool.execute(
-        `SELECT (
-           SELECT COUNT(*) FROM gl_entries
-            WHERE document_type = ? AND YEAR(entry_date) = ?
-              AND COALESCE(is_reversed, 0) = 0
-              AND NOT EXISTS (SELECT 1 FROM gl_entries src WHERE src.reversal_entry_id = gl_entries.id)
-         ) + (
-           SELECT COUNT(*) FROM operation_logs
-            WHERE module = 'finance'
-              AND operation = 'year_end_transfer'
-              AND JSON_VALID(request_data)
-              AND JSON_UNQUOTE(JSON_EXTRACT(request_data, '$.year')) = ?
-              AND NOT EXISTS (
-                SELECT 1 FROM operation_logs rev
-                 WHERE rev.module = 'finance'
-                   AND rev.operation = 'year_end_reverse'
-                   AND JSON_VALID(rev.request_data)
-                   AND JSON_UNQUOTE(JSON_EXTRACT(rev.request_data, '$.year')) = ?
-                   AND rev.id > operation_logs.id
-              )
-         ) as count`,
-        [DOCUMENT_TYPE_MAPPING.YEAR_END_TRANSFER, year, String(year), String(year)]
+        `SELECT COUNT(*) as count FROM gl_entries
+         WHERE document_type = ? AND YEAR(entry_date) = ?`,
+        [DOCUMENT_TYPE_MAPPING.YEAR_END_TRANSFER, year]
       );
 
-      const isTransferred = Number(result[0]?.count || 0) > 0;
+      const isTransferred = result[0].count > 0;
 
       return {
         isTransferred,

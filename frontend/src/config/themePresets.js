@@ -1,7 +1,8 @@
 export const DEFAULT_THEME_PRESET_ID = 'workspace'
 export const DEFAULT_FONT_SIZE = 14
+export const ENABLED_THEME_PRESET_IDS = Object.freeze(['workspace', 'kacon', 'dark'])
 
-// Archived palettes remain in source; only the classic theme is enabled.
+// Archived palettes remain in source; curated unslop presets are enabled.
 export const ALL_THEME_PRESET_LIST = Object.freeze([
   {
     id: 'default',
@@ -49,7 +50,8 @@ export const ALL_THEME_PRESET_LIST = Object.freeze([
     description: '低亮度深色界面，适合夜间和弱光环境',
     primaryColor: '#60A5FA',
     mode: 'dark',
-    icon: 'Moon'
+    icon: 'Moon',
+    defaultPageSize: 25
   },
   {
     id: 'premium',
@@ -74,7 +76,8 @@ export const ALL_THEME_PRESET_LIST = Object.freeze([
     description: 'KACON 品牌深翡翠绿，适合默认业务操作',
     primaryColor: '#15803D',
     mode: 'light',
-    icon: 'OfficeBuilding'
+    icon: 'OfficeBuilding',
+    defaultPageSize: 25
   },
   {
     id: 'workspace',
@@ -88,7 +91,9 @@ export const ALL_THEME_PRESET_LIST = Object.freeze([
 ])
 
 export const THEME_PRESET_LIST = Object.freeze(
-  ALL_THEME_PRESET_LIST.filter(preset => preset.id === DEFAULT_THEME_PRESET_ID)
+  ENABLED_THEME_PRESET_IDS
+    .map((id) => ALL_THEME_PRESET_LIST.find((preset) => preset.id === id))
+    .filter(Boolean)
 )
 
 export const THEME_PRESETS = Object.freeze(
@@ -192,7 +197,11 @@ const normalizeFontSize = (value) => {
 
 export const normalizeThemeAppearance = (appearance = {}) => {
   const source = appearance && typeof appearance === 'object' && !Array.isArray(appearance) ? appearance : {}
-  const preset = getThemePreset(DEFAULT_THEME_PRESET_ID)
+  const hasExplicitPreset = typeof source.preset === 'string' && source.preset.trim() !== ''
+  const presetId = hasExplicitPreset
+    ? (isThemePreset(source.preset) ? source.preset : DEFAULT_THEME_PRESET_ID)
+    : (isThemePreset(source.theme) ? source.theme : DEFAULT_THEME_PRESET_ID)
+  const preset = getThemePreset(presetId)
 
   // 全站默认密集表字号 14（与主题 CSS SSOT 一致）
   const fontSize = normalizeFontSize(source.fontSize ?? DEFAULT_FONT_SIZE)

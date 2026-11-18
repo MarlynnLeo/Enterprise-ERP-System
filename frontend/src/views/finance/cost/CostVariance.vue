@@ -252,7 +252,7 @@
           <el-descriptions-item label="生产订单号">{{ currentDetail.orderNumber }}</el-descriptions-item>
           <el-descriptions-item label="产品名称">{{ currentDetail.productName }}</el-descriptions-item>
           <el-descriptions-item label="生产数量">{{ currentDetail.quantity }}</el-descriptions-item>
-          <el-descriptions-item label="完工日期">{{ currentDetail.completionDate ?? currentDetail.completion_date ?? '-' }}</el-descriptions-item>
+          <el-descriptions-item label="完工日期">{{ currentDetail.completion_date }}</el-descriptions-item>
         </el-descriptions>
 
         <el-divider>成本对比</el-divider>

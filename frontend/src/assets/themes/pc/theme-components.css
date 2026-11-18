@@ -211,9 +211,9 @@
   border-radius: var(--radius-sm, 6px) !important;
   box-shadow: none;
   transition:
-    background-color 0.15s cubic-bezier(0.4, 0, 0.2, 1),
-    border-color 0.15s cubic-bezier(0.4, 0, 0.2, 1),
-    color 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+    background-color 0.15s var(--transition-timing, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color 0.15s var(--transition-timing, cubic-bezier(0.22, 1, 0.36, 1)),
+    color 0.15s var(--transition-timing, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 [data-theme] .el-button:hover {
@@ -316,7 +316,7 @@
   background: transparent !important;
 }
 
-/* ========== 对话框标题色条（布局仍走 dialog-system） ========== */
+/* ========== 对话框标题（纯净排版，移除装饰性渐变竖条） ========== */
 [data-theme] .el-dialog__title {
   display: flex !important;
   align-items: center !important;
@@ -325,22 +325,12 @@
 }
 
 [data-theme] .el-dialog__title::before {
-  content: '';
-  display: block;
-  width: 4px;
-  height: 18px;
-  margin-right: 8px;
-  border-radius: 2px;
-  background: linear-gradient(
-    180deg,
-    var(--color-primary),
-    var(--color-primary-dark-2, var(--color-primary))
-  );
-  flex-shrink: 0;
+  content: none;
+  display: none;
 }
 
 [data-theme] .el-dialog__headerbtn:hover .el-dialog__close {
-  color: var(--color-danger-text) !important;
+  color: var(--color-text-primary) !important;
 }
 
 /* ========== 标签页 / 链接 ========== */
@@ -350,21 +340,17 @@
 
 [data-theme] .el-tabs__item.is-active:not(.is-disabled) {
   color: var(--color-primary-text) !important;
-  font-weight: 600 !important;
+  font-weight: 500 !important;
 }
 
 [data-theme] .el-tabs__item:not(.is-disabled):hover {
-  color: var(--color-primary-text) !important;
+  color: var(--color-text-primary) !important;
 }
 
 [data-theme] .el-tabs__active-bar {
-  background: linear-gradient(
-    90deg,
-    var(--color-primary),
-    var(--color-primary-dark-2, var(--color-primary))
-  ) !important;
-  height: 3px !important;
-  border-radius: 2px !important;
+  background: var(--color-primary) !important;
+  height: 2px !important;
+  border-radius: 1px !important;
 }
 
 [data-theme] .el-tabs__nav-wrap::after {

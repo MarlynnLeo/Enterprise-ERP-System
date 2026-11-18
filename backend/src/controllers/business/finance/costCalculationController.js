@@ -229,36 +229,8 @@ module.exports = {
   getActualCost: async (req, res) => {
     try {
       const { productionOrderId } = req.params;
-      const orderId = parseInt(productionOrderId, 10);
 
-      // GET 查询严禁隐式写库或过账总账凭证；若已落库优先返回，否则执行只读预计算
-      const [existing] = await db.pool.execute(
-        'SELECT production_order_id, product_id, quantity, material_cost, labor_cost, overhead_cost, total_cost FROM actual_costs WHERE production_order_id = ? LIMIT 1',
-        [orderId]
-      );
-      if (existing.length > 0) {
-        const rec = existing[0];
-        const qty = Number(rec.quantity) || 0;
-        const total = Number(rec.total_cost) || 0;
-        return ResponseHandler.success(res, {
-          productionOrderId: orderId,
-          productId: rec.product_id,
-          quantity: qty,
-          actualCost: {
-            materialCost: Number(rec.material_cost) || 0,
-            laborCost: Number(rec.labor_cost) || 0,
-            overheadCost: Number(rec.overhead_cost) || 0,
-            totalCost: total,
-            unitCost: qty > 0 ? Math.round((total / qty) * 100) / 100 : 0,
-          },
-        });
-      }
-
-      const result = await CostAccountingService.calculateActualCost(orderId, null, {
-        postToGL: false,
-        persist: false,
-        requireInventoryApproval: false,
-      });
+      const result = await CostAccountingService.calculateActualCost(parseInt(productionOrderId));
 
       ResponseHandler.success(res, result);
     } catch (error) {
@@ -443,9 +415,7 @@ module.exports = {
       }
       if (endDate) {
         whereClause += ' AND ac.calculated_at <= ?';
-        params.push(
-          /^\d{4}-\d{2}-\d{2}$/.test(String(endDate)) ? `${endDate} 23:59:59` : endDate
-        );
+        params.push(endDate);
       }
 
       // 查询总数
@@ -549,31 +519,26 @@ module.exports = {
         const detailMap = new Map();
 
         for (const movement of materialMovements) {
-          const matId = movement.materialId;
-          const moveType = movement.movementType || 'issue';
-          const key = `${matId}:${moveType}`;
+          const key = `${movement.material_id}:${movement.movement_type}`;
           const current = detailMap.get(key) || {
-            material_code: movement.materialCode || '',
-            material_name: movement.materialName || '',
+            material_code: movement.material_code,
+            material_name: movement.material_name,
             quantity: 0,
             total_cost: 0,
-            batch_number: movement.batchNumber || '-',
+            batch_number: '-',
             issue_date: null,
-            issue_type: moveType === 'return' ? '生产退料' : '生产领料',
+            issue_type: movement.movement_type === 'return' ? '生产退料' : '生产领料',
             document_numbers: new Set(),
           };
 
           const quantity = parseFloat(movement.quantity) || 0;
-          const totalCost = parseFloat(movement.totalCost) || 0;
-          const moveDate = movement.movementDate || null;
-          current.quantity += moveType === 'return' ? -Math.abs(quantity) : quantity;
-          current.total_cost += moveType === 'return' ? -Math.abs(totalCost) : totalCost;
-          if (moveDate && (!current.issue_date || moveDate > current.issue_date)) {
-            current.issue_date = moveDate;
+          const totalCost = parseFloat(movement.total_cost) || 0;
+          current.quantity += quantity;
+          current.total_cost += totalCost;
+          if (!current.issue_date || movement.issue_date > current.issue_date) {
+            current.issue_date = movement.issue_date;
           }
-          if (movement.documentNo) {
-            current.document_numbers.add(movement.documentNo);
-          }
+          if (movement.documentNo) current.document_numbers.add(movement.documentNo);
           detailMap.set(key, current);
         }
 
@@ -707,9 +672,7 @@ module.exports = {
    */
   getMaterialStandardCosts: async (req, res) => {
     try {
-      const is_active = req.query.is_active ?? req.query.isActive;
-      const material_code = req.query.material_code ?? req.query.materialCode;
-      const material_name = req.query.material_name ?? req.query.materialName;
+      const { is_active, material_code, material_name } = req.query;
       const { page, pageSize, offset } = parsePagination(req.query.page, req.query.pageSize, {
         defaultPageSize: 20,
         maxPageSize: 100,

@@ -69,9 +69,6 @@ const bankTransactionController = {
         maxAmount: req.query.maxAmount ? parseFloat(req.query.maxAmount) : null,
         is_reconciled: isReconciled,
         status: req.query.status || null,
-        ...(req.query.search || req.query.keyword
-          ? { search: req.query.search || req.query.keyword }
-          : {}),
       };
       filters.scopeClause = await ScopeGuard.applyListScope(req, 'bank_transaction', {
         tableAlias: 't',
@@ -80,7 +77,7 @@ const bankTransactionController = {
 
       const pagination = parsePagination(req.query.page, req.query.limit || req.query.pageSize, {
         defaultPageSize: 10,
-        maxPageSize: 200,
+        maxPageSize: 100,
       });
       const page = pagination.page;
       const limit = pagination.pageSize;
@@ -108,7 +105,7 @@ const bankTransactionController = {
   getFundTransferRequests: async (req, res) => {
     try {
       const status = String(req.query.status || 'pending').trim();
-      if (!['pending', 'approved', 'rejected', 'void'].includes(status)) {
+      if (!['pending', 'approved', 'rejected'].includes(status)) {
         return ResponseHandler.error(res, '无效的资金调拨状态', 'VALIDATION_ERROR', 400);
       }
 
@@ -225,8 +222,8 @@ const bankTransactionController = {
         description: body.description,
         reference_number: body.reference_number,
         transaction_number: body.transaction_number,
-        is_reconciled: false,
-        reconciliation_date: null,
+        is_reconciled: body.is_reconciled !== undefined ? body.is_reconciled : false,
+        reconciliation_date: body.reconciliation_date || null,
         related_party: body.related_party || null,
         category: body.category || null,
         payment_method: body.payment_method || null,
@@ -303,8 +300,8 @@ const bankTransactionController = {
         description: body.description,
         reference_number: body.reference_number,
         transaction_number: body.transaction_number,
-        is_reconciled: false,
-        reconciliation_date: null,
+        is_reconciled: body.is_reconciled !== undefined ? body.is_reconciled : false,
+        reconciliation_date: body.reconciliation_date || null,
         related_party: body.related_party || null,
         category: body.category || null,
         payment_method: body.payment_method || null,
@@ -433,21 +430,6 @@ const bankTransactionController = {
     } catch (error) {
       logger.error('驳回资金调拨失败:', error);
       return sendCashBusinessError(res, error, '驳回资金调拨失败');
-    }
-  },
-
-  voidFundTransfer: async (req, res) => {
-    try {
-      const id = safeParseId(req.params.id, '资金调拨申请ID');
-      const result = await cash.voidApprovedTransfer(
-        id,
-        getAuthenticatedUserId(req),
-        req.body?.reason || req.body?.remark || ''
-      );
-      return ResponseHandler.success(res, result, '资金调拨已作废并冲销凭证');
-    } catch (error) {
-      logger.error('作废资金调拨失败:', error);
-      return sendCashBusinessError(res, error, '作废资金调拨失败');
     }
   },
 

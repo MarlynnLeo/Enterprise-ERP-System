@@ -776,15 +776,13 @@ const rules = {
 }
 
 const totalDebit = computed(() =>
-  round2(entryForm.items.reduce((sum, item) => sum + (Number(item.debitAmount) || 0), 0))
+  entryForm.items.reduce((sum, item) => sum + (Number(item.debitAmount) || 0), 0)
 )
 const totalCredit = computed(() =>
-  round2(entryForm.items.reduce((sum, item) => sum + (Number(item.creditAmount) || 0), 0))
+  entryForm.items.reduce((sum, item) => sum + (Number(item.creditAmount) || 0), 0)
 )
 const isBalanced = computed(
-  () =>
-    Math.round(totalDebit.value * 100) === Math.round(totalCredit.value * 100) &&
-    Math.round(totalDebit.value * 100) > 0
+  () => Math.abs(totalDebit.value - totalCredit.value) < 0.01 && totalDebit.value > 0
 )
 
 function round2(n) {

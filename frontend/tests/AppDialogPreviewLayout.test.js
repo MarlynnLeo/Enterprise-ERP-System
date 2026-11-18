@@ -94,49 +94,4 @@ describe('native preview dialog layout lifecycle', () => {
       else root.style.removeProperty('--font-size-base')
     }
   })
-
-  test('view dialogs keep transparent header and footer backgrounds without white blocks', async () => {
-    const mainStyles = readFileSync(resolve('src/assets/main.css'), 'utf8')
-    const compatStyles = readFileSync(resolve('src/assets/themes/pc/theme-compat.css'), 'utf8')
-    const workspaceStyles = readFileSync(resolve('src/assets/themes/pc/workspace.css'), 'utf8')
-    const stylesheet = document.createElement('style')
-    stylesheet.textContent = `${nativeStyles}\n${mainStyles}\n${dialogStyles}\n${compatStyles}\n${workspaceStyles}`
-    document.head.append(stylesheet)
-    const host = document.createElement('div')
-    document.body.append(host)
-    const root = document.documentElement
-    const prevTheme = root.getAttribute('data-theme')
-    root.setAttribute('data-theme', 'workspace')
-
-    const wrapper = mount(
-      defineComponent({
-        render: () =>
-          h(
-            AppDialog,
-            { modelValue: true, mode: 'view', contentWidth: 'wide', title: '生产计划详情 · 第 1 / 10 条' },
-            {
-              default: () => h('div', '详情内容'),
-              footer: () => h(ElButton, null, () => '关闭')
-            }
-          )
-      }),
-      { attachTo: host, global: { components: { ElDialog, ElButton } } }
-    )
-
-    try {
-      await flushPromises()
-      const dialog = document.querySelector('.el-dialog.app-dialog--view')
-      expect(dialog).not.toBeNull()
-      const headerBg = getComputedStyle(dialog.querySelector('.el-dialog__header')).backgroundColor
-      const footerBg = getComputedStyle(dialog.querySelector('.el-dialog__footer')).backgroundColor
-      expect(['transparent', 'rgba(0, 0, 0, 0)']).toContain(headerBg)
-      expect(['transparent', 'rgba(0, 0, 0, 0)']).toContain(footerBg)
-    } finally {
-      wrapper.unmount()
-      stylesheet.remove()
-      host.remove()
-      if (prevTheme) root.setAttribute('data-theme', prevTheme)
-      else root.removeAttribute('data-theme')
-    }
-  })
 })

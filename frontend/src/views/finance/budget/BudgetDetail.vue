@@ -22,7 +22,7 @@
         <el-descriptions-item label="预算类型">{{ budget.budgetType }}</el-descriptions-item>
         <el-descriptions-item label="部门">{{ budget.departmentName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="状态">
-          <el-tag :type="getStatusType(budget.status)">{{ getStatusText(budget.status) }}</el-tag>
+          <el-tag :type="getStatusType(budget.status)">{{ budget.status }}</el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="开始日期">{{ budget.startDate }}</el-descriptions-item>
         <el-descriptions-item label="结束日期">{{ budget.endDate }}</el-descriptions-item>
@@ -31,8 +31,7 @@
         <el-descriptions-item label="剩余金额">{{ formatAmount(budget.remainingAmount) }}</el-descriptions-item>
         <el-descriptions-item label="执行率">
           <el-progress
-            :percentage="Math.min(100, Math.max(0, calculateExecutionRate()))"
-            :format="() => `${calculateExecutionRate()}%`"
+            :percentage="calculateExecutionRate()"
             :color="getProgressColor(calculateExecutionRate())"
             :stroke-width="12"
           />
@@ -172,36 +171,15 @@ const getProgressColor = (percentage) => {
   return 'var(--color-success)';
 };
 
-const getStatusText = (status) => {
-  const textMap = {
-    draft: '草稿',
-    pending: '待审批',
-    approved: '已审批',
-    executing: '执行中',
-    completed: '已完成',
-    closed: '已关闭',
-    rejected: '已驳回',
-  };
-  return textMap[status] || status || '-';
-};
-
 // 获取状态类型
 const getStatusType = (status) => {
   const typeMap = {
-    draft: 'info',
-    pending: 'warning',
-    approved: 'success',
-    executing: 'primary',
-    completed: 'success',
-    closed: 'info',
-    rejected: 'danger',
     '草稿': 'info',
     '待审批': 'warning',
     '已审批': 'success',
     '执行中': 'primary',
     '已完成': 'success',
-    '已关闭': 'info',
-    '已驳回': 'danger'
+    '已关闭': 'info'
   };
   return typeMap[status] || 'info';
 };

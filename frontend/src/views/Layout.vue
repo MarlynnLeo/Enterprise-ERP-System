@@ -91,7 +91,7 @@
             aria-controls="app-navigation"
             @click="toggleSidebar"
           >
-            <el-icon>
+            <el-icon :size="16">
               <icon-menu />
             </el-icon>
           </button>
@@ -118,7 +118,7 @@
             aria-label="制造协同助手"
             @click="handleToggleAiCopilot"
           >
-            <el-icon><icon-chat-dot-round /></el-icon>
+            <el-icon :size="16"><icon-chat-dot-round /></el-icon>
           </button>
           <el-dropdown trigger="click" :persistent="false">
             <div class="user-info">
@@ -249,6 +249,7 @@ import WorkspaceNavigation from '../components/layout/WorkspaceNavigation.vue'
 import NavigationTabs from '../components/layout/NavigationTabs.vue'
 import DecorativeAvatarFrame from './auth/components/DecorativeAvatarFrame.vue'
 import { usePermissionStore } from '../stores/permissionStore'
+import { isThemePreset } from '../config/themePresets'
 import { userApi } from '../api/user'
 import { useWorkspaceMenus } from '../composables/useWorkspaceMenus'
 import { resolveMenuNavigationState } from '../utils/menuTree'
@@ -283,7 +284,7 @@ const authStore = useAuthStore()
 const languageStore = useLanguageStore()
 const permissionStore = usePermissionStore()
 const themeStore = useThemeStore()
-const isWorkspace = computed(() => themeStore.appearance.preset === 'workspace')
+const isWorkspace = computed(() => isThemePreset(themeStore.appearance.preset))
 const isMobile = ref(window.innerWidth <= 768)
 const sidebarCollapsed = ref(isMobile.value)
 const sidebar = ref(null)

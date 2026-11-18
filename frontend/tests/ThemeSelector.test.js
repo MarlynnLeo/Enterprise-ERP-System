@@ -1,53 +1,111 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { reactive } from 'vue'
+import { defineComponent, reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import ThemeSelector from '@/components/common/ThemeSelector.vue'
+import { THEME_PRESET_LIST } from '@/config/themePresets'
 import { prefetchThemeCss } from '@/utils/themeLoader'
 
-let store, wrapper, auth
+let store
+let wrapper
+
 vi.mock('@/stores/theme', () => ({ useThemeStore: () => store }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/utils/themeLoader', () => ({ prefetchThemeCss: vi.fn() }))
+
+const PopoverStub = defineComponent({
+  name: 'ElPopover',
+  props: ['visible'],
+  emits: ['update:visible'],
+  template: `
+    <div class="popover-stub">
+      <div class="popover-ref" @click="$emit('update:visible', !visible)">
+        <slot name="reference" />
+      </div>
+      <div v-if="visible" class="popover-body">
+        <slot />
+      </div>
+    </div>
+  `
+})
 
 beforeEach(() => {
   vi.clearAllMocks()
-  auth = reactive({ isAuthenticated: true, user: { id: 1 } })
-  store = reactive({ appearance: { preset: 'dark' }, applyPreset: vi.fn() })
+  store = reactive({
+    appearance: { preset: 'workspace', fontSize: 14 },
+    isDark: false,
+    themePresetList: THEME_PRESET_LIST,
+    applyPreset: vi.fn(async (id) => {
+      store.appearance.preset = id
+      store.isDark = id === 'dark'
+      return true
+    }),
+    updateAppearance: vi.fn(async (patch) => {
+      Object.assign(store.appearance, patch)
+      return true
+    }),
+    resetTheme: vi.fn(async () => {
+      store.appearance.preset = 'workspace'
+      store.appearance.fontSize = 14
+      store.isDark = false
+      return true
+    })
+  })
+
   wrapper = mount(ThemeSelector, {
-    global: { stubs: { 'el-icon': { template: '<span><slot /></span>' } } }
+    global: {
+      stubs: {
+        'el-popover': PopoverStub,
+        'el-icon': { template: '<span><slot /></span>' }
+      }
+    }
   })
 })
 
-afterEach(() => wrapper.unmount())
+afterEach(() => wrapper?.unmount())
 
-describe('classic theme status', () => {
-  test('announces the fixed classic theme without a switch or palette menu', () => {
-    const status = wrapper.get('[role="status"]')
-    expect(status.attributes('aria-label')).toBe('当前主题：经典主题')
-    expect(status.attributes('title')).toBe('经典主题')
-    expect(status.text()).toBe('经典主题')
-    expect(wrapper.find('button, [role="button"], [role="menu"], [role="menuitem"], [aria-haspopup]').exists()).toBe(false)
-    expect(wrapper.findComponent({ name: 'ElDropdown' }).exists()).toBe(false)
+describe('ThemeSelector appearance popover', () => {
+  test('renders accessible header trigger button and prefetches alternate presets on hover', async () => {
+    const trigger = wrapper.get('button.theme-selector')
+    expect(trigger.attributes('aria-label')).toBe('外观设置（当前：经典主题 · 14px）')
+    expect(trigger.attributes('aria-haspopup')).toBe('dialog')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+
+    await trigger.trigger('mouseenter')
+    expect(prefetchThemeCss).toHaveBeenCalledWith('kacon')
+    expect(prefetchThemeCss).toHaveBeenCalledWith('dark')
+    expect(prefetchThemeCss).not.toHaveBeenCalledWith('workspace')
   })
 
-  test('does not switch or prefetch themes after pointer or keyboard interaction', async () => {
-    const status = wrapper.get('[role="status"]')
-    await status.trigger('mouseenter')
-    await status.trigger('click')
-    await status.trigger('keydown', { key: 'Enter' })
-    await status.trigger('keydown', { key: ' ' })
-    expect(store.applyPreset).not.toHaveBeenCalled()
-    expect(prefetchThemeCss).not.toHaveBeenCalled()
-  })
+  test('opens popover to switch curated presets and interface font sizes', async () => {
+    await wrapper.get('button.theme-selector').trigger('click')
+    expect(wrapper.get('button.theme-selector').attributes('aria-expanded')).toBe('true')
 
-  test('keeps the fixed status when legacy settings or account state change', async () => {
-    store.appearance.preset = 'premium'
-    auth.isAuthenticated = false
-    auth.user = null
+    const presetButtons = wrapper.findAll('[data-preset]')
+    expect(presetButtons.map((btn) => btn.attributes('data-preset'))).toEqual(['workspace', 'kacon', 'dark'])
+    expect(wrapper.get('[data-preset="workspace"]').attributes('aria-checked')).toBe('true')
+
+    const resetBtn = wrapper.get('.theme-popover__reset')
+    expect(resetBtn.attributes('disabled')).toBeDefined()
+
+    await wrapper.get('[data-preset="dark"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="status"]').text()).toBe('经典主题')
-    expect(wrapper.find('button, [role="menu"]').exists()).toBe(false)
-    expect(store.applyPreset).not.toHaveBeenCalled()
-    expect(prefetchThemeCss).not.toHaveBeenCalled()
+    expect(store.applyPreset).toHaveBeenCalledWith('dark')
+    expect(wrapper.get('button.theme-selector').attributes('aria-label')).toBe('外观设置（当前：深色主题 · 14px）')
+
+    await wrapper.get('[data-font-size="16"]').trigger('click')
+    await flushPromises()
+    expect(store.updateAppearance).toHaveBeenCalledWith({ fontSize: 16 })
+    expect(wrapper.get('.theme-popover__value').text()).toBe('16px')
+    expect(resetBtn.attributes('disabled')).toBeUndefined()
+
+    await resetBtn.trigger('click')
+    await flushPromises()
+    expect(store.resetTheme).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('button.theme-selector').attributes('aria-label')).toBe('外观设置（当前：经典主题 · 14px）')
+  })
+
+  test('normalizes legacy preset names in appearance state to classic label', async () => {
+    store.appearance.preset = 'premium'
+    await flushPromises()
+    expect(wrapper.get('button.theme-selector').text()).toBe('经典主题')
   })
 })

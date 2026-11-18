@@ -6,8 +6,10 @@
 /* 基础令牌：间距、圆角、动画、工具类 */
 @import './themes/_base.css';
 
-/* 暂时仅启用经典主题；其他主题文件保留，不进入运行时样式。 */
+/* 精选启用主题（经典浅色 / KACON 品牌绿 / 深色石板） */
 @import './themes/workspace.css';
+@import './themes/kacon.css';
+@import './themes/dark.css';
 @import './themes/_vant.css';
 
 :root {
@@ -69,7 +71,7 @@ html {
 }
 
 html.dark {
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 :where(a, input, textarea, select, [tabindex]):focus-visible {

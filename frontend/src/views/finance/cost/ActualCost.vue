@@ -101,28 +101,28 @@
     >
       <div v-if="currentDetail">
         <el-descriptions :column="3" border>
-          <el-descriptions-item label="生产订单号">{{ currentDetail.orderNumber ?? currentDetail.order_number }}</el-descriptions-item>
-          <el-descriptions-item label="产品编码">{{ currentDetail.productCode ?? currentDetail.product_code }}</el-descriptions-item>
-          <el-descriptions-item label="产品名称">{{ currentDetail.productName ?? currentDetail.product_name }}</el-descriptions-item>
+          <el-descriptions-item label="生产订单号">{{ currentDetail.orderNumber }}</el-descriptions-item>
+          <el-descriptions-item label="产品编码">{{ currentDetail.productCode }}</el-descriptions-item>
+          <el-descriptions-item label="产品名称">{{ currentDetail.productName }}</el-descriptions-item>
           <el-descriptions-item label="生产数量">{{ currentDetail.quantity }}</el-descriptions-item>
-          <el-descriptions-item label="完工日期">{{ currentDetail.completionDate ?? currentDetail.completion_date }}</el-descriptions-item>
-          <el-descriptions-item label="成本核算方法">{{ getCostingMethodText(currentDetail.costingMethod ?? currentDetail.costing_method) }}</el-descriptions-item>
-          <el-descriptions-item label="材料成本">{{ formatCurrency(currentDetail.materialCost ?? currentDetail.material_cost) }}</el-descriptions-item>
-          <el-descriptions-item label="人工成本">{{ formatCurrency(currentDetail.laborCost ?? currentDetail.labor_cost) }}</el-descriptions-item>
-          <el-descriptions-item label="制造费用">{{ formatCurrency(currentDetail.overheadCost ?? currentDetail.overhead_cost) }}</el-descriptions-item>
+          <el-descriptions-item label="完工日期">{{ currentDetail.completion_date }}</el-descriptions-item>
+          <el-descriptions-item label="成本核算方法">{{ getCostingMethodText(currentDetail.costing_method) }}</el-descriptions-item>
+          <el-descriptions-item label="材料成本">{{ formatCurrency(currentDetail.material_cost) }}</el-descriptions-item>
+          <el-descriptions-item label="人工成本">{{ formatCurrency(currentDetail.labor_cost) }}</el-descriptions-item>
+          <el-descriptions-item label="制造费用">{{ formatCurrency(currentDetail.overhead_cost) }}</el-descriptions-item>
           <el-descriptions-item label="总成本" :span="2">
             <span style="font-size: 18px; font-weight: bold; color: var(--color-primary);">
-              {{ formatCurrency(currentDetail.totalCost ?? currentDetail.total_cost) }}
+              {{ formatCurrency(currentDetail.total_cost) }}
             </span>
           </el-descriptions-item>
-          <el-descriptions-item label="单位成本">{{ formatCurrency(currentDetail.unitCost ?? currentDetail.unit_cost) }}</el-descriptions-item>
+          <el-descriptions-item label="单位成本">{{ formatCurrency(currentDetail.unit_cost) }}</el-descriptions-item>
         </el-descriptions>
 
         <el-divider>成本明细</el-divider>
 
         <el-tabs v-model="activeTab">
           <el-tab-pane label="材料消耗明细" name="material">
-            <el-table :data="currentDetail.materialDetails || []" border size="small" max-height="300">
+            <el-table :data="currentDetail.material_details" border size="small" max-height="300">
               <el-table-column prop="materialCode" label="物料编码" width="100"></el-table-column>
               <el-table-column prop="materialName" label="物料名称" width="170"></el-table-column>
               <el-table-column prop="quantity" label="消耗数量" width="100"></el-table-column>
@@ -135,7 +135,7 @@
             </el-table>
           </el-tab-pane>
           <el-tab-pane label="人工工时明细" name="labor">
-            <el-table :data="currentDetail.laborDetails || []" border size="small" max-height="300">
+            <el-table :data="currentDetail.labor_details" border size="small" max-height="300">
               <el-table-column prop="workstation" label="工作中心" width="200"></el-table-column>
               <el-table-column prop="operator" label="操作员" width="120"></el-table-column>
               <el-table-column prop="workHours" label="工时(小时)" width="125"></el-table-column>
@@ -145,7 +145,7 @@
             </el-table>
           </el-tab-pane>
           <el-tab-pane label="制造费用明细" name="overhead">
-            <el-table :data="currentDetail.overheadDetails || []" border size="small" max-height="300" empty-text="暂无制造费用分摊明细">
+            <el-table :data="currentDetail.overhead_details || []" border size="small" max-height="300" empty-text="暂无制造费用分摊明细">
               <el-table-column prop="ruleName" label="分摊规则" min-width="180"></el-table-column>
               <el-table-column prop="allocationBase" label="分摊基础" width="120"></el-table-column>
               <el-table-column prop="rate" label="分摊率" width="100"></el-table-column>
@@ -163,7 +163,7 @@
           </el-tab-pane>
 
           <el-tab-pane label="财务凭证" name="vouchers">
-            <el-table :data="currentDetail.relatedVouchers || []" border size="small" max-height="300" empty-text="暂无关联凭证">
+            <el-table :data="currentDetail.related_vouchers" border size="small" max-height="300" empty-text="暂无关联凭证">
               <el-table-column prop="documentNumber" label="凭证号" width="120"></el-table-column>
               <el-table-column prop="entryDate" label="会计日期" width="108">
                  <template #default="scope">

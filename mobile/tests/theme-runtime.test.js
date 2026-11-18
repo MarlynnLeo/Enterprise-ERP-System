@@ -72,12 +72,36 @@ describe('mobile theme runtime', () => {
     expect(api.post).toHaveBeenCalledWith('/auth/theme', {
       preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 14
     }, { signal: expect.any(AbortSignal) })
-    expect(theme.availableThemes.value.map(preset => preset.name)).toEqual(['workspace'])
+    expect(theme.availableThemes.value.map(preset => preset.name)).toEqual(['workspace', 'kacon', 'dark'])
     expect(theme.isDark.value).toBe(false)
     expect(document.documentElement.style.colorScheme).toBe('light')
   })
 
-  test.each(['kacon', 'dark', 'tech', 'premium', 'nature', 'default', 'business', 'professional', 'vibrant'])('migrates inactive cached %s before displaying the app', preset => {
+  test('switches between workspace, kacon and dark themes with matching DOM classes and color scheme', async () => {
+    const theme = themeModule.useTheme()
+    expect(await theme.setTheme('dark')).toBe(true)
+    expect(theme.isDark.value).toBe(true)
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(document.documentElement.classList.contains('van-theme-dark')).toBe(true)
+    expect(document.documentElement.classList.contains('van-theme-light')).toBe(false)
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#60A5FA')
+
+    expect(await theme.setTheme('kacon', { settings: { fontSize: 16 } })).toBe(true)
+    expect(theme.isDark.value).toBe(false)
+    expect(document.documentElement.dataset.theme).toBe('kacon')
+    expect(document.documentElement.classList.contains('van-theme-light')).toBe(true)
+    expect(document.documentElement.style.colorScheme).toBe('light')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#15803D')
+    expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('16px')
+
+    expect(await theme.resetTheme()).toBe(true)
+    expect(theme.currentThemeName.value).toBe('workspace')
+    expect(theme.fontSize.value).toBe(14)
+  })
+
+  test.each(['tech', 'premium', 'nature', 'default', 'business', 'professional', 'vibrant'])('migrates inactive cached %s before displaying the app', preset => {
     localStorage.setItem('theme_settings', JSON.stringify({ preset, theme: 'dark', primaryColor: '#FF0000', fontSize: 16 }))
     document.documentElement.classList.add('dark', 'van-theme-dark')
     themeModule.initTheme()
@@ -180,7 +204,7 @@ describe('mobile theme runtime', () => {
     expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('14px')
   })
 
-  test.each(['default', 'tech', 'business', 'vibrant', 'nature', 'dark', 'premium', 'professional', 'kacon', 'constructor', 'unknown', ['workspace']])('does not switch or save an unregistered selection %p', async (preset) => {
+  test.each(['default', 'tech', 'business', 'vibrant', 'nature', 'premium', 'professional', 'constructor', 'unknown', ['workspace']])('does not switch or save an unregistered selection %p', async (preset) => {
     await themeModule.useTheme().setTheme('workspace', { syncServer: false })
     expect(await themeModule.useTheme().setTheme(preset)).toBe(false)
     expect(themeModule.useTheme().currentThemeName.value).toBe('workspace')

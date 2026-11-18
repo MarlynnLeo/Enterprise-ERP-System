@@ -109,8 +109,8 @@
   --erp-table-fixed-current-bg: #EFF6FF;
   --erp-table-fixed-striped-bg: #FAFCFF;
   --theme-dialog-radius: var(--radius-lg);
-  --theme-dialog-header-bg: transparent;
-  --theme-dialog-footer-bg: transparent;
+  --theme-dialog-header-bg: var(--color-bg-base);
+  --theme-dialog-footer-bg: #F8FAFC;
   --theme-dialog-shadow: none;
 
   --theme-feature-card-bg: var(--color-bg-base);
@@ -806,17 +806,22 @@
 /* 按钮 */
 :root[data-theme="workspace"] .el-button {
   --el-button-size: var(--el-component-size);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-weight: 500;
 }
 
 :root[data-theme="workspace"] .el-button:not(.is-link) {
   height: var(--el-button-size);
-  padding: 0 12px;
+  padding: 0 14px;
 }
 
 :root[data-theme="workspace"] .el-button--small {
   --el-button-size: var(--el-component-size-small);
+  font-size: var(--font-size-xs);
+}
+
+:root[data-theme="workspace"] .el-button--small:not(.is-link) {
+  padding: 0 10px;
 }
 
 :root[data-theme="workspace"] .el-button--large {
@@ -980,7 +985,6 @@
 :root[data-theme="workspace"] .el-dialog .el-dialog__header {
   padding: 16px 48px 16px 20px !important;
   border-bottom: 1px solid var(--color-border-light);
-  background: transparent !important;
 }
 :root[data-theme="workspace"] .el-dialog .el-dialog__title {
   font-size: var(--font-size-lg);
@@ -999,7 +1003,7 @@
 :root[data-theme="workspace"] .el-dialog .el-dialog__footer {
   padding: 12px 20px !important;
   border-top: 1px solid var(--color-border-light);
-  background: transparent !important;
+  background: var(--color-bg-light);
 }
 :root[data-theme="workspace"] .el-dialog .el-form-item { margin-bottom: 16px; }
 /* 提示参与字段布局，放大字号或换行时会自动留出空间，不覆盖下一字段。 */

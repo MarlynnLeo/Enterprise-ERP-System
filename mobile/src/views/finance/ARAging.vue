@@ -33,11 +33,8 @@
       icon: 'chart-trending-o',
       details: [
         { label: '应收总额', field: 'totalAmount', format: 'money', prefix: '¥' },
-        { label: '未逾期', field: 'currentAmount', format: 'money', prefix: '¥' },
-        { label: '1-30天', field: 'within30Days', format: 'money', prefix: '¥' },
-        { label: '31-60天', field: 'within60Days', format: 'money', prefix: '¥' },
-        { label: '61-90天', field: 'within90Days', format: 'money', prefix: '¥' },
-        { label: '90天以上', field: 'over90Days', format: 'money', prefix: '¥' }
+        { label: '30天内', field: 'within30Days', format: 'money', prefix: '¥' },
+        { label: '当前', field: 'currentAmount', format: 'money', prefix: '¥' }
       ]
     }
   }))

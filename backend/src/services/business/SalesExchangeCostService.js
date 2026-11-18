@@ -20,37 +20,16 @@ class SalesExchangeCostService {
     );
     if (!shipments.length) return new Map();
     const numbers = [...new Set(shipments.map((row) => row.outbound_no))];
-    let ledgers;
-    try {
-      [ledgers] = await connection.query(
-        `SELECT l.reference_no, l.material_id, p.source_line_key,
-                SUM(ABS(l.quantity)) AS quantity,
-                SUM(COALESCE(ABS(l.total_value), ABS(l.quantity) * l.unit_cost) - COALESCE(va.value_delta, 0)) AS total_value,
-                SUM(CASE WHEN COALESCE(ABS(l.total_value), ABS(l.quantity) * l.unit_cost, 0) - COALESCE(va.value_delta, 0) <= 0 THEN 1 ELSE 0 END) AS missing_cost
-           FROM inventory_ledger l
-           LEFT JOIN inventory_posting_lines p ON p.id = l.posting_line_id
-           LEFT JOIN (
-             SELECT ledger_id, SUM(value_delta) AS value_delta
-             FROM inventory_valuation_adjustments
-             GROUP BY ledger_id
-           ) va ON va.ledger_id = l.id
-          WHERE l.reference_type = 'sales_outbound' AND l.reference_no IN (?) AND l.quantity < 0
-          GROUP BY l.reference_no, l.material_id, p.source_line_key`,
-        [numbers]
-      );
-    } catch (err) {
-      if (!/inventory_valuation_adjustments/i.test(err?.message || '')) throw err;
-      [ledgers] = await connection.query(
-        `SELECT l.reference_no, l.material_id, p.source_line_key,
-                SUM(ABS(l.quantity)) AS quantity,
-                SUM(COALESCE(ABS(l.total_value), ABS(l.quantity) * l.unit_cost)) AS total_value,
-                SUM(CASE WHEN COALESCE(ABS(l.total_value), ABS(l.quantity) * l.unit_cost, 0) <= 0 THEN 1 ELSE 0 END) AS missing_cost
-           FROM inventory_ledger l LEFT JOIN inventory_posting_lines p ON p.id = l.posting_line_id
-          WHERE l.reference_type = 'sales_outbound' AND l.reference_no IN (?) AND l.quantity < 0
-          GROUP BY l.reference_no, l.material_id, p.source_line_key`,
-        [numbers]
-      );
-    }
+    const [ledgers] = await connection.query(
+      `SELECT l.reference_no, l.material_id, p.source_line_key,
+              SUM(ABS(l.quantity)) AS quantity,
+              SUM(COALESCE(ABS(l.total_value), ABS(l.quantity) * l.unit_cost)) AS total_value,
+              SUM(CASE WHEN COALESCE(ABS(l.total_value), ABS(l.quantity) * l.unit_cost, 0) <= 0 THEN 1 ELSE 0 END) AS missing_cost
+         FROM inventory_ledger l LEFT JOIN inventory_posting_lines p ON p.id = l.posting_line_id
+        WHERE l.reference_type = 'sales_outbound' AND l.reference_no IN (?) AND l.quantity < 0
+        GROUP BY l.reference_no, l.material_id, p.source_line_key`,
+      [numbers]
+    );
     const selectedQuantities = new Map();
     for (const shipment of shipments) {
       const key = `${shipment.outbound_no}:${shipment.product_id}`;

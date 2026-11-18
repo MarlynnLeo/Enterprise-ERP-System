@@ -65,9 +65,16 @@ describe('theme system', () => {
     expect(contrastRatio(token[1], preset.primaryColor)).toBeGreaterThanOrEqual(4.5)
   })
 
-  test.each(ALL_THEME_PRESET_LIST)('normalizes persisted $id to classic and preserves the chosen font', ({ id }) => {
-    expect(normalizeThemeAppearance({ preset: id, theme: 'dark', primaryColor: '#123456', fontSize: 16 }))
-      .toEqual({ ...DEFAULT_THEME_SETTINGS, fontSize: 16 })
+  test.each(ALL_THEME_PRESET_LIST)('normalizes persisted $id to enabled palette and preserves the chosen font', (preset) => {
+    const enabled = ['workspace', 'kacon', 'dark'].includes(preset.id)
+    expect(normalizeThemeAppearance({ preset: preset.id, theme: 'dark', primaryColor: '#123456', fontSize: 16 }))
+      .toEqual({
+        ...DEFAULT_THEME_SETTINGS,
+        theme: enabled ? preset.mode : DEFAULT_THEME_SETTINGS.theme,
+        preset: enabled ? preset.id : DEFAULT_THEME_SETTINGS.preset,
+        primaryColor: enabled ? preset.primaryColor : DEFAULT_THEME_SETTINGS.primaryColor,
+        fontSize: 16
+      })
   })
 
   test('contrast helper supports light and dark custom colors', () => {

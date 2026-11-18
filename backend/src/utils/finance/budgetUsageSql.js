@@ -20,14 +20,10 @@ function budgetDetailActualAmountSql({
   detailAlias = 'bd',
   costCenterAlias = 'cc_budget',
   excludeEntryId = null,
-  startDateExpr = null,
-  endDateExpr = null,
 } = {}) {
   const excludedId = Number(excludeEntryId);
   const excludeCurrentEntry =
     Number.isSafeInteger(excludedId) && excludedId > 0 ? `AND ge.id <> ${excludedId}` : '';
-  const startExpr = startDateExpr || `${budgetAlias}.start_date`;
-  const endExpr = endDateExpr || `${budgetAlias}.end_date`;
   return `COALESCE(
             (
               SELECT SUM(COALESCE(gei.debit_amount, 0) - COALESCE(gei.credit_amount, 0))
@@ -36,10 +32,9 @@ function budgetDetailActualAmountSql({
               LEFT JOIN cost_centers ${costCenterAlias} ON ${costCenterAlias}.id = gei.cost_center_id
               WHERE gei.account_id = ${detailAlias}.account_id
                 ${excludeCurrentEntry}
-                AND ge.entry_date BETWEEN ${startExpr} AND ${endExpr}
+                AND ge.entry_date BETWEEN ${budgetAlias}.start_date AND ${budgetAlias}.end_date
                 AND ge.is_posted = 1
                 AND COALESCE(ge.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer')
-                AND COALESCE(ge.document_type, '') NOT IN ('损益结转', '年度结转')
                 AND ${budgetDepartmentPredicate(budgetAlias, detailAlias, costCenterAlias)}
             ), 0
           )`;
@@ -61,7 +56,6 @@ function budgetTotalActualAmountSql({
                 AND ge.entry_date BETWEEN ${budgetAlias}.start_date AND ${budgetAlias}.end_date
                 AND ge.is_posted = 1
                 AND COALESCE(ge.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer')
-                AND COALESCE(ge.document_type, '') NOT IN ('损益结转', '年度结转')
                 AND ${budgetDepartmentPredicate(budgetAlias, detailAlias, costCenterAlias)}
             ), 0
           )`;

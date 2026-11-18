@@ -34,12 +34,19 @@ const normalizeFontSize = (value) => {
   return Number.isFinite(size) ? Math.min(18, Math.max(12, Math.round(size))) : DEFAULT_FONT_SIZE
 }
 
-const buildThemeSettings = (_themeName, sourceSettings = {}) => {
+const buildThemeSettings = (themeName, sourceSettings = {}) => {
   const source = sourceSettings && typeof sourceSettings === 'object' && !Array.isArray(sourceSettings) ? sourceSettings : {}
+  const hasExplicitPreset = typeof source.preset === 'string' && source.preset.trim() !== ''
+  const resolvedName = isThemeName(themeName)
+    ? themeName
+    : hasExplicitPreset
+      ? (isThemeName(source.preset) ? source.preset : defaultThemeName)
+      : (isThemeName(source.theme) ? source.theme : defaultThemeName)
+  const preset = getTheme(resolvedName)
   return {
-    theme: 'light',
-    preset: defaultThemeName,
-    primaryColor: '#2563EB',
+    theme: preset.isDark ? 'dark' : 'light',
+    preset: preset.name,
+    primaryColor: preset.preview.primary.toUpperCase(),
     fontSize: normalizeFontSize(source.fontSize)
   }
 }
@@ -96,19 +103,23 @@ const paletteSourcesMatch = (first, second) => first.inline === second.inline
 const applyThemeToDOM = (settings) => {
   if (typeof document === 'undefined') return
   const root = document.documentElement
-  const paletteKey = `${settings.preset}:${settings.primaryColor}`
+  const isDark = settings.theme === 'dark'
+  const activeClasses = isDark ? ['dark', 'van-theme-dark'] : ['light', 'van-theme-light']
+  const inactiveClasses = isDark ? ['light', 'van-theme-light'] : ['dark', 'van-theme-dark']
+  const paletteKey = `${settings.preset}:${settings.primaryColor}:${settings.theme}`
   const paletteChanged = root !== appliedPalette?.root || paletteKey !== appliedPalette?.key
     || root.getAttribute('data-theme') !== settings.preset
-    || root.classList.contains('dark') || root.classList.contains('van-theme-dark')
+    || inactiveClasses.some((name) => root.classList.contains(name))
+    || activeClasses.some((name) => !root.classList.contains(name))
 
   if (root.getAttribute('data-theme') !== settings.preset) root.setAttribute('data-theme', settings.preset)
-  for (const name of ['dark', 'van-theme-dark']) {
+  for (const name of inactiveClasses) {
     if (root.classList.contains(name)) root.classList.remove(name)
   }
-  for (const name of ['light', 'van-theme-light']) {
+  for (const name of activeClasses) {
     if (!root.classList.contains(name)) root.classList.add(name)
   }
-  syncStyleProperty(root.style, 'color-scheme', 'light')
+  syncStyleProperty(root.style, 'color-scheme', isDark ? 'dark' : 'light')
   const themeColorMeta = document.querySelector('meta[name="theme-color"]')
   if (themeColorMeta && themeColorMeta.getAttribute('content') !== settings.primaryColor) {
     themeColorMeta.setAttribute('content', settings.primaryColor)
@@ -164,12 +175,32 @@ export const useTheme = () => {
     }
   }
 
+  const setFontSize = (fontSize, options = {}) => {
+    return setTheme(currentSettings.value.preset, {
+      ...options,
+      settings: {
+        ...options.settings,
+        fontSize
+      }
+    })
+  }
+
+  const resetTheme = (options = {}) => {
+    return setTheme(defaultThemeName, {
+      ...options,
+      settings: { fontSize: DEFAULT_FONT_SIZE }
+    })
+  }
+
   return {
     currentTheme: computed(() => getTheme(currentThemeName.value)),
     currentThemeName,
+    fontSize: computed(() => currentSettings.value.fontSize),
     availableThemes: computed(() => themes),
     isDark: computed(() => currentSettings.value.theme === 'dark'),
-    setTheme
+    setTheme,
+    setFontSize,
+    resetTheme
   }
 }
 
@@ -192,7 +223,9 @@ export const loadThemeFromServer = async () => {
     const response = await api.get('/auth/theme', { signal })
     if (!isCurrent()) return false
     const serverSettings = extractApiData(response, {})
-    const preset = isThemeName(serverSettings?.preset) ? serverSettings.preset
+    const hasExplicitPreset = typeof serverSettings?.preset === 'string' && serverSettings.preset.trim() !== ''
+    const preset = hasExplicitPreset
+      ? (isThemeName(serverSettings.preset) ? serverSettings.preset : defaultThemeName)
       : (isThemeName(serverSettings?.theme) ? serverSettings.theme : defaultThemeName)
     await useTheme().setTheme(preset, { syncServer: false, settings: serverSettings })
     return true

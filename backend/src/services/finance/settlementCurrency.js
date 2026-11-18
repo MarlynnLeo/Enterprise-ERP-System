@@ -64,15 +64,9 @@ function allocateBaseSettlement({ invoice, originalBase, previous = [], cashAmou
     throw new BusinessError('发票历史核销与原币/本位币记录不一致，不能继续核销');
   }
   const cumulative = paid.plus(cash);
-  const isFinalSettlement = cumulative.eq(total);
-  const base = (isFinalSettlement ? book : round(cumulative.times(rate))).minus(previousBase);
+  const base = (cumulative.eq(total) ? book : round(cumulative.times(rate))).minus(previousBase);
   const adjustment = base.minus(round(cash.times(rate)));
-  const maxAllowedAdjustment = isFinalSettlement ? '0.05' : '0.01';
-  if (
-    base.lte(0) ||
-    base.gt(book.minus(previousBase)) ||
-    adjustment.abs().gt(maxAllowedAdjustment)
-  ) {
+  if (base.lte(0) || base.gt(book.minus(previousBase)) || adjustment.abs().gt('0.01')) {
     throw new BusinessError('美元部分核销的本位币尾差无法可靠分配，请核对历史核销记录');
   }
   return { baseAmount: base.toFixed(2), roundingAdjustment: adjustment.toFixed(2) };

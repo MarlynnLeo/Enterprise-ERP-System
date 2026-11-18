@@ -1,15 +1,13 @@
 /**
- * PC端 - 深色主题
- * @description 护眼的深色主题样式
- * @date 2025-10-27
- * @version 2.1.0
- * @优化内容 统一CSS变量命名、优化深色模式对比度、增强可读性
+ * PC端 - 深色石板主题（Unslop Graphite/Ink 低亮度表面 + 纯色单点强调）
  */
 
 :root[data-theme="dark"] {
-  /* ==================== 颜色系统 ==================== */
+  --module-section-gap: 12px;
+  --module-panel-padding: 16px;
+  color-scheme: dark;
 
-  /* 主色系 - 蓝色系（深色模式优化） */
+  /* ==================== 颜色系统 ==================== */
   --color-primary: #60A5FA;
   --color-primary-light-3: #4B7BC0;
   --color-primary-light-5: #3D6090;
@@ -17,128 +15,138 @@
   --color-primary-light-8: #283B4D;
   --color-primary-light-9: #213040;
   --color-primary-dark-2: #2563EB;
+  --color-primary-active: #2563EB;
+  --color-on-primary: #000000;
 
-  /* 功能色（深色模式优化） */
+  /* 功能色（仅业务状态与提示） */
   --color-success: #4ADE80;
-  /* light 用半透明，避免深色底上大块浅色块 */
   --color-success-light: rgba(74, 222, 128, 0.14);
   --color-success-dark: #16A34A;
+  --color-success-gradient-end: #16A34A;
+
   --color-warning: #FBBF24;
   --color-warning-light: rgba(251, 191, 36, 0.14);
   --color-warning-dark: #D97706;
+  --color-warning-gradient-end: #D97706;
+
   --color-danger: #F87171;
   --color-danger-light: rgba(248, 113, 113, 0.14);
   --color-danger-dark: #DC2626;
+  --color-danger-hover: #FCA5A5;
+  --color-danger-gradient-end: #DC2626;
+
   --color-info: #94A3B8;
   --color-info-light: rgba(148, 163, 184, 0.14);
   --color-info-dark: #64748B;
-
-  /* 文本颜色 - 5个层级（深色模式优化对比度） */
-  --color-text-primary: #E5EAF3;      /* 主要文字 */
-  --color-text-regular: #CFD3DC;      /* 常规文字 */
-  --color-text-secondary: #A3A6AD;    /* 次要文字 */
-  --color-text-placeholder: #A3A6AD;  /* 占位文字 */
-  --color-text-disabled: #6C6E72;     /* 禁用文字 */
-
-  /* 边框颜色 - 4个层级 */
-  --color-border-darker: #5A5B5E;     /* 深边框 */
-  --color-border-dark: #4F5052;       /* 较深边框 */
-  --color-border-base: #4C4D4F;       /* 基础边框 */
-  --color-border-light: #414243;      /* 浅边框 */
-  --color-border-lighter: #363637;    /* 更浅边框 */
-  --color-border-extra-light: #2B2B2C;/* 超浅边框 */
-
-  /* 背景颜色 - 多层级（深色模式优化） */
-  --color-bg-base: #1A1A1A;           /* 基础背景（稍微提亮） */
-  --color-bg-page: #141414;           /* 页面背景 */
-  --color-bg-overlay: rgba(0, 0, 0, 0.7); /* 遮罩层 */
-  --color-bg-hover: #252525;          /* 悬停背景 */
-  --color-bg-light: #202020;          /* 浅色背景 */
-  --color-bg-section: #1E1E1E;        /* 区块/卡片背景 */
-
-  /* 辅助语义色 */
-  --color-text-muted: #A3A6AD;
-  --color-primary-active: #2563EB;
-  --color-success-gradient-end: #16A34A;
-  --color-warning-gradient-end: #D97706;
-  --color-danger-gradient-end: #DC2626;
-  --color-danger-hover: #FCA5A5;
   --color-info-gradient-end: #64748B;
-  --color-on-primary: #000000;
 
-  /* 侧栏 shell（菜单交互走 theme-components） */
-  --shell-sidebar-bg: var(--color-bg-page);
-  --shell-border: var(--color-border-extra-light);
+  --ds-indigo: var(--color-primary);
+  --ds-cyan: var(--color-primary);
+  --ds-teal: var(--color-primary);
+  --ds-purple: var(--color-primary);
+  --ds-pink: var(--color-primary);
+
+  /* 文本颜色（深色表面高对比） */
+  --color-text-primary: #E5EAF3;
+  --color-text-regular: #CFD3DC;
+  --color-text-secondary: #A3A6AD;
+  --color-text-placeholder: #A3A6AD;
+  --color-text-muted: #A3A6AD;
+  --color-text-disabled: #6C6E72;
+
+  /* 细描边 */
+  --color-border-darker: #5A5B5E;
+  --color-border-dark: #4F5052;
+  --color-border-base: #2C3038;
+  --color-border-light: #242830;
+  --color-border-lighter: #1F232A;
+  --color-border-extra-light: #1A1D24;
+  --color-border: var(--color-border-base);
+
+  /* 表面步进（无发光、靠表面层级与细线区分深度） */
+  --color-bg-page: #121418;
+  --color-bg-base: #181B20;
+  --color-bg-section: #1F232B;
+  --color-bg-light: #1D2028;
+  --color-bg-hover: #252A34;
+  --color-bg-overlay: rgba(0, 0, 0, 0.72);
+
+  /* 外壳与双栏导航 Token */
+  --shell-sidebar-bg: var(--color-bg-base);
+  --shell-border: var(--color-border-base);
   --shell-sidebar-text: var(--color-text-primary);
-  --shell-sidebar-text-muted: var(--color-text-regular);
+  --shell-sidebar-text-muted: var(--color-text-secondary);
   --shell-sidebar-title: var(--color-text-primary);
-  --shell-sidebar-hover-bg: color-mix(in srgb, var(--color-primary) 10%, transparent);
-  --shell-sidebar-active-bg: color-mix(in srgb, var(--color-primary) 15%, transparent);
+  --shell-sidebar-hover-bg: var(--color-bg-hover);
+  --shell-sidebar-active-bg: var(--color-primary-light-9);
   --shell-sidebar-active-text: var(--color-primary);
   --shell-sidebar-accent: var(--color-primary);
-  --shell-sidebar-indicator-width: 3px;
-  --shell-header-bg: var(--color-bg-page);
+  --shell-sidebar-indicator-width: 0px;
+  --shell-sidebar-active-shadow: none;
+  --shell-header-bg: var(--color-bg-base);
+  --shell-accent: var(--color-primary);
+  --shell-control-hover-bg: var(--color-bg-hover);
+  --shell-control-border: var(--color-border-base);
+  --shell-radius-md: var(--radius-sm);
+  --workspace-rail-bg: #111317;
+  --workspace-rail-text: #A3A6AD;
+  --workspace-floating-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 
-  /* ========== 间距系统 ========== */
+  /* 4px 间距栅格 */
   --spacing-xs: 4px;
   --spacing-sm: 8px;
-  --spacing-md: 16px;
-  --spacing-lg: 24px;
-  --spacing-xl: 32px;
-  --spacing-xxl: 48px;
+  --spacing-md: 12px;
+  --spacing-lg: 16px;
+  --spacing-xl: 20px;
+  --spacing-xxl: 24px;
 
-  /* ========== 字体系统 ========== */
+  /* 字体层级随用户字号缩放 */
   --font-family-base: var(--font-ui);
+  --font-family-display: var(--font-ui);
   --font-family-chinese: var(--font-ui);
-  --font-family-mono: var(--font-ui);
+  --font-family-mono: var(--font-mono);
 
-  --font-size-xs: 12px;
-  --font-size-sm: 14px;
+  --font-size-xs: max(12px, calc(var(--font-size-base) - 2px));
+  --font-size-sm: max(12px, calc(var(--font-size-base) - 1px));
   --font-size-base: 14px;
-  --font-size-md: 14px;
-  --font-size-lg: 18px;
-  --font-size-xl: 20px;
-  --font-size-xxl: 24px;
+  --font-size-md: var(--font-size-base);
+  --font-size-lg: calc(var(--font-size-base) + 2px);
+  --font-size-xl: calc(var(--font-size-base) + 4px);
+  --font-size-xxl: calc(var(--font-size-base) + 6px);
 
   --font-weight-normal: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
-  --font-weight-bold: 700;
-
+  --font-weight-bold: 600;
   --line-height-base: 1.5;
-  --line-height-heading: 1.2;
+  --line-height-heading: 1.3;
 
-  /* ========== 圆角系统 ========== */
-  --radius-sm: 4px;
+  /* 嵌套圆角体系 */
+  --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-round: 999px;
 
-  /* ========== 阴影系统（深色模式优化） ========== */
-  --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.4);
-  --shadow-base: 0 2px 8px rgba(0, 0, 0, 0.5);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.6);
-  --shadow-lg: 0 8px 20px rgba(0, 0, 0, 0.7);
-  --shadow-xl: 0 12px 32px rgba(0, 0, 0, 0.8);
+  /* 深色表面无投影无发光，依靠表面色阶与细描边 */
+  --shadow-sm: none;
+  --shadow-base: none;
+  --shadow-md: none;
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --shadow-xl: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --shadow-card: none;
+  --shadow-card-hover: none;
+  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-glow-primary: none;
+  --shadow-glow-success: none;
+  --shadow-glow-warning: none;
+  --shadow-glow-danger: none;
 
-  /* 特殊阴影效果 */
-  --shadow-card: 0 2px 12px 0 rgba(0, 0, 0, 0.5);
-  --shadow-card-hover: 0 4px 16px 0 rgba(0, 0, 0, 0.6);
-  --shadow-inset: inset 0 2px 4px rgba(0, 0, 0, 0.3);
-
-  /* 深色模式特有：发光效果 */
-  --shadow-glow-primary: 0 0 20px rgba(96, 165, 250, 0.3);
-  --shadow-glow-success: 0 0 20px rgba(74, 222, 128, 0.3);
-  --shadow-glow-warning: 0 0 20px rgba(251, 191, 36, 0.3);
-  --shadow-glow-danger: 0 0 20px rgba(248, 113, 113, 0.3);
-
-  /* ========== 过渡系统（统一动画时长） ========== */
+  /* 统一动效曲线 */
   --transition-fast: 0.15s;
-  --transition-base: 0.3s;
-  --transition-slow: 0.45s;
-  --transition-timing: cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-base: 0.2s;
+  --transition-slow: 0.3s;
+  --transition-timing: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* ========== Z-index系统 ========== */
   --z-index-dropdown: 1000;
   --z-index-sticky: 1020;
   --z-index-fixed: 1030;
@@ -147,80 +155,101 @@
   --z-index-popover: 1060;
   --z-index-tooltip: 1070;
 
-  /* 外壳 Header & Control Tokens */
-  --shell-accent: #60A5FA;
-  --shell-control-hover-bg: #262B36;
-  --shell-control-border: #363C4E;
-  --shell-radius-md: 4px;
+  /* Element Plus 控件与表格语义 Tokens */
+  --el-color-error: var(--color-danger);
+  --el-border-radius-base: var(--radius-sm);
+  --el-border-radius-small: var(--radius-sm);
+  --theme-input-radius: var(--radius-sm);
+  --el-component-size: max(32px, calc(var(--font-size-base) + 18px));
+  --el-component-size-large: max(36px, calc(var(--font-size-base) + 22px));
+  --el-component-size-small: max(28px, calc(var(--font-size-base) + 12px));
+  --stat-card-radius: var(--radius-md);
+  --stat-card-icon-size: 0px;
+  --el-disabled-bg-color: var(--color-bg-light);
+  --el-disabled-text-color: var(--color-text-disabled);
+  --el-disabled-border-color: var(--color-border-light);
 
-  /* 表格与弹窗语义 Tokens */
-  --theme-dialog-radius: 4px;
-  --theme-dialog-footer-bg: #181B22;
+  --theme-dialog-radius: var(--radius-lg);
+  --theme-dialog-header-bg: var(--color-bg-base);
+  --theme-dialog-footer-bg: var(--color-bg-page);
+  --theme-dialog-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
 
-  /* 特征卡片 Feature Card Tokens */
-  --theme-feature-card-bg: linear-gradient(145deg, #1A1A1A 0%, #202020 100%);
-  --theme-feature-card-color: #E5EAF3;
-  --theme-feature-card-border: #4C4D4F;
-  --theme-feature-card-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
-  --theme-feature-card-hover-shadow: 0 4px 18px rgba(96, 165, 250, 0.25);
-  --theme-feature-card-decor: radial-gradient(circle at 100% 0%, rgba(96, 165, 250, 0.12) 0%, transparent 70%);
-  --color-border: var(--color-border-base);
-  --erp-table-fixed-cell-bg: var(--color-bg-page);
-  --erp-table-fixed-header-bg: var(--color-bg-base);
-  --erp-table-header-image: linear-gradient(180deg, #22252A 0%, #1A1C20 100%);
+  --theme-feature-card-bg: var(--color-bg-base);
+  --theme-feature-card-color: var(--color-text-primary);
+  --theme-feature-card-border: var(--color-border-base);
+  --theme-feature-card-shadow: none;
+  --theme-feature-card-hover-shadow: none;
+  --theme-feature-card-decor: none;
+
+  --theme-button-primary-image: none;
+  --theme-button-primary-hover-image: none;
+  --theme-button-success-image: none;
+  --theme-button-success-hover-image: none;
+  --theme-button-warning-image: none;
+  --theme-button-warning-hover-image: none;
+  --theme-button-danger-image: none;
+  --theme-button-danger-hover-image: none;
+  --theme-button-info-image: none;
+  --theme-button-info-hover-image: none;
+
+  --erp-table-fixed-cell-bg: var(--color-bg-base);
+  --erp-table-fixed-header-bg: var(--color-bg-section);
+  --erp-table-header-image: none;
   --erp-table-fixed-hover-bg: var(--color-bg-hover);
-  --erp-table-fixed-current-bg: var(--color-bg-section);
-  --erp-table-fixed-striped-bg: var(--color-bg-section);
-  --erp-table-fixed-border-color: var(--color-border-extra-light);
+  --erp-table-fixed-current-bg: var(--color-primary-light-9);
+  --erp-table-fixed-striped-bg: var(--color-bg-light);
+  --erp-table-fixed-border-color: var(--color-border-light);
 }
 
-/* ========== 深色主题全局样式覆盖 ========== */
-
-/* 整体页面 */
 [data-theme="dark"] body,
 [data-theme="dark"] .layout-container {
   background: var(--color-bg-page) !important;
+  color: var(--color-text-primary);
 }
 
-/* 侧栏：shell token + 左边指示条（菜单色/hover/active → theme-components） */
-[data-theme="dark"] .sidebar,
-[data-theme="dark"] .app-sidebar {
+[data-theme="dark"] .app-shell:not(.workspace-layout) .sidebar,
+[data-theme="dark"] .app-shell:not(.workspace-layout) .app-sidebar {
   background: var(--shell-sidebar-bg) !important;
   border-right: 1px solid var(--shell-border) !important;
-  box-shadow: 2px 0 10px color-mix(in srgb, var(--ds-black, #000) 50%, transparent);
 }
 
-[data-theme="dark"] .logo-container {
+[data-theme="dark"] .app-shell:not(.workspace-layout) .header,
+[data-theme="dark"] .app-shell:not(.workspace-layout) .el-header {
   background: var(--color-bg-base) !important;
-  border-bottom: 1px solid var(--shell-border) !important;
+  border: 1px solid var(--color-border-base) !important;
+  border-radius: var(--radius-md) !important;
 }
 
-[data-theme="dark"] .sidebar .app-menu-link,
-[data-theme="dark"] .sidebar .app-menu-title,
-[data-theme="dark"] .app-sidebar .app-menu-link,
-[data-theme="dark"] .app-sidebar .app-menu-title {
-  border-radius: 0 !important;
+:root[data-theme="dark"] .el-button {
+  --el-button-size: var(--el-component-size);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
 }
 
-/* 顶部导航栏深色化 */
-[data-theme="dark"] .header,
-[data-theme="dark"] .el-header {
-  background: var(--color-bg-page) !important;
-  border: 1px solid var(--color-border-extra-light) !important;
-  border-radius: var(--radius-md, 4px) !important;
-  box-shadow: var(--shadow-sm);
+:root[data-theme="dark"] .el-button:not(.is-link) {
+  height: var(--el-button-size);
+  padding: 0 14px;
 }
 
-/*
- * 深色模式：loading / skeleton 覆盖 dark|tech|premium
- * 表格密度/hover → theme-components（语义色已由 data-theme token 提供）
- * 仅补 EP 默认浅色遮罩泄漏与 skeleton 渐变
- */
+:root[data-theme="dark"] .el-button--small {
+  --el-button-size: var(--el-component-size-small);
+  font-size: var(--font-size-xs);
+}
+
+:root[data-theme="dark"] .el-button--small:not(.is-link) {
+  padding: 0 10px;
+}
+
+:root[data-theme="dark"] .el-button--large {
+  --el-button-size: var(--el-component-size-large);
+  font-size: var(--font-size-base);
+}
+
+/* 深色模式遮罩与骨架屏 */
 html.dark[data-theme] {
   --el-mask-color: color-mix(in srgb, var(--color-bg-page) 86%, transparent);
   --el-mask-color-extra-light: color-mix(in srgb, var(--color-bg-page) 72%, transparent);
-  /* 表头固定背景与共享壳对齐 */
-  --erp-table-fixed-header-bg: var(--color-bg-base);
+  --erp-table-fixed-header-bg: var(--color-bg-section);
 }
 
 html.dark[data-theme] .el-loading-mask,

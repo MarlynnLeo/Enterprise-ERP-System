@@ -10,8 +10,6 @@ const { logger } = require('../../../utils/logger');
 const CodeGeneratorService = require('../../../services/business/CodeGeneratorService');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
-const { isValidDateOnly } = require('../../../utils/dateOnly');
-const { currentDateString } = require('../../../models/finance/helpers');
 const {
   SETTLEMENT_ELIGIBLE_STATUSES,
   parseSettlementLine,
@@ -46,19 +44,6 @@ const batchReceipts = async (req, res) => {
       ))
     )
       return;
-
-    const normalizedReceiptDate =
-      receiptDate === undefined || receiptDate === null || receiptDate === ''
-        ? currentDateString()
-        : String(receiptDate).slice(0, 10);
-    if (!isValidDateOnly(normalizedReceiptDate)) {
-      return ResponseHandler.error(
-        res,
-        '请提供有效的收款日期（YYYY-MM-DD）',
-        'VALIDATION_ERROR',
-        400
-      );
-    }
 
     const batchNumber = await CodeGeneratorService.nextCode('ar_receipt_batch');
     const results = [];
@@ -100,10 +85,8 @@ const batchReceipts = async (req, res) => {
             receipt_number: receiptNumber,
             customer_id: invoice.customerId,
             customer_name: invoice.customerName,
-            receipt_date: normalizedReceiptDate,
+            receipt_date: receiptDate,
             total_amount: item.amount,
-            currency_code: invoice.currencyCode || 'CNY',
-            exchange_rate: invoice.exchangeRate ?? 1,
             payment_method: paymentMethod,
             bank_account_id: bankAccountId,
             notes: notes || `批量收款 - ${batchNumber}`,

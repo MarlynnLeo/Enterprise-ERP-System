@@ -1,54 +1,103 @@
 <!--
-/**
- * Theme.vue - 主题设置
- * @description 主题切换设置页面
- * @date 2025-12-27
- * @version 1.0.0
- */
+  Theme.vue - 移动端外观与主题设置
 -->
 <template>
   <div class="theme-settings">
-    <!-- 导航栏 -->
     <div class="nav-bar">
       <button type="button" class="back-btn" aria-label="返回" @click="goBack">
         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 19l-7-7 7-7" />
         </svg>
       </button>
-      <h1 class="title">主题设置</h1>
-      <div class="placeholder"></div>
+      <h1 class="title">外观与主题</h1>
+      <button
+        type="button"
+        class="reset-btn"
+        :disabled="isDefaultAppearance"
+        @click="handleReset"
+      >
+        恢复默认
+      </button>
     </div>
 
-    <!-- 内容区域 -->
     <div class="content">
-      <!-- 当前主题预览 -->
-      <div class="current-theme">
-        <h2 class="section-title">当前主题</h2>
-        <div class="theme-preview">
-          <div class="preview-card">
-            <div class="preview-header">
-              <div class="preview-icon"><VanIcon :name="currentThemeIcon" size="24px" /></div>
-              <div class="preview-info">
-                <h3>{{ currentThemeLabel }}</h3>
-                <p>{{ currentThemeDescription }}</p>
-              </div>
+      <section class="settings-section" aria-labelledby="mobile-theme-heading">
+        <div class="section-header">
+          <h2 id="mobile-theme-heading" class="section-title">界面主题</h2>
+          <span class="section-meta">{{ currentThemeLabel }}</span>
+        </div>
+
+        <div class="theme-list" role="radiogroup" aria-label="界面主题">
+          <button
+            v-for="item in themeOptions"
+            :key="item.name"
+            type="button"
+            role="radio"
+            :aria-checked="currentThemeName === item.name"
+            class="theme-item"
+            :class="{ active: currentThemeName === item.name }"
+            :data-theme-option="item.name"
+            @click="handleSelectTheme(item.name)"
+          >
+            <span
+              class="theme-swatch"
+              :style="{
+                backgroundColor: item.preview.bg,
+                borderColor: item.isDark ? 'rgba(255, 255, 255, 0.14)' : '#CBD5E1'
+              }"
+              aria-hidden="true"
+            >
+              <span
+                class="theme-swatch__accent"
+                :style="{ backgroundColor: item.preview.primary }"
+              />
+            </span>
+
+            <span class="theme-info">
+              <span class="theme-name">{{ item.label }}</span>
+              <span class="theme-desc">{{ item.description }}</span>
+            </span>
+
+            <span v-if="currentThemeName === item.name" class="theme-check" aria-hidden="true">
+              <VanIcon name="success" size="16px" />
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-section" aria-labelledby="mobile-font-heading">
+        <div class="section-header">
+          <h2 id="mobile-font-heading" class="section-title">界面字号</h2>
+          <span class="section-meta section-meta--mono">{{ fontSize }}px</span>
+        </div>
+
+        <div class="font-card">
+          <div class="font-scale" role="radiogroup" aria-label="界面字号">
+            <button
+              v-for="step in FONT_STEPS"
+              :key="step.size"
+              type="button"
+              role="radio"
+              :aria-checked="fontSize === step.size"
+              class="font-step"
+              :class="{ active: fontSize === step.size }"
+              :data-font-size="step.size"
+              @click="handleSelectFontSize(step.size)"
+            >
+              <span class="font-step__num">{{ step.size }}</span>
+              <span class="font-step__label">{{ step.label }}</span>
+            </button>
+          </div>
+
+          <div class="font-preview">
+            <div class="font-preview__row">
+              <span class="font-preview__code">SO261118001</span>
+              <span class="font-preview__amount">¥128,400.00</span>
             </div>
+            <p class="font-preview__caption">字号调整自动同步当前账号的电脑端与移动端显示。</p>
           </div>
         </div>
-      </div>
-
-      <p class="theme-availability" role="status">当前统一使用经典主题。</p>
-
-      <!-- 主题预览色板 -->
-      <div class="color-palette">
-        <h2 class="section-title">色板预览</h2>
-        <div class="palette-grid">
-          <div class="color-item" v-for="color in colorPalette" :key="color.name">
-            <div class="color-box" :style="{ background: color.value }"></div>
-            <span class="color-name">{{ color.name }}</span>
-          </div>
-        </div>
-      </div>
+      </section>
     </div>
   </div>
 </template>
@@ -57,42 +106,50 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useTheme } from '@/composables/useTheme'
-import { getTheme } from '@/config/themes'
+import { defaultThemeName, getTheme } from '@/config/themes'
+
+const FONT_STEPS = Object.freeze([
+  { size: 12, label: '紧凑' },
+  { size: 14, label: '标准' },
+  { size: 16, label: '舒适' },
+  { size: 18, label: '大号' }
+])
 
 const router = useRouter()
-const { currentThemeName, availableThemes } = useTheme()
+const {
+  currentThemeName,
+  availableThemes,
+  fontSize,
+  setTheme,
+  setFontSize,
+  resetTheme
+} = useTheme()
 
-// 当前主题信息
 const themeOptions = availableThemes
 
-const currentThemeOption = computed(() => {
-  return themeOptions.value.find(t => t.name === currentThemeName.value)
-})
-
 const currentThemeLabel = computed(() => {
-  return currentThemeOption.value?.label || getTheme(currentThemeName.value)?.label || currentThemeName.value
+  return getTheme(currentThemeName.value)?.label || currentThemeName.value
 })
 
-const currentThemeDescription = computed(() => {
-  return currentThemeOption.value?.description || getTheme(currentThemeName.value)?.description || ''
+const isDefaultAppearance = computed(() => {
+  return currentThemeName.value === defaultThemeName && fontSize.value === 14
 })
 
-const currentThemeIcon = computed(() => {
-  return currentThemeOption.value?.icon || 'gem-o'
-})
+const handleSelectTheme = async (name) => {
+  if (name === currentThemeName.value) return
+  await setTheme(name)
+}
 
-// 色板预览（使用主题的 preview 配色）
-const colorPalette = computed(() => {
+const handleSelectFontSize = async (size) => {
+  if (size === fontSize.value) return
+  await setFontSize(size)
+}
 
-  const themeConfig = getTheme(currentThemeName.value)
-  return [
-    { name: '主色', value: 'var(--color-primary)' },
-    { name: '辅色', value: themeConfig?.preview?.accent || 'var(--color-accent)' },
-    { name: '背景', value: themeConfig?.preview?.bg || 'var(--bg-primary)' },
-  ]
-})
+const handleReset = async () => {
+  if (isDefaultAppearance.value) return
+  await resetTheme()
+}
 
-// Preferences are loaded once per account by the navigation guard.
 const goBack = () => {
   router.back()
 }
@@ -115,153 +172,142 @@ const goBack = () => {
   margin: 0;
   padding: var(--safe-area-top, 0px) 12px 0;
   background: var(--bg-secondary);
-  border: 0;
   border-bottom: 1px solid var(--van-border-color, var(--surface-border));
-  border-radius: 0;
   position: sticky;
   top: 0;
   z-index: 100;
 }
 
 .back-btn {
-  width: 2.75rem;
-  height: 2.75rem;
+  width: 36px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: none;
+  background: transparent;
   border: none;
+  border-radius: 8px;
   color: var(--text-primary);
   cursor: pointer;
 
   svg {
-    width: 1.5rem;
-    height: 1.5rem;
+    width: 20px;
+    height: 20px;
   }
 }
 
 .title {
-  font-size: 1rem;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--text-primary);
   margin: 0;
 }
 
-.placeholder {
-  width: 2.75rem;
+.reset-btn {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--surface-border, var(--border-subtle));
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 }
 
 .content {
   width: 100%;
   flex: 1 0 auto;
-  padding: 0 12px var(--app-bottom-space);
+  padding: 16px 12px var(--app-bottom-space);
   display: flex;
   flex-direction: column;
-  gap: calc(12px * 2);
+  gap: 20px;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
 }
 
 .section-title {
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--text-secondary);
-  margin: 0 0 1rem 0;
-  text-transform: uppercase;
+  margin: 0;
   letter-spacing: 0;
 }
 
-.current-theme {
-  .preview-card {
-    background: var(--bg-secondary);
-    border: 1px solid var(--surface-border, var(--border-subtle));
-    border-radius: 12px;
-    min-height: 72px;
-    padding: 14px;
-    box-shadow: none;
-  }
+.section-meta {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
 
-  .preview-header {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-  }
-
-  .preview-icon {
-    width: 3rem;
-    height: 3rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 1.5rem;
-    color: var(--color-on-primary);
-    background: var(--color-primary);
-    border-radius: var(--radius-md);
-  }
-
-  .preview-info {
-    flex: 1;
-
-    h3 {
-      font-size: 1.125rem;
-      font-weight: 600;
-      color: var(--text-primary);
-      margin: 0 0 0.25rem 0;
-    }
-
-    p {
-      font-size: 0.875rem;
-      color: var(--text-secondary);
-      margin: 0;
-    }
-  }
+.section-meta--mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .theme-list {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 8px;
 }
 
 .theme-item {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  min-height: 72px;
+  gap: 12px;
+  min-height: 64px;
   width: 100%;
   text-align: left;
-  padding: 1rem;
+  padding: 12px 14px;
   background: var(--bg-secondary);
   border: 1px solid var(--surface-border, var(--border-subtle));
   border-radius: 12px;
   cursor: pointer;
   transition:
-    background-color 0.3s ease,
-    border-color 0.3s ease,
-    box-shadow 0.3s ease,
-    transform 0.3s ease;
+    background-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 
-  &:hover {
-    background: var(--surface-hover);
-    transform: translateY(-2px);
+  &:active {
+    transform: scale(0.99);
   }
 
   &.active {
     background: var(--color-primary-bg);
     border-color: var(--color-primary);
-    box-shadow: none;
   }
 }
 
-.theme-icon {
+.theme-swatch {
+  position: relative;
   flex-shrink: 0;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 40px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--surface-border);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.5rem;
-  background: var(--color-primary-bg);
-  color: var(--color-primary-text);
-  border-radius: var(--radius-sm);
+}
+
+.theme-swatch__accent {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
 }
 
 .theme-info {
@@ -270,15 +316,15 @@ const goBack = () => {
 
   .theme-name {
     display: block;
-    font-size: 1rem;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 500;
     color: var(--text-primary);
-    margin: 0 0 0.25rem 0;
+    margin: 0 0 2px;
   }
 
   .theme-desc {
     display: block;
-    font-size: 0.75rem;
+    font-size: 12px;
     color: var(--text-secondary);
     margin: 0;
     line-height: 1.4;
@@ -287,43 +333,98 @@ const goBack = () => {
 
 .theme-check {
   flex-shrink: 0;
-  width: 1.5rem;
-  height: 1.5rem;
-  color: var(--color-primary-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-primary-text, var(--color-primary));
+}
 
-  svg {
-    width: 100%;
-    height: 100%;
+.font-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--surface-border, var(--border-subtle));
+  border-radius: 12px;
+}
+
+.font-scale {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  background: var(--bg-tertiary, var(--bg-primary));
+  border-radius: 8px;
+}
+
+.font-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 44px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+
+  &.active {
+    background: var(--bg-secondary);
+    border-color: var(--surface-border, var(--border-subtle));
+    color: var(--color-primary-text, var(--color-primary));
   }
 }
 
-.color-palette {
-  .palette-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 1rem;
-  }
+.font-step__num {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
 
-  .color-item {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.5rem;
-  }
+.font-step__label {
+  font-size: 12px;
+  line-height: 1.2;
+}
 
-  .color-box {
-    width: 100%;
-    aspect-ratio: 1;
-    border-radius: var(--radius-md);
-    box-shadow: none;
-    border: 1px solid var(--surface-border);
-  }
+.font-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-tertiary, var(--bg-primary));
+}
 
-  .color-name {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    text-align: center;
-  }
+.font-preview__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.font-preview__amount {
+  font-weight: 600;
+}
+
+.font-preview__caption {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.4;
 }
 
 @media (min-width: 640px) {
@@ -334,13 +435,7 @@ const goBack = () => {
 
   .theme-list {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .theme-list .section-title {
-    grid-column: 1 / -1;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-
-
 </style>

@@ -8,7 +8,6 @@ const { db, accountingConfig } = runtime;
 const { roundMoney } = require('../../../utils/money');
 const {
   toDateString,
-  currentDateString,
   normalizeDateInput,
   isDateWithinPeriod,
   normalizeMysqlFlag,
@@ -73,7 +72,7 @@ module.exports = {
    * @returns {string} 分录编号
    */
   async generateTransferEntryNumber(connection = db.pool) {
-    const dateStr = currentDateString().replace(/-/g, '');
+    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const prefix = `PL${dateStr}`;
 
     const [result] = await connection.execute(
@@ -121,7 +120,8 @@ module.exports = {
    * 生成分录编号
    */
   async generateEntryNumber(prefix) {
-    const dateStr = currentDateString().replace(/-/g, '');
+    const today = new Date();
+    const dateStr = today.toISOString().slice(0, 10).replace(/-/g, '');
 
     const [result] = await db.pool.execute(
       'SELECT MAX(entry_number) as max_no FROM gl_entries WHERE entry_number LIKE ?',

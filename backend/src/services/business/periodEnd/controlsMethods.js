@@ -96,9 +96,7 @@ module.exports = {
             AND (
               NOT EXISTS (
                 SELECT 1 FROM ap_invoices ai
-                 WHERE ai.source_type IN ('purchase_receipt', 'inbound')
-                   AND ai.source_id = pr.id
-                   AND ai.status NOT IN ('已取消', 'cancelled', 'void', '作废', '草稿')
+                 WHERE ai.source_type = 'purchase_receipt' AND ai.source_id = pr.id
               )
               OR NOT EXISTS (
                 SELECT 1 FROM tax_invoices ti
@@ -230,52 +228,6 @@ module.exports = {
     if (Number(depreciationGaps.count || 0) > 0) {
       throw new Error(`本期有 ${depreciationGaps.count} 项固定资产未完成折旧过账`);
     }
-
-    // 跨年结账门禁：若存在上一会计年度期间且均已关闭，必须先完成上一年度利润结转，防止先关次年期间导致上年年结被锁死
-    const currentFiscalYear = Number(period.fiscal_year);
-    if (Number.isInteger(currentFiscalYear) && currentFiscalYear > 1000) {
-      const prevYear = currentFiscalYear - 1;
-      const [[prevYearPeriods]] = await connection.execute(
-        'SELECT COUNT(*) AS count FROM gl_periods WHERE fiscal_year = ?',
-        [prevYear]
-      );
-      if (Number(prevYearPeriods?.count || 0) > 0) {
-        const { DOCUMENT_TYPE_MAPPING } = runtime;
-        const [[prevYearTransfer]] = await connection.execute(
-          `SELECT (
-             SELECT COUNT(*) FROM gl_entries
-              WHERE document_type = ? AND YEAR(entry_date) = ?
-                AND COALESCE(is_reversed, 0) = 0
-                AND NOT EXISTS (SELECT 1 FROM gl_entries src WHERE src.reversal_entry_id = gl_entries.id)
-           ) + (
-             SELECT COUNT(*) FROM operation_logs
-              WHERE module = 'finance'
-                AND operation = 'year_end_transfer'
-                AND JSON_VALID(request_data)
-                AND JSON_UNQUOTE(JSON_EXTRACT(request_data, '$.year')) = ?
-                AND NOT EXISTS (
-                  SELECT 1 FROM operation_logs rev
-                   WHERE rev.module = 'finance'
-                     AND rev.operation = 'year_end_reverse'
-                     AND JSON_VALID(rev.request_data)
-                     AND JSON_UNQUOTE(JSON_EXTRACT(rev.request_data, '$.year')) = ?
-                     AND rev.id > operation_logs.id
-                )
-           ) AS count`,
-          [
-            DOCUMENT_TYPE_MAPPING?.YEAR_END_TRANSFER || 'year_end_transfer',
-            prevYear,
-            String(prevYear),
-            String(prevYear),
-          ]
-        );
-        if (Number(prevYearTransfer?.count || 0) === 0) {
-          throw new Error(
-            `${prevYear}年度尚未完成年度利润结转（年结），请先执行上一年度结转后再关闭${currentFiscalYear}年度期间`
-          );
-        }
-      }
-    }
   },
 
   async findPriorOpenPeriod(connection, periodId, period, lock = false) {
@@ -283,11 +235,12 @@ module.exports = {
       `SELECT id, period_name, end_date
          FROM gl_periods
          WHERE id <> ?
+           AND fiscal_year <=> ?
            AND end_date < ?
            AND is_closed = 0
          ORDER BY end_date DESC, id DESC
          LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
-      [periodId, period.start_date]
+      [periodId, period.fiscal_year, period.start_date]
     );
     return rows[0] || null;
   },

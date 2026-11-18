@@ -44,7 +44,7 @@ async function loadCashSettlementSources(connection, endDate, codes, categories)
        JOIN gl_entry_items ei ON ei.entry_id = e.id
        JOIN gl_accounts a ON a.id = ei.account_id
       WHERE e.is_posted = 1 AND e.entry_date <= ?
-        AND COALESCE(e.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer', '损益结转', '年度结转')
+        AND COALESCE(e.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer')
         AND EXISTS (SELECT 1 FROM gl_entry_items si JOIN gl_accounts sa ON sa.id=si.account_id
                     WHERE si.entry_id=e.id AND (${predicate('sa', settlements)}))
         AND NOT EXISTS (SELECT 1 FROM gl_entry_items ci JOIN gl_accounts ca ON ca.id=ci.account_id

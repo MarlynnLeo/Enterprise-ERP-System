@@ -78,7 +78,7 @@ const themePresets = Object.freeze([
     isDark: true,
     preview: {
       primary: '#60A5FA',
-      accent: '#818CF8',
+      accent: '#60A5FA',
       bg: '#0F172A'
     }
   },
@@ -119,7 +119,7 @@ const themePresets = Object.freeze([
     preview: {
       primary: '#15803D',
       accent: '#166534',
-      bg: '#EFF3F8'
+      bg: '#F8FAFC'
     }
   },
   {
@@ -138,8 +138,13 @@ const themePresets = Object.freeze([
 ])
 
 export const defaultThemeName = 'workspace'
-// Keep the other presets available in source while the product uses one theme.
-export const themes = Object.freeze(themePresets.filter(theme => theme.name === defaultThemeName))
+export const enabledThemeNames = Object.freeze(['workspace', 'kacon', 'dark'])
+// Keep archived presets in source while exposing curated unslop presets.
+export const themes = Object.freeze(
+  enabledThemeNames
+    .map((name) => themePresets.find((theme) => theme.name === name))
+    .filter(Boolean)
+)
 
 export const getTheme = (name) => {
   return themes.find((theme) => theme.name === name) || themes.find((theme) => theme.name === defaultThemeName)

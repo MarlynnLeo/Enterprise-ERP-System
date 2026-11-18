@@ -283,19 +283,19 @@ const renderTrendChart = () => {
         {
           name: '收入',
           type: 'bar',
-          data: trendData.value.map(d => d.totalRevenue ?? d.total_revenue ?? 0),
+          data: trendData.value.map(d => d.total_revenue),
           itemStyle: { color: getCssTokenValue('primary') }
         },
         {
           name: '成本',
           type: 'bar',
-          data: trendData.value.map(d => d.totalCost ?? d.total_cost ?? 0),
+          data: trendData.value.map(d => d.total_cost),
           itemStyle: { color: getCssTokenValue('warning') }
         },
         {
           name: '毛利',
           type: 'line',
-          data: trendData.value.map(d => d.grossProfit ?? d.gross_profit ?? 0),
+          data: trendData.value.map(d => d.gross_profit),
           itemStyle: { color: getCssTokenValue('success') },
           lineStyle: { width: 3 }
         }
