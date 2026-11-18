@@ -1021,7 +1021,7 @@ onMounted(async () => {
   const periodId = route.query.periodId;
   if (periodId) {
     try {
-      const res = await financeApi.periods.getList({ pageSize: 200 });
+      const res = await financeApi.periods.getList();
       const periods = res.data?.periods || res.data?.list || [];
       const period = periods.find(p => String(p.id) === String(periodId));
       if (period) {
@@ -1030,7 +1030,7 @@ onMounted(async () => {
         if (startDate && endDate) {
           dateRange.value = [startDate, endDate];
           showAdvancedSearch.value = true;
-          ElMessage.info(`已自动设置对账期间：${period.periodName || startDate + ' ~ ' + endDate}`);
+          ElMessage.info(`已自动设置对账期间：${period.period_name || startDate + ' ~ ' + endDate}`);
         }
       }
     } catch (e) {

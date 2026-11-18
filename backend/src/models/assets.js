@@ -273,7 +273,7 @@ const assetsModel = {
       const noPaginationRequested = pageSize === null || pageSize === undefined;
       const pagination = noPaginationRequested
         ? null
-        : parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 200 });
+        : parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
       page = pagination?.page || 1;
       pageSize = pagination?.pageSize ?? null;
 
@@ -319,12 +319,6 @@ const assetsModel = {
       if (filters.asset_name) {
         whereConditions.push('fa.asset_name LIKE ?');
         params.push(`%${filters.asset_name}%`);
-      }
-
-      if (filters.search) {
-        const kw = `%${String(filters.search).trim()}%`;
-        whereConditions.push('(fa.asset_code LIKE ? OR fa.asset_name LIKE ?)');
-        params.push(kw, kw);
       }
 
       if (filters.asset_type) {

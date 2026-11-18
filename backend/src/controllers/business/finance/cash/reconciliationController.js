@@ -29,8 +29,6 @@ const { mapKeysToSnake } = require('../../../../utils/fieldMap');
  * @returns {number}
  */
 const { safeParseFloat, safeParseInt, sendCashBusinessError } = require('./helpers');
-const { BANK_INFLOW_TYPES } = require('../../../../utils/finance/bankTransactionTypes');
-const INFLOW_SET = new Set(BANK_INFLOW_TYPES);
 
 const reconciliationController = {
   getBankStatementItems: async (req, res) => {
@@ -48,7 +46,7 @@ const reconciliationController = {
     try {
       const pagination = parsePagination(req.query.page, req.query.limit || req.query.pageSize, {
         defaultPageSize: 10,
-        maxPageSize: 200,
+        maxPageSize: 100,
       });
       const filters = {
         startDate: req.query.startDate,
@@ -196,18 +194,14 @@ const reconciliationController = {
         accountId: req.query.accountId ? parseInt(req.query.accountId) : null,
         startDate: req.query.startDate,
         endDate: req.query.endDate,
-        search: req.query.search || req.query.keyword || null,
       };
 
-      // 从数据库查询未对账且已审核交易
+      // 从数据库查询未对账交易
       const result = await BankTransactionModel.getBankTransactions({
         bank_account_id: filters.accountId,
         start_date: filters.startDate,
         end_date: filters.endDate,
         is_reconciled: false,
-        status: 'approved',
-        ...(filters.search ? { search: filters.search } : {}),
-        noPagination: true,
       });
 
       return ResponseHandler.success(res, result.transactions || [], '获取未对账交易成功');
@@ -226,7 +220,6 @@ const reconciliationController = {
         accountId: req.query.accountId ? parseInt(req.query.accountId) : null,
         startDate: req.query.startDate,
         endDate: req.query.endDate,
-        search: req.query.search || req.query.keyword || null,
       };
 
       // 从数据库查询已对账交易
@@ -235,9 +228,6 @@ const reconciliationController = {
         start_date: filters.startDate,
         end_date: filters.endDate,
         is_reconciled: true,
-        status: 'approved',
-        ...(filters.search ? { search: filters.search } : {}),
-        noPagination: true,
       });
 
       return ResponseHandler.success(res, result.transactions || [], '获取已对账交易成功');
@@ -264,7 +254,6 @@ const reconciliationController = {
         bank_account_id: accountId,
         start_date: filters.startDate,
         end_date: filters.endDate,
-        status: 'approved',
       };
 
       // 获取未对账和已对账交易统计
@@ -290,7 +279,9 @@ const reconciliationController = {
       const calculateNetAmount = (transactions) =>
         transactions.reduce((sum, transaction) => {
           const amount = parseFloat(transaction.amount) || 0;
-          const isIncome = INFLOW_SET.has(transaction.transaction_type);
+          const isIncome = ['存款', '转入', '利息', 'income'].includes(
+            transaction.transaction_type
+          );
           return sum + (isIncome ? amount : -amount);
         }, 0);
 
@@ -444,7 +435,7 @@ const reconciliationController = {
       }
     } catch (error) {
       logger.error('取消交易对账标记失败:', error);
-      return sendCashBusinessError(res, error, '取消交易对账标记失败');
+      ResponseHandler.error(res, '取消交易对账标记失败', 'SERVER_ERROR', 500, error);
     }
   },
 

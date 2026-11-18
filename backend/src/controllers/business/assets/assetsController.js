@@ -111,12 +111,11 @@ const assetsController = {
       const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
       const limit = all
         ? null
-        : Math.min(Math.max(parseInt(req.query.limit || req.query.pageSize, 10) || 10, 1), 200);
+        : Math.min(Math.max(parseInt(req.query.limit || req.query.pageSize, 10) || 10, 1), 100);
 
       const filters = {
         asset_code: req.query.assetCode || null,
         asset_name: req.query.assetName || null,
-        search: req.query.search || req.query.keyword || null,
         asset_type: req.query.assetType || null,
         category_id: req.query.categoryId || null,
         status: req.query.status || null,

@@ -30,11 +30,41 @@ export function bundledVantIconFont() {
   };
 }
 
+const isLoopbackDevOrigin = (value) =>
+  /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(value || ''));
+
+export function createDevProxyOriginRewrite(apiTarget) {
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(apiTarget).origin;
+  } catch {
+    return undefined;
+  }
+  return (proxy) => {
+    proxy.on('proxyReq', (proxyReq, req) => {
+      const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+      if (fetchSite === 'cross-site') return;
+      if (isLoopbackDevOrigin(req.headers.origin)) {
+        proxyReq.setHeader('origin', targetOrigin);
+      }
+      if (isLoopbackDevOrigin(req.headers.referer)) {
+        try {
+          const parsed = new URL(req.headers.referer);
+          proxyReq.setHeader('referer', `${targetOrigin}${parsed.pathname}${parsed.search}`);
+        } catch {
+          proxyReq.setHeader('referer', `${targetOrigin}/`);
+        }
+      }
+    });
+  };
+}
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const devPort = Number.parseInt(env.VITE_DEV_PORT || '3001', 10);
   const apiTarget = env.VITE_API_TARGET || 'http://localhost:8080';
+  const configureProxy = createDevProxyOriginRewrite(apiTarget);
   const buildTime = env.VITE_BUILD_TIME || '';
   const buildId = mode === 'development' ? 'development' : process.env.APP_BUILD_ID || env.APP_BUILD_ID || new Date().toISOString();
 
@@ -72,17 +102,20 @@ export default defineConfig(({ mode }) => {
         '/api': {
           target: apiTarget,
           changeOrigin: true,
+          configure: configureProxy,
           secure: false,
           rewrite: (path) => path
         },
         '/uploads': {
           target: apiTarget,
           changeOrigin: true,
+          configure: configureProxy,
           secure: false,
         },
         '/socket.io': {
           target: apiTarget,
           changeOrigin: true,
+          configure: configureProxy,
           ws: true,
         },
       },

@@ -312,7 +312,7 @@ const standardCostVersionController = {
         COST_VERSION_STATUS.ACTIVE,
       ]);
       await connection.execute(
-        'UPDATE standard_costs SET status = ?, is_active = 0 WHERE status = ? AND version_id IS NOT NULL',
+        'UPDATE standard_costs SET status = ?, is_active = 0 WHERE status = ?',
         [COST_VERSION_STATUS.ARCHIVED, COST_VERSION_STATUS.ACTIVE]
       );
 

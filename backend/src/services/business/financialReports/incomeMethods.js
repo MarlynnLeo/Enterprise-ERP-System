@@ -25,82 +25,41 @@ module.exports = {
     unit = 1
   ) {
     try {
-      const round = (val) =>
-        typeof this.roundAmount === 'function'
-          ? this.roundAmount(val)
-          : Math.round((Number(val) || 0) * 100) / 100;
-      const yearStartDate = endDate ? `${String(endDate).slice(0, 4)}-01-01` : startDate;
-      const isAlreadyYtd = startDate === yearStartDate;
-
       // 计算收入、成本和费用
-      const [income, cost, expenses] = await Promise.all([
-        this.calculatePeriodAmount('收入', startDate, endDate, compareStartDate, compareEndDate),
-        this.calculatePeriodAmount('成本', startDate, endDate, compareStartDate, compareEndDate),
-        this.calculatePeriodAmount('费用', startDate, endDate, compareStartDate, compareEndDate),
-      ]);
-
-      const ytdIncomeById = new Map();
-      const ytdCostById = new Map();
-      const ytdExpenseById = new Map();
-
-      if (isAlreadyYtd) {
-        income.accounts.forEach((acc) => ytdIncomeById.set(Number(acc.id), acc.currentAmount));
-        cost.accounts.forEach((acc) => ytdCostById.set(Number(acc.id), acc.currentAmount));
-        expenses.accounts.forEach((acc) => ytdExpenseById.set(Number(acc.id), acc.currentAmount));
-      } else {
-        const allAccounts = [...income.accounts, ...cost.accounts, ...expenses.accounts];
-        const allIds = [...new Set(allAccounts.map((a) => Number(a.id)))];
-        if (allIds.length > 0) {
-          const ytdConn = await db.pool.getConnection();
-          try {
-            const ytdMap = await this.getBatchAccountPeriodAmounts(
-              ytdConn,
-              allIds,
-              yearStartDate,
-              endDate
-            );
-            income.accounts.forEach((acc) => {
-              const row = ytdMap.get(Number(acc.id));
-              ytdIncomeById.set(Number(acc.id), round(row?.currentNet ? -row.currentNet : 0));
-            });
-            cost.accounts.forEach((acc) => {
-              const row = ytdMap.get(Number(acc.id));
-              ytdCostById.set(Number(acc.id), round(row?.currentNet || 0));
-            });
-            expenses.accounts.forEach((acc) => {
-              const row = ytdMap.get(Number(acc.id));
-              ytdExpenseById.set(Number(acc.id), round(row?.currentNet || 0));
-            });
-          } finally {
-            ytdConn.release();
-          }
-        }
-      }
-
-      const ytdIncomeTotal = round(
-        income.accounts.reduce((sum, acc) => sum + (ytdIncomeById.get(Number(acc.id)) || 0), 0)
+      const income = await this.calculatePeriodAmount(
+        '收入',
+        startDate,
+        endDate,
+        compareStartDate,
+        compareEndDate
       );
-      const ytdCostTotal = round(
-        cost.accounts.reduce((sum, acc) => sum + (ytdCostById.get(Number(acc.id)) || 0), 0)
+      const cost = await this.calculatePeriodAmount(
+        '成本',
+        startDate,
+        endDate,
+        compareStartDate,
+        compareEndDate
       );
-      const ytdExpenseTotal = round(
-        expenses.accounts.reduce((sum, acc) => sum + (ytdExpenseById.get(Number(acc.id)) || 0), 0)
+      const expenses = await this.calculatePeriodAmount(
+        '费用',
+        startDate,
+        endDate,
+        compareStartDate,
+        compareEndDate
       );
 
       // 计算毛利润 = 收入 - 成本
-      const grossProfit = round(income.totalAmount - cost.totalAmount);
-      const ytdGrossProfit = round(ytdIncomeTotal - ytdCostTotal);
+      const grossProfit = income.totalAmount - cost.totalAmount;
       const compareGrossProfit =
         income.totalCompareAmount !== null && cost.totalCompareAmount !== null
-          ? round(income.totalCompareAmount - cost.totalCompareAmount)
+          ? income.totalCompareAmount - cost.totalCompareAmount
           : null;
 
       // 计算净利润 = 毛利润 - 费用 = 收入 - 成本 - 费用
-      const netIncome = round(grossProfit - expenses.totalAmount);
-      const ytdNetIncome = round(ytdGrossProfit - ytdExpenseTotal);
+      const netIncome = grossProfit - expenses.totalAmount;
       const compareNetIncome =
         compareGrossProfit !== null && expenses.totalCompareAmount !== null
-          ? round(compareGrossProfit - expenses.totalCompareAmount)
+          ? compareGrossProfit - expenses.totalCompareAmount
           : null;
 
       // 构建前端期望的数组格式数据
@@ -109,136 +68,101 @@ module.exports = {
 
       // 1. 营业收入部分
       const incomeItems = income.accounts
-        .map((acc) => ({
-          acc,
-          ytdVal: ytdIncomeById.get(Number(acc.id)) || 0,
-        }))
         .filter(
-          ({ acc, ytdVal }) =>
-            acc.currentAmount !== 0 ||
-            ytdVal !== 0 ||
-            (acc.compareAmount !== null && acc.compareAmount !== 0)
+          (acc) =>
+            acc.currentAmount !== 0 || (acc.compareAmount !== null && acc.compareAmount !== 0)
         )
-        .map(({ acc, ytdVal }) => ({
+        .map((acc) => ({
           id: `income-${acc.id}`,
           name: acc.name,
           code: acc.code,
           rowNum: rowNum++,
-          amount: round(acc.currentAmount / unit),
-          ytdAmount: round(ytdVal / unit),
-          compareAmount:
-            acc.compareAmount !== null ? round(acc.compareAmount / unit) : null,
+          amount: acc.currentAmount / unit,
+          compareAmount: acc.compareAmount !== null ? acc.compareAmount / unit : null,
           level: 1,
         }));
 
-      if (incomeItems.length > 0 || income.totalAmount !== 0 || ytdIncomeTotal !== 0) {
+      if (incomeItems.length > 0 || income.totalAmount !== 0) {
         reportData.push({
           id: 'income-total',
           name: '一、营业收入',
           code: 'INCOME',
           rowNum: rowNum++,
-          amount: round(income.totalAmount / unit),
-          ytdAmount: round(ytdIncomeTotal / unit),
+          amount: income.totalAmount / unit,
           compareAmount:
-            compareStartDate && compareEndDate
-              ? round(income.totalCompareAmount / unit)
-              : null,
+            compareStartDate && compareEndDate ? income.totalCompareAmount / unit : null,
           level: 0,
           children: incomeItems.length > 0 ? incomeItems : undefined,
         });
       }
 
-      // 2. 营业成本部分
+      // 2. 营业成本部分（新增）
       const costItems = cost.accounts
-        .map((acc) => ({
-          acc,
-          ytdVal: ytdCostById.get(Number(acc.id)) || 0,
-        }))
         .filter(
-          ({ acc, ytdVal }) =>
-            acc.currentAmount !== 0 ||
-            ytdVal !== 0 ||
-            (acc.compareAmount !== null && acc.compareAmount !== 0)
+          (acc) =>
+            acc.currentAmount !== 0 || (acc.compareAmount !== null && acc.compareAmount !== 0)
         )
-        .map(({ acc, ytdVal }) => ({
+        .map((acc) => ({
           id: `cost-${acc.id}`,
           name: acc.name,
           code: acc.code,
           rowNum: rowNum++,
-          amount: round(-acc.currentAmount / unit), // 成本显示为负数
-          ytdAmount: round(-ytdVal / unit),
-          compareAmount:
-            acc.compareAmount !== null ? round(-acc.compareAmount / unit) : null,
+          amount: -acc.currentAmount / unit, // 成本显示为负数
+          compareAmount: acc.compareAmount !== null ? -acc.compareAmount / unit : null,
           level: 1,
         }));
 
-      if (costItems.length > 0 || cost.totalAmount !== 0 || ytdCostTotal !== 0) {
+      if (costItems.length > 0 || cost.totalAmount !== 0) {
         reportData.push({
           id: 'cost-total',
           name: '减：营业成本',
           code: 'COST',
           rowNum: rowNum++,
-          amount: round(-cost.totalAmount / unit), // 成本显示为负数
-          ytdAmount: round(-ytdCostTotal / unit),
+          amount: -cost.totalAmount / unit, // 成本显示为负数
           compareAmount:
-            compareStartDate && compareEndDate
-              ? round(-cost.totalCompareAmount / unit)
-              : null,
+            compareStartDate && compareEndDate ? -cost.totalCompareAmount / unit : null,
           level: 0,
           children: costItems.length > 0 ? costItems : undefined,
         });
       }
 
-      // 3. 毛利润
+      // 3. 毛利润（新增）
       reportData.push({
         id: 'gross-profit',
         name: '二、毛利润',
         code: 'GROSS_PROFIT',
         rowNum: rowNum++,
-        amount: round(grossProfit / unit),
-        ytdAmount: round(ytdGrossProfit / unit),
-        compareAmount:
-          compareGrossProfit !== null ? round(compareGrossProfit / unit) : null,
+        amount: grossProfit / unit,
+        compareAmount: compareGrossProfit !== null ? compareGrossProfit / unit : null,
         level: 0,
         isCalculated: true,
       });
 
       // 4. 营业费用部分
       const expenseItems = expenses.accounts
-        .map((acc) => ({
-          acc,
-          ytdVal: ytdExpenseById.get(Number(acc.id)) || 0,
-        }))
         .filter(
-          ({ acc, ytdVal }) =>
-            acc.currentAmount !== 0 ||
-            ytdVal !== 0 ||
-            (acc.compareAmount !== null && acc.compareAmount !== 0)
+          (acc) =>
+            acc.currentAmount !== 0 || (acc.compareAmount !== null && acc.compareAmount !== 0)
         )
-        .map(({ acc, ytdVal }) => ({
+        .map((acc) => ({
           id: `expense-${acc.id}`,
           name: acc.name,
           code: acc.code,
           rowNum: rowNum++,
-          amount: round(-acc.currentAmount / unit), // 费用显示为负数
-          ytdAmount: round(-ytdVal / unit),
-          compareAmount:
-            acc.compareAmount !== null ? round(-acc.compareAmount / unit) : null,
+          amount: -acc.currentAmount / unit, // 费用显示为负数
+          compareAmount: acc.compareAmount !== null ? -acc.compareAmount / unit : null,
           level: 1,
         }));
 
-      if (expenseItems.length > 0 || expenses.totalAmount !== 0 || ytdExpenseTotal !== 0) {
+      if (expenseItems.length > 0 || expenses.totalAmount !== 0) {
         reportData.push({
           id: 'expense-total',
           name: '减：营业费用',
           code: 'EXPENSE',
           rowNum: rowNum++,
-          amount: round(-expenses.totalAmount / unit), // 费用显示为负数
-          ytdAmount: round(-ytdExpenseTotal / unit),
+          amount: -expenses.totalAmount / unit, // 费用显示为负数
           compareAmount:
-            compareStartDate && compareEndDate
-              ? round(-expenses.totalCompareAmount / unit)
-              : null,
+            compareStartDate && compareEndDate ? -expenses.totalCompareAmount / unit : null,
           level: 0,
           children: expenseItems.length > 0 ? expenseItems : undefined,
         });
@@ -250,10 +174,8 @@ module.exports = {
         name: '三、净利润',
         code: 'NET_INCOME',
         rowNum: rowNum++,
-        amount: round(netIncome / unit),
-        ytdAmount: round(ytdNetIncome / unit),
-        compareAmount:
-          compareNetIncome !== null ? round(compareNetIncome / unit) : null,
+        amount: netIncome / unit,
+        compareAmount: compareNetIncome !== null ? compareNetIncome / unit : null,
         level: 0,
         isCalculated: true,
       });
@@ -339,21 +261,17 @@ module.exports = {
           { includeClosingEntries }
         );
 
-        const round = (val) =>
-          typeof this.roundAmount === 'function'
-            ? this.roundAmount(val)
-            : Math.round((Number(val) || 0) * 100) / 100;
         const isRevenueGroup = ['收入', 'revenue'].includes(accountType);
         for (const account of accounts) {
           const amounts = periodAmounts.get(Number(account.id));
           // 收入类统一按 credit - debit（-currentNet）计列，成本/费用类统一按 debit - credit（+currentNet）计列
           const direction = isRevenueGroup ? -1 : 1;
-          const currentAmount = round(
-            amounts?.currentNet ? amounts.currentNet * direction : 0
-          );
+          const currentAmount = amounts?.currentNet ? amounts.currentNet * direction : 0;
           const compareAmount =
             compareStartDate && compareEndDate
-              ? round(amounts?.compareNet ? amounts.compareNet * direction : 0)
+              ? amounts?.compareNet
+                ? amounts.compareNet * direction
+                : 0
               : null;
 
           accountAmounts.push({
@@ -364,7 +282,7 @@ module.exports = {
             isDebit: account.is_debit,
             currentAmount,
             compareAmount,
-            change: compareAmount !== null ? round(currentAmount - compareAmount) : null,
+            change: compareAmount !== null ? currentAmount - compareAmount : null,
             changePercent:
               compareAmount !== null && compareAmount !== 0
                 ? (((currentAmount - compareAmount) / Math.abs(compareAmount)) * 100).toFixed(2)
@@ -379,12 +297,10 @@ module.exports = {
           compareStartDate,
           compareEndDate,
           accounts: accountAmounts,
-          totalAmount: round(
-            accountAmounts.reduce((sum, acc) => sum + acc.currentAmount, 0)
-          ),
+          totalAmount: accountAmounts.reduce((sum, acc) => sum + acc.currentAmount, 0),
           totalCompareAmount:
             compareStartDate && compareEndDate
-              ? round(accountAmounts.reduce((sum, acc) => sum + (acc.compareAmount || 0), 0))
+              ? accountAmounts.reduce((sum, acc) => sum + (acc.compareAmount || 0), 0)
               : null,
         };
       } finally {
@@ -422,7 +338,7 @@ module.exports = {
         WHERE ei.account_id IN (${accountIds.map(() => '?').join(',')})
           AND e.is_posted = 1
           AND (e.entry_date BETWEEN ? AND ?${compare ? ' OR e.entry_date BETWEEN ? AND ?' : ''})
-          ${includeClosingEntries ? '' : "AND COALESCE(e.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer') AND COALESCE(e.document_type, '') NOT IN ('损益结转', '年度结转')"}
+          ${includeClosingEntries ? '' : "AND COALESCE(e.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer')"}
         GROUP BY ei.account_id`,
       [
         startDate,
@@ -473,7 +389,7 @@ module.exports = {
              AND e.entry_date >= ?
              AND e.entry_date <= ?
              AND e.is_posted = 1
-             ${includeClosingEntries ? '' : "AND COALESCE(e.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer') AND COALESCE(e.document_type, '') NOT IN ('损益结转', '年度结转')"}`,
+             ${includeClosingEntries ? '' : "AND COALESCE(e.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer')"}`,
         [accountId, startDate, endDate]
       );
 

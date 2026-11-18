@@ -84,48 +84,49 @@ class AdvancedReportsService {
    * @returns {Object} 财务数据
    */
   static async getFinancialData(startDate, endDate) {
+    const yearStartDate = `${endDate.substring(0, 4)}-01-01`;
     const [
       assets,
       liabilities,
       equity,
-      adjustments,
       income,
       costs,
       expenses,
+      ytdIncome,
+      ytdCosts,
+      ytdExpenses,
       reportAccountGroups,
       cashFlowAccountGroups,
     ] = await Promise.all([
       FinancialReportsService.calculateAccountBalance('资产', endDate),
       FinancialReportsService.calculateAccountBalance('负债', endDate),
       FinancialReportsService.calculateAccountBalance('所有者权益', endDate),
-      FinancialReportsService.calculateBalanceSheetAdjustments(endDate),
       FinancialReportsService.calculatePeriodAmount('收入', startDate, endDate),
       FinancialReportsService.calculatePeriodAmount('成本', startDate, endDate),
       FinancialReportsService.calculatePeriodAmount('费用', startDate, endDate),
+      FinancialReportsService.calculatePeriodAmount('收入', yearStartDate, endDate),
+      FinancialReportsService.calculatePeriodAmount('成本', yearStartDate, endDate),
+      FinancialReportsService.calculatePeriodAmount('费用', yearStartDate, endDate),
       FinancialReportsService.getReportAccountGroups(),
       FinancialReportsService.getCashFlowAccountCodes(),
     ]);
 
-    const productionAssetTotal = (adjustments?.production || []).reduce(
-      (sum, account) => sum + parseFloat(account.currentBalance || 0),
-      0
-    );
-    const allAssetAccounts = [...(assets.accounts || []), ...(adjustments?.production || [])];
-
     const cashAndEquivalents = this.sumAccountsByConfiguredCodes(
-      allAssetAccounts,
+      assets.accounts,
       cashFlowAccountGroups.cashEquivalents
     );
     const accountsReceivable = this.sumAccountsByConfiguredCodes(
-      allAssetAccounts,
+      assets.accounts,
       cashFlowAccountGroups.receivables
     );
-    const inventory =
-      this.sumAccountsByConfiguredCodes(assets.accounts, cashFlowAccountGroups.inventory) +
-      productionAssetTotal;
-    const currentAssets =
-      this.sumAccountsByConfiguredCodes(assets.accounts, reportAccountGroups.currentAssets) +
-      productionAssetTotal;
+    const inventory = this.sumAccountsByConfiguredCodes(
+      assets.accounts,
+      cashFlowAccountGroups.inventory
+    );
+    const currentAssets = this.sumAccountsByConfiguredCodes(
+      assets.accounts,
+      reportAccountGroups.currentAssets
+    );
     const fixedAssetsGross = this.sumAccountsByConfiguredCodes(
       assets.accounts,
       cashFlowAccountGroups.fixedAssets
@@ -157,8 +158,8 @@ class AdvancedReportsService {
     const totalExpenses = costOfSales + operatingExpenses;
     const grossProfit = totalRevenue - costOfSales;
     const netIncome = grossProfit - operatingExpenses;
-    // 仅加尚未结转至本年利润/利润分配的未结转损益余额，避免月结/年结后重复计算
-    const unclosedProfit = adjustments?.profit || 0;
+    const currentYearProfit =
+      (ytdIncome.totalAmount || 0) - (ytdCosts.totalAmount || 0) - (ytdExpenses.totalAmount || 0);
 
     return {
       assets: {
@@ -168,7 +169,7 @@ class AdvancedReportsService {
         currentAssets,
         fixedAssets:
           fixedAssetsGross - Math.abs(accumulatedDepreciation) - Math.abs(fixedAssetImpairment),
-        totalAssets: Math.round(((assets.totalBalance || 0) + productionAssetTotal) * 100) / 100,
+        totalAssets: assets.totalBalance || 0,
       },
       liabilities: {
         accountsPayable,
@@ -177,7 +178,7 @@ class AdvancedReportsService {
         totalLiabilities: liabilities.totalBalance || 0,
       },
       equity: {
-        totalEquity: Math.round(((equity.totalBalance || 0) + unclosedProfit) * 100) / 100,
+        totalEquity: (equity.totalBalance || 0) + currentYearProfit,
       },
       income: {
         totalRevenue,
@@ -493,22 +494,11 @@ class AdvancedReportsService {
    * @returns {Array} 期间列表
    */
   static generatePeriods(startDate, endDate, periodType) {
-    const formatLocal = (dt) => {
-      const y = dt.getFullYear();
-      const m = String(dt.getMonth() + 1).padStart(2, '0');
-      const d = String(dt.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    };
-    const parseLocal = (str) => {
-      const [y, m, d] = String(str).slice(0, 10).split('-').map(Number);
-      return new Date(y, (m || 1) - 1, d || 1);
-    };
-
     const periods = [];
-    const start = parseLocal(startDate);
-    const end = parseLocal(endDate);
+    const start = new Date(startDate);
+    const end = new Date(endDate);
 
-    let current = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    let current = new Date(start);
 
     while (current <= end) {
       let periodEnd;
@@ -524,19 +514,16 @@ class AdvancedReportsService {
       } else if (periodType === 'year') {
         periodEnd = new Date(current.getFullYear(), 11, 31);
         periodName = `${current.getFullYear()}年`;
-      } else {
-        periodEnd = new Date(end.getFullYear(), end.getMonth(), end.getDate());
-        periodName = `${formatLocal(current)}~${formatLocal(end)}`;
       }
 
       if (periodEnd > end) {
-        periodEnd = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+        periodEnd = new Date(end);
       }
 
       periods.push({
         name: periodName,
-        startDate: formatLocal(current),
-        endDate: formatLocal(periodEnd),
+        startDate: current.toISOString().split('T')[0],
+        endDate: periodEnd.toISOString().split('T')[0],
       });
 
       // 移动到下一个期间
@@ -546,8 +533,6 @@ class AdvancedReportsService {
         current = new Date(current.getFullYear(), current.getMonth() + 3, 1);
       } else if (periodType === 'year') {
         current = new Date(current.getFullYear() + 1, 0, 1);
-      } else {
-        break;
       }
     }
 

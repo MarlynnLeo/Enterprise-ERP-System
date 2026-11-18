@@ -258,9 +258,7 @@ module.exports = {
       }
       if (endDate) {
         whereClause += ' AND ac.calculated_at <= ?';
-        params.push(
-          /^\d{4}-\d{2}-\d{2}$/.test(String(endDate)) ? `${endDate} 23:59:59` : endDate
-        );
+        params.push(endDate);
       }
       if (costCenterId) {
         whereClause += ' AND cc.id = ?';

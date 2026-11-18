@@ -66,7 +66,7 @@
       <div class="report-title" v-if="hasData">
         <h1>账龄分析表</h1>
         <h3>截至：{{ formatDate(queryParams.reportDate) }}</h3>
-        <h4>单位：元{{ hasMixedCurrencies ? '（含外币单据，已按记账汇率折算人民币本位币）' : '' }}</h4>
+        <h4>单位：元</h4>
       </div>
       <!-- 报表主体 -->
       <div class="report-body" v-if="hasData">
@@ -176,7 +176,6 @@ const queryParams = reactive({
 });
 // 报表数据 - 使用响应式数据，确保始终是数组
 const reportData = ref([]);
-const hasMixedCurrencies = ref(false);
 const loading = ref(false);
 const showAdvancedSearch = ref(false);
 const hasData = computed(() => reportData.value.length > 0);
@@ -223,9 +222,6 @@ const generateReport = async () => {
       customerName: queryParams.customerName,
     });
     const list = parseListData(response, { enableLog: false });
-    hasMixedCurrencies.value = Boolean(
-      response?.data?.hasMixedCurrencies ?? response?.hasMixedCurrencies
-    );
     reportData.value = normalizeAgingRows(list);
     if (list.length === 0) {
       ElMessage.info('暂无符合条件的应收账款数据');
