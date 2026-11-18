@@ -68,7 +68,10 @@ const qualityInspectionItemMap = {
       measurements: Array.isArray(body.measurements)
         ? body.measurements.slice(0, MAX_QUALITY_MEASUREMENT_SAMPLES).map((m, index) => ({
             sample_no: m?.sample_no ?? m?.sampleNo ?? index + 1,
-            measured_value: m?.measured_value ?? m?.measuredValue ?? m?.value ?? m,
+            measured_value:
+              m !== null && typeof m === 'object'
+                ? (m.measured_value ?? m.measuredValue ?? m.value ?? null)
+                : (m ?? null),
             measured_by: m?.measured_by ?? m?.measuredBy,
             is_qualified: m?.is_qualified ?? m?.isQualified,
             measured_at: m?.measured_at ?? m?.measuredAt,

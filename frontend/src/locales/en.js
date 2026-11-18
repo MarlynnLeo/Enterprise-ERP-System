@@ -247,6 +247,7 @@ export default {
     costAccounting: 'Cost Accounting',
     costDashboard: 'Cost Dashboard',
     standardCost: 'Standard Cost',
+    costVersions: 'Standard Cost Versions',
     actualCost: 'Actual Cost',
     costVariance: 'Cost Variance',
     costSettings: 'Cost Settings',

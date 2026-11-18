@@ -98,6 +98,25 @@ describe('E2E live workflow closure regressions', () => {
       result: 'passed',
     };
     expect(() => assertMeasurementVerdict(summaryOnlyNumericItem, false)).not.toThrow();
+
+    const { qualityInspectionItemMap } = require('../../src/utils/quality/qualityFieldMap');
+    const mappedFromFrontend = qualityInspectionItemMap.fromApi({
+      id: 216,
+      item_name: '螺纹止规',
+      standard: '止规旋入不超过2扣（螺纹止规）',
+      type: 'function',
+      result: 'passed',
+      actual_value: '1',
+      measure_1: '1',
+      measure_2: null,
+      measurements: [
+        { sample_no: 1, measured_value: '1' },
+        { sample_no: 2, measured_value: null },
+        { sample_no: 3, measured_value: null },
+      ],
+    });
+    expect(mappedFromFrontend.measurements[1].measured_value).toBeNull();
+    expect(() => assertMeasurementVerdict(mappedFromFrontend, false)).not.toThrow();
   });
 
   test('20261118000200 migration seeds ap_match, fixes ECN_DEFAULT_APPROVAL, and heals processing-only shipped orders', async () => {

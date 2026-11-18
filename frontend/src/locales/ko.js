@@ -247,6 +247,7 @@ export default {
     costAccounting: '원가 회계',
     costDashboard: '원가 대시보드',
     standardCost: '표준 원가',
+    costVersions: '표준 원가 버전',
     actualCost: '실제 원가',
     costVariance: '원가 차이',
     costSettings: '원가 설정',

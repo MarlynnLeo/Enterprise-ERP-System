@@ -45,7 +45,11 @@ function assertMeasurementVerdict(item, fail) {
   const values = [
     ...fixedMeasurements(item),
     ...(item.measurements || []).map((m) =>
-      decimalOrNull(m.measured_value ?? m.measuredValue ?? m.value)
+      decimalOrNull(
+        m !== null && typeof m === 'object'
+          ? (m.measured_value ?? m.measuredValue ?? m.value ?? null)
+          : m
+      )
     ),
   ].filter((value) => value != null);
   const actual = item.actual_value ?? item.actualValue;
