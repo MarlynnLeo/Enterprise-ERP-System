@@ -196,6 +196,7 @@ html.dark .app-shell {
   flex-shrink: 0;
   background: transparent !important;
   box-shadow: none !important;
+  color: var(--ds-gray, var(--color-text-secondary));
   line-height: 1;
 }
 .app-menu-item:is(.is-active, .is-opened, .is-active-path) .app-menu-icon-badge {

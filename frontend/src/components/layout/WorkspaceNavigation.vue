@@ -384,7 +384,7 @@ const selectModule = (menu) => {
   flex-shrink: 0;
   background: transparent !important;
   box-shadow: none !important;
-  color: var(--color-text-muted);
+  color: var(--ds-gray, var(--color-text-secondary));
   font-size: 16px;
   transition: color var(--transition-fast, 0.15s) ease;
 }
