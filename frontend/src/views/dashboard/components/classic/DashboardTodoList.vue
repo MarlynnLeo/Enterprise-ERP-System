@@ -171,7 +171,7 @@ const emptyTitle = computed(() =>
   isPending.value ? '暂无待办事项' : '暂无已完成事项'
 )
 const emptyDescription = computed(() =>
-  isPending.value ? '太棒了！所有任务已处理完毕' : '还没有完成任何任务'
+  isPending.value ? '当前待办事项已全部处理完毕' : '还没有完成任何任务'
 )
 
 const handleAction = (task) => {
@@ -185,7 +185,7 @@ const handleAction = (task) => {
 
 <style scoped>
 .dashboard-todo-list {
-  --todo-row-height: 38px;
+  --todo-row-height: 40px;
   container-type: inline-size;
   display: flex;
   flex-direction: column;
@@ -195,14 +195,14 @@ const handleAction = (task) => {
   box-sizing: border-box;
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md, 6px);
-  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
-  transition: all var(--transition-base) ease;
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--transition-base) ease;
 }
 
 .dashboard-todo-list:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-base));
-  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
+  border-color: var(--color-border-darker);
+  box-shadow: var(--shadow-card-hover);
 }
 
 /* 顶部操作区与分段切换器 */
@@ -210,13 +210,13 @@ const handleAction = (task) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex: 0 0 46px;
+  flex: 0 0 48px;
   min-width: 0;
-  padding: 0 14px;
+  padding: 0 16px;
   box-sizing: border-box;
-  background: linear-gradient(180deg, var(--color-bg-light) 0%, var(--color-bg-base) 100%);
-  border-bottom: 1px solid var(--color-border-lighter);
-  border-radius: var(--radius-md, 6px) var(--radius-md, 6px) 0 0;
+  background: var(--color-bg-base);
+  border-bottom: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0;
 }
 
 .todo-segmented-control {

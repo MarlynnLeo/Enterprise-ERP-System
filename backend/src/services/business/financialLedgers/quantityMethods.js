@@ -231,19 +231,6 @@ function buildQuantityRows(openings, entries, filters) {
     (a, b) => a.materialCode.localeCompare(b.materialCode) || a.key.localeCompare(b.key)
   );
   for (const group of orderedGroups) {
-    // 跨年查询全部物料时，跳过期初结存数量与金额均为0且本年及本期无任何流水的历史已清零物料，防止空小计行撑爆 MAX_ROWS
-    const hasOpeningActivity =
-      !group.quantity.isZero() || group.openingBalance === null || !group.openingBalance.isZero();
-    const hasYtdActivity =
-      !group.ytd.debitQuantity.isZero() ||
-      !group.ytd.creditQuantity.isZero() ||
-      group.ytd.debit === null ||
-      !group.ytd.debit.isZero() ||
-      group.ytd.credit === null ||
-      !group.ytd.credit.isZero();
-    if (!filters.materialId && !hasOpeningActivity && !hasYtdActivity && group.entries.length === 0) {
-      continue;
-    }
     // The database orders events, but also keep this helper deterministic for callers/tests.
     group.entries.sort(
       (a, b) =>

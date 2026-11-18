@@ -560,11 +560,7 @@
             class="cursor-pointer"
           >
             <el-table-column prop="invoiceNumber" label="发票号" width="160" />
-            <el-table-column :label="linkForm.documentType === 'ap_invoice' ? '供应商' : '客户'" min-width="150" show-overflow-tooltip>
-              <template #default="{ row }">
-                {{ linkForm.documentType === 'ap_invoice' ? (row.supplierName ?? row.supplier_name ?? '-') : (row.customerName ?? row.customer_name ?? '-') }}
-              </template>
-            </el-table-column>
+            <el-table-column :prop="linkForm.documentType === 'ap_invoice' ? 'supplier_name' : 'customer_name'" :label="linkForm.documentType === 'ap_invoice' ? '供应商' : '客户'" min-width="150" show-overflow-tooltip />
             <el-table-column prop="totalAmount" label="金额" width="120">
               <template #default="{ row }">
                 {{ formatMoney(row.totalAmount) }}
@@ -808,11 +804,11 @@ const handlePartyTypeChange = () => {
 // 注意：税务发票模块的 tax_rate 使用百分比整数制（13 表示 13%）
 // 与采购/销售模块的小数制（0.13 表示 13%）不同，跨模块传值时需转换
 const calculateTax = () => {
-  const amountCents = Math.round((Number(createForm.amountExcludingTax) || 0) * 100);
-  const rate = Number(createForm.taxRate) || 0;
-  const taxCents = Math.round((amountCents * rate) / 100);
-  createForm.taxAmount = taxCents / 100;
-  createForm.totalAmount = (amountCents + taxCents) / 100;
+  const amount = createForm.amountExcludingTax || 0;
+  const rate = createForm.taxRate || 0;
+  // 整数化精度控制：先转分再转元，避免浮点数累积误差
+  createForm.taxAmount = Math.round(amount * rate) / 100;
+  createForm.totalAmount = parseFloat((amount + createForm.taxAmount).toFixed(2));
 };
 
 // 格式化金额 - 已统一使用 @/utils/format 导入

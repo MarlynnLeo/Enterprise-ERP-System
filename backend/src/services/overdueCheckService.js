@@ -12,7 +12,6 @@
 const arModel = require('../models/ar');
 const apModel = require('../models/ap');
 const { logger } = require('../utils/logger');
-const { toLocalDateString } = require('../utils/dateUtils');
 const EventBus = require('../events/EventBus');
 const { EVENT_TYPES } = require('../events/NotificationEventRegistry');
 
@@ -31,12 +30,10 @@ function getOverduePriority(overdueDays) {
  * 计算逾期天数
  */
 function calculateOverdueDays(dueDate, today) {
-  const parseYmd = (val) => {
-    const str = toLocalDateString(val);
-    const [y, m, d] = String(str).split('-').map(Number);
-    return Date.UTC(y, (m || 1) - 1, d || 1);
-  };
-  const diffDays = Math.floor((parseYmd(today) - parseYmd(dueDate)) / (1000 * 60 * 60 * 24));
+  const due = new Date(dueDate);
+  const now = new Date(today);
+  const diffTime = now - due;
+  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
   return diffDays > 0 ? diffDays : 0;
 }
 
@@ -51,7 +48,7 @@ function calculateOverdueDays(dueDate, today) {
  */
 async function checkOverdueInvoices({ model, type, label, counterpartyField, counterpartyLabel }) {
   try {
-    const today = toLocalDateString(new Date());
+    const today = new Date().toISOString().split('T')[0];
 
     // 查询逾期发票
     const overdueInvoices = await model.getOverdueInvoices(today);

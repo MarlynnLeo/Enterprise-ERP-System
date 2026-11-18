@@ -3,24 +3,24 @@
  */
 
 :root[data-theme="workspace"] {
-  --module-section-gap: 8px;
-  --module-panel-padding: 10px 12px;
+  --module-section-gap: 12px;
+  --module-panel-padding: 16px;
   color-scheme: light;
 
   /* 颜色 */
 
-  /* 主色：纯正经典商务蓝 */
+  /* 主色：克制工业钴蓝 */
   --color-primary: #2563EB;
   --color-primary-light-3: #6692F1;
   --color-primary-light-5: #92B1F5;
-  --color-primary-light-7: #BED0F9;
-  --color-primary-light-8: #D3E0FB;
-  --color-primary-light-9: #E9EFFD;
+  --color-primary-light-7: #DBEAFE;
+  --color-primary-light-8: #EFF6FF;
+  --color-primary-light-9: #EFF6FF;
   --color-primary-dark-2: #1E4FBC;
   --color-primary-active: var(--color-primary-dark-2);
   --color-on-primary: #FFFFFF;
 
-  /* 功能色系统 */
+  /* 功能色系统（仅用于业务状态与告警，不装饰壳层） */
   --color-success: #047857;
   --color-success-light: #ECFDF5;
   --color-success-dark: #065F46;
@@ -49,7 +49,14 @@
   --color-accent-light: var(--color-primary-light-9);
   --color-accent-dark: var(--color-primary-dark-2);
 
-  /* 文本颜色 */
+  /* 收敛装饰性彩虹模块色，保持壳层单一主色克制一致 */
+  --ds-indigo: var(--color-primary);
+  --ds-cyan: var(--color-primary);
+  --ds-teal: var(--color-primary);
+  --ds-purple: var(--color-primary);
+  --ds-pink: var(--color-primary);
+
+  /* 文本颜色（三层清晰对比角色） */
   --color-text-primary: #0F172A;
   --color-text-regular: #334155;
   --color-text-secondary: #475569;
@@ -57,21 +64,21 @@
   --color-text-muted: #64748B;
   --color-text-disabled: #94A3B8;
 
-  /* 边框 */
+  /* 边框（低对比冷灰细描边） */
   --color-border-darker: #CBD5E1;
-  --color-border-dark: #D8E0EB;
+  --color-border-dark: #CBD5E1;
   --color-border-base: #E2E8F0;
   --color-border-light: #EDF2F7;
   --color-border-lighter: #F1F5F9;
   --color-border-extra-light: #F8FAFC;
 
-  /* 背景 */
+  /* 背景（Cool Slate 冷调中性色阶） */
   --color-bg-base: #FFFFFF;
-  --color-bg-page: #F6F8FA;
-  --color-bg-overlay: rgba(15, 23, 42, 0.48);
-  --color-bg-hover: #EFF6FF;
+  --color-bg-page: #F8FAFC;
+  --color-bg-overlay: rgba(15, 23, 42, 0.44);
+  --color-bg-hover: #F1F5F9;
   --color-bg-light: #F8FAFC;
-  --color-bg-section: #F8FAFC;
+  --color-bg-section: #F1F5F9;
   --color-border: var(--color-border-base);
 
   /* 侧栏与顶栏差异；通用映射由 theme-compat 提供。 */
@@ -85,10 +92,10 @@
   --shell-sidebar-text-muted: var(--color-text-muted);
   --shell-sidebar-hover-bg: var(--color-bg-hover);
   --shell-sidebar-active-bg: var(--color-primary-light-9);
-  --shell-sidebar-active-text: var(--color-primary);
-  --shell-sidebar-indicator-width: 3px;
+  --shell-sidebar-active-text: var(--color-primary-dark-2);
+  --shell-sidebar-indicator-width: 0px;
   --shell-sidebar-active-shadow: none;
-  --shell-menu-icon-opacity: 0.88;
+  --shell-menu-icon-opacity: 0.85;
   --shell-menu-icon-opacity-hover: 1;
 
   --shell-control-hover-shadow: none;
@@ -96,13 +103,13 @@
   --shell-shadow-hover: none;
 
   --erp-table-fixed-cell-bg: var(--color-bg-base);
-  --erp-table-fixed-header-bg: #F6F8FA;
+  --erp-table-fixed-header-bg: #F8FAFC;
   --erp-table-header-image: none;
-  --erp-table-fixed-hover-bg: #EFF6FF;
-  --erp-table-fixed-current-bg: #DBEAFE;
-  --erp-table-fixed-striped-bg: #F8FAFC;
-  --theme-dialog-radius: var(--radius-md);
-  --theme-dialog-header-bg: var(--color-bg-section);
+  --erp-table-fixed-hover-bg: #F8FAFC;
+  --erp-table-fixed-current-bg: #EFF6FF;
+  --erp-table-fixed-striped-bg: #FAFCFF;
+  --theme-dialog-radius: var(--radius-lg);
+  --theme-dialog-header-bg: var(--color-bg-base);
   --theme-dialog-footer-bg: #F8FAFC;
   --theme-dialog-shadow: none;
 
@@ -113,12 +120,12 @@
   --theme-feature-card-hover-shadow: none;
   --theme-feature-card-decor: none;
 
-  /* 紧凑间距 */
-  --spacing-xs: 3px;
-  --spacing-sm: 6px;
-  --spacing-md: 10px;
-  --spacing-lg: 14px;
-  --spacing-xl: 18px;
+  /* 4px 栅格间距体系 */
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 12px;
+  --spacing-lg: 16px;
+  --spacing-xl: 20px;
   --spacing-xxl: 24px;
 
   /* 字体层级随用户字号设置变化，紧凑文本不低于 12px。 */
@@ -138,17 +145,17 @@
   --font-weight-normal: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
-  --font-weight-bold: 700;
+  --font-weight-bold: 600;
   --line-height-base: 1.5;
   --line-height-heading: 1.3;
 
-  /* 圆角：现代工业级精致微圆角 */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  /* 嵌套圆角体系：控件 6px / 内板 8px / 卡片与弹窗 12px */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
   --radius-round: 999px;
 
-  /* 平面层次由背景和边框区分，保留输入内描边。 */
+  /* 平面层次由背景步进和细描边区分 */
   --shadow-sm: none;
   --shadow-base: none;
   --shadow-md: none;
@@ -156,16 +163,16 @@
   --shadow-xl: none;
   --shadow-card: none;
   --shadow-card-hover: none;
-  --shadow-inset: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-inset: inset 0 1px 2px rgba(15, 23, 42, 0.03);
   --shadow-glow-primary: none;
   --shadow-glow-success: none;
   --shadow-glow-warning: none;
   --shadow-glow-danger: none;
 
-  --transition-fast: 0.12s;
+  --transition-fast: 0.15s;
   --transition-base: 0.2s;
   --transition-slow: 0.3s;
-  --transition-timing: cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-timing: cubic-bezier(0.22, 1, 0.36, 1);
 
   --z-index-dropdown: 1000;
   --z-index-sticky: 1020;
@@ -180,24 +187,24 @@
   --el-border-radius-base: var(--radius-sm);
   --el-border-radius-small: var(--radius-sm);
   --theme-input-radius: var(--radius-sm);
-  --el-component-size: max(28px, calc(var(--font-size-base) + 14px));
-  --el-component-size-large: max(32px, calc(var(--font-size-base) + 18px));
-  --el-component-size-small: max(24px, calc(var(--font-size-base) + 10px));
+  --el-component-size: max(32px, calc(var(--font-size-base) + 18px));
+  --el-component-size-large: max(36px, calc(var(--font-size-base) + 22px));
+  --el-component-size-small: max(28px, calc(var(--font-size-base) + 12px));
   --stat-card-radius: var(--radius-md);
   --stat-card-icon-size: 0px;
   --el-disabled-bg-color: var(--color-bg-light);
   --el-disabled-text-color: var(--color-text-disabled);
   --el-disabled-border-color: var(--color-border-light);
   --theme-status-radius: var(--radius-sm);
-  --theme-status-padding: 0 6px;
-  --theme-status-font-weight: 600;
+  --theme-status-padding: 0 8px;
+  --theme-status-font-weight: 500;
   --theme-status-primary-color: var(--color-primary-dark-2);
   --theme-status-success-color: var(--color-success-dark);
   --theme-status-warning-color: var(--color-warning-dark);
   --theme-status-danger-color: var(--color-danger-dark);
   --theme-status-info-color: var(--color-info-dark);
-  --workspace-rail-bg: #1E3A8A;
-  --workspace-rail-text: #FFFFFF;
+  --workspace-rail-bg: #F1F5F9;
+  --workspace-rail-text: #475569;
   /* 纯色按钮沿用语义色及各交互状态。 */
   --theme-button-primary-image: none;
   --theme-button-primary-hover-image: none;
@@ -209,8 +216,8 @@
   --theme-button-danger-hover-image: none;
   --theme-button-info-image: none;
   --theme-button-info-hover-image: none;
-  --el-dialog-padding-primary: 14px;
-  --workspace-floating-shadow: none;
+  --el-dialog-padding-primary: 16px;
+  --workspace-floating-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
 }
 
 :root[data-theme="workspace"] body {
@@ -223,7 +230,7 @@
 
 /* 面板与容器 */
 :root[data-theme="workspace"] .el-card {
-  border-radius: var(--radius-md) !important;
+  border-radius: var(--radius-lg) !important;
   border: 1px solid var(--color-border-base) !important;
   box-shadow: var(--shadow-card);
   transition: border-color var(--transition-base);
@@ -245,12 +252,12 @@
   .statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid
 ) {
   margin-top: 0 !important;
-  margin-bottom: 8px !important;
+  margin-bottom: 12px !important;
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .el-card > .el-card__body {
-  /* 直接表格与组件封装表格共享留白，不能根据 DOM 深度清空内边距。 */
-  padding: 10px 12px !important;
+  /* 直接表格与组件封装表格共享 16px 栅格留白 */
+  padding: 16px !important;
 }
 
 /* 嵌在数据面板里的查询卡作为工具栏，避免卡片、背景和留白重复嵌套。 */
@@ -271,8 +278,8 @@
   .finance-query-card, .el-form--inline
 ),
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .history-panel > .search-bar {
-  margin: 0 0 8px !important;
-  padding: 0 0 8px !important;
+  margin: 0 0 12px !important;
+  padding: 0 0 12px !important;
   border-bottom: 1px solid var(--color-border-light) !important;
   border-radius: 0 !important;
   background: transparent !important;
@@ -289,7 +296,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 8px 16px;
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .data-card > .el-card__body > .el-form--inline .el-form-item {
@@ -297,16 +304,16 @@
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .data-card > .el-card__body > .el-form--inline .el-select {
-  width: 160px;
+  width: 168px;
   max-width: 100%;
 }
 
 /* 自建的历史记录/对账面板沿用业务卡片的表面。 */
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) :is(.history-panel, .reconciliation-tabs) {
-  padding: 10px 12px !important;
+  padding: 16px !important;
   background: var(--color-bg-base) !important;
   border: 1px solid var(--color-border-base) !important;
-  border-radius: var(--radius-md) !important;
+  border-radius: var(--radius-lg) !important;
   box-shadow: none !important;
 }
 
@@ -328,8 +335,8 @@
 }
 
 :root[data-theme="workspace"] .el-card > .el-card__header {
-  min-height: 34px;
-  padding: 6px 12px !important;
+  min-height: 44px;
+  padding: 10px 16px !important;
   font-weight: 600;
   font-size: var(--font-size-sm);
   line-height: 1.5;
@@ -338,7 +345,7 @@
   background-color: var(--color-bg-base);
 }
 
-/* 标题与辅助说明保持紧凑横排。 */
+/* 标题与辅助说明保持清晰横排。 */
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) > .el-card.header-card {
   background: transparent !important;
   border: 0 !important;
@@ -350,9 +357,9 @@
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .header-card .header-content {
-  min-height: 30px;
+  min-height: 36px;
   align-items: center !important;
-  gap: 8px 14px !important;
+  gap: 8px 16px !important;
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .header-card .title-section {
@@ -368,7 +375,7 @@
   margin: 0 !important;
   font-size: var(--font-size-xl) !important;
   font-weight: 600;
-  line-height: 1.5 !important;
+  line-height: 1.4 !important;
   letter-spacing: -0.01em;
   color: var(--color-text-primary);
 }
@@ -385,20 +392,20 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px !important;
+  gap: 8px !important;
 }
 
 /* ==================== 查询工具栏 ==================== */
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .el-card.search-card > .el-card__body,
 :root[data-theme="workspace"] .el-card.finance-query-card > .el-card__body {
-  padding: 8px 12px !important;
+  padding: 12px 16px !important;
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .search-form,
 :root[data-theme="workspace"] .finance-query-card .search-form {
   align-items: center !important;
-  column-gap: 12px !important;
-  row-gap: 6px !important;
+  column-gap: 16px !important;
+  row-gap: 8px !important;
 }
 
 :root[data-theme="workspace"] .search-card .el-form-item,
@@ -472,23 +479,23 @@
   border-top: 1px dashed var(--color-border-light);
 }
 
-/* 横向数字摘要 */
+/* 横向数字摘要（安静纯白中性表面 + 细描边分割，去除彩虹左边框与彩色底纹） */
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) {
   display: flex !important;
   flex-wrap: wrap !important;
   align-items: stretch !important;
   gap: 0 !important;
-  margin: 0 0 8px !important;
+  margin: 0 0 12px !important;
   padding: 0 !important;
   border: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md) !important;
+  border-radius: var(--radius-lg) !important;
   background: var(--color-bg-base);
   box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) > :is(.stat-card, .el-col) {
-  flex: 1 1 140px !important;
+  flex: 1 1 152px !important;
   width: auto !important;
   min-width: 0 !important;
   max-width: none !important;
@@ -499,27 +506,25 @@
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card,
 :root[data-theme="workspace"] .overview-page .stats-row > .el-col > .el-card.stat-card {
   height: auto !important;
-  min-height: 40px !important;
+  min-height: 52px !important;
   max-height: none !important;
   border: 0 !important;
-  border-left: 3px solid var(--stat-card-accent, var(--color-primary)) !important;
   border-right: 1px solid var(--color-border-light) !important;
   border-radius: 0 !important;
-  background: color-mix(in srgb, var(--stat-card-accent, var(--color-primary)) 4%, var(--color-bg-base)) !important;
+  background: var(--color-bg-base) !important;
   box-shadow: none !important;
   transform: none !important;
-  transition: background var(--transition-base), border-color var(--transition-base);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card:hover {
   height: auto !important;
-  min-height: 40px !important;
+  min-height: 52px !important;
   max-height: none !important;
   border: 0 !important;
-  border-left: 3px solid var(--stat-card-accent, var(--color-primary)) !important;
   border-right: 1px solid var(--color-border-light) !important;
   border-radius: 0 !important;
-  background: color-mix(in srgb, var(--stat-card-accent, var(--color-primary)) 9%, var(--color-bg-base)) !important;
+  background: var(--color-bg-light) !important;
   box-shadow: none !important;
   transform: none !important;
 }
@@ -536,13 +541,13 @@
   display: flex !important;
   flex-direction: row !important;
   flex-wrap: wrap !important;
-  align-items: center !important;
-  justify-content: flex-start !important;
-  gap: 4px 10px !important;
+  align-items: baseline !important;
+  justify-content: space-between !important;
+  gap: 4px 12px !important;
   height: auto !important;
-  min-height: 36px !important;
+  min-height: 48px !important;
   max-height: none !important;
-  padding: 6px 12px !important;
+  padding: 12px 16px !important;
   overflow: visible !important;
   text-align: left !important;
   box-sizing: border-box;
@@ -562,13 +567,14 @@
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card :is(.stat-content, .stat-info, .stat-main, .stat-card__content) {
   display: flex !important;
-  flex: 0 1 auto !important;
+  flex: 1 1 auto !important;
   flex-direction: row !important;
   flex-wrap: wrap !important;
   align-items: baseline !important;
+  justify-content: space-between !important;
   width: auto !important;
   min-width: 0;
-  gap: 4px 10px !important;
+  gap: 4px 12px !important;
   margin: 0 !important;
   padding: 0 !important;
 }
@@ -581,11 +587,11 @@
   height: auto !important;
   margin: 0 !important;
   font-size: var(--font-size-xl) !important;
-  font-weight: 700 !important;
-  line-height: 1.5 !important;
+  font-weight: 600 !important;
+  line-height: 1.4 !important;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums lining-nums;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
   overflow: visible !important;
 }
 
@@ -611,6 +617,7 @@
   height: auto !important;
   margin: 0 !important;
   font-size: var(--font-size-xs) !important;
+  font-weight: 400 !important;
   line-height: 1.5 !important;
   color: var(--color-text-secondary);
 }
@@ -621,23 +628,26 @@
   display: flex !important;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 6px;
-  width: auto !important;
+  gap: 4px 8px;
+  width: 100% !important;
   height: auto !important;
   min-height: 0;
-  margin: 0 !important;
-  padding: 0 0 0 8px !important;
-  border-top: 0 !important;
-  border-left: 1px solid var(--color-border-light);
+  margin: 2px 0 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
   font-size: var(--font-size-xs);
   line-height: 1.5 !important;
+  color: var(--color-text-muted);
   white-space: normal !important;
   overflow: visible !important;
 }
 
-:root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card:is(.active, .is-active, .selected),
-:root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card[role="button"]:hover {
+:root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card:is(.active, .is-active, .selected) {
   background: var(--color-primary-light-9) !important;
+  box-shadow: inset 0 -2px 0 var(--color-primary) !important;
+}
+:root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card[role="button"]:hover {
+  background: var(--color-bg-hover) !important;
 }
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card[role="button"] { cursor: pointer; }
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .stat-card[role="button"]:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
@@ -649,9 +659,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0 !important;
-  margin: 0 0 8px !important;
+  margin: 0 0 12px !important;
   border: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
   overflow: hidden;
 }
@@ -677,15 +687,15 @@
 }
 
 :root[data-theme="workspace"] .el-table th.el-table__cell {
-  color: var(--color-text-primary) !important;
-  font-weight: 600 !important;
-  border-bottom: 1px solid var(--color-border-darker) !important;
+  color: var(--color-text-secondary) !important;
+  font-weight: 500 !important;
+  border-bottom: 1px solid var(--color-border-base) !important;
   box-shadow: none !important;
 }
 
 :root[data-theme="workspace"] .el-table .cell {
-  padding-right: 10px;
-  padding-left: 10px;
+  padding-right: 12px;
+  padding-left: 12px;
   font-size: inherit;
   font-variant-numeric: tabular-nums lining-nums;
 }
@@ -730,19 +740,19 @@
 
 /* 财务序时簿工具栏与合计栏经典主题精修 */
 :root[data-theme="workspace"] :is(.module-page:not(.dashboard-page), .business-table) .journal-toolbar {
-  padding: 4px 0 5px !important;
-  margin-bottom: 8px !important;
+  padding: 4px 0 8px !important;
+  margin-bottom: 12px !important;
   background: var(--color-bg-base) !important;
   border-bottom: 1px solid var(--color-border-light) !important;
 }
 
 :root[data-theme="workspace"] .module-page:not(.dashboard-page) .journal-summary-bar {
-  margin-top: 8px !important;
-  padding: 6px 12px !important;
-  border-radius: var(--radius-sm);
-  background: var(--color-primary-light-9) !important;
-  border: 1px solid var(--color-primary-light-7) !important;
-  border-left: 3px solid var(--color-primary) !important;
+  margin-top: 12px !important;
+  padding: 8px 16px !important;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-light) !important;
+  border: 1px solid var(--color-border-base) !important;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 :root[data-theme="workspace"] .attendance-container .el-table .el-table__header th.el-table__cell > .cell {
@@ -802,7 +812,7 @@
 
 :root[data-theme="workspace"] .el-button:not(.is-link) {
   height: var(--el-button-size);
-  padding: 0 10px;
+  padding: 0 12px;
 }
 
 :root[data-theme="workspace"] .el-button--small {
@@ -968,7 +978,7 @@
 
 /* 弹窗 */
 :root[data-theme="workspace"] .el-dialog .el-dialog__header {
-  padding: 10px 48px 10px 14px !important;
+  padding: 16px 48px 16px 20px !important;
   border-bottom: 1px solid var(--color-border-light);
 }
 :root[data-theme="workspace"] .el-dialog .el-dialog__title {
@@ -978,17 +988,17 @@
   color: var(--color-text-primary);
 }
 :root[data-theme="workspace"] .el-dialog .el-dialog__headerbtn {
-  top: 6px;
-  right: 6px;
+  top: 12px;
+  right: 12px;
   width: 32px;
   height: 32px;
   border-radius: var(--radius-sm);
 }
-:root[data-theme="workspace"] .el-dialog .el-dialog__body { padding: 14px !important; }
+:root[data-theme="workspace"] .el-dialog .el-dialog__body { padding: 20px !important; }
 :root[data-theme="workspace"] .el-dialog .el-dialog__footer {
-  padding: 10px 14px !important;
+  padding: 12px 20px !important;
   border-top: 1px solid var(--color-border-light);
-  background: var(--color-bg-page);
+  background: var(--color-bg-light);
 }
 :root[data-theme="workspace"] .el-dialog .el-form-item { margin-bottom: 16px; }
 /* 提示参与字段布局，放大字号或换行时会自动留出空间，不覆盖下一字段。 */

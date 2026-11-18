@@ -67,9 +67,9 @@
           <div class="welcome-hero-card">
             <div class="hero-top-badge">
               <span class="badge-dot"></span>
-              <span>ENTERPRISE MES KOPILOT</span>
+              <span>制造协同助手</span>
             </div>
-            <h3 class="hero-heading">智能制造全域大脑</h3>
+            <h3 class="hero-heading">全域单据与生产协同检索</h3>
             <p class="hero-desc">
               无需跨模块翻找，在此即可直接穿透查询 BOM、库存、工单、销售与采购，支持两两 BOM
               架构深度比对、生产齐套性瓶颈验算与全树克隆。
@@ -224,7 +224,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Close, Delete, Promotion, FullScreen } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -235,6 +235,7 @@ import AiAgentResult from './AiAgentResult.vue';
 import AiAgentToolReceipt from './AiAgentToolReceipt.vue';
 import CutePetCopilotTrigger from './CutePetCopilotTrigger.vue';
 import CutePetAvatar from './CutePetAvatar.vue';
+import { KOPILOT_TOGGLE_EVENT } from '@/utils/cutePets';
 import renderMarkdown from '@/utils/markdownRenderer';
 import { AI_QUICK_PROMPTS, resolveWebAiRoute } from '@/utils/aiAgentPresentation';
 import { isAiSessionRevoked } from '@/utils/aiOperationSession';
@@ -288,8 +289,17 @@ watch(
 );
 
 function toggleDrawer() {
+  if (isAiWorkspace.value) return;
   drawerVisible.value = !drawerVisible.value;
 }
+
+onMounted(() => {
+  window.addEventListener(KOPILOT_TOGGLE_EVENT, toggleDrawer);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener(KOPILOT_TOGGLE_EVENT, toggleDrawer);
+});
 
 function handleNavigate(route) {
   const target = resolveWebAiRoute(typeof route === 'string' ? route : route?.path);
@@ -412,13 +422,14 @@ async function handleClearChat() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: var(--color-primary-light-9);
-  color: var(--color-primary-dark-2);
-  font-size: 11px;
-  font-weight: 700;
+  background: var(--color-bg-section);
+  border: 1px solid var(--color-border-light);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
   padding: 2px 8px;
   border-radius: 6px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .badge-dot {
@@ -429,24 +440,23 @@ async function handleClearChat() {
 }
 
 .hero-heading {
-  margin: 0 0 6px 0;
-  font-size: 17px;
-  font-weight: 700;
+  margin: 0 0 8px 0;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--color-text-primary);
 }
 
 .hero-desc {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--color-text-secondary);
 }
 
 .section-title-bar {
-  font-size: 12.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--color-text-muted);
-  letter-spacing: 0.3px;
   padding-left: 2px;
 }
 
@@ -460,19 +470,20 @@ async function handleClearChat() {
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
   border-radius: var(--radius-md);
-  padding: 14px 14px 12px;
+  padding: 12px 14px;
   cursor: pointer;
   transition:
-    background-color 0.2s ease,
-    border-color 0.2s ease,
-    color 0.2s ease;
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
 
 .quick-card-item:hover {
-  border-color: var(--color-primary);
+  border-color: var(--color-border-darker);
+  background: var(--color-bg-light);
   box-shadow: none;
 }
 
@@ -485,26 +496,19 @@ async function handleClearChat() {
 
 .card-tag {
   font-size: 11px;
-  font-weight: 700;
-  padding: 2px 7px;
-  border-radius: 6px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--color-bg-section);
+  color: var(--color-text-secondary);
 }
 
-.tag-purple {
-  background: #f3e8ff;
-  color: #7e22ce;
-}
-.tag-emerald {
-  background: var(--color-success-light);
-  color: var(--color-success);
-}
-.tag-blue {
-  background: var(--color-primary-light-9);
-  color: var(--color-primary-dark-2);
-}
+.tag-purple,
+.tag-emerald,
+.tag-blue,
 .tag-amber {
-  background: var(--color-warning-light);
-  color: var(--color-warning);
+  background: var(--color-bg-section);
+  color: var(--color-text-secondary);
 }
 
 .card-arrow {

@@ -72,9 +72,6 @@ module.exports = {
         LEFT JOIN gl_entry_items ei ON a.id = ei.account_id
         LEFT JOIN gl_entries e ON ei.entry_id = e.id
         WHERE a.is_active = 1
-           OR COALESCE(a.opening_debit, 0) <> 0
-           OR COALESCE(a.opening_credit, 0) <> 0
-           OR ei.account_id IS NOT NULL
         GROUP BY a.id, a.account_code, a.account_name, a.account_type, a.is_debit,
           a.opening_debit, a.opening_credit, a.opening_balance_date
         ORDER BY a.account_code
@@ -115,8 +112,6 @@ module.exports = {
 
           // 期初余额显示
           opening_balance: row.is_debit ? openingNet : -openingNet,
-          opening_debit: openingNet > 0 ? openingNet : 0,
-          opening_credit: openingNet < 0 ? Math.abs(openingNet) : 0,
           opening_adjustment_debit: Math.max(0, openingAdjustment),
           opening_adjustment_credit: Math.max(0, -openingAdjustment),
 
@@ -133,8 +128,6 @@ module.exports = {
       // 4. 计算汇总
       const summary = accounts.reduce(
         (acc, item) => {
-          acc.total_opening_debit = round2(acc.total_opening_debit + (item.opening_debit || 0));
-          acc.total_opening_credit = round2(acc.total_opening_credit + (item.opening_credit || 0));
           acc.total_debit = round2(acc.total_debit + item.total_debit);
           acc.total_credit = round2(acc.total_credit + item.total_credit);
           acc.total_opening_adjustment_debit = round2(
@@ -148,8 +141,6 @@ module.exports = {
           return acc;
         },
         {
-          total_opening_debit: 0,
-          total_opening_credit: 0,
           total_debit: 0,
           total_credit: 0,
           total_opening_adjustment_debit: 0,

@@ -4,7 +4,7 @@
 
 :root,
 :root[data-theme='workspace'] {
-  --bg-primary: #f6f8fa;
+  --bg-primary: #f8fafc;
   --bg-secondary: #ffffff;
   --bg-tertiary: #f1f5f9;
   --bg-header: #ffffff;
@@ -27,10 +27,10 @@
   --text-on-dark-secondary: rgba(255, 255, 255, 0.85);
 
   --color-primary: #2563eb;
-  --color-primary-bg: #e9effd;
-  --color-success: #059669;
+  --color-primary-bg: #eff6ff;
+  --color-success: #047857;
   --color-success-bg: #ecfdf5;
-  --color-warning: #d97706;
+  --color-warning: #b45309;
   --color-warning-bg: #fffbeb;
   --color-error: #dc2626;
   --color-error-bg: #fef2f2;
@@ -39,11 +39,11 @@
   --color-accent: #2563eb;
 
   --module-blue: #2563eb;
-  --module-green: #059669;
+  --module-green: #047857;
   --module-red: #dc2626;
-  --module-orange: #d97706;
-  --module-purple: #7c3aed;
-  --module-yellow: #f59e0b;
+  --module-orange: #b45309;
+  --module-purple: #2563eb;
+  --module-yellow: #b45309;
 
   --shadow-sm: none;
   --shadow-md: none;

@@ -109,13 +109,24 @@
           <div class="icon-button-wrapper" :aria-label="t('common.notificationCenter')" :title="t('common.notificationCenter')">
             <NotificationCenter />
           </div>
+          <!-- 制造协同 AI 助手快捷入口 -->
+          <button
+            v-if="route.name !== 'aiAgentAssistant'"
+            type="button"
+            class="icon-button ai-header-trigger"
+            title="制造协同助手"
+            aria-label="制造协同助手"
+            @click="handleToggleAiCopilot"
+          >
+            <el-icon><icon-chat-dot-round /></el-icon>
+          </button>
           <el-dropdown trigger="click" :persistent="false">
             <div class="user-info">
               <DecorativeAvatarFrame
                 :frame="activeAvatarFrame"
                 :avatar="userAvatar"
                 :name="userName"
-                :size="isWorkspace || isMobile ? 30 : 44"
+                :size="isWorkspace || isMobile ? 28 : 40"
                 class="header-avatar-frame"
                 @avatar-error="handleAvatarError"
               />
@@ -141,17 +152,30 @@
                     <template #dropdown>
                       <el-dropdown-menu class="language-dropdown pet-selector-dropdown">
                         <el-dropdown-item
-                          v-for="pet in petCatalog"
-                          :key="pet.id"
-                          @click="handleSwitchPet(pet.id)"
-                          :class="{ 'is-active': currentPetId === pet.id }"
+                          @click="handleSwitchCapsuleMode"
+                          :class="{ 'is-active': currentPetMode === 'capsule' }"
                         >
                           <span class="language-item pet-selector-item">
                             <span class="pet-selector-label">
-                              <CutePetAvatar :pet-id="pet.id" :size="22" :animated="true" class="pet-menu-avatar" />
+                              <span>简洁胶囊（默认）</span>
+                            </span>
+                            <el-icon v-if="currentPetMode === 'capsule'" class="check-icon">
+                              <icon-check />
+                            </el-icon>
+                          </span>
+                        </el-dropdown-item>
+                        <el-dropdown-item
+                          v-for="pet in petCatalog"
+                          :key="pet.id"
+                          @click="handleSwitchPet(pet.id)"
+                          :class="{ 'is-active': currentPetMode === 'pet' && currentPetId === pet.id }"
+                        >
+                          <span class="language-item pet-selector-item">
+                            <span class="pet-selector-label">
+                              <CutePetAvatar :pet-id="pet.id" :size="20" :animated="true" class="pet-menu-avatar" />
                               <span>{{ pet.shortName }}</span>
                             </span>
-                            <el-icon v-if="currentPetId === pet.id" class="check-icon">
+                            <el-icon v-if="currentPetMode === 'pet' && currentPetId === pet.id" class="check-icon">
                               <icon-check />
                             </el-icon>
                           </span>
@@ -230,10 +254,13 @@ import { useWorkspaceMenus } from '../composables/useWorkspaceMenus'
 import { resolveMenuNavigationState } from '../utils/menuTree'
 import { DEFAULT_AVATAR_FRAME, getAvatarFrameConfig } from '../utils/avatarFrames'
 import {
+  KOPILOT_TOGGLE_EVENT,
   PET_CATALOG,
   PET_CHANGE_EVENT,
   getStoredPetId,
-  setStoredPetId
+  getStoredPetMode,
+  setStoredPetId,
+  setStoredPetMode
 } from '../utils/cutePets'
 import './layout.css'
 import './workspace-layout.css'
@@ -246,6 +273,7 @@ import {
   Location as IconGlobe,
   ArrowRight as IconArrowRight,
   Check as IconCheck,
+  ChatDotRound as IconChatDotRound,
   SwitchButton as IconTurnOff
 } from '@element-plus/icons-vue'
 const router = useRouter()
@@ -347,19 +375,32 @@ const handleProfile = () => {
 const handleAvatarFrame = () => {
   router.push('/profile?tab=avatar-frame')
 }
-// 桌面萌宠切换
+// 桌面助手外观切换
 const petCatalog = PET_CATALOG
 const currentPetId = ref(getStoredPetId())
+const currentPetMode = ref(getStoredPetMode())
+const handleToggleAiCopilot = () => {
+  window.dispatchEvent(new CustomEvent(KOPILOT_TOGGLE_EVENT))
+}
 const syncPetFromEvent = (event) => {
+  const nextMode = event?.detail?.mode
+  if (nextMode === 'capsule' || nextMode === 'pet') {
+    currentPetMode.value = nextMode
+  }
   const nextId = event?.detail?.petId
   if (nextId) {
     currentPetId.value = nextId
   }
 }
+const handleSwitchCapsuleMode = () => {
+  currentPetMode.value = setStoredPetMode('capsule')
+  ElMessage.success('已切换为简洁胶囊入口')
+}
 const handleSwitchPet = (petId) => {
   const target = setStoredPetId(petId)
   currentPetId.value = target.id
-  ElMessage.success(`已切换桌面萌宠为：${target.shortName}`)
+  currentPetMode.value = 'pet'
+  ElMessage.success(`已切换桌面助手为：${target.shortName}`)
 }
 // 语言切换
 const switchLanguage = async (langCode) => {
@@ -388,6 +429,7 @@ const handleLogout = () => {
 onMounted(() => {
   syncMobileLayout()
   currentPetId.value = getStoredPetId()
+  currentPetMode.value = getStoredPetMode()
   window.addEventListener('resize', syncMobileLayout, { passive: true })
   window.addEventListener(PET_CHANGE_EVENT, syncPetFromEvent)
 })

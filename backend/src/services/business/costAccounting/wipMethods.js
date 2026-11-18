@@ -350,8 +350,7 @@ module.exports = {
             pt.quantity as planned_quantity,
             pt.completed_quantity,
             pt.status,
-            pt.created_at,
-            COALESCE(pt.completed_at, pt.actual_end_date) as finished_at
+            pt.created_at
           FROM production_tasks pt
           LEFT JOIN materials m ON pt.product_id = m.id
           WHERE ${WIP_TASK_DATE_FILTER}
@@ -451,18 +450,8 @@ module.exports = {
             Precision.mul(task.planned_quantity || 0, completionRate / 100)
           );
 
-          // 计算 WIP 成本：若截至快照日尚未完工入库（或完工日期晚于快照日），实际已发生成本 100% 留存在制品；
-          // 仅当任务在快照日前已发生部分入库（0 < effectiveCompletedQty < plannedQty）时按未入库比例留存 WIP。
-          const plannedQty = Number(task.planned_quantity) || 0;
-          const finishedAfterSnap =
-            task.finished_at && this.toDateOnly(task.finished_at) > snapDate;
-          const effectiveCompletedQty = finishedAfterSnap
-            ? 0
-            : Math.min(plannedQty, Math.max(0, Number(task.completed_quantity) || 0));
-          const wipFactor =
-            plannedQty > 0 && effectiveCompletedQty > 0 && effectiveCompletedQty < plannedQty
-              ? Precision.div(plannedQty - effectiveCompletedQty, plannedQty)
-              : 1;
+          // 计算 WIP 成本（约当产量法）
+          const wipFactor = 1 - completionRate / 100;
           const wipMaterialCost = Precision.round2(Precision.mul(materialCost, wipFactor));
           const wipLaborCost = Precision.round2(Precision.mul(laborCost, wipFactor));
           const wipOverheadCost = Precision.round2(Precision.mul(overheadCost, wipFactor));

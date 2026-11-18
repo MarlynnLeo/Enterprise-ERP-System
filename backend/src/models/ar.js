@@ -799,15 +799,9 @@ const arModel = {
       }
 
       if (invoice.status !== status) {
-        const isCancelStatus =
-          status === INVOICE_STATUS.CANCELLED ||
-          status === 'cancelled' ||
-          status === 'void' ||
-          status === '作废';
         await connection.execute(
           `UPDATE ar_invoices
               SET status = ?, updated_by = ?,
-                  balance_amount = ${isCancelStatus ? '0' : 'balance_amount'},
                   approved_by = CASE WHEN ? = ? THEN ? ELSE approved_by END,
                   approved_at = CASE WHEN ? = ? THEN NOW() ELSE approved_at END,
                   updated_at = NOW()
@@ -1205,10 +1199,7 @@ const arModel = {
             ? totalAmountCents - paidAmountCents
             : Math.max(0, totalAmountCents - paidAmountCents)
         );
-        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents, {
-          dueDate: invoice.due_date,
-          asOfDate: receiptData.receipt_date,
-        });
+        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents);
 
         await connection.execute(
           'UPDATE ar_invoices SET paid_amount = ?, balance_amount = ?, status = ? WHERE id = ?',
@@ -1764,10 +1755,7 @@ const arModel = {
             ? totalAmountCents - paidAmountCents
             : Math.max(0, totalAmountCents - paidAmountCents)
         );
-        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents, {
-          dueDate: invoice.due_date,
-          asOfDate: reversalDate,
-        });
+        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents);
 
         await connection.execute(
           'UPDATE ar_invoices SET paid_amount = ?, balance_amount = ?, status = ? WHERE id = ?',
@@ -2038,9 +2026,7 @@ const arModel = {
           SUM(a.paid_amount) AS paid_amount,
           SUM(a.balance_amount) AS balance_amount
         FROM customers c
-        LEFT JOIN ar_invoices a
-          ON c.id = a.customer_id
-         AND a.status NOT IN ('已取消', '草稿', 'void', '作废', 'cancelled')
+        LEFT JOIN ar_invoices a ON c.id = a.customer_id AND a.status != '已取消'
       `;
 
       const params = [];
@@ -2085,9 +2071,7 @@ const arModel = {
           SUM(CASE WHEN DATEDIFF(?, a.due_date) > 90 THEN a.balance_amount ELSE 0 END) AS 'over_90_days',
           SUM(a.balance_amount) AS total_amount
         FROM customers c
-        LEFT JOIN ar_invoices a
-          ON c.id = a.customer_id
-         AND a.status NOT IN ('已付款', '已取消', '草稿', 'void', '作废', 'cancelled')
+        LEFT JOIN ar_invoices a ON c.id = a.customer_id AND a.status != '已付款' AND a.status != '已取消'
       `;
 
       const params = [currentDate, currentDate, currentDate, currentDate, currentDate];
@@ -2240,9 +2224,9 @@ const arModel = {
          LEFT JOIN customers c ON a.customer_id = c.id
          WHERE a.due_date < ?
            AND a.balance_amount > 0
-           AND a.status IN ('已确认', '部分付款', '已逾期')
+           AND a.status NOT IN ('已付款', '已取消', 'void')
          ORDER BY a.due_date ASC
-         LIMIT 500`,
+         LIMIT 100`,
         [asOfDate]
       );
 
@@ -2330,36 +2314,32 @@ const arModel = {
 
     const whereSql = where.join(' AND ');
 
-    const baseExpr = (col) =>
-      `ROUND(${col} * CASE WHEN UPPER(COALESCE(NULLIF(TRIM(a.currency_code), ''), 'CNY')) = 'CNY' THEN 1 ELSE COALESCE(a.exchange_rate, 1) END, 2)`;
-
     const [summaryRows] = await db.pool.execute(
       `SELECT
          COUNT(*) AS total_count,
-         COUNT(DISTINCT UPPER(COALESCE(NULLIF(TRIM(a.currency_code), ''), 'CNY'))) AS currency_count,
-         COALESCE(SUM(${baseExpr('a.total_amount')}), 0) AS total_amount,
-         COALESCE(SUM(${baseExpr('a.paid_amount')}), 0) AS paid_amount,
-         COALESCE(SUM(${baseExpr('a.balance_amount')}), 0) AS balance_amount,
-         SUM(CASE WHEN a.status = '已付款' OR ABS(COALESCE(a.balance_amount, 0)) <= 0.005 THEN 1 ELSE 0 END) AS paid_count,
-         COALESCE(SUM(CASE WHEN a.status = '已付款' OR ABS(COALESCE(a.balance_amount, 0)) <= 0.005 THEN ${baseExpr('a.total_amount')} ELSE 0 END), 0) AS paid_total_amount,
+         COALESCE(SUM(a.total_amount), 0) AS total_amount,
+         COALESCE(SUM(a.paid_amount), 0) AS paid_amount,
+         COALESCE(SUM(a.balance_amount), 0) AS balance_amount,
+         SUM(CASE WHEN a.status = '已付款' OR COALESCE(a.balance_amount, 0) <= 0.005 THEN 1 ELSE 0 END) AS paid_count,
+         COALESCE(SUM(CASE WHEN a.status = '已付款' OR COALESCE(a.balance_amount, 0) <= 0.005 THEN a.total_amount ELSE 0 END), 0) AS paid_total_amount,
          SUM(CASE
                WHEN a.status = '部分付款'
-                 OR (ABS(COALESCE(a.paid_amount, 0)) > 0.005 AND ABS(COALESCE(a.balance_amount, 0)) > 0.005)
+                 OR (COALESCE(a.paid_amount, 0) > 0.005 AND COALESCE(a.balance_amount, 0) > 0.005)
              THEN 1 ELSE 0 END) AS partial_count,
          COALESCE(SUM(CASE
                WHEN a.status = '部分付款'
-                 OR (ABS(COALESCE(a.paid_amount, 0)) > 0.005 AND ABS(COALESCE(a.balance_amount, 0)) > 0.005)
-             THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS partial_balance,
+                 OR (COALESCE(a.paid_amount, 0) > 0.005 AND COALESCE(a.balance_amount, 0) > 0.005)
+             THEN a.balance_amount ELSE 0 END), 0) AS partial_balance,
          SUM(CASE
                WHEN a.status IN ('已确认', '已逾期')
-                AND ABS(COALESCE(a.paid_amount, 0)) <= 0.005
-                AND ABS(COALESCE(a.balance_amount, 0)) > 0.005
+                AND COALESCE(a.paid_amount, 0) <= 0.005
+                AND COALESCE(a.balance_amount, 0) > 0.005
              THEN 1 ELSE 0 END) AS unpaid_count,
          COALESCE(SUM(CASE
                WHEN a.status IN ('已确认', '已逾期')
-                AND ABS(COALESCE(a.paid_amount, 0)) <= 0.005
-                AND ABS(COALESCE(a.balance_amount, 0)) > 0.005
-             THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS unpaid_balance,
+                AND COALESCE(a.paid_amount, 0) <= 0.005
+                AND COALESCE(a.balance_amount, 0) > 0.005
+             THEN a.balance_amount ELSE 0 END), 0) AS unpaid_balance,
          SUM(CASE
                WHEN a.status = '已逾期'
                 AND COALESCE(a.balance_amount, 0) > 0.005
@@ -2372,14 +2352,14 @@ const arModel = {
          COALESCE(SUM(CASE
                WHEN a.status = '已逾期'
                 AND COALESCE(a.balance_amount, 0) > 0.005
-             THEN ${baseExpr('a.balance_amount')}
+             THEN a.balance_amount
                WHEN COALESCE(a.balance_amount, 0) > 0.005
                 AND a.due_date IS NOT NULL
                 AND a.due_date < CURDATE()
                 AND a.status NOT IN ('已付款')
-             THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS overdue_balance,
-         SUM(CASE WHEN ABS(COALESCE(a.balance_amount, 0)) > 0.005 THEN 1 ELSE 0 END) AS open_count,
-         COALESCE(SUM(CASE WHEN ABS(COALESCE(a.balance_amount, 0)) > 0.005 THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS open_balance
+             THEN a.balance_amount ELSE 0 END), 0) AS overdue_balance,
+         SUM(CASE WHEN COALESCE(a.balance_amount, 0) > 0.005 THEN 1 ELSE 0 END) AS open_count,
+         COALESCE(SUM(CASE WHEN COALESCE(a.balance_amount, 0) > 0.005 THEN a.balance_amount ELSE 0 END), 0) AS open_balance
        FROM ar_invoices a
        LEFT JOIN customers c ON a.customer_id = c.id
        WHERE ${whereSql}`,
@@ -2389,8 +2369,6 @@ const arModel = {
     const s = summaryRows[0] || {};
     const summary = {
       totalCount: Number(s.total_count || 0),
-      hasMixedCurrencies: Number(s.currency_count || 0) > 1,
-      amountBasis: 'CNY',
       totalAmount: Number(s.total_amount || 0),
       paidAmount: Number(s.paid_amount || 0),
       balanceAmount: Number(s.balance_amount || 0),
@@ -2411,17 +2389,17 @@ const arModel = {
     const key = String(settlementKey || 'open').toLowerCase();
 
     if (key === 'paid') {
-      detailWhere.push("(a.status = '已付款' OR ABS(COALESCE(a.balance_amount, 0)) <= 0.005)");
+      detailWhere.push("(a.status = '已付款' OR COALESCE(a.balance_amount, 0) <= 0.005)");
     } else if (key === 'partial') {
       detailWhere.push(`(
         a.status = '部分付款'
-        OR (ABS(COALESCE(a.paid_amount, 0)) > 0.005 AND ABS(COALESCE(a.balance_amount, 0)) > 0.005)
+        OR (COALESCE(a.paid_amount, 0) > 0.005 AND COALESCE(a.balance_amount, 0) > 0.005)
       )`);
     } else if (key === 'unpaid') {
       detailWhere.push(`(
         a.status IN ('已确认', '已逾期')
-        AND ABS(COALESCE(a.paid_amount, 0)) <= 0.005
-        AND ABS(COALESCE(a.balance_amount, 0)) > 0.005
+        AND COALESCE(a.paid_amount, 0) <= 0.005
+        AND COALESCE(a.balance_amount, 0) > 0.005
       )`);
     } else if (key === 'overdue') {
       detailWhere.push(`(
@@ -2434,7 +2412,7 @@ const arModel = {
         )
       )`);
     } else if (key === 'open') {
-      detailWhere.push('ABS(COALESCE(a.balance_amount, 0)) > 0.005');
+      detailWhere.push('COALESCE(a.balance_amount, 0) > 0.005');
     }
     // all: 无额外条件
 

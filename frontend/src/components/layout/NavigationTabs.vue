@@ -235,13 +235,13 @@ const handleKeydown = async (event) => {
 }
 .navigation-tabs__tab { display: flex; align-items: center; min-width: 0; gap: 6px; padding: 0 10px; height: 34px; border-radius: inherit; }
 .navigation-tabs__label { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); line-height: 1.5; }
-.is-active .navigation-tabs__label { font-weight: 600; }
+.is-active .navigation-tabs__label { font-weight: 500; }
 .navigation-tabs__home { flex: 0 0 auto; font-size: 14px; }
-.navigation-tabs .navigation-tabs__close { display: grid; place-items: center; flex: none; width: 22px; height: 22px; margin-right: 5px; border-radius: 5px; font-size: 12px; }
-.navigation-tabs .navigation-tabs__close:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
-.navigation-tabs .navigation-tabs__scroll { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 29px; border-radius: 5px; font-size: 12px; }
-.navigation-tabs .navigation-tabs__scroll:hover, .navigation-tabs .navigation-tabs__others:hover:not(:disabled) { background: var(--color-bg-hover); }
-.navigation-tabs .navigation-tabs__others { display: flex; align-items: center; justify-content: center; gap: 5px; flex: 0 0 auto; padding: 6px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
+.navigation-tabs .navigation-tabs__close { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-right: 4px; border-radius: 4px; font-size: 12px; }
+.navigation-tabs .navigation-tabs__close:hover { background: color-mix(in srgb, var(--color-text-primary) 8%, transparent); color: var(--color-text-primary); }
+.navigation-tabs .navigation-tabs__scroll { display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; border-radius: 6px; font-size: 12px; }
+.navigation-tabs .navigation-tabs__scroll:hover, .navigation-tabs .navigation-tabs__others:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.navigation-tabs .navigation-tabs__others { display: flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; padding: 6px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
 .navigation-tabs__others > .el-icon { font-size: 16px; }
 .navigation-tabs .el-icon { color: inherit !important; }
 .navigation-tabs button:disabled { opacity: 0.45; cursor: default; }

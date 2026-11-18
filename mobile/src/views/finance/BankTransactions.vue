@@ -28,12 +28,8 @@
     filterParam: 'transactionType',
     filterTabs: [
       { label: '全部', value: 'all' },
-      { label: '存款', value: '存款' },
-      { label: '取款', value: '取款' },
       { label: '转入', value: '转入' },
-      { label: '转出', value: '转出' },
-      { label: '利息', value: '利息' },
-      { label: '费用', value: '费用' }
+      { label: '转出', value: '转出' }
     ],
     fields: {
       id: 'id',

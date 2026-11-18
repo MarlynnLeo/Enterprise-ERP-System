@@ -14,39 +14,16 @@ module.exports = {
    */
   parsePeriodRange(period) {
     const now = new Date();
-    const curYear = now.getFullYear();
-    const curMonth = now.getMonth() + 1;
-    const periodText = String(period || '').trim();
-
-    if (periodText === 'year' || /^\d{4}$/.test(periodText)) {
-      const y = /^\d{4}$/.test(periodText) ? periodText : String(curYear);
-      return { year: y, month: 'all', startDate: `${y}-01-01`, endDate: `${y}-12-31` };
-    }
-    if (periodText === 'quarter' || /^\d{4}-Q[1-4]$/i.test(periodText)) {
-      let y = curYear;
-      let q = Math.floor((curMonth - 1) / 3) + 1;
-      const qMatch = periodText.match(/^(\d{4})-Q([1-4])$/i);
-      if (qMatch) {
-        y = Number(qMatch[1]);
-        q = Number(qMatch[2]);
-      }
-      const startM = (q - 1) * 3 + 1;
-      const endM = q * 3;
-      const startDate = `${y}-${String(startM).padStart(2, '0')}-01`;
-      const lastDay = new Date(y, endM, 0).getDate();
-      const endDate = `${y}-${String(endM).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
-      return { year: String(y), month: `Q${q}`, startDate, endDate };
-    }
-
+    const periodText = String(period || '');
     const [inputYear, inputMonth] = periodText.split('-').map(Number);
     const normalizedPeriod =
       /^\d{4}-\d{2}$/.test(periodText) && inputMonth >= 1 && inputMonth <= 12
         ? `${inputYear}-${String(inputMonth).padStart(2, '0')}`
-        : `${curYear}-${String(curMonth).padStart(2, '0')}`;
+        : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const [year, month] = normalizedPeriod.split('-');
     const startDate = `${year}-${month}-01`;
-    const lastDay = new Date(parseInt(year, 10), parseInt(month, 10), 0).getDate();
-    const endDate = `${year}-${month}-${String(lastDay).padStart(2, '0')}`;
+    const lastDay = new Date(parseInt(year), parseInt(month), 0).getDate();
+    const endDate = `${year}-${month}-${lastDay}`;
     return { year, month, startDate, endDate };
   },
 
@@ -89,14 +66,11 @@ module.exports = {
       .filter(Boolean)
       .join(', ');
 
-    // 1. 优先从 actual_costs 获取（calculated_at 为 DATETIME，结束日补齐 23:59:59 防止漏算月末/年末当天记录）
+    // 1. 优先从 actual_costs 获取
     try {
-      const endDateTime = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || ''))
-        ? `${endDate} 23:59:59`
-        : endDate;
       const [costData] = await db.pool.execute(
         `SELECT ${actualSelectClause} FROM actual_costs WHERE calculated_at BETWEEN ? AND ?`,
-        [startDate, endDateTime]
+        [startDate, endDate]
       );
       const row = costData[0];
       if (fields.some((f) => parseFloat(row[f]) > 0)) return this._parseNumericFields(row, fields);

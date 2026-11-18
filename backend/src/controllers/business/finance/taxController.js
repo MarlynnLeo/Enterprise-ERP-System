@@ -268,11 +268,11 @@ const taxController = {
       }
 
       const certifiedDate = validateBusinessDate(certification_date, '认证日期');
-      const invoiceDateStr = toLocalDateString(invoice.invoice_date);
-      if (invoiceDateStr && certifiedDate < invoiceDateStr) {
-        throw BusinessError.validation('认证日期不能早于开票日期');
-      }
-      await TaxPeriodGuard.assertMutable(connection, [invoiceDateStr, certifiedDate]);
+      await TaxPeriodGuard.assertMutable(connection, [invoice.invoice_date]);
+      await TaxAccountingService.getCurrentPeriodId(
+        toLocalDateString(invoice.invoice_date),
+        connection
+      );
       await TaxAccountingService.getCurrentPeriodId(certifiedDate, connection);
       await connection.execute(
         'UPDATE tax_invoices SET status = ?, certification_date = ? WHERE id = ?',
@@ -356,12 +356,6 @@ const taxController = {
       }
 
       const deductionDate = validateBusinessDate(deduction_date, '抵扣日期');
-      const baselineDateStr = toLocalDateString(
-        invoice.certification_date || invoice.invoice_date
-      );
-      if (baselineDateStr && deductionDate < baselineDateStr) {
-        throw BusinessError.validation('抵扣日期不能早于认证日期或开票日期');
-      }
       await TaxPeriodGuard.assertMutable(connection, [deductionDate]);
       await TaxAccountingService.getCurrentPeriodId(deductionDate, connection);
 
@@ -823,7 +817,7 @@ const taxController = {
       const userId = getAuthenticatedUserId(req);
 
       const [taxReturns] = await connection.execute(
-        `SELECT id, return_period, return_type, tax_payable, income_tax_payable, tax_paid, status, gl_entry_id
+        `SELECT id, return_period, return_type, tax_payable, tax_paid, status, gl_entry_id
          FROM tax_returns WHERE id = ? FOR UPDATE`,
         [id]
       );
@@ -944,7 +938,7 @@ const taxController = {
       const payableAmount =
         taxReturn.return_type === '增值税'
           ? roundMoney(taxReturn.tax_payable || 0)
-          : roundMoney(taxReturn.income_tax_payable || taxReturn.tax_payable || 0);
+          : roundMoney(taxReturn.tax_payable || 0);
 
       await connection.execute(
         `UPDATE tax_returns

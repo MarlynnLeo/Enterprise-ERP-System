@@ -135,14 +135,14 @@ const viewPlan = (plan) => {
   box-sizing: border-box;
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md, 6px);
-  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
-  transition: all var(--transition-base) ease;
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--transition-base) ease;
 }
 
 .dashboard-plan-list:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-base));
-  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
+  border-color: var(--color-border-darker);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .plan-header {
@@ -150,13 +150,13 @@ const viewPlan = (plan) => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 46px;
-  flex: 0 0 46px;
+  min-height: 48px;
+  flex: 0 0 48px;
   box-sizing: border-box;
-  padding: 0 14px;
-  background: linear-gradient(180deg, var(--color-bg-light) 0%, var(--color-bg-base) 100%);
-  border-bottom: 1px solid var(--color-border-lighter);
-  border-radius: var(--radius-md, 6px) var(--radius-md, 6px) 0 0;
+  padding: 0 16px;
+  background: var(--color-bg-base);
+  border-bottom: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0;
 }
 
 .plan-heading {
@@ -166,11 +166,11 @@ const viewPlan = (plan) => {
 }
 
 .heading-icon-wrap {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-  color: var(--color-primary);
+  background: var(--color-bg-section);
+  color: var(--color-text-secondary);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -185,19 +185,17 @@ const viewPlan = (plan) => {
   margin: 0;
   color: var(--color-text-primary);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .plan-count {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--color-bg-section);
-  border: 1px solid var(--color-border-light);
-  color: var(--color-text-secondary);
-  font-size: 11px;
-  font-weight: 500;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .plan-table-wrapper {

@@ -337,37 +337,37 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      margin-top: -14px;
+      margin-top: -6px;
       z-index: 10;
-      transition: transform 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+      transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
 
       &:active {
-        transform: scale(0.92);
+        transform: scale(0.95);
       }
 
       .ai-circle-inner {
-        width: 44px;
-        height: 44px;
-        border-radius: 50%;
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
         background: var(--color-primary, #2563eb);
         display: flex;
         align-items: center;
         justify-content: center;
         color: #ffffff;
         box-shadow: none;
-        border: 3px solid var(--app-tabbar-background, var(--bg-secondary));
+        border: 2px solid var(--app-tabbar-background, var(--bg-secondary));
 
         .ai-circle-icon {
-          width: 20px;
-          height: 20px;
+          width: 18px;
+          height: 18px;
         }
       }
     }
 
     .ai-circle-text {
       font-size: 11px;
-      color: var(--text-secondary, #64748b);
-      font-weight: 600;
+      color: var(--text-secondary, #475569);
+      font-weight: 500;
       line-height: 1;
     }
   }
@@ -508,11 +508,11 @@
     background: var(--bg-card, var(--bg-secondary, #fff));
     border-radius: 12px;
     margin: 8px 0;
-    padding: 14px 16px;
-    border: 1px solid var(--surface-border, rgba(0, 0, 0, 0.05));
-    box-shadow: var(--shadow-sm, 0 1px 4px rgba(0, 0, 0, 0.07));
+    padding: 16px;
+    border: 1px solid var(--surface-border, #e2e8f0);
+    box-shadow: none;
     cursor: pointer;
-    transition: box-shadow 0.2s ease, transform 0.15s ease, border-color 0.2s ease;
+    transition: border-color 0.15s ease, transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
     -webkit-tap-highlight-color: transparent;
     position: relative;
     overflow: hidden;
@@ -520,7 +520,7 @@
 
   .global-list-card:active {
     transform: scale(0.99);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    background: var(--bg-tertiary, #f1f5f9);
   }
 
   /* 卡片头部：编号 + 状态标签 */
@@ -528,15 +528,17 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 6px;
+    margin-bottom: 8px;
     gap: 8px;
   }
 
   .global-list-card .list-id {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 0.9375rem;
     font-weight: 600;
     color: var(--text-primary);
-    letter-spacing: 0.01em;
+    letter-spacing: 0;
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -609,7 +611,9 @@
   }
 
   .global-list-card .list-row .value.amount {
-    color: var(--color-primary);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
     font-weight: 600;
   }
 

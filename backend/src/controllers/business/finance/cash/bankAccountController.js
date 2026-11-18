@@ -44,13 +44,12 @@ const bankAccountController = {
       // 处理分页参数
       const pagination = parsePagination(req.query.page, req.query.limit || req.query.pageSize, {
         defaultPageSize: 10,
-        maxPageSize: 200,
+        maxPageSize: 100,
       });
 
       const filters = {
         account_name: req.query.accountName,
         bank_name: req.query.bankName,
-        search: req.query.search || req.query.keyword || undefined,
         is_active:
           req.query.status === 'active' ? true : req.query.status === 'frozen' ? false : undefined,
         page: pagination.page,

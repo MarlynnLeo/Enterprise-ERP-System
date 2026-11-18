@@ -132,7 +132,7 @@ const themePresets = Object.freeze([
     preview: {
       primary: '#2563EB',
       accent: '#2563EB',
-      bg: '#F6F8FA'
+      bg: '#F8FAFC'
     }
   }
 ])

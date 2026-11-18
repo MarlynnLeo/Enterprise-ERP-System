@@ -8,13 +8,13 @@
 
 :root {
   --stat-card-bg: var(--color-bg-base);
-  --stat-card-hover-bg: var(--color-bg-hover);
-  --stat-card-border: var(--color-border-lighter);
-  --stat-card-radius: var(--radius-md, 12px);
-  --stat-card-icon-size: 48px;
-  --stat-card-accent: var(--color-primary);
-  --stat-card-icon-color: var(--color-on-primary);
-  --stat-card-purple: var(--ds-purple, color-mix(in srgb, var(--color-primary) 60%, var(--color-danger)));
+  --stat-card-hover-bg: var(--color-bg-light, var(--color-bg-hover));
+  --stat-card-border: var(--color-border-base);
+  --stat-card-radius: var(--radius-lg, 12px);
+  --stat-card-icon-size: 40px;
+  --stat-card-accent: var(--color-text-secondary);
+  --stat-card-icon-color: var(--color-text-secondary);
+  --stat-card-purple: var(--color-primary);
 }
 
 .statistics-row,
@@ -182,9 +182,10 @@
   width: var(--stat-card-icon-size) !important;
   height: var(--stat-card-icon-size) !important;
   min-width: var(--stat-card-icon-size) !important;
-  border-radius: 50% !important;
-  background: var(--stat-card-accent) !important;
-  color: var(--stat-card-icon-color, var(--color-on-primary)) !important;
+  border-radius: var(--radius-md, 8px) !important;
+  background: var(--color-bg-section) !important;
+  border: 1px solid var(--color-border-light) !important;
+  color: var(--color-text-secondary) !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -243,9 +244,10 @@
   width: var(--stat-card-icon-size) !important;
   height: var(--stat-card-icon-size) !important;
   min-width: var(--stat-card-icon-size) !important;
-  border-radius: 50% !important;
-  background: var(--stat-card-accent) !important;
-  color: var(--stat-card-icon-color, var(--color-on-primary)) !important;
+  border-radius: var(--radius-md, 8px) !important;
+  background: var(--color-bg-section) !important;
+  border: 1px solid var(--color-border-light) !important;
+  color: var(--color-text-secondary) !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;

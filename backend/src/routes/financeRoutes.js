@@ -850,11 +850,6 @@ router.post(
   cashController.rejectFundTransfer
 );
 router.post(
-  '/bank-transactions/transfers/:id/void',
-  requirePermission('finance:cash:approve'),
-  cashController.voidFundTransfer
-);
-router.post(
   '/bank-transactions',
   requirePermission('finance:cash:create'),
   cashController.createBankTransaction

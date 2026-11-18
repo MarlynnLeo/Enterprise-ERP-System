@@ -23,8 +23,8 @@
   background-color: var(--erp-table-fixed-header-bg, var(--color-bg-light, var(--color-bg-section))) !important;
   color: var(--color-text-secondary) !important;
   font-size: var(--font-size-base, 14px) !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.02em;
+  font-weight: 500 !important;
+  letter-spacing: 0;
   border-bottom: 1px solid var(--color-border-base) !important;
   padding: 10px 0 !important;
   background-image: var(--erp-table-header-image, none) !important;
@@ -34,7 +34,7 @@
   border-bottom: 1px solid var(--color-border-light, var(--color-border-base)) !important;
   color: var(--color-text-primary) !important;
   font-size: var(--font-size-base, 14px) !important;
-  padding: 9px 0 !important;
+  padding: 10px 0 !important;
 }
 
 [data-theme] .el-table--border,
@@ -155,7 +155,7 @@
 [data-theme] .el-pagination .btn-next,
 [data-theme] .el-pagination .el-pager li {
   margin: 0 !important;
-  border-radius: var(--radius-round, 999px) !important;
+  border-radius: var(--radius-sm, 6px) !important;
   background-color: var(--color-bg-base) !important;
   border: 1px solid var(--color-border-base);
 }
@@ -168,13 +168,10 @@
 
 [data-theme] .el-pagination .el-pager li.is-active,
 [data-theme] .el-pagination.is-background .el-pager li:not(.is-disabled).is-active {
-  background: linear-gradient(
-    135deg,
-    var(--color-primary),
-    var(--color-primary-dark-2, var(--color-primary))
-  ) !important;
+  background: var(--color-primary) !important;
+  border-color: var(--color-primary) !important;
   color: var(--color-on-primary, #fff) !important;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-primary) 28%, transparent) !important;
+  box-shadow: none !important;
 }
 
 [data-theme] .el-pagination .el-pager li:hover:not(.is-active):not(.is-disabled) {
@@ -880,14 +877,15 @@
 [data-theme] .stat-card .stat-card__value,
 [data-theme] .stat-card .number,
 [data-theme] .stat-card .animated-number {
-  font-weight: 800 !important;
-  font-variant-numeric: tabular-nums;
+  font-weight: 600 !important;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 [data-theme] .stat-card .stat-label,
 [data-theme] .stat-card .stat-title,
 [data-theme] .stat-card .stat-card__label {
-  font-weight: 600 !important;
+  font-weight: 500 !important;
   font-size: var(--font-size-xs, 12px) !important;
 }
 

@@ -347,17 +347,6 @@ router.post(
 );
 
 /**
- * @route POST /api/finance/period/year-end-reverse
- * @desc 反年度结转
- * @access Private
- */
-router.post(
-  '/period/year-end-reverse',
-  requirePermission('finance:periodEnd:execute'),
-  FinanceEnhancementController.reverseYearEndTransfer
-);
-
-/**
  * @route GET /api/finance/automation/history
  * @desc 获取自动化任务执行历史
  * @access Private

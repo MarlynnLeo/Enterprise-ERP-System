@@ -5,13 +5,6 @@ const amount = value => {
   return Number(value)
 }
 
-const optionalAmount = value => {
-  if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) {
-    return null
-  }
-  return Number(value)
-}
-
 const flattenRows = (rows, level = 1) => {
   if (!Array.isArray(rows)) throw new Error('报表明细不完整，请重新加载')
   return rows.flatMap(row => [{
@@ -19,8 +12,6 @@ const flattenRows = (rows, level = 1) => {
     accountCode: row.code,
     accountName: row.name,
     amount: amount(row.amount),
-    ytdAmount: optionalAmount(row.ytdAmount),
-    yearBeginningAmount: optionalAmount(row.yearBeginningAmount),
     level,
     isTotal: Boolean(row.isCalculated),
   }, ...flattenRows(row.children ?? [], level + 1)])
@@ -64,7 +55,6 @@ export const normalizeIncomeStatement = data => {
       title: row.name,
       items: flattenRows(row.children ?? []),
       total: amount(row.amount),
-      ytdTotal: optionalAmount(row.ytdAmount),
     })),
   }
 }

@@ -444,10 +444,11 @@ const fiscalYears = computed(() => {
   const years = new Set();
   const currentYear = new Date().getFullYear();
 
-  // 添加当前年度及历史/未来跨度年度
-  for (let offset = -5; offset <= 3; offset += 1) {
-    years.add(currentYear + offset);
-  }
+  // 添加当前年度和前后两年
+  years.add(currentYear - 2);
+  years.add(currentYear - 1);
+  years.add(currentYear);
+  years.add(currentYear + 1);
 
   // 添加期间列表中的年度
   if (periodList.value && Array.isArray(periodList.value)) {

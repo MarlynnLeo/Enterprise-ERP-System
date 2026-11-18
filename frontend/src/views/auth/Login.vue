@@ -2,53 +2,67 @@
   <div class="login-wrapper">
     <aside class="login-panel" aria-label="KACON ERP">
       <div class="brand">
-        <svg class="brand-icon" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <svg class="brand-icon" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           <path d="M75 25 H25 V75 H75 V55 H45 V45 H75 V25 Z" fill="currentColor" />
           <circle cx="60" cy="50" r="5" fill="currentColor" />
         </svg>
-        <span class="brand-text">KACON</span>
+        <span class="brand-text">KACON ERP</span>
       </div>
 
       <div class="panel-copy">
-        <p class="eyebrow">Enterprise Resource Planning</p>
-        <h1>企业级 AI ERP 工作台</h1>
-        <p>统一连接财务、供应链、生产、质量和组织协同，让核心业务流程保持清晰、可追踪、可闭环。</p>
+        <p class="eyebrow">制造与供应链协同系统</p>
+        <h1>从销售接单到业财核算的全链路工作台</h1>
+        <p>统一连接销售、采购、主生产计划、工序报工、过程质检、批次仓储与财务凭证，单据流转全程留痕可追溯。</p>
       </div>
 
       <div class="workspace-preview" aria-hidden="true">
         <div class="preview-header">
-          <span></span>
-          <span></span>
-          <span></span>
-          <strong>运营示意（示例数据）</strong>
+          <span class="preview-title">单据协同链路跟踪</span>
+          <span class="preview-meta">实时批次闭环</span>
         </div>
-        <div class="preview-metrics">
-          <div class="metric-block">
-            <span>本月收入</span>
-            <strong>¥ 8.42M</strong>
+        <div class="chain-list">
+          <div class="chain-row">
+            <span class="chain-dot is-done"></span>
+            <span class="chain-stage">销售接单</span>
+            <span class="chain-code">SO261118001</span>
+            <span class="chain-qty">120 件</span>
+            <span class="chain-state is-done">已审核</span>
           </div>
-          <div class="metric-block">
-            <span>库存准确率</span>
-            <strong>92.6%</strong>
+          <div class="chain-row">
+            <span class="chain-dot is-done"></span>
+            <span class="chain-stage">主生产计划</span>
+            <span class="chain-code">PP2611001</span>
+            <span class="chain-qty">120 件</span>
+            <span class="chain-state is-done">已排产</span>
           </div>
-          <div class="metric-block">
-            <span>生产达成</span>
-            <strong>96.8%</strong>
+          <div class="chain-row">
+            <span class="chain-dot is-done"></span>
+            <span class="chain-stage">过程与终检</span>
+            <span class="chain-code">QI261118002</span>
+            <span class="chain-qty">120 合格</span>
+            <span class="chain-state is-done">已放行</span>
           </div>
-        </div>
-        <div class="preview-chart">
-          <i></i>
-          <i></i>
-          <i></i>
-          <i></i>
-          <i></i>
+          <div class="chain-row">
+            <span class="chain-dot is-done"></span>
+            <span class="chain-stage">成品批次入库</span>
+            <span class="chain-code">IN261118001</span>
+            <span class="chain-qty">120 件</span>
+            <span class="chain-state is-done">已入账</span>
+          </div>
+          <div class="chain-row is-current">
+            <span class="chain-dot is-active"></span>
+            <span class="chain-stage">销售开票核销</span>
+            <span class="chain-code">SOB261118001</span>
+            <span class="chain-qty">¥ 38,400.00</span>
+            <span class="chain-state is-active">结算中</span>
+          </div>
         </div>
       </div>
 
       <div class="value-list">
-        <span>财务凭证与业务单据一致</span>
-        <span>审批、权限、审计日志全链路留痕</span>
-        <span>移动端和桌面端体验统一</span>
+        <span>业务单据与总账应收应付自动勾稽</span>
+        <span>角色权限、多级审批与审计日志全链路留痕</span>
+        <span>桌面管理端与车间扫码终端数据实时同步</span>
       </div>
     </aside>
 
@@ -56,14 +70,14 @@
       <section class="login-card" aria-label="账号登录">
         <div class="form-header">
           <div class="form-brand">
-            <svg class="form-brand-icon" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <svg class="form-brand-icon" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
               <path d="M75 25 H25 V75 H75 V55 H45 V45 H75 V25 Z" fill="currentColor" />
               <circle cx="60" cy="50" r="5" fill="currentColor" />
             </svg>
             <span>KACON</span>
           </div>
           <h2>账号登录</h2>
-          <p>使用企业账号进入 ERP 管理系统</p>
+          <p>使用企业账号进入管理系统</p>
         </div>
 
         <el-form
@@ -117,7 +131,7 @@
               class="submit-btn"
               @click="handleLogin"
             >
-              {{ loading ? '处理中...' : '登录' }}
+              {{ loading ? '登录中...' : '登录' }}
             </el-button>
           </el-form-item>
         </el-form>
@@ -240,10 +254,9 @@ async function completeLogin() {
     // Dictionary loading is non-blocking after authentication succeeds.
   }
 
-  ElMessage.success({ message: '登录成功，欢迎回来', duration: 2000 })
+  ElMessage.success({ message: '登录成功', duration: 2000 })
   await router.push('/')
 }
-
 </script>
 
 <style scoped>
@@ -253,11 +266,11 @@ async function completeLogin() {
 
 .login-wrapper {
   display: grid;
-  grid-template-columns: minmax(520px, 1.05fr) minmax(420px, 0.95fr);
+  grid-template-columns: minmax(520px, 1.08fr) minmax(420px, 0.92fr);
   min-height: 100vh;
   width: 100vw;
   overflow: hidden;
-  background: var(--color-bg-page);
+  background: var(--color-bg-base, #ffffff);
 }
 
 .login-panel {
@@ -266,174 +279,179 @@ async function completeLogin() {
   flex-direction: column;
   justify-content: center;
   gap: 32px;
-  padding: 48px clamp(48px, 7vw, 96px);
-  color: var(--color-text-primary);
-  background: var(--color-primary-light-9);
-  border-right: 1px solid var(--color-border-lighter);
+  padding: 56px clamp(48px, 6vw, 88px);
+  color: var(--color-text-primary, #0f172a);
+  background: var(--color-bg-page, #f8fafc);
+  border-right: 1px solid var(--color-border-base, #e2e8f0);
 }
 
 .brand {
   position: absolute;
   top: 40px;
-  left: clamp(48px, 7vw, 96px);
+  left: clamp(48px, 6vw, 88px);
   display: flex;
   align-items: center;
-  gap: 12px;
-  color: var(--color-primary);
+  gap: 10px;
+  color: var(--color-primary, #2563eb);
 }
 
 .brand-icon {
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
 }
 
 .brand-text {
-  color: var(--color-text-primary);
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: 0;
+  color: var(--color-text-primary, #0f172a);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .panel-copy {
-  max-width: 560px;
+  max-width: 540px;
 }
 
 .eyebrow {
   margin: 0 0 12px;
-  color: var(--color-primary);
-  font-size: 12px;
-  font-weight: 700;
+  color: var(--color-primary, #2563eb);
+  font-size: 13px;
+  font-weight: 500;
   letter-spacing: 0;
-  text-transform: uppercase;
 }
 
 .panel-copy h1 {
   margin: 0;
-  color: var(--color-text-primary);
-  font-size: 42px;
-  line-height: 1.18;
-  letter-spacing: 0;
+  color: var(--color-text-primary, #0f172a);
+  font-size: 36px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
 }
 
 .panel-copy p:last-child {
-  margin: 18px 0 0;
-  color: var(--color-text-secondary);
-  font-size: 16px;
-  line-height: 1.8;
+  margin: 16px 0 0;
+  color: var(--color-text-secondary, #475569);
+  font-size: 15px;
+  line-height: 1.7;
 }
 
 .workspace-preview {
-  width: min(100%, 560px);
-  padding: 20px;
-  border: 1px solid var(--color-border-lighter);
-  border-radius: 8px;
-  background: var(--color-bg-base);
-  box-shadow: none;
+  width: min(100%, 540px);
+  padding: 16px;
+  border: 1px solid var(--color-border-base, #e2e8f0);
+  border-radius: 12px;
+  background: var(--color-bg-base, #ffffff);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .preview-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--color-border-lighter);
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 4px 12px;
+  border-bottom: 1px solid var(--color-border-light, #edf2f7);
 }
 
-.preview-header span {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--color-border-base);
-}
-
-.preview-header strong {
-  margin-left: auto;
-  color: var(--color-text-secondary);
+.preview-title {
+  color: var(--color-text-primary, #0f172a);
   font-size: 13px;
   font-weight: 600;
 }
 
-.preview-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 18px;
-}
-
-.metric-block {
-  min-width: 0;
-  padding: 14px;
-  border: 1px solid var(--color-border-lighter);
-  border-radius: 8px;
-  background: var(--color-bg-section);
-}
-
-.metric-block span {
-  display: block;
-  overflow: hidden;
-  color: var(--color-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.preview-meta {
+  color: var(--color-text-muted, #64748b);
   font-size: 12px;
+  font-family: var(--font-mono);
 }
 
-.metric-block strong {
-  display: block;
-  margin-top: 8px;
-  overflow: hidden;
-  color: var(--color-text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 20px;
-  line-height: 1.2;
-}
-
-.preview-chart {
-  height: 112px;
+.chain-list {
   display: flex;
-  align-items: end;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.chain-row {
+  display: grid;
+  grid-template-columns: 10px minmax(88px, 1.1fr) minmax(112px, 1.3fr) minmax(88px, 1fr) 56px;
+  align-items: center;
   gap: 12px;
-  margin-top: 18px;
-  padding: 16px;
-  border: 1px solid var(--color-border-lighter);
+  height: 36px;
+  padding: 0 10px;
   border-radius: 8px;
-  background: var(--color-bg-base);
+  background: transparent;
+  font-size: 13px;
 }
 
-.preview-chart i {
-  flex: 1;
-  min-width: 0;
-  border-radius: 6px 6px 0 0;
-  background: var(--color-primary);
+.chain-row.is-current {
+  background: var(--color-primary-light-9, #eff6ff);
 }
 
-.preview-chart i:nth-child(1) {
-  height: 42%;
+.chain-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-border-darker, #cbd5e1);
 }
-.preview-chart i:nth-child(2) {
-  height: 70%;
+
+.chain-dot.is-done {
+  background: var(--color-success, #047857);
 }
-.preview-chart i:nth-child(3) {
-  height: 54%;
+
+.chain-dot.is-active {
+  background: var(--color-primary, #2563eb);
 }
-.preview-chart i:nth-child(4) {
-  height: 86%;
+
+.chain-stage {
+  color: var(--color-text-primary, #0f172a);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.preview-chart i:nth-child(5) {
-  height: 62%;
+
+.chain-code {
+  color: var(--color-text-secondary, #475569);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chain-qty {
+  color: var(--color-text-primary, #0f172a);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.chain-state {
+  font-size: 12px;
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.chain-state.is-done {
+  color: var(--color-success-dark, #065f46);
+}
+
+.chain-state.is-active {
+  color: var(--color-primary-dark-2, #1e4fbc);
 }
 
 .value-list {
-  width: min(100%, 560px);
+  width: min(100%, 540px);
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 
 .value-list span {
   position: relative;
-  padding-left: 18px;
-  color: var(--color-text-secondary);
-  font-size: 14px;
+  padding-left: 16px;
+  color: var(--color-text-secondary, #475569);
+  font-size: 13px;
   line-height: 1.6;
 }
 
@@ -442,10 +460,10 @@ async function completeLogin() {
   position: absolute;
   left: 0;
   top: 0.65em;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: var(--color-primary);
+  background: var(--color-text-muted, #64748b);
 }
 
 .login-content {
@@ -453,49 +471,50 @@ async function completeLogin() {
   align-items: center;
   justify-content: center;
   padding: 40px;
-  background: var(--color-bg-base);
+  background: var(--color-bg-base, #ffffff);
 }
 
 .login-card {
-  width: min(100%, 420px);
-  padding: 36px;
-  border: 1px solid var(--color-border-lighter);
-  border-radius: 8px;
-  background: var(--color-bg-base);
-  box-shadow: none;
+  width: min(100%, 408px);
+  padding: 36px 32px;
+  border: 1px solid var(--color-border-base, #e2e8f0);
+  border-radius: 12px;
+  background: var(--color-bg-base, #ffffff);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .form-header {
-  margin-bottom: 30px;
+  margin-bottom: 28px;
 }
 
 .form-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 22px;
-  color: var(--color-text-primary);
-  font-size: 24px;
-  font-weight: 800;
-  letter-spacing: 0;
+  gap: 8px;
+  margin-bottom: 20px;
+  color: var(--color-text-primary, #0f172a);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .form-brand-icon {
-  width: 34px;
-  height: 34px;
-  color: var(--color-primary);
+  width: 28px;
+  height: 28px;
+  color: var(--color-primary, #2563eb);
 }
 
 .form-header h2 {
   margin: 0;
-  color: var(--color-text-primary);
-  font-size: 24px;
+  color: var(--color-text-primary, #0f172a);
+  font-size: 22px;
+  font-weight: 600;
   line-height: 1.3;
 }
 
 .form-header p {
   margin: 8px 0 0;
-  color: var(--color-text-secondary);
+  color: var(--color-text-secondary, #475569);
   font-size: 14px;
 }
 
@@ -516,51 +535,51 @@ async function completeLogin() {
 }
 
 :deep(.brand-input .el-input__wrapper) {
-  min-height: 48px;
-  padding: 0 14px;
-  border-radius: 6px;
-  background: var(--color-bg-base);
-  box-shadow: 0 0 0 1px var(--color-border-base) inset !important;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--color-bg-base, #ffffff);
+  box-shadow: 0 0 0 1px var(--color-border-base, #e2e8f0) inset !important;
   transition:
-    box-shadow var(--transition-base, 0.2s ease),
-    background var(--transition-base, 0.2s ease);
+    box-shadow var(--transition-fast, 0.15s) cubic-bezier(0.22, 1, 0.36, 1),
+    background-color var(--transition-fast, 0.15s) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :deep(.brand-input .el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 1px var(--color-primary) inset !important;
+  box-shadow: 0 0 0 1.5px var(--color-primary, #2563eb) inset !important;
 }
 
 :deep(.brand-input .el-input__inner) {
-  height: 46px;
-  color: var(--color-text-primary);
-  font-size: 15px;
+  height: 42px;
+  color: var(--color-text-primary, #0f172a);
+  font-size: 14px;
 }
 
 :deep(.el-form-item) {
-  margin-bottom: 22px;
+  margin-bottom: 20px;
 }
 
 .submit-btn {
   width: 100%;
-  height: 48px;
-  border-radius: 6px;
+  height: 44px;
+  border-radius: 8px !important;
   color: var(--color-on-primary, var(--el-color-white)) !important;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 500;
 }
 
 .login-error-text {
-  margin: -12px 0 10px;
+  margin: -8px 0 12px;
   padding-left: 2px;
-  color: var(--color-danger);
+  color: var(--color-danger, #dc2626);
   font-size: 13px;
 }
 
 .error-fade-enter-active,
 .error-fade-leave-active {
   transition:
-    opacity var(--transition-base, 0.2s ease),
-    transform var(--transition-base, 0.2s ease);
+    opacity var(--transition-fast, 0.15s) cubic-bezier(0.22, 1, 0.36, 1),
+    transform var(--transition-fast, 0.15s) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .error-fade-enter-from,
@@ -595,7 +614,7 @@ async function completeLogin() {
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 32px 22px;
+    padding: 32px 24px;
     border: 0;
     border-radius: 0;
     box-shadow: none;

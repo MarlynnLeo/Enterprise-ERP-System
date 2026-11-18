@@ -604,19 +604,6 @@ class FinanceEnhancementController {
   }
 
   /**
-   * 反年度结转
-   */
-  static async reverseYearEndTransfer(req, res) {
-    try {
-      const yearData = { ...req.body, reversed_by: getRequestActorLabel(req) };
-      const result = await PeriodEndService.reverseYearEndTransfer(yearData);
-      ResponseHandler.success(res, result, '反年度结转完成');
-    } catch (error) {
-      return respondServiceError(res, error, '反年度结转失败');
-    }
-  }
-
-  /**
    * 获取自动化任务执行历史
    */
   static async getAutomationHistory(req, res) {

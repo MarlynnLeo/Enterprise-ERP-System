@@ -133,23 +133,23 @@ const avatarFrameConfig = computed(() =>
 .combined-info-card {
   container-type: inline-size;
   container-name: personal-info;
-  background: linear-gradient(135deg, var(--color-bg-base) 0%, var(--color-bg-light) 100%);
-  padding: 6px 12px;
+  background: var(--color-bg-base);
+  padding: 12px 16px;
   box-sizing: border-box;
   margin-bottom: 0;
-  min-height: 86px;
-  height: 86px;
+  min-height: 88px;
+  height: 100%;
   position: relative;
   overflow: hidden;
   border: 1px solid var(--color-border-base);
-  border-radius: var(--radius-md, 6px);
-  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 23, 42, 0.05));
-  transition: all var(--transition-base) ease;
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--transition-base) ease;
 }
 
 .combined-info-card:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border-base));
-  box-shadow: var(--shadow-card-hover, 0 4px 12px rgba(37, 99, 235, 0.08));
+  border-color: var(--color-border-darker);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .loading-section {

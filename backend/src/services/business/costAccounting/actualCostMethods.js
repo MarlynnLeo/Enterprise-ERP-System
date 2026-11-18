@@ -144,7 +144,6 @@ module.exports = {
    */
   async calculateActualCost(productionOrderId, externalConn = null, options = {}) {
     const postToGL = options.postToGL !== false;
-    const persist = options.persist !== false;
     const requireInventoryApproval = options.requireInventoryApproval !== false;
     const isExternalConn = !!externalConn;
     const connection = externalConn || (await db.pool.getConnection());
@@ -206,8 +205,7 @@ module.exports = {
         productionOrderId,
         laborCost.totalCost,
         materialCost.totalCost,
-        order.quantity,
-        { date: completionDate }
+        order.quantity
       );
 
       const totalActualCost = Precision.sumRound2(
@@ -232,31 +230,6 @@ module.exports = {
       const settledMaterialCost = roundedCostItems[0].amount;
       const settledLaborCost = roundedCostItems[1].amount;
       const settledOverheadCost = roundedCostItems[2].amount;
-
-      if (!persist && !postToGL) {
-        if (!isExternalConn) await connection.commit();
-        const unitCost =
-          Number(order.quantity) > 0
-            ? Precision.round2(Precision.div(totalActualCost, order.quantity))
-            : 0;
-        return {
-          productionOrderId,
-          productId: order.product_id,
-          quantity: order.quantity,
-          actualCost: {
-            materialCost: settledMaterialCost,
-            laborCost: settledLaborCost,
-            overheadCost: settledOverheadCost,
-            totalCost: totalActualCost,
-            unitCost,
-          },
-          details: {
-            materials: materialCost.details,
-            labor: laborCost.details,
-            overhead: overheadCost.details,
-          },
-        };
-      }
 
       // 保存实际成本记录
 
@@ -379,11 +352,6 @@ module.exports = {
             actorId: await resolveActorUserId(connection),
             actorLabel: order.manager || 'system',
           });
-        }
-
-        if (taskLedgerRows.length > 0) {
-          const InventoryService = require('../../InventoryService');
-          await InventoryService.rebuildStockBalancesForMaterial(order.product_id, connection);
         }
 
         await connection.execute(
@@ -663,9 +631,9 @@ module.exports = {
                 const postedProdSalary = Number(postedSalaryRows?.[0]?.posted_prod_salary || 0);
                 if (postedProdSalary > 0) {
                   const [priorTaskLaborRows] = await connection.execute(
-                    `SELECT COALESCE(SUM(pac.labor_cost), 0) AS prior_task_labor,
+                    `SELECT COALESCE(SUM(pac.actual_labor_cost), 0) AS prior_task_labor,
                             COALESCE(SUM(COALESCE(pl_credit.credit_total, 0)), 0) AS prior_posted_labor
-                     FROM actual_costs pac
+                     FROM production_actual_costs pac
                      INNER JOIN production_tasks pt ON pt.id = pac.production_order_id
                      LEFT JOIN (
                        SELECT ge.transaction_id, SUM(gei.credit_amount) AS credit_total
@@ -678,7 +646,7 @@ module.exports = {
                        GROUP BY ge.transaction_id
                      ) pl_credit ON pl_credit.transaction_id = pac.production_order_id
                      WHERE pac.production_order_id <> ?
-                       AND DATE_FORMAT(COALESCE(pt.completed_at, pt.actual_end_date, pac.calculated_at), '%Y-%m') = ?`,
+                       AND DATE_FORMAT(COALESCE(pt.actual_end_date, pac.calculation_date), '%Y-%m') = ?`,
                     [completionPeriod, accWages, productionOrderId, completionPeriod]
                   );
                   const priorConsumedSalary = Math.max(
@@ -1091,7 +1059,7 @@ module.exports = {
         quantity,
         materialCost,
         productCategory: options.productCategory,
-        date: options.date || currentDateString(),
+        date: currentDateString(),
       });
 
       return {
@@ -1211,15 +1179,12 @@ module.exports = {
       let overheadCost = 0;
       let calculationMethod = 'standard';
 
-      // 获取任务对应的产品ID与完工日期以便查询标准成本与分摊参数
+      // 获取任务对应的产品ID以便查询标准成本
       const [taskInfo] = await connection.execute(
-        'SELECT product_id, completed_at, actual_end_date FROM production_tasks WHERE id = ? AND deleted_at IS NULL',
+        'SELECT product_id FROM production_tasks WHERE id = ? AND deleted_at IS NULL',
         [taskId]
       );
       const productId = taskInfo.length > 0 ? taskInfo[0].product_id : null;
-      const taskEffectiveDate = this.toDateOnly(
-        options.date || taskInfo[0]?.completed_at || taskInfo[0]?.actual_end_date || currentDateString()
-      );
 
       if (productId) {
         const stdCost = await this.ensureStandardCost(productId, quantity);
@@ -1246,7 +1211,7 @@ module.exports = {
           laborHours: actualHours,
           quantity,
           materialCost,
-          date: taskEffectiveDate,
+          date: currentDateString(),
         });
         overheadCost = ohResult.overhead;
       }

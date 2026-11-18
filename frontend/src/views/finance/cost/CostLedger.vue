@@ -185,11 +185,11 @@
           <el-descriptions-item label="任务编号">{{ drilldownData.task?.code }}</el-descriptions-item>
           <el-descriptions-item label="产品">{{ drilldownData.task?.productName }}</el-descriptions-item>
           <el-descriptions-item label="数量">{{ drilldownData.task?.quantity }}</el-descriptions-item>
-          <el-descriptions-item label="成本中心">{{ drilldownData.task?.costCenterName ?? drilldownData.task?.cost_center_name ?? '-' }}</el-descriptions-item>
+          <el-descriptions-item label="成本中心">{{ drilldownData.task?.cost_center_name || '-' }}</el-descriptions-item>
           <el-descriptions-item label="总成本">
-            <span class="text-primary font-weight-700">{{ formatCurrency(drilldownData.task?.actualCost ?? drilldownData.task?.actual_cost) }}</span>
+            <span class="text-primary font-weight-700">{{ formatCurrency(drilldownData.task?.actual_cost) }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="单位成本">{{ formatCurrency(drilldownData.task?.unitCost ?? drilldownData.task?.unit_cost) }}</el-descriptions-item>
+          <el-descriptions-item label="单位成本">{{ formatCurrency(drilldownData.task?.unit_cost) }}</el-descriptions-item>
         </el-descriptions>
 
         <!-- 材料消耗明细 -->

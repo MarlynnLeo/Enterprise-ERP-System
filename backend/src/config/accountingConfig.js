@@ -91,9 +91,9 @@ const DEFAULT_ACCOUNT_CODES = {
 };
 
 DEFAULT_ACCOUNT_CODES.WORK_IN_PROCESS =
-  process.env.ACCOUNT_WORK_IN_PROCESS || process.env.ACCOUNT_WIP || '1409';
+  process.env.ACCOUNT_WORK_IN_PROCESS || process.env.ACCOUNT_WIP || '4001';
 DEFAULT_ACCOUNT_CODES.WIP =
-  process.env.ACCOUNT_WIP || process.env.ACCOUNT_WORK_IN_PROCESS || '1409';
+  process.env.ACCOUNT_WIP || process.env.ACCOUNT_WORK_IN_PROCESS || '4001';
 
 /**
  * 会计科目配置类
