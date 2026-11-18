@@ -1173,6 +1173,20 @@ const handleChangeStatus = async (row) => {
     await salesApi.updatePackingListStatus(row.id, action.status);
     ElMessage.success(action.label + '成功');
     await fetchData();
+    if (detailsVisible.value && Number(currentPackingList.value?.id) === Number(row.id)) {
+      try {
+        const refreshed = await salesApi.getPackingList(row.id);
+        if (refreshed?.data?.id && detailsVisible.value && Number(currentPackingList.value?.id) === Number(row.id)) {
+          currentPackingList.value = refreshed.data;
+        } else if (currentPackingList.value) {
+          currentPackingList.value = { ...currentPackingList.value, status: action.status };
+        }
+      } catch {
+        if (currentPackingList.value) {
+          currentPackingList.value = { ...currentPackingList.value, status: action.status };
+        }
+      }
+    }
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(action.label + '失败: ' + getApiErrorMessage(error, '未知错误'));

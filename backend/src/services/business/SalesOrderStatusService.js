@@ -70,11 +70,11 @@ class SalesOrderStatusService {
         INNER JOIN sales_outbound sob ON sobi.outbound_id = sob.id
         WHERE COALESCE(sobi.source_order_id, sob.order_id) = ?
           AND sob.deleted_at IS NULL
-          AND sob.status IN (?, ?)
+          AND sob.status = ?
         GROUP BY sobi.product_id
         FOR UPDATE
       `,
-        [orderId, SALES_STATUS_KEYS.COMPLETED, SALES_STATUS_KEYS.PROCESSING]
+        [orderId, SALES_STATUS_KEYS.COMPLETED]
       );
 
       const [returnedItems] = await client.query(

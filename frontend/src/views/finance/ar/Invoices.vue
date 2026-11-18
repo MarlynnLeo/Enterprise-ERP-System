@@ -324,12 +324,16 @@
       :form="invoiceForm"
       :customer-options="customerOptions"
       :product-options="productOptions"
+      :sales-order-options="salesOrderOptions"
       :customer-loading="customerOptionsLoading"
       :product-loading="productOptionsLoading"
+      :sales-order-loading="salesOrderOptionsLoading"
       :save-loading="saveLoading"
       ref="invoiceFormDialogRef"
       @customer-search="loadCustomerOptions"
       @product-search="loadProductOptions"
+      @sales-order-search="loadSalesOrderOptions"
+      @sales-order-select="handleSalesOrderSelect"
       @save="saveInvoice"
     />
 
@@ -613,10 +617,13 @@ const selectedInvoice = ref(null);
 const invoiceTableRef = ref(null);
 const customerOptions = ref([]);
 const productOptions = ref([]);
+const salesOrderOptions = ref([]);
 const customerOptionsLoading = ref(false);
 const productOptionsLoading = ref(false);
+const salesOrderOptionsLoading = ref(false);
 let customerSearchRequest = 0;
 let productSearchRequest = 0;
+let salesOrderSearchRequest = 0;
 
 // 列表详情上一条/下一条导航机制（对标 Entries.vue 与 Materials.vue）
 const {
@@ -892,6 +899,80 @@ const resetSearch = () => {
   searchInvoices();
 };
 
+const loadSalesOrderOptions = async (keyword = '') => {
+  if (typeof salesApi?.getOrders !== 'function') return;
+  const requestId = ++salesOrderSearchRequest;
+  salesOrderOptionsLoading.value = true;
+  try {
+    const res = await salesApi.getOrders({
+      search: String(keyword || '').trim() || undefined,
+      page: 1,
+      pageSize: 30,
+    });
+    if (requestId !== salesOrderSearchRequest) return;
+    const rows = parseListData(res, { enableLog: false }) || [];
+    salesOrderOptions.value = rows.filter(
+      (o) => o?.id && !['draft', 'cancelled'].includes(String(o.status || '').toLowerCase())
+    );
+  } catch {
+    if (requestId === salesOrderSearchRequest) salesOrderOptions.value = [];
+  } finally {
+    if (requestId === salesOrderSearchRequest) salesOrderOptionsLoading.value = false;
+  }
+};
+
+const handleSalesOrderSelect = async (orderId) => {
+  if (!orderId) {
+    invoiceForm.sourceType = '';
+    invoiceForm.sourceId = null;
+    return;
+  }
+  if (typeof salesApi?.getOrder !== 'function') return;
+  try {
+    const res = await salesApi.getOrder(orderId);
+    const order = parseResponseData(res, null) || res?.data;
+    if (!order?.id) return;
+    invoiceForm.sourceType = 'sales_order';
+    invoiceForm.sourceId = Number(order.id);
+    if (order.customerId) {
+      const cid = Number(order.customerId);
+      invoiceForm.customerId = cid;
+      if (!customerOptions.value.some((c) => Number(c.id) === cid)) {
+        customerOptions.value.push({ id: cid, name: order.customerName || `客户#${cid}` });
+      }
+    }
+    const taxMultiplier = 1 + (Number(invoiceForm.taxRate) || 0);
+    const orderItems = Array.isArray(order.items) ? order.items : [];
+    if (orderItems.length > 0) {
+      invoiceForm.items = orderItems.map((item) => {
+        const pid = Number(item.materialId || item.productId || 0) || null;
+        const pName = item.materialName || item.productName || '';
+        const pCode = item.materialCode || item.productCode || '';
+        const qty = Number(item.quantity) || 1;
+        const grossUnitPrice = Number(item.unitPrice ?? item.price ?? 0) || 0;
+        const netUnitPrice =
+          taxMultiplier > 1
+            ? Math.round((grossUnitPrice / taxMultiplier) * 10000) / 10000
+            : grossUnitPrice;
+        const lineAmount = Math.round(qty * netUnitPrice * 100) / 100;
+        if (pid && !productOptions.value.some((p) => Number(p.id) === pid)) {
+          productOptions.value.push({ id: pid, code: pCode, name: pName, price: netUnitPrice });
+        }
+        return {
+          productId: pid,
+          description: pName,
+          quantity: qty,
+          unitPrice: netUnitPrice,
+          amount: lineAmount,
+        };
+      });
+    }
+  } catch (error) {
+    logger.error('加载关联销售订单详情失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '加载关联销售订单详情失败'));
+  }
+};
+
 // 新增发票
 const showAddDialog = () => {
   if (saveLoading.value) return;
@@ -900,6 +981,7 @@ const showAddDialog = () => {
   dialogTitle.value = '新增销售发票';
   resetInvoiceForm();
   addInvoiceItem();
+  void loadSalesOrderOptions();
   dialogVisible.value = true;
 };
 
@@ -1149,6 +1231,12 @@ const saveInvoice = async () => {
       currencyCode: invoiceForm.currencyCode,
       exchangeRate: invoiceForm.exchangeRate,
       totalAmount: invoiceFormDialogRef.value?.calculateTotal() || 0,
+      ...(invoiceForm.sourceId
+        ? {
+            sourceType: invoiceForm.sourceType || 'sales_order',
+            sourceId: Number(invoiceForm.sourceId),
+          }
+        : {}),
       items: invoiceForm.items.map((item) => ({
         id: item.id,
         productId: item.productId,
@@ -1254,6 +1342,8 @@ const resetInvoiceForm = () => {
   invoiceForm.id = null;
   invoiceForm.invoiceNumber = '';
   invoiceForm.customerId = null;
+  invoiceForm.sourceType = '';
+  invoiceForm.sourceId = null;
   invoiceForm.invoiceDate = formatLocalDate(new Date());
   invoiceForm.dueDate = '';
   invoiceForm.items = [];

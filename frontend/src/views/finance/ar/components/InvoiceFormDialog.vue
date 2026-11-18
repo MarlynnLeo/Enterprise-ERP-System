@@ -36,6 +36,31 @@
         </el-col>
       </el-row>
 
+      <el-row v-if="!editableForm.id" :gutter="20">
+        <el-col :span="24">
+          <el-form-item label="关联销售订单">
+            <el-select
+              v-model="editableForm.sourceId"
+              placeholder="可选：选择销售订单自动带出客户与商品明细"
+              clearable
+              filterable
+              remote
+              :remote-method="query => $emit('sales-order-search', query)"
+              :loading="salesOrderLoading"
+              class="w-full"
+              @change="val => $emit('sales-order-select', val)"
+            >
+              <el-option
+                v-for="order in salesOrderOptions"
+                :key="order.id"
+                :label="[order.orderNo, order.customerName].filter(Boolean).join(' - ')"
+                :value="order.id"
+              />
+            </el-select>
+          </el-form-item>
+        </el-col>
+      </el-row>
+
       <!-- 第二行：开票日期 + 到期日期 -->
       <el-row :gutter="20">
         <el-col :span="12">
@@ -205,15 +230,20 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
+  salesOrderOptions: {
+    type: Array,
+    default: () => []
+  },
   customerLoading: Boolean,
   productLoading: Boolean,
+  salesOrderLoading: Boolean,
   saveLoading: {
     type: Boolean,
     default: false
   }
 })
 
-defineEmits(['update:modelValue', 'save', 'customer-search', 'product-search'])
+defineEmits(['update:modelValue', 'save', 'customer-search', 'product-search', 'sales-order-search', 'sales-order-select'])
 
 const editableForm = computed(() => props.form)
 const invoiceFormRef = ref(null)

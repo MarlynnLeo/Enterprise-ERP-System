@@ -352,28 +352,28 @@ const parseTraceabilityData = (data) => {
     if (data.productionMaterials && data.productionMaterials.length > 0) {
       // 使用新的完整原材料信息
       rawMaterials = data.productionMaterials.map(m => ({
-        raw_material_code: m.raw_material_code,
-        raw_material_name: m.raw_material_name,
-        raw_material_batch: m.raw_material_batch || '-',
-        supplier_name: m.supplierName || '-',
-        consumed_quantity: m.consumed_quantity || 0,
+        rawMaterialCode: m.rawMaterialCode,
+        rawMaterialName: m.rawMaterialName,
+        rawMaterialBatch: m.rawMaterialBatch || '-',
+        supplierName: m.supplierName || '-',
+        consumedQuantity: m.consumedQuantity || 0,
         specification: m.specification || '-',
-        receipt_date: m.receipt_date || '-'
+        receiptDate: m.receiptDate || '-'
       }))
     } else if (data.steps) {
       // 备用：从steps中提取原材料消耗信息
       data.steps.forEach((step) => {
         // 🔥 只从 MATERIAL_ISSUE 步骤中提取原材料消耗信息
-        if (step.step_type === 'MATERIAL_ISSUE' && step.materials && step.materials.length > 0) {
+        if (step.stepType === 'MATERIAL_ISSUE' && step.materials && step.materials.length > 0) {
           step.materials.forEach(m => {
             rawMaterials.push({
-              raw_material_code: m.materialCode,
-              raw_material_name: m.materialName,
-              raw_material_batch: m.batchNumber || '-',
-              supplier_name: m.supplierName || '-',
-              consumed_quantity: m.quantity || 0,
+              rawMaterialCode: m.materialCode,
+              rawMaterialName: m.materialName,
+              rawMaterialBatch: m.batchNumber || '-',
+              supplierName: m.supplierName || '-',
+              consumedQuantity: m.quantity || 0,
               specification: m.specification || '-',
-              receipt_date: m.usageTime || '-'
+              receiptDate: m.usageTime || '-'
             })
           })
         }
@@ -384,13 +384,13 @@ const parseTraceabilityData = (data) => {
     if (rawMaterials.length === 0 && data.bomComponents) {
       data.bomComponents.forEach(comp => {
         rawMaterials.push({
-          raw_material_code: comp.rawMaterialCode,
-          raw_material_name: comp.rawMaterialName,
-          raw_material_batch: comp.raw_material_batch || '-',
-          supplier_name: comp.supplierName || '-',
-          consumed_quantity: comp.quantity || 0,
+          rawMaterialCode: comp.rawMaterialCode,
+          rawMaterialName: comp.rawMaterialName,
+          rawMaterialBatch: comp.rawMaterialBatch || '-',
+          supplierName: comp.supplierName || '-',
+          consumedQuantity: comp.quantity || 0,
           specification: comp.specification || '-',
-          receipt_date: comp.purchase_date || '-'
+          receiptDate: comp.purchaseDate || '-'
         })
       })
     }
@@ -399,34 +399,38 @@ const parseTraceabilityData = (data) => {
     const salesSource = Array.isArray(data.salesRecords) ? data.salesRecords : []
     const salesSteps = salesSource.length > 0
       ? salesSource
-      : (Array.isArray(data.steps) ? data.steps.filter(s => s.step_type === 'SALES_OUT') : [])
+      : (Array.isArray(data.steps) ? data.steps.filter(s => s.stepType === 'SALES_OUT') : [])
 
     traceabilityData.value = {
       type: 'product',
       batch_info: {
-        material_code: productBatchInfo.materialCode || data.productCode,
-        material_name: productBatchInfo.materialName || data.productName,
-        batch_number: productBatchInfo.batchNumber || data.batchNumber || data.productBatch,
-        specification: productBatchInfo.specification || data.productSpecs,
-        original_quantity: productBatchInfo.original_quantity || data.inventoryInfo?.original_quantity || 0,
-        current_quantity: productBatchInfo.current_quantity || data.inventoryInfo?.current_quantity || 0,
+        materialCode: productBatchInfo.materialCode || data.productCode || searchForm.value.materialCode,
+        materialName: productBatchInfo.materialName || data.productName || '-',
+        batchNumber: productBatchInfo.batchNumber || data.batchNumber || data.productBatch || searchForm.value.batchNumber,
+        specification: productBatchInfo.specification || data.productSpecs || '-',
+        original_quantity: productBatchInfo.originalQuantity || data.inventoryInfo?.originalQuantity || 0,
+        current_quantity: productBatchInfo.currentQuantity || data.inventoryInfo?.currentQuantity || 0,
         production_date: productBatchInfo.receiptDate || data.productionDate,
         status: data.status || 'active',
         unit: productBatchInfo.unit || data.inventoryInfo?.unit || '个'
       },
-      steps: data.steps || [],
+      steps: (data.steps || []).map(s => ({
+        ...s,
+        step_name: s.stepName || '-',
+        startTime: s.startTime || s.createdAt
+      })),
       raw_materials: rawMaterials,
       sales_records: salesSteps.map(s => ({
-        outbound_no: s.outboundNo || s.referenceNo,
-        customer_name: s.customerName || s.remarks || '未知客户',
-        allocated_quantity: s.allocatedQuantity || 0,
-        delivery_date: s.salesCreatedAt || s.deliveryDate || s.startTime
+        outboundNo: s.outboundNo || s.referenceNo,
+        customerName: s.customerName || s.remarks || '未知客户',
+        allocatedQuantity: s.allocatedQuantity || 0,
+        deliveryDate: s.salesCreatedAt || s.deliveryDate || s.startTime
       })),
       summary: {
         raw_material_batches: rawMaterials.length,
-        total_sales: data.traceabilitySummary?.total_sales ?? salesSteps.reduce((sum, s) => sum + (Number(s.allocated_quantity ?? s.quantity) || 0), 0),
-        customers_count: data.traceabilitySummary?.customers_count ?? new Set(salesSteps.map(s => s.customerName || s.remarks)).size,
-        remaining_quantity: data.traceabilitySummary?.remaining_quantity ?? productBatchInfo.current_quantity ?? data.inventoryInfo?.current_quantity ?? 0
+        total_sales: data.traceabilitySummary?.totalSales ?? salesSteps.reduce((sum, s) => sum + (Number(s.allocatedQuantity ?? s.quantity) || 0), 0),
+        customers_count: data.traceabilitySummary?.customersCount ?? new Set(salesSteps.map(s => s.customerName || s.remarks)).size,
+        remaining_quantity: data.traceabilitySummary?.remainingQuantity ?? productBatchInfo.currentQuantity ?? data.inventoryInfo?.currentQuantity ?? 0
       }
     }
   } else {
@@ -443,46 +447,48 @@ const parseTraceabilityData = (data) => {
                      (t.transactionType === 'production_inbound' ? '生产入库' :
                      (t.transactionType === 'outbound' || t.transactionType === 'sales_outbound' ? '出库发料/销售' : '库存流转')),
           status: 'completed',
-          reference_no: t.referenceNo,
+          referenceNo: t.referenceNo,
           quantity: t.quantity,
           unit: t.unit || batchInfo.unit,
           operator: t.operator,
           location: t.locationName,
           remarks: t.remark,
-          created_at: t.createdAt
+          startTime: t.createdAt,
+          createdAt: t.createdAt
        })));
     }
 
     if (data.steps && data.steps.length > 0) {
        combinedSteps.push(...data.steps.map((s, index) => ({
           id: s.id || globalThis.crypto?.randomUUID?.() || `trace_step_${s.referenceNo || index}`,
-          step_name: s.step_type === 'SALES_OUT' ? '成品销售发货' : '装配为成品',
-          status: 'completed',
-          reference_no: s.referenceNo,
+          step_name: s.stepName || (s.stepType === 'SALES_OUT' ? '成品销售发货' : '装配为成品'),
+          status: s.status || 'completed',
+          referenceNo: s.referenceNo,
           quantity: s.quantity,
-          unit: batchInfo.unit,
-          operator: '系统追溯',
-          location: [s.productName, s.product_batch ? `批次 ${s.product_batch}` : '', s.product_specification ? `(${s.product_specification})` : ''].filter(Boolean).join(' ') || '-',
+          unit: s.unit || batchInfo.unit,
+          operator: s.operator || '系统追溯',
+          location: s.location || [s.productName, s.productBatch ? `批次 ${s.productBatch}` : '', s.productSpecification ? `(${s.productSpecification})` : ''].filter(Boolean).join(' ') || '-',
           remarks: s.remarks,
-          created_at: s.createdAt
+          startTime: s.startTime || s.createdAt,
+          createdAt: s.createdAt || s.startTime
        })));
     }
 
     // 按时间升序排序
-    combinedSteps.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+    combinedSteps.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
 
     // 扩展销售去向记录(卡片表格)
     let salesRecords = [];
     if (data.steps && data.steps.length > 0) {
-      salesRecords = data.steps.filter(s => s.step_type === 'SALES_OUT').map(s => ({
-         outbound_no: s.referenceNo,
-         customer_name: s.remarks,
-         allocated_quantity: s.quantity,
-         delivery_date: s.createdAt,
-         product_name: s.productName,
-         product_code: s.productCode,
-         product_batch: s.product_batch,
-         product_specification: s.product_specification
+      salesRecords = data.steps.filter(s => s.stepType === 'SALES_OUT').map(s => ({
+         outboundNo: s.referenceNo,
+         customerName: s.remarks,
+         allocatedQuantity: s.quantity,
+         deliveryDate: s.createdAt || s.startTime,
+         productName: s.productName,
+         productCode: s.productCode,
+         productBatch: s.productBatch,
+         productSpecification: s.productSpecification
       }));
     }
     if (data.transactionHistory && data.transactionHistory.length > 0) {
@@ -491,13 +497,13 @@ const parseTraceabilityData = (data) => {
         .map(t => {
           const customerMatch = String(t.remark || '').match(/客户[:：]\s*(.+)$/)
           return {
-            outbound_no: t.referenceNo,
-            customer_name: customerMatch?.[1] || t.remark || '未知客户',
-            allocated_quantity: Math.abs(Number(t.quantity) || 0),
-            delivery_date: t.createdAt,
-            product_name: batchInfo.materialName,
-            product_code: batchInfo.materialCode,
-            product_specification: batchInfo.specification
+            outboundNo: t.referenceNo,
+            customerName: customerMatch?.[1] || t.remark || '未知客户',
+            allocatedQuantity: Math.abs(Number(t.quantity) || 0),
+            deliveryDate: t.createdAt,
+            productName: batchInfo.materialName,
+            productCode: batchInfo.materialCode,
+            productSpecification: batchInfo.specification
           }
         })
       const existingKeys = new Set(salesRecords.map(s => `${s.outboundNo || ''}_${s.customerName || ''}`))
@@ -512,14 +518,14 @@ const parseTraceabilityData = (data) => {
     traceabilityData.value = {
       type: 'material',
       batch_info: {
-        material_code: batchInfo.materialCode || '-',
-        material_name: batchInfo.materialName || '-',
-        batch_number: batchInfo.batchNumber || '-',
+        materialCode: batchInfo.materialCode || searchForm.value.materialCode || '-',
+        materialName: batchInfo.materialName || '-',
+        batchNumber: batchInfo.batchNumber || searchForm.value.batchNumber || '-',
         specification: batchInfo.specification || '-',
-        original_quantity: batchInfo.original_quantity || 0,
-        current_quantity: batchInfo.current_quantity || 0,
+        original_quantity: batchInfo.originalQuantity || 0,
+        current_quantity: batchInfo.currentQuantity || 0,
         receipt_date: batchInfo.receiptDate || '-',
-        supplier_name: batchInfo.supplierName || '-',
+        supplierName: batchInfo.supplierName || '',
         status: batchInfo.status || 'active',
         unit: batchInfo.unit || '个'
       },
@@ -527,7 +533,7 @@ const parseTraceabilityData = (data) => {
       sales_records: salesRecords,
       bom_components: data.bomComponents || [],
       summary: salesRecords.length > 0 ? {
-        total_sales: salesRecords.reduce((sum, s) => sum + (Number(s.allocated_quantity) || 0), 0),
+        total_sales: salesRecords.reduce((sum, s) => sum + (Number(s.allocatedQuantity) || 0), 0),
         customers_count: new Set(salesRecords.map(s => s.customerName)).size
       } : null
     }

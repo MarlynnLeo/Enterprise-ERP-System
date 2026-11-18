@@ -13,9 +13,26 @@ const decimalOrNull = (value) => {
 };
 
 function fixedMeasurements(item) {
+  const { isNumericInspectionItem } = require('./inspectionMeasurement');
+  if (!isNumericInspectionItem(item)) {
+    return [null, null, null, null, null, null];
+  }
   return Array.from({ length: 6 }, (_, index) =>
     decimalOrNull(item[`measure_${index + 1}`] ?? item[`measure${index + 1}`])
   );
+}
+
+function parseActualSummaryNumbers(actual) {
+  const raw = String(actual ?? '').trim();
+  if (!raw) return [];
+  const rangeMatch = raw.match(
+    /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*-\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))$/
+  );
+  if (rangeMatch) {
+    return [decimalOrNull(rangeMatch[1]), decimalOrNull(rangeMatch[2])].filter((v) => v != null);
+  }
+  const single = decimalOrNull(raw);
+  return single != null ? [single] : [];
 }
 
 function assertMeasurementVerdict(item, fail) {
@@ -32,7 +49,9 @@ function assertMeasurementVerdict(item, fail) {
     ),
   ].filter((value) => value != null);
   const actual = item.actual_value ?? item.actualValue;
-  if (actual != null && String(actual).trim() !== '') values.push(decimalOrNull(actual));
+  if (values.length === 0 && actual != null && String(actual).trim() !== '') {
+    values.push(...parseActualSummaryNumbers(actual));
+  }
   if (!values.length) {
     const error = new Error('数值检验项目必须填写有效实测值后才能结案');
     error.statusCode = 400;

@@ -41,7 +41,8 @@ const productionTaskMap = {
       plannedStartTime:
         firstPlannedProcess?.planned_start_time ?? firstPlannedProcess?.plannedStartTime ?? null,
       expectedEndDate: formatDate(row.expected_end_date ?? row.plan_end_time),
-      actualStartTime: row.actual_start_time ?? row.actual_start_time ?? null,
+      actualStartTime: row.actual_start_time ?? null,
+      materialIssuedAt: row.material_issued_at ?? null,
       actualEndDate: formatDate(row.actual_end_date ?? row.actual_end_time),
       costCenterId: row.cost_center_id ?? null,
       remarks: row.remarks ?? null,

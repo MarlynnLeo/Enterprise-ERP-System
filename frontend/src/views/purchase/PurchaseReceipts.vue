@@ -896,29 +896,35 @@ function normalizeOrderNumber(orderNo) {
   if (!orderNo) return '';
   return orderNo.toString().trim().toUpperCase();
 }
-// 方法：加载已批准的订单
+// 方法：加载已批准的订单（过滤未审批/已驳回/已取消订单）
+const NON_RECEIVABLE_ORDER_STATUSES = new Set([
+  'draft',
+  'pending',
+  'pending_approval',
+  'rejected',
+  'cancelled'
+]);
 async function loadApprovedOrders() {
   try {
-    // 加载所有订单而不添加状态过滤
     const response = await purchaseApi.getOrders({
       limit: 50
     });
 
-    // 确保orders.value是数组
     const responseData = parseResponseData(response);
+    let rawOrders = [];
     if (responseData && responseData.items) {
-      // 如果responseData是带有items属性的对象
-      orders.value = responseData.items;
+      rawOrders = responseData.items;
     } else if (responseData && responseData.list) {
-      // 新的统一格式
-      orders.value = responseData.list;
+      rawOrders = responseData.list;
     } else if (Array.isArray(responseData)) {
-      // 如果responseData本身是数组
-      orders.value = responseData;
-    } else {
-      // 其他情况设置为空数组
-      orders.value = [];
+      rawOrders = responseData;
     }
+    const currentEditOrderId = Number(receiptDialog.form?.orderId || 0);
+    orders.value = rawOrders.filter(order => {
+      if (currentEditOrderId && Number(order?.id) === currentEditOrderId) return true;
+      const status = String(order?.status || '').trim().toLowerCase();
+      return status && !NON_RECEIVABLE_ORDER_STATUSES.has(status);
+    });
 
     // 标准化所有订单号，统一大小写和格式，同时检查并纠正订单字段名
     if (Array.isArray(orders.value)) {
@@ -1577,6 +1583,23 @@ async function directCompleteReceipt(receipt) {
     });
     ElMessage.success('入库单已完成');
     await loadReceipts();
+    if (viewDialog.show && Number(viewDialog.receipt?.id) === Number(receipt.id)) {
+      try {
+        const detailRes = await purchaseApi.getReceipt(receipt.id);
+        const detailData = parseResponseData(detailRes, null);
+        if (detailData?.id && viewDialog.show && Number(viewDialog.receipt?.id) === Number(receipt.id)) {
+          viewDialog.receipt = {
+            ...viewDialog.receipt,
+            ...detailData,
+            items: detailData.items || viewDialog.receipt.items || []
+          };
+        } else {
+          viewDialog.receipt = { ...viewDialog.receipt, status: 'completed' };
+        }
+      } catch {
+        viewDialog.receipt = { ...viewDialog.receipt, status: 'completed' };
+      }
+    }
   } catch (error) {
     console.error('完成入库失败:', error);
     ElMessage.error(`完成入库失败: ${getApiErrorMessage(error, '请稍后重试')}`);

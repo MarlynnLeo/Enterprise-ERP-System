@@ -106,6 +106,21 @@ class TaskRepository {
               p.name as productName, p.code as productCode, p.specs,
               u.name as unit,
               DATE_FORMAT(pt.actual_start_time, '%Y-%m-%d %H:%i:%s') as actual_start_time,
+              (
+                SELECT DATE_FORMAT(MAX(COALESCE(o.outbound_date, o.updated_at)), '%Y-%m-%d %H:%i:%s')
+                  FROM inventory_outbound o
+                 WHERE (
+                   o.production_task_id = pt.id
+                   OR (o.reference_type = 'production_task' AND o.reference_id = pt.id)
+                   OR (
+                     o.reference_type = 'batch_production_tasks'
+                     AND o.source_task_ids IS NOT NULL
+                     AND JSON_CONTAINS(o.source_task_ids, CAST(pt.id AS JSON))
+                   )
+                 )
+                 AND o.status = 'completed'
+                 AND o.deleted_at IS NULL
+              ) as material_issued_at,
               EXISTS (
                 SELECT 1 FROM inventory_outbound o
                 WHERE (
