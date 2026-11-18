@@ -2318,17 +2318,37 @@ class FinanceIntegrationService {
       );
       await this.lockSourceDocument(connection, 'sales_outbound', salesOutbound.id);
 
-      // 优先库存流水成本；无流水时回退出库明细 × 物料成本价（保证手工闭环可测）
-      const [expectedCostRows] = await connection.execute(
-        `SELECT ROUND(COALESCE(SUM(ABS(il.quantity) * il.unit_cost), 0), 2) AS total_cost,
-                SUM(CASE WHEN COALESCE(il.unit_cost, 0) <= 0 THEN 1 ELSE 0 END) AS invalid_cost_lines,
-                COUNT(*) AS ledger_lines
-           FROM inventory_ledger il
-          WHERE il.reference_no = ?
-            AND il.transaction_type = 'sales_outbound'
-            AND il.quantity < 0`,
-        [salesOutbound.outbound_no]
-      );
+      // 优先库存流水成本（含库存重估差额）；无流水时回退出库明细 × 物料成本价（保证手工闭环可测）
+      let expectedCostRows;
+      try {
+        [expectedCostRows] = await connection.execute(
+          `SELECT ROUND(COALESCE(SUM(COALESCE(ABS(il.total_value), ABS(il.quantity) * il.unit_cost) - COALESCE(va.value_delta, 0)), 0), 2) AS total_cost,
+                  SUM(CASE WHEN COALESCE(ABS(il.total_value), ABS(il.quantity) * il.unit_cost, 0) - COALESCE(va.value_delta, 0) <= 0 THEN 1 ELSE 0 END) AS invalid_cost_lines,
+                  COUNT(*) AS ledger_lines
+             FROM inventory_ledger il
+             LEFT JOIN (
+               SELECT ledger_id, SUM(value_delta) AS value_delta
+               FROM inventory_valuation_adjustments
+               GROUP BY ledger_id
+             ) va ON va.ledger_id = il.id
+            WHERE il.reference_no = ?
+              AND il.transaction_type = 'sales_outbound'
+              AND il.quantity < 0`,
+          [salesOutbound.outbound_no]
+        );
+      } catch (err) {
+        if (!/inventory_valuation_adjustments/i.test(err?.message || '')) throw err;
+        [expectedCostRows] = await connection.execute(
+          `SELECT ROUND(COALESCE(SUM(ABS(il.quantity) * il.unit_cost), 0), 2) AS total_cost,
+                  SUM(CASE WHEN COALESCE(il.unit_cost, 0) <= 0 THEN 1 ELSE 0 END) AS invalid_cost_lines,
+                  COUNT(*) AS ledger_lines
+             FROM inventory_ledger il
+            WHERE il.reference_no = ?
+              AND il.transaction_type = 'sales_outbound'
+              AND il.quantity < 0`,
+          [salesOutbound.outbound_no]
+        );
+      }
       let expectedTotalCost = roundMoney(expectedCostRows[0]?.total_cost || 0);
       const ledgerLines = Number(expectedCostRows[0]?.ledger_lines || 0);
       if (
@@ -2548,7 +2568,6 @@ class FinanceIntegrationService {
       const taxAmount = amounts.taxAmount;
       const totalAmount = roundMoney(amountExcludingTax + taxAmount);
       if (totalAmount <= 0) {
-        await connection.rollback();
         throw new Error(
           `销售出库单 ${salesOutbound.outbound_no || '该销售出库单'} 金额为0，不能生成销项税务发票`
         );
@@ -2688,7 +2707,6 @@ class FinanceIntegrationService {
       const taxAmount = calculateTaxAmount(amountExcludingTax, taxRate);
       const totalAmount = roundMoney(amountExcludingTax + taxAmount);
       if (totalAmount <= 0) {
-        await connection.rollback();
         throw new Error(
           `采购入库单 ${purchaseReceipt.receipt_no || '该采购入库单'} 金额为0，不能生成进项税务发票`
         );

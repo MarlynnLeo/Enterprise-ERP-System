@@ -170,8 +170,8 @@
   --el-disabled-border-color: var(--color-border-light);
 
   --theme-dialog-radius: var(--radius-lg);
-  --theme-dialog-header-bg: var(--color-bg-base);
-  --theme-dialog-footer-bg: var(--color-bg-page);
+  --theme-dialog-header-bg: transparent;
+  --theme-dialog-footer-bg: transparent;
   --theme-dialog-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
 
   --theme-feature-card-bg: var(--color-bg-base);

@@ -8,6 +8,7 @@ const { logger, db, financeModel, DOCUMENT_TYPE_MAPPING, accountingConfig, resol
   runtime;
 const { loadProfitLossAccountCategories } = require('../../../utils/finance/profitLossAccounts');
 const { pickLineMetadata } = require('../../finance/voucherLineMetadata');
+const { toDateString: toLocalDateStr } = require('../../../models/finance/helpers');
 
 // Close each auxiliary balance independently; account-only aggregation loses
 // departments, employees and projects and can leave their subledgers uncleared.
@@ -279,11 +280,12 @@ module.exports = {
         periodData.userId,
         periodData.user_id
       );
+      const formatClosingDate = this.toDateString || toLocalDateStr;
       let closing_date = periodData.closing_date;
       if (!closing_date) {
-        closing_date = new Date().toISOString().slice(0, 10);
+        closing_date = formatClosingDate(new Date());
       } else if (closing_date instanceof Date) {
-        closing_date = closing_date.toISOString().slice(0, 10);
+        closing_date = formatClosingDate(closing_date);
       } else {
         closing_date = String(closing_date).slice(0, 10);
       }
@@ -405,10 +407,13 @@ module.exports = {
    */
   async executeAutoClosing(periodId, options = {}) {
     // 旧自动化入口统一收敛到正式关账流程，避免绕过未过账校验、余额快照和期间锁定。
+    const formatClosingDate = this.toDateString || toLocalDateStr;
     return await this.closePeriod({
       period_id: periodId,
       closed_by: options.closed_by ?? options.userId ?? options.user_id,
-      closing_date: options.closing_date || new Date().toISOString().slice(0, 10),
+      closing_date: options.closing_date
+        ? formatClosingDate(options.closing_date)
+        : formatClosingDate(new Date()),
     });
   },
 
@@ -454,20 +459,25 @@ module.exports = {
       [periodId]
     );
 
-    // 计算本期损益
-    const profitLossExpenseAccounts = expenseAccounts.filter((account) =>
-      ['cost', 'expense'].includes(accountCategories.get(Number(account.id)))
-    );
+    // 计算本期损益（仅纳入明确归属损益类的科目且舍入后余额 >= 0.01，避免微米尾差产生空分录）
+    const activeIncomeAccounts = incomeAccounts
+      .filter((account) => accountCategories.get(Number(account.id)) === 'income')
+      .map((account) => ({ ...account, roundedBalance: this.roundMoney(account.balance) }))
+      .filter((account) => Math.abs(account.roundedBalance) >= 0.01);
+    const profitLossExpenseAccounts = expenseAccounts
+      .filter((account) => ['cost', 'expense'].includes(accountCategories.get(Number(account.id))))
+      .map((account) => ({ ...account, roundedBalance: this.roundMoney(account.balance) }))
+      .filter((account) => Math.abs(account.roundedBalance) >= 0.01);
 
     const totalIncome = this.roundMoney(
-      incomeAccounts.reduce((sum, acc) => sum + parseFloat(acc.balance), 0)
+      activeIncomeAccounts.reduce((sum, acc) => sum + acc.roundedBalance, 0)
     );
     const totalExpense = this.roundMoney(
-      profitLossExpenseAccounts.reduce((sum, acc) => sum + parseFloat(acc.balance), 0)
+      profitLossExpenseAccounts.reduce((sum, acc) => sum + acc.roundedBalance, 0)
     );
     const netProfit = this.roundMoney(totalIncome - totalExpense);
 
-    if (!incomeAccounts.length && !profitLossExpenseAccounts.length) {
+    if (!activeIncomeAccounts.length && !profitLossExpenseAccounts.length) {
       return {
         totalIncome: 0,
         totalExpense: 0,
@@ -507,33 +517,29 @@ module.exports = {
     };
 
     // 结转收入（借：收入科目，贷：本年利润）
-    for (const account of incomeAccounts) {
-      const balance = parseFloat(account.balance) || 0;
-      if (Math.abs(balance) >= 0.01) {
-        entryItems.push({
-          ...pickLineMetadata(account),
-          account_id: account.id,
-          debit_amount: balance > 0 ? balance : 0,
-          credit_amount: balance < 0 ? Math.abs(balance) : 0,
-          description: `结转${account.account_name}`,
-        });
-        addProfit(account, Math.round(balance * 100));
-      }
+    for (const account of activeIncomeAccounts) {
+      const balance = account.roundedBalance;
+      entryItems.push({
+        ...pickLineMetadata(account),
+        account_id: account.id,
+        debit_amount: balance > 0 ? balance : 0,
+        credit_amount: balance < 0 ? Math.abs(balance) : 0,
+        description: `结转${account.account_name}`,
+      });
+      addProfit(account, Math.round(balance * 100));
     }
 
     // 结转费用/成本（借：本年利润，贷：费用/成本科目）
     for (const account of profitLossExpenseAccounts) {
-      const balance = parseFloat(account.balance) || 0;
-      if (Math.abs(balance) >= 0.01) {
-        entryItems.push({
-          ...pickLineMetadata(account),
-          account_id: account.id,
-          debit_amount: balance < 0 ? Math.abs(balance) : 0,
-          credit_amount: balance > 0 ? balance : 0,
-          description: `结转${account.account_name}`,
-        });
-        addProfit(account, -Math.round(balance * 100));
-      }
+      const balance = account.roundedBalance;
+      entryItems.push({
+        ...pickLineMetadata(account),
+        account_id: account.id,
+        debit_amount: balance < 0 ? Math.abs(balance) : 0,
+        credit_amount: balance > 0 ? balance : 0,
+        description: `结转${account.account_name}`,
+      });
+      addProfit(account, -Math.round(balance * 100));
     }
 
     for (const { metadata, cents } of profitByAuxiliary.values()) {
@@ -568,7 +574,7 @@ module.exports = {
     // 删除旧的期末余额记录
     await connection.execute('DELETE FROM gl_period_balances WHERE period_id = ?', [periodId]);
 
-    // 计算并插入新的期末余额
+    // 计算并插入新的期末余额（包含有效启用期初及含历史余额的科目）
     await connection.execute(
       `
         INSERT INTO gl_period_balances (period_id, account_id, debit_balance, credit_balance)
@@ -576,7 +582,11 @@ module.exports = {
           ? as period_id,
           a.id as account_id,
           GREATEST(
-            COALESCE(a.opening_debit, 0) - COALESCE(a.opening_credit, 0)
+            CASE
+              WHEN a.opening_balance_date IS NULL OR a.opening_balance_date <= ?
+                THEN COALESCE(a.opening_debit, 0) - COALESCE(a.opening_credit, 0)
+              ELSE 0
+            END
             + COALESCE(SUM(
               CASE
                 WHEN e.is_posted = true AND e.entry_date <= ? THEN ei.debit_amount - ei.credit_amount
@@ -587,7 +597,11 @@ module.exports = {
           ) as debit_balance,
           GREATEST(
             -(
-              COALESCE(a.opening_debit, 0) - COALESCE(a.opening_credit, 0)
+              CASE
+                WHEN a.opening_balance_date IS NULL OR a.opening_balance_date <= ?
+                  THEN COALESCE(a.opening_debit, 0) - COALESCE(a.opening_credit, 0)
+                ELSE 0
+              END
               + COALESCE(SUM(
                 CASE
                   WHEN e.is_posted = true AND e.entry_date <= ? THEN ei.debit_amount - ei.credit_amount
@@ -601,10 +615,13 @@ module.exports = {
         LEFT JOIN gl_entry_items ei ON a.id = ei.account_id
         LEFT JOIN gl_entries e ON ei.entry_id = e.id
         WHERE a.is_active = true
-        GROUP BY a.id, a.opening_debit, a.opening_credit
+           OR COALESCE(a.opening_debit, 0) <> 0
+           OR COALESCE(a.opening_credit, 0) <> 0
+           OR ei.id IS NOT NULL
+        GROUP BY a.id, a.opening_debit, a.opening_credit, a.opening_balance_date
         HAVING debit_balance != 0 OR credit_balance != 0
       `,
-      [periodId, period.end_date, period.end_date]
+      [periodId, period.end_date, period.end_date, period.end_date, period.end_date]
     );
   },
 
@@ -717,9 +734,13 @@ module.exports = {
       // 重开 = 解锁 + 打开期间 + 冲销损益结转（专业反结账）
       // 不再要求调用方先手动 unlock
 
-      // 年结凭证与零利润年结日志均代表已完成的年度，月度反结账不能留下旧年结结果。
+      // 年结凭证与零利润年结日志均代表已完成的年度，月度反结账不能留下旧年结结果（已被反年结冲销的除外）。
       const [yearTransfers] = await connection.execute(
-        `SELECT id FROM gl_entries WHERE document_type = ? AND YEAR(entry_date) = ? LIMIT 1 FOR UPDATE`,
+        `SELECT id FROM gl_entries
+          WHERE document_type = ? AND YEAR(entry_date) = ?
+            AND COALESCE(is_reversed, 0) = 0
+            AND NOT EXISTS (SELECT 1 FROM gl_entries src WHERE src.reversal_entry_id = gl_entries.id)
+          LIMIT 1 FOR UPDATE`,
         [DOCUMENT_TYPE_MAPPING.YEAR_END_TRANSFER, period.fiscal_year]
       );
       const [yearTransferLogs] = await connection.execute(
@@ -727,8 +748,16 @@ module.exports = {
          WHERE module = 'finance' AND operation = 'year_end_transfer'
            AND JSON_VALID(request_data)
            AND JSON_UNQUOTE(JSON_EXTRACT(request_data, '$.year')) = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM operation_logs rev
+              WHERE rev.module = 'finance'
+                AND rev.operation = 'year_end_reverse'
+                AND JSON_VALID(rev.request_data)
+                AND JSON_UNQUOTE(JSON_EXTRACT(rev.request_data, '$.year')) = ?
+                AND rev.id > operation_logs.id
+           )
          LIMIT 1 FOR UPDATE`,
-        [String(period.fiscal_year)]
+        [String(period.fiscal_year), String(period.fiscal_year)]
       );
       if (yearTransfers.length || yearTransferLogs.length) {
         throw new Error(`${period.fiscal_year}年度已完成年度结转，不能通过月度反结账修改`);

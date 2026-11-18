@@ -35,6 +35,8 @@ function normalizeReverseReason(reason) {
  */
 const checkOverdueInvoices = async (req, res) => {
   try {
+    const { updateAllOverdueInvoices } = require('../../../utils/invoiceStatusUpdater');
+    await updateAllOverdueInvoices();
     const result = await runOverdueCheck();
 
     ResponseHandler.success(
@@ -95,6 +97,9 @@ const getOverdueAPInvoices = async (req, res) => {
 const reverseReceipt = async (req, res) => {
   try {
     const id = safeParseId(req.params.id);
+    if (!id || Number.isNaN(id)) {
+      return ResponseHandler.error(res, '无效的收款单ID', 'VALIDATION_ERROR', 400);
+    }
     const { reason } = req.body;
 
     const voidedBy = getAuthenticatedUserId(req);
@@ -124,6 +129,9 @@ const reverseReceipt = async (req, res) => {
 const reversePayment = async (req, res) => {
   try {
     const id = safeParseId(req.params.id);
+    if (!id || Number.isNaN(id)) {
+      return ResponseHandler.error(res, '无效的付款单ID', 'VALIDATION_ERROR', 400);
+    }
     const { reason } = req.body;
 
     const voidedBy = getAuthenticatedUserId(req);

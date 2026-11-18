@@ -264,7 +264,7 @@ const handleRowClick = (item, index) => {
 
 .voucher-sheet { position: relative;
   border: 1px solid var(--color-border-base);
-  background: var(--color-bg-base);
+  background: transparent;
   color: var(--color-text-primary);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -283,7 +283,7 @@ const handleRowClick = (item, index) => {
 
 .voucher-info {
   border-bottom: 1px solid var(--color-border-base);
-  background: var(--color-bg-section);
+  background: color-mix(in srgb, var(--color-text-primary, #0f172a) 4%, transparent);
 }
 
 .voucher-value,
@@ -342,7 +342,7 @@ const handleRowClick = (item, index) => {
 .voucher-lines th:last-child,
 .voucher-lines td:last-child { border-right: 0; }
 .voucher-lines th { font-weight: 400; text-align: center; }
-.voucher-lines thead { background: var(--color-bg-section); }
+.voucher-lines thead { background: color-mix(in srgb, var(--color-text-primary, #0f172a) 4%, transparent); }
 .voucher-lines tbody tr[data-line-index] {
   cursor: pointer;
   color: var(--color-text-primary);

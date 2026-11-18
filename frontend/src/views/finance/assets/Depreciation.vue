@@ -387,6 +387,7 @@ const calculatedMonth = ref('');
 let calculationRequestId = 0;
 const getDefaultDepreciationMonth = () => {
   const date = new Date();
+  date.setDate(1);
   date.setMonth(date.getMonth() - 1);
   return formatLocalMonth(date);
 };

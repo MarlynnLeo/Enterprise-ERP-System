@@ -104,7 +104,8 @@
   /* 表格与弹窗语义 Tokens */
   --erp-table-fixed-header-bg: #F1F5F9;
   --theme-dialog-radius: 4px;
-  --theme-dialog-footer-bg: #F8FAFC;
+  --theme-dialog-header-bg: transparent;
+  --theme-dialog-footer-bg: transparent;
 
   /* 特征卡片 Feature Card Tokens */
   --theme-feature-card-bg: linear-gradient(145deg, #FFFFFF 0%, #F4F7FB 100%);
@@ -270,7 +271,7 @@
 }
 
 [data-theme="professional"] .el-dialog__header {
-  background: var(--color-bg-base) !important;
+  background: transparent !important;
   border-bottom: 1px solid var(--color-border-light) !important;
   padding: 14px 20px !important;
   margin-right: 0 !important;
@@ -283,7 +284,7 @@
 }
 
 [data-theme="professional"] .el-dialog__footer {
-  background: var(--theme-dialog-footer-bg, #F8FAFC) !important;
+  background: transparent !important;
   border-top: 1px solid var(--color-border-light) !important;
   padding: 12px 20px !important;
 }

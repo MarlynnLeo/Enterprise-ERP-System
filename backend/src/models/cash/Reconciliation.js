@@ -1,6 +1,14 @@
 const { logger } = require('../../utils/logger');
 const db = require('../../config/db');
 const { parsePagination } = require('../../utils/safePagination');
+const { toLocalDateString } = require('../../utils/dateUtils');
+const {
+  BANK_INFLOW_TYPES,
+  BANK_OUTFLOW_TYPES,
+} = require('../../utils/finance/bankTransactionTypes');
+
+const INCOME_TYPES_SET = new Set(BANK_INFLOW_TYPES);
+const EXPENSE_TYPES_SET = new Set(BANK_OUTFLOW_TYPES);
 
 function createReconciliationError(message, code = 'VALIDATION_ERROR', statusCode = 400) {
   const error = new Error(message);
@@ -26,11 +34,8 @@ function calculateBalanceDifference(bankStatementBalance, bookBalance) {
 }
 
 function getBankTransactionDirection(type) {
-  const incomeTypes = new Set(['\u5b58\u6b3e', '\u8f6c\u5165', '\u5229\u606f', 'income']);
-  const expenseTypes = new Set(['\u53d6\u6b3e', '\u8f6c\u51fa', '\u8d39\u7528', 'expense']);
-
-  if (incomeTypes.has(type)) return 'income';
-  if (expenseTypes.has(type)) return 'expense';
+  if (INCOME_TYPES_SET.has(type)) return 'income';
+  if (EXPENSE_TYPES_SET.has(type)) return 'expense';
   return null;
 }
 
@@ -72,6 +77,39 @@ class ReconciliationModel {
     const connection = await db.pool.getConnection();
     try {
       await connection.beginTransaction();
+      const [txRows] = await connection.execute(
+        'SELECT id, transaction_date, reconciliation_date FROM bank_transactions WHERE id = ? FOR UPDATE',
+        [id]
+      );
+      if (txRows.length === 0) {
+        await connection.commit();
+        return false;
+      }
+
+      const tx = txRows[0];
+      const datesToCheck = [
+        tx.transaction_date ? toLocalDateString(tx.transaction_date) : null,
+        tx.reconciliation_date ? toLocalDateString(tx.reconciliation_date) : null,
+      ].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')));
+
+      for (const dateStr of new Set(datesToCheck)) {
+        const [closedPeriods] = await connection.execute(
+          `SELECT period_name, is_closed, is_locked
+           FROM gl_periods
+           WHERE start_date <= ? AND end_date >= ?
+             AND (COALESCE(is_closed, 0) = 1 OR COALESCE(is_locked, 0) = 1)
+           LIMIT 1`,
+          [dateStr, dateStr]
+        );
+        if (closedPeriods.length > 0) {
+          throw createReconciliationError(
+            `会计期间 ${closedPeriods[0].period_name || dateStr} 已结账或已锁定，不能取消对账标记`,
+            'PERIOD_CLOSED',
+            400
+          );
+        }
+      }
+
       await this.clearMatchesByBankTransaction(id, connection);
 
       const [result] = await connection.execute(
@@ -418,32 +456,39 @@ class ReconciliationModel {
 
   static async getReconciliations(filters = {}) {
     try {
-      let query =
-        'SELECT id, account_id, reconciliation_date, bank_statement_balance, book_balance, difference, status, notes, attachment, created_by, updated_by, created_at, updated_at FROM reconciliations WHERE 1=1';
+      let whereClause = 'WHERE 1=1';
       const params = [];
 
       if (filters.accountId) {
-        query += ' AND account_id = ?';
+        whereClause += ' AND account_id = ?';
         params.push(filters.accountId);
       }
 
       if (filters.status) {
-        query += ' AND status = ?';
+        whereClause += ' AND status = ?';
         params.push(filters.status);
+      }
+
+      if (filters.startDate) {
+        whereClause += ' AND reconciliation_date >= ?';
+        params.push(filters.startDate);
+      }
+
+      if (filters.endDate) {
+        whereClause += ' AND reconciliation_date <= ?';
+        params.push(filters.endDate);
       }
 
       const pagination = parsePagination(filters.page, filters.limit, {
         defaultPageSize: 10,
-        maxPageSize: 100,
+        maxPageSize: 200,
       });
 
-      const countQuery = `SELECT COUNT(*) as total FROM reconciliations WHERE 1=1 ${
-        filters.accountId ? 'AND account_id = ?' : ''
-      } ${filters.status ? 'AND status = ?' : ''}`;
+      const countQuery = `SELECT COUNT(*) as total FROM reconciliations ${whereClause}`;
       const [countResult] = await db.pool.execute(countQuery, params.slice());
       const total = countResult[0].total;
 
-      query += ` ORDER BY reconciliation_date DESC LIMIT ${pagination.limit} OFFSET ${pagination.offset}`;
+      const query = `SELECT id, account_id, reconciliation_date, bank_statement_balance, book_balance, difference, status, notes, attachment, created_by, updated_by, created_at, updated_at FROM reconciliations ${whereClause} ORDER BY reconciliation_date DESC, id DESC LIMIT ${pagination.limit} OFFSET ${pagination.offset}`;
       const [rows] = await db.pool.query(query, params);
 
       return {

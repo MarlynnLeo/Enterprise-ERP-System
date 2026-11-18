@@ -282,7 +282,7 @@ const handleClose = () => {
 
 <style scoped>
 /* 保留桌面默认尺寸，窄屏与低高度窗口内由内容区滚动。 */
-:deep(.account-aux-fixed-dialog) {
+:global(.el-dialog.account-aux-fixed-dialog) {
   width: min(740px, calc(100vw - 32px)) !important;
   min-width: 0 !important;
   max-width: calc(100vw - 32px) !important;
@@ -295,11 +295,11 @@ const handleClose = () => {
   overflow: hidden !important;
 }
 
-:deep(.account-aux-fixed-dialog) .app-dialog__header,
-:deep(.account-aux-fixed-dialog) .el-dialog__header {
+:global(.el-dialog.account-aux-fixed-dialog .app-dialog__header),
+:global(.el-dialog.account-aux-fixed-dialog .el-dialog__header) {
   padding: 12px 20px !important;
   border-bottom: 1px solid var(--color-border-base, #dcdfe6) !important;
-  background: var(--color-bg-section, #f8fafc) !important;
+  background: transparent !important;
   flex-shrink: 0 !important;
 }
 
@@ -327,7 +327,7 @@ const handleClose = () => {
 }
 
 /* 弹窗内容区：完整向下占满空间，杜绝留白坍缩 */
-:deep(.account-aux-fixed-dialog) .el-dialog__body {
+:global(.el-dialog.account-aux-fixed-dialog .el-dialog__body) {
   flex: 1 1 auto !important;
   height: 100% !important;
   min-height: 0 !important;
@@ -338,7 +338,7 @@ const handleClose = () => {
   box-sizing: border-box !important;
 }
 
-:deep(.account-aux-fixed-dialog) .app-dialog-view-body {
+:global(.el-dialog.account-aux-fixed-dialog .app-dialog-view-body) {
   flex: 1 1 auto !important;
   height: 100% !important;
   min-height: 0 !important;
@@ -371,13 +371,17 @@ const handleClose = () => {
   flex-direction: column !important;
   box-sizing: border-box !important;
   border-radius: 4px;
-  background: #ffffff;
+  background: transparent !important;
 }
 
 .aux-tabs-container :deep(.el-tabs__header) {
   margin: 0 !important;
   flex-shrink: 0 !important;
-  background: var(--color-bg-section, #f8fafc);
+  background: color-mix(in srgb, var(--color-text-primary, #0f172a) 4%, transparent) !important;
+}
+
+.aux-tabs-container :deep(.el-tabs__header .el-tabs__item.is-active) {
+  background: var(--color-primary-light-9, rgba(37, 99, 235, 0.08)) !important;
 }
 
 .aux-tabs-container :deep(.el-tabs__item) {
@@ -394,6 +398,7 @@ const handleClose = () => {
   height: auto !important;
   overflow-y: auto !important;
   box-sizing: border-box !important;
+  background: transparent !important;
 }
 
 .aux-tabs-container :deep(.el-tab-pane) {
@@ -430,7 +435,7 @@ const handleClose = () => {
   padding: 0 10px;
   border: 1px solid var(--color-border-light, #e2e8f0);
   border-radius: 4px;
-  background: #f8fafc;
+  background: color-mix(in srgb, var(--color-text-primary, #0f172a) 3%, transparent);
   color: var(--color-text-primary, #1e293b);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -450,12 +455,12 @@ const handleClose = () => {
 }
 
 /* 底部按钮栏：独立保留完整高度，带顶边线，杜绝被截断 */
-:deep(.account-aux-fixed-dialog) .app-dialog__footer,
-:deep(.account-aux-fixed-dialog) .el-dialog__footer {
+:global(.el-dialog.account-aux-fixed-dialog .app-dialog__footer),
+:global(.el-dialog.account-aux-fixed-dialog .el-dialog__footer) {
   flex-shrink: 0 !important;
   padding: 12px 20px 16px 20px !important;
   border-top: 1px solid var(--color-border-light, #e2e8f0) !important;
-  background: var(--color-bg-base, #ffffff) !important;
+  background: transparent !important;
   box-sizing: border-box !important;
 }
 

@@ -36,11 +36,15 @@ module.exports = {
       // 获取指定类型的所有科目（优化查询，只获取必要字段）
       const accountUsageEndDate =
         compareDate && compareDate > reportDate ? compareDate : reportDate;
+      const typeFilterSql =
+        accountType === '所有者权益' ? "account_type IN ('所有者权益', '权益')" : 'account_type = ?';
+      const typeFilterParams =
+        accountType === '所有者权益' ? [accountUsageEndDate] : [accountType, accountUsageEndDate];
       const [accounts] = await connection.execute(
         `SELECT id, account_code as code, account_name as name, account_type as type,
                   parent_id, is_debit, currency_code
            FROM gl_accounts
-           WHERE account_type = ?
+           WHERE ${typeFilterSql}
              AND (
                is_active = 1
                OR COALESCE(opening_debit, 0) <> 0
@@ -56,7 +60,7 @@ module.exports = {
                )
              )
            ORDER BY account_code`,
-        [accountType, accountUsageEndDate]
+        typeFilterParams
       );
 
       if (accounts.length === 0) {
@@ -73,9 +77,16 @@ module.exports = {
       );
 
       // 计算汇总数据
-      const totalBalance = accountBalances.reduce((sum, acc) => sum + acc.currentBalance, 0);
+      const totalBalance = this.roundAmount(
+        accountBalances.reduce((sum, acc) => sum + acc.currentBalance, 0)
+      );
+      const totalYearBeginningBalance = this.roundAmount(
+        accountBalances.reduce((sum, acc) => sum + (acc.yearBeginningBalance || 0), 0)
+      );
       const totalCompareBalance = compareDate
-        ? accountBalances.reduce((sum, acc) => sum + (acc.compareBalance || 0), 0)
+        ? this.roundAmount(
+            accountBalances.reduce((sum, acc) => sum + (acc.compareBalance || 0), 0)
+          )
         : null;
 
       const result = {
@@ -84,6 +95,7 @@ module.exports = {
         compareDate,
         accounts: accountBalances,
         totalBalance,
+        totalYearBeginningBalance,
         totalCompareBalance,
         accountCount: accounts.length,
         calculationTime: Date.now() - startTime,
@@ -126,11 +138,13 @@ module.exports = {
       connection,
       accountIds,
       reportDate,
-      compareDate
+      compareDate,
+      { includeYearBeginning: true }
     );
 
     for (const account of accounts) {
       const currentBalance = balanceData.current[account.id] || 0;
+      const yearBeginningBalance = balanceData.yearBeginning?.[account.id] || 0;
       const compareBalance = compareDate ? balanceData.compare[account.id] || 0 : null;
 
       accountBalances.push({
@@ -142,6 +156,7 @@ module.exports = {
         isDebit: Boolean(account.is_debit),
         currencyCode: account.currency_code || financeConfig.get('invoice.defaultCurrency', 'CNY'),
         currentBalance: this.roundAmount(currentBalance),
+        yearBeginningBalance: this.roundAmount(yearBeginningBalance),
         compareBalance: compareDate ? this.roundAmount(compareBalance) : null,
         change: compareDate ? this.roundAmount(currentBalance - compareBalance) : null,
         changePercent: this.calculateChangePercent(currentBalance, compareBalance),
@@ -159,12 +174,22 @@ module.exports = {
    * @param {string} compareDate 对比日期
    * @returns {Promise<Object>} 余额数据
    */
-  async getBatchAccountBalances(connection, accountIds, reportDate, compareDate) {
-    const result = { current: {}, compare: {} };
+  async getBatchAccountBalances(
+    connection,
+    accountIds,
+    reportDate,
+    compareDate,
+    { includeYearBeginning = false } = {}
+  ) {
+    const result = includeYearBeginning
+      ? { current: {}, yearBeginning: {}, compare: {} }
+      : { current: {}, compare: {} };
 
     if (accountIds.length === 0) return result;
+    const yearPrefix = String(reportDate || '').slice(0, 4);
+    const yearStartDate = /^\d{4}$/.test(yearPrefix) ? `${yearPrefix}-01-01` : '1970-01-01';
 
-    // 查询当期余额。余额必须包含科目期初余额，且只累计已过账、日期不晚于报表日的凭证。
+    // 查询当期余额与年初余额（年初余额：凭证严格 < YYYY-01-01，建账期初 <= YYYY-01-01）
     const [currentBalances] = await connection.execute(
       `SELECT
            ga.is_debit,
@@ -174,7 +199,9 @@ module.exports = {
            COALESCE(ga.opening_debit, 0) as opening_debit,
            COALESCE(ga.opening_credit, 0) as opening_credit,
            COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.debit_amount ELSE 0 END), 0) as total_debit,
-           COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit
+           COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit,
+           COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND e.entry_date < '${yearStartDate}' THEN ei.debit_amount ELSE 0 END), 0) as year_begin_debit,
+           COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND e.entry_date < '${yearStartDate}' THEN ei.credit_amount ELSE 0 END), 0) as year_begin_credit
          FROM gl_accounts ga
          LEFT JOIN gl_entry_items ei ON ga.id = ei.account_id
          LEFT JOIN gl_entries e
@@ -186,9 +213,19 @@ module.exports = {
       [reportDate, ...accountIds]
     );
 
-    // 计算当期余额
+    // 计算当期余额与年初余额
     currentBalances.forEach((row) => {
       result.current[row.account_id] = this.calculateSignedBalance(row, reportDate);
+      if (includeYearBeginning) {
+        result.yearBeginning[row.account_id] = this.calculateSignedBalance(
+          {
+            ...row,
+            total_debit: row.year_begin_debit,
+            total_credit: row.year_begin_credit,
+          },
+          yearStartDate
+        );
+      }
     });
 
     // 查询对比期余额
@@ -295,7 +332,14 @@ module.exports = {
     try {
       const categories = await loadProfitLossAccountCategories(connection, accountingConfig, db);
       const ids = [...categories].filter(([, category]) => category).map(([id]) => id);
-      if (!ids.length) return { profit: 0, compareProfit: compareDate ? 0 : null, production: [] };
+      if (!ids.length) {
+        return {
+          profit: 0,
+          yearBeginningProfit: 0,
+          compareProfit: compareDate ? 0 : null,
+          production: [],
+        };
+      }
       const [accounts] = await connection.execute(
         `SELECT id, account_code AS code, account_name AS name, account_type AS type,
                 parent_id, is_debit, currency_code
@@ -309,6 +353,7 @@ module.exports = {
         compareDate
       );
       let profit = 0;
+      let yearBeginningProfit = 0;
       let compareProfit = compareDate ? 0 : null;
       const production = [];
       for (const balance of balances) {
@@ -320,11 +365,13 @@ module.exports = {
         } else {
           const sign = category === 'income' ? 1 : -1;
           profit += sign * balance.currentBalance;
+          yearBeginningProfit += sign * (balance.yearBeginningBalance || 0);
           if (compareDate) compareProfit += sign * balance.compareBalance;
         }
       }
       return {
         profit: this.roundAmount(profit),
+        yearBeginningProfit: this.roundAmount(yearBeginningProfit),
         compareProfit: compareDate ? this.roundAmount(compareProfit) : null,
         production,
       };

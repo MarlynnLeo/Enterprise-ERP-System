@@ -27,23 +27,40 @@ function normalizeInvoiceAmounts(items = [], options = {}) {
   const hasItems = Array.isArray(items) && items.length > 0;
 
   if (!hasItems) {
+    const hasExplicitTotal =
+      options.explicitTotalAmount !== undefined &&
+      options.explicitTotalAmount !== null &&
+      options.explicitTotalAmount !== '';
+    const hasExplicitTax =
+      options.explicitTaxAmount !== undefined &&
+      options.explicitTaxAmount !== null &&
+      options.explicitTaxAmount !== '';
+    const hasExplicitSubtotal =
+      (options.amount_excluding_tax !== undefined &&
+        options.amount_excluding_tax !== null &&
+        options.amount_excluding_tax !== '') ||
+      (options.subtotal !== undefined && options.subtotal !== null && options.subtotal !== '');
+
     const total = roundMoney(options.explicitTotalAmount ?? options.total_amount ?? 0);
-    const tax = roundMoney(
-      options.explicitTaxAmount ?? options.tax_amount ?? taxAmount(total, taxRate)
-    );
-    // 无明细时：若给了 total，税从 total 反推或用 explicitTax
     let subtotal = roundMoney(options.amount_excluding_tax ?? options.subtotal ?? 0);
-    if (!subtotal && total) {
-      subtotal = taxRate > 0 ? roundMoney(total - tax) : total;
+    let finalTax = hasExplicitTax ? roundMoney(options.explicitTaxAmount) : 0;
+
+    if (!hasExplicitSubtotal && total) {
+      if (hasExplicitTax) {
+        subtotal = roundMoney(total - finalTax);
+      } else if (taxRate > 0) {
+        // 标准价税分离倒算：未税额 = 含税总额 / (1 + 税率)，税额 = 含税总额 - 未税额，确保价税严格闭合
+        subtotal = roundMoney(total / (1 + taxRate));
+        finalTax = roundMoney(total - subtotal);
+      } else {
+        subtotal = total;
+        finalTax = 0;
+      }
+    } else if (!hasExplicitTax) {
+      finalTax = taxAmount(subtotal, taxRate);
     }
-    const finalTax =
-      options.explicitTaxAmount !== undefined && options.explicitTaxAmount !== null
-        ? roundMoney(options.explicitTaxAmount)
-        : taxAmount(subtotal, taxRate);
-    const finalTotal =
-      options.explicitTotalAmount !== undefined && options.explicitTotalAmount !== null
-        ? roundMoney(options.explicitTotalAmount)
-        : roundMoney(subtotal + finalTax);
+
+    const finalTotal = hasExplicitTotal ? total : roundMoney(subtotal + finalTax);
 
     return {
       items: [],

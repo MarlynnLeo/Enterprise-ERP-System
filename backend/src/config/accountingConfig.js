@@ -27,6 +27,7 @@ const DEFAULT_ACCOUNT_CODES = {
   ACCOUNTS_RECEIVABLE: process.env.ACCOUNT_AR || '1122', // 应收账款
   PREPAYMENTS: process.env.ACCOUNT_PREPAYMENTS || '1123', // 预付账款
   OTHER_RECEIVABLES: process.env.ACCOUNT_OTHER_RECEIVABLES || '1221', // 其他经营性应收款
+  BAD_DEBT_ALLOWANCE: process.env.ACCOUNT_BAD_DEBT_ALLOWANCE || '1231', // 坏账准备
 
   // 存货类
   MATERIAL_PURCHASE: process.env.ACCOUNT_MATERIAL_PURCHASE || '1401', // 材料采购
@@ -53,8 +54,13 @@ const DEFAULT_ACCOUNT_CODES = {
   OTHER_PAYABLES: process.env.ACCOUNT_OTHER_PAYABLES || '2241', // 其他经营性应付款
   // 进项/销项必须用明细科目，禁止默认落到 2221 总类（否则辅助核算与税务申报不专业）
   VAT_INPUT_TAX: process.env.ACCOUNT_VAT_INPUT_TAX || '222101001', // 应交增值税-进项税额
+  VAT_TRANSFER_OUT_UNPAID: process.env.ACCOUNT_VAT_TRANSFER_OUT_UNPAID || '222101003', // 应交增值税-转出未交增值税
   VAT_OUTPUT_TAX: process.env.ACCOUNT_VAT_OUTPUT_TAX || '222101005', // 应交增值税-销项税额
   VAT_PAYABLE: process.env.ACCOUNT_VAT_PAYABLE || '222101', // 应交增值税
+  VAT_UNPAID: process.env.ACCOUNT_VAT_UNPAID || '222117', // 未交增值税
+  CITY_MAINTENANCE_TAX_PAYABLE: process.env.ACCOUNT_CITY_TAX_PAYABLE || '222107', // 应交城市维护建设税
+  EDUCATION_SURCHARGE_PAYABLE: process.env.ACCOUNT_EDU_SURCHARGE_PAYABLE || '222112', // 应交教育费附加
+  LOCAL_EDU_SURCHARGE_PAYABLE: process.env.ACCOUNT_LOCAL_EDU_PAYABLE || '222113', // 应交地方教育费附加
   LONG_TERM_LOANS: process.env.ACCOUNT_LONG_TERM_LOANS || '2501', // 长期借款
 
   // ==================== 所有者权益类 ====================
@@ -77,9 +83,14 @@ const DEFAULT_ACCOUNT_CODES = {
   SALES_COST: process.env.ACCOUNT_SALES_COST || '5401', // 主营业务成本
   COST_OF_GOODS_SOLD: process.env.ACCOUNT_COGS || '5401', // 销售成本（别名）
   OTHER_COST: process.env.ACCOUNT_OTHER_COST || '5402', // 其他业务成本
+  TAX_AND_SURCHARGES: process.env.ACCOUNT_TAX_AND_SURCHARGES || '5403', // 税金及附加
+  CITY_MAINTENANCE_TAX_EXPENSE: process.env.ACCOUNT_CITY_TAX_EXP || '540302', // 城市维护建设税
+  EDUCATION_SURCHARGE_EXPENSE: process.env.ACCOUNT_EDU_SURCHARGE_EXP || '540306', // 教育费附加
+  LOCAL_EDU_SURCHARGE_EXPENSE: process.env.ACCOUNT_LOCAL_EDU_EXP || '540307', // 地方教育费附加
   SALES_EXPENSE: process.env.ACCOUNT_SALES_EXPENSE || '5601', // 销售费用
   ADMIN_EXPENSE: process.env.ACCOUNT_ADMIN_EXPENSE || '5602', // 管理费用
   FINANCE_EXPENSE: process.env.ACCOUNT_FINANCE_EXPENSE || '5603', // 财务费用
+  EXCHANGE_GAIN_LOSS: process.env.ACCOUNT_EXCHANGE_GAIN_LOSS || '560304', // 财务费用-汇兑损益
   DEPRECIATION_EXPENSE: process.env.ACCOUNT_DEPRECIATION_EXP || '5602', // 折旧费用
   NON_OPERATING_EXPENSE: process.env.ACCOUNT_NON_OPERATING_EXPENSE || '5711', // 营业外支出
   ASSET_IMPAIRMENT_LOSS: process.env.ACCOUNT_ASSET_IMPAIRMENT_LOSS || '6702', // 资产减值损失
@@ -91,9 +102,9 @@ const DEFAULT_ACCOUNT_CODES = {
 };
 
 DEFAULT_ACCOUNT_CODES.WORK_IN_PROCESS =
-  process.env.ACCOUNT_WORK_IN_PROCESS || process.env.ACCOUNT_WIP || '4001';
+  process.env.ACCOUNT_WORK_IN_PROCESS || process.env.ACCOUNT_WIP || '1409';
 DEFAULT_ACCOUNT_CODES.WIP =
-  process.env.ACCOUNT_WIP || process.env.ACCOUNT_WORK_IN_PROCESS || '4001';
+  process.env.ACCOUNT_WIP || process.env.ACCOUNT_WORK_IN_PROCESS || '1409';
 
 /**
  * 会计科目配置类
