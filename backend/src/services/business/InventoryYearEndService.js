@@ -270,6 +270,45 @@ class InventoryYearEndService {
     return balances;
   }
 
+  static async countPendingPostingsForYear(connection, year, withLock = false) {
+    try {
+      const lockClause = withLock ? ' FOR UPDATE' : '';
+      const [rows] = await connection.execute(
+        `SELECT id, posting_no
+           FROM inventory_posting_documents
+          WHERE finance_status = 'pending'
+            AND COALESCE(transaction_date, DATE(created_at)) BETWEEN ? AND ?
+          ORDER BY id ASC${lockClause}`,
+        [`${year}-01-01`, `${year}-12-31`]
+      );
+      return Array.isArray(rows) ? rows : [];
+    } catch (error) {
+      if (
+        error?.code === 'ER_NO_SUCH_TABLE' ||
+        /no such table.*inventory_posting_documents/i.test(String(error?.message || ''))
+      ) {
+        return [];
+      }
+      throw error;
+    }
+  }
+
+  static async assertNoPendingPostings(connection, year, actionLabel = '执行结存') {
+    const pendingRows = await this.countPendingPostingsForYear(connection, year, true);
+    if (pendingRows.length === 0) return;
+    const sampleNos = pendingRows
+      .slice(0, 3)
+      .map((r) => r.posting_no)
+      .filter(Boolean)
+      .join('、');
+    throw new BusinessError(
+      `${year}年度存在 ${pendingRows.length} 笔待财务审核的库存过账单${sampleNos ? `（如 ${sampleNos}）` : ''}，请先完成财务审核或驳回处理后再${actionLabel}`,
+      null,
+      'PENDING_INVENTORY_APPROVAL',
+      409
+    );
+  }
+
   static assertCurrentSnapshot(storedRows, currentRows, year) {
     // Compare at the persisted DECIMAL scale, while keeping raw preview and source values intact.
     const fields = [
@@ -322,6 +361,11 @@ class InventoryYearEndService {
     const connection = await db.pool.getConnection();
     try {
       const status = await this.getYearEndStatus(closingYear);
+      const pendingPostings = await this.countPendingPostingsForYear(
+        connection,
+        closingYear,
+        false
+      );
       const rows = await this.calculateYearEndRows(connection, closingYear);
       const integrity = this.inspectClosingIntegrity(rows);
       const zeroValueRows = rows.filter(
@@ -337,6 +381,16 @@ class InventoryYearEndService {
           name: '年度未冻结',
           passed: !status.isFrozen,
           message: status.isFrozen ? `${closingYear}年度库存已冻结` : '正常',
+        },
+        {
+          key: 'no_pending_postings',
+          name: '无待财审库存过账单',
+          passed: pendingPostings.length === 0,
+          count: pendingPostings.length,
+          message:
+            pendingPostings.length === 0
+              ? '未发现待财务审核的库存过账单'
+              : `${closingYear}年度存在 ${pendingPostings.length} 笔待财务审核的库存过账单，请先完成审核`,
         },
         {
           key: 'has_rows',
@@ -434,6 +488,7 @@ class InventoryYearEndService {
       const year = this.normalizeYear(params.year);
       const operator = await resolveActorLabel(null, params.operator);
       const lockedBalances = await this.lockYearEndInputs(connection, year);
+      await this.assertNoPendingPostings(connection, year, '执行年度结存');
       const currentBalances = lockedBalances.filter((row) => Number(row.year) === year);
       if (currentBalances.some((row) => Number(row.is_frozen) === 1)) {
         throw new BusinessError(`${year}年度已执行过库存结存且已冻结`, null, 'INVALID_STATUS', 409);
@@ -520,6 +575,7 @@ class InventoryYearEndService {
       const year = this.normalizeYear(params.year);
       const operator = await resolveActorLabel(null, params.operator);
       const lockedBalances = await this.lockYearEndInputs(connection, year);
+      await this.assertNoPendingPostings(connection, year, '冻结年度结存');
       const records = lockedBalances.filter((row) => Number(row.year) === year);
       if (!records.length) {
         throw new BusinessError(
@@ -573,29 +629,70 @@ class InventoryYearEndService {
       await connection.beginTransaction();
 
       const year = this.normalizeYear(params.year);
+      const nextYear = year + 1;
       const operator = await resolveActorLabel(null, params.operator);
 
-      const [records] = await connection.execute(
-        'SELECT COUNT(*) as count, SUM(CASE WHEN is_frozen = 1 THEN 1 ELSE 0 END) as frozen_count FROM inventory_year_end_balances WHERE year = ?',
-        [year]
+      const [lockedRows] = await connection.execute(
+        `SELECT id, year, is_frozen
+           FROM inventory_year_end_balances
+          WHERE year IN (?, ?)
+          ORDER BY year ASC, id ASC FOR UPDATE`,
+        [year, nextYear]
+      );
+      const currentYearRows = (Array.isArray(lockedRows) ? lockedRows : []).filter(
+        (row) => Number(row.year) === year
+      );
+      const nextYearFrozenRows = (Array.isArray(lockedRows) ? lockedRows : []).filter(
+        (row) => Number(row.year) === nextYear && Number(row.is_frozen) === 1
       );
 
-      if (records[0].count === 0) {
+      if (currentYearRows.length === 0) {
         throw new Error(`${year}年度没有结存记录`);
       }
 
-      if ((parseInt(records[0].frozen_count, 10) || 0) === 0) {
+      if (!currentYearRows.some((row) => Number(row.is_frozen) === 1)) {
         throw new Error(`${year}年度结存未冻结，无需反冻结`);
       }
 
-      const nextYear = year + 1;
-      const [nextFrozenRecords] = await connection.execute(
-        'SELECT COUNT(*) as count FROM inventory_year_end_balances WHERE year = ? AND is_frozen = 1',
-        [nextYear]
-      );
-
-      if ((parseInt(nextFrozenRecords[0].count, 10) || 0) > 0) {
+      if (nextYearFrozenRows.length > 0) {
         throw new Error(`${nextYear}年度库存结存已冻结，请先反冻结下一年度后再反冻结${year}年度`);
+      }
+
+      // 若该年度第12期总账已结账/已锁定或已完成财务年度结转，禁止单独反冻结库存年结
+      try {
+        const [closedPeriods] = await connection.execute(
+          `SELECT period_name, is_closed, is_locked
+             FROM gl_periods
+            WHERE period_name = ?
+              AND (COALESCE(is_closed, 0) = 1 OR COALESCE(is_locked, 0) = 1)
+            LIMIT 1`,
+          [`${year}-12`]
+        );
+        if (Array.isArray(closedPeriods) && closedPeriods.length > 0) {
+          const blockErr = new Error(
+            `${year}年12月会计期间已结账或已锁定，请先执行总账反结账/冲回年度结转后再反冻结库存结存`
+          );
+          blockErr.isYearEndBlock = true;
+          throw blockErr;
+        }
+        const [yearEndEntries] = await connection.execute(
+          `SELECT id
+             FROM gl_entries
+            WHERE document_type IN ('year_end_transfer', '年度结转')
+              AND entry_date BETWEEN ? AND ?
+              AND COALESCE(is_reversed, 0) = 0
+            LIMIT 1`,
+          [`${year}-01-01`, `${year}-12-31`]
+        );
+        if (Array.isArray(yearEndEntries) && yearEndEntries.length > 0) {
+          const blockErr = new Error(
+            `${year}年度已完成财务损益年度结转，请先冲回年度结转后再反冻结库存结存`
+          );
+          blockErr.isYearEndBlock = true;
+          throw blockErr;
+        }
+      } catch (finErr) {
+        if (finErr.isYearEndBlock) throw finErr;
       }
 
       await connection.execute(

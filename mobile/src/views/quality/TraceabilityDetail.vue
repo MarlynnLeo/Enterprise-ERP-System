@@ -22,64 +22,72 @@
           <div class="summary-header">
             <div
               class="summary-icon"
-              :class="batchType === 'product' ? 'icon-product' : 'icon-material'"
+              :class="resolvedBatchType === 'product' ? 'icon-product' : 'icon-material'"
             >
-              <SvgIcon :name="batchType === 'product' ? 'archive' : 'cube'" size="24px" />
+              <SvgIcon :name="resolvedBatchType === 'product' ? 'archive' : 'cube'" size="24px" />
             </div>
             <div class="summary-info">
-              <div class="summary-title">{{ materialCode }}</div>
-              <div class="summary-subtitle">{{ batchNumber }}</div>
+              <div class="summary-title">{{ summaryInfo.materialCode || materialCode }}</div>
+              <div class="summary-subtitle">{{ summaryInfo.batchNumber || batchNumber }}</div>
             </div>
             <div
               class="summary-badge"
-              :class="batchType === 'product' ? 'badge-product' : 'badge-material'"
+              :class="resolvedBatchType === 'product' ? 'badge-product' : 'badge-material'"
             >
-              {{ batchType === 'product' ? '成品' : '原料' }}
+              {{ resolvedBatchType === 'product' ? '成品' : '原料' }}
             </div>
           </div>
 
           <!-- 基础信息网格 -->
-          <div v-if="traceData.materialName || traceData.specification" class="info-grid">
-            <div class="info-item" v-if="traceData.materialName">
+          <div
+            v-if="
+              summaryInfo.materialName ||
+              summaryInfo.specification ||
+              currentStockQty !== undefined ||
+              summaryInfo.supplierName
+            "
+            class="info-grid"
+          >
+            <div class="info-item" v-if="summaryInfo.materialName">
               <span class="info-label">物料名称</span>
-              <span class="info-value">{{ traceData.materialName }}</span>
+              <span class="info-value">{{ summaryInfo.materialName }}</span>
             </div>
-            <div class="info-item" v-if="traceData.specification">
+            <div class="info-item" v-if="summaryInfo.specification">
               <span class="info-label">规格</span>
-              <span class="info-value">{{ traceData.specification }}</span>
+              <span class="info-value">{{ summaryInfo.specification }}</span>
             </div>
-            <div class="info-item" v-if="traceData.current_stock !== undefined">
+            <div class="info-item" v-if="currentStockQty !== undefined && currentStockQty !== null">
               <span class="info-label">当前库存</span>
               <span class="info-value highlight"
-                >{{ traceData.current_stock }} {{ traceData.unit || '' }}</span
+                >{{ currentStockQty }} {{ summaryInfo.unit || '' }}</span
               >
             </div>
-            <div class="info-item" v-if="traceData.supplierName">
+            <div class="info-item" v-if="summaryInfo.supplierName">
               <span class="info-label">供应商</span>
-              <span class="info-value">{{ traceData.supplierName }}</span>
+              <span class="info-value">{{ summaryInfo.supplierName }}</span>
             </div>
           </div>
         </div>
 
         <!-- BOM 组件（成品追溯时显示） -->
         <div
-          v-if="traceData.bom_components && traceData.bom_components.length > 0"
+          v-if="bomComponents.length > 0"
           class="section-card"
         >
           <div class="section-title">
             <span class="section-icon"><SvgIcon name="list_alt" size="18px" /></span>
             <span>原料组成</span>
-            <span class="section-count">{{ traceData.bom_components.length }}</span>
+            <span class="section-count">{{ bomComponents.length }}</span>
           </div>
           <div class="bom-list">
-            <div v-for="(comp, idx) in traceData.bom_components" :key="idx" class="bom-item">
+            <div v-for="(comp, idx) in bomComponents" :key="idx" class="bom-item">
               <div class="bom-main">
                 <span class="bom-name">{{ comp.rawMaterialName || comp.rawMaterialCode }}</span>
-                <span class="bom-qty">{{ comp.consumed_quantity }} {{ comp.unit || '' }}</span>
+                <span class="bom-qty">{{ comp.consumedQuantity }} {{ comp.unit || '' }}</span>
               </div>
               <div class="bom-meta">
-                <span v-if="comp.raw_material_batch" class="bom-batch"
-                  >批次: {{ comp.raw_material_batch }}</span
+                <span v-if="comp.rawMaterialBatch" class="bom-batch"
+                  >批次: {{ comp.rawMaterialBatch }}</span
                 >
                 <span v-if="comp.supplierName" class="bom-supplier">{{ comp.supplierName }}</span>
               </div>
@@ -88,19 +96,19 @@
         </div>
 
         <!-- 追溯链路 -->
-        <div v-if="traceData.steps && traceData.steps.length > 0" class="section-card">
+        <div v-if="traceSteps.length > 0" class="section-card">
           <div class="section-title">
             <span class="section-icon"><SvgIcon name="account_tree" size="18px" /></span>
             <span>追溯链路</span>
-            <span class="section-count">{{ traceData.steps.length }}</span>
+            <span class="section-count">{{ traceSteps.length }}</span>
           </div>
           <div class="timeline">
-            <div v-for="(step, idx) in traceData.steps" :key="idx" class="timeline-item">
-              <div class="timeline-dot" :class="getStepTypeClass(step.step_type)"></div>
+            <div v-for="(step, idx) in traceSteps" :key="idx" class="timeline-item">
+              <div class="timeline-dot" :class="getStepTypeClass(step.stepType)"></div>
               <div class="timeline-content">
                 <div class="step-header">
-                  <span class="step-type-badge" :class="getStepTypeClass(step.step_type)">
-                    {{ getStepTypeLabel(step.step_type) }}
+                  <span class="step-type-badge" :class="getStepTypeClass(step.stepType)">
+                    {{ getStepTypeLabel(step.stepType) }}
                   </span>
                   <span class="step-time">{{ formatDateTime(step.createdAt) }}</span>
                 </div>
@@ -121,16 +129,16 @@
 
         <!-- 批次流水记录 -->
         <div
-          v-if="traceData.batch_transactions && traceData.batch_transactions.length > 0"
+          v-if="batchTransactions.length > 0"
           class="section-card"
         >
           <div class="section-title">
             <span class="section-icon"><SvgIcon name="receipt_long" size="18px" /></span>
             <span>流水记录</span>
-            <span class="section-count">{{ traceData.batch_transactions.length }}</span>
+            <span class="section-count">{{ batchTransactions.length }}</span>
           </div>
           <div class="transaction-list">
-            <div v-for="(tx, idx) in traceData.batch_transactions" :key="idx" class="tx-item">
+            <div v-for="(tx, idx) in batchTransactions" :key="idx" class="tx-item">
               <div class="tx-row">
                 <span class="tx-type" :class="tx.quantity > 0 ? 'tx-in' : 'tx-out'">
                   {{ tx.quantity > 0 ? '入库' : '出库' }}
@@ -151,9 +159,9 @@
         <!-- 空链路提示 -->
         <div
           v-if="
-            !traceData.steps?.length &&
-            !traceData.bom_components?.length &&
-            !traceData.batch_transactions?.length
+            !traceSteps.length &&
+            !bomComponents.length &&
+            !batchTransactions.length
           "
           class="empty-chain"
         >
@@ -174,7 +182,7 @@
 </template>
 
 <script setup>
-  import { ref, onMounted } from 'vue'
+  import { ref, computed, onMounted } from 'vue'
   import { useRoute } from 'vue-router'
   import { NavBar, Loading, Empty, Button } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
@@ -191,6 +199,14 @@
   const materialCode = route.query.materialCode || ''
   const batchNumber = route.query.batchNumber || ''
   const batchType = route.query.type || 'material'
+  const resolvedBatchType = computed(() => traceData.value?.type || batchType)
+  const summaryInfo = computed(() => traceData.value?.batchInfo || traceData.value || {})
+  const currentStockQty = computed(() => summaryInfo.value.currentQuantity ?? summaryInfo.value.currentStock)
+  const bomComponents = computed(() => traceData.value?.bomComponents || [])
+  const traceSteps = computed(() => traceData.value?.steps || [])
+  const batchTransactions = computed(
+    () => traceData.value?.transactionHistory || traceData.value?.batchTransactions || []
+  )
 
   // 步骤类型标签
   const getStepTypeLabel = (type) => {

@@ -257,7 +257,7 @@ const validatePhaseGate = (report, targetPhase) => {
     if (!hasListValue(report.d5_corrective_actions)) missing.push('D5-纠正措施');
     if (!hasTextValue(report.d6_implementation_results)) missing.push('D6-实施结果');
     if (!hasTextValue(report.d6_verification_method)) missing.push('D6-验证方法');
-    if (!['pass', 'fail'].includes(report.d6_verification_result)) missing.push('D6-验证结果');
+    if (report.d6_verification_result !== 'pass') missing.push('D6-验证结果(需验证通过)');
     if (!hasListValue(report.d7_preventive_actions)) missing.push('D7-预防措施');
   }
 
@@ -812,6 +812,41 @@ const reviewReport = async (req, res) => {
       await conn.rollback();
       return ResponseHandler.error(res, '当前阶段不支持初审或结案审核', 'VALIDATION_ERROR', 400);
     }
+
+    const reviewerNormalized = reviewer ? String(reviewer).trim() : '';
+    const reviewerUserId = req.user?.id ? String(req.user.id).trim() : '';
+    const creatorCandidates = [report.created_by, report.initiated_by]
+      .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+      .map((v) => String(v).trim());
+    const isSameActor =
+      creatorCandidates.length > 0 &&
+      creatorCandidates.some(
+        (actor) =>
+          (reviewerNormalized && actor === reviewerNormalized) ||
+          (reviewerUserId && actor === reviewerUserId)
+      );
+    if (isSameActor) {
+      let isSuperAdmin = Array.isArray(req.userPermissions) && req.userPermissions.includes('*');
+      if (!isSuperAdmin && req.user?.id) {
+        const PermissionService = require('../../../services/PermissionService');
+        if (typeof PermissionService.isAdmin === 'function') {
+          isSuperAdmin = Boolean(await PermissionService.isAdmin(req.user.id));
+        } else if (typeof PermissionService.getUserPermissions === 'function') {
+          const perms = await PermissionService.getUserPermissions(req.user.id);
+          isSuperAdmin = Array.isArray(perms) && perms.includes('*');
+        }
+      }
+      if (!isSuperAdmin) {
+        await conn.rollback();
+        return ResponseHandler.error(
+          res,
+          '职责分离限制：8D报告制单人或发起人不能自行审核报告',
+          'SEPARATION_OF_DUTIES',
+          403
+        );
+      }
+    }
+
     if (approved) {
       parseJsonFields(report);
       const gate = validatePhaseGate(report, report.current_phase);
@@ -1195,8 +1230,23 @@ const aiAnalyze = async (req, res) => {
       occurrenceDate,
     } = req.body;
 
-    if (!problemDescription) {
+    if (typeof problemDescription !== 'string' || !problemDescription.trim()) {
       return ResponseHandler.error(res, '请输入问题描述', 'VALIDATION_ERROR', 400);
+    }
+    if (problemDescription.length > 2000) {
+      return ResponseHandler.error(res, '问题描述长度不能超过2000个字符', 'VALIDATION_ERROR', 400);
+    }
+    const optionalTextFields = [
+      ['物料名称', materialName],
+      ['供应商名称', supplierName],
+      ['缺陷类型', defectType],
+      ['优先级', priority],
+      ['发生日期', occurrenceDate],
+    ];
+    for (const [label, val] of optionalTextFields) {
+      if (val !== undefined && val !== null && String(val).length > 200) {
+        return ResponseHandler.error(res, `${label}长度不能超过200个字符`, 'VALIDATION_ERROR', 400);
+      }
     }
 
     const userName = await context.run(() => getCurrentUserName(req));

@@ -222,7 +222,7 @@ export const otherRoutes = [
     path: '/system',
     name: 'SystemIndex',
     component: () => import('@/views/system/Index.vue'),
-    meta: { title: '系统', permission: 'system:notifications' }
+    meta: { title: '系统', permission: ['system:notifications', 'system:departments:view', 'system:workflow:use'] }
   },
   {
     path: '/system/hierarchy',

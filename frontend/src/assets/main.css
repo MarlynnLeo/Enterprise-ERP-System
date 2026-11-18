@@ -13,11 +13,13 @@
 
 /* ==================== Global Design Tokens ==================== */
 :root {
-  /* 统一正文、数字和标题；旧字体 token 保留为兼容别名。 */
-  --font-ui: 'Microsoft YaHei', '微软雅黑', 'Microsoft YaHei UI',
-    'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', sans-serif;
+  /* 现代无衬线正文 + 等宽数字字体栈 */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei',
+    'Noto Sans CJK SC', 'Noto Sans SC', sans-serif;
   --font-sans: var(--font-ui);
-  --font-mono: var(--font-ui);
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular',
+    'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
   --font-display: var(--font-ui);
 }
 
@@ -141,26 +143,26 @@ body {
 
 /* 对话框布局见 dialog-system.css；此处只保留视觉默认（主题可覆盖） */
 .el-dialog .el-dialog__header {
-  background: var(--theme-dialog-header-bg, linear-gradient(135deg, var(--el-fill-color-light, var(--color-bg-hover)) 0%, var(--el-bg-color, var(--color-bg-base)) 100%));
+  background: var(--theme-dialog-header-bg, transparent);
   border-bottom: 1px solid var(--el-border-color-lighter, var(--color-border-lighter));
-  padding: 18px 24px;
+  padding: 16px 20px;
   margin: 0;
 }
 
 .el-dialog .el-dialog__title {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--el-text-color-primary, var(--color-text-primary));
 }
 
 .el-dialog .el-dialog__body {
-  padding: 24px;
+  padding: 20px;
 }
 
 .el-dialog .el-dialog__footer {
   border-top: 1px solid var(--el-border-color-lighter, var(--color-border-lighter));
-  padding: 16px 24px;
-  background-color: var(--theme-dialog-footer-bg, var(--el-fill-color-blank, var(--color-bg-section)));
+  padding: 12px 20px;
+  background-color: var(--theme-dialog-footer-bg, transparent);
 }
 
 /* Descriptions 组件圆角 */

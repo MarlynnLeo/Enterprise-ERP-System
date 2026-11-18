@@ -309,7 +309,10 @@ const completeScrap = async (req, res) => {
       [scrap_cost, id]
     );
 
-    await QualityIntegrationService.handleScrapInventory(record, connection);
+    await QualityIntegrationService.handleScrapInventory(record, connection, {
+      businessApprovedById: req.user?.id ?? null,
+      businessApprovedBy: getRequestActorLabel(req),
+    });
     await QualityIntegrationService.recordQualityCost(
       {
         costType: 'scrap',
@@ -346,7 +349,17 @@ const updateStatus = async (req, res) => {
     const { id } = req.params;
     const { status } = req.body;
 
-    const validStatuses = ['pending', 'approved', 'rejected', 'completed', 'cancelled'];
+    if (status === 'approved' || status === 'rejected') {
+      await connection.rollback();
+      return ResponseHandler.error(
+        res,
+        '不能通过通用状态接口直接置为审批通过或驳回，请使用专属审批接口(/approve)',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const validStatuses = ['pending', 'completed', 'cancelled'];
     if (!validStatuses.includes(status)) {
       await connection.rollback();
       return ResponseHandler.error(res, '无效的状态值', 'VALIDATION_ERROR', 400);
@@ -391,7 +404,10 @@ const updateStatus = async (req, res) => {
         [id]
       );
 
-      await QualityIntegrationService.handleScrapInventory(record, connection);
+      await QualityIntegrationService.handleScrapInventory(record, connection, {
+        businessApprovedById: req.user?.id ?? null,
+        businessApprovedBy: getRequestActorLabel(req),
+      });
       await QualityIntegrationService.recordQualityCost(
         {
           costType: 'scrap',

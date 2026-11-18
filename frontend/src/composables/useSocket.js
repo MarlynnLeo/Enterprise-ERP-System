@@ -10,6 +10,7 @@ import { ref, onUnmounted } from 'vue'
 import { io } from 'socket.io-client'
 import { ElNotification } from 'element-plus/es/components/notification/index'
 import { useAuthStore } from '@/stores/auth'
+import { resolveNotificationLocation } from '@/utils/notificationNavigation'
 
 // 全局单例（多个组件共享同一个连接）
 let socketInstance = null
@@ -97,20 +98,20 @@ function getOrCreateSocket() {
 function handleNotification(data) {
   if (!data || typeof data !== 'object') return
   const typeMap = { 0: 'info', 1: 'warning', 2: 'error' }
+  const location = resolveNotificationLocation(data)
   ElNotification({
     title: data.title || '新通知',
     message: data.content || '',
     type: typeMap[data.priority] || 'info',
     duration: 5000,
     position: 'top-right',
-    onClick: () => {
-      if (!data.link) return
-      // 仅允许站内相对路径，防止开放重定向
-      const link = String(data.link)
-      if (link.startsWith('/') && !link.startsWith('//') && !link.includes('://')) {
-        window.location.href = `${window.location.origin}${link}`
-      }
-    },
+    onClick: location
+      ? () => {
+          import('@/router')
+            .then(({ default: router }) => router.push(location))
+            .catch(() => {})
+        }
+      : undefined,
   })
 
   unreadCountCallbacks.forEach((cb) => {

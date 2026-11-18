@@ -15,6 +15,27 @@ const { logger } = require('../../utils/logger');
 
 const RATE_COLUMNS =
   'id, from_currency, to_currency, rate, effective_date, source, created_by, created_at, deleted_at';
+const CURRENCY_CODE_PATTERN = /^[A-Z]{3}$/;
+
+function currencyValidationError(message) {
+  return Object.assign(new Error(message), {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+  });
+}
+
+function normalizeCurrencyCode(value, fieldName = 'currency') {
+  if (typeof value !== 'string') {
+    throw currencyValidationError(
+      `${fieldName} must be a 3-letter ISO currency code (/^[A-Z]{3}$/)`
+    );
+  }
+  const normalized = value.trim().toUpperCase();
+  if (!CURRENCY_CODE_PATTERN.test(normalized)) {
+    throw currencyValidationError(`${fieldName} must match /^[A-Z]{3}$/`);
+  }
+  return normalized;
+}
 
 class ExchangeRateService {
   /**
@@ -30,13 +51,15 @@ class ExchangeRateService {
     const pagination = parsePagination(page, pageSize, { defaultPageSize: 50, maxPageSize: 100 });
     let where = 'WHERE deleted_at IS NULL';
     const vals = [];
-    if (from_currency) {
+    if (from_currency !== undefined && from_currency !== null && from_currency !== '') {
+      const normalizedFrom = normalizeCurrencyCode(from_currency, 'from_currency');
       where += ' AND from_currency = ?';
-      vals.push(from_currency);
+      vals.push(normalizedFrom);
     }
-    if (to_currency) {
+    if (to_currency !== undefined && to_currency !== null && to_currency !== '') {
+      const normalizedTo = normalizeCurrencyCode(to_currency, 'to_currency');
       where += ' AND to_currency = ?';
-      vals.push(to_currency);
+      vals.push(normalizedTo);
     }
 
     const [[{ total }]] = await pool.query(
@@ -64,19 +87,17 @@ class ExchangeRateService {
   static async upsert({ from_currency, to_currency, rate, effective_date }, userId) {
     const parsedRate = Number(rate);
     if (!from_currency || !effective_date || !Number.isFinite(parsedRate) || parsedRate <= 0) {
-      throw new Error('from_currency, effective_date and positive rate are required');
+      throw currencyValidationError('from_currency, effective_date and positive rate are required');
     }
+    const fromCode = normalizeCurrencyCode(from_currency, 'from_currency');
+    const toCode = normalizeCurrencyCode(
+      to_currency === undefined || to_currency === null || to_currency === '' ? 'CNY' : to_currency,
+      'to_currency'
+    );
     await pool.query(
       `INSERT INTO exchange_rates (from_currency, to_currency, rate, effective_date, source, created_by)
        VALUES (?, ?, ?, ?, 'manual', ?) ON DUPLICATE KEY UPDATE rate = ?, source = 'manual'`,
-      [
-        String(from_currency).toUpperCase(),
-        String(to_currency || 'CNY').toUpperCase(),
-        parsedRate,
-        effective_date,
-        userId,
-        parsedRate,
-      ]
+      [fromCode, toCode, parsedRate, effective_date, userId, parsedRate]
     );
     // 失效相关缓存
     cache.invalidatePrefix('rate:');
@@ -99,16 +120,21 @@ class ExchangeRateService {
    */
   static async getLatestRate(from, to = 'CNY') {
     if (!from) {
-      throw new Error('from currency is required');
+      throw currencyValidationError('from currency is required');
     }
-    const cacheKey = `rate:${String(from).toUpperCase()}:${String(to).toUpperCase()}`;
+    const fromCode = normalizeCurrencyCode(from, 'from');
+    const toCode = normalizeCurrencyCode(
+      to === undefined || to === null || to === '' ? 'CNY' : to,
+      'to'
+    );
+    const cacheKey = `rate:${fromCode}:${toCode}`;
     return cache.getOrSet(
       cacheKey,
       async () => {
         const [[row]] = await pool.query(
           `SELECT ${RATE_COLUMNS} FROM exchange_rates WHERE from_currency = ? AND to_currency = ? AND effective_date <= CURDATE() AND deleted_at IS NULL
          ORDER BY effective_date DESC LIMIT 1`,
-          [String(from).toUpperCase(), String(to).toUpperCase()]
+          [fromCode, toCode]
         );
         const today = currentDateString();
         const rowDate = row?.effective_date
@@ -121,7 +147,7 @@ class ExchangeRateService {
         // 无记录，或库内日期已过期：从公开 API 拉当天中间价
         if (!row || rowDate < today) {
           try {
-            const synced = await this.syncFromPublicApi(from, to);
+            const synced = await this.syncFromPublicApi(fromCode, toCode);
             return synced;
           } catch (error) {
             logger.warn(`[ExchangeRate] auto-sync failed: ${error.message}`);
@@ -141,11 +167,14 @@ class ExchangeRateService {
    * @param {number} [userId]
    */
   static async syncFromPublicApi(from = 'USD', to = 'CNY', userId = null) {
+    const fromC = normalizeCurrencyCode(from, 'from');
+    const toC = normalizeCurrencyCode(
+      to === undefined || to === null || to === '' ? 'CNY' : to,
+      'to'
+    );
     const PublicMarketDataService = require('../external/PublicMarketDataService');
-    const { rate, source } = await PublicMarketDataService.fetchExchangeRate(from, to);
+    const { rate, source } = await PublicMarketDataService.fetchExchangeRate(fromC, toC);
     const effectiveDate = currentDateString();
-    const fromC = String(from).toUpperCase();
-    const toC = String(to).toUpperCase();
 
     await pool.query(
       `INSERT INTO exchange_rates (from_currency, to_currency, rate, effective_date, source, created_by)

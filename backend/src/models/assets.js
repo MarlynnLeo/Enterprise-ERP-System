@@ -22,7 +22,8 @@ const { assertCnyBankAccount } = require('../services/finance/BankCurrencyGuard'
 
 async function getOpenAccountingPeriodId(connection, accountingDate = null) {
   const params = [];
-  let sql = 'SELECT id FROM gl_periods WHERE is_closed = false';
+  let sql =
+    'SELECT id FROM gl_periods WHERE COALESCE(is_closed, 0) = 0 AND COALESCE(is_locked, 0) = 0';
 
   if (accountingDate) {
     sql += ' AND start_date <= ? AND end_date >= ?';
@@ -82,6 +83,7 @@ const DISPOSED_ASSET_STATUSES = new Set([
 ]);
 
 const IMPAIRABLE_ASSET_STATUSES = new Set(['在用', '闲置', 'in_use', 'idle']);
+const DEPRECIABLE_ASSET_STATUSES = new Set(['在用', '闲置']);
 
 function calculateAssetNetBookValue(asset) {
   const acquisitionCost = Number(asset.acquisition_cost) || 0;
@@ -271,7 +273,7 @@ const assetsModel = {
       const noPaginationRequested = pageSize === null || pageSize === undefined;
       const pagination = noPaginationRequested
         ? null
-        : parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
+        : parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 200 });
       page = pagination?.page || 1;
       pageSize = pagination?.pageSize ?? null;
 
@@ -317,6 +319,12 @@ const assetsModel = {
       if (filters.asset_name) {
         whereConditions.push('fa.asset_name LIKE ?');
         params.push(`%${filters.asset_name}%`);
+      }
+
+      if (filters.search) {
+        const kw = `%${String(filters.search).trim()}%`;
+        whereConditions.push('(fa.asset_code LIKE ? OR fa.asset_name LIKE ?)');
+        params.push(kw, kw);
       }
 
       if (filters.asset_type) {
@@ -454,6 +462,41 @@ const assetsModel = {
       // 将年转换为月
       const usefulLife = assetData.useful_life ? assetData.useful_life * 12 : 60; // 默认5年(60个月)
 
+      const [existingRows] = await db.pool.query(
+        'SELECT id, acquisition_cost, acquisition_date, acquisition_entry_item_id, audit_status FROM fixed_assets WHERE id = ?',
+        [id]
+      );
+      if (!existingRows || existingRows.length === 0) {
+        return false;
+      }
+      const currentAsset = existingRows[0];
+      const costChanged =
+        assetData.acquisition_cost !== undefined &&
+        toCents(assetData.acquisition_cost) !== toCents(currentAsset.acquisition_cost);
+      const sourceChanged =
+        assetData.acquisition_entry_item_id !== undefined &&
+        Number(assetData.acquisition_entry_item_id || 0) !==
+          Number(currentAsset.acquisition_entry_item_id || 0);
+      if (costChanged || sourceChanged) {
+        const [cipCapRows] = await db.pool.query(
+          'SELECT gl_entry_id, amount FROM cip_capitalizations WHERE asset_id = ?',
+          [id]
+        );
+        const [costAllocRows] = await db.pool.query(
+          'SELECT * FROM asset_cost_allocations WHERE target_type = ? AND target_id = ?',
+          ['asset', id]
+        );
+        if (
+          (Array.isArray(cipCapRows) && cipCapRows.length > 0) ||
+          (Array.isArray(costAllocRows) && costAllocRows.length > 0)
+        ) {
+          throw Object.assign(
+            new Error('已关联转固凭证或已占用成本凭证的资产不允许篡改原值或成本来源'),
+            { code: 'VALIDATION_ERROR', statusCode: 400 }
+          );
+        }
+      }
+
       // 构建动态更新字段
       let sql = `UPDATE fixed_assets SET
          asset_name = ?,
@@ -542,7 +585,7 @@ const assetsModel = {
 
       const asset = assets[0];
       ensureAssetReadyForFinanceAction(asset, '折旧计提');
-      if (asset.status !== '在用') {
+      if (!DEPRECIABLE_ASSET_STATUSES.has(asset.status)) {
         throw new Error(`折旧计提失败：资产状态为${asset.status}`);
       }
       logger.info('获取到资产信息:', {
@@ -589,19 +632,11 @@ const assetsModel = {
 
         case '双倍余额递减法':
         case 'double_declining': {
-          // 每月折旧率 = 2 / 使用年限(月)
-          // 每月折旧金额 = 账面净值 * 折旧率
-          const monthlyRate = 2 / (asset.useful_life || 60);
-          depreciationAmount = (asset.current_value - asset.accumulated_depreciation) * monthlyRate;
-
-          // 确保不会折旧到低于残值
-          if (
-            asset.current_value - asset.accumulated_depreciation - depreciationAmount <
-            asset.salvage_value
-          ) {
-            depreciationAmount =
-              asset.current_value - asset.accumulated_depreciation - asset.salvage_value;
-          }
+          // 统一委托 calculateDepreciationSnapshot：使用真实账面净值（原值 - 累计折旧 - 减值准备），避免 current_value 重复扣减累计折旧，并在最后24个月平滑切直线法
+          depreciationAmount = calculateDepreciationSnapshot(
+            asset,
+            depreciationDate
+          ).depreciationAmount;
           break;
         }
 
@@ -766,7 +801,7 @@ const assetsModel = {
     const depreciationMonthStart = `${month}-01`;
     const queryParams = [];
     const where = [
-      "fa.status = '在用'",
+      "fa.status IN ('在用', '闲置')",
       "fa.audit_status = 'approved'",
       "fa.depreciation_method <> '不计提'",
     ];
@@ -898,7 +933,7 @@ const assetsModel = {
           skippedAssets.push({ assetId, assetName: asset.asset_name, reason: '资产未审核' });
           continue;
         }
-        if (asset.status !== '在用') {
+        if (!DEPRECIABLE_ASSET_STATUSES.has(asset.status)) {
           skippedAssets.push({
             assetId,
             assetName: asset.asset_name,
@@ -1226,13 +1261,13 @@ const assetsModel = {
         );
       }
 
-      if (gainLoss > 0.01 && !nonOpIncomeId) {
+      if (gainLoss >= 0.01 && !nonOpIncomeId) {
         throw new Error(
           `固定资产处置收益缺少营业外收入科目(${nonOpIncomeAccount.code || 'NON_OPERATING_INCOME未配置'})`
         );
       }
 
-      if (gainLoss < -0.01 && !nonOpExpenseId) {
+      if (gainLoss <= -0.01 && !nonOpExpenseId) {
         throw new Error(
           `固定资产处置损失缺少营业外支出科目(${nonOpExpenseAccount.code || 'NON_OPERATING_EXPENSE未配置'})`
         );
@@ -1442,8 +1477,8 @@ const assetsModel = {
           logger.info(`资产处置凭证②(收到变卖款)已生成: ${entry2Data.entry_number}`);
         }
 
-        // ③ 凭证三：结转处置损益（当有差额时）
-        if (Math.abs(gainLoss) > 0.01) {
+        // ③ 凭证三：结转处置损益（当有差额时，含 0.01 分币差额，避免固定资产清理科目残留 0.01 尾差）
+        if (Math.abs(gainLoss) >= 0.01) {
           const entry3Data = {
             entry_number: `${docNumber}-03`,
             entry_date: disposalData.disposal_date,
@@ -2159,7 +2194,7 @@ const assetsModel = {
                 impairment_amount, useful_life, salvage_value, depreciation_method, status,
                 acquisition_date, depreciation_start_date
          FROM fixed_assets
-         WHERE status = '在用' AND audit_status = 'approved' AND current_value > 0`
+         WHERE status IN ('在用', '闲置') AND audit_status = 'approved' AND current_value > 0`
       );
 
       const forecast = [];

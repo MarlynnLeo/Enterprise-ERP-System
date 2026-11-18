@@ -13,6 +13,7 @@ const {
 } = require('../../constants/documentLinkTypes');
 
 const ALLOWED_LINK_TYPES = new Set(['generate', 'reference', 'related']);
+const SAFE_LINK_QUERY_LIMIT = 200;
 
 function normalizeBusinessId(value) {
   const id = Number(value);
@@ -202,7 +203,8 @@ class DocumentLinkService {
     const [forward] = await pool.query(
       `SELECT id, source_type, source_id, source_code, target_type, target_id, target_code, link_type, remark, created_by, created_at, 'forward' AS direction FROM document_links
        WHERE source_type = ? AND source_id = ?
-       ORDER BY created_at DESC`,
+       ORDER BY created_at DESC
+       LIMIT ${SAFE_LINK_QUERY_LIMIT}`,
       [businessType, normalizedBusinessId]
     );
 
@@ -210,7 +212,8 @@ class DocumentLinkService {
     const [backward] = await pool.query(
       `SELECT id, source_type, source_id, source_code, target_type, target_id, target_code, link_type, remark, created_by, created_at, 'backward' AS direction FROM document_links
        WHERE target_type = ? AND target_id = ?
-       ORDER BY created_at DESC`,
+       ORDER BY created_at DESC
+       LIMIT ${SAFE_LINK_QUERY_LIMIT}`,
       [businessType, normalizedBusinessId]
     );
 
@@ -245,7 +248,10 @@ class DocumentLinkService {
       });
     }
 
-    const permissionFiltered = this.filterLinksByPermissions(links, options.userPermissions);
+    const permissionFiltered = this.filterLinksByPermissions(
+      links.slice(0, SAFE_LINK_QUERY_LIMIT),
+      options.userPermissions
+    );
     if (!options.req) return permissionFiltered;
 
     const visible = [];
@@ -266,42 +272,109 @@ class DocumentLinkService {
   }
 
   /**
+   * 获取单据的直接关联（getLinks 别名，供链路递归统一调用）
+   */
+  async getDirectLinks(businessType, businessId, options = {}) {
+    return this.getLinks(businessType, businessId, options);
+  }
+
+  /**
+   * 安全分页/上限查询全部关联边（强制安全上限 LIMIT 200）
+   */
+  async getAllLinks(filters = {}, options = {}) {
+    const clauses = [];
+    const params = [];
+    if (filters.source_type) {
+      if (!isKnownDocumentLinkType(filters.source_type)) {
+        throw Object.assign(new Error('源单据类型无效'), {
+          code: 'INVALID_DOCUMENT_LINK_QUERY',
+          statusCode: 400,
+        });
+      }
+      clauses.push('source_type = ?');
+      params.push(filters.source_type);
+    }
+    if (filters.target_type) {
+      if (!isKnownDocumentLinkType(filters.target_type)) {
+        throw Object.assign(new Error('目标单据类型无效'), {
+          code: 'INVALID_DOCUMENT_LINK_QUERY',
+          statusCode: 400,
+        });
+      }
+      clauses.push('target_type = ?');
+      params.push(filters.target_type);
+    }
+    if (filters.link_type) {
+      if (!ALLOWED_LINK_TYPES.has(filters.link_type)) {
+        throw Object.assign(new Error('关联类型无效'), {
+          code: 'INVALID_DOCUMENT_LINK_QUERY',
+          statusCode: 400,
+        });
+      }
+      clauses.push('link_type = ?');
+      params.push(filters.link_type);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const [rows] = await pool.query(
+      `SELECT id, source_type, source_id, source_code, target_type, target_id, target_code, link_type, remark, created_by, created_at
+         FROM document_links
+         ${whereSql}
+        ORDER BY created_at DESC
+        LIMIT ${SAFE_LINK_QUERY_LIMIT}`,
+      params
+    );
+    if (!Array.isArray(options.userPermissions) || options.userPermissions.includes('*')) {
+      return rows;
+    }
+    return rows.filter(
+      (row) =>
+        this.canViewBusinessType(row.source_type, options.userPermissions) &&
+        this.canViewBusinessType(row.target_type, options.userPermissions)
+    );
+  }
+
+  /**
    * 获取完整单据链（递归追溯）
    */
   async getFullChain(businessType, businessId, optionsOrVisited = {}, maybeVisited = new Set()) {
     const options = optionsOrVisited instanceof Set ? {} : optionsOrVisited;
     const visited = optionsOrVisited instanceof Set ? optionsOrVisited : maybeVisited;
 
+    const normalizedType = String(businessType || '').trim();
+    const normalizedId = normalizeBusinessId(businessId);
+    if (!normalizedType || !normalizedId) return [];
+
+    const key = `${normalizedType}:${normalizedId}`;
+    if (visited.has(key)) return [];
+
     if (
       Array.isArray(options.userPermissions) &&
-      !this.canViewBusinessType(businessType, options.userPermissions)
+      !this.canViewBusinessType(normalizedType, options.userPermissions)
     ) {
       return [];
     }
 
-    const key = `${businessType}:${businessId}`;
-    if (visited.has(key)) return [];
     visited.add(key);
 
-    const links = await this.getLinks(businessType, businessId, options);
+    const links = await this.getDirectLinks(normalizedType, normalizedId, options);
     const chain = [
       {
-        type: businessType,
-        type_label: TYPE_LABELS[businessType] || businessType,
-        id: businessId,
+        type: normalizedType,
+        type_label: TYPE_LABELS[normalizedType] || normalizedType,
+        id: normalizedId,
         links,
       },
     ];
 
-    // 递归（限深度防循环）
+    // 递归（限深度防循环，且在发起子查询前先拦截已访问节点）
     if (visited.size < 20) {
       for (const link of links) {
-        const subChain = await this.getFullChain(
-          link.related_type,
-          link.related_id,
-          options,
-          visited
-        );
+        if (visited.size >= 20) break;
+        const nextType = String(link.related_type || '').trim();
+        const nextId = normalizeBusinessId(link.related_id);
+        if (!nextType || !nextId) continue;
+        if (visited.has(`${nextType}:${nextId}`)) continue;
+        const subChain = await this.getFullChain(nextType, nextId, options, visited);
         chain.push(...subChain);
       }
     }

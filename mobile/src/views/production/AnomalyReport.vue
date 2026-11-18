@@ -9,7 +9,7 @@
   <div class="anomaly-page">
     <NavBar title="异常上报" left-arrow @click-left="$router.go(-1)">
       <template #right>
-        <Icon name="plus" size="18" @click="showCreate = true" />
+        <Icon v-if="canCreateAnomaly" name="plus" size="18" @click="showCreate = true" />
       </template>
     </NavBar>
 
@@ -249,22 +249,53 @@
           </div>
 
           <!-- 操作按钮 -->
-          <div class="detail-actions" v-if="detail.status === 'open' || detail.status === 'processing'">
-            <Field
-              v-if="detail.status === 'processing'"
-              v-model="resolution"
-              type="textarea"
-              label="解决方案"
-              placeholder="请输入解决方案"
-              rows="2"
-            />
-            <VanButton
-              v-if="detail.status === 'processing'"
-              block
-              type="success"
-              @click="handleResolve"
-              :loading="submitting"
-            >确认解决</VanButton>
+          <div
+            class="detail-actions"
+            v-if="
+              canUpdateAnomaly &&
+              (detail.status === 'open' || detail.status === 'processing' || detail.status === 'resolved')
+            "
+          >
+            <template v-if="detail.status === 'open'">
+              <Field
+                v-model="assignedTo"
+                type="digit"
+                label="处理人ID"
+                placeholder="请输入指派处理人用户ID"
+                :disabled="submitting"
+              />
+              <VanButton
+                block
+                type="warning"
+                @click="handleAssign"
+                :loading="submitting"
+              >指派处理</VanButton>
+            </template>
+            <template v-else-if="detail.status === 'processing'">
+              <Field
+                v-model="resolution"
+                type="textarea"
+                label="解决方案"
+                placeholder="请输入解决方案"
+                rows="2"
+                :disabled="submitting"
+              />
+              <VanButton
+                block
+                type="success"
+                @click="handleResolve"
+                :loading="submitting"
+              >确认解决</VanButton>
+            </template>
+            <template v-else-if="detail.status === 'resolved'">
+              <VanButton
+                block
+                type="primary"
+                plain
+                @click="handleClose"
+                :loading="submitting"
+              >关闭异常</VanButton>
+            </template>
           </div>
         </div>
       </div>
@@ -273,16 +304,34 @@
 </template>
 
 <script setup>
-  import { ref, reactive, onMounted } from 'vue'
+  import { ref, reactive, computed, onMounted } from 'vue'
   import {
     NavBar, Icon, PullRefresh, List, Empty, Popup, Field,
     Button as VanButton, Picker, Icon as VanIcon, Search, Loading, showToast
   } from 'vant'
   import { productionApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
   import dayjs from 'dayjs'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import { extractApiData, extractApiList, extractApiTotal } from '@/utils/apiHelper'
+  import { createIdempotencyKey } from '@/utils/idempotency'
   import AnomalyImages from '@/components/AnomalyImages.vue'
+
+  const tryGetAuthStore = () => {
+    try {
+      return useAuthStore()
+    } catch {
+      return null
+    }
+  }
+
+  const authStore = tryGetAuthStore()
+  const canCreateAnomaly = computed(() =>
+    authStore ? authStore.hasPermission(['production:anomaly', 'production:anomaly:create']) : true
+  )
+  const canUpdateAnomaly = computed(() =>
+    authStore ? authStore.hasPermission(['production:anomaly', 'production:anomaly:update']) : true
+  )
 
   // 状态/标签
   const categoryLabel = { quality: '质量', equipment: '设备', material: '物料', safety: '安全', process: '工艺', other: '其他' }
@@ -316,7 +365,10 @@
   const detail = ref(null)
   const detailLoading = ref(false)
   let detailVersion = 0
+  const assignedTo = ref('')
   const resolution = ref('')
+  let submittedReportFingerprint = ''
+  let reportIdempotencyKey = ''
   const reportImages = ref(null)
   const selectedTask = ref(null)
   const showTaskPicker = ref(false)
@@ -430,13 +482,27 @@
 
   // 提交上报
   const submitReport = async () => {
-    if (submitting.value) return
+    if (submitting.value || !canCreateAnomaly.value) return
     if (!form.title?.trim()) return showToast('请填写标题')
     if (!form.description?.trim()) return showToast('请填写描述')
     submitting.value = true
     try {
       const images = await reportImages.value.uploadPending()
-      await productionApi.createAnomaly({ ...form, title: form.title.trim(), description: form.description.trim(), taskId: selectedTask.value?.id || null, images })
+      const payload = {
+        ...form,
+        title: form.title.trim(),
+        description: form.description.trim(),
+        taskId: selectedTask.value?.id || null,
+        images
+      }
+      const fingerprint = JSON.stringify(payload)
+      if (fingerprint !== submittedReportFingerprint) {
+        submittedReportFingerprint = fingerprint
+        reportIdempotencyKey = createIdempotencyKey('anomaly-report')
+      }
+      await productionApi.createAnomaly({ ...payload, idempotencyKey: reportIdempotencyKey })
+      submittedReportFingerprint = ''
+      reportIdempotencyKey = ''
       showToast('上报成功')
       showCreate.value = false
       Object.assign(form, { title: '', description: '', location: '', category: 'quality', severity: 'medium' })
@@ -455,12 +521,18 @@
   const viewDetail = async (item) => {
     const version = ++detailVersion
     detail.value = null
+    assignedTo.value = ''
     resolution.value = ''
     showDetail.value = true
     detailLoading.value = true
     try {
       const response = await productionApi.getAnomalyById(item.id)
-      if (version === detailVersion && showDetail.value) detail.value = extractApiData(response)
+      if (version === detailVersion && showDetail.value) {
+        const loaded = extractApiData(response)
+        detail.value = loaded
+        const defaultAssignee = loaded?.assignedTo ?? authStore?.user?.id
+        assignedTo.value = defaultAssignee ? String(defaultAssignee) : ''
+      }
     } catch (err) {
       if (version === detailVersion) {
         showToast(getApiErrorMessage(err, '详情加载失败'))
@@ -472,19 +544,57 @@
   }
   const closeDetail = () => { detailVersion++; detail.value = null; detailLoading.value = false }
 
-  // 解决
+  // 指派处理 (open → processing)
+  const handleAssign = async () => {
+    if (submitting.value || !canUpdateAnomaly.value || !detail.value) return
+    const targetUserId = Number(assignedTo.value)
+    if (!Number.isSafeInteger(targetUserId) || targetUserId <= 0) {
+      return showToast('请输入有效的处理人ID')
+    }
+    submitting.value = true
+    try {
+      await productionApi.assignAnomaly(detail.value.id, { assignedTo: targetUserId })
+      showToast('已指派处理')
+      showDetail.value = false
+      loadData(true)
+      loadStats()
+    } catch (err) {
+      showToast(getApiErrorMessage(err, '指派失败'))
+    } finally {
+      submitting.value = false
+    }
+  }
+
+  // 解决 (processing → resolved)
   const handleResolve = async () => {
-    if (submitting.value) return
+    if (submitting.value || !canUpdateAnomaly.value || !detail.value) return
     if (!resolution.value?.trim()) return showToast('请输入解决方案')
     submitting.value = true
     try {
-      await productionApi.resolveAnomaly(detail.value.id, { resolution: resolution.value })
+      await productionApi.resolveAnomaly(detail.value.id, { resolution: resolution.value.trim() })
       showToast('已解决')
       showDetail.value = false
       loadData(true)
       loadStats()
-    } catch {
-      showToast('操作失败')
+    } catch (err) {
+      showToast(getApiErrorMessage(err, '操作失败'))
+    } finally {
+      submitting.value = false
+    }
+  }
+
+  // 关闭 (resolved → closed)
+  const handleClose = async () => {
+    if (submitting.value || !canUpdateAnomaly.value || !detail.value) return
+    submitting.value = true
+    try {
+      await productionApi.closeAnomaly(detail.value.id)
+      showToast('异常已关闭')
+      showDetail.value = false
+      loadData(true)
+      loadStats()
+    } catch (err) {
+      showToast(getApiErrorMessage(err, '关闭失败'))
     } finally {
       submitting.value = false
     }

@@ -136,13 +136,38 @@ const unitService = {
 
   async deleteUnit(id) {
     try {
-      // 检查是否有关联的物料
-      const [materials] = await pool.query(
-        'SELECT COUNT(*) as count FROM materials WHERE unit_id = ?',
-        [id]
+      // 检查是否有关联的物料或业务单据明细单位引用
+      const [[refs]] = await pool.query(
+        `SELECT
+           (SELECT COUNT(*) FROM materials WHERE unit_id = ? AND deleted_at IS NULL) AS count,
+           EXISTS(
+             SELECT 1
+               FROM bom_details bd
+               INNER JOIN bom_masters bm ON bm.id = bd.bom_id
+              WHERE bd.unit_id = ? AND bm.deleted_at IS NULL
+           ) AS has_bom,
+           EXISTS(SELECT 1 FROM outsourced_processing_materials WHERE unit_id = ?) AS has_outsourced_mat,
+           EXISTS(SELECT 1 FROM outsourced_processing_products WHERE unit_id = ?) AS has_outsourced_prod,
+           EXISTS(
+             SELECT 1
+               FROM packing_list_details pld
+               INNER JOIN packing_lists pl ON pl.id = pld.packing_list_id
+              WHERE pld.unit_id = ? AND pl.deleted_at IS NULL
+           ) AS has_packing,
+           EXISTS(SELECT 1 FROM purchase_order_items poi INNER JOIN purchase_orders po ON po.id = poi.order_id WHERE poi.unit_id = ? AND po.deleted_at IS NULL) AS has_purchase_order`,
+        [id, id, id, id, id, id]
       );
-      if (materials[0].count > 0) {
+      if (Number(refs.count) > 0) {
         throw new Error('该单位下有关联的物料，不能删除');
+      }
+      if (Number(refs.has_bom) > 0) {
+        throw new Error('该单位已被BOM明细引用，不能删除');
+      }
+      if (Number(refs.has_outsourced_mat) > 0 || Number(refs.has_outsourced_prod) > 0) {
+        throw new Error('该单位已被委外加工单引用，不能删除');
+      }
+      if (Number(refs.has_packing) > 0 || Number(refs.has_purchase_order) > 0) {
+        throw new Error('该单位已被业务单据引用，不能删除');
       }
 
       // ✅ 软删除替代硬删除

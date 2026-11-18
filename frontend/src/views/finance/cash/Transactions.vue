@@ -1052,7 +1052,7 @@ import { useFinanceStore } from '@/stores/finance';
 import { storeToRefs } from 'pinia';
 import { useRoute, useRouter } from 'vue-router';
 import printService from '@/services/printService';
-import { buildApiUrl } from '@/config/app';
+import { downloadBlobResponse } from '@/utils/blobDownload';
 import { loadExcelJS } from '@/utils/lazyVendors';
 import { getApiErrorMessage } from '@/utils/errorHandler';
 
@@ -1874,24 +1874,32 @@ const voidTransaction = async (row) => {
   }
 };
 // 导出交易数据
-const exportTransactions = () => {
-  // 使用环境变量配置的API基础URL，默认为相对路径
-  const params = new URLSearchParams();
-  if (searchForm.dateRange && searchForm.dateRange.length === 2) {
-    params.set('startDate', searchForm.dateRange[0]);
-    params.set('endDate', searchForm.dateRange[1]);
-  }
+const exportingTransactions = ref(false);
+const exportTransactions = async () => {
+  if (exportingTransactions.value) return;
+  exportingTransactions.value = true;
+  try {
+    const params = {};
+    if (searchForm.dateRange && searchForm.dateRange.length === 2) {
+      params.startDate = searchForm.dateRange[0];
+      params.endDate = searchForm.dateRange[1];
+    }
+    if (searchForm.accountId) {
+      params.accountId = searchForm.accountId;
+    }
+    if (searchForm.type) {
+      params.transactionType = searchForm.type;
+    }
 
-  if (searchForm.accountId) {
-    params.set('accountId', searchForm.accountId);
+    const response = await financeApi.bankTransactions.export(params);
+    downloadBlobResponse(response, `银行交易记录_${formatLocalDate(new Date())}.xlsx`);
+    ElMessage.success('导出成功');
+  } catch (error) {
+    console.error('导出银行交易记录失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '导出银行交易记录失败'));
+  } finally {
+    exportingTransactions.value = false;
   }
-
-  if (searchForm.type) {
-    params.set('transactionType', searchForm.type);
-  }
-
-  const query = params.toString();
-  window.open(buildApiUrl(`/finance/bank-transactions/export${query ? `?${query}` : ''}`));
 };
 // 显示导入对话框
 const showImportDialog = () => {

@@ -106,6 +106,21 @@ class TaskRepository {
               p.name as productName, p.code as productCode, p.specs,
               u.name as unit,
               DATE_FORMAT(pt.actual_start_time, '%Y-%m-%d %H:%i:%s') as actual_start_time,
+              (
+                SELECT DATE_FORMAT(MAX(COALESCE(o.outbound_date, o.updated_at)), '%Y-%m-%d %H:%i:%s')
+                  FROM inventory_outbound o
+                 WHERE (
+                   o.production_task_id = pt.id
+                   OR (o.reference_type = 'production_task' AND o.reference_id = pt.id)
+                   OR (
+                     o.reference_type = 'batch_production_tasks'
+                     AND o.source_task_ids IS NOT NULL
+                     AND JSON_CONTAINS(o.source_task_ids, CAST(pt.id AS JSON))
+                   )
+                 )
+                 AND o.status = 'completed'
+                 AND o.deleted_at IS NULL
+              ) as material_issued_at,
               EXISTS (
                 SELECT 1 FROM inventory_outbound o
                 WHERE (
@@ -594,12 +609,18 @@ class TaskRepository {
       queryParams.push(`%${manager}%`);
     }
     if (startDate) {
-      whereClause += ' AND DATE(pt.created_at) >= ?';
-      queryParams.push(startDate);
+      const normalizedStart = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate).trim())
+        ? `${String(startDate).trim()} 00:00:00`
+        : startDate;
+      whereClause += ' AND pt.created_at >= ?';
+      queryParams.push(normalizedStart);
     }
     if (endDate) {
-      whereClause += ' AND DATE(pt.created_at) <= ?';
-      queryParams.push(endDate);
+      const normalizedEnd = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate).trim())
+        ? `${String(endDate).trim()} 23:59:59`
+        : endDate;
+      whereClause += ' AND pt.created_at <= ?';
+      queryParams.push(normalizedEnd);
     }
 
     if (params.has_started_process === 'true' || params.has_started_process === true) {

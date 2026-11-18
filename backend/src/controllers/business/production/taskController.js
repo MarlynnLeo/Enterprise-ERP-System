@@ -40,6 +40,9 @@ const {
 const FinalInspectionService = require('../../../services/business/FinalInspectionService');
 const ProductionLaborService = require('../../../services/business/ProductionLaborService');
 const ProductProcessTaskService = require('../../../services/business/ProductProcessTaskService');
+const {
+  assertTaskQualityReleased,
+} = require('../../../services/business/ProductionQualityHoldService');
 
 // 状态常量（统一引用 businessConfig，消除硬编码）
 const TASK_STATUS = businessConfig.status.productionTask;
@@ -286,6 +289,17 @@ exports.createProductionTask = async (req, res) => {
       // 审计创建人：强制当前登录用户，禁止信任 body
       created_by: getAuthenticatedUserId(req),
     });
+
+    await ScopeGuard.ensureAccess(
+      connection,
+      req,
+      'production_task',
+      taskId,
+      '无权创建或归属到目标生产车间',
+      {
+        lock: true,
+      }
+    );
 
     if (linkedPlan) {
       await TaskRepository.incrementPlanPushedQuantity(connection, plan_id, taskQuantity);
@@ -557,6 +571,17 @@ exports.updateProductionTask = async (req, res) => {
         dbStatus,
         id,
       ]
+    );
+
+    await ScopeGuard.ensureAccess(
+      connection,
+      req,
+      'production_task',
+      id,
+      '无权将生产任务变更至目标生产车间',
+      {
+        lock: true,
+      }
     );
 
     if (currentProductId !== nextProductId || templateChanged) {
@@ -907,6 +932,18 @@ exports.updateProductionTaskStatus = async (req, res) => {
     logger.info(`[执行更新] 任务ID: ${id}, 最终数据库状态: ${dbStatus}`);
     if (dbStatus === 'in_progress') {
       await promoteTaskToInProgress(connection, id);
+    } else if (dbStatus === 'inspection') {
+      try {
+        await promoteTaskToInspection(connection, id, {
+          setCompletedQuantityToPlan: false,
+          requireOpenInspectionClear: true,
+        });
+      } catch (inspectionPromoteErr) {
+        if (inspectionPromoteErr?.code === 'OPEN_INSPECTIONS') {
+          throw new BusinessError(inspectionPromoteErr.message, null, 'OPEN_INSPECTIONS', 400);
+        }
+        throw inspectionPromoteErr;
+      }
     } else {
       await connection.query(
         'UPDATE production_tasks SET status = ? WHERE id = ? AND deleted_at IS NULL',
@@ -1031,9 +1068,14 @@ exports.completeTask = async (req, res) => {
   const connection = await pool.getConnection();
   try {
     const { id } = req.params;
-    const { quantity, remark } = req.body;
+    const { quantity, remark, confirmFullReported } = req.body;
+    const numericQuantity = Number(quantity ?? 0);
 
-    if (!quantity || quantity <= 0) {
+    if (
+      !Number.isFinite(numericQuantity) ||
+      numericQuantity < 0 ||
+      (numericQuantity === 0 && !confirmFullReported)
+    ) {
       return ResponseHandler.error(res, '请输入有效的完工数量', 'VALIDATION_ERROR', 400);
     }
 
@@ -1045,7 +1087,7 @@ exports.completeTask = async (req, res) => {
 
     // 第一性原理防御：获取当前任务信息并开启悲观排他锁，防并发完工超卖
     const [tasks] = await connection.query(
-      `SELECT pt.id, pt.code, pt.quantity, pt.completed_quantity, pt.status, pt.plan_id
+      `SELECT pt.id, pt.code, pt.quantity, pt.completed_quantity, pt.status, pt.plan_id, pt.pause_reason
        FROM production_tasks pt
        WHERE pt.id = ? AND pt.deleted_at IS NULL FOR UPDATE`,
       [id]
@@ -1067,11 +1109,20 @@ exports.completeTask = async (req, res) => {
       );
     }
 
+    if (typeof assertTaskQualityReleased === 'function') {
+      await assertTaskQualityReleased(connection, task);
+    }
+
     const totalQuantity = Number(task.quantity) || 0;
     const currentCompleted = Number(task.completed_quantity) || 0;
-    const remaining = totalQuantity - currentCompleted;
+    const remaining = Math.max(0, totalQuantity - currentCompleted);
 
-    if (quantity > remaining) {
+    if (numericQuantity === 0 && currentCompleted < totalQuantity) {
+      await connection.rollback();
+      return ResponseHandler.error(res, '请输入有效的完工数量', 'VALIDATION_ERROR', 400);
+    }
+
+    if (numericQuantity > remaining) {
       await connection.rollback();
       return ResponseHandler.error(
         res,
@@ -1081,7 +1132,7 @@ exports.completeTask = async (req, res) => {
       );
     }
 
-    const newCompletedQuantity = currentCompleted + Number(quantity);
+    const newCompletedQuantity = currentCompleted + numericQuantity;
     const isFullComplete = newCompletedQuantity >= totalQuantity;
 
     if (isFullComplete) {
@@ -1134,22 +1185,36 @@ exports.completeTask = async (req, res) => {
       `任务 ${task.code} 完工 ${quantity} 件，累计 ${newCompletedQuantity}/${totalQuantity}，备注: ${remark || '无'}`
     );
 
-    // 每次完工都创建成品检验单（包括部分完工）
+    // 每次完工都创建成品检验单（若报工已完成且已自动生成有效终检单则不重复创建）
     try {
+      const [existingFinalInspections] = await connection.query(
+        `SELECT id FROM quality_inspections
+         WHERE task_id = ? AND inspection_type = 'final' AND deleted_at IS NULL
+         LIMIT 1`,
+        [id]
+      );
+      const shouldCreateFinalInspection =
+        numericQuantity > 0
+          ? existingFinalInspections.length === 0 || !isFullComplete
+          : existingFinalInspections.length === 0;
+
       // 获取任务详情用于创建检验单（包含单位信息）
-      const [taskDetails] = await connection.query(
-        `
+      const [taskDetails] = shouldCreateFinalInspection
+        ? await connection.query(
+            `
         SELECT pt.*, m.name as product_name, m.code as product_code, m.unit_id, u.name as unit_name
         FROM production_tasks pt
         LEFT JOIN materials m ON pt.product_id = m.id
         LEFT JOIN units u ON m.unit_id = u.id
         WHERE pt.id = ? AND pt.deleted_at IS NULL
       `,
-        [id]
-      );
+            [id]
+          )
+        : [[]];
 
-      if (taskDetails.length > 0) {
+      if (shouldCreateFinalInspection && taskDetails.length > 0) {
         const taskDetail = taskDetails[0];
+        const inspectionQty = numericQuantity > 0 ? numericQuantity : totalQuantity;
         const templateData = await resolveTemplateData(
           connection,
           'final',
@@ -1167,7 +1232,7 @@ exports.completeTask = async (req, res) => {
             product_id: taskDetail.product_id,
             product_name: taskDetail.product_name,
             product_code: taskDetail.product_code,
-            quantity: Number(quantity), // 本次完工数量
+            quantity: inspectionQty, // 本次完工数量
             unit: taskDetail.unit_name || '件', // 单位
             unit_id: taskDetail.unit_id || null, // 单位ID
             batch_no: taskDetail.batch_no || (await generateBatchNo(task.code, connection)),
@@ -1178,12 +1243,12 @@ exports.completeTask = async (req, res) => {
             items: templateData.items,
             remark:
               remark ||
-              `生产任务 ${task.code} 完工 ${quantity} 件${isFullComplete ? '（全部完工）' : '（部分完工）'}`,
+              `生产任务 ${task.code} 完工 ${inspectionQty} 件${isFullComplete ? '（全部完工）' : '（部分完工）'}`,
           },
           connection
         );
 
-        logger.info(`任务 ${task.code} 完工 ${quantity} 件，已自动创建成品检验单`);
+        logger.info(`任务 ${task.code} 完工 ${inspectionQty} 件，已自动创建成品检验单`);
       }
     } catch (inspectionError) {
       logger.error(`创建检验单失败，完工流程已回滚: ${inspectionError.message}`);

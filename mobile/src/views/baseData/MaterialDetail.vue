@@ -16,12 +16,13 @@
         </svg>
       </button>
       <h1 class="title">物料详情</h1>
-      <button class="edit-btn" @click="handleEdit">
+      <button v-if="canEditMaterial" class="edit-btn" @click="handleEdit">
         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
             d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
         </svg>
       </button>
+      <span v-else class="edit-btn" aria-hidden="true"></span>
     </div>
 
     <!-- 加载状态 -->
@@ -113,11 +114,11 @@
         <div class="info-grid">
           <div class="info-item">
             <span class="label">成本单价</span>
-            <span class="value">{{ material.costPrice == null ? '--' : `¥${material.costPrice}` }}</span>
+            <span class="value">{{ formatMaskedPrice(material.costPrice, canViewCost) }}</span>
           </div>
           <div class="info-item">
             <span class="label">参考单价</span>
-            <span class="value">{{ material.price == null ? '--' : `¥${material.price}` }}</span>
+            <span class="value">{{ formatMaskedPrice(material.price, canViewSales) }}</span>
           </div>
         </div>
       </div>
@@ -164,11 +165,27 @@ import { useRecordDetail } from '@/composables/useRecordDetail'
 import dayjs from 'dayjs'
 import MaterialImages from '@/components/MaterialImages.vue'
 import { useAuthStore } from '@/stores/auth'
+import {
+  canViewPurchaseCosts,
+  canViewSalesPrices,
+  formatMaskedPrice
+} from '@/utils/priceVisibility'
+
+const tryGetAuthStore = () => {
+  try {
+    return useAuthStore()
+  } catch {
+    return null
+  }
+}
 
 const router = useRouter()
 const route = useRoute()
-const authStore = useAuthStore()
-const canUploadImages = computed(() => authStore.hasPermission('basedata:materials:update'))
+const authStore = tryGetAuthStore()
+const canEditMaterial = computed(() => (authStore ? authStore.hasPermission('basedata:materials:update') : false))
+const canUploadImages = canEditMaterial
+const canViewCost = computed(() => canViewPurchaseCosts(authStore))
+const canViewSales = computed(() => canViewSalesPrices(authStore))
 
 const { record: material, loading, errorMessage, load: loadMaterialDetail } = useRecordDetail(() => route.params.id, id => baseDataApi.getMaterial(id))
 
@@ -250,6 +267,7 @@ const goBack = () => {
 
 // 编辑
 const handleEdit = () => {
+  if (!canEditMaterial.value) return
   router.push(`/basedata/materials/${route.params.id}/edit`)
 }
 

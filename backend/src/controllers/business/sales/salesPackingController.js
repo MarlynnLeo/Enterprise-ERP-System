@@ -15,6 +15,7 @@ const { DOCUMENT_LINK_TYPES: DocType } = require('../../../constants/documentLin
 
 const { CodeGenerators } = require('../../../utils/codeGenerator');
 const { resolveActorLabel, getRequestActorLabel } = require('../../../utils/userUtils');
+const Precision = require('../../../utils/precision');
 const TaskRepository = require('../../../repositories/TaskRepository');
 
 async function generatePurchaseRequisitionNo(connection) {
@@ -335,13 +336,16 @@ exports.getPackingListStatistics = async (req, res) => {
 // 计算并插入生产计划的物料需求
 async function calculateAndInsertMaterialsForPlan(connection, planId, productId, quantity) {
   try {
-    // 获取产品最新的已审核BOM
+    // 获取产品最新的已审核有效BOM
     const [bomMasters] = await connection.query(
       `
       SELECT id
       FROM bom_masters
-      WHERE product_id = ? AND approved_by IS NOT NULL
-      ORDER BY created_at DESC
+      WHERE product_id = ?
+        AND status = 1
+        AND approved_by IS NOT NULL
+        AND deleted_at IS NULL
+      ORDER BY created_at DESC, id DESC
       LIMIT 1
     `,
       [productId]
@@ -350,7 +354,7 @@ async function calculateAndInsertMaterialsForPlan(connection, planId, productId,
     if (bomMasters.length === 0) {
       const [products] = await connection.query(
         `
-        SELECT code, name FROM materials WHERE id = ?
+        SELECT code, name FROM materials WHERE id = ? AND deleted_at IS NULL
     `,
         [productId]
       );
@@ -362,21 +366,22 @@ async function calculateAndInsertMaterialsForPlan(connection, planId, productId,
 
     const bomId = bomMasters[0].id;
 
-    // 获取BOM明细（只获取一级物料）
+    // 获取BOM明细（只获取一级有效物料）
     const [bomDetails] = await connection.query(
       `
   SELECT
-  bd.material_id,
+    bd.material_id,
     bd.quantity,
+    bd.base_quantity,
     m.code,
     m.name,
     COALESCE(s.quantity, 0) as stock_quantity
       FROM bom_details bd
-      LEFT JOIN materials m ON bd.material_id = m.id
+      INNER JOIN materials m ON bd.material_id = m.id AND m.status = 1 AND m.deleted_at IS NULL
       LEFT JOIN(
       SELECT il.material_id, SUM(il.quantity) as quantity
         FROM inventory_ledger il
-        JOIN materials mat ON il.material_id = mat.id
+        JOIN materials mat ON il.material_id = mat.id AND mat.status = 1 AND mat.deleted_at IS NULL
         WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
         GROUP BY il.material_id
     ) s ON m.id = s.material_id
@@ -390,9 +395,13 @@ async function calculateAndInsertMaterialsForPlan(connection, planId, productId,
       throw new Error('BOM中没有物料明细，不能生成生产计划物料需求');
     }
 
-    // 插入物料需求记录
+    // 插入物料需求记录（按 base_quantity 比例折算）
     for (const detail of bomDetails) {
-      const requiredQuantity = Number(detail.quantity) * Number(quantity);
+      const baseQty = Number(detail.base_quantity) > 0 ? Number(detail.base_quantity) : 1;
+      const requiredQuantity = Precision.round(
+        Precision.mul(Precision.div(Number(detail.quantity) || 0, baseQty), Number(quantity) || 0),
+        6
+      );
       const stockQuantity = Number(detail.stock_quantity) || 0;
 
       await connection.query(

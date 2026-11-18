@@ -67,6 +67,16 @@
         <h4>单位：{{ unitText }}</h4>
       </div>
 
+      <el-alert
+        v-if="reportData.summary && reportData.summary.isBalanced === false"
+        type="error"
+        show-icon
+        :closable="false"
+        title="资产负债表借贷不平衡预警"
+        :description="`资产总计与负债和所有者权益总计存在差额：${formatAmount(reportData.summary.balanceDiff)}，请核查未结账损益、期初余额或手工调整凭证。`"
+        style="margin-bottom: 16px"
+      />
+
       <!-- 报表主体 -->
       <div class="report-body" v-if="reportData.summary">
         <el-row :gutter="20">
@@ -94,6 +104,11 @@
                 <el-table-column prop="amount" label="期末余额" min-width="140" align="right">
                   <template #default="scope">
                     {{ formatAmount(scope.row.amount) }}
+                  </template>
+                </el-table-column>
+                <el-table-column prop="yearBeginningAmount" label="年初余额" min-width="140" align="right" v-if="!reportQuery.compareDate && hasYearBeginning">
+                  <template #default="scope">
+                    {{ formatAmount(scope.row.yearBeginningAmount) }}
                   </template>
                 </el-table-column>
                 <el-table-column prop="compareAmount" label="期初余额" min-width="140" align="right" v-if="reportQuery.compareDate">
@@ -136,6 +151,11 @@
                 <el-table-column prop="amount" label="期末余额" min-width="140" align="right">
                   <template #default="scope">
                     {{ formatAmount(scope.row.amount) }}
+                  </template>
+                </el-table-column>
+                <el-table-column prop="yearBeginningAmount" label="年初余额" min-width="140" align="right" v-if="!reportQuery.compareDate && hasYearBeginning">
+                  <template #default="scope">
+                    {{ formatAmount(scope.row.yearBeginningAmount) }}
                   </template>
                 </el-table-column>
                 <el-table-column prop="compareAmount" label="期初余额" min-width="140" align="right" v-if="reportQuery.compareDate">
@@ -182,6 +202,10 @@ const assetData = computed(() => flattenBalanceRows(reportData.value.assets?.ite
 const liabilityEquityData = computed(() => flattenBalanceRows([
   ...(reportData.value.liabilities?.items || []), ...(reportData.value.equity?.items || [])
 ], '负债和所有者权益'))
+const hasYearBeginning = computed(() =>
+  assetData.value.some((r) => r.yearBeginningAmount !== undefined) ||
+  liabilityEquityData.value.some((r) => r.yearBeginningAmount !== undefined)
+)
 const unitText = computed(() => ReportHelper.getUnitText(reportQuery.value.unit))
 
 const generateReport = async () => {

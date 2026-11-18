@@ -13,14 +13,18 @@ const { randomUUID } = require('crypto');
 const { logger } = require('../utils/logger');
 
 const TRACE_HEADER = 'x-trace-id';
+const VALID_TRACE_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
 /**
  * 创建链路追踪中间件
  * @returns {Function} Express middleware
  */
 function traceIdMiddleware(req, res, next) {
-  // 优先使用上游传入的 traceId（如 nginx / 网关），否则生成新的
-  const traceId = req.headers[TRACE_HEADER] || randomUUID();
+  // 仅当上游传入的 traceId 符合安全字符集与长度限制时复用，否则重新生成
+  const rawHeader = req.headers?.[TRACE_HEADER];
+  const candidate = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+  const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+  const traceId = VALID_TRACE_ID_PATTERN.test(trimmed) ? trimmed : randomUUID();
 
   req.traceId = traceId;
   res.setHeader(TRACE_HEADER, traceId);

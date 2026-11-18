@@ -11,15 +11,18 @@
     <!-- KACON 品牌 Header -->
     <header class="kacon-header">
       <div class="header-left" @click="navigateTo('/profile')">
-        <div class="kacon-logo">
-          <span class="logo-letter">K</span>
+        <div class="kacon-logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M75 25 H25 V75 H75 V55 H45 V45 H75 V25 Z" fill="currentColor" />
+            <circle cx="60" cy="50" r="5" fill="currentColor" />
+          </svg>
         </div>
         <div class="header-brand">
           <div class="brand-row">
             <h1 class="brand-name">KACON</h1>
             <span class="brand-tag">ERP</span>
           </div>
-          <p class="brand-sub">Industrial OS v4.2</p>
+          <p class="brand-sub">移动制造协同工作台</p>
         </div>
       </div>
       <div class="header-right">
@@ -38,13 +41,10 @@
     <main class="main-scroll">
       <!-- 品牌数据看板 -->
       <div class="dashboard-card">
-        <div class="dashboard-bg-icon">
-          <BuildingOffice2Icon class="bg-factory" />
-        </div>
         <div class="dashboard-content">
           <div class="dashboard-head">
             <div>
-              <p class="dashboard-label">Real-time Dashboard</p>
+              <p class="dashboard-label">实时运营摘要</p>
               <h2 class="dashboard-title">数据运行概览</h2>
             </div>
             <div class="dashboard-icon-wrap">
@@ -69,8 +69,7 @@
       <section class="section">
         <div class="section-head">
           <div class="section-title-row">
-            <div class="title-accent"></div>
-            <h2 class="section-label">核心业务 / CORE</h2>
+            <h2 class="section-label">核心业务</h2>
           </div>
           <button class="toggle-btn" @click="showAllModules = !showAllModules">
             <span>{{ showAllModules ? '收起' : '全部' }}</span>
@@ -94,11 +93,7 @@
 
       <section class="section section-last">
         <div class="section-head">
-          <h2 class="section-label flex-label">
-            <BoltIcon class="hi-bolt" />
-            快捷操作
-          </h2>
-          <span class="sync-tag">QUICK ACCESS</span>
+          <h2 class="section-label flex-label">快捷作业</h2>
         </div>
         <div class="monitor-list">
           <div
@@ -110,7 +105,6 @@
             <div class="monitor-left">
               <div class="status-dot-wrap">
                 <div class="status-dot running"></div>
-                <div class="status-dot-ping"></div>
               </div>
               <div class="monitor-info">
                 <h3 class="monitor-name">{{ action.title }}</h3>
@@ -145,8 +139,6 @@
     ChevronDownIcon,
     ChevronRightIcon,
     ChartBarIcon,
-    BuildingOffice2Icon,
-    BoltIcon,
     // 功能模块图标
     WrenchScrewdriverIcon,
     CurrencyDollarIcon,
@@ -211,7 +203,7 @@
       path: '/system',
       colorClass: 'mod-gray',
       icon: Cog6ToothIcon,
-      permission: ['system:users', 'system:permissions', 'system:settings:read', 'system:departments:view']
+      permission: ['system:notifications', 'system:departments:view', 'system:workflow:use']
     }
   ])
 
@@ -238,18 +230,18 @@
   const quickActionsConfig = ref([
     {
       title: '扫码查询',
-      desc: '扫描二维码/条形码快速定位',
+      desc: '扫描二维码或条码定位物料与单据',
       path: '/scan',
-      tag: 'SCAN',
+      tag: '扫码',
       permission: SCAN_PERMISSIONS
     },
-    { title: '库存查询', desc: '查看物料实时库存与批次', path: '/inventory/stock', tag: 'INV', permission: 'inventory:stock:view' },
-    { title: '生产任务', desc: '查看和管理生产任务进度', path: '/production/tasks', tag: 'PROD', permission: 'production:tasks:view' },
+    { title: '库存查询', desc: '查看物料实时库存与批次台账', path: '/inventory/stock', tag: '库存', permission: 'inventory:stock:view' },
+    { title: '生产任务', desc: '查看和管理在制生产任务进度', path: '/production/tasks', tag: '生产', permission: 'production:tasks:view' },
     {
       title: '我的审批',
       desc: '处理待办审批与已发起流程',
       path: '/workflow/approvals',
-      tag: 'WF',
+      tag: '审批',
       permission: 'system:workflow:use'
     }
   ])
@@ -310,7 +302,7 @@
       }
       if (canSales && results[2].status === 'fulfilled' && results[2].value) {
         const d = unwrapData(results[2].value)
-        dashboardStats.value[2].value = String(firstNumber(d.pending_orders, d.pendingOrders, d.orders?.pending, d.pending))
+        dashboardStats.value[2].value = String(firstNumber(d.pendingOrders, d.orders?.pending, d.pending))
       }
       if (results[3].status === 'fulfilled' && results[3].value) {
         const data = unwrapData(results[3].value)
@@ -376,9 +368,9 @@
      ============================== */
   .kacon-header {
     background: var(--bg-secondary);
-    margin: calc(var(--safe-area-top, 0px) + 8px) 12px 10px;
-    padding: 10px 14px;
-    border-radius: var(--radius-md);
+    margin: calc(var(--safe-area-top, 0px) + 12px) 12px 12px;
+    padding: 12px 16px;
+    border-radius: var(--radius-lg);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -397,23 +389,16 @@
   }
 
   .kacon-logo {
-    width: 44px;
-    height: 44px;
-    background: var(--color-accent);
-    border-radius: var(--radius-sm);
+    width: 40px;
+    height: 40px;
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+    border-radius: var(--radius-md);
     display: flex;
     align-items: center;
     justify-content: center;
     box-shadow: none;
-  }
-
-  .logo-letter {
-    color: var(--color-on-accent);
-    font-weight: 700;
-    font-size: 1.5rem;
-    font-style: italic;
-    line-height: 1;
-    margin-left: 2px;
+    flex-shrink: 0;
   }
 
   .header-brand {
@@ -429,31 +414,29 @@
   }
 
   .brand-name {
-    font-size: 1.25rem;
-    font-weight: 700;
-    letter-spacing: 0;
+    font-size: 1.125rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
     color: var(--text-primary);
     font-style: normal;
     margin: 0;
   }
 
   .brand-tag {
-    font-size: 0.625rem;
-    font-weight: 600;
-    color: var(--color-accent-text);
-    background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-    padding: 2px 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid color-mix(in srgb, var(--color-primary) 20%, transparent);
-    text-transform: uppercase;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: var(--bg-tertiary);
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--surface-border);
     letter-spacing: 0;
   }
 
   .brand-sub {
-    font-size: 0.5625rem;
-    color: var(--text-secondary);
-    font-weight: 600;
-    text-transform: uppercase;
+    font-size: 0.6875rem;
+    color: var(--text-tertiary);
+    font-weight: 400;
     letter-spacing: 0;
     margin: 2px 0 0;
   }
@@ -545,27 +528,13 @@
      ============================== */
   .dashboard-card {
     background: var(--bg-secondary);
-    padding: 14px;
-    border-radius: var(--radius-md);
+    padding: 16px;
+    border-radius: var(--radius-lg);
     box-shadow: none;
     position: relative;
     overflow: hidden;
     border: 1px solid var(--surface-border, var(--border-subtle));
-    margin-bottom: calc(12px * 2);
-  }
-
-  .dashboard-bg-icon {
-    position: absolute;
-    right: -10%;
-    top: -10%;
-    opacity: 0.06;
-    transform: rotate(12deg);
-  }
-
-  .bg-factory {
-    width: 160px;
-    height: 160px;
-    color: var(--color-accent-text);
+    margin-bottom: 20px;
   }
 
   .dashboard-content {
@@ -577,38 +546,37 @@
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    margin-bottom: 20px;
+    margin-bottom: 16px;
   }
 
   .dashboard-label {
-    color: var(--color-accent-text);
-    font-size: 0.6875rem;
-    font-weight: 600;
-    text-transform: uppercase;
+    color: var(--text-tertiary);
+    font-size: 0.75rem;
+    font-weight: 400;
     letter-spacing: 0;
     margin: 0;
   }
 
   .dashboard-title {
     color: var(--text-primary);
-    font-size: 1.375rem;
-    font-weight: 700;
+    font-size: 1.125rem;
+    font-weight: 600;
     font-style: normal;
-    letter-spacing: 0;
+    letter-spacing: -0.01em;
     margin: 4px 0 0;
   }
 
   .dashboard-icon-wrap {
-    background: var(--color-primary-bg);
-    padding: 10px;
-    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    padding: 8px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--surface-border);
   }
 
   .hi-dashboard {
-    width: 20px;
-    height: 20px;
-    color: var(--color-accent-text);
+    width: 18px;
+    height: 18px;
+    color: var(--text-secondary);
   }
 
   .stats-grid-3 {
@@ -622,14 +590,13 @@
     border: 1px solid var(--surface-border);
     padding: 12px;
     border-radius: var(--radius-md);
-    min-height: 44px; /* 确保触摸目标最小高度 */
+    min-height: 44px;
   }
 
   .stat-cell-label {
     color: var(--text-secondary);
-    font-size: 0.625rem;
-    font-weight: 700;
-    text-transform: uppercase;
+    font-size: 0.75rem;
+    font-weight: 400;
     letter-spacing: 0;
     margin: 0 0 6px;
     white-space: nowrap;
@@ -645,38 +612,29 @@
 
   .stat-cell-value {
     color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 1.25rem;
     font-weight: 600;
     font-style: normal;
-    line-height: 1;
+    line-height: 1.15;
   }
 
   .stat-cell-value.loading {
     color: var(--text-tertiary);
-    animation: pulse 1.5s infinite;
-  }
-
-  @keyframes pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.4;
-    }
   }
 
   .stat-trend {
-    font-size: 0.625rem;
+    font-size: 0.6875rem;
     color: var(--color-success-text);
-    font-weight: 700;
+    font-weight: 500;
   }
 
   /* ==============================
      Section 通用
      ============================== */
   .section {
-    margin-bottom: 24px;
+    margin-bottom: 20px;
   }
 
   .section-last {
@@ -687,7 +645,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 16px;
+    margin-bottom: 12px;
     padding: 0 4px;
   }
 
@@ -697,18 +655,10 @@
     gap: 8px;
   }
 
-  .title-accent {
-    width: 5px;
-    height: 16px;
-    background: var(--color-accent);
-    border-radius: 3px;
-  }
-
   .section-label {
-    font-size: 0.75rem;
+    font-size: 0.875rem;
     font-weight: 600;
-    color: var(--text-tertiary);
-    text-transform: uppercase;
+    color: var(--text-primary);
     letter-spacing: 0;
     margin: 0;
   }
@@ -719,47 +669,34 @@
     gap: 6px;
   }
 
-  .hi-bolt {
-    width: 14px;
-    height: 14px;
-    color: var(--color-accent-text);
-  }
-
-  .sync-tag {
-    font-size: 0.625rem;
-    font-weight: 700;
-    color: var(--text-tertiary);
-    letter-spacing: 0;
-  }
-
   .toggle-btn {
     display: flex;
     align-items: center;
     gap: 4px;
-    font-size: 0.75rem;
-    font-weight: 700;
-    color: var(--color-accent-text);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--text-secondary);
     background: none;
     border: none;
     cursor: pointer;
-    padding: 10px 12px; /* 确保触摸目标 >= 44x44pt */
-    margin: -6px -4px; /* 补偿视觉间距 */
+    padding: 10px 12px;
+    margin: -6px -4px;
     min-height: 44px;
     border-radius: var(--radius-sm);
     transition:
-      color 0.2s,
-      background-color 0.2s;
+      color 0.15s ease,
+      background-color 0.15s ease;
     -webkit-tap-highlight-color: transparent;
   }
 
   .toggle-btn:active {
-    background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+    background: var(--bg-tertiary);
   }
 
   .hi-xs {
     width: 14px;
     height: 14px;
-    transition: transform 0.3s;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .hi-xs.rotated {
@@ -772,14 +709,8 @@
   .module-grid {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 16px 8px;
+    gap: 12px 8px;
     overflow: hidden;
-    transition: max-height 0.35s cubic-bezier(0.4, 0, 0.2, 1);
-    max-height: 200px;
-  }
-
-  .module-grid.expanded {
-    max-height: 500px;
   }
 
   .module-btn {
@@ -791,120 +722,89 @@
     border: none;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    transition: transform 0.15s;
-    padding: 6px 4px; /* 扩大整体触摸区域 */
-    min-width: 64px; /* 确保按钮最小宽度 */
+    transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+    padding: 6px 4px;
+    min-width: 64px;
     border-radius: var(--radius-md);
   }
 
   .module-btn:active {
-    transform: scale(0.9);
+    transform: scale(0.96);
   }
 
   .module-icon-box {
-    width: 56px;
-    height: 56px;
-    border-radius: var(--radius-sm);
+    width: 52px;
+    height: 52px;
+    border-radius: var(--radius-lg);
     display: flex;
     align-items: center;
     justify-content: center;
     box-shadow: none;
-    border: 1px solid var(--van-border-color);
+    background: var(--bg-secondary);
+    border: 1px solid var(--surface-border);
+    color: var(--text-secondary);
   }
 
   .hi-mod {
-    width: 24px;
-    height: 24px;
-    stroke-width: 2;
+    width: 22px;
+    height: 22px;
+    stroke-width: 1.65;
   }
 
   .module-label {
-    font-size: 0.6875rem;
-    font-weight: 700;
+    font-size: 0.75rem;
+    font-weight: 500;
     color: var(--text-primary);
     letter-spacing: 0;
     white-space: nowrap;
   }
 
-  /* 模块配色 */
-  .mod-blue {
-    background: var(--bg-secondary);
-    color: var(--color-info-text);
-  }
-  .mod-cyan {
-    background: var(--bg-secondary);
-    color: var(--color-primary-text);
-  }
-  .mod-indigo {
-    background: var(--bg-secondary);
-    color: var(--color-info-text);
-  }
-  .mod-emerald {
-    background: var(--bg-secondary);
-    color: var(--color-success-text);
-  }
-  .mod-orange {
-    background: var(--bg-secondary);
-    color: var(--color-warning-text);
-  }
-  .mod-purple {
-    background: var(--bg-secondary);
-    color: var(--color-info-text);
-  }
-  .mod-pink {
-    background: var(--bg-secondary);
-    color: var(--color-error-text);
-  }
-  .mod-teal {
-    background: var(--bg-secondary);
-    color: var(--color-primary-text);
-  }
-  .mod-amber {
-    background: var(--bg-secondary);
-    color: var(--color-warning-text);
-  }
-  .mod-yellow {
-    background: var(--bg-secondary);
-    color: var(--color-warning-text);
-  }
-  .mod-slate {
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
-  }
+  /* 模块统一安静中性图标底色，避免高饱和杂色 */
+  .mod-blue,
+  .mod-cyan,
+  .mod-indigo,
+  .mod-emerald,
+  .mod-orange,
+  .mod-purple,
+  .mod-pink,
+  .mod-teal,
+  .mod-amber,
+  .mod-yellow,
+  .mod-slate,
   .mod-gray {
-    background: var(--bg-tertiary);
-    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
   }
 
   /* ==============================
-     监控/快捷列表
+     快捷作业列表
      ============================== */
   .monitor-list {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
   }
 
   .monitor-card {
     background: var(--bg-secondary);
     border: 1px solid var(--surface-border);
-    padding: 16px;
-    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    border-radius: var(--radius-lg);
     box-shadow: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
     cursor: pointer;
     transition:
-      background-color 0.15s,
-      border-color 0.15s,
-      transform 0.15s;
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
     -webkit-tap-highlight-color: transparent;
   }
 
   .monitor-card:active {
-    background: var(--bg-primary);
-    transform: scale(0.98);
+    background: var(--bg-tertiary);
+    transform: scale(0.99);
   }
 
   .monitor-left {
@@ -915,36 +815,20 @@
 
   .status-dot-wrap {
     position: relative;
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
     flex-shrink: 0;
   }
 
   .status-dot {
-    width: 10px;
-    height: 10px;
+    width: 6px;
+    height: 6px;
+    margin: 1px;
     border-radius: 50%;
   }
 
   .status-dot.running {
-    background: var(--color-success);
-  }
-
-  .status-dot-ping {
-    position: absolute;
-    inset: 0;
-    background: var(--color-success);
-    border-radius: 50%;
-    animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
-    opacity: 0.4;
-  }
-
-  @keyframes ping {
-    75%,
-    100% {
-      transform: scale(2);
-      opacity: 0;
-    }
+    background: var(--color-primary);
   }
 
   .monitor-info {
@@ -954,16 +838,16 @@
 
   .monitor-name {
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-primary);
     letter-spacing: 0;
     margin: 0;
   }
 
   .monitor-desc {
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     color: var(--text-tertiary);
-    font-weight: 500;
+    font-weight: 400;
     margin: 2px 0 0;
   }
 
@@ -974,14 +858,13 @@
   }
 
   .monitor-id {
-    font-size: 0.625rem;
-    font-weight: 900;
-    color: var(--text-tertiary);
-    font-family: var(--font-ui);
-    background: var(--bg-tertiary);
-    padding: 3px 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--glass-border);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: var(--bg-primary);
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--surface-border);
     letter-spacing: 0;
   }
 

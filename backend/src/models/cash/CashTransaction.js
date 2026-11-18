@@ -6,7 +6,8 @@
  */
 
 const { logger } = require('../../utils/logger');
-const { requirePositiveMoney: normalizePositiveAmount } = require('../../utils/money');
+const BusinessError = require('../../utils/BusinessError');
+const { roundMoney, requirePositiveMoney: normalizePositiveAmount } = require('../../utils/money');
 const {
   getOpenPeriodIdByDate: getOpenAccountingPeriodId,
   getAccountIdByCode: getActiveGlAccountId,
@@ -157,6 +158,9 @@ async function createApprovedCashTransactionGlEntry(connection, transaction, ope
   );
 
   const isInflow = CASH_INFLOW_TYPES.has(transaction.transaction_type);
+  if (!isInflow) {
+    await assertCashBalanceSufficient(connection, cashAccountId, amount);
+  }
   const entryItems = isInflow
     ? [
         {
@@ -221,6 +225,37 @@ async function createApprovedCashTransactionGlEntry(connection, transaction, ope
   );
 
   return { entryId, entryNumber };
+}
+
+async function assertCashBalanceSufficient(connection, cashAccountId, requiredOutflowAmount) {
+  const [cashAccRows] = await connection.execute(
+    'SELECT id, opening_debit, opening_credit FROM gl_accounts WHERE id = ? FOR UPDATE',
+    [cashAccountId]
+  );
+  const [cashMovRows] = await connection.execute(
+    `SELECT ROUND(COALESCE(SUM(gei.debit_amount - gei.credit_amount), 0), 2) AS net_movement
+       FROM gl_entries ge
+       INNER JOIN gl_entry_items gei ON gei.entry_id = ge.id
+      WHERE gei.account_id = ?
+        AND ge.is_posted = 1`,
+    [cashAccountId]
+  );
+  if (
+    cashAccRows[0]?.opening_debit === undefined &&
+    (!Array.isArray(cashMovRows) || cashMovRows.length === 0)
+  ) {
+    return;
+  }
+  const availableCash = roundMoney(
+    Number(cashAccRows[0]?.opening_debit || 0) -
+      Number(cashAccRows[0]?.opening_credit || 0) +
+      Number(cashMovRows?.[0]?.net_movement || 0)
+  );
+  if (Math.round(availableCash * 100) < Math.round(Number(requiredOutflowAmount) * 100)) {
+    throw new BusinessError(
+      `库存现金可用余额不足（当前可用: ${availableCash.toFixed(2)}，本次需支出: ${Number(requiredOutflowAmount).toFixed(2)}）`
+    );
+  }
 }
 
 class CashTransactionModel {
@@ -388,59 +423,65 @@ class CashTransactionModel {
 
   static async getCashTransactionsForExport(filters = {}) {
     try {
+      const scopeClause = filters.scopeClause || { join: '', where: '', params: [] };
       let whereClause = 'WHERE 1=1';
       const params = [];
 
       if (filters.type) {
-        whereClause += ' AND transaction_type = ?';
+        whereClause += ' AND t.transaction_type = ?';
         params.push(filters.type);
       }
       if (filters.category) {
-        whereClause += ' AND category = ?';
+        whereClause += ' AND t.category = ?';
         params.push(filters.category);
       }
       if (filters.startDate) {
-        whereClause += ' AND transaction_date >= ?';
+        whereClause += ' AND t.transaction_date >= ?';
         params.push(filters.startDate);
       }
       if (filters.endDate) {
-        whereClause += ' AND transaction_date <= ?';
+        whereClause += ' AND t.transaction_date <= ?';
         params.push(filters.endDate);
       }
       if (filters.search) {
         whereClause += ` AND (
-          transaction_number LIKE ?
-          OR counterparty LIKE ?
-          OR description LIKE ?
-          OR reference_number LIKE ?
+          t.transaction_number LIKE ?
+          OR t.counterparty LIKE ?
+          OR t.description LIKE ?
+          OR t.reference_number LIKE ?
         )`;
         const keyword = `%${filters.search}%`;
         params.push(keyword, keyword, keyword, keyword);
       }
+      if (scopeClause.where) {
+        whereClause += scopeClause.where;
+        params.push(...(scopeClause.params || []));
+      }
 
       const [rows] = await db.pool.execute(
         `SELECT
-          id,
-          transaction_date as transactionDate,
-          transaction_type as type,
-          amount,
-          category,
-          counterparty,
-          description,
-          reference_number as referenceNumber,
-          transaction_number as transactionNumber,
-          status,
-          voucher_metadata,
-          gl_entry_id as glEntryId,
-          approved_by as approvedBy,
-          approved_at as approvedAt,
-          reject_reason as rejectReason,
-          created_by as createdBy,
-          created_at as createdAt,
-          updated_at as updatedAt
-        FROM cash_transactions
+          t.id,
+          t.transaction_date as transactionDate,
+          t.transaction_type as type,
+          t.amount,
+          t.category,
+          t.counterparty,
+          t.description,
+          t.reference_number as referenceNumber,
+          t.transaction_number as transactionNumber,
+          t.status,
+          t.voucher_metadata,
+          t.gl_entry_id as glEntryId,
+          t.approved_by as approvedBy,
+          t.approved_at as approvedAt,
+          t.reject_reason as rejectReason,
+          t.created_by as createdBy,
+          t.created_at as createdAt,
+          t.updated_at as updatedAt
+        FROM cash_transactions t
+        ${scopeClause.join || ''}
         ${whereClause}
-        ORDER BY transaction_date DESC, created_at DESC`,
+        ORDER BY t.transaction_date DESC, t.created_at DESC`,
         params
       );
 
@@ -456,37 +497,43 @@ class CashTransactionModel {
    */
   static async getCashTransactionStats(filters = {}) {
     try {
-      let whereClause = "WHERE (status IS NULL OR status = 'approved')";
+      const scopeClause = filters.scopeClause || { join: '', where: '', params: [] };
+      let whereClause = "WHERE (t.status IS NULL OR t.status = 'approved')";
       const params = [];
 
       // 添加筛选条件
       if (filters.type) {
-        whereClause += ' AND transaction_type = ?';
+        whereClause += ' AND t.transaction_type = ?';
         params.push(filters.type);
       }
 
       if (filters.category) {
-        whereClause += ' AND category = ?';
+        whereClause += ' AND t.category = ?';
         params.push(filters.category);
       }
 
       if (filters.startDate) {
-        whereClause += ' AND transaction_date >= ?';
+        whereClause += ' AND t.transaction_date >= ?';
         params.push(filters.startDate);
       }
 
       if (filters.endDate) {
-        whereClause += ' AND transaction_date <= ?';
+        whereClause += ' AND t.transaction_date <= ?';
         params.push(filters.endDate);
+      }
+      if (scopeClause.where) {
+        whereClause += scopeClause.where;
+        params.push(...(scopeClause.params || []));
       }
 
       const query = `
         SELECT
           COUNT(*) as totalCount,
-          COALESCE(SUM(CASE WHEN transaction_type = 'income' THEN amount ELSE 0 END), 0) as totalIncome,
-          COALESCE(SUM(CASE WHEN transaction_type = 'expense' THEN amount ELSE 0 END), 0) as totalExpense,
-          COALESCE(SUM(CASE WHEN transaction_type = 'income' THEN amount ELSE -amount END), 0) as netAmount
-        FROM cash_transactions
+          COALESCE(SUM(CASE WHEN t.transaction_type = 'income' THEN t.amount ELSE 0 END), 0) as totalIncome,
+          COALESCE(SUM(CASE WHEN t.transaction_type = 'expense' THEN t.amount ELSE 0 END), 0) as totalExpense,
+          COALESCE(SUM(CASE WHEN t.transaction_type = 'income' THEN t.amount ELSE -t.amount END), 0) as netAmount
+        FROM cash_transactions t
+        ${scopeClause.join || ''}
         ${whereClause}
       `;
 
@@ -880,6 +927,23 @@ class CashTransactionModel {
         throw new Error('收付款生成的现金流水请从原收付款单作废，以同步恢复发票余额');
       }
 
+      const txDateStr = formatDateOnly(tx.transaction_date);
+      await getOpenAccountingPeriodId(connection, txDateStr);
+
+      if (CASH_INFLOW_TYPES.has(tx.transaction_type)) {
+        await accountingConfig.loadFromDatabase(db);
+        const cashAccountId = await getActiveGlAccountId(
+          connection,
+          accountingConfig.getAccountCode('CASH'),
+          'Cash'
+        );
+        await assertCashBalanceSufficient(
+          connection,
+          cashAccountId,
+          normalizePositiveAmount(tx.amount, 'amount')
+        );
+      }
+
       let reversalInfo = null;
       const documentType = getCashDocumentType(tx.transaction_type);
       try {
@@ -890,7 +954,7 @@ class CashTransactionModel {
           documentType,
           voidedBy: userId,
           reason: reason || `作废现金交易 ${tx.transaction_number}`,
-          entryDate: formatDateOnly(tx.transaction_date),
+          entryDate: txDateStr,
         });
         reversalInfo = results[0] || null;
       } catch (e) {

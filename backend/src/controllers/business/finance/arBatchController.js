@@ -10,6 +10,8 @@ const { logger } = require('../../../utils/logger');
 const CodeGeneratorService = require('../../../services/business/CodeGeneratorService');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const { isValidDateOnly } = require('../../../utils/dateOnly');
+const { currentDateString } = require('../../../models/finance/helpers');
 const {
   SETTLEMENT_ELIGIBLE_STATUSES,
   parseSettlementLine,
@@ -45,8 +47,22 @@ const batchReceipts = async (req, res) => {
     )
       return;
 
+    const normalizedReceiptDate =
+      receiptDate === undefined || receiptDate === null || receiptDate === ''
+        ? currentDateString()
+        : String(receiptDate).slice(0, 10);
+    if (!isValidDateOnly(normalizedReceiptDate)) {
+      return ResponseHandler.error(
+        res,
+        '请提供有效的收款日期（YYYY-MM-DD）',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
     const batchNumber = await CodeGeneratorService.nextCode('ar_receipt_batch');
     const results = [];
+    const errors = [];
 
     if (atomic) {
       await connection.beginTransaction();
@@ -54,66 +70,103 @@ const batchReceipts = async (req, res) => {
 
     try {
       for (const item of receipts) {
-        const invoice = await arModel.getInvoiceById(item.invoiceId);
-        if (!invoice) {
-          throw new Error('发票不存在或已被删除');
-        }
-        if (!SETTLEMENT_ELIGIBLE_STATUSES.includes(invoice.status)) {
-          throw new Error(
-            `发票 ${invoice.invoiceNumber || item.invoiceId} 当前状态为"${invoice.status}"，不能直接收款`
-          );
-        }
+        const processSingleItem = async () => {
+          const invoice = await arModel.getInvoiceById(item.invoiceId);
+          if (!invoice) {
+            throw new Error('发票不存在或已被删除');
+          }
+          if (!SETTLEMENT_ELIGIBLE_STATUSES.includes(invoice.status)) {
+            throw new Error(
+              `发票 ${invoice.invoiceNumber || item.invoiceId} 当前状态为"${invoice.status}"，不能直接收款`
+            );
+          }
 
-        const line = parseSettlementLine({
-          amount: item.amount,
-          discount_amount: item.discountAmount ?? 0,
-        });
-        assertWithinBalance(
-          line.settlementCents,
-          toCents(invoice.balanceAmount || invoice.balance || 0),
-          `发票 ${invoice.invoiceNumber || item.invoiceId} 收款核销金额`
-        );
-
-        const receiptNumber = await CodeGeneratorService.nextCode(
-          'ar_receipt',
-          atomic ? connection : null
-        );
-
-        const receiptData = {
-          receipt_number: receiptNumber,
-          customer_id: invoice.customerId,
-          customer_name: invoice.customerName,
-          receipt_date: receiptDate,
-          total_amount: item.amount,
-          payment_method: paymentMethod,
-          bank_account_id: bankAccountId,
-          notes: notes || `批量收款 - ${batchNumber}`,
-          created_by: createdBy,
-        };
-
-        const receiptItems = [
-          {
-            invoice_id: item.invoiceId,
+          const line = parseSettlementLine({
             amount: item.amount,
             discount_amount: item.discountAmount ?? 0,
-          },
-        ];
+          });
+          assertWithinBalance(
+            line.settlementCents,
+            toCents(invoice.balanceAmount || invoice.balance || 0),
+            `发票 ${invoice.invoiceNumber || item.invoiceId} 收款核销金额`
+          );
 
-        const receiptId = await arModel.createReceipt(
-          receiptData,
-          receiptItems,
-          atomic ? connection : null
-        );
+          const receiptNumber = await CodeGeneratorService.nextCode(
+            'ar_receipt',
+            atomic ? connection : null
+          );
 
-        results.push({
-          invoiceId: item.invoiceId,
-          receiptId,
-          success: true,
-        });
+          const receiptData = {
+            receipt_number: receiptNumber,
+            customer_id: invoice.customerId,
+            customer_name: invoice.customerName,
+            receipt_date: normalizedReceiptDate,
+            total_amount: item.amount,
+            currency_code: invoice.currencyCode || 'CNY',
+            exchange_rate: invoice.exchangeRate ?? 1,
+            payment_method: paymentMethod,
+            bank_account_id: bankAccountId,
+            notes: notes || `批量收款 - ${batchNumber}`,
+            created_by: createdBy,
+          };
+
+          const receiptItems = [
+            {
+              invoice_id: item.invoiceId,
+              amount: item.amount,
+              discount_amount: item.discountAmount ?? 0,
+            },
+          ];
+
+          const receiptId = await arModel.createReceipt(
+            receiptData,
+            receiptItems,
+            atomic ? connection : null
+          );
+
+          results.push({
+            invoiceId: item.invoiceId,
+            receiptId,
+            success: true,
+          });
+        };
+
+        if (atomic) {
+          await processSingleItem();
+        } else {
+          try {
+            await processSingleItem();
+          } catch (itemError) {
+            logger.warn('[批量收款] 非原子模式下单笔失败:', {
+              invoiceId: item?.invoiceId,
+              error: itemError.message,
+            });
+            errors.push({
+              invoiceId: item?.invoiceId,
+              success: false,
+              error: itemError.message || '收款失败',
+            });
+          }
+        }
       }
 
       if (atomic) {
         await connection.commit();
+      } else if (results.length === 0 && errors.length > 0) {
+        return ResponseHandler.error(
+          res,
+          errors[0].error || '批量收款失败',
+          'VALIDATION_ERROR',
+          400,
+          {
+            batchNumber,
+            atomic,
+            successCount: 0,
+            errorCount: errors.length,
+            results,
+            errors,
+          }
+        );
       }
 
       return ResponseHandler.success(
@@ -122,11 +175,13 @@ const batchReceipts = async (req, res) => {
           batchNumber,
           atomic,
           successCount: results.length,
-          errorCount: 0,
+          errorCount: errors.length,
           results,
-          errors: [],
+          errors,
         },
-        `批量收款完成: 成功 ${results.length} 笔`
+        errors.length > 0
+          ? `批量收款部分完成: 成功 ${results.length} 笔，失败 ${errors.length} 笔`
+          : `批量收款完成: 成功 ${results.length} 笔`
       );
     } catch (error) {
       if (atomic) {

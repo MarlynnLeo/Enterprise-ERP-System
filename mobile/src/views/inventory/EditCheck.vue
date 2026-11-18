@@ -205,6 +205,8 @@ const router = useRouter();
 const route = useRoute();
 const loading = ref(true);
 const submitting = ref(false);
+const selectingMaterial = ref(false);
+const checkStatus = ref('draft');
 const showMaterialPicker = ref(false);
 const materialSearch = ref('');
 const {
@@ -268,16 +270,22 @@ const onSearchMaterial = () => refreshMaterials({ search: materialSearch.value |
 
 // 选择物料
 const selectMaterial = async (material) => {
+  if (selectingMaterial.value || submitting.value || !editableMaterials.value) return;
+  // 检查是否已存在该物料
+  const exists = checkForm.value.items.some(item => item.materialId === material.id);
+  if (exists) {
+    showToast('该物料已添加');
+    return;
+  }
+
+  selectingMaterial.value = true;
   try {
-    // 检查是否已存在该物料
-    const exists = checkForm.value.items.some(item => item.materialId === material.id);
-    if (exists) {
+    // 获取该物料在仓库的库存
+    const stockResponse = await inventoryApi.getMaterialStock(material.id, checkForm.value.locationId);
+    if (checkForm.value.items.some(item => item.materialId === material.id)) {
       showToast('该物料已添加');
       return;
     }
-
-    // 获取该物料在仓库的库存
-    const stockResponse = await inventoryApi.getMaterialStock(material.id, checkForm.value.locationId);
 
     const quantity = stockResponse.data && stockResponse.data.quantity !== undefined
       ? parseFloat(stockResponse.data.quantity)
@@ -300,14 +308,20 @@ const selectMaterial = async (material) => {
   } catch (error) {
     console.error('获取物料库存失败:', error);
     showToast('获取物料库存失败');
+  } finally {
+    selectingMaterial.value = false;
   }
 };
 
 // 提交表单
 const submitCheckForm = async () => {
+  if (submitting.value) return;
+  if (!['draft', 'in_progress'].includes(checkStatus.value)) {
+    showToast('当前盘点单状态不可编辑');
+    return;
+  }
+  submitting.value = true;
   try {
-    submitting.value = true;
-
     // 纯 camel，后端 inventoryCheckMap.fromApi
     const submitData = {
       id: checkForm.value.id,
@@ -341,8 +355,15 @@ const loadCheckDetail = async () => {
 
     if (response && response.data) {
       const checkData = response.data;
+      checkStatus.value = checkData.status || 'draft';
 
-      // 填充表单数据（兼容后端尚未 toApi 的过渡期）
+      if (!['draft', 'in_progress'].includes(checkStatus.value)) {
+        showToast('当前盘点单状态不可编辑');
+        router.push(`/inventory/check/${checkData.id || id}`);
+        return;
+      }
+
+      // 填充表单数据
       checkForm.value.id = checkData.id;
       checkForm.value.checkNo = checkData.checkNo;
       checkForm.value.checkDate = checkData.checkDate;

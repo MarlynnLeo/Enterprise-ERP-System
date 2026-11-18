@@ -7,7 +7,10 @@ jest.mock('../../src/services/DataScopeService', () => ({ attachRequestScope: je
 jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
-jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMutationOperationService', () => ({
+  execute: jest.fn(),
+  prepare: jest.fn(),
+}));
 jest.mock('../../src/services/ai/AIMaterialCreationRouter', () => ({
   resolveMaterialCreationRoute: async (name, args) => ({ name, args }),
   markTrustedCloneContinuation() {},
@@ -64,7 +67,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   require('../../src/config/db').pool.query.mockResolvedValue([[]]);
   permissions.getUserPermissions.mockResolvedValue(['*']);
-  mutations.execute.mockResolvedValue(receipt());
+  mutations.prepare.mockResolvedValue(receipt());
 });
 
 afterEach(() => jest.useRealTimers());
@@ -80,7 +83,7 @@ test('a direct committed clone follows model planning, one write and a tool-free
       events.push('model-summary');
       return { content: natural, toolCalls: [] };
     });
-  mutations.execute.mockImplementation(async () => {
+  mutations.prepare.mockImplementation(async () => {
     events.push('write');
     return receipt();
   });
@@ -104,13 +107,13 @@ test('a direct committed clone follows model planning, one write and a tool-free
   expect(summary.messages.filter(({ role }) => role === 'tool')).toEqual([
     expect.objectContaining({ content: JSON.stringify(receipt()) }),
   ]);
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
 });
 
 test('a model summary that changes the executed 4M target to 10M falls back without repeating the write', async () => {
   const actual = receipt();
   actual.data.newMaterial.specs = 'HRF-HD62YB2-4M YYW';
-  mutations.execute.mockResolvedValue(actual);
+  mutations.prepare.mockResolvedValue(actual);
   client.createChatCompletion
     .mockResolvedValueOnce(
       selected(call('clone_material_and_bom', { newSpecs: 'HRF-HD62YB2-4M YYW' }))
@@ -130,7 +133,7 @@ test('a model summary that changes the executed 4M target to 10M falls back with
     Agent.renderBusinessResultFallback([{ tool: 'clone_material_and_bom', result: actual }])
   );
   expect(response.toolResult.data.newMaterial.specs).toBe('HRF-HD62YB2-4M YYW');
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
   expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
 });
 
@@ -150,7 +153,7 @@ test('read-then-clone planning also reaches a natural summary without repeating 
     expect(response.reply).toBe(natural);
     expect(response.toolResult[1].result).toEqual(receipt());
     expect(client.createChatCompletion).toHaveBeenCalledTimes(3);
-    expect(mutations.execute).toHaveBeenCalledTimes(1);
+    expect(mutations.prepare).toHaveBeenCalledTimes(1);
     const [planning, continuation, summary] = client.createChatCompletion.mock.calls.map(
       ([options]) => options
     );
@@ -177,7 +180,7 @@ test.each(['ETIMEDOUT', 'AI_SERVICE_UNAVAILABLE', 'AI_INVALID_RESPONSE'])(
       Agent.renderBusinessResultFallback([{ tool: 'clone_material_and_bom', result: receipt() }])
     );
     expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
-    expect(mutations.execute).toHaveBeenCalledTimes(1);
+    expect(mutations.prepare).toHaveBeenCalledTimes(1);
   }
 );
 
@@ -205,7 +208,7 @@ test.each([
       Agent.renderBusinessResultFallback([{ tool: 'clone_material_and_bom', result: receipt() }])
     );
     expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
-    expect(mutations.execute).toHaveBeenCalledTimes(1);
+    expect(mutations.prepare).toHaveBeenCalledTimes(1);
   }
 );
 
@@ -220,7 +223,7 @@ test('source approval and historical receipts do not invalidate an accurate new 
 
   expect(response.reply).toBe(content);
   expect(response.toolResult.data.approvalStatus).toBe('unapproved');
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
 });
 
 test.each([
@@ -229,7 +232,7 @@ test.each([
   { success: false, executed: false, transactionCommitted: null, message: '提交结果待核对' },
 ])('an uncommitted outcome is shown directly without a success summary: %j', async (outcome) => {
   const result = { ...outcome, operationId: receipt().operationId };
-  mutations.execute.mockResolvedValue(result);
+  mutations.prepare.mockResolvedValue(result);
   client.createChatCompletion.mockResolvedValueOnce(selected(cloneCall()));
 
   const response = await Agent.run({ userPrompt: prompt, request: actor });
@@ -237,7 +240,7 @@ test.each([
   expect(response.toolResult).toEqual(result);
   expect(response.reply).toContain(result.message);
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
 });
 
 test('a summary logging failure cannot hide the already committed result', async () => {
@@ -252,7 +255,7 @@ test('a summary logging failure cannot hide the already committed result', async
 
   expect(response.toolResult).toEqual(receipt());
   expect(response.reply).toContain('105224368');
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
 });
 
 test('deadline expiry during the summary preserves the committed result and operation ID', async () => {
@@ -272,7 +275,7 @@ test('deadline expiry during the summary preserves the committed result and oper
 
   expect(response.toolResult).toEqual(receipt());
   expect(response.reply).toContain('105224368');
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
   expect(jest.getTimerCount()).toBe(0);
 });
 
@@ -296,7 +299,7 @@ test('disconnecting during summary returns committed facts and removes event han
 
   expect(response.toolResult).toEqual(receipt());
   expect(response.reply).toContain('105224368');
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
   expect(request.listenerCount('aborted')).toBe(0);
   expect(request.res.listenerCount('close')).toBe(0);
 });

@@ -1385,7 +1385,7 @@ exports.deleteSalesOrder = async (req, res) => {
 
     // 1. 查询订单当前状态
     const [orderResult] = await connection.query(
-      'SELECT id, order_no, status FROM sales_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+      'SELECT id, order_no, status, quotation_id FROM sales_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [id]
     );
 
@@ -1412,10 +1412,25 @@ exports.deleteSalesOrder = async (req, res) => {
       );
     }
 
-    // 3. 检查是否存在关联的出库单
+    // 3. 检查是否存在关联的出库单（含合并发货明细 source_order_id 与 related_orders JSON）
+    const numericOrderId = Number(id);
     const [outboundCheck] = await connection.query(
-      'SELECT COUNT(*) as count FROM sales_outbound WHERE order_id = ? AND deleted_at IS NULL',
-      [id]
+      `SELECT COUNT(DISTINCT so.id) as count
+         FROM sales_outbound so
+         LEFT JOIN sales_outbound_items soi ON soi.outbound_id = so.id
+        WHERE so.deleted_at IS NULL
+          AND (
+            so.order_id = ?
+            OR soi.source_order_id = ?
+            OR (
+              JSON_VALID(so.related_orders)
+              AND (
+                JSON_CONTAINS(so.related_orders, CAST(? AS JSON))
+                OR JSON_CONTAINS(so.related_orders, JSON_QUOTE(?))
+              )
+            )
+          )`,
+      [numericOrderId, numericOrderId, String(numericOrderId), String(numericOrderId)]
     );
     if (outboundCheck[0].count > 0) {
       await connection.rollback();
@@ -1457,6 +1472,25 @@ exports.deleteSalesOrder = async (req, res) => {
       );
     }
 
+    // 5.5 检查是否存在有效的关联装箱单
+    const [packingCheck] = await connection.query(
+      `SELECT COUNT(*) as count
+         FROM packing_lists
+        WHERE sales_order_id = ?
+          AND deleted_at IS NULL
+          AND (status IS NULL OR status <> 'cancelled')`,
+      [id]
+    );
+    if (packingCheck[0].count > 0) {
+      await connection.rollback();
+      return ResponseHandler.error(
+        res,
+        `此订单已有 ${packingCheck[0].count} 条关联装箱单，无法删除。请先处理相关装箱单。`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
     // 6. 删除前释放可能残留的 active 预留（draft/pending 通常无预留，防御性清理）
     await InventoryReservationService.releaseInventoryReservation(
       id,
@@ -1468,6 +1502,26 @@ exports.deleteSalesOrder = async (req, res) => {
     await connection.query('DELETE FROM sales_order_items WHERE order_id = ?', [id]);
     // ✅ 软删除替代硬删除
     await softDelete(connection, 'sales_orders', 'id', id);
+
+    // 8. 若该订单来源于销售报价单，当最后一张关联有效订单被删除时，将报价单状态从 converted 回退为 accepted
+    if (order.quotation_id) {
+      const [quotationRows] = await connection.query(
+        'SELECT id, status FROM sales_quotations WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        [order.quotation_id]
+      );
+      if (quotationRows.length > 0 && quotationRows[0].status === 'converted') {
+        const [remainingOrders] = await connection.query(
+          'SELECT COUNT(*) as count FROM sales_orders WHERE quotation_id = ? AND deleted_at IS NULL',
+          [order.quotation_id]
+        );
+        if (Number(remainingOrders[0]?.count || 0) === 0) {
+          await connection.query(
+            "UPDATE sales_quotations SET status = 'accepted', updated_at = NOW() WHERE id = ? AND status = 'converted' AND deleted_at IS NULL",
+            [order.quotation_id]
+          );
+        }
+      }
+    }
 
     await connection.commit();
 
@@ -1888,6 +1942,13 @@ exports.importOrders = async (req, res) => {
     try {
       await connection.beginTransaction();
 
+      const formatLocalDate = (dateObj) => {
+        const year = dateObj.getFullYear();
+        const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const day = String(dateObj.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+      };
+
       // 按客户+合同编码分组处理订单
       const ordersByCustomer = {};
 
@@ -1923,22 +1984,29 @@ exports.importOrders = async (req, res) => {
           const unitPrice = parseFloat(row['单价']) || 0;
 
           // 按客户编码+合同编码分组（不同客户或不同合同的订单分开）
-          const customerCode = row['客户编码'];
-          const contractCode = row['合同编码'] || '';
+          const customerCode = String(row['客户编码']).trim();
+          const contractCode = row['合同编码'] ? String(row['合同编码']).trim() : '';
           const groupKey = `${customerCode}_${contractCode} `;
 
           if (!ordersByCustomer[groupKey]) {
-            // 处理交货日期
+            // 处理交货日期（使用本地日期避免 UTC 跨日偏移）
             let deliveryDate;
             if (row['交货日期']) {
-              // 如果Excel中填写了交货日期，就使用表格中的日期
-              const originalDate = new Date(row['交货日期']);
-              deliveryDate = originalDate.toISOString().split('T')[0];
+              const rawDate = row['交货日期'];
+              if (typeof rawDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawDate.trim())) {
+                deliveryDate = rawDate.trim();
+              } else {
+                const originalDate = rawDate instanceof Date ? rawDate : new Date(rawDate);
+                if (Number.isNaN(originalDate.getTime())) {
+                  throw new Error('交货日期格式无效');
+                }
+                deliveryDate = formatLocalDate(originalDate);
+              }
             } else {
               // 如果Excel中没有填写交货日期，默认使用当前日期+21天（3周）
               const defaultDate = new Date();
               defaultDate.setDate(defaultDate.getDate() + 21);
-              deliveryDate = defaultDate.toISOString().split('T')[0];
+              deliveryDate = formatLocalDate(defaultDate);
             }
 
             ordersByCustomer[groupKey] = {
@@ -1952,8 +2020,8 @@ exports.importOrders = async (req, res) => {
 
           // 添加订单明细
           ordersByCustomer[groupKey].items.push({
-            productCode: row['产品编码'] || '',
-            productSpecs: row['产品规格'] || '',
+            productCode: row['产品编码'] ? String(row['产品编码']).trim() : '',
+            productSpecs: row['产品规格'] ? String(row['产品规格']).trim() : '',
             quantity: quantity,
             unitPrice: unitPrice, // 可以为0
             amount: require('../../../utils/money').lineAmount(quantity, unitPrice),
@@ -1967,29 +2035,74 @@ exports.importOrders = async (req, res) => {
         }
       }
 
-      // 处理每个分组的订单（按客户+合同编码分组）
+      const importUserId = getAuthenticatedUserId(req);
+      let groupIndex = 0;
+
+      // 处理每个分组的订单（按客户+合同编码分组，每组独立 SAVEPOINT 确保单组失败完整回滚）
       for (const [, orderData] of Object.entries(ordersByCustomer)) {
+        groupIndex += 1;
+        const savepointName = `sp_import_sales_order_${groupIndex}`;
+        await connection.query(`SAVEPOINT ${savepointName}`);
+
         try {
-          // 通过客户编码查找客户ID
+          // 通过客户编码查找有效客户ID
           const [customers] = await connection.query(
             'SELECT id FROM customers WHERE code = ? AND deleted_at IS NULL',
             [orderData.customerCode]
           );
 
           if (customers.length === 0) {
-            // 标记该客户的所有行为错误
-            orderData.items.forEach((item) => {
-              errors.push(
-                `第${item.rowNum} 行: 找不到客户编码"${orderData.customerCode}"，请确认客户编码是否正确`
+            throw new Error(`找不到客户编码"${orderData.customerCode}"，请确认客户编码是否正确`);
+          }
+
+          // 先解析并严格校验该订单所有物料（严禁越权隐式自动新增物料主数据）
+          const resolvedItems = [];
+          for (const item of orderData.items) {
+            let matchedMaterial = null;
+            if (item.productCode) {
+              const [materials] = await connection.query(
+                'SELECT id, code, name, specs, category_id, unit_id, material_source_id FROM materials WHERE code = ? AND status = 1 AND deleted_at IS NULL',
+                [item.productCode]
               );
-              errorCount++;
+              if (materials.length === 0) {
+                throw new Error(
+                  `第${item.rowNum}行产品编码"${item.productCode}"在物料主数据中不存在或已停用，请先维护物料档案`
+                );
+              }
+              matchedMaterial = materials[0];
+            } else if (item.productSpecs) {
+              const [materials] = await connection.query(
+                'SELECT id, code, name, specs, category_id, unit_id, material_source_id FROM materials WHERE specs = ? AND status = 1 AND deleted_at IS NULL',
+                [item.productSpecs]
+              );
+              if (materials.length === 0) {
+                throw new Error(
+                  `第${item.rowNum}行产品规格"${item.productSpecs}"在物料主数据中不存在或已停用，请先维护物料档案`
+                );
+              }
+              if (materials.length > 1) {
+                throw new Error(
+                  `第${item.rowNum}行产品规格"${item.productSpecs}"匹配到多个启用物料，请填写明确的产品编码`
+                );
+              }
+              matchedMaterial = materials[0];
+            }
+
+            if (!matchedMaterial || !matchedMaterial.id) {
+              throw new Error(`第${item.rowNum}行缺少有效的物料匹配信息`);
+            }
+
+            resolvedItems.push({
+              ...item,
+              materialId: matchedMaterial.id,
+              productCodeForStorage: item.productCode || matchedMaterial.code || '',
+              productSpecsForStorage: item.productSpecs || matchedMaterial.specs || '',
             });
-            continue;
           }
 
           // 计算订单总金额
           const totalAmount = require('../../../utils/money').sumMoney(
-            orderData.items.map((item) => item.amount)
+            resolvedItems.map((item) => item.amount)
           );
 
           // 生成订单编号
@@ -2012,93 +2125,14 @@ exports.importOrders = async (req, res) => {
               totalAmount,
               'draft',
               orderData.remarks,
-              getAuthenticatedUserId(req),
+              importUserId,
             ]
           );
 
           const orderId = orderResult.insertId;
 
           // 插入订单明细
-          for (const item of orderData.items) {
-            let materialId = null;
-            const productCodeForStorage = item.productCode || '';
-            const productSpecsForStorage = item.productSpecs || '';
-
-            // 根据产品编码或规格查找物料
-            if (item.productCode) {
-              const [materials] = await connection.query(
-                'SELECT id FROM materials WHERE code = ?',
-                [item.productCode]
-              );
-              if (materials.length > 0) {
-                materialId = materials[0].id;
-                logger.info(`✅ 找到物料: 编码 = ${item.productCode}, ID = ${materialId} `);
-              } else {
-                logger.warn(`⚠️ 未找到产品编码 ${item.productCode} 对应的物料，将自动创建物料记录`);
-
-                // 获取默认的物料来源ID（外购）
-                const [defaultSource] = await connection.query(`
-                  SELECT id FROM material_sources WHERE type = 'external' AND status = 1 ORDER BY sort LIMIT 1
-        `);
-                const defaultSourceId = defaultSource.length > 0 ? defaultSource[0].id : null;
-
-                // 自动创建物料记录（名称和规格使用产品编码，设置默认物料来源）
-                const [createResult] = await connection.query(
-                  `
-                  INSERT INTO materials(name, specs, material_source_id, created_at, updated_at)
-      VALUES(?, ?, ?, NOW(), NOW())
-                `,
-                  [item.productCode, item.productCode, defaultSourceId]
-                );
-
-                materialId = createResult.insertId;
-                logger.info(
-                  `✅ 已自动创建物料: ID = ${materialId}, 名称 = ${item.productCode}, 规格 = ${item.productCode}, 物料来源ID = ${defaultSourceId || '未设置'} `
-                );
-              }
-            } else if (item.productSpecs) {
-              const [materials] = await connection.query(
-                'SELECT id FROM materials WHERE specs = ?',
-                [item.productSpecs]
-              );
-              if (materials.length > 0) {
-                materialId = materials[0].id;
-                logger.info(`✅ 找到物料: 规格 = ${item.productSpecs}, ID = ${materialId} `);
-              } else {
-                logger.warn(
-                  `⚠️ 未找到产品规格 ${item.productSpecs} 对应的物料，将自动创建物料记录`
-                );
-
-                // 获取默认的物料来源ID（外购）
-                const [defaultSource] = await connection.query(`
-                  SELECT id FROM material_sources WHERE type = 'external' AND status = 1 ORDER BY sort LIMIT 1
-        `);
-                const defaultSourceId = defaultSource.length > 0 ? defaultSource[0].id : null;
-
-                // 自动创建物料记录（名称和规格使用产品规格，设置默认物料来源）
-                const [createResult] = await connection.query(
-                  `
-                  INSERT INTO materials(name, specs, material_source_id, created_at, updated_at)
-      VALUES(?, ?, ?, NOW(), NOW())
-                `,
-                  [item.productSpecs, item.productSpecs, defaultSourceId]
-                );
-
-                materialId = createResult.insertId;
-                logger.info(
-                  `✅ 已自动创建物料: ID = ${materialId}, 名称 = ${item.productSpecs}, 规格 = ${item.productSpecs}, 物料来源ID = ${defaultSourceId || '未设置'} `
-                );
-              }
-            }
-
-            // 如果仍然没有物料ID（既没有编码也没有规格），记录警告
-            if (!materialId) {
-              logger.warn(
-                `📝 订单明细暂无物料ID：产品编码 = ${productCodeForStorage || '无'}，产品规格 = ${productSpecsForStorage || '无'}，数量 = ${item.quantity}，单价 = ${item.unitPrice} `
-              );
-            }
-
-            // 插入订单明细（允许material_id为NULL）
+          for (const item of resolvedItems) {
             await connection.query(
               `
               INSERT INTO sales_order_items(
@@ -2107,121 +2141,112 @@ exports.importOrders = async (req, res) => {
             `,
               [
                 orderId,
-                materialId, // 可以为NULL
+                item.materialId,
                 item.quantity,
                 item.unitPrice,
                 item.amount,
                 item.remark || '',
-                productCodeForStorage,
-                productSpecsForStorage,
+                item.productCodeForStorage,
+                item.productSpecsForStorage,
               ]
             );
           }
 
-          // 导入完成后立即进行库存检查并设置正确状态
+          // 导入完成后进行物料完整性与库存预留检查
           logger.info(`🔍 导入订单后进行库存检查 - 订单ID: ${orderId}, 订单号: ${orderNo} `);
 
-          // 获取订单明细进行库存检查
           const [orderItems] = await connection.execute(
-            `SELECT soi.*, m.name as material_name, m.code as material_code, ms.type as source_type
+            `SELECT
+               soi.id,
+               soi.order_id,
+               soi.material_id,
+               soi.quantity,
+               soi.unit_price,
+               soi.amount,
+               soi.remark,
+               soi.product_code,
+               soi.product_specs,
+               m.name as material_name,
+               m.code as material_code,
+               m.category_id,
+               m.unit_id,
+               m.material_source_id,
+               ms.type as source_type
              FROM sales_order_items soi
-             LEFT JOIN materials m ON soi.material_id = m.id
+             INNER JOIN materials m ON soi.material_id = m.id AND m.deleted_at IS NULL
              LEFT JOIN material_sources ms ON m.material_source_id = ms.id
-             WHERE soi.order_id = ? `,
+             WHERE soi.order_id = ?`,
             [orderId]
           );
 
-          // 如果订单没有任何明细项（这种情况理论上不应该发生，因为我们刚刚插入了明细）
           if (orderItems.length === 0) {
-            // ✅ 软删除替代硬删除
-            await softDelete(connection, 'sales_orders', 'id', orderId);
-            const errorMsg = `订单 ${orderNo} 没有明细项，已删除`;
-            logger.error(errorMsg);
-            errors.push(errorMsg);
-            errorCount++;
-            continue; // 跳过这个订单
+            throw new Error(`订单 ${orderNo} 没有有效明细项`);
           }
 
-          logger.info(`✅ 订单 ${orderNo} 共有 ${orderItems.length} 个明细项`);
-
-          if (orderItems.length > 0) {
-            const insufficientItems = [];
-            let hasIncompleteMaterial = false; // 标记是否有物料信息不完整
-
-            for (const item of orderItems) {
-              if (item.material_id) {
-                // 验证物料信息是否完整
-                const [materialInfo] = await connection.execute(
-                  'SELECT code, category_id, unit_id, material_source_id FROM materials WHERE id = ?',
-                  [item.material_id]
-                );
-
-                if (materialInfo.length > 0) {
-                  const material = materialInfo[0];
-                  const isComplete =
-                    material.code &&
-                    material.category_id &&
-                    material.unit_id &&
-                    material.material_source_id;
-
-                  if (!isComplete) {
-                    hasIncompleteMaterial = true;
-                    logger.warn(
-                      `⚠️  物料信息不完整: ${item.material_name} (编码: ${
-                        material.code || '无'
-                      }, 分类:${material.category_id || '无'}, 单位:${material.unit_id || '无'}, 来源:${material.material_source_id || '无'})`
-                    );
-                    continue; // 跳过此物料，不检查库存
-                  }
-                }
-
-                // 检查库存
-                const [stockResult] = await connection.execute(
-                  `SELECT COALESCE(SUM(current_quantity), 0) as current_quantity
-                   FROM v_batch_stock
-                   WHERE material_id = ? `,
-                  [item.material_id]
-                );
-
-                const currentStock = parseFloat(stockResult[0]?.current_quantity || 0);
-                const requiredQuantity = parseFloat(item.quantity);
-
-                logger.info(
-                  `📦 物料 ${item.material_name} (${item.material_code}): 需要${requiredQuantity}, 库存${currentStock} `
-                );
-
-                if (currentStock < requiredQuantity) {
-                  insufficientItems.push({
-                    material_id: item.material_id,
-                    material_name: item.material_name,
-                    material_code: item.material_code,
-                    source_type: item.source_type,
-                    required: requiredQuantity,
-                    available: currentStock,
-                    shortage: requiredQuantity - currentStock,
-                  });
-                  logger.info(
-                    `❌ 库存不足: ${item.material_name}, 缺少${requiredQuantity - currentStock} `
-                  );
-                } else {
-                  logger.info(`✅ 库存充足: ${item.material_name} `);
-                }
-              }
-            }
-
-            // 根据库存检查结果设置正确状态
-            let finalStatus = 'draft';
-
-            // 如果有物料信息不完整，保持草稿状态
-            if (hasIncompleteMaterial) {
-              finalStatus = 'draft';
+          let hasIncompleteMaterial = false;
+          for (const item of orderItems) {
+            const isComplete =
+              item.material_code && item.category_id && item.unit_id && item.material_source_id;
+            if (!isComplete) {
+              hasIncompleteMaterial = true;
               logger.warn(
-                `⚠️  订单 ${orderNo} 包含物料信息不完整的明细，状态设置为: draft，请补充物料信息后再确认订单`
+                `⚠️  物料信息不完整: ${item.material_name} (编码: ${
+                  item.material_code || '无'
+                }, 分类:${item.category_id || '无'}, 单位:${item.unit_id || '无'}, 来源:${item.material_source_id || '无'})`
               );
-            } else if (insufficientItems.length > 0) {
-              logger.info(`⚠️  发现 ${insufficientItems.length} 个物料库存不足`);
+            }
+          }
 
-              // 自动生成生产计划或采购申请
+          let finalStatus = 'draft';
+
+          if (hasIncompleteMaterial) {
+            finalStatus = 'draft';
+            logger.warn(
+              `⚠️  订单 ${orderNo} 包含物料信息不完整的明细，状态设置为: draft，请补充物料信息后再确认订单`
+            );
+            await connection.execute(
+              'UPDATE sales_orders SET status = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL',
+              [finalStatus, orderId]
+            );
+          } else {
+            // 统一通过 InventoryReservationService 原子预留锁库，仅在整单预留成功时置为 ready_to_ship
+            const reservationResult = await InventoryReservationService.reserveInventoryForOrder(
+              orderId,
+              orderNo,
+              orderItems,
+              importUserId,
+              connection
+            );
+
+            if (reservationResult.fullSuccess) {
+              finalStatus = 'ready_to_ship';
+              await connection.execute(
+                `UPDATE sales_orders
+                    SET status = ?,
+                        is_locked = TRUE,
+                        locked_at = NOW(),
+                        locked_by = ?,
+                        lock_reason = '导入订单自动预留库存',
+                        updated_at = NOW()
+                  WHERE id = ? AND deleted_at IS NULL`,
+                [finalStatus, importUserId, orderId]
+              );
+            } else {
+              const sourceTypeByMaterial = new Map(
+                orderItems.map((row) => [Number(row.material_id), row.source_type || null])
+              );
+              const insufficientItems = (reservationResult.insufficientItems || []).map(
+                (short) => ({
+                  material_id: short.materialId,
+                  material_name: short.materialName,
+                  material_code: short.materialCode,
+                  source_type: sourceTypeByMaterial.get(Number(short.materialId)) || null,
+                  required: short.requiredQuantity,
+                  available: short.availableStock,
+                  shortage: short.shortage,
+                })
+              );
+
               try {
                 await generateProductionAndPurchasePlans(
                   connection,
@@ -2230,7 +2255,6 @@ exports.importOrders = async (req, res) => {
                   getAuthenticatedUserInfo(req)
                 );
 
-                // 根据物料来源类型决定状态
                 const hasInternal = insufficientItems.some(
                   (item) => item.source_type === 'internal'
                 );
@@ -2240,33 +2264,32 @@ exports.importOrders = async (req, res) => {
 
                 if (hasInternal) {
                   finalStatus = 'in_production';
-                  logger.info(`🔄 状态设置为: ${finalStatus} (因有自产物料库存不足)`);
                 } else if (hasExternal) {
                   finalStatus = 'in_procurement';
-                  logger.info(`🔄 状态设置为: ${finalStatus} (因有外购物料库存不足)`);
                 }
               } catch (planError) {
                 logger.error('自动生成生产计划/采购申请失败:', planError);
                 finalStatus = 'shortage';
                 warnings.push(`订单 ${orderNo} 已导入，但备货处理失败：${planError.message}`);
               }
-            } else {
-              // 库存充足，可以直接发货
-              finalStatus = 'ready_to_ship';
-              logger.info(`🔄 状态设置为: ${finalStatus} (库存充足)`);
+
+              await connection.execute(
+                'UPDATE sales_orders SET status = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL',
+                [finalStatus, orderId]
+              );
             }
-
-            // 更新订单状态
-            await connection.execute(
-              'UPDATE sales_orders SET status = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL',
-              [finalStatus, orderId]
-            );
-
-            logger.info(`✅ 订单 ${orderNo} 状态已设置为: ${finalStatus} `);
           }
 
+          logger.info(`✅ 订单 ${orderNo} 状态已设置为: ${finalStatus} `);
+          await connection.query(`RELEASE SAVEPOINT ${savepointName}`);
           successCount += orderData.items.length;
         } catch (error) {
+          try {
+            await connection.query(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+            await connection.query(`RELEASE SAVEPOINT ${savepointName}`);
+          } catch {
+            // ignore savepoint cleanup failure
+          }
           logger.error(
             `处理客户编码"${orderData.customerCode}"、合同编码"${orderData.contractCode}"的订单失败: `,
             error

@@ -90,11 +90,21 @@ const FX_SOURCES = [
  * @returns {Promise<{rate:number,date?:string,source:string}>}
  */
 async function fetchExchangeRate(base = 'USD', quote = 'CNY') {
+  const normalizedBase = typeof base === 'string' ? base.trim().toUpperCase() : '';
+  const normalizedQuote = typeof quote === 'string' ? quote.trim().toUpperCase() : '';
+  if (!/^[A-Z]{3}$/.test(normalizedBase) || !/^[A-Z]{3}$/.test(normalizedQuote)) {
+    throw Object.assign(new Error('Invalid currency code: from/to must match /^[A-Z]{3}$/'), {
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+    });
+  }
   const errors = [];
   for (const src of FX_SOURCES) {
     try {
-      const result = await src.fetch(base, quote);
-      logger.info(`[PublicMarket] FX ${base}/${quote}=${result.rate} via ${result.source}`);
+      const result = await src.fetch(normalizedBase, normalizedQuote);
+      logger.info(
+        `[PublicMarket] FX ${normalizedBase}/${normalizedQuote}=${result.rate} via ${result.source}`
+      );
       return result;
     } catch (error) {
       errors.push(`${src.name}: ${error.message}`);

@@ -247,6 +247,7 @@ export default {
     costAccounting: '成本核算',
     costDashboard: '成本总览',
     standardCost: '标准成本',
+    costVersions: '标准成本版本',
     actualCost: '实际成本',
     costVariance: '成本差异',
     costSettings: '成本设置',

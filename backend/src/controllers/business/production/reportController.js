@@ -23,6 +23,9 @@ const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const { getCurrentUserName } = require('../../../utils/userHelper');
 const ProductProcessExecutionService = require('../../../services/business/ProductProcessExecutionService');
 const ProductionReportQuantityService = require('../../../services/business/ProductionReportQuantityService');
+const {
+  assertTaskQualityReleased,
+} = require('../../../services/business/ProductionQualityHoldService');
 
 // Old clients may send report_quantity or one of the two defect aliases.
 // Normalize once so create/update persist the same balanced quantities.
@@ -300,6 +303,7 @@ exports.exportReport = async (req, res) => {
       ${scope.join || ''}
       ${whereClause}
       ORDER BY pr.report_time DESC
+      LIMIT 10000
     `;
 
     const [reports] = await pool.query(query, params);
@@ -398,7 +402,7 @@ exports.createReport = async (req, res) => {
 
     // 获取任务信息
     const [taskCheck] = await connection.query(
-      'SELECT id, status, quantity FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+      'SELECT id, status, quantity, pause_reason FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [task_id]
     );
 
@@ -417,6 +421,10 @@ exports.createReport = async (req, res) => {
         'INVALID_STATUS',
         400
       );
+    }
+
+    if (typeof assertTaskQualityReleased === 'function') {
+      await assertTaskQualityReleased(connection, { ...task, id: task_id });
     }
 
     const planQuantity = parseFloat(task.quantity) || 0;
@@ -539,7 +547,7 @@ exports.updateReport = async (req, res) => {
     } = normalizeReportQuantities(reportData);
 
     const [taskRows] = await connection.query(
-      'SELECT status, quantity FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+      'SELECT id, status, quantity, pause_reason FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [task_id]
     );
     if (taskRows.length === 0) {
@@ -549,6 +557,10 @@ exports.updateReport = async (req, res) => {
     if (taskRows[0].status !== TASK_STATUS.IN_PROGRESS) {
       await connection.rollback();
       return ResponseHandler.error(res, '只能修改生产中任务的报工记录', 'INVALID_STATUS', 400);
+    }
+
+    if (typeof assertTaskQualityReleased === 'function') {
+      await assertTaskQualityReleased(connection, { ...taskRows[0], id: task_id });
     }
 
     // All report mutations lock the parent task first, matching creation.

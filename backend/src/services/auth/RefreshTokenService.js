@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { pool } = require('../../config/db');
+const { revokeUserSockets } = require('../../utils/sessionRevocation');
 
 function hashToken(token) {
   return crypto.createHash('sha256').update(String(token), 'utf8').digest('hex');
@@ -180,6 +181,7 @@ class RefreshTokenService {
       );
       await connection.commit();
       committed = true;
+      revokeUserSockets(userId, 'refresh_token_reuse');
       const error = new Error('刷新令牌已被使用或撤销');
       error.code = 'REFRESH_TOKEN_REUSED';
       throw error;

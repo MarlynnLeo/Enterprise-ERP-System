@@ -11,13 +11,14 @@
  * 不需要再手动解包嵌套 data
  */
 
-import { defineStore } from 'pinia';
+import { defineStore, getActivePinia } from 'pinia';
 import { ref, computed } from 'vue';
 import { userApi } from '@/api/user';
 import { tokenManager, permissionManager } from '../utils/unifiedStorage';
 import { clearAllRequestCaches, setRequestCacheUserId } from '@/utils/requestOptimizer';
 import { resetCsrfToken } from '@/services/axiosInstance';
 import { useThemeStore } from '@/stores/theme';
+import { usePermissionStore } from '@/stores/permissionStore';
 import { isActionPermission } from '@/utils/permissionActions';
 import { clearAiOperationSession } from '@/utils/aiOperationSession';
 
@@ -160,7 +161,11 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   const clearClientSession = () => {
+    const activePinia = getActivePinia();
     useThemeStore().resetForSession();
+    usePermissionStore().resetAllState();
+    activePinia?._s?.get('finance')?.resetForSession?.();
+    activePinia?._s?.get('dictionary')?.resetForSession?.();
     clearAiOperationSession();
     authGeneration++;
     profileGeneration++;
@@ -239,7 +244,11 @@ export const useAuthStore = defineStore('auth', () => {
       const response = await userApi.updateProfile(userData);
       if (generation !== authGeneration) return false;
       // 拦截器已解包，response.data 就是用户信息
-      user.value = normalizeUserData(response.data);
+      const nextUser =
+        response?.data && typeof response.data === 'object'
+          ? { ...(user.value || {}), ...userData, ...response.data }
+          : { ...(user.value || {}), ...userData };
+      user.value = normalizeUserData(nextUser);
       tokenManager.setUser(user.value);
       return true;
     } catch (error) {

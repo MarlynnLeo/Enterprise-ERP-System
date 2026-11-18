@@ -517,14 +517,18 @@
         <el-form-item label="剩余数量">
           <el-input :value="remainingQuantity" disabled />
         </el-form-item>
-        <el-form-item label="本次完工数量" required>
+        <el-form-item v-if="remainingQuantity > 0" label="本次完工数量" required>
           <el-input-number
             v-model="completionForm.quantity"
             :min="1"
             :max="remainingQuantity"
             :precision="0"
-
           />
+        </el-form-item>
+        <el-form-item v-else label="完工说明">
+          <el-tag type="success">
+            各工序已累计报工满额（{{ completionForm.completedQuantity }} / {{ completionForm.totalQuantity }}），可直接确认流转待检
+          </el-tag>
         </el-form-item>
         <el-form-item label="备注">
           <el-input
@@ -1943,12 +1947,17 @@ const handleCompleteTask = (row) => {
 
 // 提交完工
 const submitCompletion = async () => {
-  if (completionForm.value.quantity <= 0) {
+  const isAlreadyFullReported =
+    remainingQuantity.value <= 0 &&
+    completionForm.value.totalQuantity > 0 &&
+    completionForm.value.completedQuantity >= completionForm.value.totalQuantity
+
+  if (!isAlreadyFullReported && completionForm.value.quantity <= 0) {
     ElMessage.warning('请输入有效的完工数量')
     return
   }
 
-  if (completionForm.value.quantity > remainingQuantity.value) {
+  if (!isAlreadyFullReported && completionForm.value.quantity > remainingQuantity.value) {
     ElMessage.warning('完工数量不能超过剩余数量')
     return
   }
@@ -1956,13 +1965,16 @@ const submitCompletion = async () => {
   submittingCompletion.value = true
 
   try {
-    // 调用后端完工API，传入本次完工数量
+    // 调用后端完工API，传入本次完工数量（工序已满额报工时传 confirmFullReported）
     const res = await productionApi.completeTask(completionForm.value.taskId, {
-      quantity: completionForm.value.quantity,
+      quantity: isAlreadyFullReported ? 0 : completionForm.value.quantity,
+      confirmFullReported: isAlreadyFullReported,
       remark: completionForm.value.remark
     })
 
-    const newCompleted = completionForm.value.completedQuantity + completionForm.value.quantity
+    const newCompleted = isAlreadyFullReported
+      ? completionForm.value.completedQuantity
+      : completionForm.value.completedQuantity + completionForm.value.quantity
     const isFullComplete = newCompleted >= completionForm.value.totalQuantity
 
     if (isFullComplete) {

@@ -247,6 +247,7 @@ export default {
     costAccounting: 'Cost Accounting',
     costDashboard: 'Cost Dashboard',
     standardCost: 'Standard Cost',
+    costVersions: 'Standard Cost Versions',
     actualCost: 'Actual Cost',
     costVariance: 'Cost Variance',
     costSettings: 'Cost Settings',
@@ -397,6 +398,11 @@ export default {
     resetSuccess: 'Reset successful',
     resetFailed: 'Reset failed',
     menuLoadFailed: 'Menu loading failed, please refresh and try again'
+  },
+
+  dashboard: {
+    todoItems: 'Todo Items',
+    completed: 'Completed'
   },
 
   // Page titles and content

@@ -41,6 +41,12 @@ vi.mock('element-plus', () => ({
   ElMessage: { error: mocks.error, success: mocks.success },
   ElMessageBox: { confirm: mocks.confirm },
 }));
+vi.mock('element-plus/es/components/message/index', () => ({
+  ElMessage: { error: mocks.error, success: mocks.success },
+}));
+vi.mock('element-plus/es/components/message-box/index', () => ({
+  ElMessageBox: { confirm: mocks.confirm },
+}));
 
 const slot = { template: '<div><slot /></div>' };
 const stubs = {

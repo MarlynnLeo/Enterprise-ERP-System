@@ -247,6 +247,7 @@ export default {
     costAccounting: '원가 회계',
     costDashboard: '원가 대시보드',
     standardCost: '표준 원가',
+    costVersions: '표준 원가 버전',
     actualCost: '실제 원가',
     costVariance: '원가 차이',
     costSettings: '원가 설정',
@@ -397,6 +398,11 @@ export default {
     resetSuccess: '재설정되었습니다',
     resetFailed: '재설정에 실패했습니다',
     menuLoadFailed: '메뉴 로딩에 실패했습니다. 새로고침 후 다시 시도하세요'
+  },
+
+  dashboard: {
+    todoItems: '할 일 항목',
+    completed: '완료됨'
   },
 
   // 페이지 제목 및 내용

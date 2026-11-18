@@ -107,11 +107,43 @@ const heavyDeferredChunkGroups = [
   }
 ]
 
+const isLoopbackDevOrigin = (value) =>
+  /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(value || ''))
+
+// Vite 的 changeOrigin 仅改写 Host，不改写 Origin/Referer。
+// 当本地 localhost 开发服代理至生产模式试用后端时，仅对同源本地开发请求同步重写 Origin/Referer，保留跨站请求拦截。
+export const createDevProxyOriginRewrite = (apiTarget) => {
+  let targetOrigin = ''
+  try {
+    targetOrigin = new URL(apiTarget).origin
+  } catch {
+    return undefined
+  }
+  return (proxy) => {
+    proxy.on('proxyReq', (proxyReq, req) => {
+      const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase()
+      if (fetchSite === 'cross-site') return
+      if (isLoopbackDevOrigin(req.headers.origin)) {
+        proxyReq.setHeader('origin', targetOrigin)
+      }
+      if (isLoopbackDevOrigin(req.headers.referer)) {
+        try {
+          const parsed = new URL(req.headers.referer)
+          proxyReq.setHeader('referer', `${targetOrigin}${parsed.pathname}${parsed.search}`)
+        } catch {
+          proxyReq.setHeader('referer', `${targetOrigin}/`)
+        }
+      }
+    })
+  }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   // 加载环境变量
   const env = loadEnv(mode, process.cwd(), '')
   const apiTarget = env.VITE_API_TARGET || 'http://localhost:8080'
+  const configureProxy = createDevProxyOriginRewrite(apiTarget)
   const enableLegacy = mode === 'legacy' || env.VITE_LEGACY_BUILD === 'true'
   const buildId = mode === 'development'
     ? 'development'
@@ -172,6 +204,7 @@ export default defineConfig(({ mode }) => {
         '/api': {
           target: apiTarget,
           changeOrigin: true,
+          configure: configureProxy,
           // 不重写路径，保留 /api 前缀
           rewrite: (path) => path,
           secure: false,
@@ -180,6 +213,7 @@ export default defineConfig(({ mode }) => {
         '/uploads': {
           target: apiTarget,
           changeOrigin: true,
+          configure: configureProxy,
           // 不重写路径，保留 /uploads 前缀
           rewrite: (path) => path,
           secure: false
@@ -187,6 +221,7 @@ export default defineConfig(({ mode }) => {
         '/socket.io': {
           target: apiTarget,
           changeOrigin: true,
+          configure: configureProxy,
           ws: true,
           secure: false
         }

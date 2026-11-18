@@ -15,6 +15,9 @@ router.use(desensitizeSensitiveResponse('view'));
 
 // 获取实时金属价格 (支持两种路径)
 const DASHBOARD_MARKET_VIEW = ['dashboard', ...PRICE_VIEW_PERMISSIONS];
+const MARKET_REFRESH_PERMISSIONS = [
+  ...new Set([...PRICE_VIEW_PERMISSIONS, ...PRICE_UPDATE_PERMISSIONS]),
+];
 
 router.get(
   '/',
@@ -28,7 +31,7 @@ router.get(
 );
 router.post(
   '/refresh',
-  requirePermission(DASHBOARD_MARKET_VIEW, 'any'),
+  requirePermission(MARKET_REFRESH_PERMISSIONS, 'any'),
   metalPricesController.refreshMetalPrices
 );
 

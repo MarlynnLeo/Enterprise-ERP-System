@@ -160,21 +160,26 @@ function validateMenuInfo(req, res, next) {
 }
 
 /**
- * 验证ID参数
+ * 验证ID参数（支持路由参数 :id 与 :userId）
  */
-function validateIdParam(req, res, next) {
-  const { id } = req.params;
+function createValidateIdParam(paramName = null) {
+  return function validateIdParamMiddleware(req, res, next) {
+    const rawId = paramName ? req.params?.[paramName] : (req.params?.id ?? req.params?.userId);
 
-  if (!id || !Number.isInteger(Number(id)) || Number(id) <= 0) {
-    return ResponseHandler.validationError(res, '验证失败', ['ID 必须是正整数']);
-  }
+    if (!rawId || !Number.isInteger(Number(rawId)) || Number(rawId) <= 0) {
+      return ResponseHandler.validationError(res, '验证失败', ['ID 必须是正整数']);
+    }
 
-  next();
+    next();
+  };
 }
+
+const validateIdParam = createValidateIdParam();
 
 module.exports = {
   validateRolePermissions,
   validateRoleInfo,
   validateMenuInfo,
   validateIdParam,
+  createValidateIdParam,
 };

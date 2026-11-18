@@ -92,6 +92,54 @@ class InspectionClosureService {
       logger.info(`Auto-created or verified NCP for inspection ${inspection.inspection_no}`);
     }
 
+    // IPQC 过程检验存在未放行不合格时，写入冻结标志并自动暂停生产任务 + 同步计划状态
+    if (
+      inspection.inspection_type === 'process' &&
+      (inspection.status === 'failed' ||
+        inspection.result === 'failed' ||
+        unqualifiedQuantity > 0) &&
+      Number(inspection.production_can_continue) !== 1
+    ) {
+      if (inspection.id) {
+        await connection.query(
+          `UPDATE quality_inspections
+              SET production_can_continue = 0
+            WHERE id = ? AND deleted_at IS NULL`,
+          [inspection.id]
+        );
+      }
+      const taskId = inspection.task_id || inspection.reference_id || null;
+      if (taskId) {
+        const [rawTaskRows] = await connection.query(
+          'SELECT id, plan_id, status FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+          [taskId]
+        );
+        const taskRow = Array.isArray(rawTaskRows) ? rawTaskRows[0] : null;
+        if (taskRow && !['completed', 'cancelled'].includes(taskRow.status)) {
+          await connection.query(
+            `UPDATE production_tasks
+                SET status = 'paused',
+                    pause_reason = '过程检验不合格，自动暂停生产',
+                    pause_time = NOW(),
+                    updated_at = NOW()
+              WHERE id = ? AND deleted_at IS NULL AND status NOT IN ('completed', 'cancelled')`,
+            [taskRow.id]
+          );
+          if (taskRow.plan_id) {
+            const { syncPlanStatus } = require('../business/TaskLifecycleService');
+            if (typeof syncPlanStatus === 'function') {
+              await syncPlanStatus(taskRow.plan_id, connection);
+            }
+          }
+          result.task_paused = true;
+          result.paused_task_id = taskRow.id;
+          logger.info(
+            `Process inspection ${inspection.inspection_no || inspection.id} failed; paused task ${taskRow.id}`
+          );
+        }
+      }
+    }
+
     if (inspection.inspection_type === 'incoming' && !isOutsourcedIncoming) {
       const receiptResult = await PurchaseReceiptService.autoCreateFromInspection(
         inspection,

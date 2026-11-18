@@ -994,27 +994,15 @@ class FileAccessService {
     }
 
     const requiredPermissions = requiredPermissionsForRecord(record);
-    // Pending anomaly photos belong exclusively to the uploader until the
-    // report transaction binds them to an existing anomaly.
-    if (
-      !binding.bound &&
-      record.source === 'anomaly_image' &&
-      Number(record.uploaded_by) !== Number(userId)
-    ) {
-      return {
-        known: true,
-        allowed: false,
-        record,
-        requiredPermissions,
-        reason: 'FILE_OWNER_MISMATCH',
-      };
-    }
     const permissions = Array.isArray(userPermissions)
       ? userPermissions
       : await PermissionService.getUserPermissions(userId);
+    const isFileManager = hasFileManagementPermission(permissions);
+
     if (
       requiredPermissions.length === 0 ||
-      !PermissionUtils.hasAnyPermission(permissions, requiredPermissions)
+      (!PermissionUtils.hasAnyPermission(permissions, requiredPermissions) &&
+        !(!binding.bound && isFileManager))
     ) {
       return {
         known: true,
@@ -1028,6 +1016,22 @@ class FileAccessService {
     // Public is only a cross-department/object-scope read flag. The business
     // feature permission above is mandatory for every business-bound file.
     if (Number(record.is_public) === 1) {
+      return { known: true, allowed: true, record, requiredPermissions };
+    }
+
+    // Non-public unbound uploads belong exclusively to their uploader (or a
+    // file administrator) until a business transaction binds them to an entity.
+    if (!binding.bound) {
+      const isOwner = Boolean(userId) && Number(record.uploaded_by) === Number(userId);
+      if (!isOwner && !isFileManager) {
+        return {
+          known: true,
+          allowed: false,
+          record,
+          requiredPermissions,
+          reason: 'FILE_OWNER_MISMATCH',
+        };
+      }
       return { known: true, allowed: true, record, requiredPermissions };
     }
 

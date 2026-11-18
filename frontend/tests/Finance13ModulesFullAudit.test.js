@@ -14,6 +14,12 @@ vi.mock('element-plus', () => ({
   ElMessage: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
   ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') },
 }));
+vi.mock('element-plus/es/components/message/index', () => ({
+  ElMessage: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+vi.mock('element-plus/es/components/message-box/index', () => ({
+  ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') },
+}));
 
 vi.mock('../src/services/axiosInstance', () => ({
   api: {

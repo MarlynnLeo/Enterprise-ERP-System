@@ -37,6 +37,12 @@ vi.mock('element-plus', () => ({
   ElMessage: { error: vi.fn(), success: vi.fn() },
   ElMessageBox: { confirm: vi.fn() },
 }));
+vi.mock('element-plus/es/components/message/index', () => ({
+  ElMessage: { error: vi.fn(), success: vi.fn() },
+}));
+vi.mock('element-plus/es/components/message-box/index', () => ({
+  ElMessageBox: { confirm: vi.fn() },
+}));
 const slot = { template: '<div><slot /></div>' };
 const stubs = {
   ElIcon: { template: '<span><slot /></span>' },

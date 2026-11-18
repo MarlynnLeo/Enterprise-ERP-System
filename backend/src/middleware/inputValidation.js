@@ -118,6 +118,9 @@ const shouldSkipSanitize = (key, value, requestPath = '') => {
   return false;
 };
 
+const MAX_INPUT_DEPTH = 12;
+const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
  * 递归清理对象中的所有字符串
  * @param {*} obj - 要清理的对象
@@ -126,11 +129,20 @@ const shouldSkipSanitize = (key, value, requestPath = '') => {
  * @param {string} currentKey - 当前字段名
  * @returns {*} 清理后的对象
  */
-const sanitizeObject = (obj, depth = 0, maxDepth = 10, currentKey = '', requestPath = '') => {
-  // 防止递归过深
+const sanitizeObject = (
+  obj,
+  depth = 0,
+  maxDepth = MAX_INPUT_DEPTH,
+  currentKey = '',
+  requestPath = ''
+) => {
+  // 防止递归过深绕过清洗
   if (depth > maxDepth) {
-    logger.warn('对象递归深度超过限制');
-    return obj;
+    logger.warn('对象递归深度超过限制', { currentKey, depth, maxDepth });
+    const depthError = new Error('输入数据嵌套层级超过限制');
+    depthError.code = 'INPUT_DEPTH_EXCEEDED';
+    depthError.statusCode = 400;
+    throw depthError;
   }
 
   if (typeof obj === 'string') {
@@ -150,12 +162,16 @@ const sanitizeObject = (obj, depth = 0, maxDepth = 10, currentKey = '', requestP
   }
 
   if (obj !== null && typeof obj === 'object') {
+    if (Buffer.isBuffer(obj) || obj instanceof Date) {
+      return obj;
+    }
     const sanitized = {};
-    for (const key in obj) {
-      if (Object.prototype.hasOwnProperty.call(obj, key)) {
-        const nextKey = currentKey ? `${currentKey}.${key}` : key;
-        sanitized[key] = sanitizeObject(obj[key], depth + 1, maxDepth, nextKey, requestPath);
+    for (const key of Object.keys(obj)) {
+      if (DANGEROUS_OBJECT_KEYS.has(key)) {
+        continue;
       }
+      const nextKey = currentKey ? `${currentKey}.${key}` : key;
+      sanitized[key] = sanitizeObject(obj[key], depth + 1, maxDepth, nextKey, requestPath);
     }
     return sanitized;
   }
@@ -168,26 +184,22 @@ const sanitizeObject = (obj, depth = 0, maxDepth = 10, currentKey = '', requestP
  */
 const validateAndSanitizeInput = (req, res, next) => {
   try {
-    // 跳过文件上传请求
-    if (req.is('multipart/form-data')) {
-      return next();
-    }
-
     const requestPath = (req.originalUrl || req.path || '').split('?')[0];
+    const isMultipart = typeof req.is === 'function' && Boolean(req.is('multipart/form-data'));
 
-    // 清理请求体
-    if (req.body && Object.keys(req.body).length > 0) {
-      req.body = sanitizeObject(req.body, 0, 10, 'body', requestPath);
+    // multipart 请求体由 multer 解析后在 unifiedFileUpload 中清洗；此处仍清洗 query 与 params
+    if (!isMultipart && req.body && Object.keys(req.body).length > 0) {
+      req.body = sanitizeObject(req.body, 0, MAX_INPUT_DEPTH, 'body', requestPath);
     }
 
     // 清理查询参数
     if (req.query && Object.keys(req.query).length > 0) {
-      req.query = sanitizeObject(req.query, 0, 10, 'query', requestPath);
+      req.query = sanitizeObject(req.query, 0, MAX_INPUT_DEPTH, 'query', requestPath);
     }
 
     // 清理URL参数
     if (req.params && Object.keys(req.params).length > 0) {
-      req.params = sanitizeObject(req.params, 0, 10, 'params', requestPath);
+      req.params = sanitizeObject(req.params, 0, MAX_INPUT_DEPTH, 'params', requestPath);
     }
 
     next();
@@ -368,46 +380,52 @@ const validateDate = (fieldName) => {
 const detectSQLInjection = (req, res, next) => {
   const requestPath = req.path || req.originalUrl || '';
 
-  const checkInput = (obj, path = '') => {
-    for (const key in obj) {
-      if (Object.prototype.hasOwnProperty.call(obj, key)) {
-        const value = obj[key];
-        const currentPath = path ? `${path}.${key}` : key;
+  const checkInput = (obj, currentBasePath = '', depth = 0) => {
+    if (depth > MAX_INPUT_DEPTH) {
+      return sendInputError(res, '输入数据嵌套层级超过限制', 'INVALID_INPUT', 400);
+    }
+    if (!obj || typeof obj !== 'object') return null;
 
-        const fieldMode = getSQLFieldMode(requestPath, currentPath);
-        if (fieldMode === SQL_FIELD_MODES.SKIP) {
-          continue;
-        }
+    for (const key of Object.keys(obj)) {
+      if (DANGEROUS_OBJECT_KEYS.has(key)) continue;
+      const value = obj[key];
+      const currentPath = currentBasePath ? `${currentBasePath}.${key}` : key;
 
-        if (typeof value === 'string' && containsSQLInjection(value, fieldMode)) {
-          logger.warn('检测到可疑的SQL注入尝试', {
-            path: currentPath,
-            value: value.substring(0, 100), // 只记录前100个字符
-            ip: req.ip,
-            user: req.user?.id,
-            mode: fieldMode,
-          });
+      const fieldMode = getSQLFieldMode(requestPath, currentPath);
+      if (fieldMode === SQL_FIELD_MODES.SKIP) {
+        continue;
+      }
 
-          return sendInputError(res, '检测到非法输入', 'SUSPICIOUS_INPUT', 403);
-        }
+      if (typeof value === 'string' && containsSQLInjection(value, fieldMode)) {
+        logger.warn('检测到可疑的SQL注入尝试', {
+          path: currentPath,
+          value: value.substring(0, 100), // 只记录前100个字符
+          ip: req.ip,
+          user: req.user?.id,
+          mode: fieldMode,
+        });
 
-        if (typeof value === 'object' && value !== null) {
-          const result = checkInput(value, currentPath);
-          if (result) return result;
-        }
+        return sendInputError(res, '检测到非法输入', 'SUSPICIOUS_INPUT', 403);
+      }
+
+      if (typeof value === 'object' && value !== null) {
+        const result = checkInput(value, currentPath, depth + 1);
+        if (result) return result;
       }
     }
+    return null;
   };
 
   // 检查请求体、查询参数和URL参数
-  if (checkInput(req.body || {}, 'body')) return;
-  if (checkInput(req.query || {}, 'query')) return;
-  if (checkInput(req.params || {}, 'params')) return;
+  if (checkInput(req.body || {}, 'body', 0)) return;
+  if (checkInput(req.query || {}, 'query', 0)) return;
+  if (checkInput(req.params || {}, 'params', 0)) return;
 
   next();
 };
 
 module.exports = {
+  MAX_INPUT_DEPTH,
   validateAndSanitizeInput,
   requireFields,
   validateEmail,

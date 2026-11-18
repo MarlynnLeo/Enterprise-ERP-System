@@ -43,9 +43,10 @@
 <script setup>
   import { NavBar, Cell, CellGroup } from 'vant'
   import { APP_INFO } from '@/config/app'
+  import { getBusinessDate } from '@/utils/format'
 
   const appVersion = APP_INFO.version
-  const buildDate = import.meta.env.VITE_BUILD_TIME || new Date().toISOString().slice(0, 10)
+  const buildDate = import.meta.env.VITE_BUILD_TIME || getBusinessDate()
 </script>
 
 <style scoped>

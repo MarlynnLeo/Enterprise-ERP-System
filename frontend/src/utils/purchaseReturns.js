@@ -36,8 +36,8 @@ export const buildPurchaseReturnItems = (receiptItems, existingItems = []) => re
     receivedQuantity,
     returnableQuantity: Math.max(0, receivedQuantity - reserved + ownQuantity),
     returnQuantity: ownQuantity,
-    price: moneyNumber(item.price ?? item.unitPrice),
-    taxRate: moneyNumber(item.taxRate),
+    price: (item.price ?? item.unitPrice) === '***' ? '***' : moneyNumber(item.price ?? item.unitPrice),
+    taxRate: item.taxRate === '***' ? '***' : moneyNumber(item.taxRate),
     returnReason: existing?.returnReason ?? '',
   };
 });

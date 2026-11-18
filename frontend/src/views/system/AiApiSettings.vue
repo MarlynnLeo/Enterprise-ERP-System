@@ -287,7 +287,7 @@
 
 <script setup>
 import { ref, reactive, computed, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index';
 import { Link, Key, View, Hide, Connection, Check, Refresh, Lightning, Lock } from '@element-plus/icons-vue';
 import { aiAgentApi } from '@/api/aiAgent';
 import { useAuthStore } from '@/stores/auth';

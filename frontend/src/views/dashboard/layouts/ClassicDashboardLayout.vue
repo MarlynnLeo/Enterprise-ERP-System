@@ -178,8 +178,8 @@ const {
 <style scoped>
 .dashboard-container {
   --classic-sidebar-width: clamp(380px, 28vw, 440px);
-  --classic-gap: 14px;
-  --classic-card-radius: 4px;
+  --classic-gap: 16px;
+  --classic-card-radius: var(--radius-lg, 12px);
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -206,7 +206,7 @@ const {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 4px 2px 2px;
+  padding: 0 0 4px;
 }
 
 .dashboard-heading-copy {
@@ -225,22 +225,22 @@ const {
 .dashboard-heading h1 {
   margin: 0;
   font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--color-text-primary);
-  line-height: 1.2;
+  line-height: 1.3;
 }
 
 .heading-badge {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-  color: var(--color-primary);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 20%, transparent);
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  background: var(--color-bg-section);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border-base);
 }
 
 .dashboard-heading p {
@@ -252,9 +252,9 @@ const {
 .dashboard-date {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border-radius: var(--classic-card-radius);
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 8px;
   background: var(--color-bg-base);
   border: 1px solid var(--color-border-base);
   box-shadow: none;
@@ -265,7 +265,7 @@ const {
 }
 
 .date-icon {
-  color: var(--color-primary);
+  color: var(--color-text-muted);
   font-size: 14px;
 }
 
@@ -304,43 +304,40 @@ const {
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 12px 16px;
+  padding: 16px 20px;
   box-sizing: border-box;
   background: transparent;
   transition: background-color var(--transition-fast) ease;
 }
 
 .dashboard-container .dashboard-stat:hover {
-  background: color-mix(in srgb, var(--color-primary) 3%, transparent);
+  background: var(--color-bg-light);
 }
 
 .dashboard-stat-icon {
-  width: 44px;
-  height: 44px;
-  flex: 0 0 44px;
-  border-radius: 4px;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--metric-color) 12%, var(--color-bg-base));
-  color: var(--metric-color);
-  border: 1px solid color-mix(in srgb, var(--metric-color) 18%, transparent);
+  background: var(--color-bg-section);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border-light);
   box-shadow: none;
-  transition: transform var(--transition-fast) ease;
-}
-
-.dashboard-stat:hover .dashboard-stat-icon {
-  transform: scale(1.05);
 }
 
 .dashboard-stat-icon .el-icon {
-  font-size: 22px;
+  font-size: 18px;
 }
 
-.blue { --metric-color: var(--color-primary); }
-.red { --metric-color: var(--color-danger); }
-.green { --metric-color: var(--color-success); }
-.purple { --metric-color: var(--ds-purple); }
+.blue,
+.red,
+.green,
+.purple {
+  --metric-color: var(--color-text-secondary);
+}
 
 .dashboard-stat-content {
   display: flex;
@@ -351,8 +348,9 @@ const {
 
 .dashboard-stat-value {
   color: var(--color-text-primary);
-  font-size: 24px;
-  font-weight: 700;
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   line-height: 1.15;
@@ -362,7 +360,7 @@ const {
   margin-top: 4px;
   color: var(--color-text-secondary);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   white-space: nowrap;
 }
 

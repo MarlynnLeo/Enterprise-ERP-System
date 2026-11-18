@@ -231,9 +231,12 @@ describe('workspace module navigation', () => {
     expect(unselectedBadges[0].attributes('style')).toMatch(/background-color:\s*transparent/i)
     expect(unselectedBadges[0].attributes('style')).toMatch(/color:\s*currentColor/i)
 
-    // 二级菜单图标同样采用透明背景
-    const menuBadge = wrapper.find('.app-menu-icon-badge')
-    expect(menuBadge.exists()).toBe(true)
-    expect(menuBadge.attributes('style')).toMatch(/background-color:\s*transparent/i)
+    // 二级菜单图标同样采用透明背景，并统一使用系统管理同款中性图标色（var(--ds-gray)）
+    const menuBadges = wrapper.findAll('.app-menu-icon-badge')
+    expect(menuBadges.length).toBeGreaterThan(0)
+    for (const badge of menuBadges) {
+      expect(badge.attributes('style')).toMatch(/background-color:\s*transparent/i)
+      expect(badge.attributes('style')).toContain('var(--ds-gray)')
+    }
   })
 })

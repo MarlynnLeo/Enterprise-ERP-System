@@ -19,7 +19,7 @@
         </div>
         <div class="stat-divider"></div>
         <div class="stat-item">
-          <span class="stat-num accent">￥{{ formatMoney(statistics.totalValue) }}</span>
+          <span class="stat-num accent">{{ formatTotalValue(statistics.totalValue) }}</span>
           <span class="stat-label">库存总值</span>
         </div>
         <div class="stat-divider"></div>
@@ -97,11 +97,11 @@
                   </div>
                   <div class="detail-item">
                     <span class="detail-label">单价</span>
-                    <span class="detail-value">￥{{ formatNum(item.unitPrice) }}</span>
+                    <span class="detail-value">{{ formatMaskedPrice(item.unitPrice, canViewValue) }}</span>
                   </div>
                   <div class="detail-item">
                     <span class="detail-label">库存总值</span>
-                    <span class="detail-value highlight">￥{{ formatNum(item.totalValue) }}</span>
+                    <span class="detail-value highlight">{{ formatMaskedPrice(item.totalValue, canViewValue) }}</span>
                   </div>
                   <div class="detail-item">
                     <span class="detail-label">安全库存</span>
@@ -138,7 +138,7 @@
                   </div>
                   <div class="detail-item">
                     <span class="detail-label">库存价值</span>
-                    <span class="detail-value highlight">￥{{ formatNum(item.totalValue) }}</span>
+                    <span class="detail-value highlight">{{ formatMaskedPrice(item.totalValue, canViewValue) }}</span>
                   </div>
                   <div class="detail-item" v-if="item.lastMoveDate">
                     <span class="detail-label">最后变动</span>
@@ -160,7 +160,11 @@
               <div class="card-body">
                 <div class="card-header">
                   <span class="item-title">{{ item.categoryName || '未分类' }}</span>
-                  <span class="qty-badge accent-green">{{ formatNum(item.valuePercent) }}%</span>
+                  <span class="qty-badge accent-green">{{
+                    !canViewValue || isMaskedPriceValue(item.valuePercent)
+                      ? '***'
+                      : `${formatNum(item.valuePercent)}%`
+                  }}</span>
                 </div>
                 <div class="detail-grid">
                   <div class="detail-item">
@@ -173,11 +177,11 @@
                   </div>
                   <div class="detail-item">
                     <span class="detail-label">总价值</span>
-                    <span class="detail-value highlight">￥{{ formatNum(item.totalValue) }}</span>
+                    <span class="detail-value highlight">{{ formatMaskedPrice(item.totalValue, canViewValue) }}</span>
                   </div>
                   <div class="detail-item">
                     <span class="detail-label">均价</span>
-                    <span class="detail-value">￥{{ formatNum(item.averagePrice) }}</span>
+                    <span class="detail-value">{{ formatMaskedPrice(item.averagePrice, canViewValue) }}</span>
                   </div>
                 </div>
               </div>
@@ -234,19 +238,39 @@
 </template>
 
 <script setup>
-  import { ref, reactive, computed, onMounted } from 'vue'
+  import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Search, Empty, PullRefresh, List, showToast } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { inventoryApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
+  import {
+    canViewInventoryValues,
+    formatMaskedPrice,
+    isMaskedPriceValue
+  } from '@/utils/priceVisibility'
+
+  const tryGetAuthStore = () => {
+    try {
+      return useAuthStore()
+    } catch {
+      return null
+    }
+  }
 
   const router = useRouter()
+  const authStore = tryGetAuthStore()
+  const canViewValue = computed(() => canViewInventoryValues(authStore))
   const searchValue = ref('')
   const refreshing = ref(false)
   const loading = ref(false)
   const finished = ref(false)
   const reportList = ref([])
   const activeTab = ref(0)
+  let reportRequestSeq = 0
+  onBeforeUnmount(() => {
+    reportRequestSeq++
+  })
 
   // 统计数据
   const statistics = reactive({
@@ -290,11 +314,14 @@
     return num.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
   }
 
-  // 格式化金额
-  const formatMoney = (val) => {
-    const num = Number(val) || 0
-    if (num >= 10000) return (num / 10000).toFixed(1) + '万'
-    return formatNum(num)
+  // 格式化库存总值（支持权限控制与 '***' 脱敏占位符）
+  const formatTotalValue = (val) => {
+    if (!canViewValue.value || isMaskedPriceValue(val)) return '***'
+    if (val === null || val === undefined || val === '') return '-'
+    const num = Number(val)
+    if (!Number.isFinite(num)) return '-'
+    if (num >= 10000) return `¥${(num / 10000).toFixed(1)}万`
+    return formatMaskedPrice(num, true)
   }
 
   // 获取库存水平样式
@@ -333,16 +360,20 @@
   }
 
   // 下拉刷新
-  const onRefresh = () => {
+  const onRefresh = async () => {
     resetList()
-    loadReport().finally(() => {
+    const ok = await loadReport()
+    if (ok) {
       refreshing.value = false
       showToast('刷新成功')
-    })
+    } else if (!loading.value) {
+      refreshing.value = false
+    }
   }
 
-  // 重置列表
+  // 重置列表（递增请求序号作废旧请求）
   const resetList = () => {
+    reportRequestSeq++
     reportList.value = []
     pagination.page = 1
     finished.value = false
@@ -355,19 +386,23 @@
 
   // 加载报表数据
   const loadReport = async () => {
+    const requestSeq = ++reportRequestSeq
+    const targetPage = pagination.page
+    const targetReportType = currentReportType.value
     loading.value = true
     try {
       const params = {
-        page: pagination.page,
+        page: targetPage,
         pageSize: pagination.pageSize,
-        reportType: currentReportType.value,
+        reportType: targetReportType,
         materialName: searchValue.value || undefined
       }
 
       const response = await inventoryApi.getInventoryReport(params)
+      if (requestSeq !== reportRequestSeq) return false
 
       // 解包响应数据
-      let responseData = response.data !== undefined ? response.data : response
+      const responseData = response.data !== undefined ? response.data : response
 
       // 提取列表数据
       let items = []
@@ -379,7 +414,7 @@
         items = responseData
       }
 
-      reportList.value = [...reportList.value, ...items]
+      reportList.value = targetPage === 1 ? [...items] : [...reportList.value, ...items]
       pagination.total = responseData.total || items.length
 
       // 更新统计数据
@@ -388,12 +423,17 @@
       }
 
       finished.value = reportList.value.length >= pagination.total || items.length === 0
-      pagination.page++
+      pagination.page = targetPage + 1
+      return true
     } catch (error) {
+      if (requestSeq !== reportRequestSeq) return false
       console.error('获取库存报表失败:', error)
       finished.value = true
+      return false
     } finally {
-      loading.value = false
+      if (requestSeq === reportRequestSeq) {
+        loading.value = false
+      }
     }
   }
 

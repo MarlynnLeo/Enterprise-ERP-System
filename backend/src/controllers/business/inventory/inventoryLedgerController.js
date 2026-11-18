@@ -12,6 +12,7 @@ const { parsePagination } = require('../../../utils/safePagination');
 const db = require('../../../config/db');
 const InventoryService = require('../../../services/InventoryService');
 const BusinessTypeService = require('../../../services/BusinessTypeService');
+const Precision = require('../../../utils/precision');
 
 // 统一库存查询子查询（基于 inventory_ledger 单表架构聚合计算当前库存）
 const STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(created_at) as updated_at FROM inventory_ledger GROUP BY material_id, location_id)`;
@@ -1116,7 +1117,8 @@ const exportTransactionReport = async (req, res) => {
        LEFT JOIN units ON inventory_ledger.unit_id = units.id
        LEFT JOIN users ON inventory_ledger.operator = users.username
        ${whereClause}
-       ORDER BY COALESCE(inventory_ledger.transaction_date, DATE(inventory_ledger.created_at)) ASC, inventory_ledger.id ASC`,
+       ORDER BY COALESCE(inventory_ledger.transaction_date, DATE(inventory_ledger.created_at)) ASC, inventory_ledger.id ASC
+       LIMIT 10000`,
       params
     );
 
@@ -1134,7 +1136,7 @@ const exportTransactionReport = async (req, res) => {
       materialLocationMap[key].push(trans);
     }
 
-    // 计算每条记录的变动前后数量
+    // 计算每条记录的变动前后数量（使用高精度计算避免浮点误差）
     Object.values(materialLocationMap).forEach((records) => {
       let runningTotal = 0;
       for (const record of records) {
@@ -1143,9 +1145,14 @@ const exportTransactionReport = async (req, res) => {
 
         // 根据交易类型调整runningTotal
         if (record.transaction_type === 'inbound') {
-          runningTotal += parseFloat(record.quantity);
+          runningTotal = Precision.add(runningTotal, record.quantity);
         } else if (record.transaction_type === 'outbound') {
-          runningTotal -= parseFloat(record.quantity);
+          runningTotal =
+            Number(record.quantity) < 0
+              ? Precision.add(runningTotal, record.quantity)
+              : Precision.sub(runningTotal, record.quantity);
+        } else {
+          runningTotal = Precision.add(runningTotal, record.quantity);
         }
 
         // 设置变动后数量

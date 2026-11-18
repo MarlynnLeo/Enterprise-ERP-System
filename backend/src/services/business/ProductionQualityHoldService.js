@@ -1,30 +1,65 @@
 const BusinessError = require('../../utils/BusinessError');
 
-const isReleased = (inspection) =>
+const getInspectionType = (inspection) =>
+  inspection?.inspection_type === 'process' ? 'process' : 'first_article';
+
+const isFirstArticleDirectReleased = (inspection) =>
   ['passed', 'conditional'].includes(inspection.first_article_result) &&
   ['passed', 'partial', 'completed'].includes(inspection.status) &&
   Number(inspection.production_can_continue) === 1 &&
   Number(inspection.inspector_id) > 0 &&
   Boolean(inspection.actual_date) &&
   (inspection.first_article_result !== 'conditional' ||
-    Boolean(String(inspection.note || '').trim()));
+    Boolean(String(inspection.note ?? inspection.notes ?? '').trim()));
+
+const isProcessHeld = (inspection) =>
+  getInspectionType(inspection) === 'process' &&
+  (inspection.status === 'failed' ||
+    inspection.status === 'partial' ||
+    inspection.result === 'failed' ||
+    (['completed'].includes(inspection.status) &&
+      Number(inspection.unqualified_quantity) > 0 &&
+      Number(inspection.production_can_continue) !== 1));
+
+const isDirectReleased = (inspection) => {
+  if (getInspectionType(inspection) === 'process') {
+    return (
+      ['passed', 'completed'].includes(inspection.status) &&
+      inspection.result !== 'failed' &&
+      !(
+        Number(inspection.unqualified_quantity) > 0 &&
+        Number(inspection.production_can_continue) !== 1
+      ) &&
+      Number(inspection.production_can_continue ?? 1) !== 0
+    );
+  }
+  return isFirstArticleDirectReleased(inspection);
+};
 
 async function releasedThroughRework(connection, inspections) {
-  const releasedIds = new Set(inspections.filter(isReleased).map((row) => Number(row.id)));
-  const heldInspections = inspections.filter(
-    (row) =>
-      !isReleased(row) &&
-      (['failed', 'partial'].includes(row.status) ||
-        ['failed', 'conditional'].includes(row.first_article_result))
+  const releasedIds = new Set(inspections.filter(isDirectReleased).map((row) => Number(row.id)));
+  const heldInspections = inspections.filter((row) => {
+    if (isDirectReleased(row)) return false;
+    if (getInspectionType(row) === 'process') {
+      return isProcessHeld(row);
+    }
+    return (
+      ['failed', 'partial'].includes(row.status) ||
+      ['failed', 'conditional'].includes(row.first_article_result)
+    );
+  });
+  const hasConcessionCandidate = heldInspections.some(
+    (row) => Number(row.production_can_continue) === 1
   );
-  if (!releasedIds.size || !heldInspections.length) return releasedIds;
+  if ((!releasedIds.size && !hasConcessionCandidate) || !heldInspections.length) return releasedIds;
 
   // Rework completion creates a new inspection and records this exact link.
   // Do not lock rework rows after the task/inspection locks: its completion path
   // locks the rework first. A not-yet-committed completion conservatively stays held.
-  const [rows] = await connection.query(
+  const [rawRows] = await connection.query(
     `SELECT ncp.id AS ncp_id, ncp.inspection_id AS source_inspection_id,
             ncp.quantity AS ncp_quantity, ncp.status AS ncp_status,
+            ncp.disposition AS ncp_disposition, ncp.concession_status AS ncp_concession_status,
             rt.id AS rework_id, rt.status AS rework_status, rt.quantity AS rework_quantity,
             dl.target_id AS reinspection_id
        FROM nonconforming_products ncp
@@ -35,6 +70,7 @@ async function releasedThroughRework(connection, inspections) {
       ORDER BY ncp.id, rt.id, dl.target_id`,
     [heldInspections.map((row) => row.id)]
   );
+  const rows = Array.isArray(rawRows) ? rawRows : [];
   const byId = new Map(inspections.map((row) => [Number(row.id), row]));
   const sources = new Map();
   const targetOwners = new Map();
@@ -46,6 +82,8 @@ async function releasedThroughRework(connection, inspections) {
       ncps.set(Number(row.ncp_id), {
         quantity: Number(row.ncp_quantity),
         status: row.ncp_status,
+        disposition: row.ncp_disposition,
+        concessionStatus: row.ncp_concession_status,
         reworks: new Map(),
       });
     }
@@ -74,7 +112,9 @@ async function releasedThroughRework(connection, inspections) {
     const original = byId.get(id);
     const failedQuantity =
       Number(original.unqualified_quantity) ||
-      (original.status === 'failed' ? Number(original.quantity) : 0);
+      (original.status === 'failed' || original.result === 'failed'
+        ? Number(original.quantity)
+        : 0);
     if (
       failedQuantity > 0 &&
       ncps.reduce((sum, ncp) => sum + ncp.quantity, 0) + 0.000001 < failedQuantity
@@ -82,13 +122,17 @@ async function releasedThroughRework(connection, inspections) {
       return false;
     const usedTargets = new Set();
     for (const ncp of ncps) {
-      if (
-        !Number.isFinite(ncp.quantity) ||
-        ncp.quantity <= 0 ||
-        ncp.status === 'cancelled' ||
-        !ncp.reworks.size
-      )
+      if (!Number.isFinite(ncp.quantity) || ncp.quantity <= 0 || ncp.status === 'cancelled') {
         return false;
+      }
+      if (
+        ncp.disposition === 'use_as_is' &&
+        ncp.concessionStatus === 'approved' &&
+        Number(original.production_can_continue) === 1
+      ) {
+        continue;
+      }
+      if (!ncp.reworks.size) return false;
       let reworked = 0;
       for (const rework of ncp.reworks.values()) {
         if (
@@ -121,39 +165,79 @@ async function releasedThroughRework(connection, inspections) {
 }
 
 /** Caller must hold the task row lock before locking its quality evidence. */
-async function getTaskFirstArticleReleaseState(connection, task) {
-  const [inspections] = await connection.query(
-    `SELECT id, inspection_no, status, first_article_result, production_can_continue,
+async function getTaskQualityReleaseState(connection, task) {
+  const [rawInspections] = await connection.query(
+    `SELECT id, inspection_no, inspection_type, status, first_article_result, production_can_continue,
             inspector_id, actual_date, note, quantity, unqualified_quantity
        FROM quality_inspections
-      WHERE inspection_type = 'first_article'
+      WHERE (inspection_type = 'first_article' OR inspection_type = 'process')
         AND (task_id = ? OR (task_id IS NULL AND reference_id = ?))
         AND deleted_at IS NULL AND (status IS NULL OR status <> 'cancelled')
       ORDER BY id FOR UPDATE`,
     [task.id, task.id]
   );
+  const inspections = Array.isArray(rawInspections) ? rawInspections : [];
   const releasedIds = await releasedThroughRework(connection, inspections);
   return { inspections, releasedIds };
 }
 
 async function getReleasedTaskFirstArticleIds(connection, taskId) {
-  return (await getTaskFirstArticleReleaseState(connection, { id: taskId })).releasedIds;
+  const { inspections, releasedIds } = await getTaskQualityReleaseState(connection, { id: taskId });
+  const firstArticleReleased = new Set();
+  for (const row of inspections) {
+    if (getInspectionType(row) === 'first_article' && releasedIds.has(Number(row.id))) {
+      firstArticleReleased.add(Number(row.id));
+    }
+  }
+  return firstArticleReleased;
 }
 
 async function assertTaskQualityReleased(connection, task) {
-  const { inspections, releasedIds } = await getTaskFirstArticleReleaseState(connection, task);
-  const qualityPause = /首检|质量/.test(String(task.pause_reason || ''));
-  const blocked = inspections.some((inspection) => {
+  const { inspections, releasedIds } = await getTaskQualityReleaseState(connection, task);
+  const pauseText = String(task.pause_reason || '');
+  const firstArticlePause = /首检/.test(pauseText);
+  const processPause = /过程检|IPQC/i.test(pauseText);
+  const genericQualityPause = !firstArticlePause && !processPause && /检验|质量/.test(pauseText);
+
+  const firstArticles = inspections.filter((row) => getInspectionType(row) === 'first_article');
+  const processInspections = inspections.filter((row) => getInspectionType(row) === 'process');
+
+  const blockedProcess = processInspections.some((inspection) => {
+    if (releasedIds.has(Number(inspection.id))) return false;
+    return isProcessHeld(inspection);
+  });
+
+  if (
+    blockedProcess ||
+    (processPause && !processInspections.some((row) => releasedIds.has(Number(row.id))))
+  ) {
+    const error = new BusinessError(
+      '存在未放行的不合格过程检验(IPQC)，请先完成返工复检通过或特采批准后再继续生产、报工或完工',
+      null,
+      'QUALITY_RELEASE_REQUIRED',
+      400
+    );
+    error.code = error.errorCode;
+    error.statusCode = error.httpStatus;
+    throw error;
+  }
+
+  const blockedFirstArticle = firstArticles.some((inspection) => {
     if (releasedIds.has(Number(inspection.id))) return false;
     // A new task may run its first sample while the initial inspection is pending.
     // A quality hold, failed result, or conditional decision needs explicit release.
     return (
-      qualityPause ||
+      firstArticlePause ||
+      genericQualityPause ||
       ['failed', 'partial', 'passed', 'completed'].includes(inspection.status) ||
       ['failed', 'conditional', 'passed'].includes(inspection.first_article_result)
     );
   });
-  if (blocked || (qualityPause && !inspections.some(isReleased))) {
+  if (
+    blockedFirstArticle ||
+    ((firstArticlePause || genericQualityPause) &&
+      !firstArticles.some(isFirstArticleDirectReleased))
+  ) {
     const error = new BusinessError(
       '首检尚未质量放行，不能开始或恢复生产；请先完成复检或登记有依据的条件放行',
       null,

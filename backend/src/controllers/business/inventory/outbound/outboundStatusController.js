@@ -380,12 +380,13 @@ const updateOutboundStatus = async (req, res) => {
         await connection.rollback();
         return ResponseHandler.error(res, '出库单没有明细，不能完成出库', 'VALIDATION_ERROR', 400);
       } else {
-        // 获取出库明细项(包含planned_quantity和actual_quantity，支持部分发料)
+        // 获取出库明细项(包含planned_quantity和actual_quantity，支持部分发料，按 material_id ASC, id ASC 固定锁序)
         const [items] = await connection.execute(
           `SELECT id, material_id, quantity, planned_quantity, actual_quantity,
                   shortage_quantity, unit_id, source_tasks
            FROM inventory_outbound_items
-           WHERE outbound_id = ?`,
+           WHERE outbound_id = ?
+           ORDER BY material_id ASC, id ASC`,
           [id]
         );
 
@@ -405,18 +406,24 @@ const updateOutboundStatus = async (req, res) => {
           referenceType === 'production_task' ||
           referenceType === 'production_plan' ||
           isBatchProductionOutbound;
+        const isSalesOrderOutbound = referenceType === 'sales_order' || referenceType === 'sales';
+        const businessApprovedById = req.user?.id ?? null;
+        const businessApprovedBy = getRequestActorLabel(req);
 
-        // ========== 通过 InventoryService 统一获取物料信息和库存 ==========
-        const materialIds = items.map((i) => i.material_id);
+        // ========== 通过 InventoryService 统一获取物料信息并在事务内加锁读取库存 ==========
+        const materialIds = [...new Set(items.map((i) => i.material_id))].sort(
+          (a, b) => Number(a) - Number(b)
+        );
         const materialMap = new Map();
         const stockMap = new Map();
+        const reservationMap = new Map();
 
         if (materialIds.length > 0) {
           // 通过服务层批量获取物料仓库和单位信息
           const materialInfoMap = await getMaterialInfoMap(connection, materialIds);
-          for (const [id, info] of materialInfoMap) {
-            materialMap.set(id, {
-              id,
+          for (const [matId, info] of materialInfoMap) {
+            materialMap.set(matId, {
+              id: matId,
               code: info.code,
               name: info.name,
               location_id: info.locationId,
@@ -424,15 +431,68 @@ const updateOutboundStatus = async (req, res) => {
             });
           }
 
-          // 通过服务层批量获取默认仓库的库存
+          // 收集涉及的 (material_id, location_id) 并按升序加锁读取当前库存，避免并发超发与死锁
+          const pairSeen = new Set();
           const pairs = [];
-          for (const [id, info] of materialInfoMap) {
-            pairs.push({ material_id: id, location_id: info.locationId });
+          for (const [matId, info] of materialInfoMap) {
+            if (!info.locationId) continue;
+            const pairKey = `${matId}_${info.locationId}`;
+            if (!pairSeen.has(pairKey)) {
+              pairSeen.add(pairKey);
+              pairs.push({ material_id: Number(matId), location_id: Number(info.locationId) });
+            }
           }
-          const stockResults = await InventoryService.getBatchStock(pairs, connection);
-          for (const row of stockResults) {
-            const key = `${row.material_id}_${row.location_id}`;
-            stockMap.set(key, row.quantity);
+          pairs.sort((a, b) => a.material_id - b.material_id || a.location_id - b.location_id);
+
+          for (const pair of pairs) {
+            if (typeof InventoryService._lockStockLocation === 'function') {
+              await InventoryService._lockStockLocation(
+                pair.material_id,
+                pair.location_id,
+                connection
+              );
+            }
+            const lockedQty =
+              typeof InventoryService.getCurrentStock === 'function'
+                ? await InventoryService.getCurrentStock(
+                    pair.material_id,
+                    pair.location_id,
+                    connection,
+                    true
+                  )
+                : 0;
+            stockMap.set(`${pair.material_id}_${pair.location_id}`, Number(lockedQty) || 0);
+          }
+
+          // 非销售订单关联的出库：扣减活跃 inventory_reservations 预留量，防止挤占已预留销售库存
+          if (!isSalesOrderOutbound && pairs.length > 0) {
+            const pairMatIds = [...new Set(pairs.map((p) => p.material_id))];
+            const pairLocIds = [...new Set(pairs.map((p) => p.location_id))];
+            try {
+              const [resRows] = await connection.execute(
+                `SELECT material_id, location_id, COALESCE(SUM(reserved_quantity), 0) AS reserved_qty
+                   FROM inventory_reservations
+                  WHERE status = 'active'
+                    AND material_id IN (${pairMatIds.map(() => '?').join(',')})
+                    AND location_id IN (${pairLocIds.map(() => '?').join(',')})
+                  GROUP BY material_id, location_id
+                  FOR UPDATE`,
+                [...pairMatIds, ...pairLocIds]
+              );
+              for (const resRow of Array.isArray(resRows) ? resRows : []) {
+                reservationMap.set(
+                  `${resRow.material_id}_${resRow.location_id}`,
+                  parseFloat(resRow.reserved_qty || 0) || 0
+                );
+              }
+            } catch (resErr) {
+              if (
+                resErr?.code !== 'ER_NO_SUCH_TABLE' &&
+                !/no such table|Unexpected (SELECT|query|SQL)/i.test(String(resErr?.message || ''))
+              ) {
+                throw resErr;
+              }
+            }
           }
         }
 
@@ -469,9 +529,9 @@ const updateOutboundStatus = async (req, res) => {
                 );
               }
 
-              // 完成时按现有库存折算：能发多少发多少，差额记缺料（生产发料/超额场景）
+              // 完成时按现有可用库存折算：非销售出库需扣除活跃销售预留量
               const stockKey = `${item.material_id}_${locationId}`;
-              let currentStock = stockMap.has(stockKey)
+              let physicalStock = stockMap.has(stockKey)
                 ? Number(stockMap.get(stockKey)) || 0
                 : await InventoryService.getCurrentStock(
                     item.material_id,
@@ -479,7 +539,20 @@ const updateOutboundStatus = async (req, res) => {
                     connection,
                     true
                   );
-              currentStock = Number(currentStock) || 0;
+              physicalStock = Number(physicalStock) || 0;
+              const reservedQty = isSalesOrderOutbound
+                ? 0
+                : Number(reservationMap.get(stockKey) || 0);
+              const currentStock = Math.max(0, physicalStock - reservedQty);
+
+              if (!isProductionOutbound && reservedQty > 0 && currentStock < actualQuantity) {
+                const shortageErr = new Error(
+                  `库存可用量不足（物理库存: ${physicalStock}，销售预留: ${reservedQty}，可用库存: ${currentStock}，需要: ${actualQuantity}）`
+                );
+                shortageErr.statusCode = 400;
+                shortageErr.code = 'INSUFFICIENT_STOCK';
+                throw shortageErr;
+              }
 
               let issueQty = actualQuantity;
               let shortageQty = parseFloat(item.shortage_quantity ?? 0) || 0;
@@ -503,7 +576,7 @@ const updateOutboundStatus = async (req, res) => {
                 item.actual_quantity = issueQty;
                 item.shortage_quantity = shortageQty;
                 logger.info(
-                  `出库单 ${id} 物料 ${item.material_id} 库存不足，部分发料: 库存=${currentStock}, 计划/申请=${actualQuantity}, 实发=${issueQty}, 缺料=${shortageQty}`
+                  `出库单 ${id} 物料 ${item.material_id} 库存不足，部分发料: 可用库存=${currentStock}, 计划/申请=${actualQuantity}, 实发=${issueQty}, 缺料=${shortageQty}`
                 );
               }
 
@@ -516,6 +589,8 @@ const updateOutboundStatus = async (req, res) => {
                     outboundNo: outboundInfo[0].outbound_no,
                     sourceId: Number(id),
                     operator: outboundInfo[0].operator,
+                    businessApprovedById,
+                    businessApprovedBy,
                     referenceType,
                     unitId: item.unit_id,
                     materialCode: materialLabel,
@@ -534,6 +609,8 @@ const updateOutboundStatus = async (req, res) => {
                       referenceType: 'outbound',
                       sourceId: Number(id),
                       operator: outboundInfo[0].operator,
+                      businessApprovedById,
+                      businessApprovedBy,
                       remark: `出库单号: ${outboundInfo[0].outbound_no}`,
                       sourceLineKey: `outbound:${id}:item:${item.id}`,
                       idempotencyKey: `${dynamicTransactionType}:${outboundInfo[0].outbound_no}:${item.material_id}:${locationId}:${issueQty}`,
@@ -542,9 +619,9 @@ const updateOutboundStatus = async (req, res) => {
                   );
                   stockMap.set(stockKey, stockResult.afterQuantity);
                 }
-                stockMap.set(stockKey, Math.max(0, currentStock - issueQty));
+                stockMap.set(stockKey, Math.max(0, physicalStock - issueQty));
               } else {
-                stockMap.set(stockKey, currentStock);
+                stockMap.set(stockKey, physicalStock);
               }
             }
           } catch (itemError) {

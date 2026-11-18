@@ -158,7 +158,7 @@ const pathToI18nKey = {
   '/finance/cost/ledger': 'menu.costLedger',
   '/finance/cost/profitability': 'menu.profitability',
   '/finance/cost/abc': 'menu.activityBasedCosting',
-  '/finance/cost/versions': 'menu.standardCost',
+  '/finance/cost/versions': 'menu.costVersions',
   '/finance/expenses': 'menu.expenses',
   '/finance/expenses/categories': 'menu.expenseCategories',
   '/finance/pricing': 'menu.productPricing',

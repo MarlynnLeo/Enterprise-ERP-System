@@ -15,6 +15,8 @@ import { isActionPermission } from '@/utils/permissionActions'
 import { clearMaterialRequestSession } from '@/utils/materialRequestSession'
 import { clearAiOperationSession } from '@/utils/aiOperationSession'
 import { clearInventoryCreateSession } from '@/utils/inventoryCreateSession'
+import { clearSessionStorageNamespace } from '@/utils/sessionStorageCleanup'
+import { disconnectSocket } from '@/composables/useSocket'
 
 // 存储键名
 const STORAGE_KEYS = {
@@ -194,6 +196,12 @@ export const useAuthStore = defineStore('auth', () => {
     clearMaterialRequestSession()
     clearAiOperationSession()
     clearInventoryCreateSession()
+    clearSessionStorageNamespace('erp:chat:session', 'erp:chat:pending:')
+    try {
+      disconnectSocket?.()
+    } catch {
+      // ignore
+    }
     getActivePinia()?._s.get('dictionary')?.clearSession?.()
 
     // 清除所有存储的认证数据

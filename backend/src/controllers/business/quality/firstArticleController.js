@@ -18,6 +18,7 @@ const {
   generateBatchNo,
   normalizeTaskBatchNo,
   promoteTaskToInProgress,
+  syncPlanStatus,
 } = require('../../../services/business/TaskLifecycleService');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
@@ -390,11 +391,17 @@ const firstArticleController = {
         [id]
       );
       const sourceTaskId = sources[0]?.task_id || sources[0]?.reference_id;
+      let sourceTaskLocked = false;
+      let lockedTaskPlanId = null;
       if (sourceTaskId) {
-        await connection.query(
-          'SELECT id FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        const [lockedTaskRows] = await connection.query(
+          'SELECT id, plan_id FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
           [sourceTaskId]
         );
+        sourceTaskLocked = true;
+        lockedTaskPlanId = Array.isArray(lockedTaskRows)
+          ? lockedTaskRows[0]?.plan_id || null
+          : null;
       }
 
       const [existingRows] = await connection.query(
@@ -588,6 +595,15 @@ const firstArticleController = {
       // 不合格或尚未允许继续的条件判定，都必须保持停产。
       if (!canContinue) {
         if (taskId) {
+          if (!sourceTaskLocked) {
+            const [taskPlanRows] = await connection.query(
+              'SELECT id, plan_id FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+              [taskId]
+            );
+            lockedTaskPlanId = Array.isArray(taskPlanRows)
+              ? taskPlanRows[0]?.plan_id || null
+              : null;
+          }
           await connection.query(
             `
               UPDATE production_tasks
@@ -598,6 +614,9 @@ const firstArticleController = {
             `,
             [taskId]
           );
+          if (lockedTaskPlanId && typeof syncPlanStatus === 'function') {
+            await syncPlanStatus(lockedTaskPlanId, connection);
+          }
           logger.info(`首检不合格，已暂停生产任务 ID: ${inspection.task_id}`);
         }
       }

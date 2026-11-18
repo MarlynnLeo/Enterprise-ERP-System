@@ -252,7 +252,7 @@
           <el-descriptions-item label="生产订单号">{{ currentDetail.orderNumber }}</el-descriptions-item>
           <el-descriptions-item label="产品名称">{{ currentDetail.productName }}</el-descriptions-item>
           <el-descriptions-item label="生产数量">{{ currentDetail.quantity }}</el-descriptions-item>
-          <el-descriptions-item label="完工日期">{{ currentDetail.completion_date }}</el-descriptions-item>
+          <el-descriptions-item label="完工日期">{{ currentDetail.completionDate ?? currentDetail.completion_date ?? '-' }}</el-descriptions-item>
         </el-descriptions>
 
         <el-divider>成本对比</el-divider>
@@ -297,8 +297,9 @@ import { ref, reactive, onMounted, computed, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Download } from '@element-plus/icons-vue';
 import { financeApi } from '@/api';
-import { buildApiUrl } from '@/config/app';
-import { formatLocalMonth } from '@/utils/format';
+import { downloadBlobResponse } from '@/utils/blobDownload';
+import { formatLocalDate, formatLocalMonth } from '@/utils/format';
+import { getApiErrorMessage } from '@/utils/errorHandler';
 import { formatCurrency } from '@/utils/helpers/formatters';
 import { parsePaginatedData, parseResponseData } from '@/utils/responseParser'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
@@ -519,19 +520,18 @@ const resetSearch = () => {
 
 // 导出成本差异
 const exportVariance = async () => {
+  if (exporting.value) return;
   exporting.value = true;
   try {
-    const params = new URLSearchParams();
-    if (searchForm.varianceType) params.append('varianceType', searchForm.varianceType);
+    const params = {};
+    if (searchForm.varianceType) params.varianceType = searchForm.varianceType;
 
-    // 直接下载文件
-    const query = params.toString();
-    const url = buildApiUrl(`/finance/cost/export/variance${query ? `?${query}` : ''}`);
-    window.open(url, '_blank');
-    ElMessage.success('导出已开始，请查看下载文件');
+    const response = await financeApi.cost.exportVariance(params);
+    downloadBlobResponse(response, `成本差异分析_${formatLocalDate(new Date())}.xlsx`);
+    ElMessage.success('导出成功');
   } catch (error) {
     console.error('导出失败:', error);
-    ElMessage.error('导出失败');
+    ElMessage.error(getApiErrorMessage(error, '导出失败'));
   } finally {
     exporting.value = false;
   }

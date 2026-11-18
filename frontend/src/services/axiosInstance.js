@@ -172,6 +172,67 @@ export const fastApi = axios.create({
     retryDelay: API_CONFIG.fastRetryDelayMs,
     withCredentials: true  // ✅ 重要：允许发送Cookie
 });
+const isBlobLike = (value) =>
+    Boolean(
+        value &&
+        typeof value === 'object' &&
+        ((typeof Blob !== 'undefined' && value instanceof Blob) ||
+            Object.prototype.toString.call(value) === '[object Blob]' ||
+            (typeof value.size === 'number' &&
+                typeof value.type === 'string' &&
+                typeof value.slice === 'function'))
+    );
+
+const readBlobText = (blob) => {
+    if (typeof blob.text === 'function') return blob.text();
+    if (typeof FileReader !== 'undefined') {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result ?? ''));
+            reader.onerror = () => reject(reader.error || new Error('Failed to read blob'));
+            reader.readAsText(blob, 'utf-8');
+        });
+    }
+    if (typeof Response !== 'undefined') return new Response(blob).text();
+    return Promise.resolve('');
+};
+
+const decodeBlobResponseData = async (response, { isError = false } = {}) => {
+    const data = response?.data;
+    if (!isBlobLike(data)) return;
+
+    const headerType =
+        response?.headers?.['content-type'] ||
+        response?.headers?.get?.('content-type') ||
+        '';
+    const mimeType = String(data.type || headerType).toLowerCase();
+    const isJson = mimeType.includes('application/json');
+    const isHtmlError = isError && mimeType.includes('text/html');
+    if (!isJson && !isHtmlError) return;
+
+    try {
+        const text = await readBlobText(data);
+        if (!text) {
+            if (isError) response.data = {};
+            return;
+        }
+        try {
+            const parsed = JSON.parse(text);
+            if (parsed && typeof parsed === 'object') {
+                response.data = parsed;
+                return;
+            }
+        } catch {
+            // Non-JSON payload (e.g. HTML error page from reverse proxy)
+        }
+        if (isError) {
+            response.data = isHtmlError ? {} : { message: text.trim() };
+        }
+    } catch {
+        // Leave original Blob intact if stream cannot be read
+    }
+};
+
 const normalizeClientError = (error) => {
     const message = getApiErrorMessage(error, '操作失败');
     if (!message) return error;
@@ -252,6 +313,10 @@ const redirectToLoginOnce = () => {
     if (window.location.pathname.includes('/login')) return;
     if (authRedirectScheduled) return;
     authRedirectScheduled = true;
+    const resetTimer = setTimeout(() => {
+        authRedirectScheduled = false;
+    }, 3000);
+    resetTimer?.unref?.();
     // Soft navigate first; hard replace only as fallback after paint.
     try {
         window.location.replace('/login');
@@ -408,8 +473,12 @@ const setupInterceptors = (apiInstance) => {
         return Promise.reject(error);
     });
     apiInstance.interceptors.response.use(
-        (response) => {
+        async (response) => {
             assertRequestSession(response.config);
+            if (response.config?.responseType === 'blob') {
+                await decodeBlobResponseData(response);
+                assertRequestSession(response.config);
+            }
             // ✅ 统一解包 ResponseHandler 格式
             // 解包后 response.data 就是实际的业务数据
             // 前端代码统一使用 response.data 获取数据
@@ -417,11 +486,15 @@ const setupInterceptors = (apiInstance) => {
         },
         async (error) => {
             if (axios.isCancel(error)) return Promise.reject(error);
+            const originalRequest = error.config || {};
+            assertRequestSession(originalRequest);
+            if (originalRequest.responseType === 'blob' || isBlobLike(error.response?.data)) {
+                await decodeBlobResponseData(error.response, { isError: true });
+                assertRequestSession(originalRequest);
+            }
             // 非 2xx 响应不会经过 unwrapResponse，统一保留后端返回的中文提示，
             // 避免页面只能看到 Axios 技术错误或错误代码。
             normalizeClientError(error);
-            const originalRequest = error.config || {};
-            assertRequestSession(originalRequest);
             const requestUrl = String(originalRequest.url || '');
             const csrfErrorCode = error.response?.data?.errorCode || error.response?.data?.code;
             if (error.response?.status === 403 && isCredentialedApiRequest(originalRequest) && csrfErrorCode === 'INVALID_CSRF_TOKEN' && !originalRequest._csrfRetry) {
@@ -443,7 +516,11 @@ const setupInterceptors = (apiInstance) => {
                 originalRequest._retry = true;
                 if (sharedIsRefreshing) {
                     return new Promise((resolve, reject) => {
-                        sharedFailedQueue.push({ resolve, reject });
+                        sharedFailedQueue.push({
+                            resolve,
+                            reject,
+                            skipAuthRedirect: Boolean(originalRequest.skipAuthRedirect),
+                        });
                     }).then(() => {
                         return apiInstance(originalRequest);
                     });
@@ -460,6 +537,9 @@ const setupInterceptors = (apiInstance) => {
                     processRefreshQueue(null);
                     return apiInstance(originalRequest);
                 } catch (refreshError) {
+                    const hasRedirectableQueuedRequest = sharedFailedQueue.some(
+                        (queued) => !queued.skipAuthRedirect
+                    );
                     processRefreshQueue(refreshError);
                     assertRequestSession(originalRequest);
                     clearAllRequestCaches();
@@ -476,7 +556,7 @@ const setupInterceptors = (apiInstance) => {
                     // Route guards handle their own failed session probes with an
                     // in-app redirect. Other 401 responses retain a single hard
                     // fallback so we never stack dozens of location.replace calls.
-                    if (!originalRequest.skipAuthRedirect) {
+                    if (!originalRequest.skipAuthRedirect || hasRedirectableQueuedRequest) {
                         redirectToLoginOnce();
                     }
                     return Promise.reject(refreshError);

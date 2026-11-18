@@ -43,11 +43,38 @@ function requireNonEmptyString(value, message) {
   return value.trim();
 }
 
+const CALLBACK_MAX_CLOCK_SKEW_MS = 300 * 1000;
+const CALLBACK_REPLAY_TTL_MS = 10 * 60 * 1000;
+const CALLBACK_REPLAY_MAX_ENTRIES = 10000;
+
 class DingtalkService {
   constructor() {
     this.accessToken = null;
     this.tokenExpireTime = 0;
-    this.config = dingtalkConfig;
+    this._replayCache = new Map();
+    this._config = dingtalkConfig;
+  }
+
+  get config() {
+    return this._config;
+  }
+
+  set config(nextConfig) {
+    this._config = nextConfig;
+    this._replayCache.clear();
+  }
+
+  _pruneReplayCache(now = Date.now()) {
+    for (const [key, expiresAt] of this._replayCache.entries()) {
+      if (expiresAt <= now) {
+        this._replayCache.delete(key);
+      }
+    }
+    while (this._replayCache.size > CALLBACK_REPLAY_MAX_ENTRIES) {
+      const oldestKey = this._replayCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this._replayCache.delete(oldestKey);
+    }
   }
 
   /**
@@ -468,6 +495,25 @@ class DingtalkService {
     }
   }
 
+  async _resolveFallbackActorId() {
+    try {
+      const [rows] = await db.pool.execute(
+        `SELECT u.id
+           FROM users u
+           JOIN user_roles ur ON ur.user_id = u.id
+           JOIN roles r ON r.id = ur.role_id AND r.status = 1
+          WHERE u.status = 1 AND r.is_super_admin = 1
+          ORDER BY u.id ASC
+          LIMIT 1`
+      );
+      const adminId = Number(rows?.[0]?.id);
+      if (Number.isInteger(adminId) && adminId > 0) return adminId;
+    } catch {
+      /* fallback when role tables are mocked or unavailable */
+    }
+    return null;
+  }
+
   /**
    * 从钉钉同步审批到ERP
    * 拉取钉钉审批列表，导入到ERP费用表
@@ -480,6 +526,12 @@ class DingtalkService {
       if (instanceIds.length === 0) {
         return { imported: 0, skipped: 0, message: '没有找到审批记录' };
       }
+
+      const explicitUserId = Number(options.userId ?? options.operatorUserId);
+      const actorUserId =
+        Number.isInteger(explicitUserId) && explicitUserId > 0
+          ? explicitUserId
+          : await this._resolveFallbackActorId();
 
       let imported = 0;
       let skipped = 0;
@@ -581,10 +633,10 @@ class DingtalkService {
               categoryId,
               description,
               formData['期望交付日期'] || new Date().toISOString().split('T')[0],
-              1, // created_by 系统用户
-              1, // submitted_by 系统用户 (钉钉中的发起人)
+              actorUserId, // created_by（优先使用触发导入的认证用户ID，避免硬编码 1）
+              actorUserId, // submitted_by
               submittedAt,
-              status === 'approved' || status === 'rejected' ? 1 : null, // approved_by
+              status === 'approved' || status === 'rejected' ? actorUserId : null, // approved_by
               approvedAt,
               status === 'approved'
                 ? '钉钉审批通过'
@@ -666,9 +718,21 @@ class DingtalkService {
       ![signature, timestamp, nonce, encrypt].every(
         (value) => typeof value === 'string' && value.length > 0
       ) ||
-      !/^[a-f0-9]{40}$/i.test(signature)
+      !/^[a-f0-9]{40}$/i.test(signature) ||
+      !/^\d{10,13}$/.test(timestamp)
     ) {
       logger.warn('[Dingtalk] Callback signature parameters are incomplete');
+      return false;
+    }
+
+    const now = Date.now();
+    const parsedTimestamp = Number(timestamp);
+    const callbackTimestampMs = timestamp.length >= 13 ? parsedTimestamp : parsedTimestamp * 1000;
+    if (
+      !Number.isFinite(callbackTimestampMs) ||
+      Math.abs(now - callbackTimestampMs) > CALLBACK_MAX_CLOCK_SKEW_MS
+    ) {
+      logger.warn('[Dingtalk] Callback timestamp outside allowed skew window', { timestamp });
       return false;
     }
 
@@ -676,7 +740,18 @@ class DingtalkService {
     const str = arr.join('');
     const hash = crypto.createHash('sha1').update(str).digest('hex');
 
-    return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(signature, 'hex'));
+    if (!crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(signature, 'hex'))) {
+      return false;
+    }
+
+    this._pruneReplayCache(now);
+    const replayKey = `${timestamp}:${nonce}`;
+    if (this._replayCache.has(replayKey)) {
+      logger.warn('[Dingtalk] Replayed callback rejected', { timestamp, nonce });
+      return false;
+    }
+    this._replayCache.set(replayKey, now + CALLBACK_REPLAY_TTL_MS);
+    return true;
   }
 
   /**

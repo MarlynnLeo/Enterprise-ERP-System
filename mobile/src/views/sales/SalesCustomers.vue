@@ -10,10 +10,12 @@
             <span class="cust-name">{{ cust.name }}</span>
             <Tag v-if="cust.level" type="primary" size="medium">{{ cust.level }}</Tag>
           </div>
-          <div class="cust-meta">{{ cust.customerCode || '--' }}</div>
+          <div class="cust-meta">{{ cust.customerCode || cust.code || '--' }}</div>
           <div class="cust-meta">
-            <span v-if="cust.contact_person">联系人: {{ cust.contact_person }}</span>
-            <span v-if="cust.phone"> | {{ cust.phone }}</span>
+            <span v-if="cust.contactPerson || cust.contact">联系人: {{ cust.contactPerson || cust.contact }}</span>
+            <span v-if="cust.contactPhone || cust.phone">
+              {{ (cust.contactPerson || cust.contact) ? ' | ' : '' }}{{ cust.contactPhone || cust.phone }}
+            </span>
           </div>
           <div class="cust-meta" v-if="cust.address">{{ cust.address }}</div>
         </div>

@@ -78,22 +78,36 @@ const generateReturnNo = async (connection = null) => {
 };
 
 // 生成委外加工单号
-const generateProcessingNo = async () => {
-  const connection = await db.pool.getConnection();
+const generateProcessingNo = async (connection = null) => {
   try {
-    return await CodeGenerators.generateProcessingCode(connection);
-  } finally {
-    connection.release();
+    const conn = connection || (await db.pool.getConnection());
+    try {
+      return await CodeGenerators.generateProcessingCode(conn);
+    } finally {
+      if (!connection && conn) {
+        conn.release();
+      }
+    }
+  } catch (error) {
+    logger.error('生成委外加工单号失败:', error);
+    throw error;
   }
 };
 
 // 生成委外入库单号
-const generateProcessingReceiptNo = async () => {
-  const connection = await db.pool.getConnection();
+const generateProcessingReceiptNo = async (connection = null) => {
   try {
-    return await CodeGenerators.generateProcessingReceiptCode(connection);
-  } finally {
-    connection.release();
+    const conn = connection || (await db.pool.getConnection());
+    try {
+      return await CodeGenerators.generateProcessingReceiptCode(conn);
+    } finally {
+      if (!connection && conn) {
+        conn.release();
+      }
+    }
+  } catch (error) {
+    logger.error('生成委外入库单号失败:', error);
+    throw error;
   }
 };
 

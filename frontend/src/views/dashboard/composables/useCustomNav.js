@@ -1,7 +1,7 @@
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
 import { getMenuLabel } from '@/utils/menuLabels'
 import { getIconComponent } from '@/utils/menuIcons'
 import { MAX_CUSTOM_NAV_LIMIT, getModuleTheme } from './customNavConstants'

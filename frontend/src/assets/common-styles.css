@@ -166,15 +166,17 @@
 }
 
 .module-page .title-section h2 {
-  margin: 0 0 5px !important;
-  font-size: 20px !important;
+  margin: 0 0 4px !important;
+  font-size: 18px !important;
+  font-weight: 600 !important;
   color: var(--color-text-primary) !important;
   line-height: 1.3 !important;
+  letter-spacing: 0;
 }
 
 .module-page .subtitle {
   margin: 0 !important;
-  font-size: 14px !important;
+  font-size: 13px !important;
   color: var(--color-text-secondary) !important;
   line-height: 1.4 !important;
 }
@@ -189,6 +191,33 @@
 
 .module-page :is(.page-header-actions, .action-section, .tab-switch-header) > .el-button + .el-button {
   margin-left: 0 !important;
+}
+
+/* Unslop 单主色页头动作区：仅首个 primary 保持实心强调，其余辅助彩色按钮收敛为白底细描边次按钮 */
+.module-page :is(.page-header-actions, .action-section) :is(.el-button--success, .el-button--warning, .el-button--info):not(.is-link):not(.is-text):not(.is-disabled),
+.module-page :is(.page-header-actions, .action-section) > .el-button--primary ~ .el-button--primary:not(.is-link):not(.is-text):not(.is-disabled) {
+  --el-button-bg-color: var(--color-bg-base);
+  --el-button-border-color: var(--color-border-base);
+  --el-button-text-color: var(--color-text-regular);
+  --el-button-hover-bg-color: var(--color-bg-hover);
+  --el-button-hover-border-color: var(--color-border-darker, var(--color-border-base));
+  --el-button-hover-text-color: var(--color-text-primary);
+  --el-button-active-bg-color: var(--color-bg-section);
+  --el-button-active-border-color: var(--color-border-darker, var(--color-border-base));
+  --el-button-active-text-color: var(--color-text-primary);
+  --theme-button-image: none;
+  --theme-button-hover-image: none;
+}
+
+.module-page :is(.page-header-actions, .action-section) .el-button--danger:not(.is-link):not(.is-text):not(.is-disabled) {
+  --el-button-bg-color: var(--color-bg-base);
+  --el-button-border-color: color-mix(in srgb, var(--color-danger) 32%, var(--color-border-base));
+  --el-button-text-color: var(--color-danger-text, var(--color-danger));
+  --el-button-hover-bg-color: var(--color-danger-light);
+  --el-button-hover-border-color: var(--color-danger);
+  --el-button-hover-text-color: var(--color-danger-text, var(--color-danger));
+  --theme-button-image: none;
+  --theme-button-hover-image: none;
 }
 
 .module-page .search-form {
@@ -237,8 +266,9 @@
 
 .module-page .statistics-row .stat-value {
   font-size: 24px;
-  font-weight: 700;
-  margin-bottom: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 8px;
 }
 
 .module-page .statistics-row .stat-label {
@@ -633,16 +663,16 @@
   border-left: 1px solid var(--color-border-base);
 }
 
-/* ERP Command Bar Button Hierarchy (四级语义分层：核心流转实心强调、常规编辑浅色描边、审核琥珀、删除克制警示) */
+/* ERP Command Bar Button Hierarchy（Unslop 单主色克制分层：仅核心流转主按钮实心，常规编辑/审批收敛为中性细描边次按钮，删除采用克制红框） */
 :is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button:not(.is-link) {
-  height: 26px !important;
-  padding: 0 10px !important;
+  height: 28px !important;
+  padding: 0 12px !important;
   font-size: 12px !important;
   font-weight: 500 !important;
-  border-radius: var(--radius-sm, 4px) !important;
+  border-radius: var(--radius-sm, 6px) !important;
 }
 
-/* 1. Core Workflow Action (提交 / 提交审核 / 到货 / 确认): Crisp solid primary/emerald CTA */
+/* 1. Core Workflow Action (提交 / 提交审核 / 到货 / 确认): Crisp solid primary CTA without glow */
 :is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--success:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
   --el-button-bg-color: var(--color-primary);
   --el-button-border-color: var(--color-primary);
@@ -650,40 +680,39 @@
   --el-button-hover-bg-color: var(--color-primary-hover-fill, var(--color-primary-dark-2));
   --el-button-hover-border-color: var(--color-primary-hover-fill, var(--color-primary-dark-2));
   --el-button-hover-text-color: var(--color-on-primary);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-primary) 20%, transparent);
-}
-
-/* 2. Routine Record Edit Action (编辑): Soft primary tinted command button, solid on hover */
-:is(.module-page, .business-table) .journal-toolbar .business-table__actions .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
-  --el-button-bg-color: var(--color-primary-light-9);
-  --el-button-border-color: color-mix(in srgb, var(--color-primary) 36%, var(--color-border-base));
-  --el-button-text-color: var(--color-primary-text, var(--color-primary-dark-2));
-  --el-button-hover-bg-color: var(--color-primary);
-  --el-button-hover-border-color: var(--color-primary);
-  --el-button-hover-text-color: var(--color-on-primary);
   --theme-button-image: none;
+  --theme-button-hover-image: none;
+  box-shadow: none;
 }
 
-/* 3. Approval / Caution Action (审核 / 锁定): Soft amber command button, solid on hover */
-:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
-  --el-button-bg-color: var(--color-warning-light);
-  --el-button-border-color: color-mix(in srgb, var(--color-warning) 42%, var(--color-border-base));
-  --el-button-text-color: var(--color-warning-text, var(--color-warning-dark));
-  --el-button-hover-bg-color: var(--color-warning);
-  --el-button-hover-border-color: var(--color-warning);
-  --el-button-hover-text-color: var(--color-on-warning);
+/* 2. Routine Record Edit & Secondary Actions (编辑 / 审核 / 辅助操作): Quiet raised surface with hairline */
+:is(.module-page, .business-table) .journal-toolbar .business-table__actions .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled),
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled),
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--info:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled),
+:is(.module-page, .business-table) .journal-toolbar .batch-action-bar .el-button--primary ~ .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
+  --el-button-bg-color: var(--color-bg-base);
+  --el-button-border-color: var(--color-border-base);
+  --el-button-text-color: var(--color-text-regular);
+  --el-button-hover-bg-color: var(--color-bg-hover);
+  --el-button-hover-border-color: var(--color-border-darker, var(--color-border-base));
+  --el-button-hover-text-color: var(--color-text-primary);
+  --el-button-active-bg-color: var(--color-bg-section);
+  --el-button-active-border-color: var(--color-border-darker, var(--color-border-base));
+  --el-button-active-text-color: var(--color-text-primary);
   --theme-button-image: none;
+  --theme-button-hover-image: none;
 }
 
-/* 4. Destructive Action (删除 / 作废): Restrained outline danger command button, solid red on hover */
+/* 3. Destructive Action (删除 / 作废): Restrained outline danger secondary button */
 :is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--danger:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
   --el-button-bg-color: var(--color-bg-base);
-  --el-button-border-color: color-mix(in srgb, var(--color-danger) 34%, var(--color-border-base));
+  --el-button-border-color: color-mix(in srgb, var(--color-danger) 32%, var(--color-border-base));
   --el-button-text-color: var(--color-danger-text, var(--color-danger));
-  --el-button-hover-bg-color: var(--color-danger);
+  --el-button-hover-bg-color: var(--color-danger-light);
   --el-button-hover-border-color: var(--color-danger);
-  --el-button-hover-text-color: var(--color-on-danger);
+  --el-button-hover-text-color: var(--color-danger-text, var(--color-danger));
   --theme-button-image: none;
+  --theme-button-hover-image: none;
 }
 
 :is(.module-page, .business-table) .journal-heading strong {

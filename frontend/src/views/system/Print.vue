@@ -358,6 +358,7 @@
       <div class="preview-container">
         <iframe
           ref="previewIframe"
+          sandbox="allow-same-origin allow-modals"
           :srcdoc="safePreviewContent"
           @load="onPreviewFrameLoaded"
           class="chart-box-500"
@@ -418,6 +419,17 @@ const getPrintTokens = () => ({
   muted: getCssTokenValue('textSecondary')
 })
 
+const ALLOWED_ORIENTATIONS = new Set(['portrait', 'landscape'])
+const sanitizeMargin = (val, fallback = 10) => {
+  if (val === null || val === undefined || val === '') return fallback
+  const num = Number(val)
+  return Number.isFinite(num) && num >= 0 ? num : fallback
+}
+const sanitizeOrientation = (val) => {
+  const normalized = String(val || '').trim().toLowerCase()
+  return ALLOWED_ORIENTATIONS.has(normalized) ? normalized : 'portrait'
+}
+
 const templateMargins = computed({
   get() {
     return {
@@ -428,10 +440,10 @@ const templateMargins = computed({
     }
   },
   set(value) {
-    currentTemplate.margin_top = value.top
-    currentTemplate.margin_right = value.right
-    currentTemplate.margin_bottom = value.bottom
-    currentTemplate.margin_left = value.left
+    currentTemplate.margin_top = sanitizeMargin(value?.top, currentTemplate.margin_top ?? 10)
+    currentTemplate.margin_right = sanitizeMargin(value?.right, currentTemplate.margin_right ?? 10)
+    currentTemplate.margin_bottom = sanitizeMargin(value?.bottom, currentTemplate.margin_bottom ?? 10)
+    currentTemplate.margin_left = sanitizeMargin(value?.left, currentTemplate.margin_left ?? 10)
   }
 })
 
@@ -612,19 +624,14 @@ const openTemplateDialog = (row) => {
       content: row.content,
       template_type: row.template_type ?? row.templateType ?? '',
       paper_size: row.paper_size ?? row.paperSize ?? 'A4',
-      margin_top: row.margin_top ?? row.marginTop ?? 10,
-      margin_right: row.margin_right ?? row.marginRight ?? 10,
-      margin_bottom: row.margin_bottom ?? row.marginBottom ?? 10,
-      margin_left: row.margin_left ?? row.marginLeft ?? 10,
+      margin_top: sanitizeMargin(row.margin_top ?? row.marginTop, 10),
+      margin_right: sanitizeMargin(row.margin_right ?? row.marginRight, 10),
+      margin_bottom: sanitizeMargin(row.margin_bottom ?? row.marginBottom, 10),
+      margin_left: sanitizeMargin(row.margin_left ?? row.marginLeft, 10),
       is_default: Number(row.isDefault ?? row.is_default ?? 0),
       status: Number(row.status ?? 1),
-      orientation: row.orientation,
+      orientation: sanitizeOrientation(row.orientation),
     })
-
-    // 确保orientation值正确
-    if (!currentTemplate.orientation || !['portrait', 'landscape'].includes(currentTemplate.orientation)) {
-      currentTemplate.orientation = 'portrait'
-    }
   }
 
   // 重置编辑模式
@@ -642,7 +649,14 @@ const savePrintTemplate = async () => {
   try {
     const valid = await templateFormRef.value.validate().catch(() => false)
     if (!valid || disposed) return
-    const draft = { ...currentTemplate }
+    const draft = {
+      ...currentTemplate,
+      margin_top: sanitizeMargin(currentTemplate.margin_top, 10),
+      margin_right: sanitizeMargin(currentTemplate.margin_right, 10),
+      margin_bottom: sanitizeMargin(currentTemplate.margin_bottom, 10),
+      margin_left: sanitizeMargin(currentTemplate.margin_left, 10),
+      orientation: sanitizeOrientation(currentTemplate.orientation),
+    }
     if (draft.id) await printService.updatePrintTemplate(draft.id, draft)
     else await printService.createPrintTemplate(draft)
     if (disposed) return

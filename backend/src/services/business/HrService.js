@@ -5,14 +5,163 @@
  */
 
 const { pool } = require('../../config/db');
+const DataScopeService = require('../DataScopeService');
+const PermissionService = require('../PermissionService');
+const { PermissionUtils } = require('../../utils/authUtils');
 const { parsePagination, appendPaginationSQL } = require('../../utils/safePagination');
 
-function buildHrScopeClause() {
-  return { sql: '', params: [] };
+const { DATA_SCOPE } = DataScopeService;
+
+const SALARY_PERMISSION_CODES = ['hr:salary:view', 'hr:salary', 'finance:salary:approve'];
+const EMPLOYEE_SALARY_FIELDS = [
+  'base_salary',
+  'split_base_salary',
+  'position_allowance',
+  'housing_allowance',
+  'meal_allowance',
+  'overtime_rate',
+];
+
+function extractSyncScope(req) {
+  return req?.authzScope || req?.dataScope || null;
 }
 
-function scopeAllowsEmployee() {
-  return true;
+async function resolveHrRequestScope(req) {
+  if (!req) return null;
+  const existing = extractSyncScope(req);
+  if (existing) return existing;
+  const userId = req?.user?.id || req?.user?.userId || null;
+  if (!userId || typeof pool?.execute !== 'function') return null;
+  return DataScopeService.getRequestScope(req);
+}
+
+function buildHrScopeClauseFromScope(scope, employeeAlias = 'e') {
+  if (!scope || DataScopeService.isAllScope(scope)) {
+    return { sql: '', params: [] };
+  }
+
+  const scopeType = Number(scope.type);
+  const userId = Number(scope.userId || 0);
+  const deptIds = Array.isArray(scope.departmentIds)
+    ? scope.departmentIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0)
+    : [];
+  const singleDeptId = Number(scope.departmentId || 0);
+
+  if (scopeType === DATA_SCOPE.SELF) {
+    if (!userId) return { sql: ' AND 1 = 0', params: [] };
+    return { sql: ` AND ${employeeAlias}.user_id = ?`, params: [userId] };
+  }
+
+  const effectiveDeptIds =
+    deptIds.length > 0
+      ? deptIds
+      : Number.isFinite(singleDeptId) && singleDeptId > 0
+        ? [singleDeptId]
+        : [];
+
+  if (effectiveDeptIds.length > 0) {
+    const placeholders = effectiveDeptIds.map(() => '?').join(', ');
+    if (userId > 0) {
+      return {
+        sql: ` AND (${employeeAlias}.department_id IN (${placeholders}) OR ${employeeAlias}.user_id = ?)`,
+        params: [...effectiveDeptIds, userId],
+      };
+    }
+    return {
+      sql: ` AND ${employeeAlias}.department_id IN (${placeholders})`,
+      params: [...effectiveDeptIds],
+    };
+  }
+
+  if (userId > 0) {
+    return { sql: ` AND ${employeeAlias}.user_id = ?`, params: [userId] };
+  }
+
+  return { sql: ' AND 1 = 0', params: [] };
+}
+
+function buildHrScopeClause(req, employeeAlias = 'e') {
+  const scope = extractSyncScope(req);
+  if (!scope) {
+    return { sql: '', params: [] };
+  }
+  return buildHrScopeClauseFromScope(scope, employeeAlias);
+}
+
+function scopeAllowsEmployee(scope, employee) {
+  if (!employee) return false;
+  if (!scope || DataScopeService.isAllScope(scope)) return true;
+
+  const scopeType = Number(scope.type);
+  const userId = Number(scope.userId || 0);
+  const empUserId = Number(employee.user_id || 0);
+  const empDeptId = Number(employee.department_id || 0);
+
+  if (userId > 0 && empUserId === userId) {
+    return true;
+  }
+  if (scopeType === DATA_SCOPE.SELF) {
+    return false;
+  }
+
+  const deptIds = Array.isArray(scope.departmentIds)
+    ? scope.departmentIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0)
+    : [];
+  const singleDeptId = Number(scope.departmentId || 0);
+  const effectiveDeptIds =
+    deptIds.length > 0
+      ? deptIds
+      : Number.isFinite(singleDeptId) && singleDeptId > 0
+        ? [singleDeptId]
+        : [];
+
+  return empDeptId > 0 && effectiveDeptIds.includes(empDeptId);
+}
+
+async function resolveRequesterPermissions(req) {
+  if (!req) return [];
+  if (Array.isArray(req.userPermissions)) return req.userPermissions;
+  if (Array.isArray(req.user?.permissions)) return req.user.permissions;
+  if (
+    req.user?.is_super_admin === 1 ||
+    req.user?.is_super_admin === true ||
+    req.user?.isSuperAdmin === true ||
+    req.user?.role === 'admin'
+  ) {
+    return ['*'];
+  }
+  const userId = req.user?.id || req.user?.userId || null;
+  if (userId && typeof pool?.execute === 'function') {
+    const perms = await PermissionService.getUserPermissions(userId);
+    req.userPermissions = perms;
+    return perms;
+  }
+  return [];
+}
+
+function maskIdCard(idCard) {
+  if (idCard === null || idCard === undefined || idCard === '') return idCard;
+  const raw = String(idCard).trim();
+  if (!raw) return raw;
+  if (raw.length <= 4) return '*'.repeat(raw.length);
+  if (raw.length <= 8) {
+    return `${raw.slice(0, 2)}${'*'.repeat(Math.max(2, raw.length - 4))}${raw.slice(-2)}`;
+  }
+  return `${raw.slice(0, 4)}${'*'.repeat(raw.length - 8)}${raw.slice(-4)}`;
+}
+
+function sanitizeEmployeeRow(row, { canViewSalary = false, unmaskIdCard = false } = {}) {
+  if (!row || typeof row !== 'object') return row;
+  const sanitized = { ...row };
+  if (!canViewSalary) {
+    for (const field of EMPLOYEE_SALARY_FIELDS) {
+      delete sanitized[field];
+    }
+  }
+  if (!unmaskIdCard && sanitized.id_card !== undefined) {
+    sanitized.id_card = maskIdCard(sanitized.id_card);
+  }
+  return sanitized;
 }
 
 // ========== W-03: 工作流表名白名单映射 ==========
@@ -61,12 +210,55 @@ class HrService {
   static getEmployeeScopeClause(req, employeeAlias = 'e') {
     return buildHrScopeClause(req, employeeAlias);
   }
+  static async resolveEmployeeScopeClause(req, employeeAlias = 'e') {
+    const scope = await resolveHrRequestScope(req);
+    return buildHrScopeClauseFromScope(scope, employeeAlias);
+  }
   static async assertEmployeeAccess(req, employeeId, connection = pool) {
     const [[employee]] = await connection.query(
       'SELECT id, user_id, department_id FROM hr_employees WHERE id = ? LIMIT 1',
       [employeeId]
     );
-    return Boolean(employee && scopeAllowsEmployee(req, employee));
+    if (!employee) return false;
+    const scope = await resolveHrRequestScope(req);
+    return scopeAllowsEmployee(scope, employee);
+  }
+
+  static async assertAttendancePeriodWritable(period, executor = pool) {
+    if (!period || !/^\d{4}-\d{2}$/.test(String(period))) return;
+    const [yearStr, monthStr] = String(period).split('-');
+    const fiscalYear = Number(yearStr);
+    const monthNum = Number(monthStr);
+    const periodStartDate = `${period}-01`;
+
+    const [periodRows] = await executor.query(
+      `SELECT id, period_name, is_closed, is_locked
+       FROM gl_periods
+       WHERE period_name = ?
+          OR (fiscal_year = ? AND MONTH(start_date) = ?)
+          OR (? BETWEEN start_date AND end_date)
+       LIMIT 1`,
+      [period, fiscalYear, monthNum, periodStartDate]
+    );
+    const glPeriod = Array.isArray(periodRows) ? periodRows[0] : null;
+    if (glPeriod && (Number(glPeriod.is_closed) === 1 || Number(glPeriod.is_locked) === 1)) {
+      const err = new Error(`考勤周期 ${period} 对应的会计期间已关账或锁定，禁止覆盖考勤数据`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const [salaryRows] = await executor.query(
+      `SELECT COUNT(*) AS approved_count
+       FROM hr_salary_records
+       WHERE period = ? AND status = 'approved'`,
+      [period]
+    );
+    const approvedCount = Number(Array.isArray(salaryRows) ? salaryRows[0]?.approved_count : 0);
+    if (approvedCount > 0) {
+      const err = new Error(`考勤周期 ${period} 已存在已审核确认的工资单，禁止覆盖考勤数据`);
+      err.statusCode = 400;
+      throw err;
+    }
   }
   // ========== W-03: 安全获取工作流表名 ==========
   /**
@@ -124,7 +316,7 @@ class HrService {
     const pagination = parsePagination(page, rawPageSize, { defaultPageSize: 20 });
     const conditions = ['1=1'];
     const params = [];
-    const scopeClause = buildHrScopeClause(req, 'e');
+    const scopeClause = await this.resolveEmployeeScopeClause(req, 'e');
     if (scopeClause.sql) conditions.push(scopeClause.sql.replace(/^\s*AND\s*/, ''));
     params.push(...scopeClause.params);
 
@@ -156,7 +348,19 @@ class HrService {
     );
 
     const [rows] = await pool.query(listSql, params);
-    return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
+    const permissions = await resolveRequesterPermissions(req);
+    const canViewSalary = PermissionUtils.hasAnyPermission(permissions, SALARY_PERMISSION_CODES);
+    const unmaskIdCard =
+      (req?.query?.unmaskIdCard === 'true' || req?.query?.unmask_id_card === 'true') &&
+      PermissionUtils.hasAnyPermission(permissions, [
+        'hr:employee:edit',
+        ...SALARY_PERMISSION_CODES,
+      ]);
+    const safeRows = (rows || []).map((row) =>
+      sanitizeEmployeeRow(row, { canViewSalary, unmaskIdCard })
+    );
+
+    return { rows: safeRows, total, page: pagination.page, pageSize: pagination.pageSize };
   }
 
   // ========== 考勤管理 ==========
@@ -176,7 +380,7 @@ class HrService {
     req,
   }) {
     const pagination = parsePagination(page, rawPageSize, { defaultPageSize: 50 });
-    const scopeClause = buildHrScopeClause(req, 'e');
+    const scopeClause = await this.resolveEmployeeScopeClause(req, 'e');
     const params = [period, ...scopeClause.params];
     let where = `a.period = ?${scopeClause.sql}`;
     if (employeeId) {
@@ -221,7 +425,7 @@ class HrService {
    * @returns {Promise<Array>}
    */
   static async getSalaryRecords({ period, req }) {
-    const scopeClause = buildHrScopeClause(req, 'e');
+    const scopeClause = await this.resolveEmployeeScopeClause(req, 'e');
     let sql = `SELECT ${SALARY_COLUMNS}, e.name AS employee_name, e.employee_no,
        COALESCE(NULLIF(TRIM(calculator.real_name), ''), calculator.username) AS calculated_by_name,
        COALESCE(NULLIF(TRIM(approver.real_name), ''), approver.username) AS approved_by_name

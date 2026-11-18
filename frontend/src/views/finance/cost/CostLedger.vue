@@ -185,11 +185,11 @@
           <el-descriptions-item label="任务编号">{{ drilldownData.task?.code }}</el-descriptions-item>
           <el-descriptions-item label="产品">{{ drilldownData.task?.productName }}</el-descriptions-item>
           <el-descriptions-item label="数量">{{ drilldownData.task?.quantity }}</el-descriptions-item>
-          <el-descriptions-item label="成本中心">{{ drilldownData.task?.cost_center_name || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="成本中心">{{ drilldownData.task?.costCenterName ?? drilldownData.task?.cost_center_name ?? '-' }}</el-descriptions-item>
           <el-descriptions-item label="总成本">
-            <span class="text-primary font-weight-700">{{ formatCurrency(drilldownData.task?.actual_cost) }}</span>
+            <span class="text-primary font-weight-700">{{ formatCurrency(drilldownData.task?.actualCost ?? drilldownData.task?.actual_cost) }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="单位成本">{{ formatCurrency(drilldownData.task?.unit_cost) }}</el-descriptions-item>
+          <el-descriptions-item label="单位成本">{{ formatCurrency(drilldownData.task?.unitCost ?? drilldownData.task?.unit_cost) }}</el-descriptions-item>
         </el-descriptions>
 
         <!-- 材料消耗明细 -->
@@ -259,7 +259,9 @@ import { ref, reactive, onMounted, computed, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Download } from '@element-plus/icons-vue';
 import { baseDataApi, financeApi } from '@/api';
-import { buildApiUrl } from '@/config/app';
+import { downloadBlobResponse } from '@/utils/blobDownload';
+import { formatLocalDate } from '@/utils/format';
+import { getApiErrorMessage } from '@/utils/errorHandler';
 import { formatCurrency } from '@/utils/helpers/formatters';
 import { parseListData, parseResponseData } from '@/utils/responseParser';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
@@ -459,24 +461,23 @@ const resetFilters = () => {
 
 // 导出成本明细
 const exportLedger = async () => {
+  if (exporting.value) return;
   exporting.value = true;
   try {
-    const params = new URLSearchParams();
+    const params = {};
     if (dateRange.value && dateRange.value.length === 2) {
-      params.append('startDate', dateRange.value[0]);
-      params.append('endDate', dateRange.value[1]);
+      params.startDate = dateRange.value[0];
+      params.endDate = dateRange.value[1];
     }
-    if (filters.costCenterId) params.append('costCenterId', filters.costCenterId);
-    if (filters.productId) params.append('productId', filters.productId);
+    if (filters.costCenterId) params.costCenterId = filters.costCenterId;
+    if (filters.productId) params.productId = filters.productId;
 
-    // 直接下载文件
-    const query = params.toString();
-    const url = buildApiUrl(`/finance/cost/export/ledger${query ? `?${query}` : ''}`);
-    window.open(url, '_blank');
-    ElMessage.success('导出已开始，请查看下载文件');
+    const response = await financeApi.cost.exportLedger(params);
+    downloadBlobResponse(response, `成本台账明细_${formatLocalDate(new Date())}.xlsx`);
+    ElMessage.success('导出成功');
   } catch (error) {
     console.error('导出失败:', error);
-    ElMessage.error('导出失败');
+    ElMessage.error(getApiErrorMessage(error, '导出失败'));
   } finally {
     exporting.value = false;
   }

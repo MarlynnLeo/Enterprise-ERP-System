@@ -22,6 +22,7 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { formatLocalDate } from '@/utils/format'
 
 /**
  * @returns {{ exportLoading: Ref<boolean>, exportToExcel: Function }}
@@ -87,7 +88,7 @@ export function useExportExcel() {
 
       const link = document.createElement('a')
       link.href = URL.createObjectURL(blob)
-      link.download = `${filename}_${new Date().toISOString().slice(0, 10)}.xlsx`
+      link.download = `${filename}_${formatLocalDate(new Date())}.xlsx`
       link.click()
       URL.revokeObjectURL(link.href)
 

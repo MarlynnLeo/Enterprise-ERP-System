@@ -13,7 +13,14 @@ const template = () => ({
   code: 'WF-AUDIT',
   name: '审批',
   business_type: 'purchase_order',
-  nodes: [{ node_name: '审核', node_type: 'approval', approver_type: 'self' }],
+  nodes: [
+    {
+      node_name: '审核',
+      node_type: 'approval',
+      approver_type: 'role',
+      approver_ids: ['purchase_manager'],
+    },
+  ],
 });
 const startInput = () => ({ business_type: 'purchase_order', business_id: 42, initiator_id: 9 });
 const operations = [

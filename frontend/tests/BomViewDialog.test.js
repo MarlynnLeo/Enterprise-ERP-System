@@ -7,6 +7,12 @@ vi.mock('element-plus', () => ({
   ElImageViewer: { template: '<div />' },
   ElMessage: { error: vi.fn() }
 }))
+vi.mock('element-plus/es/components/image-viewer/index', () => ({
+  ElImageViewer: { template: '<div />' }
+}))
+vi.mock('element-plus/es/components/message/index', () => ({
+  ElMessage: { error: vi.fn() }
+}))
 
 vi.mock('@element-plus/icons-vue', async importOriginal => ({
   ...await importOriginal(),

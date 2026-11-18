@@ -79,7 +79,8 @@ const apController = {
    */
   getInvoices: async (req, res) => {
     try {
-      const { page = 1, limit = 20 } = req.query;
+      const page = req.query.page ?? 1;
+      const limit = req.query.limit ?? req.query.pageSize ?? 20;
 
       // 参数验证
       const numPage = parseInt(page, 10);
@@ -145,6 +146,13 @@ const apController = {
 
       if (!invoice) {
         return ResponseHandler.error(res, '未找到指定的发票', 'NOT_FOUND', 404);
+      }
+
+      try {
+        invoice.payments = (await apModel.getInvoicePayments(invoiceId)) || [];
+      } catch (fetchErr) {
+        logger.warn('获取应付发票付款记录失败:', fetchErr);
+        invoice.payments = invoice.payments || [];
       }
 
       return ResponseHandler.success(res, invoice, '获取发票成功');
@@ -883,7 +891,7 @@ const apController = {
             COALESCE(SUM(i.balance_amount), 0) AS balance
           FROM suppliers s
           LEFT JOIN ap_invoices i ON s.id = i.supplier_id
-            AND i.status IN ('已确认', '部分付款')
+            AND i.status IN ('已确认', '部分付款', '已逾期')
           WHERE s.id = ?
           GROUP BY s.id, s.name, s.contact_person, s.contact_phone, s.email, currencyCode
         `,
@@ -911,7 +919,7 @@ const apController = {
             DATEDIFF(CURDATE(), due_date) AS overdueDays
           FROM ap_invoices
           WHERE supplier_id = ? AND balance_amount > 0
-            AND status IN ('已确认', '部分付款')
+            AND status IN ('已确认', '部分付款', '已逾期')
           ORDER BY due_date ASC
         `,
           [supplierId]
@@ -957,75 +965,128 @@ const apController = {
    */
   getPayablesAging: async (req, res) => {
     try {
-      const { reportDate, supplierName } = req.query;
+      const { reportDate, supplierName, supplierType } = req.query;
       const asOf = toLocalDateString(reportDate || currentDateString());
       const connection = await db.pool.getConnection();
 
       try {
         let whereClause = '';
-        const params = [asOf, asOf, asOf, asOf, asOf];
+        const params = [asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf];
 
+        if (supplierType) {
+          whereClause += ' AND s.category = ?';
+          params.push(supplierType);
+        }
         if (supplierName) {
           whereClause += ' AND s.name LIKE ?';
           params.push(`%${supplierName}%`);
         }
 
-        const [payables] = await connection.execute(
-          `
+        const buildAgingSql = (useSettlementHistory) => `
           SELECT
             s.id AS supplierId,
             s.name AS supplierName,
-            COALESCE(SUM(i.balance_amount), 0) AS totalAmount,
+            COALESCE(NULLIF(TRIM(s.category), ''), '供应商') AS supplierType,
+            COUNT(DISTINCT inv.currency_code) AS currencyCount,
+            MAX(inv.currency_code) AS singleCurrencyCode,
+            COALESCE(SUM(inv.base_balance), 0) AS totalAmount,
             COALESCE(SUM(CASE
-              WHEN DATEDIFF(?, i.due_date) <= 0 THEN i.balance_amount
+              WHEN DATEDIFF(?, inv.due_date) <= 0 THEN inv.base_balance
               ELSE 0
             END), 0) AS currentAmount,
             COALESCE(SUM(CASE
-              WHEN DATEDIFF(?, i.due_date) BETWEEN 1 AND 30 THEN i.balance_amount
+              WHEN DATEDIFF(?, inv.due_date) BETWEEN 1 AND 30 THEN inv.base_balance
               ELSE 0
             END), 0) AS within30Days,
             COALESCE(SUM(CASE
-              WHEN DATEDIFF(?, i.due_date) BETWEEN 31 AND 60 THEN i.balance_amount
+              WHEN DATEDIFF(?, inv.due_date) BETWEEN 31 AND 60 THEN inv.base_balance
               ELSE 0
             END), 0) AS within60Days,
             COALESCE(SUM(CASE
-              WHEN DATEDIFF(?, i.due_date) BETWEEN 61 AND 90 THEN i.balance_amount
+              WHEN DATEDIFF(?, inv.due_date) BETWEEN 61 AND 90 THEN inv.base_balance
               ELSE 0
             END), 0) AS within90Days,
             COALESCE(SUM(CASE
-              WHEN DATEDIFF(?, i.due_date) > 90 THEN i.balance_amount
+              WHEN DATEDIFF(?, inv.due_date) > 90 THEN inv.base_balance
               ELSE 0
             END), 0) AS over90Days,
+            ${
+              useSettlementHistory
+                ? `(
+              SELECT SUBSTR(CAST(MAX(p_lp.payment_date) AS CHAR), 1, 10)
+                FROM ap_payments p_lp
+               WHERE p_lp.supplier_id = s.id
+                 AND p_lp.payment_date <= ?
+                 AND (COALESCE(p_lp.status, 'normal') <> 'void' OR DATE(p_lp.voided_at) > ?)
+            )`
+                : 'NULL'
+            } AS lastPaymentDate,
             s.contact_person AS contactPerson,
             s.contact_phone AS contactPhone
           FROM
             suppliers s
-          LEFT JOIN
-            ap_invoices i ON s.id = i.supplier_id
-            AND i.status NOT IN ('已付款', '已取消', '草稿', 'void', '作废', 'cancelled')
+          LEFT JOIN (
+            SELECT
+              i.id,
+              i.supplier_id,
+              i.due_date,
+              UPPER(COALESCE(NULLIF(TRIM(i.currency_code), ''), 'CNY')) AS currency_code,
+              ROUND(
+                (
+                  ${
+                    useSettlementHistory
+                      ? `i.total_amount - COALESCE((
+                    SELECT SUM(pi.amount + COALESCE(pi.discount_amount, 0))
+                      FROM ap_payment_items pi
+                      JOIN ap_payments p ON p.id = pi.payment_id
+                     WHERE pi.invoice_id = i.id
+                       AND p.payment_date <= ?
+                       AND (COALESCE(p.status, 'normal') <> 'void' OR DATE(p.voided_at) > ?)
+                  ), 0)`
+                      : 'i.balance_amount'
+                  }
+                ) * CASE
+                  WHEN UPPER(COALESCE(NULLIF(TRIM(i.currency_code), ''), 'CNY')) = 'CNY' THEN 1
+                  ELSE COALESCE(i.exchange_rate, 1)
+                END,
+                2
+              ) AS base_balance
+            FROM ap_invoices i
+            WHERE i.invoice_date <= ?
+              AND i.status NOT IN ('已取消', '草稿', 'void', '作废', 'cancelled')
+          ) inv ON s.id = inv.supplier_id AND ABS(inv.base_balance) > 0.005
           WHERE
             s.status = 1 ${whereClause}
           GROUP BY
-            s.id, s.name, s.contact_person, s.contact_phone
+            s.id, s.name, s.category, s.contact_person, s.contact_phone
           HAVING
-            totalAmount > 0
+            ABS(totalAmount) > 0.005
           ORDER BY
             totalAmount DESC
-        `,
-          params
-        );
+        `;
+        let payables;
+        try {
+          [payables] = await connection.execute(buildAgingSql(true), params);
+        } catch (sqlErr) {
+          if (!/no such table:\s*ap_payment/i.test(String(sqlErr?.message || ''))) throw sqlErr;
+          const fallbackParams = [asOf, asOf, asOf, asOf, asOf, asOf, ...params.slice(10)];
+          [payables] = await connection.execute(buildAgingSql(false), fallbackParams);
+        }
 
         const formattedData = payables.map((item) => ({
           supplierId: item.supplierId,
           supplierName: item.supplierName,
-          supplierType: '供应商',
+          supplierType: item.supplierType || '供应商',
+          currencyCode: Number(item.currencyCount || 0) > 1 ? 'CNY' : item.singleCurrencyCode || 'CNY',
+          hasMixedCurrencies: Number(item.currencyCount || 0) > 1,
+          amountBasis: 'CNY',
           totalAmount: parseFloat(item.totalAmount || 0),
           currentAmount: parseFloat(item.currentAmount || 0),
           within30Days: parseFloat(item.within30Days || 0),
           within60Days: parseFloat(item.within60Days || 0),
           within90Days: parseFloat(item.within90Days || 0),
           over90Days: parseFloat(item.over90Days || 0),
-          lastPaymentDate: null,
+          lastPaymentDate: item.lastPaymentDate || null,
           contactPerson: item.contactPerson,
           contactPhone: item.contactPhone,
         }));
@@ -1035,6 +1096,8 @@ const apController = {
           {
             data: formattedData,
             reportDate: asOf,
+            hasMixedCurrencies: formattedData.some((row) => row.hasMixedCurrencies),
+            amountBasis: 'CNY',
           },
           '获取应付账款账龄分析成功'
         );
@@ -1053,75 +1116,182 @@ const apController = {
   getPayablesAgingById: async (req, res) => {
     try {
       const supplierId = req.params.id;
+      const asOf = toLocalDateString(req.query?.reportDate || currentDateString());
 
       // 从数据库获取指定供应商的账龄分析
       const connection = await db.pool.getConnection();
 
       try {
-        // 查询供应商账龄数据（字段名与AR对齐）
-        const [aging] = await connection.execute(
-          `
+        // 查询供应商截至 asOf 的账龄数据（字段名与AR对齐）
+        const buildByIdSql = (useSettlementHistory) => `
           SELECT
             s.id AS supplierId,
             s.name AS supplierName,
+            COALESCE(NULLIF(TRIM(s.category), ''), '供应商') AS supplierType,
             s.contact_person AS contactPerson,
             s.contact_phone AS contactPhone,
-            COALESCE(SUM(i.balance_amount), 0) AS totalAmount,
+            COUNT(DISTINCT inv.currency_code) AS currencyCount,
+            COALESCE(SUM(inv.base_balance), 0) AS totalAmount,
             COALESCE(SUM(CASE
-              WHEN DATEDIFF(CURDATE(), i.due_date) <= 0 THEN i.balance_amount
+              WHEN DATEDIFF(?, inv.due_date) <= 0 THEN inv.base_balance
               ELSE 0
             END), 0) AS currentAmount,
             COALESCE(SUM(CASE
-              WHEN DATEDIFF(CURDATE(), i.due_date) BETWEEN 1 AND 30 THEN i.balance_amount
+              WHEN DATEDIFF(?, inv.due_date) BETWEEN 1 AND 30 THEN inv.base_balance
               ELSE 0
             END), 0) AS within30Days,
             COALESCE(SUM(CASE
-              WHEN DATEDIFF(CURDATE(), i.due_date) BETWEEN 31 AND 60 THEN i.balance_amount
+              WHEN DATEDIFF(?, inv.due_date) BETWEEN 31 AND 60 THEN inv.base_balance
               ELSE 0
             END), 0) AS within60Days,
             COALESCE(SUM(CASE
-              WHEN DATEDIFF(CURDATE(), i.due_date) BETWEEN 61 AND 90 THEN i.balance_amount
+              WHEN DATEDIFF(?, inv.due_date) BETWEEN 61 AND 90 THEN inv.base_balance
               ELSE 0
             END), 0) AS within90Days,
             COALESCE(SUM(CASE
-              WHEN DATEDIFF(CURDATE(), i.due_date) > 90 THEN i.balance_amount
+              WHEN DATEDIFF(?, inv.due_date) > 90 THEN inv.base_balance
               ELSE 0
             END), 0) AS over90Days,
-            MAX(i.invoice_date) AS lastInvoiceDate,
-            COUNT(i.id) AS invoiceCount
+            MAX(inv.invoice_date) AS lastInvoiceDate,
+            COUNT(inv.id) AS invoiceCount
           FROM suppliers s
-          LEFT JOIN ap_invoices i ON s.id = i.supplier_id
-            AND i.status NOT IN ('已付款', '已取消', '草稿', 'void')
+          LEFT JOIN (
+            SELECT
+              i.id,
+              i.supplier_id,
+              i.invoice_date,
+              i.due_date,
+              UPPER(COALESCE(NULLIF(TRIM(i.currency_code), ''), 'CNY')) AS currency_code,
+              ROUND(
+                (
+                  ${
+                    useSettlementHistory
+                      ? `i.total_amount - COALESCE((
+                    SELECT SUM(pi.amount + COALESCE(pi.discount_amount, 0))
+                      FROM ap_payment_items pi
+                      JOIN ap_payments p ON p.id = pi.payment_id
+                     WHERE pi.invoice_id = i.id
+                       AND p.payment_date <= ?
+                       AND (COALESCE(p.status, 'normal') <> 'void' OR DATE(p.voided_at) > ?)
+                  ), 0)`
+                      : 'i.balance_amount'
+                  }
+                ) * CASE
+                  WHEN UPPER(COALESCE(NULLIF(TRIM(i.currency_code), ''), 'CNY')) = 'CNY' THEN 1
+                  ELSE COALESCE(i.exchange_rate, 1)
+                END,
+                2
+              ) AS base_balance
+            FROM ap_invoices i
+            WHERE i.invoice_date <= ?
+              AND i.status NOT IN ('已取消', '草稿', 'void', '作废', 'cancelled')
+          ) inv ON s.id = inv.supplier_id AND ABS(inv.base_balance) > 0.005
           WHERE s.id = ? AND s.status = 1
-          GROUP BY s.id, s.name, s.contact_person, s.contact_phone
-        `,
-          [supplierId]
-        );
+          GROUP BY s.id, s.name, s.category, s.contact_person, s.contact_phone
+        `;
+        let aging;
+        try {
+          [aging] = await connection.execute(buildByIdSql(true), [
+            asOf,
+            asOf,
+            asOf,
+            asOf,
+            asOf,
+            asOf,
+            asOf,
+            asOf,
+            supplierId,
+          ]);
+        } catch (sqlErr) {
+          if (!/no such table:\s*ap_payment/i.test(String(sqlErr?.message || ''))) throw sqlErr;
+          [aging] = await connection.execute(buildByIdSql(false), [
+            asOf,
+            asOf,
+            asOf,
+            asOf,
+            asOf,
+            asOf,
+            supplierId,
+          ]);
+        }
 
         if (aging.length === 0) {
           return ResponseHandler.error(res, '供应商不存在或无应付款数据', 'NOT_FOUND', 404);
         }
 
-        // 获取该供应商的未付清发票明细
-        const [invoices] = await connection.execute(
-          `
+        // 获取该供应商截至 asOf 的未付清有效发票明细（排除草稿与已取消）
+        const buildInvoicesSql = (useSettlementHistory) => `
           SELECT
-            id,
-            invoice_number AS invoiceNumber,
-            invoice_date AS invoiceDate,
-            due_date AS dueDate,
-            total_amount AS totalAmount,
-            paid_amount AS paidAmount,
-            balance_amount AS balance,
-            status,
-            DATEDIFF(CURDATE(), due_date) AS overdueDays
-          FROM ap_invoices
-          WHERE supplier_id = ? AND balance_amount > 0
-          ORDER BY due_date ASC
-          LIMIT 20
-        `,
-          [supplierId]
-        );
+            t.id,
+            t.invoiceNumber,
+            t.invoiceDate,
+            t.dueDate,
+            t.totalAmount,
+            t.paidAmount,
+            t.balance,
+            t.currencyCode,
+            t.exchangeRate,
+            t.status,
+            t.overdueDays
+          FROM (
+            SELECT
+              i.id,
+              i.invoice_number AS invoiceNumber,
+              i.invoice_date AS invoiceDate,
+              i.due_date AS dueDate,
+              i.total_amount AS totalAmount,
+              ${
+                useSettlementHistory
+                  ? `COALESCE((
+                SELECT SUM(pi.amount + COALESCE(pi.discount_amount, 0))
+                  FROM ap_payment_items pi
+                  JOIN ap_payments p ON p.id = pi.payment_id
+                 WHERE pi.invoice_id = i.id
+                   AND p.payment_date <= ?
+                   AND (COALESCE(p.status, 'normal') <> 'void' OR DATE(p.voided_at) > ?)
+              ), 0)`
+                  : 'COALESCE(i.paid_amount, 0)'
+              } AS paidAmount,
+              ${
+                useSettlementHistory
+                  ? `i.total_amount - COALESCE((
+                SELECT SUM(pi.amount + COALESCE(pi.discount_amount, 0))
+                  FROM ap_payment_items pi
+                  JOIN ap_payments p ON p.id = pi.payment_id
+                 WHERE pi.invoice_id = i.id
+                   AND p.payment_date <= ?
+                   AND (COALESCE(p.status, 'normal') <> 'void' OR DATE(p.voided_at) > ?)
+              ), 0)`
+                  : 'COALESCE(i.balance_amount, 0)'
+              } AS balance,
+              UPPER(COALESCE(NULLIF(TRIM(i.currency_code), ''), 'CNY')) AS currencyCode,
+              i.exchange_rate AS exchangeRate,
+              i.status,
+              DATEDIFF(?, i.due_date) AS overdueDays
+            FROM ap_invoices i
+            WHERE i.supplier_id = ?
+              AND i.invoice_date <= ?
+              AND i.status NOT IN ('已取消', '草稿', 'void', '作废', 'cancelled')
+          ) t
+          WHERE ABS(t.balance) > 0.005
+          ORDER BY t.dueDate ASC
+          LIMIT 100
+        `;
+        let invoices;
+        try {
+          [invoices] = await connection.execute(buildInvoicesSql(true), [
+            asOf,
+            asOf,
+            asOf,
+            asOf,
+            asOf,
+            supplierId,
+            asOf,
+          ]);
+        } catch (sqlErr) {
+          if (!/no such table:\s*ap_payment/i.test(String(sqlErr?.message || ''))) throw sqlErr;
+          [invoices] = await connection.execute(buildInvoicesSql(false), [asOf, supplierId, asOf]);
+        }
 
         // 格式化返回数据（字段名与AR对齐）
         const result = {
@@ -1129,7 +1299,10 @@ const apController = {
           supplierName: aging[0].supplierName,
           contactPerson: aging[0].contactPerson,
           contactPhone: aging[0].contactPhone,
-          supplierType: '供应商',
+          supplierType: aging[0].supplierType || '供应商',
+          reportDate: asOf,
+          hasMixedCurrencies: Number(aging[0].currencyCount || 0) > 1,
+          amountBasis: 'CNY',
           totalAmount: parseFloat(aging[0].totalAmount || 0),
           currentAmount: parseFloat(aging[0].currentAmount || 0),
           within30Days: parseFloat(aging[0].within30Days || 0),
@@ -1146,6 +1319,8 @@ const apController = {
             totalAmount: parseFloat(inv.totalAmount || 0),
             paidAmount: parseFloat(inv.paidAmount || 0),
             balance: parseFloat(inv.balance || 0),
+            currencyCode: inv.currencyCode || 'CNY',
+            exchangeRate: inv.exchangeRate == null ? null : Number(inv.exchangeRate),
             status: inv.status,
             overdueDays: parseInt(inv.overdueDays || 0),
             isOverdue: parseInt(inv.overdueDays || 0) > 0,

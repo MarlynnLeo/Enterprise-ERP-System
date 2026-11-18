@@ -140,8 +140,8 @@ export const inventoryApi = {
     return api.get(`/inventory/check/${id}`)
   },
 
-  createCheck(data) {
-    return api.post('/inventory/check', data)
+  createCheck(data, idempotencyKey, options) {
+    return createDocument('/inventory/check', data, idempotencyKey, options)
   },
 
   updateCheck(id, data) {
@@ -214,8 +214,8 @@ export const inventoryApi = {
   },
 
   // 获取物料列表
-  getAllMaterials() {
-    return api.get('/base-data/materials')
+  getAllMaterials(params) {
+    return api.get('/base-data/materials', { params })
   },
 
   // 获取物料列表（支持参数）

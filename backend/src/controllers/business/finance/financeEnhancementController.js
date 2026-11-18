@@ -10,6 +10,7 @@ const { logger } = require('../../../utils/logger');
 
 const ManualVoucherService = require('../../../services/finance/ManualVoucherService');
 const PeriodEndService = require('../../../services/business/PeriodEndService');
+const MonthEndAccrualService = require('../../../services/finance/MonthEndAccrualService');
 const CostAccountingService = require('../../../services/business/CostAccountingService');
 const AdvancedReportsService = require('../../../services/utils/AdvancedReportsService');
 const db = require('../../../config/db');
@@ -455,8 +456,31 @@ class FinanceEnhancementController {
     try {
       const ThreeWayMatchService = require('../../../services/finance/ThreeWayMatchService');
       const id = safeParseId(req.params.id);
+      const roles = Array.isArray(req.user?.roles) ? req.user.roles : [];
+      const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+      const isSuperAdmin =
+        req.user?.is_super_admin === true ||
+        req.user?.isSuperAdmin === true ||
+        roles.some((r) =>
+          ['super_admin', 'admin'].includes(String(r?.code || r || '').toLowerCase())
+        );
+      const canForceVariance =
+        isSuperAdmin ||
+        roles.some((r) =>
+          ['finance_manager', 'finance_director', 'cfo'].includes(
+            String(r?.code || r || '').toLowerCase()
+          )
+        ) ||
+        permissions.some((p) =>
+          ['finance:ap:approve', 'finance:match:force', 'finance:ap:match_force', '*'].includes(
+            String(p?.code || p || '')
+          )
+        );
       const data = await ThreeWayMatchService.confirm(id, req.user?.id, {
         forceVariance: req.body?.forceVariance === true || req.body?.force === true,
+        isSuperAdmin,
+        canForceVariance,
+        varianceReason: req.body?.varianceReason || req.body?.reason || req.body?.remark || '',
       });
       return ResponseHandler.success(res, data, '三单匹配已确认');
     } catch (error) {
@@ -581,6 +605,159 @@ class FinanceEnhancementController {
   }
 
   /**
+   * 反年度结转
+   */
+  static async reverseYearEndTransfer(req, res) {
+    try {
+      const yearData = { ...req.body, reversed_by: getRequestActorLabel(req) };
+      const result = await PeriodEndService.reverseYearEndTransfer(yearData);
+      ResponseHandler.success(res, result, '反年度结转完成');
+    } catch (error) {
+      return respondServiceError(res, error, '反年度结转失败');
+    }
+  }
+
+  // ==================== 外资/制造业月末专项自动化向导 ====================
+
+  static async getMonthEndWizardsStatus(req, res) {
+    try {
+      const result = await MonthEndAccrualService.getMonthEndWizardsStatus(req.params.periodId);
+      return ResponseHandler.success(res, result, '获取月末专项向导状态成功');
+    } catch (error) {
+      return respondServiceError(res, error, '获取月末专项向导状态失败');
+    }
+  }
+
+  static async previewFxRevaluation(req, res) {
+    try {
+      const result = await MonthEndAccrualService.previewFxRevaluation({
+        periodId: req.body?.periodId,
+        rates: req.body?.rates || {},
+        foreignOverrides: req.body?.foreignOverrides || {},
+      });
+      return ResponseHandler.success(res, result, '期末外币调汇测算成功');
+    } catch (error) {
+      return respondServiceError(res, error, '期末外币调汇测算失败');
+    }
+  }
+
+  static async executeFxRevaluation(req, res) {
+    try {
+      const result = await MonthEndAccrualService.executeFxRevaluation({
+        periodId: req.body?.periodId,
+        rates: req.body?.rates || {},
+        foreignOverrides: req.body?.foreignOverrides || {},
+        userId: req.user?.id,
+      });
+      return ResponseHandler.success(res, result, result.message || '期末外币调汇完成');
+    } catch (error) {
+      return respondServiceError(res, error, '执行期末外币调汇失败');
+    }
+  }
+
+  static async reverseFxRevaluation(req, res) {
+    try {
+      const result = await MonthEndAccrualService.reverseWizard({
+        periodId: req.body?.periodId,
+        wizardKey: 'fx',
+        reason: req.body?.reason,
+        userId: req.user?.id,
+      });
+      return ResponseHandler.success(res, result, result.message || '已冲回期末外币调汇');
+    } catch (error) {
+      return respondServiceError(res, error, '冲回期末外币调汇失败');
+    }
+  }
+
+  static async previewVatSurcharges(req, res) {
+    try {
+      const result = await MonthEndAccrualService.previewVatAndSurcharges({
+        periodId: req.body?.periodId,
+        unpaidVatAmount: req.body?.unpaidVatAmount,
+        exportOffsetAmount: req.body?.exportOffsetAmount,
+        cityTaxRate: req.body?.cityTaxRate,
+        eduSurchargeRate: req.body?.eduSurchargeRate,
+        localEduSurchargeRate: req.body?.localEduSurchargeRate,
+        halfReduction: req.body?.halfReduction,
+      });
+      return ResponseHandler.success(res, result, '增值税及附加税计提测算成功');
+    } catch (error) {
+      return respondServiceError(res, error, '增值税及附加税计提测算失败');
+    }
+  }
+
+  static async executeVatSurcharges(req, res) {
+    try {
+      const result = await MonthEndAccrualService.executeVatAndSurcharges({
+        periodId: req.body?.periodId,
+        unpaidVatAmount: req.body?.unpaidVatAmount,
+        exportOffsetAmount: req.body?.exportOffsetAmount,
+        cityTaxRate: req.body?.cityTaxRate,
+        eduSurchargeRate: req.body?.eduSurchargeRate,
+        localEduSurchargeRate: req.body?.localEduSurchargeRate,
+        halfReduction: req.body?.halfReduction,
+        userId: req.user?.id,
+      });
+      return ResponseHandler.success(res, result, result.message || '增值税及附加税计提完成');
+    } catch (error) {
+      return respondServiceError(res, error, '执行增值税及附加税计提失败');
+    }
+  }
+
+  static async reverseVatSurcharges(req, res) {
+    try {
+      const result = await MonthEndAccrualService.reverseWizard({
+        periodId: req.body?.periodId,
+        wizardKey: 'vat',
+        reason: req.body?.reason,
+        userId: req.user?.id,
+      });
+      return ResponseHandler.success(res, result, result.message || '已冲回增值税及附加税计提');
+    } catch (error) {
+      return respondServiceError(res, error, '冲回增值税及附加税计提失败');
+    }
+  }
+
+  static async previewBadDebtProvision(req, res) {
+    try {
+      const result = await MonthEndAccrualService.previewBadDebtProvision({
+        periodId: req.body?.periodId,
+        rates: req.body?.rates || {},
+      });
+      return ResponseHandler.success(res, result, '应收坏账准备计提测算成功');
+    } catch (error) {
+      return respondServiceError(res, error, '应收坏账准备计提测算失败');
+    }
+  }
+
+  static async executeBadDebtProvision(req, res) {
+    try {
+      const result = await MonthEndAccrualService.executeBadDebtProvision({
+        periodId: req.body?.periodId,
+        rates: req.body?.rates || {},
+        userId: req.user?.id,
+      });
+      return ResponseHandler.success(res, result, result.message || '坏账准备计提完成');
+    } catch (error) {
+      return respondServiceError(res, error, '执行坏账准备计提失败');
+    }
+  }
+
+  static async reverseBadDebtProvision(req, res) {
+    try {
+      const result = await MonthEndAccrualService.reverseWizard({
+        periodId: req.body?.periodId,
+        wizardKey: 'badDebt',
+        reason: req.body?.reason,
+        userId: req.user?.id,
+      });
+      return ResponseHandler.success(res, result, result.message || '已冲回坏账准备计提');
+    } catch (error) {
+      return respondServiceError(res, error, '冲回坏账准备计提失败');
+    }
+  }
+
+  /**
    * 获取自动化任务执行历史
    */
   static async getAutomationHistory(req, res) {
@@ -607,7 +784,9 @@ class FinanceEnhancementController {
         WHERE ol.operation IN (
           'depreciation', 'period_close', 'period_end',
           'year_end_transfer', 'year_end_freeze', 'year_end_execute',
-          'production_cost'
+          'production_cost',
+          'fx_revaluation', 'vat_surcharge_accrual', 'bad_debt_provision',
+          'fx_wizard_reverse', 'vat_wizard_reverse', 'badDebt_wizard_reverse'
         )
         ORDER BY ol.created_at DESC
         LIMIT ${pageSizeNum} OFFSET ${offset}
@@ -619,7 +798,9 @@ class FinanceEnhancementController {
         WHERE operation IN (
           'depreciation', 'period_close', 'period_end',
           'year_end_transfer', 'year_end_freeze', 'year_end_execute',
-          'production_cost'
+          'production_cost',
+          'fx_revaluation', 'vat_surcharge_accrual', 'bad_debt_provision',
+          'fx_wizard_reverse', 'vat_wizard_reverse', 'badDebt_wizard_reverse'
         )
       `);
 
@@ -632,6 +813,12 @@ class FinanceEnhancementController {
         year_end_freeze: 'inventoryYearFreeze',
         year_end_execute: 'inventoryYearEnd',
         production_cost: 'production',
+        fx_revaluation: 'fxRevaluation',
+        fx_wizard_reverse: 'fxRevaluation',
+        vat_surcharge_accrual: 'vatSurcharges',
+        vat_wizard_reverse: 'vatSurcharges',
+        bad_debt_provision: 'badDebtProvision',
+        badDebt_wizard_reverse: 'badDebtProvision',
       };
 
       const history = rows.map((row) => {
@@ -646,6 +833,8 @@ class FinanceEnhancementController {
         let periodDisplay = row.operation;
         if (requestData.period) {
           periodDisplay = requestData.period;
+        } else if (requestData.periodName) {
+          periodDisplay = requestData.periodName;
         } else if (requestData.year) {
           periodDisplay = `${requestData.year}年度`;
         } else if (requestData.taskCode) {

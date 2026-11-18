@@ -9,7 +9,10 @@ jest.mock('../../src/services/DataScopeService', () => ({ attachRequestScope: je
 jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
-jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMutationOperationService', () => ({
+  execute: jest.fn(),
+  prepare: jest.fn(),
+}));
 // This suite exercises model/candidate recovery around an isolated business
 // boundary. Real routing and writers are exercised by the universal SQL suite.
 jest.mock('../../src/services/ai/AIMaterialCreationRouter', () => ({
@@ -177,7 +180,7 @@ const summarize = (options, includeReview = true) => {
 const run = (userPrompt = PROMPT) =>
   Agent.run({ userPrompt, request, requestId: 'k25-reference-recovery-test' });
 const expectNoWriteAfterFailure = (response) => {
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
   expect(entries(response).some(({ result }) => result.executed === true)).toBe(false);
   expect(response.reply).not.toContain('FAKE-NEW-999');
 };
@@ -214,7 +217,7 @@ beforeEach(() => {
       pagination: { total: 2, page: 1, pageSize: 8 },
     });
   });
-  mutations.execute.mockImplementation(async () => {
+  mutations.prepare.mockImplementation(async () => {
     mutationAttempts += 1;
     events.push(mutationAttempts === 1 ? 'initial-clone' : 'recovered-clone');
     if (mutationAttempts === 1) throw ambiguity();
@@ -252,8 +255,8 @@ test('a direct rollback-safe voltage tie returns real BOM candidates to the conf
     'recovered-clone',
     'summary-model',
   ]);
-  expect(mutations.execute).toHaveBeenCalledTimes(2);
-  const [name, args, context] = mutations.execute.mock.calls[1];
+  expect(mutations.prepare).toHaveBeenCalledTimes(2);
+  const [name, args, context] = mutations.prepare.mock.calls[1];
   expect(name).toBe(TOOL);
   expect(args).toEqual({ newSpecs: NEW_SPECS, sourceProductKeyword: SOURCE_CODE });
   expect(context.cloneReferenceHint).toEqual({
@@ -320,8 +323,8 @@ test('a query-then-clone failure uses the same bounded recovery and replaces onl
   ]);
   expect(client.createChatCompletion).toHaveBeenCalledTimes(4);
   expect(selectionCalls()).toHaveLength(1);
-  expect(mutations.execute).toHaveBeenCalledTimes(2);
-  expect(mutations.execute.mock.calls[1][2].cloneReferenceHint).toEqual({
+  expect(mutations.prepare).toHaveBeenCalledTimes(2);
+  expect(mutations.prepare.mock.calls[1][2].cloneReferenceHint).toEqual({
     sourceId: 7002,
     bomId: 3791,
     sourceSpecs: 'K25-17W 380VAC',
@@ -416,7 +419,7 @@ test.each([
   async (_label, mutate) => {
     const rows = candidates();
     mutate(rows);
-    mutations.execute.mockRejectedValue(
+    mutations.prepare.mockRejectedValue(
       ambiguity({
         extra: {
           candidates: rows.map(({ id, code, name, specs }) => ({ id, code, name, specs })),
@@ -473,7 +476,7 @@ test.each([
       }),
   ],
 ])('recovery does not replan %s', async (_label, createError) => {
-  mutations.execute.mockRejectedValue(createError());
+  mutations.prepare.mockRejectedValue(createError());
   const response = await run();
 
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
@@ -486,7 +489,7 @@ test('an explicit user reference remains authoritative and does not start candid
 
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
   expect(selectionCalls()).toHaveLength(0);
-  expect(mutations.execute.mock.calls[0][1].sourceProductKeyword).toBe('TEST-K25-220');
+  expect(mutations.prepare.mock.calls[0][1].sourceProductKeyword).toBe('TEST-K25-220');
   expectNoWriteAfterFailure(response);
 });
 
@@ -510,30 +513,30 @@ test('a missing initial model tool plan never triggers a local clone or recovery
 
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
   expect(selectionCalls()).toHaveLength(0);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.reply).not.toContain('FAKE-NEW-999');
   expect(entries(response).some(({ result }) => result.executed === true)).toBe(false);
 });
 
 test('a normal successful clone keeps the original planning-write-summary call count', async () => {
-  mutations.execute.mockResolvedValue(receipt(false));
+  mutations.prepare.mockResolvedValue(receipt(false));
   const response = await run();
 
   expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
   expect(selectionCalls()).toHaveLength(0);
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][2].cloneReferenceHint).toBeUndefined();
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][2].cloneReferenceHint).toBeUndefined();
   expect(entries(response)[0].result).toMatchObject({ success: true, executed: true });
   expectSharedDeadline();
 });
 
 test('a second ambiguity ends recovery instead of starting another model-selection loop', async () => {
-  mutations.execute.mockRejectedValue(ambiguity());
+  mutations.prepare.mockRejectedValue(ambiguity());
   const response = await run();
 
   expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
   expect(selectionCalls()).toHaveLength(1);
-  expect(mutations.execute).toHaveBeenCalledTimes(2);
+  expect(mutations.prepare).toHaveBeenCalledTimes(2);
   expect(entries(response).some(({ result }) => result.executed === true)).toBe(false);
   expectSharedDeadline();
 });
@@ -545,7 +548,7 @@ test('a summary that omits the unverified voltage review falls back to the commi
   });
   const response = await run();
 
-  expect(mutations.execute).toHaveBeenCalledTimes(2);
+  expect(mutations.prepare).toHaveBeenCalledTimes(2);
   expect(response.reply).toContain(REVIEW_MESSAGE);
   expect(entries(response)[0].result.data.specificationReview.message).toBe(REVIEW_MESSAGE);
 });

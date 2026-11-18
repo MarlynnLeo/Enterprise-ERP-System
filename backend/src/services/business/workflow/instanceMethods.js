@@ -68,7 +68,13 @@ module.exports = {
     try {
       if (ownsConnection) await conn.beginTransaction();
 
-      await this._assertBusinessReadyForWorkflow(conn, businessType, businessId, initiatorId);
+      const readiness = await this._assertBusinessReadyForWorkflow(
+        conn,
+        businessType,
+        businessId,
+        initiatorId
+      );
+      const ownerId = readiness?.ownerId ?? null;
 
       const [[existingInstance]] = await conn.query(
         `SELECT id, status
@@ -148,7 +154,8 @@ module.exports = {
             firstApprovalNodeId,
             currentTplNode,
             initiatorId,
-            instanceId
+            instanceId,
+            { ownerId, businessType, businessId }
           );
         }
       }
@@ -224,9 +231,16 @@ module.exports = {
         err.errorCode = 'FORBIDDEN';
         throw err;
       }
+      const ownerId = await this._getBusinessOwnerId(
+        conn,
+        instLock.business_type,
+        instLock.business_id
+      );
+      const excludedSelfIds = new Set(
+        [Number(instLock.initiator_id), ownerId].filter((id) => Number.isInteger(id) && id > 0)
+      );
       if (
-        !isSuperAdmin &&
-        Number(instLock.initiator_id) === Number(approver_id) &&
+        excludedSelfIds.has(Number(approver_id)) &&
         !node.allow_self_approval &&
         node.approver_type !== 'self'
       ) {
@@ -372,7 +386,12 @@ module.exports = {
                 nextNode.id,
                 tplNode,
                 instLock.initiator_id,
-                Number(instance_id)
+                Number(instance_id),
+                {
+                  ownerId,
+                  businessType: instLock.business_type,
+                  businessId: instLock.business_id,
+                }
               );
             }
           }

@@ -3,6 +3,7 @@
 const {
   FileUploadConfig,
   FileValidator,
+  FilenameGenerator,
 } = require('../../src/middleware/unifiedFileUpload');
 
 const attachmentConfig = new FileUploadConfig({
@@ -75,5 +76,25 @@ describe('unified upload policy', () => {
 
     expect(rar.isValid).toBe(true);
     expect(fake.isValid).toBe(false);
+  });
+
+  test.each([
+    'archive.zip',
+    'archive.rar',
+    'archive.7z',
+    'document.doc',
+    'sheet.xls',
+    'document.docx',
+    'sheet.xlsx',
+  ])('blocks text/plain MIME spoofing for binary extension %s', async (name) => {
+    const spoofed = await FileValidator.validateMagicAfterUpload(
+      file(name, 'text/plain', Buffer.from('plain text masquerading as binary', 'utf8'))
+    );
+    expect(spoofed.isValid).toBe(false);
+  });
+
+  test('generates filenames with 16-byte (32 hex chars) random entropy', () => {
+    const generated = FilenameGenerator.generate('report.pdf');
+    expect(generated).toMatch(/^file_\d+_[a-f0-9]{32}\.pdf$/);
   });
 });

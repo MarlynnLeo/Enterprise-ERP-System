@@ -44,8 +44,6 @@ const inheritedFields = [
   'drawing_no',
   'color_code',
   'location_detail',
-  'price',
-  'cost_price',
   'tax_rate',
   'location_name',
   'status',
@@ -336,9 +334,8 @@ describe('real SQL standalone component attributes and reference selection', () 
       );
       expect(result.data).toMatchObject({
         safetyStock: source.safety_stock,
-        bomAction: Number(source.material_source_id) === 2
-          ? '创建采购物料档案，无需BOM'
-          : '创建物料档案',
+        bomAction:
+          Number(source.material_source_id) === 2 ? '创建采购物料档案，无需BOM' : '创建物料档案',
         referenceMaterial: { code: family.code, specs: family.model },
         inspectionMethod: '测试全检',
         supplier: '测试供应商',
@@ -503,7 +500,6 @@ describe('real SQL standalone component attributes and reference selection', () 
   });
 
   test.each([
-    ['price', -1],
     ['safety_stock', -1],
     ['tax_rate', 13],
   ])('invalid inherited %s value %s is rejected rather than saved', async (field, value) => {
@@ -511,6 +507,23 @@ describe('real SQL standalone component attributes and reference selection', () 
     await expect(
       resolveMaterialCreation({ specs: 'PVC-CAP BF01' }, connection)
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
+
+  test('never silently copies price or cost_price on spec-change creation or without price update permission, and rejects unauthorized explicit price input', async () => {
+    sandbox.database
+      .prepare('UPDATE materials SET price = 88.5, cost_price = 42.3 WHERE id = 101')
+      .run();
+    const specChanged = await resolveMaterialCreation({ specs: 'PVC-CAP BF01' }, connection, {
+      context: { user: { id: 7 }, userPermissions: ['*'] },
+    });
+    expect(specChanged.materialDefinition.referenceAttributes).not.toHaveProperty('price');
+    expect(specChanged.materialDefinition.referenceAttributes).not.toHaveProperty('cost_price');
+
+    await expect(
+      resolveMaterialCreation({ specs: 'PVC-CAP BF02', price: 99 }, connection, {
+        context: { user: { id: 7 }, userPermissions: ['basedata:materials:create'] },
+      })
+    ).rejects.toMatchObject({ statusCode: 403, code: 'PRICE_PERMISSION_REQUIRED' });
   });
 
   test('unknown material columns and sensitive user fields are excluded from inherited definitions', async () => {

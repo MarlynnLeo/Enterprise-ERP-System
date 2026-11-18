@@ -34,6 +34,7 @@
   import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
   import { NavBar, CellGroup, Cell, Field, Button, Popup, Search, Empty, showToast } from 'vant'
   import { useRouter } from 'vue-router'
+  import dayjs from 'dayjs'
   import { equipmentApi } from '@/api'
   import { collectApiPages } from '@/utils/apiHelper'
   import { useAuthStore } from '@/stores/auth'
@@ -93,7 +94,7 @@
     const id = selectedEquipment.value.id
     const payload = {
       failureType: form.value.failureType.trim(),
-      failureDate: new Date().toISOString(),
+      failureDate: dayjs().format('YYYY-MM-DD HH:mm:ss'),
       description: form.value.description.trim(),
       reportedBy: reporterName.value,
       repairStatus: 'reported'

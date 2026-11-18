@@ -14,7 +14,10 @@ vi.mock('@/api/user', () => ({
     updateProfile: vi.fn(),
   },
 }));
-vi.mock('@/services/axiosInstance', () => ({ resetCsrfToken: vi.fn() }));
+vi.mock('@/services/axiosInstance', () => ({
+  resetCsrfToken: vi.fn(),
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
+}));
 
 const deferred = () => {
   let resolve, reject;
@@ -256,5 +259,33 @@ describe('desktop authentication session isolation', () => {
     oldPermissions.resolve({ data: ['*'] });
     expect(await staleRead).toBe(false);
     expect(auth.permissions).toEqual(['sales:orders:view']);
+  });
+
+  test('clearClientSession resets permissionStore, financeStore, and dictionaryStore memory caches', async () => {
+    const { usePermissionStore } = await import('@/stores/permissionStore');
+    const { useFinanceStore } = await import('@/stores/finance');
+    const { useDictionaryStore } = await import('@/stores/dictionary');
+
+    const permStore = usePermissionStore();
+    const financeStore = useFinanceStore();
+    const dictStore = useDictionaryStore();
+
+    permStore.roleList = [{ id: 1, name: '管理员' }];
+    permStore.menuTree = [{ id: 10, name: '系统管理' }];
+    financeStore.isLoaded = true;
+    financeStore.taxConfig.defaultVatRate = 99;
+    dictStore.isLoaded = true;
+    dictStore.types = [{ code: 'OLD_DICT' }];
+    dictStore.groups = { GROUP_A: [{ code: 'A1', name: '旧账号字典' }] };
+
+    auth.clearClientSession();
+
+    expect(permStore.roleList).toEqual([]);
+    expect(permStore.menuTree).toEqual([]);
+    expect(financeStore.isLoaded).toBe(false);
+    expect(financeStore.taxConfig.defaultVatRate).not.toBe(99);
+    expect(dictStore.isLoaded).toBe(false);
+    expect(dictStore.types).toEqual([]);
+    expect(dictStore.groups).toEqual({});
   });
 });

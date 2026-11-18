@@ -62,10 +62,10 @@ function inlineFormat(escapedText) {
     .replace(/\*(.*?)\*/g, '<em>$1</em>')
     .replace(/~~(.*?)~~/g, '<del>$1</del>')
 
-  // 3. 安全链接解析：只有合法安全协议才渲染为 a 标签（区分站内路由与外部链接）
+  // 3. 安全链接解析：只有合法安全协议且不含代码占位符才渲染为 a 标签（区分站内路由与外部链接）
   processed = processed.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (fullMatch, linkText, url) => {
     const rawUrl = url.trim()
-    if (isSafeUrl(rawUrl)) {
+    if (!/__MD_INLINE_CODE_\d+__/.test(rawUrl) && isSafeUrl(rawUrl)) {
       const isInternal = rawUrl.startsWith('/') && !rawUrl.startsWith('//')
       if (isInternal) {
         return `<a href="${rawUrl}" data-internal-route="true" class="md-link md-internal-link">${linkText}</a>`
@@ -75,9 +75,9 @@ function inlineFormat(escapedText) {
     return fullMatch
   })
 
-  // 4. 还原行内代码
+  // 4. 还原行内代码（使用函数回调防止 $ 特殊替换符破坏内容）
   for (let idx = 0; idx < codeTokens.length; idx++) {
-    processed = processed.replace(`__MD_INLINE_CODE_${idx}__`, codeTokens[idx])
+    processed = processed.replace(`__MD_INLINE_CODE_${idx}__`, () => codeTokens[idx])
   }
 
   return processed

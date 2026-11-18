@@ -8,6 +8,7 @@ const { MARKET_PRICE_CONFIG } = require('../../config/metalPriceConfig');
 const PublicMarketDataService = require('../../services/external/PublicMarketDataService');
 
 const STALE_MS = 15 * 60 * 1000;
+const REFRESH_COOLDOWN_MS = 60 * 1000;
 const roundPrice = (value) => parseFloat(Number(value).toFixed(2));
 
 const calculateChange = (oldPrice, newPrice) => {
@@ -295,27 +296,77 @@ const isMetalSnapshotStale = () => {
 };
 
 let metalRefreshPromise = null;
+let lastForceRefreshAt = 0;
+
+const getLatestExternalUpdateTimestamp = () => {
+  const realStamps = Object.values(metalPricesData)
+    .filter(
+      (item) =>
+        item &&
+        item.source &&
+        item.source !== 'CONFIGURED_REFERENCE' &&
+        item.source !== 'STALE_OR_REFERENCE'
+    )
+    .map((item) => new Date(item.lastUpdate).getTime())
+    .filter((value) => Number.isFinite(value));
+  return realStamps.length > 0 ? Math.max(...realStamps) : 0;
+};
+
+const getRefreshCooldownRemainingMs = () => {
+  const now = Date.now();
+  const latestAnchor = Math.max(lastForceRefreshAt, getLatestExternalUpdateTimestamp());
+  if (!latestAnchor) return 0;
+  const elapsed = now - latestAnchor;
+  return elapsed >= 0 && elapsed < REFRESH_COOLDOWN_MS ? REFRESH_COOLDOWN_MS - elapsed : 0;
+};
+
 const ensureFreshMetalPrices = async ({ force = false } = {}) => {
   if (metalRefreshPromise) return metalRefreshPromise;
-  if (!force && !isMetalSnapshotStale()) return false;
+  if (force && getRefreshCooldownRemainingMs() > 0) {
+    return { refreshed: false, cooldown: true };
+  }
+  if (!force && !isMetalSnapshotStale()) {
+    return { refreshed: false, cooldown: false };
+  }
   metalRefreshPromise = fetchRealMetalPrices()
-    .then(() => true)
+    .then(() => {
+      if (force) {
+        lastForceRefreshAt = Date.now();
+      }
+      return { refreshed: true, cooldown: false };
+    })
     .finally(() => {
       metalRefreshPromise = null;
     });
   return metalRefreshPromise;
 };
 
-const buildMetalPricePayload = () => ({ ...metalPricesData, timestamp: new Date() });
+const buildMetalPricePayload = (extra = {}) => ({
+  ...metalPricesData,
+  ...extra,
+  timestamp: new Date(),
+});
 
 const serveMetalPrices = async (req, res, { force = false } = {}) => {
   try {
     await loadPersistedMetalPrices();
-    await ensureFreshMetalPrices({ force });
+    const outcome = await ensureFreshMetalPrices({ force });
+    const inCooldown = Boolean(force && outcome?.cooldown);
+    const remainingMs = inCooldown ? getRefreshCooldownRemainingMs() : 0;
+    const extra = force
+      ? {
+          cooldown: inCooldown,
+          ...(inCooldown ? { retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)) } : {}),
+        }
+      : {};
     ResponseHandler.success(
       res,
-      buildMetalPricePayload(),
-      force ? '金属价格已刷新' : '获取金属价格成功'
+      buildMetalPricePayload(extra),
+      inCooldown
+        ? '金属价格处于刷新冷却窗口内，已复用最新行情'
+        : force
+          ? '金属价格已刷新'
+          : '获取金属价格成功'
     );
   } catch (error) {
     logger.error('获取金属价格失败:', error);
@@ -463,6 +514,16 @@ const initScheduledUpdate = () => {
   logger.info(`金属价格定时更新任务已初始化: ${MARKET_PRICE_CONFIG.refreshCron}`);
 };
 
+const _resetMetalPricesTestState = () => {
+  lastForceRefreshAt = 0;
+  persistenceAvailable = null;
+  const fresh = createInitialMetalPrices();
+  Object.keys(METAL_DEFINITIONS).forEach((symbol) => {
+    metalPricesData[symbol] = fresh[symbol];
+    priceHistory[symbol] = [];
+  });
+};
+
 // 初始化定时任务
 initScheduledUpdate();
 
@@ -473,4 +534,6 @@ module.exports = {
   getMetalPrice,
   updatePrice,
   fetchRealMetalPrices,
+  REFRESH_COOLDOWN_MS,
+  _resetMetalPricesTestState,
 };

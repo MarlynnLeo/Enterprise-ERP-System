@@ -18,7 +18,8 @@
 
   /* 主题间缺省兜底：部分主题未声明 dialog 圆角时回退 radius-lg */
   --theme-dialog-radius: var(--radius-lg, 12px);
-  --theme-dialog-footer-bg: var(--color-bg-section, var(--color-bg-base));
+  --theme-dialog-header-bg: transparent;
+  --theme-dialog-footer-bg: transparent;
 
   /* 无后缀边框别名（业务/工具类常用 var(--color-border)） */
   --color-border: var(--color-border-base);
@@ -589,8 +590,8 @@
   --theme-dialog-border: var(--color-border-base);
   --theme-dialog-radius: var(--radius-lg);
   --theme-dialog-shadow: var(--shadow-lg);
-  --theme-dialog-header-bg: linear-gradient(135deg, var(--color-bg-hover), var(--color-bg-base));
-  --theme-dialog-footer-bg: var(--color-bg-section);
+  --theme-dialog-header-bg: transparent;
+  --theme-dialog-footer-bg: transparent;
 
   --theme-feature-card-bg: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark-2, var(--color-primary)) 100%);
   --theme-feature-card-color: var(--color-on-primary);
@@ -604,8 +605,8 @@
   --theme-dialog-bg: var(--color-bg-base);
   --theme-dialog-border: var(--color-border-extra-light);
   --theme-dialog-shadow: 0 16px 36px color-mix(in srgb, var(--ds-black) 42%, transparent);
-  --theme-dialog-header-bg: var(--color-bg-section);
-  --theme-dialog-footer-bg: var(--color-bg-section);
+  --theme-dialog-header-bg: transparent;
+  --theme-dialog-footer-bg: transparent;
   --theme-feature-card-bg: linear-gradient(135deg, color-mix(in srgb, var(--color-primary) 18%, var(--color-bg-base)), var(--color-bg-page));
   --theme-feature-card-color: var(--color-text-primary);
   --theme-feature-card-border: color-mix(in srgb, var(--color-primary) 32%, var(--color-border-base));
@@ -631,7 +632,8 @@
 
 :root[data-theme="business"] {
   --theme-dialog-radius: 4px;
-  --theme-dialog-header-bg: var(--color-bg-hover);
+  --theme-dialog-header-bg: transparent;
+  --theme-dialog-footer-bg: transparent;
   --theme-feature-card-bg: var(--color-bg-base);
   --theme-feature-card-color: var(--color-text-primary);
   --theme-feature-card-border: var(--color-border-base);
@@ -657,7 +659,8 @@
 :root[data-theme="professional"] {
   --theme-dialog-radius: 4px;
   --theme-dialog-shadow: 0 4px 12px color-mix(in srgb, var(--color-bg-overlay) 15%, transparent);
-  --theme-dialog-header-bg: var(--color-bg-hover);
+  --theme-dialog-header-bg: transparent;
+  --theme-dialog-footer-bg: transparent;
   --theme-feature-card-bg: var(--color-bg-base);
   --theme-feature-card-color: var(--color-text-primary);
   --theme-feature-card-border: var(--color-border-base);
@@ -671,8 +674,8 @@
   --theme-dialog-border: rgba(229, 231, 235, 0.8);
   --theme-dialog-radius: var(--radius-lg);
   --theme-dialog-shadow: 0 20px 60px rgba(15, 23, 42, 0.1);
-  --theme-dialog-header-bg: rgba(249, 250, 251, 0.3);
-  --theme-dialog-footer-bg: rgba(249, 250, 251, 0.3);
+  --theme-dialog-header-bg: transparent;
+  --theme-dialog-footer-bg: transparent;
   --theme-feature-card-bg: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark-2) 100%);
   --theme-feature-card-color: #ffffff;
   --theme-feature-card-border: color-mix(in srgb, var(--color-primary) 30%, transparent);
@@ -715,8 +718,8 @@
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-primary) 70%, var(--color-primary));
   --el-button-disabled-bg-color: color-mix(in srgb, var(--color-primary) 50%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
-  --theme-button-image: var(--theme-button-primary-image, linear-gradient(135deg, var(--color-primary), var(--color-primary-hover-fill)));
-  --theme-button-hover-image: var(--theme-button-primary-hover-image, linear-gradient(135deg, var(--color-primary-hover-fill), var(--color-primary)));
+  --theme-button-image: var(--theme-button-primary-image, none);
+  --theme-button-hover-image: var(--theme-button-primary-hover-image, none);
   --theme-button-active-image: none;
 }
 
@@ -755,8 +758,8 @@
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-success) 70%, var(--color-success));
   --el-button-disabled-bg-color: color-mix(in srgb, var(--color-success) 50%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
-  --theme-button-image: var(--theme-button-success-image, linear-gradient(135deg, var(--color-success), var(--color-success-hover-fill)));
-  --theme-button-hover-image: var(--theme-button-success-hover-image, linear-gradient(135deg, var(--color-success-hover-fill), var(--color-success)));
+  --theme-button-image: var(--theme-button-success-image, none);
+  --theme-button-hover-image: var(--theme-button-success-hover-image, none);
   --theme-button-active-image: none;
 }
 
@@ -795,8 +798,8 @@
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-warning) 70%, var(--color-warning));
   --el-button-disabled-bg-color: color-mix(in srgb, var(--color-warning) 50%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
-  --theme-button-image: var(--theme-button-warning-image, linear-gradient(135deg, var(--color-warning), var(--color-warning-hover-fill)));
-  --theme-button-hover-image: var(--theme-button-warning-hover-image, linear-gradient(135deg, var(--color-warning-hover-fill), var(--color-warning)));
+  --theme-button-image: var(--theme-button-warning-image, none);
+  --theme-button-hover-image: var(--theme-button-warning-hover-image, none);
   --theme-button-active-image: none;
 }
 
@@ -835,8 +838,8 @@
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-danger) 70%, var(--color-danger));
   --el-button-disabled-bg-color: color-mix(in srgb, var(--color-danger) 50%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
-  --theme-button-image: var(--theme-button-danger-image, linear-gradient(135deg, var(--color-danger), var(--color-danger-hover-fill)));
-  --theme-button-hover-image: var(--theme-button-danger-hover-image, linear-gradient(135deg, var(--color-danger-hover-fill), var(--color-danger)));
+  --theme-button-image: var(--theme-button-danger-image, none);
+  --theme-button-hover-image: var(--theme-button-danger-hover-image, none);
   --theme-button-active-image: none;
 }
 
@@ -875,8 +878,8 @@
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-info) 70%, var(--color-info));
   --el-button-disabled-bg-color: color-mix(in srgb, var(--color-info) 50%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
-  --theme-button-image: var(--theme-button-info-image, linear-gradient(135deg, var(--color-info), var(--color-info-hover-fill)));
-  --theme-button-hover-image: var(--theme-button-info-hover-image, linear-gradient(135deg, var(--color-info-hover-fill), var(--color-info)));
+  --theme-button-image: var(--theme-button-info-image, none);
+  --theme-button-hover-image: var(--theme-button-info-hover-image, none);
   --theme-button-active-image: none;
 }
 
@@ -923,14 +926,20 @@
 
 [data-theme] .el-dialog .el-dialog__header,
 [data-theme] .el-dialog__header {
-  background: var(--theme-dialog-header-bg) !important;
+  background: var(--theme-dialog-header-bg, transparent) !important;
   border-bottom: 1px solid var(--color-border-lighter) !important;
 }
 
 [data-theme] .el-dialog .el-dialog__footer,
 [data-theme] .el-dialog__footer {
-  background: var(--theme-dialog-footer-bg) !important;
+  background: var(--theme-dialog-footer-bg, transparent) !important;
   border-top: 1px solid var(--color-border-lighter) !important;
+}
+
+:root[data-theme] .el-dialog.app-dialog--view .el-dialog__header,
+:root[data-theme] .el-dialog.app-dialog--view .el-dialog__footer {
+  background: transparent !important;
+  background-color: transparent !important;
 }
 
 [data-theme] .el-table__empty-block,

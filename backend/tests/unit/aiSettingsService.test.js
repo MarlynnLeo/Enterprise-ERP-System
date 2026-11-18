@@ -255,6 +255,7 @@ test.each([undefined, '', 'not-yet-known', { invalidForChat: true }])(
 );
 
 test('model discovery works for a local provider with no saved model or API key', async () => {
+  process.env.OLLAMA_HOST = 'http://localhost:11434';
   pool.query.mockResolvedValue([
     [
       { key: 'ai_provider', value: 'ollama' },
@@ -401,4 +402,78 @@ test('connection testing uses the submitted Top P without persisting it', async 
   expect(await Settings.testConnection({ topP: 0.75 })).toMatchObject({ connected: true });
   expect(httpPost.mock.lastCall[1]).toMatchObject({ top_p: 0.75 });
   expect(pool.getConnection).not.toHaveBeenCalled();
+});
+
+test.each([
+  'http://127.0.0.1:8080/v1',
+  'http://localhost:11434/v1',
+  'http://[::1]:11434/v1',
+  'http://0.0.0.0:8080/v1',
+  'http://10.0.0.1/v1',
+  'http://172.16.0.1/v1',
+  'http://192.168.1.1/v1',
+  'http://169.254.169.254/latest/meta-data',
+  'http://[fe80::1]/v1',
+  'http://[fc00::1]/v1',
+  'http://redis:6379/v1',
+  'http://mysql:3306/v1',
+  'http://backend:3000/v1',
+])(
+  'rejects SSRF target %s unless matching server OLLAMA_HOST/OLLAMA_API_URL origin',
+  async (baseUrl) => {
+    await expect(Settings.saveConfig({ baseUrl, apiKey: 'new-key' })).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(Settings.testConnection({ baseUrl, apiKey: 'new-key' })).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(
+      Settings.fetchAvailableModels({ baseUrl, apiKey: 'new-key' })
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+    });
+    expect(httpPost).not.toHaveBeenCalled();
+    expect(httpGet).not.toHaveBeenCalled();
+  }
+);
+
+test('converges non-JSON or raw internal HTTP responses in testConnection and fetchAvailableModels', async () => {
+  httpPost.mockResolvedValueOnce({
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+    data: '<html><body>Internal Admin Console SECRET_TOKEN</body></html>',
+  });
+  const htmlProbe = await Settings.testConnection({});
+  expect(htmlProbe.connected).toBe(false);
+  expect(htmlProbe.reply).toBe('');
+  expect(JSON.stringify(htmlProbe)).not.toContain('SECRET_TOKEN');
+
+  httpPost.mockResolvedValueOnce({
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+    data: { choices: [{ message: { content: '<html><body>Internal</body></html>' } }] },
+  });
+  const htmlContentProbe = await Settings.testConnection({});
+  expect(htmlContentProbe.connected).toBe(false);
+  expect(htmlContentProbe.reply).toBe('');
+
+  httpGet.mockResolvedValueOnce({
+    status: 200,
+    headers: { 'content-type': 'text/plain' },
+    data: '+PONG redis_version:7.2.0',
+  });
+  await expect(Settings.fetchAvailableModels({})).rejects.toMatchObject({
+    statusCode: 503,
+    code: 'AI_MODELS_DISCOVERY_FAILED',
+  });
+
+  const ssrfRebind = Object.assign(new Error('DNS rebinding blocked'), { code: 'SSRF_BLOCKED' });
+  httpPost.mockRejectedValueOnce(ssrfRebind);
+  await expect(Settings.testConnection({})).rejects.toMatchObject({
+    statusCode: 400,
+    code: 'VALIDATION_ERROR',
+  });
 });

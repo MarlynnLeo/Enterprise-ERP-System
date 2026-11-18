@@ -1,43 +1,34 @@
 <!--
 /**
  * Login.vue
- * @description 移动端登录页面 - 现代沉浸式设计
- * @date 2026-04-25
- * @version 3.1.0 — B-07: 版本号从 APP_INFO 读取; B-17: 登录失败计数与延迟
+ * @description 移动端登录页面 - 克制冷灰工业风设计
+ * @version 3.2.0 — B-07: 版本号从 APP_INFO 读取; B-17: 登录失败计数与延迟
  */
 -->
 <template>
   <div class="login-page">
-    <!-- 动态背景 -->
-    <div class="bg-layer">
-      <div class="bg-orb orb-1"></div>
-      <div class="bg-orb orb-2"></div>
-      <div class="bg-orb orb-3"></div>
-    </div>
-
-    <!-- 主内容 -->
     <div class="login-wrapper">
       <!-- Logo 区域 -->
-      <div class="logo-area fade-up">
+      <div class="logo-area">
         <div class="logo-badge">
-          <svg width="32" height="32" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.8" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round"
-              d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+          <svg width="28" height="28" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M75 25 H25 V75 H75 V55 H45 V45 H75 V25 Z" fill="currentColor" />
+            <circle cx="60" cy="50" r="5" fill="currentColor" />
           </svg>
         </div>
-        <h1 class="app-name">KACON-ERP</h1>
-        <p class="app-desc">企业资源管理系统</p>
+        <h1 class="app-name">KACON ERP</h1>
+        <p class="app-desc">移动制造与仓储协同终端</p>
       </div>
 
       <!-- 登录卡片 -->
-      <div class="login-card fade-up" style="animation-delay: .12s">
-        <h2 class="card-title">欢迎登录</h2>
+      <div class="login-card">
+        <h2 class="card-title">账号登录</h2>
 
         <form @submit.prevent="onSubmit" class="login-form">
           <!-- 用户名 -->
           <div class="input-group" :class="{ focused: focusState.username, error: errors.username }">
             <div class="input-icon">
-              <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+              <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.6">
                 <path stroke-linecap="round" stroke-linejoin="round"
                   d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
               </svg>
@@ -57,7 +48,7 @@
           <!-- 密码 -->
           <div class="input-group" :class="{ focused: focusState.password, error: errors.password }">
             <div class="input-icon">
-              <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+              <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.6">
                 <path stroke-linecap="round" stroke-linejoin="round"
                   d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
               </svg>
@@ -73,13 +64,13 @@
               @blur="focusState.password = false"
             />
             <button type="button" class="toggle-pw" @click="showPassword = !showPassword" :aria-label="showPassword ? '隐藏密码' : '显示密码'" :aria-pressed="showPassword">
-              <svg v-if="!showPassword" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+              <svg v-if="!showPassword" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.6">
                 <path stroke-linecap="round" stroke-linejoin="round"
                   d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                 <path stroke-linecap="round" stroke-linejoin="round"
                   d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
               </svg>
-              <svg v-else width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+              <svg v-else width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.6">
                 <path stroke-linecap="round" stroke-linejoin="round"
                   d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
               </svg>
@@ -93,16 +84,14 @@
 
           <!-- 登录按钮 -->
           <button type="submit" class="submit-btn" :disabled="loading || loginCompleted || lockoutRemaining > 0" :aria-label="loading ? '正在登录' : '登录'" :aria-busy="loading">
-            <span v-if="!loading">登 录</span>
-            <span v-else class="loading-dots">
-              <i></i><i></i><i></i>
-            </span>
+            <span v-if="!loading">登录</span>
+            <span v-else>登录中...</span>
           </button>
         </form>
       </div>
 
       <!-- B-07: 底部版本号从 APP_INFO 读取 -->
-      <div class="footer fade-up" style="animation-delay: .24s">
+      <div class="footer">
         <span>v{{ appVersion }}</span>
       </div>
     </div>
@@ -236,81 +225,27 @@
       }
     })
   }
-
 </script>
 
 <style lang="scss" scoped>
-  /* ======================== 页面容器 ======================== */
   .login-page {
     position: relative;
     height: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--bg-primary);
+    background: var(--bg-primary, #f8fafc);
     overflow-x: hidden;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
   }
 
-  /* ======================== 动态背景光球 ======================== */
-  .bg-layer {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-
-  .bg-orb {
-    position: absolute;
-    border-radius: 50%;
-    filter: blur(80px);
-    opacity: 0.45;
-    animation: orbFloat 12s ease-in-out infinite;
-  }
-
-  .orb-1 {
-    width: 280px;
-    height: 280px;
-    background: radial-gradient(circle, var(--color-primary) 0%, transparent 70%);
-    top: -60px;
-    left: -40px;
-    animation-duration: 14s;
-  }
-
-  .orb-2 {
-    width: 220px;
-    height: 220px;
-    background: radial-gradient(circle, var(--ds-purple) 0%, transparent 70%);
-    bottom: 10%;
-    right: -30px;
-    animation-duration: 10s;
-    animation-delay: -4s;
-  }
-
-  .orb-3 {
-    width: 180px;
-    height: 180px;
-    background: radial-gradient(circle, var(--color-info) 0%, transparent 70%);
-    top: 50%;
-    left: 60%;
-    animation-duration: 16s;
-    animation-delay: -8s;
-  }
-
-  @keyframes orbFloat {
-    0%, 100% { transform: translate(0, 0) scale(1); }
-    33% { transform: translate(30px, -20px) scale(1.05); }
-    66% { transform: translate(-20px, 15px) scale(0.95); }
-  }
-
-  /* ======================== 主内容 ======================== */
   .login-wrapper {
     position: relative;
     z-index: 1;
     width: 100%;
-    max-width: 380px;
-    padding: calc(24px + var(--safe-area-top, 0px)) 24px calc(24px + var(--safe-area-bottom, 0px));
+    max-width: 384px;
+    padding: calc(24px + var(--safe-area-top, 0px)) 20px calc(24px + var(--safe-area-bottom, 0px));
     margin: auto;
     flex-shrink: 0;
     display: flex;
@@ -318,100 +253,93 @@
     align-items: center;
   }
 
-  /* ======================== Logo ======================== */
   .logo-area {
     text-align: center;
-    margin-bottom: 32px;
+    margin-bottom: 24px;
   }
 
   .logo-badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 64px;
-    height: 64px;
-    border-radius: 20px;
-    background: var(--color-primary);
-    color: var(--color-on-primary);
-    box-shadow: var(--shadow-glow);
-    margin-bottom: 16px;
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    background: var(--color-primary, #2563eb);
+    color: var(--color-on-primary, #ffffff);
+    margin-bottom: 12px;
   }
 
   .app-name {
-    font-size: 1.75rem;
-    font-weight: 800;
-    color: var(--text-primary);
-    letter-spacing: 1px;
-    margin: 0 0 6px;
+    font-size: 1.375rem;
+    font-weight: 600;
+    color: var(--text-primary, #0f172a);
+    letter-spacing: -0.01em;
+    margin: 0 0 4px;
   }
 
   .app-desc {
     font-size: 0.8125rem;
-    color: var(--text-secondary);
+    color: var(--text-secondary, #475569);
     margin: 0;
-    letter-spacing: 2px;
+    letter-spacing: 0;
   }
 
-  /* ======================== 登录卡片 ======================== */
   .login-card {
     width: 100%;
-    background: var(--bg-secondary);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
-    border: 1px solid var(--surface-border);
-    border-radius: 20px;
-    padding: 32px 24px 28px;
+    background: var(--bg-secondary, #ffffff);
+    border: 1px solid var(--surface-border, #e2e8f0);
+    border-radius: 16px;
+    padding: 28px 20px 24px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   }
 
   .card-title {
-    font-size: 1.25rem;
-    font-weight: 700;
-    color: var(--text-primary);
-    text-align: center;
-    margin: 0 0 28px;
+    font-size: 1.125rem;
+    font-weight: 600;
+    color: var(--text-primary, #0f172a);
+    text-align: left;
+    margin: 0 0 20px;
   }
 
-  /* ======================== 输入框 ======================== */
   .login-form {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 12px;
   }
 
   .input-group {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 0 16px;
-    height: 52px;
-    border-radius: 14px;
-    background: var(--bg-tertiary);
-    border: 1.5px solid var(--surface-border-hover);
+    padding: 0 12px;
+    height: 44px;
+    border-radius: 8px;
+    background: var(--bg-secondary, #ffffff);
+    border: 1px solid var(--surface-border, #e2e8f0);
     transition:
-      background-color 0.25s ease,
-      border-color 0.25s ease,
-      box-shadow 0.25s ease;
+      background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.15s cubic-bezier(0.22, 1, 0.36, 1);
 
     &.focused {
-      border-color: var(--color-primary);
-      background: var(--bg-secondary);
-      box-shadow: 0 0 0 3px var(--color-primary-bg);
+      border-color: var(--color-primary, #2563eb);
+      box-shadow: 0 0 0 2px var(--color-primary-bg, #eff6ff);
     }
 
     &.error {
-      border-color: var(--color-error);
-      animation: shake 0.35s ease;
+      border-color: var(--color-error, #dc2626);
     }
   }
 
   .input-icon {
     flex-shrink: 0;
-    color: var(--text-secondary);
+    color: var(--text-tertiary, #64748b);
     display: flex;
-    transition: color 0.25s;
+    transition: color 0.15s ease;
 
     .focused & {
-      color: var(--color-primary-text);
+      color: var(--color-primary, #2563eb);
     }
   }
 
@@ -422,13 +350,13 @@
     background: transparent;
     border: none;
     outline: none;
-    color: var(--text-primary);
+    color: var(--text-primary, #0f172a);
     font-size: 0.9375rem;
-    font-weight: 500;
+    font-weight: 400;
     height: 100%;
 
     &::placeholder {
-      color: var(--text-tertiary);
+      color: var(--text-tertiary, #64748b);
       font-weight: 400;
     }
   }
@@ -438,135 +366,62 @@
     background: none;
     border: none;
     min-width: 32px;
-    height: 44px;
+    height: 40px;
     align-items: center;
     justify-content: center;
-    color: var(--text-secondary);
+    color: var(--text-secondary, #475569);
     cursor: pointer;
     display: flex;
-    transition: color 0.2s;
+    transition: color 0.15s ease;
 
     &:active {
-      color: var(--text-primary);
+      color: var(--text-primary, #0f172a);
     }
   }
 
-  /* ======================== B-17: 锁定提示 ======================== */
   .lockout-tip {
     text-align: center;
-    color: var(--color-error-text);
+    color: var(--color-error, #dc2626);
     font-size: 0.8125rem;
-    padding: 8px 0;
-    animation: fadeUp 0.3s ease-out;
+    padding: 4px 0;
+    font-variant-numeric: tabular-nums;
   }
 
-  /* ======================== 登录按钮 ======================== */
   .submit-btn {
     width: 100%;
-    height: 52px;
+    height: 44px;
     border: none;
-    border-radius: 14px;
-    background: var(--color-primary);
-    color: var(--color-on-primary, #fff);
-    font-size: 1rem;
-    font-weight: 700;
-    letter-spacing: 4px;
+    border-radius: 8px;
+    background: var(--color-primary, #2563eb);
+    color: var(--color-on-primary, #ffffff);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    letter-spacing: 0;
     cursor: pointer;
     margin-top: 8px;
-    position: relative;
-    overflow: hidden;
-    transition: transform 0.15s, box-shadow 0.25s;
-    box-shadow: var(--shadow-glow);
+    transition:
+      background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
 
     &:active:not(:disabled) {
-      transform: scale(0.97);
+      transform: scale(0.98);
     }
 
     &:disabled {
-      opacity: 0.7;
+      opacity: 0.65;
       cursor: not-allowed;
     }
-
-    /* 光泽扫过动画 */
-    &::after {
-      content: '';
-      position: absolute;
-      top: 0;
-      left: -100%;
-      width: 60%;
-      height: 100%;
-      background: linear-gradient(
-        90deg,
-        transparent,
-        rgba(255, 255, 255, 0.15),
-        transparent
-      );
-      animation: shimmer 3s ease-in-out infinite;
-    }
   }
 
-  @keyframes shimmer {
-    0% { left: -100%; }
-    100% { left: 200%; }
-  }
-
-  /* 加载动画小点 */
-  .loading-dots {
-    display: flex;
-    gap: 6px;
-    justify-content: center;
-
-    i {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: currentColor;
-      animation: dotBounce 0.6s ease-in-out infinite;
-
-      &:nth-child(2) { animation-delay: 0.1s; }
-      &:nth-child(3) { animation-delay: 0.2s; }
-    }
-  }
-
-  @keyframes dotBounce {
-    0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
-    40% { transform: scale(1); opacity: 1; }
-  }
-
-  /* ======================== 底部 ======================== */
   .footer {
-    margin-top: 28px;
+    margin-top: 24px;
     text-align: center;
-    color: var(--text-tertiary);
-    font-size: 0.6875rem;
-    letter-spacing: 1px;
+    color: var(--text-tertiary, #64748b);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
   }
 
-  /* ======================== 动画 ======================== */
-  .fade-up {
-    animation: fadeUp 0.6s ease-out both;
-  }
-
-  @keyframes fadeUp {
-    from {
-      opacity: 0;
-      transform: translateY(24px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
-  @keyframes shake {
-    0%, 100% { transform: translateX(0); }
-    20% { transform: translateX(-6px); }
-    40% { transform: translateX(6px); }
-    60% { transform: translateX(-4px); }
-    80% { transform: translateX(4px); }
-  }
-
-  /* ======================== 全局控制 ======================== */
   :global(.login-page-active) {
     height: 100% !important;
     margin: 0 !important;

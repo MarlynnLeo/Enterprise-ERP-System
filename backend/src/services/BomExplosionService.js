@@ -13,8 +13,11 @@
  * - 展开结果添加 is_leaf 动态标记
  */
 
+const Decimal = require('decimal.js');
 const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
+const Precision = require('../utils/precision');
+const { roundMoney } = require('../utils/money');
 
 // BOM展开最大深度限制（防御性编程）
 const MAX_DEPTH = 20;
@@ -38,7 +41,7 @@ class BomExplosionService {
         if (cached && cached.length > 0) {
           return cached.map((item) => ({
             ...item,
-            required_quantity: parseFloat(item.quantity_per) * quantity,
+            required_quantity: Precision.mul(parseFloat(item.quantity_per) || 0, quantity),
           }));
         }
       }
@@ -76,7 +79,7 @@ class BomExplosionService {
 
         return explosionResult.map((item) => ({
           ...item,
-          required_quantity: parseFloat(item.quantity_per) * quantity,
+          required_quantity: Precision.mul(parseFloat(item.quantity_per) || 0, quantity),
         }));
       }
 
@@ -158,10 +161,15 @@ class BomExplosionService {
           ? `${internalParentPath}/${currentDetail.material_code}`
           : currentDetail.material_code;
 
-        const unitConsumption =
-          (parseFloat(currentDetail.quantity) || 0) /
-          (parseFloat(currentDetail.base_quantity) || 1);
-        const quantityPer = unitConsumption * internalParentQty;
+        const rawBaseQty = Number(currentDetail.base_quantity);
+        const safeBaseQty = !(rawBaseQty > 0) ? 1 : rawBaseQty;
+        const rawQty = Number(currentDetail.quantity);
+        const safeQty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 0;
+        const quantityPer = new Decimal(safeQty)
+          .div(new Decimal(safeBaseQty))
+          .mul(new Decimal(internalParentQty || 0))
+          .toDecimalPlaces(10, Decimal.ROUND_HALF_UP)
+          .toNumber();
 
         let qtyFromStock;
         let childNetDemand = quantityPer;
@@ -169,9 +177,12 @@ class BomExplosionService {
         if (netStockMap) {
           const stockQty = netStockMap.get(currentDetail.material_id) || 0;
           qtyFromStock = Math.min(childNetDemand, stockQty);
-          childNetDemand = childNetDemand - qtyFromStock;
+          childNetDemand = Math.max(0, Precision.sub(childNetDemand, qtyFromStock));
 
-          netStockMap.set(currentDetail.material_id, stockQty - qtyFromStock);
+          netStockMap.set(
+            currentDetail.material_id,
+            Math.max(0, Precision.sub(stockQty, qtyFromStock))
+          );
 
           if (qtyFromStock > 0 && netReqMap) {
             if (!netReqMap.has(currentDetail.material_id)) {
@@ -184,9 +195,9 @@ class BomExplosionService {
               });
             }
             const req = netReqMap.get(currentDetail.material_id);
-            req.requiredQuantity += qtyFromStock;
-            req.issueQuantity += qtyFromStock;
-            req.grossRequiredQuantity += qtyFromStock;
+            req.requiredQuantity = Precision.add(req.requiredQuantity, qtyFromStock);
+            req.issueQuantity = Precision.add(req.issueQuantity, qtyFromStock);
+            req.grossRequiredQuantity = Precision.add(req.grossRequiredQuantity, qtyFromStock);
           }
         } else {
           results.push({
@@ -256,9 +267,9 @@ class BomExplosionService {
               });
             }
             const req = netReqMap.get(currentDetail.material_id);
-            req.requiredQuantity += childNetDemand;
-            req.shortageQuantity += childNetDemand;
-            req.grossRequiredQuantity += childNetDemand;
+            req.requiredQuantity = Precision.add(req.requiredQuantity, childNetDemand);
+            req.shortageQuantity = Precision.add(req.shortageQuantity, childNetDemand);
+            req.grossRequiredQuantity = Precision.add(req.grossRequiredQuantity, childNetDemand);
           }
         }
       };
@@ -662,7 +673,7 @@ class BomExplosionService {
             ? parseFloat(materials[0].cost_price) || parseFloat(materials[0].price) || 0
             : 0;
         return {
-          totalCost: parseFloat((materialCost * quantity).toFixed(2)),
+          totalCost: roundMoney(Precision.mul(materialCost, quantity)),
           breakdown: [],
           hasBom: false,
         };
@@ -693,8 +704,8 @@ class BomExplosionService {
         // 只计算叶子节点（没有子BOM的物料）
         if (!item.has_sub_bom) {
           const unitCost = priceMap.get(item.material_id) || 0;
-          const itemCost = item.required_quantity * unitCost;
-          totalCost += itemCost;
+          const itemCost = roundMoney(Precision.mul(item.required_quantity, unitCost));
+          totalCost = Precision.add(totalCost, itemCost);
 
           breakdown.push({
             material_id: item.material_id,
@@ -703,14 +714,14 @@ class BomExplosionService {
             level: item.level,
             quantity: item.required_quantity,
             unit_cost: unitCost,
-            subtotal: parseFloat(itemCost.toFixed(2)),
+            subtotal: itemCost,
             bom_path: item.bom_path,
           });
         }
       }
 
       return {
-        totalCost: parseFloat(totalCost.toFixed(2)),
+        totalCost: roundMoney(totalCost),
         breakdown,
         hasBom: true,
         leafMaterialCount: breakdown.length,

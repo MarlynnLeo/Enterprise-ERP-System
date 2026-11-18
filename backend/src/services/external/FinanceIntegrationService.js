@@ -2318,17 +2318,37 @@ class FinanceIntegrationService {
       );
       await this.lockSourceDocument(connection, 'sales_outbound', salesOutbound.id);
 
-      // 优先库存流水成本；无流水时回退出库明细 × 物料成本价（保证手工闭环可测）
-      const [expectedCostRows] = await connection.execute(
-        `SELECT ROUND(COALESCE(SUM(ABS(il.quantity) * il.unit_cost), 0), 2) AS total_cost,
-                SUM(CASE WHEN COALESCE(il.unit_cost, 0) <= 0 THEN 1 ELSE 0 END) AS invalid_cost_lines,
-                COUNT(*) AS ledger_lines
-           FROM inventory_ledger il
-          WHERE il.reference_no = ?
-            AND il.transaction_type = 'sales_outbound'
-            AND il.quantity < 0`,
-        [salesOutbound.outbound_no]
-      );
+      // 优先库存流水成本（含库存重估差额）；无流水时回退出库明细 × 物料成本价（保证手工闭环可测）
+      let expectedCostRows;
+      try {
+        [expectedCostRows] = await connection.execute(
+          `SELECT ROUND(COALESCE(SUM(COALESCE(ABS(il.total_value), ABS(il.quantity) * il.unit_cost) - COALESCE(va.value_delta, 0)), 0), 2) AS total_cost,
+                  SUM(CASE WHEN COALESCE(ABS(il.total_value), ABS(il.quantity) * il.unit_cost, 0) - COALESCE(va.value_delta, 0) <= 0 THEN 1 ELSE 0 END) AS invalid_cost_lines,
+                  COUNT(*) AS ledger_lines
+             FROM inventory_ledger il
+             LEFT JOIN (
+               SELECT ledger_id, SUM(value_delta) AS value_delta
+               FROM inventory_valuation_adjustments
+               GROUP BY ledger_id
+             ) va ON va.ledger_id = il.id
+            WHERE il.reference_no = ?
+              AND il.transaction_type = 'sales_outbound'
+              AND il.quantity < 0`,
+          [salesOutbound.outbound_no]
+        );
+      } catch (err) {
+        if (!/inventory_valuation_adjustments/i.test(err?.message || '')) throw err;
+        [expectedCostRows] = await connection.execute(
+          `SELECT ROUND(COALESCE(SUM(ABS(il.quantity) * il.unit_cost), 0), 2) AS total_cost,
+                  SUM(CASE WHEN COALESCE(il.unit_cost, 0) <= 0 THEN 1 ELSE 0 END) AS invalid_cost_lines,
+                  COUNT(*) AS ledger_lines
+             FROM inventory_ledger il
+            WHERE il.reference_no = ?
+              AND il.transaction_type = 'sales_outbound'
+              AND il.quantity < 0`,
+          [salesOutbound.outbound_no]
+        );
+      }
       let expectedTotalCost = roundMoney(expectedCostRows[0]?.total_cost || 0);
       const ledgerLines = Number(expectedCostRows[0]?.ledger_lines || 0);
       if (
@@ -2548,7 +2568,6 @@ class FinanceIntegrationService {
       const taxAmount = amounts.taxAmount;
       const totalAmount = roundMoney(amountExcludingTax + taxAmount);
       if (totalAmount <= 0) {
-        await connection.rollback();
         throw new Error(
           `销售出库单 ${salesOutbound.outbound_no || '该销售出库单'} 金额为0，不能生成销项税务发票`
         );
@@ -2688,7 +2707,6 @@ class FinanceIntegrationService {
       const taxAmount = calculateTaxAmount(amountExcludingTax, taxRate);
       const totalAmount = roundMoney(amountExcludingTax + taxAmount);
       if (totalAmount <= 0) {
-        await connection.rollback();
         throw new Error(
           `采购入库单 ${purchaseReceipt.receipt_no || '该采购入库单'} 金额为0，不能生成进项税务发票`
         );
@@ -2866,12 +2884,107 @@ class FinanceIntegrationService {
         connection
       );
 
+      let arInvoiceId = null;
+      let arInvoiceNumber = null;
+      if (differenceAmount !== 0 && typeof arModel?.createInvoice === 'function') {
+        const existingArInvoice = await this.findExistingInvoiceBySource(
+          connection,
+          'ar_invoices',
+          'sales_exchange',
+          salesExchange.id
+        );
+        if (existingArInvoice) {
+          this.assertMoneyMatches(
+            existingArInvoice.total_amount,
+            differenceAmount,
+            '换货差价应收单'
+          );
+          arInvoiceId = existingArInvoice.id;
+          arInvoiceNumber = existingArInvoice.invoice_number;
+        } else {
+          await this.releaseStaleInactiveSource(
+            connection,
+            'ar_invoices',
+            'sales_exchange',
+            salesExchange.id
+          );
+          arInvoiceNumber = await this.generateInvoiceNumber(
+            differenceAmount > 0 ? 'AR' : 'CN',
+            connection
+          );
+          const paymentTermDays = await this.resolvePartyPaymentTermDays(connection, {
+            customerId: salesExchange.customer_id || null,
+          });
+          const dueDateStr = differenceAmount > 0 ? addDaysToDateString(now, paymentTermDays) : now;
+          arInvoiceId = await arModel.createInvoice(
+            {
+              invoice_number: arInvoiceNumber,
+              customer_id: salesExchange.customer_id,
+              invoice_date: now,
+              due_date: dueDateStr,
+              total_amount: differenceAmount,
+              amount_excluding_tax: revenueDifference,
+              subtotal: revenueDifference,
+              tax_amount: taxDifference,
+              tax_rate: 0,
+              currency_code: 'CNY',
+              exchange_rate: 1.0,
+              status: '已确认',
+              terms:
+                differenceAmount > 0
+                  ? this.formatPaymentTermsText(paymentTermDays)
+                  : '换货退差价冲抵',
+              notes: description,
+              source_type: 'sales_exchange',
+              source_id: salesExchange.id,
+              created_by: createdBy,
+              skip_gl_entry: true,
+              items: [
+                {
+                  description,
+                  quantity: differenceAmount > 0 ? 1 : -1,
+                  unit_price: Math.abs(revenueDifference),
+                  amount: revenueDifference,
+                  tax_rate: 0,
+                  tax_amount: taxDifference,
+                },
+              ],
+            },
+            connection
+          );
+        }
+        if (arInvoiceId) {
+          await DocumentLinkService.tryAutoLink(
+            DocType.SALES_EXCHANGE,
+            salesExchange.id,
+            exchangeNo,
+            DocType.AR_INVOICE,
+            arInvoiceId,
+            arInvoiceNumber,
+            createdBy,
+            connection
+          );
+          await DocumentLinkService.tryAutoLink(
+            DocType.AR_INVOICE,
+            arInvoiceId,
+            arInvoiceNumber,
+            DocType.FINANCE_VOUCHER,
+            entryId,
+            entryNumber,
+            createdBy,
+            connection
+          );
+        }
+      }
+
       await connection.commit();
       logger.info(
         `Sales exchange difference entry generated: exchangeNo=${exchangeNo}, type=${differenceAmount > 0 ? 'supplement' : 'refund'}, amount=${absDiff}`
       );
       return {
         entryId,
+        arInvoiceId,
+        arInvoiceNumber,
         exchangeNo,
         differenceAmount,
         type: differenceAmount > 0 ? 'supplement' : 'refund',
@@ -3090,15 +3203,30 @@ class FinanceIntegrationService {
         receipt.receipt_no
       );
 
-      // 批量解析科目ID（1次查询）
-      const accountIds = await this.resolveAccountIds([
-        'INVENTORY_GOODS',
-        'OUTSOURCED_MATERIALS',
-        'ACCOUNTS_PAYABLE',
-      ]);
+      // 批量解析科目ID：加工费未开票阶段优先记入应付暂估 GR_IR（与采购入库暂估口径一致），回退 ACCOUNTS_PAYABLE
+      let accountIds;
+      let payableAccountId;
+      try {
+        accountIds = await this.resolveAccountIds([
+          'INVENTORY_GOODS',
+          'OUTSOURCED_MATERIALS',
+          'GR_IR',
+        ]);
+        payableAccountId = accountIds.GR_IR || accountIds.ACCOUNTS_PAYABLE;
+      } catch {
+        accountIds = await this.resolveAccountIds([
+          'INVENTORY_GOODS',
+          'OUTSOURCED_MATERIALS',
+          'ACCOUNTS_PAYABLE',
+        ]);
+        payableAccountId = accountIds.ACCOUNTS_PAYABLE;
+      }
+      if (!payableAccountId) {
+        const fallbackIds = await this.resolveAccountIds(['ACCOUNTS_PAYABLE']);
+        payableAccountId = fallbackIds.ACCOUNTS_PAYABLE;
+      }
       const inventoryAccountId = accountIds.INVENTORY_GOODS;
       const outsourcedAccountId = accountIds.OUTSOURCED_MATERIALS;
-      const payableAccountId = accountIds.ACCOUNTS_PAYABLE;
 
       const receiptNo = receipt.receipt_no || `OPR-${receipt.processing_id}`;
       const receiptId = receipt.id || receipt.receipt_id || null;
@@ -3192,13 +3320,36 @@ class FinanceIntegrationService {
         });
       }
 
-      // 贷：应付账款（加工费部分）
+      // 贷：应付暂估 / 应付账款（加工费部分，必须携带委外商 supplier_id 以满足供应商辅助核算闭环）
       if (totalProcessingFee > 0) {
+        let supplierId = Number(receipt.supplier_id || 0) || null;
+        if (!supplierId && (receiptId || receipt.processing_id)) {
+          const [supRows] = await connection.execute(
+            `SELECT COALESCE(opr.supplier_id, op.supplier_id) AS supplier_id
+               FROM outsourced_processing_receipts opr
+               LEFT JOIN outsourced_processings op ON op.id = opr.processing_id
+              WHERE opr.id = ? OR op.id = ?
+              LIMIT 1`,
+            [receiptId || 0, receipt.processing_id || 0]
+          );
+          supplierId = Number(supRows?.[0]?.supplier_id || 0) || null;
+        }
+        if (!supplierId && receipt.processing_id) {
+          const [opRows] = await connection.execute(
+            'SELECT supplier_id FROM outsourced_processings WHERE id = ? LIMIT 1',
+            [receipt.processing_id]
+          );
+          supplierId = Number(opRows?.[0]?.supplier_id || 0) || null;
+        }
+        if (!supplierId) {
+          throw new Error(`委外入库单 ${receiptNo} 缺少有效供应商(委外商)，不能生成应付加工费分录`);
+        }
         entryItems.push({
           account_id: payableAccountId,
+          supplier_id: supplierId,
           debit_amount: 0,
           credit_amount: totalProcessingFee,
-          description: `应付加工费 - ${receiptNo}`,
+          description: `应付委外加工费（暂估） - ${receiptNo}`,
         });
       }
 

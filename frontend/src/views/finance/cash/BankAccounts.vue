@@ -47,14 +47,14 @@
         <div class="stat-label">正常账户</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ formatCurrency(accountStats.totalBalance) }}</div>
-        <div class="stat-label">账户总余额</div>
+        <div class="stat-value">{{ accountStats.hasMixedCurrencies ? accountStats.currencySummaryText : formatCurrency(accountStats.totalBalance) }}</div>
+        <div class="stat-label">{{ accountStats.hasMixedCurrencies ? '分币种账户余额' : '账户总余额' }}</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-value text-primary">
           {{ formatCurrency((accountStats.totalInLastMonth || 0) - (accountStats.totalOutLastMonth || 0)) }}
         </div>
-        <div class="stat-label">上月收支净额</div>
+        <div class="stat-label">本月收支净额</div>
       </el-card>
     </div>
 
@@ -144,7 +144,7 @@
             <span>
               当前余额：
               <strong :class="{ 'negative-value': selectedAccount.balance < 0 }">
-                {{ formatCurrency(selectedAccount.balance) }}
+                {{ formatAccountAmount(selectedAccount.balance, selectedAccount.currency) }}
               </strong>
             </span>
             <span>
@@ -191,7 +191,7 @@
           <el-table-column prop="balance" label="当前余额" width="150" align="right">
             <template #default="scope">
               <span :class="{ 'negative-value': scope.row.balance < 0 }">
-                {{ formatCurrency(scope.row.balance) }}
+                {{ formatAccountAmount(scope.row.balance, scope.row.currency) }}
               </span>
             </template>
           </el-table-column>
@@ -212,7 +212,7 @@
       <div class="journal-totals">
         <span>本页账户汇总：</span>
         <span>本页账户 <strong>{{ pageTotals.count }} 个</strong></span>
-        <span>当前余额合计 <strong>{{ formatCurrency(pageTotals.balance) }}</strong></span>
+        <span>当前余额合计 <strong>{{ pageTotals.mixed ? pageTotals.byCurrencyText : formatAccountAmount(pageTotals.balance, pageTotals.singleCurrency) }}</strong></span>
         <span>正常账户 <strong>{{ pageTotals.activeCount }} 个</strong></span>
       </div>
 
@@ -434,7 +434,7 @@ import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Plus, Edit, List, Lock, Unlock, Refresh } from '@element-plus/icons-vue';
 import { useRouter } from 'vue-router';
 import { financeApi } from '@/api';
-import { buildApiUrl } from '@/config/app';
+import { downloadBlobResponse } from '@/utils/blobDownload';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { getApiErrorMessage } from '@/utils/errorHandler';
@@ -510,8 +510,16 @@ const accountTransactionsNavigation = computed(() => ({
 
 const accountStats = reactive({
   totalAccounts: 0, activeAccounts: 0, totalBalance: 0,
-  totalInLastMonth: 0, totalOutLastMonth: 0
+  totalInLastMonth: 0, totalOutLastMonth: 0,
+  hasMixedCurrencies: false, currencySummaryText: ''
 });
+
+const CURRENCY_SYMBOL_MAP = { CNY: '¥', USD: '$', EUR: '€', JPY: '¥', GBP: '£' };
+const formatAccountAmount = (amount, currency = 'CNY') => {
+  const code = String(currency || 'CNY').toUpperCase();
+  const symbol = CURRENCY_SYMBOL_MAP[code] || `${code} `;
+  return formatCurrency(amount, symbol);
+};
 
 const getTransactionTagType = (type) => {
   const typeMap = { '存款': 'success', '转入': 'success', '利息': 'success', '取款': 'danger', '转出': 'danger', '费用': 'warning' };
@@ -552,12 +560,25 @@ const getStatusText = (status) => {
 
 const pageTotals = computed(() => {
   const list = accountList.value || []
-  return list.reduce((acc, row) => {
-    acc.count += 1
-    acc.balance += Number(row.balance || 0)
-    if (row.status === 'active') acc.activeCount += 1
-    return acc
-  }, { count: 0, balance: 0, activeCount: 0 })
+  const byCurrency = new Map()
+  let count = 0
+  let balance = 0
+  let activeCount = 0
+  for (const row of list) {
+    count += 1
+    const amt = Number(row.balance || 0)
+    const cur = String(row.currency || 'CNY').toUpperCase()
+    balance = Math.round((balance + amt) * 100) / 100
+    byCurrency.set(cur, Math.round(((byCurrency.get(cur) || 0) + amt) * 100) / 100)
+    if (row.status === 'active') activeCount += 1
+  }
+  const currencies = [...byCurrency.keys()]
+  const mixed = currencies.length > 1
+  const singleCurrency = currencies[0] || 'CNY'
+  const byCurrencyText = [...byCurrency.entries()]
+    .map(([cur, val]) => formatAccountAmount(val, cur))
+    .join(' / ')
+  return { count, balance, activeCount, mixed, singleCurrency, byCurrencyText }
 });
 
 const handleRowSelect = (row) => {
@@ -630,12 +651,26 @@ const loadAccountsStats = async () => {
     const response = await financeApi.getBankAccountsStats();
     // 使用统一的响应解析工具
     const stats = parseDataObject(response, { enableLog: false }) || {};
+    const currencyStats = Array.isArray(stats.currencyStats) ? stats.currencyStats : [];
+    const hasMixedCurrencies = currencyStats.length > 1;
+    const currencySummaryText = hasMixedCurrencies
+      ? currencyStats
+          .map((item) =>
+            formatAccountAmount(
+              item.totalBalance ?? item.total_balance ?? 0,
+              item.currencyCode ?? item.currency_code ?? 'CNY'
+            )
+          )
+          .join(' / ')
+      : '';
     Object.assign(accountStats, {
       totalAccounts: stats.totalAccounts || 0,
       activeAccounts: stats.activeAccounts || 0,
       totalBalance: stats.totalBalance || 0,
       totalInLastMonth: stats.totalInLastMonth || 0,
-      totalOutLastMonth: stats.totalOutLastMonth || 0
+      totalOutLastMonth: stats.totalOutLastMonth || 0,
+      hasMixedCurrencies,
+      currencySummaryText,
     });
   } catch (error) {
     console.error('加载账户统计信息失败:', error);
@@ -798,22 +833,30 @@ const searchTransactions = () => {
 };
 
 // 导出交易明细
-const exportTransactions = () => {
-  if (!transactionAccount.value.id || transactionsLoading.value) return;
+const exportingTransactions = ref(false);
+const exportTransactions = async () => {
+  if (!transactionAccount.value.id || transactionsLoading.value || exportingTransactions.value) return;
 
-  // 使用环境变量配置的API基础URL，默认为相对路径
-  const params = new URLSearchParams({ accountId: transactionAccount.value.id });
+  exportingTransactions.value = true;
+  try {
+    const params = { accountId: transactionAccount.value.id };
+    if (transactionSearchForm.dateRange && transactionSearchForm.dateRange.length === 2) {
+      params.startDate = transactionSearchForm.dateRange[0];
+      params.endDate = transactionSearchForm.dateRange[1];
+    }
+    if (transactionSearchForm.type) {
+      params.type = transactionSearchForm.type;
+    }
 
-  if (transactionSearchForm.dateRange && transactionSearchForm.dateRange.length === 2) {
-    params.set('startDate', transactionSearchForm.dateRange[0]);
-    params.set('endDate', transactionSearchForm.dateRange[1]);
+    const response = await financeApi.bankTransactions.export(params);
+    downloadBlobResponse(response, `银行账户交易明细_${formatLocalDate(new Date())}.xlsx`);
+    ElMessage.success('导出成功');
+  } catch (error) {
+    console.error('导出银行交易明细失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '导出银行交易明细失败'));
+  } finally {
+    exportingTransactions.value = false;
   }
-
-  if (transactionSearchForm.type) {
-    params.set('type', transactionSearchForm.type);
-  }
-
-  window.open(buildApiUrl(`/finance/bank-transactions/export?${params.toString()}`));
 };
 
 // 重置账户表单

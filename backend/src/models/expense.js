@@ -1225,31 +1225,39 @@ const expenseModel = {
    */
   async getExpenseStats(filters = {}) {
     try {
-      let whereClause = 'WHERE deleted_at IS NULL';
+      const scopeClause = filters.scopeClause || { join: '', where: '', params: [] };
+      let whereClause = 'WHERE e.deleted_at IS NULL';
       const params = [];
 
       if (filters.startDate) {
-        whereClause += ' AND expense_date >= ?';
+        whereClause += ' AND e.expense_date >= ?';
         params.push(filters.startDate);
       }
 
       if (filters.endDate) {
-        whereClause += ' AND expense_date <= ?';
+        whereClause += ' AND e.expense_date <= ?';
         params.push(filters.endDate);
       }
 
-      // 总体统计
+      const categoryParams = [...params];
+      if (scopeClause.where) {
+        whereClause += scopeClause.where;
+        params.push(...(scopeClause.params || []));
+        categoryParams.push(...(scopeClause.params || []));
+      }
+
+      // 总体统计（total_amount 仅汇总已审批/已付款有效费用，排除草稿、驳回与取消单据）
       const [overview] = await db.pool.execute(
         `SELECT
           COUNT(*) as total_count,
-          SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_count,
-          SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved_count,
-          SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) as paid_count,
-          SUM(CASE WHEN status != 'cancelled' THEN amount ELSE 0 END) as total_amount,
-          SUM(CASE WHEN status = 'pending' THEN amount ELSE 0 END) as pending_amount,
-          SUM(CASE WHEN status = 'approved' THEN amount ELSE 0 END) as approved_amount,
-          SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END) as paid_amount
-        FROM expenses ${whereClause}`,
+          SUM(CASE WHEN e.status = 'pending' THEN 1 ELSE 0 END) as pending_count,
+          SUM(CASE WHEN e.status = 'approved' THEN 1 ELSE 0 END) as approved_count,
+          SUM(CASE WHEN e.status = 'paid' THEN 1 ELSE 0 END) as paid_count,
+          SUM(CASE WHEN e.status IN ('approved', 'paid') THEN e.amount ELSE 0 END) as total_amount,
+          SUM(CASE WHEN e.status = 'pending' THEN e.amount ELSE 0 END) as pending_amount,
+          SUM(CASE WHEN e.status = 'approved' THEN e.amount ELSE 0 END) as approved_amount,
+          SUM(CASE WHEN e.status = 'paid' THEN e.amount ELSE 0 END) as paid_amount
+        FROM expenses e ${scopeClause.join || ''} ${whereClause}`,
         params
       );
 
@@ -1260,28 +1268,33 @@ const expenseModel = {
           c.name as category_name,
           c.code as category_code,
           COUNT(e.id) as count,
-          SUM(e.amount) as amount
+          COALESCE(SUM(e.amount), 0) as amount
         FROM expense_categories c
-        LEFT JOIN expenses e ON c.id = e.category_id AND e.status != 'cancelled'
+        LEFT JOIN expenses e ON c.id = e.category_id AND e.status IN ('approved', 'paid') AND e.deleted_at IS NULL
           ${filters.startDate ? 'AND e.expense_date >= ?' : ''}
           ${filters.endDate ? 'AND e.expense_date <= ?' : ''}
+          ${scopeClause.where || ''}
+        ${scopeClause.join || ''}
         WHERE c.parent_id IS NULL AND c.status = 1 AND c.deleted_at IS NULL
         GROUP BY c.id
         ORDER BY amount DESC`,
-        params
+        categoryParams
       );
 
       // 月度趋势（最近6个月）
       const [monthlyTrend] = await db.pool.execute(
         `SELECT
-          DATE_FORMAT(expense_date, '%Y-%m') as month,
+          DATE_FORMAT(e.expense_date, '%Y-%m') as month,
           COUNT(*) as count,
-          SUM(amount) as amount
-        FROM expenses
-        WHERE status != 'cancelled' AND deleted_at IS NULL
-          AND expense_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
-        GROUP BY DATE_FORMAT(expense_date, '%Y-%m')
-        ORDER BY month`
+          COALESCE(SUM(e.amount), 0) as amount
+        FROM expenses e
+        ${scopeClause.join || ''}
+        WHERE e.status IN ('approved', 'paid') AND e.deleted_at IS NULL
+          AND e.expense_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
+          ${scopeClause.where || ''}
+        GROUP BY DATE_FORMAT(e.expense_date, '%Y-%m')
+        ORDER BY month`,
+        scopeClause.params || []
       );
 
       return {
@@ -1535,16 +1548,32 @@ const expenseModel = {
         voidedBy,
         reason: `冲销费用付款 - 原因: ${voidReason}`,
       });
+      const primaryReversal =
+        reversedEntries.find(
+          (entry) => Number(entry.originalEntryId) === Number(originalBankEntryId)
+        ) || (reversedEntries.length === 1 ? reversedEntries[0] : null);
       if (reversalBankTransactionId) {
-        const reversed =
-          reversedEntries.find(
-            (entry) => Number(entry.originalEntryId) === Number(originalBankEntryId)
-          ) || (reversedEntries.length === 1 ? reversedEntries[0] : null);
-        if (!reversed) throw new Error('费用冲销流水缺少对应的冲销凭证');
+        if (!primaryReversal) throw new Error('费用冲销流水缺少对应的冲销凭证');
         await connection.execute('UPDATE bank_transactions SET gl_entry_id = ? WHERE id = ?', [
-          reversed.entryId,
+          primaryReversal.entryId,
           reversalBankTransactionId,
         ]);
+      }
+
+      if (typeof BudgetControlService.reverseBudgetControl === 'function') {
+        await BudgetControlService.reverseBudgetControl(
+          {
+            documentType: 'expense_payment',
+            documentId: expense.id,
+            documentNo: expense.expense_number,
+            glEntryId: originalBankEntryId || primaryReversal?.originalEntryId || null,
+            reversalGlEntryId: primaryReversal?.entryId || null,
+            reversalDate: currentDateString(),
+            description: `冲销费用付款预算 - 原因: ${voidReason}`,
+            userId: voidedBy,
+          },
+          connection
+        );
       }
 
       await connection.execute(

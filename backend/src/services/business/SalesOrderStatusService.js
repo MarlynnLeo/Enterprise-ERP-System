@@ -8,6 +8,7 @@
 const { logger } = require('../../utils/logger');
 const { getConnection } = require('../../config/db');
 const { SALES_STATUS_KEYS } = require('../../constants/systemConstants');
+const Precision = require('../../utils/precision');
 const InventoryReservationService = require('../InventoryReservationService');
 
 class SalesOrderStatusService {
@@ -69,26 +70,52 @@ class SalesOrderStatusService {
         INNER JOIN sales_outbound sob ON sobi.outbound_id = sob.id
         WHERE COALESCE(sobi.source_order_id, sob.order_id) = ?
           AND sob.deleted_at IS NULL
-          AND sob.status IN (?, ?)
+          AND sob.status = ?
         GROUP BY sobi.product_id
         FOR UPDATE
       `,
-        [orderId, SALES_STATUS_KEYS.COMPLETED, SALES_STATUS_KEYS.PROCESSING]
+        [orderId, SALES_STATUS_KEYS.COMPLETED]
       );
 
       const [returnedItems] = await client.query(
         `
         SELECT
-          sri.product_id as material_id,
-          SUM(sri.quantity) as returned_quantity
-        FROM sales_return_items sri
-        INNER JOIN sales_returns sr ON sri.return_id = sr.id
-        WHERE sr.order_id = ?
-          AND sr.deleted_at IS NULL AND sr.status = 'completed'
-        GROUP BY sri.product_id
-        FOR UPDATE
+          adj.material_id,
+          SUM(adj.returned_quantity) as returned_quantity
+        FROM (
+          SELECT
+            sri.product_id as material_id,
+            SUM(sri.quantity) as returned_quantity
+          FROM sales_return_items sri
+          INNER JOIN sales_returns sr ON sri.return_id = sr.id
+          WHERE sr.order_id = ?
+            AND sr.deleted_at IS NULL
+            AND sr.status = 'completed'
+          GROUP BY sri.product_id
+          UNION ALL
+          SELECT
+            m.id as material_id,
+            SUM(
+              CASE
+                WHEN sei.item_type = 'return' THEN sei.quantity
+                WHEN sei.item_type = 'new' THEN -sei.quantity
+                ELSE 0
+              END
+            ) as returned_quantity
+          FROM sales_exchange_items sei
+          INNER JOIN sales_exchanges se ON sei.exchange_id = se.id
+          INNER JOIN materials m
+            ON CONVERT(sei.product_code USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+               CONVERT(m.code USING utf8mb4) COLLATE utf8mb4_unicode_ci
+           AND m.deleted_at IS NULL
+          WHERE se.order_id = ?
+            AND se.deleted_at IS NULL
+            AND se.status = 'completed'
+          GROUP BY m.id
+        ) adj
+        GROUP BY adj.material_id
       `,
-        [orderId]
+        [orderId, orderId]
       );
 
       const shippedMap = {};
@@ -96,18 +123,23 @@ class SalesOrderStatusService {
         shippedMap[item.material_id] = parseFloat(item.shipped_quantity) || 0;
       });
 
-      // 从发货量中扣减退货量
+      // 从发货量中扣减退换货净退回量（负数代表换货发出的新物料增量）
       const returnedMap = {};
       returnedItems.forEach((item) => {
         returnedMap[item.material_id] = parseFloat(item.returned_quantity) || 0;
       });
 
-      Object.keys(shippedMap).forEach((materialId) => {
+      const adjustmentMaterialIds = new Set([
+        ...Object.keys(shippedMap),
+        ...Object.keys(returnedMap),
+      ]);
+      adjustmentMaterialIds.forEach((materialId) => {
         const returnedQty = returnedMap[materialId] || 0;
-        if (returnedQty > 0) {
-          shippedMap[materialId] = Math.max(0, shippedMap[materialId] - returnedQty);
+        if (returnedQty !== 0) {
+          const grossShipped = shippedMap[materialId] || 0;
+          shippedMap[materialId] = Math.max(0, Precision.sub(grossShipped, returnedQty));
           logger.info(
-            `Sales order net shipped quantity calculated: orderId=${orderId}, materialId=${materialId}, grossShipped=${shippedMap[materialId] + returnedQty}, returned=${returnedQty}, netShipped=${shippedMap[materialId]}`
+            `Sales order net shipped quantity calculated: orderId=${orderId}, materialId=${materialId}, grossShipped=${grossShipped}, netReturned=${returnedQty}, netShipped=${shippedMap[materialId]}`
           );
         }
       });
@@ -425,7 +457,7 @@ class SalesOrderStatusService {
                 reservedByOrderMaterial.get(`${Number(order.id)}:${materialId}`) || 0;
               const availableStock = Math.max(
                 0,
-                totalStock - (totalReserved - reservedForThisOrder)
+                Precision.sub(totalStock, Precision.sub(totalReserved, reservedForThisOrder))
               );
               return availableStock >= (parseFloat(item.quantity) || 0);
             });
@@ -441,6 +473,27 @@ class SalesOrderStatusService {
             );
 
             if (reservationResult.fullSuccess) {
+              orderItems.forEach((item) => {
+                const materialId = Number(item.material_id);
+                const requiredQty = parseFloat(item.quantity) || 0;
+                const orderMaterialKey = `${Number(order.id)}:${materialId}`;
+                const prevOrderReserved = reservedByOrderMaterial.get(orderMaterialKey) || 0;
+                const newlyReservedDelta = Math.max(
+                  0,
+                  Precision.sub(requiredQty, prevOrderReserved)
+                );
+                if (newlyReservedDelta > 0) {
+                  reservedByMaterial.set(
+                    materialId,
+                    Precision.add(reservedByMaterial.get(materialId) || 0, newlyReservedDelta)
+                  );
+                  reservedByOrderMaterial.set(
+                    orderMaterialKey,
+                    Precision.add(prevOrderReserved, newlyReservedDelta)
+                  );
+                }
+              });
+
               await client.query(
                 `
                 UPDATE sales_orders

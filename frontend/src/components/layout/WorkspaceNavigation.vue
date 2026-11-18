@@ -35,7 +35,7 @@
 
     <div class="workspace-panel">
       <div class="workspace-panel__brand">
-        <div><strong>{{ t('workspaceNavigation.title') }}</strong><span>KACON ERP</span></div>
+        <div><strong>{{ t('workspaceNavigation.title') }}</strong><span>KACON</span></div>
         <button
           v-if="mobile"
           type="button"
@@ -65,7 +65,7 @@
         <input
           v-model="filter"
           type="search"
-          :placeholder="isDashboardModule ? '搜索常用功能...' : t('workspaceNavigation.filterPlaceholder')"
+          :placeholder="isDashboardModule ? '搜索常用功能' : t('workspaceNavigation.filterPlaceholder')"
           :aria-label="t('workspaceNavigation.filterLabel')"
         />
       </label>
@@ -89,7 +89,7 @@
                 :title="item.label"
                 @click="navigateFavorite(item.path)"
               >
-                <div class="favorite-icon-badge" :style="{ backgroundColor: 'transparent', color: item.theme.color }">
+                <div class="favorite-icon-badge" style="background-color: transparent">
                   <el-icon class="favorite-icon">
                     <component :is="item.iconComponent" />
                   </el-icon>
@@ -113,11 +113,11 @@
                 type="button"
                 class="app-menu-item favorite-add-btn"
                 role="menuitem"
-                title="添加常用功能"
+                title="管理常用功能"
                 @click="openConfigDialog"
               >
                 <el-icon class="app-menu-icon add-icon"><Plus /></el-icon>
-                <span class="favorite-add-label">自定义常用功能...</span>
+                <span class="favorite-add-label">管理常用功能</span>
               </button>
             </li>
           </ul>
@@ -328,7 +328,7 @@ const selectModule = (menu) => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .favorite-node {
@@ -343,43 +343,35 @@ const selectModule = (menu) => {
 
 .favorite-item-link {
   width: 100%;
-  height: 38px;
+  height: 36px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 32px 0 8px;
+  gap: 8px;
+  padding: 0 32px 0 10px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: var(--color-text-primary);
+  color: var(--color-text-regular);
   text-decoration: none;
   cursor: pointer;
-  transition: all var(--transition-fast, 0.15s) ease;
+  transition:
+    background-color var(--transition-fast, 0.15s) ease,
+    border-color var(--transition-fast, 0.15s) ease,
+    color var(--transition-fast, 0.15s) ease;
   position: relative;
   box-sizing: border-box;
 }
 
 .favorite-item-link:hover {
-  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-bg-base));
-  color: var(--color-primary);
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 .favorite-item-link.is-active {
-  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-base));
-  border-color: color-mix(in srgb, var(--color-primary) 20%, transparent);
-  color: var(--color-primary);
-  font-weight: 600;
-}
-
-.favorite-item-link.is-active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
-  background: var(--color-primary);
+  background: var(--color-primary-light-9);
+  border-color: transparent;
+  color: var(--color-primary-dark-2, var(--color-primary));
+  font-weight: 500;
 }
 
 .favorite-icon-badge {
@@ -392,17 +384,14 @@ const selectModule = (menu) => {
   flex-shrink: 0;
   background: transparent !important;
   box-shadow: none !important;
-  font-size: 15px;
-  transition: transform var(--transition-fast, 0.15s) ease, color var(--transition-fast, 0.15s) ease;
+  color: var(--ds-gray, var(--color-text-secondary));
+  font-size: 16px;
+  transition: color var(--transition-fast, 0.15s) ease;
 }
 
 .favorite-item-link:hover .favorite-icon-badge,
 .favorite-item-link.is-active .favorite-icon-badge {
   color: currentColor !important;
-}
-
-.favorite-item-link:hover .favorite-icon-badge {
-  transform: scale(1.08);
 }
 
 .favorite-label {
@@ -418,7 +407,7 @@ const selectModule = (menu) => {
 
 .favorite-remove-btn {
   position: absolute;
-  right: 6px;
+  right: 8px;
   top: 50%;
   transform: translateY(-50%);
   width: 20px;
@@ -426,7 +415,7 @@ const selectModule = (menu) => {
   border-radius: 4px;
   border: none;
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -444,8 +433,8 @@ const selectModule = (menu) => {
 }
 
 .favorite-remove-btn:hover {
-  background: var(--color-danger);
-  color: var(--color-on-danger, var(--ds-white));
+  background: var(--color-danger-light);
+  color: var(--color-danger);
 }
 
 .favorite-add-btn {
@@ -456,28 +445,27 @@ const selectModule = (menu) => {
   justify-content: center;
   gap: 8px;
   border: 1px dashed var(--color-border-base);
-  background: var(--color-bg-base);
-  color: var(--color-primary);
+  background: transparent;
+  color: var(--color-text-secondary);
   border-radius: 6px;
   cursor: pointer;
-  margin-top: 6px;
+  margin-top: 8px;
   font-size: var(--font-size-xs, 12px);
   padding: 0 12px;
   transition: background-color var(--transition-fast, 0.15s) ease,
     border-color var(--transition-fast, 0.15s) ease,
-    color var(--transition-fast, 0.15s) ease,
-    transform var(--transition-fast, 0.15s) ease;
+    color var(--transition-fast, 0.15s) ease;
 }
 
 .favorite-add-btn:hover {
-  border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-bg-base));
-  transform: translateY(-1px);
+  border-color: var(--color-border-darker);
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 .favorite-add-btn .add-icon {
   font-size: 14px;
-  color: var(--color-primary);
+  color: inherit;
 }
 
 .favorite-add-label {
@@ -487,36 +475,38 @@ const selectModule = (menu) => {
 .workspace-panel__section-extra {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .workspace-panel__count-badge {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--font-size-xs, 12px);
-  color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
-  padding: 1px 6px;
-  border-radius: 10px;
-  font-weight: 500;
+  color: var(--color-text-muted);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-weight: 400;
 }
 
 .workspace-panel__config-btn {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 4px;
   border: none;
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
   transition: background-color var(--transition-fast, 0.15s) ease,
     color var(--transition-fast, 0.15s) ease;
 }
 
 .workspace-panel__config-btn:hover {
-  background: color-mix(in srgb, var(--color-primary) 15%, transparent);
-  color: var(--color-primary);
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 </style>

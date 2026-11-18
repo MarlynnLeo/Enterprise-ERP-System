@@ -199,6 +199,19 @@ async function getInventoryOpeningValue(connection, balanceDate) {
   };
 }
 
+async function hasColumn(connection, tableName, columnName) {
+  const [rows] = await connection.execute(
+    `SELECT 1
+       FROM information_schema.columns
+      WHERE table_schema = DATABASE()
+        AND table_name = ?
+        AND column_name = ?
+      LIMIT 1`,
+    [tableName, columnName]
+  );
+  return rows.length > 0;
+}
+
 async function collectSourceLines(connection, balanceDate) {
   await accountingConfig.loadFromDatabase(db);
   const accountCodes = accountingConfig.getAllAccountCodes();
@@ -206,35 +219,94 @@ async function collectSourceLines(connection, balanceDate) {
   const warnings = [];
 
   if (await hasTable(connection, 'bank_accounts')) {
-    const amount = await queryTotal(
-      connection,
-      `SELECT COALESCE(SUM(opening_balance), 0) AS total
-         FROM bank_accounts
-        WHERE COALESCE(is_active, 1) = 1`
-    );
-    lines.push(
-      createSourceLine({
-        sourceType: 'bank_accounts',
-        sourceLabel: '资金账户期初',
-        accountKey: 'BANK_DEPOSIT',
-        accountCode: accountCodes.BANK_DEPOSIT,
-        netAmount: amount,
-        details: { table: 'bank_accounts', field: 'opening_balance' },
-      })
-    );
+    const hasBankCurrency = await hasColumn(connection, 'bank_accounts', 'currency_code');
+    if (hasBankCurrency) {
+      const amount = await queryTotal(
+        connection,
+        `SELECT COALESCE(SUM(opening_balance), 0) AS total
+           FROM bank_accounts
+          WHERE COALESCE(is_active, 1) = 1
+            AND UPPER(COALESCE(NULLIF(TRIM(currency_code), ''), 'CNY')) = 'CNY'`
+      );
+      const [[fxRow]] = await connection.execute(
+        `SELECT COUNT(*) AS cnt
+           FROM bank_accounts
+          WHERE COALESCE(is_active, 1) = 1
+            AND UPPER(COALESCE(NULLIF(TRIM(currency_code), ''), 'CNY')) <> 'CNY'
+            AND ABS(COALESCE(opening_balance, 0)) >= 0.01`
+      );
+      if (Number(fxRow?.cnt || 0) > 0) {
+        warnings.push(
+          `存在 ${fxRow.cnt} 个外币银行账户含有原币期初余额，为防止原币与人民币混加，未自动混入人民币银行存款科目，请在对应外币明细科目手工按建账汇率录入本位币期初`
+        );
+      }
+      lines.push(
+        createSourceLine({
+          sourceType: 'bank_accounts',
+          sourceLabel: '资金账户期初',
+          accountKey: 'BANK_DEPOSIT',
+          accountCode: accountCodes.BANK_DEPOSIT,
+          netAmount: amount,
+          details: { table: 'bank_accounts', field: 'opening_balance', currency: 'CNY' },
+        })
+      );
+    } else {
+      const amount = await queryTotal(
+        connection,
+        `SELECT COALESCE(SUM(opening_balance), 0) AS total
+           FROM bank_accounts
+          WHERE COALESCE(is_active, 1) = 1`
+      );
+      lines.push(
+        createSourceLine({
+          sourceType: 'bank_accounts',
+          sourceLabel: '资金账户期初',
+          accountKey: 'BANK_DEPOSIT',
+          accountCode: accountCodes.BANK_DEPOSIT,
+          netAmount: amount,
+          details: { table: 'bank_accounts', field: 'opening_balance' },
+        })
+      );
+    }
   } else {
     warnings.push('银行账户表不存在，银行存款期初无法自动生成');
   }
 
   const excludedPlaceholders = EXCLUDED_DOCUMENT_STATUSES.map(() => '?').join(',');
   if (await hasTable(connection, 'ar_invoices')) {
+    const hasArCurrency = await hasColumn(connection, 'ar_invoices', 'currency_code');
+    const hasArDate = await hasColumn(connection, 'ar_invoices', 'invoice_date');
+    const dateFilter = hasArDate ? ' AND (invoice_date IS NULL OR invoice_date <= ?)' : '';
+    const params = hasArDate
+      ? [...EXCLUDED_DOCUMENT_STATUSES, balanceDate]
+      : EXCLUDED_DOCUMENT_STATUSES;
+    const sumExpr = hasArCurrency
+      ? `CASE
+           WHEN UPPER(COALESCE(NULLIF(TRIM(currency_code), ''), 'CNY')) = 'CNY' THEN balance_amount
+           WHEN exchange_rate IS NOT NULL AND exchange_rate > 0 THEN ROUND(balance_amount * exchange_rate, 2)
+           ELSE 0
+         END`
+      : 'balance_amount';
     const amount = await queryTotal(
       connection,
-      `SELECT COALESCE(SUM(balance_amount), 0) AS total
+      `SELECT COALESCE(SUM(${sumExpr}), 0) AS total
          FROM ar_invoices
-        WHERE LOWER(COALESCE(status, '')) NOT IN (${excludedPlaceholders})`,
-      EXCLUDED_DOCUMENT_STATUSES
+        WHERE LOWER(COALESCE(status, '')) NOT IN (${excludedPlaceholders})${dateFilter}`,
+      params
     );
+    if (hasArCurrency) {
+      const [[missingRate]] = await connection.execute(
+        `SELECT COUNT(*) AS cnt FROM ar_invoices
+          WHERE LOWER(COALESCE(status, '')) NOT IN (${excludedPlaceholders})${dateFilter}
+            AND UPPER(COALESCE(NULLIF(TRIM(currency_code), ''), 'CNY')) <> 'CNY'
+            AND (exchange_rate IS NULL OR exchange_rate <= 0)
+            AND ABS(COALESCE(balance_amount, 0)) >= 0.01`,
+        params
+      );
+      if (Number(missingRate?.cnt || 0) > 0) {
+        warnings.push(`存在 ${missingRate.cnt} 张外币应收发票缺失确认汇率，无法折算人民币期初余额`);
+      }
+    }
     lines.push(
       createSourceLine({
         sourceType: 'ar_invoices',
@@ -242,7 +314,7 @@ async function collectSourceLines(connection, balanceDate) {
         accountKey: 'ACCOUNTS_RECEIVABLE',
         accountCode: accountCodes.ACCOUNTS_RECEIVABLE,
         netAmount: amount,
-        details: { table: 'ar_invoices', field: 'balance_amount' },
+        details: { table: 'ar_invoices', field: 'balance_amount', basis: 'CNY' },
       })
     );
   } else {
@@ -250,13 +322,39 @@ async function collectSourceLines(connection, balanceDate) {
   }
 
   if (await hasTable(connection, 'ap_invoices')) {
+    const hasApCurrency = await hasColumn(connection, 'ap_invoices', 'currency_code');
+    const hasApDate = await hasColumn(connection, 'ap_invoices', 'invoice_date');
+    const dateFilter = hasApDate ? ' AND (invoice_date IS NULL OR invoice_date <= ?)' : '';
+    const params = hasApDate
+      ? [...EXCLUDED_DOCUMENT_STATUSES, balanceDate]
+      : EXCLUDED_DOCUMENT_STATUSES;
+    const sumExpr = hasApCurrency
+      ? `CASE
+           WHEN UPPER(COALESCE(NULLIF(TRIM(currency_code), ''), 'CNY')) = 'CNY' THEN balance_amount
+           WHEN exchange_rate IS NOT NULL AND exchange_rate > 0 THEN ROUND(balance_amount * exchange_rate, 2)
+           ELSE 0
+         END`
+      : 'balance_amount';
     const amount = await queryTotal(
       connection,
-      `SELECT COALESCE(SUM(balance_amount), 0) AS total
+      `SELECT COALESCE(SUM(${sumExpr}), 0) AS total
          FROM ap_invoices
-        WHERE LOWER(COALESCE(status, '')) NOT IN (${excludedPlaceholders})`,
-      EXCLUDED_DOCUMENT_STATUSES
+        WHERE LOWER(COALESCE(status, '')) NOT IN (${excludedPlaceholders})${dateFilter}`,
+      params
     );
+    if (hasApCurrency) {
+      const [[missingRate]] = await connection.execute(
+        `SELECT COUNT(*) AS cnt FROM ap_invoices
+          WHERE LOWER(COALESCE(status, '')) NOT IN (${excludedPlaceholders})${dateFilter}
+            AND UPPER(COALESCE(NULLIF(TRIM(currency_code), ''), 'CNY')) <> 'CNY'
+            AND (exchange_rate IS NULL OR exchange_rate <= 0)
+            AND ABS(COALESCE(balance_amount, 0)) >= 0.01`,
+        params
+      );
+      if (Number(missingRate?.cnt || 0) > 0) {
+        warnings.push(`存在 ${missingRate.cnt} 张外币应付发票缺失确认汇率，无法折算人民币期初余额`);
+      }
+    }
     lines.push(
       createSourceLine({
         sourceType: 'ap_invoices',
@@ -264,7 +362,7 @@ async function collectSourceLines(connection, balanceDate) {
         accountKey: 'ACCOUNTS_PAYABLE',
         accountCode: accountCodes.ACCOUNTS_PAYABLE,
         netAmount: -amount,
-        details: { table: 'ap_invoices', field: 'balance_amount' },
+        details: { table: 'ap_invoices', field: 'balance_amount', basis: 'CNY' },
       })
     );
   } else {
@@ -344,12 +442,17 @@ async function getPreview(balanceDate) {
   const connection = await db.pool.getConnection();
   try {
     const [accounts] = await connection.execute(
-      `SELECT id, account_code, account_name, account_type, is_debit,
+      `SELECT id, parent_id, account_code, account_name, account_type, is_debit,
               opening_debit, opening_credit, opening_balance_date, opening_balance_set,
               opening_source_type, opening_source_details, opening_source_updated_at
          FROM gl_accounts
         WHERE is_active = 1
         ORDER BY account_code`
+    );
+    const parentIds = new Set(
+      accounts
+        .map((account) => Number(account.parent_id))
+        .filter((parentId) => Number.isInteger(parentId) && parentId > 0)
     );
     const accountsByCode = new Map(accounts.map((account) => [account.account_code, account]));
     const collected = await collectSourceLines(connection, normalizedBalanceDate);
@@ -362,8 +465,10 @@ async function getPreview(balanceDate) {
     const rows = accounts.map((account) => {
       const generated = aggregated.rows.get(account.id);
       const hasSystemSource = Boolean(generated);
+      const isLeaf = !parentIds.has(Number(account.id));
       const shouldClearStaleSystemValue =
-        account.opening_source_type === 'system' && !hasSystemSource;
+        (account.opening_source_type === 'system' && !hasSystemSource) ||
+        (!hasSystemSource && !isLeaf);
       const currentNetCents = toCents(account.opening_debit) - toCents(account.opening_credit);
       const netCents = hasSystemSource
         ? generated.netCents
@@ -377,6 +482,7 @@ async function getPreview(balanceDate) {
 
       return {
         ...account,
+        is_leaf: isLeaf,
         opening_debit: parts.debit,
         opening_credit: parts.credit,
         opening_amount: fromCents(Math.abs(netCents)),
@@ -388,9 +494,13 @@ async function getPreview(balanceDate) {
             ? 'debit'
             : 'credit',
         source_type: hasSystemSource ? 'system' : 'manual',
-        source_label: hasSystemSource ? [...generated.sourceLabels].join('、') : '人工补录',
+        source_label: hasSystemSource
+          ? [...generated.sourceLabels].join('、')
+          : isLeaf
+            ? '人工补录'
+            : '汇总科目（仅允许末级录入）',
         source_details: hasSystemSource ? generated.details : null,
-        manual_allowed: !hasSystemSource,
+        manual_allowed: !hasSystemSource && isLeaf,
       };
     });
 
@@ -435,7 +545,12 @@ async function initialize({ balanceDate, manualBalances, setBy }) {
   }
   const preview = await getPreview(balanceDate);
   const systemAccountIds = new Set(
-    preview.rows.filter((row) => !row.manual_allowed).map((row) => Number(row.id))
+    preview.rows.filter((row) => row.source_type === 'system').map((row) => Number(row.id))
+  );
+  const nonLeafManualAccountIds = new Set(
+    preview.rows
+      .filter((row) => row.source_type !== 'system' && row.is_leaf === false)
+      .map((row) => Number(row.id))
   );
   const manualAccountIds = new Set(
     preview.rows.filter((row) => row.manual_allowed).map((row) => Number(row.id))
@@ -445,19 +560,32 @@ async function initialize({ balanceDate, manualBalances, setBy }) {
     if (systemAccountIds.has(accountId)) {
       throw new Error('系统生成的期初余额不允许手工覆盖');
     }
+    if (nonLeafManualAccountIds.has(accountId)) {
+      throw new Error('手工期初余额只能录入最末级明细科目，不能录入父级汇总科目');
+    }
     if (!manualAccountIds.has(accountId)) {
       throw new Error('该科目不允许手工录入期初余额');
     }
   }
 
   const balances = preview.rows.map((row) => {
-    if (!row.manual_allowed) {
+    if (row.source_type === 'system') {
       return {
         accountId: row.id,
         debit: row.opening_debit,
         credit: row.opening_credit,
         sourceType: 'system',
         sourceDetails: row.source_details,
+      };
+    }
+
+    if (row.is_leaf === false) {
+      return {
+        accountId: row.id,
+        debit: 0,
+        credit: 0,
+        sourceType: 'manual',
+        sourceDetails: null,
       };
     }
 

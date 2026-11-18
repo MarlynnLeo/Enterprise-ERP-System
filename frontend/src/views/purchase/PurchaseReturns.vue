@@ -415,6 +415,7 @@ import { ElMessage } from 'element-plus/es/components/message/index';
 import { Plus, Edit, Delete, Check, Close, Finished } from '@element-plus/icons-vue';
 
 import { useAuthStore } from '@/stores/auth';
+import { canMaintainMaterialPrices, MASKED_PRICE } from '@/utils/priceVisibility';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { purchaseApi } from '@/api';
 import { baseDataApi } from '@/api';
@@ -428,13 +429,28 @@ import {
 } from '@/constants/systemConstants';
 
 const authStore = useAuthStore();
+const isMaskedValue = (value) => value === MASKED_PRICE;
+const canUpdatePrice = computed(() =>
+  typeof authStore?.hasPermission === 'function' &&
+  canMaintainMaterialPrices((code) => authStore.hasPermission(code))
+);
 const isBlankAmount = (value) => value === null || value === undefined || value === '';
 const toMoneyNumber = (value) => {
-  if (isBlankAmount(value)) return null;
+  if (isBlankAmount(value) || isMaskedValue(value)) return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 };
-const formatReturnLineAmount = (row) => formatCurrency(purchaseReturnLineAmount(row));
+const formatReturnLineAmount = (row) => {
+  if (
+    isMaskedValue(row?.price) ||
+    isMaskedValue(row?.taxRate) ||
+    isMaskedValue(row?.amount) ||
+    isMaskedValue(row?.totalPrice)
+  ) {
+    return MASKED_PRICE;
+  }
+  return formatCurrency(purchaseReturnLineAmount(row));
+};
 // 表格列定义
 
 // 状态选项（使用统一常量）
@@ -802,7 +818,7 @@ async function editReturn(returnItem) {
         unitName: item.unit || '',
         receivedQuantity: item.quantity || 0,
         returnQuantity: Number(item.returnQuantity || 0),
-        price: item.price || 0,
+        price: isMaskedValue(item.price) ? MASKED_PRICE : toMoneyNumber(item.price),
         returnReason: item.returnReason || ''
       }))
     };
@@ -888,22 +904,35 @@ async function submitReturn() {
     // 筛选出退货数量大于0的物料
     const returnItems = returnDialog.form.items
       .filter((item) => item.returnQuantity > 0)
-      .map((item) => ({
-        receiptItemId: item.receiptItemId,
-        taxRate: item.taxRate,
-        materialId: item.materialId,
-        materialCode: item.materialCode,
-        materialName: item.materialName,
-        specification: item.specification,
-        unitId: item.unitId,
-        unitName: item.unitName,
-        quantity: Number(item.receivedQuantity),
-        returnQuantity: Number(item.returnQuantity),
-        price: toMoneyNumber(item.price),
-        returnReason: item.returnReason
-      }));
+      .map((item) => {
+        const numericPrice = canUpdatePrice.value && !isMaskedValue(item.price)
+          ? toMoneyNumber(item.price)
+          : null;
+        const numericTaxRate = canUpdatePrice.value && !isMaskedValue(item.taxRate)
+          ? toMoneyNumber(item.taxRate)
+          : null;
+        return {
+          receiptItemId: item.receiptItemId,
+          ...(numericTaxRate !== null ? { taxRate: numericTaxRate } : {}),
+          materialId: item.materialId,
+          materialCode: item.materialCode,
+          materialName: item.materialName,
+          specification: item.specification,
+          unitId: item.unitId,
+          unitName: item.unitName,
+          quantity: Number(item.receivedQuantity),
+          returnQuantity: Number(item.returnQuantity),
+          ...(numericPrice !== null ? { price: numericPrice } : {}),
+          returnReason: item.returnReason
+        };
+      });
     // 计算总金额
-    const totalAmount = purchaseReturnTotal(returnItems);
+    const totalAmount = canUpdatePrice.value ? purchaseReturnTotal(returnItems) : null;
+    const includeTotalAmount =
+      canUpdatePrice.value &&
+      !isMaskedValue(totalAmount) &&
+      totalAmount !== null &&
+      Number.isFinite(totalAmount);
     // ✅ 准备提交数据 - 使用operator字段而不是handler
     const returnData = {
       id: returnDialog.form.id,
@@ -913,7 +942,7 @@ async function submitReturn() {
       warehouseId: returnDialog.form.warehouseId,
       reason: returnDialog.form.reason || '',
       status: 'draft',
-      totalAmount,
+      ...(includeTotalAmount ? { totalAmount } : {}),
       items: returnItems
     };
     if (returnDialog.isEdit) {

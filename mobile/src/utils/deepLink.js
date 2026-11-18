@@ -20,7 +20,7 @@ export function resolveMobileDeepLink(type, id, extra = {}) {
     const link = extra.link.trim()
     if (link.startsWith('/') && !link.startsWith('//') && !link.includes('\\')) {
       const url = new URL(link, 'https://notification.local')
-      let params = extra.linkParams ?? extra.link_params ?? {}
+      let params = extra.linkParams ?? {}
       try {
         if (typeof params === 'string') params = JSON.parse(params)
       } catch { params = {} }
@@ -45,7 +45,7 @@ export function resolveMobileDeepLink(type, id, extra = {}) {
     .replace(/\s+/g, '_')
 
   const nid = id != null && id !== '' ? String(id) : null
-  const withId = (base, pathId = nid) => (pathId ? `${base}/${pathId}` : base)
+  const withId = (base, pathId = nid) => (pathId ? `${base}/${encodeURIComponent(String(pathId))}` : base)
 
   /** @type {Record<string, string|((id:string|null)=>string)>} */
   const map = {
@@ -114,10 +114,16 @@ export function resolveMobileDeepLink(type, id, extra = {}) {
     cash_transaction: () => '/finance/cash/cash-transactions',
     bank_transaction: () => '/finance/cash/bank-transactions',
     gl_entry: (i) => withId('/finance/gl/entries', i),
-    asset: (i) => withId('/finance/assets', i),
+    asset: (i) => (i ? withId('/finance/assets', i) : '/finance/assets/list'),
+    fixed_asset: (i) => (i ? withId('/finance/assets', i) : '/finance/assets/list'),
+    fixed_assets: (i) => (i ? withId('/finance/assets', i) : '/finance/assets/list'),
 
     // 设备 / 人事
-    equipment: (i) => withId('/equipment/detail', i),
+    equipment: (i) => (i ? withId('/equipment/detail', i) : '/equipment/list'),
+    equipment_failure: () => '/equipment/repair',
+    equipment_repair: () => '/equipment/repair',
+    equipment_maintenance: () => '/equipment/maintenance',
+    equipment_check: () => '/equipment/check',
     employee: () => '/hr/employees',
     leave: () => '/hr/leave',
     hr_leave: () => '/hr/leave',

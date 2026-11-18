@@ -144,6 +144,7 @@ export const formatDateTime = (date) => {
  * @returns {string}
  */
 export const formatNumber = (num, decimals = 2) => {
+  if (num === '***') return '***';
   if (num === undefined || num === null || num === '') return '-';
   const val = parseFloat(num);
   if (isNaN(val)) return '-';
@@ -167,6 +168,7 @@ export const formatNumber = (num, decimals = 2) => {
  * @returns {string} 格式化后的金额字符串，空值返回 '-'
  */
 export const formatAmount = (amount, decimals = 2) => {
+  if (amount === '***') return '***';
   if (amount === undefined || amount === null || amount === '') return '-';
   const num = parseFloat(amount);
   if (isNaN(num)) return '-';
@@ -178,6 +180,7 @@ export const formatAmount = (amount, decimals = 2) => {
 };
 
 export const formatNumberRaw = (num, decimals = 2) => {
+  if (num === '***') return '***';
   if (num === undefined || num === null || num === '') return '0';
   const val = parseFloat(num);
   if (isNaN(val)) return '0';

@@ -1,10 +1,10 @@
 const DEFAULT_THEME_PRESET_ID = 'workspace';
 const DEFAULT_FONT_SIZE = 14;
-const THEME_MODES = Object.freeze(['light']);
-const ENABLED_THEME_PRESET_IDS = Object.freeze([DEFAULT_THEME_PRESET_ID]);
+const THEME_MODES = Object.freeze(['light', 'dark']);
+const ENABLED_THEME_PRESET_IDS = Object.freeze(['workspace', 'kacon', 'dark']);
 
 // Retain dormant preset definitions so they can be restored later. Only the
-// classic workspace preset is currently enabled for user settings.
+// curated unslop presets (classic slate, KACON emerald, dark slate) are enabled.
 const THEME_PRESETS = Object.freeze({
   default: Object.freeze({
     id: 'default',
@@ -106,8 +106,17 @@ const parseThemeSettings = (settings) => {
 
 const normalizeThemeSettings = (settings) => {
   const source = parseThemeSettings(settings);
+  const hasExplicitPreset = typeof source.preset === 'string' && source.preset.trim() !== '';
+  const presetId = hasExplicitPreset
+    ? (isThemePreset(source.preset) ? source.preset : DEFAULT_THEME_PRESET_ID)
+    : (isThemePreset(source.theme) ? source.theme : DEFAULT_THEME_PRESET_ID);
+  const preset = THEME_PRESETS[presetId] || THEME_PRESETS[DEFAULT_THEME_PRESET_ID];
+
   return {
     ...DEFAULT_THEME_SETTINGS,
+    theme: preset.mode,
+    preset: preset.id,
+    primaryColor: preset.primaryColor,
     fontSize: normalizeFontSize(source.fontSize),
   };
 };
@@ -121,8 +130,8 @@ const validateThemeSettings = (settings) => {
     return errors;
   }
 
-  // Theme, preset and color from older clients are accepted but normalized to
-  // the fixed classic palette. Font size is the only remaining user option.
+  // Archived presets and custom colors from older clients are accepted and
+  // normalized to the active curated palette; fontSize is strictly validated.
   if (!Object.hasOwn(source, 'fontSize')) return errors;
   const fontSize = Number(source.fontSize);
   if (

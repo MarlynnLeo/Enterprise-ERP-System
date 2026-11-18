@@ -4,68 +4,71 @@ import jiyiSheet from '@/assets/pets/jiyi-sheet.webp'
 import feibiSheet from '@/assets/pets/feibi-sheet.webp'
 
 export const PET_STORAGE_KEY = 'mes_kopilot_pet_id'
+export const PET_MODE_STORAGE_KEY = 'mes_kopilot_display_mode'
 export const PET_CHANGE_EVENT = 'mes-kopilot-pet-change'
+export const KOPILOT_TOGGLE_EVENT = 'mes-kopilot-toggle'
 export const DEFAULT_PET_ID = 'xigua'
+export const DEFAULT_PET_MODE = 'capsule'
 
 export const PET_CATALOG = [
   {
     id: 'xigua',
     name: '西瓜 (美短起司猫)',
     shortName: '西瓜（起司猫）',
-    badgeName: '西瓜喵 · AI',
-    icon: '🐱',
+    badgeName: '西瓜 · 助手',
+    icon: '',
     sheet: xiguaSheet,
-    hoverGreeting: '喵呜~ 挥挥小爪子，今天需要查什么数据喵？',
+    hoverGreeting: '点击展开制造协同助手，可检索 BOM 与工单',
     greetings: [
-      '喵~ 戳我一下唤起智能制造助手！',
-      '有什么 BOM 或工单问题尽管问本喵~',
-      '我是您的桌面伴随起司猫“西瓜”🐾',
-      '点击展开全域制造分析中枢 →'
+      '点击唤起智能制造助手',
+      '支持 BOM 比对与库存齐套核算',
+      '桌面伴随助手已就绪',
+      '点击展开制造协同侧栏'
     ]
   },
   {
     id: 'hachiware',
     name: '小八猫 (Hachiware)',
     shortName: '小八（Chiikawa）',
-    badgeName: '小八 · AI',
-    icon: '🐾',
+    badgeName: '小八 · 助手',
+    icon: '',
     sheet: hachiwareSheet,
-    hoverGreeting: '哇！有什么事情交给我小八一起解决吧！',
+    hoverGreeting: '点击查询 BOM、库存与排产齐套情况',
     greetings: [
-      '点我一下！小八帮你查 BOM 与库存~',
-      '哪怕是复杂的齐套计算也没问题哦！',
-      '今天也要元气满满地排产呀 ✨',
-      '点击召唤 MES 全域智能助手 →'
+      '点击查询 BOM 与实时库存',
+      '支持排产缺料与齐套率计算',
+      '随时协助核对生产进度',
+      '点击展开制造协同侧栏'
     ]
   },
   {
     id: 'jiyi',
     name: '吉伊 (Chiikawa)',
     shortName: '吉伊（Chiikawa）',
-    badgeName: '吉伊 · AI',
-    icon: '🌸',
+    badgeName: '吉伊 · 助手',
+    icon: '',
     sheet: jiyiSheet,
-    hoverGreeting: '咿呀~ 我会努力帮你查清每一笔工单的！',
+    hoverGreeting: '点击核对生产工单与质检记录',
     greetings: [
-      '戳戳吉伊，马上打开智能助手面板~',
-      '需要比对两版 BOM 差异吗？交给我吧！',
-      '正在乖巧守候您的生产指令 🌸',
-      '点击展开全域制造分析中枢 →'
+      '点击打开智能协同面板',
+      '支持两版 BOM 结构差异对比',
+      '等待您的生产与库存查询指令',
+      '点击展开制造协同侧栏'
     ]
   },
   {
     id: 'feibi',
     name: '菲比啾比 (Q版助手)',
     shortName: '菲比（Q版助手）',
-    badgeName: '菲比 · AI',
-    icon: '✨',
+    badgeName: '菲比 · 助手',
+    icon: '',
     sheet: feibiSheet,
-    hoverGreeting: '向您致意！随时准备检索 ERP/MES 实时数据~',
+    hoverGreeting: '随时检索 ERP 与 MES 实时单据数据',
     greetings: [
-      '需要调阅 BOM、库存或财务凭证吗？',
-      '点击我即可开启智能制造伴随工作台 ✨',
-      '多级物料反查与齐套分析随时待命！',
-      '点击展开全域制造分析中枢 →'
+      '支持调阅 BOM、库存与财务单据',
+      '点击开启制造协同侧栏',
+      '多级物料反查与齐套分析就绪',
+      '点击展开制造协同侧栏'
     ]
   }
 ]
@@ -86,13 +89,42 @@ export function getStoredPetId() {
   return DEFAULT_PET_ID
 }
 
+export function getStoredPetMode() {
+  try {
+    const saved = window.localStorage?.getItem(PET_MODE_STORAGE_KEY)
+    if (saved === 'pet' || saved === 'capsule') {
+      return saved
+    }
+  } catch {
+    // 忽略无存储权限环境
+  }
+  return DEFAULT_PET_MODE
+}
+
+export function setStoredPetMode(mode) {
+  const nextMode = mode === 'pet' ? 'pet' : 'capsule'
+  const petId = getStoredPetId()
+  try {
+    window.localStorage?.setItem(PET_MODE_STORAGE_KEY, nextMode)
+    window.dispatchEvent(
+      new CustomEvent(PET_CHANGE_EVENT, {
+        detail: { petId, mode: nextMode }
+      })
+    )
+  } catch {
+    // 忽略受限环境
+  }
+  return nextMode
+}
+
 export function setStoredPetId(petId) {
   const target = getPetConfig(petId)
   try {
     window.localStorage?.setItem(PET_STORAGE_KEY, target.id)
+    window.localStorage?.setItem(PET_MODE_STORAGE_KEY, 'pet')
     window.dispatchEvent(
       new CustomEvent(PET_CHANGE_EVENT, {
-        detail: { petId: target.id }
+        detail: { petId: target.id, mode: 'pet' }
       })
     )
   } catch {

@@ -14,6 +14,8 @@
         <el-button
           v-if="hasAdvanced"
           class="advanced-search-btn"
+          :class="{ 'is-expanded': isExpanded }"
+          :aria-expanded="isExpanded"
           @click="toggleExpanded"
         >
           <span>{{ isExpanded ? collapseLabel : expandLabel }}</span>
@@ -211,7 +213,7 @@ const advancedLeave = (element, done) => {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  column-gap: 24px;
+  column-gap: 16px;
   row-gap: 12px;
   margin: 0;
 }
@@ -247,7 +249,7 @@ const advancedLeave = (element, done) => {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--module-action-gap, 12px);
+  gap: var(--module-action-gap, 8px);
 }
 
 /* Legacy width utilities must not leave short controls inside a full-width field. */
@@ -290,21 +292,23 @@ const advancedLeave = (element, done) => {
 }
 
 .advanced-search-btn {
-  color: var(--color-primary);
-  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-base));
-  background-color: color-mix(in srgb, var(--color-primary) 8%, var(--color-bg-base));
+  --el-button-text-color: var(--color-text-regular);
+  --el-button-border-color: var(--color-border-base);
+  --el-button-bg-color: var(--color-bg-base);
+  --el-button-hover-text-color: var(--color-text-primary);
+  --el-button-hover-border-color: var(--color-border-darker, var(--color-border-base));
+  --el-button-hover-bg-color: var(--color-bg-hover);
 }
 
-.advanced-search-btn:hover,
-.advanced-search-btn:focus {
-  color: var(--color-primary-dark-2, var(--color-primary));
-  border-color: var(--color-primary);
-  background-color: color-mix(in srgb, var(--color-primary) 12%, var(--color-bg-base));
+.advanced-search-btn.is-expanded {
+  --el-button-text-color: var(--color-text-primary);
+  --el-button-border-color: var(--color-border-darker, var(--color-border-base));
+  --el-button-bg-color: var(--color-bg-section);
 }
 
 .finance-query-card__toggle-icon {
   margin-left: 4px;
-  transition: transform 0.2s ease;
+  transition: transform 0.18s var(--transition-timing, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .finance-query-card__toggle-icon.is-expanded {

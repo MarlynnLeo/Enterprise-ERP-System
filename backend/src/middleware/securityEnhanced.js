@@ -34,12 +34,25 @@ const XSS_PATTERNS = [
 // 路径遍历检测模式
 const PATH_TRAVERSAL_PATTERNS = [/\.\.\//, /\.\.\\/, /%2e%2e%2f/i, /%2e%2e%5c/i];
 
+const MAX_INPUT_DEPTH = 12;
+const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 // SQL 注入检测中间件
 const sqlInjectionDetection = (req, res, next) => {
   const requestPath = req.path || req.originalUrl || '';
 
-  const checkValue = (value, path = '') => {
-    const fieldMode = getSQLFieldMode(requestPath, path);
+  const checkValue = (value, fieldPath = '', depth = 0) => {
+    if (depth > MAX_INPUT_DEPTH) {
+      logger.security('Security event: input nesting depth exceeded in SQL detection', {
+        ip: req.ip,
+        url: req.originalUrl,
+        path: fieldPath,
+        depth,
+      });
+      throw new UnifiedAppError('INVALID_REQUEST', 'Input nesting depth exceeded');
+    }
+
+    const fieldMode = getSQLFieldMode(requestPath, fieldPath);
     if (fieldMode === SQL_FIELD_MODES.SKIP) {
       return;
     }
@@ -49,32 +62,33 @@ const sqlInjectionDetection = (req, res, next) => {
         logger.security('Security event: SQL injection attempt detected', {
           ip: req.ip,
           url: req.originalUrl,
-          path,
+          path: fieldPath,
           mode: fieldMode,
           value: value.substring(0, 100),
-          userAgent: req.get('User-Agent'),
+          userAgent: req.get?.('User-Agent'),
         });
 
         throw new UnifiedAppError('INVALID_REQUEST', 'Invalid input detected');
       }
     } else if (typeof value === 'object' && value !== null) {
-      for (const [key, val] of Object.entries(value)) {
-        checkValue(val, `${path}.${key}`);
+      for (const key of Object.keys(value)) {
+        if (DANGEROUS_OBJECT_KEYS.has(key)) continue;
+        checkValue(value[key], `${fieldPath}.${key}`, depth + 1);
       }
     }
   };
 
   try {
     // 检查查询参数
-    checkValue(req.query, 'query');
+    checkValue(req.query, 'query', 0);
 
     // 检查请求体
     if (req.body) {
-      checkValue(req.body, 'body');
+      checkValue(req.body, 'body', 0);
     }
 
     // 检查路径参数
-    checkValue(req.params, 'params');
+    checkValue(req.params, 'params', 0);
 
     next();
   } catch (error) {
@@ -84,35 +98,46 @@ const sqlInjectionDetection = (req, res, next) => {
 
 // XSS 检测中间件
 const xssDetection = (req, res, next) => {
-  const checkValue = (value, path = '') => {
+  const checkValue = (value, fieldPath = '', depth = 0) => {
+    if (depth > MAX_INPUT_DEPTH) {
+      logger.security('Security event: input nesting depth exceeded in XSS detection', {
+        ip: req.ip,
+        url: req.originalUrl,
+        path: fieldPath,
+        depth,
+      });
+      throw new UnifiedAppError('INVALID_REQUEST', 'Input nesting depth exceeded');
+    }
+
     if (typeof value === 'string') {
-      if (isOpaqueAIField(req.path || req.originalUrl, path)) return;
+      if (isOpaqueAIField(req.path || req.originalUrl, fieldPath)) return;
       for (const pattern of XSS_PATTERNS) {
         if (pattern.test(value)) {
           logger.security('Security event: XSS attempt detected', {
             ip: req.ip,
             url: req.originalUrl,
-            path,
+            path: fieldPath,
             value: value.substring(0, 100),
-            userAgent: req.get('User-Agent'),
+            userAgent: req.get?.('User-Agent'),
           });
 
           throw new UnifiedAppError('INVALID_REQUEST', 'Invalid input detected');
         }
       }
     } else if (typeof value === 'object' && value !== null) {
-      for (const [key, val] of Object.entries(value)) {
-        checkValue(val, `${path}.${key}`);
+      for (const key of Object.keys(value)) {
+        if (DANGEROUS_OBJECT_KEYS.has(key)) continue;
+        checkValue(value[key], `${fieldPath}.${key}`, depth + 1);
       }
     }
   };
 
   try {
-    checkValue(req.query, 'query');
+    checkValue(req.query, 'query', 0);
     if (req.body) {
-      checkValue(req.body, 'body');
+      checkValue(req.body, 'body', 0);
     }
-    checkValue(req.params, 'params');
+    checkValue(req.params, 'params', 0);
 
     next();
   } catch (error) {
@@ -199,6 +224,8 @@ const fileUploadSecurity = (req, res, next) => {
 };
 
 module.exports = {
+  XSS_PATTERNS,
+  MAX_INPUT_DEPTH,
   sqlInjectionDetection,
   xssDetection,
   pathTraversalDetection,

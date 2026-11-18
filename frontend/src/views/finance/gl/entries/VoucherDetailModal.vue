@@ -71,7 +71,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index';
 import { Notebook, Printer } from '@element-plus/icons-vue';
 import { financeApi } from '@/api/finance';
 import { formatDate } from '@/utils/helpers/dateUtils';

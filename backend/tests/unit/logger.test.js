@@ -9,7 +9,7 @@ describe('logger metadata normalization', () => {
   beforeEach(() => {
     jest.resetModules();
     jest.useFakeTimers();
-    originalEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
+    originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
     process.env.NODE_ENV = 'test';
     delete process.env.LOG_LEVEL;
     delete process.env.LOG_DIR;
@@ -58,12 +58,19 @@ describe('logger metadata normalization', () => {
 
   it('keeps full errors in the log file when audit console output is disabled', () => {
     process.env.LOG_CONSOLE = 'false';
-    const error = Object.assign(new Error('Quantity must be positive'), { code: 'VALIDATION_ERROR' });
+    const error = Object.assign(new Error('Quantity must be positive'), {
+      code: 'VALIDATION_ERROR',
+    });
     logger.error('Create failed', error);
 
     expect(stdoutSpy).not.toHaveBeenCalled();
     const entry = JSON.parse(stream.write.mock.calls.at(-1)[0]);
-    expect(entry).toMatchObject({ level: 'ERROR', message: 'Create failed', error: error.message, code: 'VALIDATION_ERROR' });
+    expect(entry).toMatchObject({
+      level: 'ERROR',
+      message: 'Create failed',
+      error: error.message,
+      code: 'VALIDATION_ERROR',
+    });
     expect(entry.stack).toContain('Quantity must be positive');
   });
 
@@ -74,13 +81,28 @@ describe('logger metadata normalization', () => {
     logger.warn('Expected business rejection');
 
     const path = require('node:path');
-    expect(path.dirname(createStreamSpy.mock.calls.at(-1)[0])).toBe(path.resolve(process.env.LOG_DIR));
-    expect(JSON.parse(stream.write.mock.calls.at(-1)[0]).message).toBe('Expected business rejection');
+    expect(path.dirname(createStreamSpy.mock.calls.at(-1)[0])).toBe(
+      path.resolve(process.env.LOG_DIR)
+    );
+    expect(JSON.parse(stream.write.mock.calls.at(-1)[0]).message).toBe(
+      'Expected business rejection'
+    );
   });
 
   it('still prints and persists application errors by default', () => {
     logger.error('Unexpected server error');
     expect(lastLogEntry()).toMatchObject({ level: 'ERROR', message: 'Unexpected server error' });
     expect(stream.write).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles circular references safely via WeakSet and redacts case-insensitive sensitive keys', () => {
+    const payload = { Authorization: 'Bearer secret-jwt', API_KEY: 'top-secret' };
+    payload.self = payload;
+
+    expect(() => logger.info('circular test', payload)).not.toThrow();
+    const entry = lastLogEntry();
+    expect(entry.Authorization).toBe('***');
+    expect(entry.API_KEY).toBe('***');
+    expect(entry.self).toBe('[Circular]');
   });
 });

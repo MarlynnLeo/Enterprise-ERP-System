@@ -1810,7 +1810,7 @@ class QualityInspection {
    * @param {string} type 检验类型
    * @returns {Promise<object>} 相关数据
    */
-  static async getReferenceData(type) {
+  static async getReferenceData(type, req = null) {
     const data = {};
 
     if (type === 'incoming') {
@@ -1846,15 +1846,28 @@ class QualityInspection {
         data.materials = materials;
       }
     } else {
-      // 获取生产工单
-      const productionOrdersResult = await db.query(`
+      // 获取生产工单（按当前用户的生产任务车间范围过滤）
+      const ScopeGuard = require('../authorization/ScopeGuard');
+      const scope = req
+        ? await ScopeGuard.applyListScope(req, 'production_task', {
+            tableAlias: 'pt',
+            ownerAlias: 'quality_inspection_ref_task_owner_scope',
+            accessMode: 'read',
+          })
+        : { join: '', where: ' AND 1 = 0', params: [] };
+      const productionOrdersResult = await db.query(
+        `
         SELECT pt.id, pt.code as order_no, pt.product_id, m.name as product_name, m.specs as unit
         FROM production_tasks pt
         JOIN materials m ON pt.product_id = m.id
-        WHERE pt.status IN('in_progress', 'pending')
+        ${scope.join || ''}
+        WHERE pt.deleted_at IS NULL
+          AND pt.status IN ('in_progress', 'pending', 'inspection')${scope.where || ''}
         ORDER BY pt.created_at DESC
         LIMIT 100
-        `);
+        `,
+        scope.params || []
+      );
       const productionOrders = productionOrdersResult.rows || [];
 
       data.productionOrders = productionOrders;

@@ -81,10 +81,13 @@ async function purchaseCostEntries(connection, invoice) {
 
 async function entryDimensions(connection, entry) {
   const [dimensions] = await connection.execute(
-    `SELECT gei.account_id, cc.department_id, SUM(gei.debit_amount) AS recognized_amount
+    `SELECT gei.account_id,
+            COALESCE(gei.department_id, cc.department_id) AS department_id,
+            SUM(gei.debit_amount) AS recognized_amount
      FROM gl_entry_items gei LEFT JOIN cost_centers cc ON cc.id = gei.cost_center_id
      WHERE gei.entry_id = ? AND gei.debit_amount > 0
-     GROUP BY gei.account_id, cc.department_id ORDER BY gei.account_id, cc.department_id`,
+     GROUP BY gei.account_id, COALESCE(gei.department_id, cc.department_id)
+     ORDER BY gei.account_id, department_id`,
     [entry.id]
   );
   if (!dimensions.length) throw new Error('成本凭证明细缺失，不能付款');

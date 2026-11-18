@@ -2,7 +2,7 @@
  * 仪表盘通用组合式函数
  */
 
-import { ref, reactive, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, reactive, onMounted, onUnmounted, onActivated, onDeactivated, nextTick } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { cloneDeep, debounce } from 'lodash-es';
 import {
@@ -36,6 +36,7 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
   const refreshTimer = ref(null);
   const isRefreshing = ref(false);
   let disposed = false;
+  let active = true;
   let requestId = 0;
 
   /**
@@ -89,10 +90,10 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
    * 启动自动刷新
    */
   const startAutoRefresh = () => {
-    if (disposed || !autoRefresh || refreshTimer.value || document.hidden) return;
+    if (disposed || !active || !autoRefresh || refreshTimer.value || document.hidden) return;
 
     refreshTimer.value = setInterval(() => {
-      if (!document.hidden) { // 页面可见时才刷新
+      if (active && !document.hidden) { // 页面激活且可见时才刷新
         loadData(false).catch(() => {});
       }
     }, refreshInterval);
@@ -122,7 +123,7 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
 
   // 页面可见性变化处理
   const handleVisibilityChange = () => {
-    if (document.hidden) {
+    if (!active || document.hidden) {
       stopAutoRefresh();
     } else {
       startAutoRefresh();
@@ -135,7 +136,9 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
 
   // 生命周期管理
   onMounted(async () => {
+    active = true;
     startAutoRefresh();
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     try {
       if (immediate) {
@@ -146,8 +149,32 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
     }
   });
 
+  onActivated(() => {
+    if (disposed) return;
+    active = true;
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    startAutoRefresh();
+    if (
+      autoRefresh &&
+      !document.hidden &&
+      lastUpdated.value &&
+      Date.now() - lastUpdated.value.getTime() > refreshInterval
+    ) {
+      loadData(false).catch(() => {});
+    }
+  });
+
+  onDeactivated(() => {
+    active = false;
+    refresh.cancel();
+    stopAutoRefresh();
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+  });
+
   onUnmounted(() => {
     disposed = true;
+    active = false;
     requestId++;
     refresh.cancel();
     stopAutoRefresh();
@@ -302,7 +329,20 @@ export function useCharts(chartRefs = {}) {
 
   // 监听窗口大小变化
   onMounted(() => {
+    window.removeEventListener('resize', resizeCharts);
     window.addEventListener('resize', resizeCharts);
+  });
+
+  onActivated(() => {
+    if (disposed) return;
+    window.removeEventListener('resize', resizeCharts);
+    window.addEventListener('resize', resizeCharts);
+    resizeCharts();
+  });
+
+  onDeactivated(() => {
+    resizeCharts.cancel();
+    window.removeEventListener('resize', resizeCharts);
   });
 
   onUnmounted(() => {

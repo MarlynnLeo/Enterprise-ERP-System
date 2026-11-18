@@ -97,36 +97,6 @@ router.post(
   requirePermission('quality:traceability:view'),
   batchTraceabilityController.checkInventoryAvailability
 );
-// 出库处理相关路由
-router.post(
-  '/outbound/production',
-  requirePermission('quality:traceability:create'),
-  batchTraceabilityController.processProductionOutbound
-);
-router.post(
-  '/outbound/sales',
-  requirePermission('quality:traceability:create'),
-  batchTraceabilityController.processSalesOutbound
-);
-
-// 入库处理相关路由
-router.post(
-  '/inbound/purchase',
-  requirePermission('quality:traceability:create'),
-  batchTraceabilityController.handlePurchaseReceipt
-);
-router.post(
-  '/inbound/production',
-  requirePermission('quality:traceability:create'),
-  batchTraceabilityController.handleProductionInbound
-);
-
-// 批次管理相关路由
-router.post(
-  '/batch/reserve',
-  requirePermission('quality:traceability:update'),
-  batchTraceabilityController.reserveBatch
-);
 
 // 导出相关路由
 router.get(

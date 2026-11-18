@@ -312,7 +312,7 @@ const standardCostVersionController = {
         COST_VERSION_STATUS.ACTIVE,
       ]);
       await connection.execute(
-        'UPDATE standard_costs SET status = ?, is_active = 0 WHERE status = ?',
+        'UPDATE standard_costs SET status = ?, is_active = 0 WHERE status = ? AND version_id IS NOT NULL',
         [COST_VERSION_STATUS.ARCHIVED, COST_VERSION_STATUS.ACTIVE]
       );
 
@@ -382,7 +382,37 @@ const standardCostVersionController = {
       );
       const missingMaterials = new Map();
       const incompleteMaterials = [];
-      await connection.execute('DELETE FROM standard_costs WHERE version_id = ?', [id]);
+      let hasIsFrozenColumn = true;
+      try {
+        const [frozenRows] = await connection.execute(
+          'SELECT id FROM standard_costs WHERE version_id = ? AND COALESCE(is_frozen, 0) = 1 LIMIT 1 FOR UPDATE',
+          [id]
+        );
+        if (Array.isArray(frozenRows) && frozenRows.length > 0) {
+          throw new BusinessError('该版本包含已冻结的标准成本记录，禁止物理删除');
+        }
+      } catch (frozenCheckError) {
+        if (
+          frozenCheckError instanceof BusinessError ||
+          (!String(frozenCheckError?.message || '').includes('is_frozen') &&
+            frozenCheckError?.code !== 'ER_BAD_FIELD_ERROR')
+        ) {
+          throw frozenCheckError;
+        }
+        hasIsFrozenColumn = false;
+      }
+
+      if (hasIsFrozenColumn) {
+        await connection.execute(
+          "DELETE FROM standard_costs WHERE version_id = ? AND COALESCE(is_frozen, 0) = 0 AND COALESCE(status, 'draft') = 'draft'",
+          [id]
+        );
+      } else {
+        await connection.execute(
+          "DELETE FROM standard_costs WHERE version_id = ? AND COALESCE(status, 'draft') = 'draft'",
+          [id]
+        );
+      }
       let pricedCount = 0;
       for (const material of materials) {
         const valuation = values.get(Number(material.id));

@@ -84,11 +84,7 @@ html.dark .app-shell {
   height: 32px;
 }
 .app-title {
-  background: linear-gradient(90deg, var(--shell-accent), var(--shell-accent-strong));
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
+  color: var(--color-text-primary);
 }
 .title {
   margin: 0; /* 移除默认margin */
@@ -185,8 +181,7 @@ html.dark .app-shell {
   background-color: var(--shell-control-hover-bg) !important;
 }
 .app-menu-item.is-active {
-  background: linear-gradient(90deg, var(--shell-accent-soft), transparent);
-  border-left: 3px solid var(--shell-accent);
+  background: var(--shell-accent-soft);
   color: var(--shell-sidebar-active-text, var(--shell-accent));
   font-weight: 500;
 }
@@ -201,6 +196,7 @@ html.dark .app-shell {
   flex-shrink: 0;
   background: transparent !important;
   box-shadow: none !important;
+  color: var(--ds-gray, var(--color-text-secondary));
   line-height: 1;
 }
 .app-menu-item:is(.is-active, .is-opened, .is-active-path) .app-menu-icon-badge {
@@ -392,8 +388,8 @@ html.dark .app-shell {
   transition: color 0.15s ease, background-color 0.15s ease;
 }
 .user-dropdown .el-dropdown-menu__item:not(.is-disabled):hover,
-.language-dropdown .el-dropdown-menu__item:hover {
-  background: linear-gradient(90deg, var(--shell-accent-soft), color-mix(in srgb, var(--shell-accent) 5%, transparent));
+.language-dropdown .el-dropdown-menu__item:not(.is-disabled):hover {
+  background: var(--color-bg-hover);
   color: var(--shell-accent);
 }
 .user-dropdown .el-dropdown-menu__item:not(.is-disabled):hover .el-icon {
@@ -423,23 +419,11 @@ html.dark .app-shell {
 .language-item .check-icon {
   color: var(--shell-accent);
   font-size: 16px;
-  animation: checkPulse 0.3s ease;
 }
-@keyframes checkPulse {
-  0% {
-    transform: scale(0);
-  }
-  50% {
-    transform: scale(1.2);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-.language-dropdown .el-dropdown-menu__item.is-active {
-  background: linear-gradient(90deg, var(--shell-accent-soft), color-mix(in srgb, var(--shell-accent) 8%, transparent));
+.language-dropdown .el-dropdown-menu__item.is-active:not(.is-disabled) {
+  background: var(--shell-accent-soft);
   color: var(--shell-accent);
-  border-left: 3px solid var(--shell-accent);
+  font-weight: 500;
 }
 .main-container {
   flex: 1;

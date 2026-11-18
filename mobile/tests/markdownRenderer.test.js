@@ -44,5 +44,10 @@ describe('AI Markdown rendering', () => {
     expect(element.querySelector('[onclick],script')).toBeNull();
     expect(element.querySelector('code').textContent).toContain('<script>');
   });
+  test('preserves dollar replacement patterns inside inline code and blocks code tokens in link URLs', () => {
+    const element = documentFor('Price pattern: `$& $$ $1` and [bad](https://example.com/`code`)');
+    expect(element.querySelector('code').textContent).toBe('$& $$ $1');
+    expect(element.querySelector('a')).toBeNull();
+  });
 });
 

@@ -253,18 +253,49 @@ const locationService = {
         [Number(id)]
       );
       if (!location) invalid('库位不存在或已删除', 404);
+      const numericId = Number(id);
       const [[references]] = await connection.query(
-        `SELECT (SELECT COUNT(*) FROM inventory_ledger WHERE location_id = ?) AS ledger_count,
-                (SELECT COUNT(*) FROM locations WHERE warehouse_id = ? AND deleted_at IS NULL) AS child_count`,
-        [Number(id), Number(id)]
+        `SELECT
+           (SELECT COUNT(*) FROM inventory_ledger WHERE location_id = ?) AS ledger_count,
+           (SELECT COUNT(*) FROM locations WHERE warehouse_id = ? AND deleted_at IS NULL) AS child_count,
+           EXISTS(SELECT 1 FROM purchase_receipts WHERE warehouse_id = ? AND deleted_at IS NULL) AS has_purchase_receipt,
+           EXISTS(SELECT 1 FROM purchase_returns WHERE warehouse_id = ? AND deleted_at IS NULL) AS has_purchase_return,
+           EXISTS(SELECT 1 FROM outsourced_processings WHERE location_id = ?) AS has_outsourced_processing,
+           EXISTS(SELECT 1 FROM outsourced_processing_receipts WHERE location_id = ?) AS has_outsourced_receipt,
+           EXISTS(SELECT 1 FROM inventory_inbound WHERE location_id = ? AND is_deleted = 0) AS has_inbound,
+           EXISTS(SELECT 1 FROM inventory_transfers WHERE from_location_id = ? OR to_location_id = ?) AS has_transfer,
+           EXISTS(SELECT 1 FROM inventory_reservations WHERE location_id = ? AND status = 'active') AS has_reservation`,
+        [
+          numericId,
+          numericId,
+          numericId,
+          numericId,
+          numericId,
+          numericId,
+          numericId,
+          numericId,
+          numericId,
+          numericId,
+        ]
       );
       if (Number(references.ledger_count) || Number(references.child_count))
         invalid('库位已有库存记录或下级库位，不能删除', 409);
+      if (
+        Number(references.has_purchase_receipt) ||
+        Number(references.has_purchase_return) ||
+        Number(references.has_outsourced_processing) ||
+        Number(references.has_outsourced_receipt) ||
+        Number(references.has_inbound) ||
+        Number(references.has_transfer) ||
+        Number(references.has_reservation)
+      ) {
+        invalid('库位存在关联的收退货、委外、出入库调拨或预留业务单据，不能删除', 409);
+      }
 
       // 检查是否有关联的物料
       const [materials] = await connection.query(
-        'SELECT COUNT(*) as count FROM materials WHERE location_id = ?',
-        [Number(id)]
+        'SELECT COUNT(*) as count FROM materials WHERE location_id = ? AND deleted_at IS NULL',
+        [numericId]
       );
       if (materials[0].count > 0) {
         throw new Error('该库位下有关联的物料，不能删除');

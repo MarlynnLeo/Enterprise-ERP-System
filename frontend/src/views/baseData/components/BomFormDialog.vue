@@ -100,7 +100,7 @@
         <el-image-viewer
           v-if="showImageViewer"
           :url-list="previewList"
-          @close="showImageViewer = false"
+          @close="closeImageViewer"
         />
         <el-form-item label="备注">
           <el-input
@@ -391,7 +391,7 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
-import { ref, reactive, computed, watch, nextTick } from 'vue';
+import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import { Plus, Delete, InfoFilled, Search } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElImageViewer } from 'element-plus/es/components/image-viewer/index';
@@ -440,6 +440,19 @@ const productOptions = ref([]);
 const fileList = ref([]);
 const showImageViewer = ref(false);
 const previewList = ref([]);
+let previewObjectUrl = '';
+const revokePreviewObjectUrl = () => {
+  if (previewObjectUrl) {
+    URL.revokeObjectURL(previewObjectUrl);
+    previewObjectUrl = '';
+  }
+};
+const closeImageViewer = () => {
+  showImageViewer.value = false;
+  previewList.value = [];
+  revokePreviewObjectUrl();
+};
+onBeforeUnmount(revokePreviewObjectUrl);
 
 // 选择物料对话框状态
 const materialPickerVisible = ref(false);
@@ -520,7 +533,7 @@ const resetForm = () => {
   pickerTableData.value = [];
   pickerSelectedRow.value = null;
   pickerLoading.value = false;
-  showImageViewer.value = false;
+  closeImageViewer();
   clearDetailSelection();
 };
 const initForm = (data) => {
@@ -694,9 +707,10 @@ const handlePreview = async (file) => {
   if (file.raw) {
     // 根本解决：不使用 window.open 直接打开 Blob URL 导致下载变为 uid.htm
     // 如果是未上传的本地文件，直接用原生方式读取供预览
-    const url = URL.createObjectURL(file.raw);
     if (isPreviewableAttachmentImage({ name: file.name, type: file.raw.type })) {
-      previewList.value = [url];
+      revokePreviewObjectUrl();
+      previewObjectUrl = URL.createObjectURL(file.raw);
+      previewList.value = [previewObjectUrl];
       showImageViewer.value = true;
     } else {
       // 提示用户可以自行查看或在上传后预览
@@ -713,26 +727,29 @@ const handlePreview = async (file) => {
   }
   const fileName = file.name || file.url.split('/').pop() || 'attachment';
   if (isImage(fileName)) {
+    revokePreviewObjectUrl();
     previewList.value = [url];
     showImageViewer.value = true;
   } else if (isPdf(fileName)) {
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   } else {
     // 根本解决：采用二进制下载文件，防止跨域或强制转 HTML 问题
+    let downloadUrl = '';
     try {
       const response = await commonApi.downloadResource(url);
       const blob = new Blob([response.data]);
-      const downloadUrl = window.URL.createObjectURL(blob);
+      downloadUrl = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = downloadUrl;
       link.download = fileName;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      window.URL.revokeObjectURL(downloadUrl);
     } catch {
       ElMessage.error('无法直接下载预览文件，尝试新窗口打开');
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } finally {
+      if (downloadUrl) window.URL.revokeObjectURL(downloadUrl);
     }
   }
 };

@@ -99,7 +99,14 @@ const qualityStandardController = {
       ResponseHandler.success(res, result, '质量标准创建成功');
     } catch (error) {
       logger.error('创建质量标准失败:', error);
-      ResponseHandler.error(res, '创建质量标准失败', 'SERVER_ERROR', 500, error);
+      const status = error.statusCode || error.httpStatus || 500;
+      ResponseHandler.error(
+        res,
+        status < 500 ? error.message : '创建质量标准失败',
+        error.code || error.errorCode || 'SERVER_ERROR',
+        status,
+        error
+      );
     }
   },
 
@@ -121,7 +128,14 @@ const qualityStandardController = {
       ResponseHandler.success(res, result, '质量标准更新成功');
     } catch (error) {
       logger.error('更新质量标准失败:', error);
-      ResponseHandler.error(res, '更新质量标准失败', 'SERVER_ERROR', 500, error);
+      const status = error.statusCode || error.httpStatus || 500;
+      ResponseHandler.error(
+        res,
+        status < 500 ? error.message : '更新质量标准失败',
+        error.code || error.errorCode || 'SERVER_ERROR',
+        status,
+        error
+      );
     }
   },
 

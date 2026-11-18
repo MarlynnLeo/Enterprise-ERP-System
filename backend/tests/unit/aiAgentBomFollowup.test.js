@@ -6,7 +6,10 @@ jest.mock('../../src/services/PermissionService', () => ({ getUserPermissions: j
 jest.mock('../../src/services/DataScopeService', () => ({ attachRequestScope: jest.fn() }));
 jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
-jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMutationOperationService', () => ({
+  execute: jest.fn(),
+  prepare: jest.fn(),
+}));
 jest.mock('../../src/services/ai/AIBomAnalysisService', () => ({
   queryBomDetails: jest.fn(),
   queryBom: jest.fn(),
@@ -135,7 +138,7 @@ beforeEach(() => {
     events.push('read-materials');
     res.json({ success: true, data: [gray], pagination: { total: 1, page: 1, pageSize: 8 } });
   });
-  mutations.execute.mockImplementation(async () => {
+  mutations.prepare.mockImplementation(async () => {
     events.push('write');
     return receipt();
   });
@@ -194,8 +197,8 @@ test('the model reads the created draft, queries an applicable component, and pe
       ])
     );
   }
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][1]).toEqual({ ...args, bomId: 5127 });
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({ ...args, bomId: 5127 });
   expect(response.reply).toContain('嫩蓝和嫩黄');
   expect(entries(response)).toHaveLength(1);
   expect(response.toolUsed).toBe('replace_bom_material');
@@ -240,7 +243,7 @@ test('the exact created-BOM replacement request can refine voltage candidates be
     events.push('read-materials');
     res.json({ success: true, data: [newLamp], pagination: { total: 1, page: 1, pageSize: 8 } });
   });
-  mutations.execute.mockImplementation(async () => {
+  mutations.prepare.mockImplementation(async () => {
     events.push('write');
     const result = receipt();
     return {
@@ -292,10 +295,10 @@ test('the exact created-BOM replacement request can refine voltage candidates be
     for (const name of ['clone_material_and_bom', 'create_material', 'add_bom_material'])
       expect(offered).not.toContain(name);
   }
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][0]).toBe('replace_bom_material');
-  expect(mutations.execute.mock.calls[0][1]).toEqual({ ...replacementArgs, bomId: 5127 });
-  expect(mutations.execute.mock.calls[0][1]).not.toHaveProperty('quantity');
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][0]).toBe('replace_bom_material');
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({ ...replacementArgs, bomId: 5127 });
+  expect(mutations.prepare.mock.calls[0][1]).not.toHaveProperty('quantity');
   expect(response.toolResult).toMatchObject({
     executed: true,
     transactionCommitted: true,
@@ -317,9 +320,9 @@ test.each([
     .mockResolvedValueOnce(summary);
   const response = await Agent.run({ userPrompt, bomConversationContext: context, request });
   expect(client.createChatCompletion.mock.calls[1][0].serviceName).toBe('ERP Agent BOM planning');
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][0]).toBe('replace_bom_material');
-  expect(mutations.execute.mock.calls[0][1]).toEqual({ ...args, bomId: 5127 });
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][0]).toBe('replace_bom_material');
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({ ...args, bomId: 5127 });
   expect(response.toolResult.executed).toBe(true);
 });
 
@@ -328,7 +331,7 @@ test.each(['给刚才新增的BOM再新增一个子件', '帮我给先前创建�
   async (userPrompt) => {
     const additionArgs = { productKeyword: product.code, materialKeyword: gray.code, quantity: 1 };
     const result = receipt();
-    mutations.execute.mockResolvedValue({
+    mutations.prepare.mockResolvedValue({
       ...result,
       type: 'bom_material_added',
       message: '灰色踏板已添加并保存为BOM草稿',
@@ -352,9 +355,9 @@ test.each(['给刚才新增的BOM再新增一个子件', '帮我给先前创建�
     expect(offered).toContain('add_bom_material');
     expect(offered).not.toContain('clone_material_and_bom');
     expect(offered).not.toContain('create_material');
-    expect(mutations.execute).toHaveBeenCalledTimes(1);
-    expect(mutations.execute.mock.calls[0][0]).toBe('add_bom_material');
-    expect(mutations.execute.mock.calls[0][1]).toEqual({ ...additionArgs, bomId: 5127 });
+    expect(mutations.prepare).toHaveBeenCalledTimes(1);
+    expect(mutations.prepare.mock.calls[0][0]).toBe('add_bom_material');
+    expect(mutations.prepare.mock.calls[0][1]).toEqual({ ...additionArgs, bomId: 5127 });
     expect(response.toolResult.executed).toBe(true);
   }
 );
@@ -381,7 +384,7 @@ test('reading a previously created draft offers no write tool despite creation h
     'replace_bom_material',
   ])
     expect(offered).not.toContain(name);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('the latest verified BOM context follows historical models when the user says this new code', async () => {
@@ -414,7 +417,7 @@ test('the latest verified BOM context follows historical models when the user sa
     role: 'user',
     content: '现在查看这个新编码的完整BOM明细',
   });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('an approved-only lookup failure can be corrected by the model before saving the draft', async () => {
@@ -446,7 +449,7 @@ test('an approved-only lookup failure can be corrected by the model before savin
   ).toBe(true);
   expect(response.reply).not.toContain('没有已审核');
   expect(response.toolResult.executed).toBe(true);
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
 });
 
 test('BOM editing can continue through more than one query round without the previous four-call restriction', async () => {
@@ -462,7 +465,7 @@ test('BOM editing can continue through more than one query round without the pre
     .mockResolvedValueOnce(summary);
   const response = await Agent.run({ userPrompt: '嫩黄和嫩蓝的踏板换成灰色的踏板', request });
   expect(materials.getAllMaterials).toHaveBeenCalledTimes(4);
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
   expect(response.toolResult.executed).toBe(true);
 });
 
@@ -483,7 +486,7 @@ test.each([
       request
     );
     expect(response).toMatchObject({ success: false, code: 'VALIDATION_ERROR' });
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
   }
 );
 
@@ -499,7 +502,7 @@ test('a scalar source and explicit all-occurrences flag preserve their canonical
     userPrompt: '灰色踏板的所有位置都换成嫩蓝踏板',
   });
   expect(response.executed).toBe(true);
-  expect(mutations.execute.mock.calls[0][1]).toEqual({
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({
     productKeyword: product.code,
     oldMaterialKeyword: gray.code,
     newMaterialKeyword: sourceCodes[0],
@@ -508,7 +511,7 @@ test('a scalar source and explicit all-occurrences flag preserve their canonical
 });
 
 test('unconfirmed first mutation stops later calls and preserves the original operation identity', async () => {
-  mutations.execute.mockResolvedValueOnce({
+  mutations.prepare.mockResolvedValueOnce({
     success: false,
     executed: false,
     operationId: '11111111-1111-4111-8111-111111111111',
@@ -530,7 +533,7 @@ test('unconfirmed first mutation stops later calls and preserves the original op
     userPrompt: '嫩黄和嫩蓝的踏板换成灰色的踏板，并在BOM添加一个灰色踏板',
     request,
   });
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
   expect(entries(response)[0].result).toMatchObject({
     operationId: '11111111-1111-4111-8111-111111111111',
     transactionCommitted: null,
@@ -567,7 +570,7 @@ test('a later authorization infrastructure exception cannot erase an already com
     code: 'PERMISSION_STORE_UNAVAILABLE',
   });
   expect(response.reply).toContain('草稿');
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
 });
 
 test('revoking edit permission after the draft lookup prevents the following write', async () => {
@@ -583,7 +586,7 @@ test('revoking edit permission after the draft lookup prevents the following wri
     .mockResolvedValueOnce(planned(call('replace_bom_material', args)))
     .mockResolvedValueOnce({ content: '当前账号没有修改BOM的权限。', toolCalls: [] });
   const response = await Agent.run({ userPrompt: '嫩黄和嫩蓝的踏板换成灰色的踏板', request });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(entries(response).some((entry) => entry.result?.code === 'FORBIDDEN')).toBe(true);
   expect(response.reply).toContain('尚未保存');
 });
@@ -609,7 +612,7 @@ test('an excessive initial BOM plan never pretends a query was completed', async
   expect(response.reply).toContain('尚未执行');
   expect(response.reply).not.toContain('已为您查询完成');
   expect(materials.getAllMaterials).not.toHaveBeenCalled();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('cancelling a later BOM lookup retains the completed draft read and blocks the pending write', async () => {
@@ -640,7 +643,7 @@ test('cancelling a later BOM lookup retains the completed draft read and blocks 
   expect(entries(response)[0].result).toMatchObject({ success: true, type: 'bom_details' });
   for (const entry of entries(response).slice(1))
     expect(entry.result).toMatchObject({ executed: false, code: 'ABORT_ERR' });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('a newly created concurrent draft cannot redirect a write that omitted the BOM ID after a successful detail read', async () => {
@@ -664,7 +667,7 @@ test('a newly created concurrent draft cannot redirect a write that omitted the 
       throw new Error('Unexpected target lookup');
     }),
   };
-  mutations.execute.mockImplementation(async (_tool, submitted) => {
+  mutations.prepare.mockImplementation(async (_tool, submitted) => {
     const target = await resolveProductWithBom(
       submitted.productKeyword,
       connection,
@@ -693,7 +696,7 @@ test('a newly created concurrent draft cannot redirect a write that omitted the 
     .mockResolvedValueOnce(summary);
 
   const response = await Agent.run({ userPrompt: '嫩黄和嫩蓝的踏板换成灰色的踏板', request });
-  expect(mutations.execute.mock.calls[0][1]).toEqual({ ...args, bomId: 5127 });
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({ ...args, bomId: 5127 });
   expect(response.toolResult).toMatchObject({
     success: true,
     executed: true,
@@ -723,7 +726,7 @@ test('the exact uniquely resolved query keyword can pin a normalized write witho
     )
     .mockResolvedValueOnce(summary);
   const response = await Agent.run({ userPrompt: '嫩黄和嫩蓝的踏板换成灰色的踏板', request });
-  expect(mutations.execute.mock.calls[0][1]).toEqual({
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({
     ...args,
     productKeyword: keyword,
     bomId: 5127,
@@ -738,13 +741,13 @@ test('an explicit model BOM ID alias is preserved for the normal tool validation
     )
     .mockResolvedValueOnce(planned(call('replace_bom_material', { ...args, bom_id: 5130 })))
     .mockResolvedValueOnce(summary);
-  mutations.execute.mockImplementation(async (_tool, submitted) => {
+  mutations.prepare.mockImplementation(async (_tool, submitted) => {
     const result = receipt();
     result.data.bomId = submitted.bomId;
     return result;
   });
   const response = await Agent.run({ userPrompt: '嫩黄和嫩蓝的踏板换成灰色的踏板', request });
-  expect(mutations.execute.mock.calls[0][1]).toEqual({ ...args, bomId: 5130 });
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({ ...args, bomId: 5130 });
   expect(response.toolResult.data.bomId).toBe(5130);
 });
 
@@ -760,7 +763,7 @@ test('an explicit different product does not inherit the previous detail read BO
       ...summary,
       content: '另一个成品的踏板已替换，并保存为待审核BOM草稿。',
     });
-  mutations.execute.mockImplementation(async () => {
+  mutations.prepare.mockImplementation(async () => {
     const result = receipt();
     result.data.product = other;
     result.data.bomId = 5130;
@@ -770,8 +773,8 @@ test('an explicit different product does not inherit the previous detail read BO
     userPrompt: '把105224372的嫩黄和嫩蓝踏板换成灰色的踏板',
     request,
   });
-  expect(mutations.execute.mock.calls[0][1]).toEqual(submitted);
-  expect(mutations.execute.mock.calls[0][1]).not.toHaveProperty('bomId');
+  expect(mutations.prepare.mock.calls[0][1]).toEqual(submitted);
+  expect(mutations.prepare.mock.calls[0][1]).not.toHaveProperty('bomId');
   expect(response.toolResult.data.product.code).toBe(other.code);
 });
 
@@ -790,7 +793,7 @@ test('failed, restricted or multiple-product reads never provide a default BOM p
   ];
   for (const result of untrusted) {
     client.createChatCompletion.mockReset();
-    mutations.execute.mockClear();
+    mutations.prepare.mockClear();
     bom.queryBomDetails.mockResolvedValueOnce(result);
     client.createChatCompletion
       .mockResolvedValueOnce(
@@ -799,9 +802,9 @@ test('failed, restricted or multiple-product reads never provide a default BOM p
       .mockResolvedValueOnce(planned(call('replace_bom_material', args)))
       .mockResolvedValueOnce(summary);
     const response = await Agent.run({ userPrompt: '嫩黄和嫩蓝的踏板换成灰色的踏板', request });
-    expect(mutations.execute).toHaveBeenCalledTimes(1);
-    expect(mutations.execute.mock.calls[0][1]).toEqual(args);
-    expect(mutations.execute.mock.calls[0][1]).not.toHaveProperty('bomId');
+    expect(mutations.prepare).toHaveBeenCalledTimes(1);
+    expect(mutations.prepare.mock.calls[0][1]).toEqual(args);
+    expect(mutations.prepare.mock.calls[0][1]).not.toHaveProperty('bomId');
     expect(response.toolResult.executed).toBe(true);
   }
 });

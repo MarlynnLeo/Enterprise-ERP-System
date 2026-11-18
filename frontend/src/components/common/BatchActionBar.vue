@@ -300,24 +300,24 @@ const retryFailures = async () => {
 
 <style scoped>
 .batch-action-bar { display: flex; align-items: center; gap: 8px; }
-.batch-action-bar__label { color: var(--color-primary); font-size: 13px; font-weight: 600; white-space: nowrap; }
-.batch-action-bar__summary { padding: 12px 14px; margin-bottom: 12px; background: var(--color-primary-light-9); border-radius: 4px; }
+.batch-action-bar__label { color: var(--color-text-secondary); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.batch-action-bar__summary { padding: 12px 16px; margin-bottom: 12px; background: var(--color-bg-section); border: 1px solid var(--color-border-light); border-radius: var(--radius-sm, 6px); font-variant-numeric: tabular-nums; }
 .batch-action-bar__description { white-space: normal; color: var(--color-text-regular); }
 .batch-action-bar__notice, .batch-action-bar__state--unknown { color: var(--color-warning); white-space: normal; }
 .batch-action-bar__reasons { margin: 0; padding-left: 20px; white-space: normal; color: var(--color-text-regular); }
 .batch-action-bar__reasons li + li { margin-top: 12px; }
 .batch-action-bar__fields { margin: 12px 0; }
 .batch-action-bar__field { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: start; gap: 12px; margin-bottom: 12px; white-space: normal; }
-.batch-action-bar__field input, .batch-action-bar__field textarea, .batch-action-bar__field select { min-width: 0; width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-regular); background: var(--color-bg); font: inherit; }
+.batch-action-bar__field input, .batch-action-bar__field textarea, .batch-action-bar__field select { min-width: 0; width: 100%; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm, 6px); color: var(--color-text-regular); background: var(--color-bg-base, var(--color-bg)); font: inherit; }
 .batch-action-bar__error, .batch-action-bar__state--failed { color: var(--color-danger); white-space: normal; }
 .batch-action-bar__state--success { color: var(--color-success); }
 .batch-action-bar__state--skipped { color: var(--color-text-secondary); }
 .batch-action-bar__preview { max-height: 360px; overflow: auto; }
-.batch-action-bar__preview table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+.batch-action-bar__preview table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; font-variant-numeric: tabular-nums; }
 .batch-action-bar__preview th, .batch-action-bar__preview td { padding: 10px 12px; border-bottom: 1px solid var(--color-border); white-space: normal; overflow-wrap: anywhere; }
-.batch-action-bar__preview th { position: sticky; top: 0; background: var(--color-bg-page); }
+.batch-action-bar__preview th { position: sticky; top: 0; background: var(--color-bg-page); font-weight: 500; color: var(--color-text-secondary); }
 .batch-action-bar__preview th:first-child { width: 28%; }
 .batch-action-bar__preview th:nth-child(2) { width: 15%; }
 .batch-action-bar__quantity { display: grid; grid-template-columns: minmax(0, 1fr) 110px 110px; align-items: center; gap: 12px; margin: 8px 0; }
-.batch-action-bar__quantity input { min-width: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-regular); background: var(--color-bg); }
+.batch-action-bar__quantity input { min-width: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm, 6px); color: var(--color-text-regular); background: var(--color-bg-base, var(--color-bg)); font-variant-numeric: tabular-nums; }
 </style>

@@ -132,8 +132,8 @@ const login = async (req, res) => {
   }
 
   try {
-    // 1. 检查账号是否被锁定
-    const lockStatus = await AccountLockService.isLocked(username);
+    // 1. 检查账号是否被锁定（结合请求来源 IP 检查防爆破锁）
+    const lockStatus = await AccountLockService.isLocked(username, req.ip);
     if (lockStatus.locked) {
       logger.warn('Login rejected because account is locked', { username });
       await logAuthenticationEvent(req, 'LOGIN', {
@@ -213,7 +213,7 @@ const login = async (req, res) => {
     }
 
     // 5. 登录成功，清除失败记录
-    await AccountLockService.clearFailedAttempts(username);
+    await AccountLockService.clearFailedAttempts(username, req.ip);
 
     // 6. 签发访问/刷新令牌。
     const authUser = await issueAuthenticatedSession(req, res, user);
@@ -362,7 +362,20 @@ const updateUserProfile = async (req, res) => {
 const changePassword = async (req, res) => {
   try {
     const userId = req.user.id;
-    const { currentPassword, newPassword } = req.body;
+    const { currentPassword, newPassword } = req.body || {};
+
+    if (typeof currentPassword !== 'string' || !currentPassword) {
+      return ResponseHandler.error(res, '当前密码不能为空', 'VALIDATION_ERROR', 400);
+    }
+    if (typeof newPassword !== 'string' || !newPassword.trim()) {
+      return ResponseHandler.error(res, '新密码不能为空', 'VALIDATION_ERROR', 400);
+    }
+    if (newPassword.length < 6) {
+      return ResponseHandler.error(res, '新密码长度不能少于 6 个字符', 'VALIDATION_ERROR', 400);
+    }
+    if (Buffer.byteLength(newPassword, 'utf8') > 72) {
+      return ResponseHandler.error(res, '新密码长度不能超过 72 字节', 'VALIDATION_ERROR', 400);
+    }
 
     // 获取当前用户密码哈希
     const passwordHash = await AuthService.getUserPasswordHash(userId);
@@ -493,10 +506,11 @@ const updateAvatarFrame = async (req, res) => {
 // 登出
 const logout = async (req, res) => {
   try {
-    // ✅ 安全修复: 递增 token_version 使所有已发出的 refresh token 失效
+    // ✅ 安全修复: 递增 token_version 使所有已发出的 refresh token 失效并断开活跃 WebSocket
     if (req.user?.id) {
       await AuthService.incrementTokenVersion(req.user.id);
       await RefreshTokenService.revokeUserTokens(req.user.id);
+      revokeUserSockets(req.user.id, 'user_logout');
     }
 
     // 清除Cookie中的令牌

@@ -162,18 +162,18 @@ test('disconnect aborts the model request and removes request and response event
 
 test('deadline expiry retains a prepared automatic operation ID even before its receipt arrives', async () => {
   const operationId = '11111111-1111-4111-8111-111111111111';
-  jest.spyOn(Operations, 'execute').mockImplementation(async (tool, args, context) => {
+  jest.spyOn(Operations, 'prepare').mockImplementation(async (tool, args, context) => {
     context.req.onMutationPrepared({ operationId, tool, args });
     return new Promise(() => {});
   });
   client.createChatCompletion.mockResolvedValueOnce(clonePlan());
   const observed = Agent.run({ userPrompt: '帮我加个编码 型号是KTC-50 BF01', request: actor });
   await drain();
-  expect(Operations.execute).toHaveBeenCalledTimes(1);
+  expect(Operations.prepare).toHaveBeenCalledTimes(1);
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
   const planning = client.createChatCompletion.mock.calls[0][0];
   expect(planning.deadline).toBe(100000);
-  expect(Operations.execute.mock.calls[0][2].req.signal).toBe(planning.signal);
+  expect(Operations.prepare.mock.calls[0][2].req.signal).toBe(planning.signal);
   await jest.advanceTimersByTimeAsync(100000);
   expect((await observed).toolResult).toMatchObject({
     success: false,
@@ -200,7 +200,7 @@ test.each([
     const late = new Promise((resolve) => {
       finish = resolve;
     });
-    jest.spyOn(Operations, 'execute').mockImplementation((tool, args, context) => {
+    jest.spyOn(Operations, 'prepare').mockImplementation((tool, args, context) => {
       context.req.onMutationPrepared({ operationId, tool, args });
       return late;
     });
@@ -213,10 +213,10 @@ test.each([
     });
     await drain();
     expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-    expect(Operations.execute).toHaveBeenCalledTimes(1);
+    expect(Operations.prepare).toHaveBeenCalledTimes(1);
     const planning = client.createChatCompletion.mock.calls[0][0];
     expect(planning.deadline).toBe(100000);
-    expect(Operations.execute.mock.calls[0][2].req.signal).toBe(planning.signal);
+    expect(Operations.prepare.mock.calls[0][2].req.signal).toBe(planning.signal);
     controller.abort(reason());
     const response = await observed;
     expect(response.toolResult).toMatchObject({
@@ -251,7 +251,7 @@ test('a committed receipt larger than the read limit is preserved as success', a
     operationId: '11111111-1111-4111-8111-111111111111',
     data: { detail: 'fixture'.repeat(10000) },
   };
-  jest.spyOn(Operations, 'execute').mockResolvedValueOnce(receipt);
+  jest.spyOn(Operations, 'prepare').mockResolvedValueOnce(receipt);
   const result = await Agent.executeTool(
     'clone_material_and_bom',
     { newSpecs: 'KTC-50 BF01' },

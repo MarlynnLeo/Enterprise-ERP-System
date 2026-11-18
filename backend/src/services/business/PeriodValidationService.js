@@ -9,6 +9,35 @@ const { logger } = require('../../utils/logger');
 const db = require('../../config/db');
 const { DOCUMENT_TYPE_MAPPING } = require('../../constants/financeConstants');
 
+function formatLocalCalendarDate(transactionDate) {
+  if (transactionDate === null || transactionDate === undefined || transactionDate === '') {
+    return null;
+  }
+  if (typeof transactionDate === 'string') {
+    const trimmed = transactionDate.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const [year, month, day] = trimmed.split('-').map(Number);
+      const check = new Date(year, month - 1, day);
+      if (
+        check.getFullYear() === year &&
+        check.getMonth() === month - 1 &&
+        check.getDate() === day
+      ) {
+        return trimmed;
+      }
+      return null;
+    }
+  }
+  const date = transactionDate instanceof Date ? transactionDate : new Date(transactionDate);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  const year = String(date.getFullYear()).padStart(4, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 /**
  * 期间校验服务
  * 用于检查财务年度结转和库存年度结存状态，阻止对已关闭期间的修改
@@ -21,11 +50,11 @@ class PeriodValidationService {
    */
   static async checkInventoryYearFrozen(transactionDate, connection = null) {
     try {
-      const date = new Date(transactionDate);
-      if (Number.isNaN(date.getTime())) {
+      const normalizedDate = formatLocalCalendarDate(transactionDate);
+      if (!normalizedDate) {
         return { isFrozen: true, year: null, message: '库存交易日期无效' };
       }
-      const year = date.getFullYear();
+      const year = Number(normalizedDate.slice(0, 4));
 
       const executor = connection || db.pool;
       const [result] = await executor.execute(
@@ -94,12 +123,30 @@ class PeriodValidationService {
   static async checkYearEndTransferred(year) {
     try {
       const [result] = await db.pool.execute(
-        `SELECT COUNT(*) as count FROM gl_entries
-         WHERE document_type = ? AND YEAR(entry_date) = ?`,
-        [DOCUMENT_TYPE_MAPPING.YEAR_END_TRANSFER, year]
+        `SELECT (
+           SELECT COUNT(*) FROM gl_entries
+            WHERE document_type = ? AND YEAR(entry_date) = ?
+              AND COALESCE(is_reversed, 0) = 0
+              AND NOT EXISTS (SELECT 1 FROM gl_entries src WHERE src.reversal_entry_id = gl_entries.id)
+         ) + (
+           SELECT COUNT(*) FROM operation_logs
+            WHERE module = 'finance'
+              AND operation = 'year_end_transfer'
+              AND JSON_VALID(request_data)
+              AND JSON_UNQUOTE(JSON_EXTRACT(request_data, '$.year')) = ?
+              AND NOT EXISTS (
+                SELECT 1 FROM operation_logs rev
+                 WHERE rev.module = 'finance'
+                   AND rev.operation = 'year_end_reverse'
+                   AND JSON_VALID(rev.request_data)
+                   AND JSON_UNQUOTE(JSON_EXTRACT(rev.request_data, '$.year')) = ?
+                   AND rev.id > operation_logs.id
+              )
+         ) as count`,
+        [DOCUMENT_TYPE_MAPPING.YEAR_END_TRANSFER, year, String(year), String(year)]
       );
 
-      const isTransferred = result[0].count > 0;
+      const isTransferred = Number(result[0]?.count || 0) > 0;
 
       return {
         isTransferred,
@@ -126,7 +173,11 @@ class PeriodValidationService {
     }
 
     // 2. 检查年度是否已结转
-    const year = new Date(entryDate).getFullYear();
+    const normalizedEntryDate = formatLocalCalendarDate(entryDate);
+    if (!normalizedEntryDate) {
+      return { allowed: false, message: '分录日期无效' };
+    }
+    const year = Number(normalizedEntryDate.slice(0, 4));
     const yearCheck = await this.checkYearEndTransferred(year);
     if (yearCheck.isTransferred) {
       return { allowed: false, message: yearCheck.message };
@@ -141,12 +192,11 @@ class PeriodValidationService {
    * @returns {Object} { allowed: boolean, message: string }
    */
   static async checkInventoryPeriod(transactionDate, connection = null) {
-    const date = new Date(transactionDate);
-    if (Number.isNaN(date.getTime())) {
+    const normalizedDate = formatLocalCalendarDate(transactionDate);
+    if (!normalizedDate) {
       return { isClosed: true, periodId: null, message: '库存交易日期无效' };
     }
 
-    const normalizedDate = date.toISOString().slice(0, 10);
     const executor = connection || db.pool;
     const [rows] = await executor.execute(
       `SELECT id, period_name, is_closed, is_locked

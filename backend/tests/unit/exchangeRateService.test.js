@@ -161,4 +161,27 @@ describe('ExchangeRateService', () => {
       );
     });
   });
+
+  describe('currency code strict /^[A-Z]{3}$/ validation', () => {
+    test.each(['US', 'USDT', '123', 'U$D', 'USD/../etc', ['USD']])(
+      'rejects invalid currency code %j across service methods',
+      async (badCode) => {
+        await expect(ExchangeRateService.getList({ from_currency: badCode })).rejects.toMatchObject(
+          { statusCode: 400 }
+        );
+        await expect(
+          ExchangeRateService.upsert(
+            { from_currency: badCode, to_currency: 'CNY', rate: 7.1, effective_date: '2026-07-10' },
+            1
+          )
+        ).rejects.toMatchObject({ statusCode: 400 });
+        await expect(ExchangeRateService.getLatestRate(badCode, 'CNY')).rejects.toMatchObject({
+          statusCode: 400,
+        });
+        await expect(
+          ExchangeRateService.syncFromPublicApi('USD', badCode, 1)
+        ).rejects.toMatchObject({ statusCode: 400 });
+      }
+    );
+  });
 });

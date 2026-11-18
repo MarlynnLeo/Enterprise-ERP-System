@@ -150,6 +150,7 @@ import { getBusinessDate } from '@/utils/format'
   import { NavBar, Button, Form, Field, Popup, Search, Empty, Icon as VanIcon, showToast, showLoadingToast, closeToast } from 'vant'
   import { salesApi, baseDataApi } from '@/api'
   import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { createIdempotencyKey } from '@/utils/idempotency'
 
   const router = useRouter()
   const formRef = ref()
@@ -252,14 +253,18 @@ import { getBusinessDate } from '@/utils/format'
     selectedMaterial.value = null
   }
 
+  let submittedOrderPayload = ''
+  let salesOrderIdempotencyKey = ''
+
   const submitForm = async () => {
+    if (submitting.value) return
+    submitting.value = true
     try {
       await formRef.value?.validate()
       if (!form.customerId) { showToast('请选择客户'); return }
       if (orderItems.value.length === 0) { showToast('请添加订单明细'); return }
-      submitting.value = true
       showLoadingToast({ message: '保存中...', forbidClick: true })
-      await salesApi.createSalesOrder({
+      const payload = {
         customerId: form.customerId,
         orderDate: form.orderDate,
         deliveryDate: form.deliveryDate,
@@ -274,7 +279,13 @@ import { getBusinessDate } from '@/utils/format'
           unitPrice: parseFloat(i.unitPrice),
           remarks: i.remarks
         }))
-      })
+      }
+      const fingerprint = JSON.stringify(payload)
+      if (fingerprint !== submittedOrderPayload) {
+        submittedOrderPayload = fingerprint
+        salesOrderIdempotencyKey = createIdempotencyKey('sales-order')
+      }
+      await salesApi.createSalesOrder(payload, salesOrderIdempotencyKey)
       closeToast()
       showToast('销售订单创建成功')
       router.back()

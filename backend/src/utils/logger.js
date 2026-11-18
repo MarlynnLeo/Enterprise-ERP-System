@@ -33,20 +33,45 @@ const formatTime = () => {
   return new Date().toISOString();
 };
 
-// 敏感字段名（值将被替换为 '***'）
-const SENSITIVE_KEYS = new Set([
+// 敏感字段名（大小写不敏感匹配，值将被替换为 '***'）
+const SENSITIVE_KEYS_LOWER = new Set([
   'password',
-  'newPassword',
-  'oldPassword',
-  'confirmPassword',
+  'passwd',
+  'pwd',
+  'newpassword',
+  'new_password',
+  'oldpassword',
+  'old_password',
+  'currentpassword',
+  'current_password',
+  'confirmpassword',
+  'confirm_password',
   'secret',
+  'appsecret',
+  'app_secret',
+  'clientsecret',
+  'client_secret',
   'token',
-  'accessToken',
-  'refreshToken',
+  'accesstoken',
+  'access_token',
+  'refreshtoken',
+  'refresh_token',
+  'csrf',
+  'csrftoken',
+  'csrf_token',
   'api_key',
-  'apiKey',
+  'apikey',
   'authorization',
+  'cookie',
+  'set-cookie',
+  'aeskey',
+  'aes_key',
+  'privatekey',
+  'private_key',
 ]);
+
+const isSensitiveKey = (key) =>
+  typeof key === 'string' && SENSITIVE_KEYS_LOWER.has(key.toLowerCase());
 
 // 敏感值正则脱敏规则
 const SENSITIVE_VALUE_PATTERNS = [
@@ -56,14 +81,7 @@ const SENSITIVE_VALUE_PATTERNS = [
   { pattern: /(\w{2})\w+(@\w+\.\w+)/, replacement: '$1***$2', name: 'email' }, // 邮箱
 ];
 
-/**
- * JSON.stringify replacer —— 脱敏敏感数据
- */
-const sanitizeReplacer = (key, value) => {
-  if (typeof value !== 'string') return value;
-  // 字段名级别脱敏
-  if (SENSITIVE_KEYS.has(key)) return '***';
-  // 值级别正则脱敏（仅对短字符串执行，避免性能开销）
+const sanitizeStringValue = (value) => {
   if (value.length > 6 && value.length < 50) {
     for (const rule of SENSITIVE_VALUE_PATTERNS) {
       if (rule.pattern.test(value)) {
@@ -74,9 +92,61 @@ const sanitizeReplacer = (key, value) => {
   return value;
 };
 
+/**
+ * 递归归一化与脱敏日志结构，使用 WeakSet 保护循环引用
+ */
+const normalizeLogValue = (value, seen = new WeakSet(), depth = 0) => {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') return sanitizeStringValue(value);
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'function' || typeof value === 'symbol') return String(value);
+  if (typeof value !== 'object') return value;
+
+  if (value instanceof Date) return value.toISOString();
+  if (Buffer.isBuffer(value)) return `[Buffer ${value.length} bytes]`;
+
+  if (seen.has(value)) {
+    return '[Circular]';
+  }
+  if (depth > 12) {
+    return '[MaxDepthExceeded]';
+  }
+
+  seen.add(value);
+  try {
+    if (value instanceof Error) {
+      const errorOut = {
+        message: value.message,
+        stack: value.stack,
+        code: value.code,
+        name: value.name,
+      };
+      return errorOut;
+    }
+
+    if (Array.isArray(value)) {
+      return value.map((item) => normalizeLogValue(item, seen, depth + 1));
+    }
+
+    const normalized = {};
+    for (const key of Object.keys(value)) {
+      const itemValue = value[key];
+      if (isSensitiveKey(key) && itemValue !== undefined && itemValue !== null) {
+        normalized[key] = '***';
+      } else {
+        normalized[key] = normalizeLogValue(itemValue, seen, depth + 1);
+      }
+    }
+    return normalized;
+  } finally {
+    seen.delete(value);
+  }
+};
+
 // 格式化日志消息
 const formatMessage = (level, message, meta = {}) => {
   const timestamp = formatTime();
+  const seen = new WeakSet();
 
   // 处理Error对象
   let processedMeta = meta;
@@ -88,34 +158,23 @@ const formatMessage = (level, message, meta = {}) => {
       name: meta.name,
     };
   } else if (Array.isArray(meta)) {
-    processedMeta = { meta };
+    processedMeta = { meta: normalizeLogValue(meta, seen, 1) };
   } else if (meta !== null && meta !== undefined && typeof meta !== 'object') {
-    processedMeta = { meta };
+    processedMeta = {
+      meta: typeof meta === 'string' ? sanitizeStringValue(meta) : normalizeLogValue(meta, seen, 1),
+    };
   } else if (meta && typeof meta === 'object') {
-    // 深度处理meta中的Error对象
-    processedMeta = {};
-    for (const key in meta) {
-      if (meta[key] instanceof Error) {
-        processedMeta[key] = {
-          message: meta[key].message,
-          stack: meta[key].stack,
-          code: meta[key].code,
-          name: meta[key].name,
-        };
-      } else {
-        processedMeta[key] = meta[key];
-      }
-    }
+    processedMeta = normalizeLogValue(meta, seen, 0);
   }
 
   const logEntry = {
     timestamp,
     level,
-    message,
-    ...processedMeta,
+    message: typeof message === 'string' ? sanitizeStringValue(message) : String(message),
+    ...(processedMeta && typeof processedMeta === 'object' ? processedMeta : {}),
   };
 
-  return JSON.stringify(logEntry, sanitizeReplacer);
+  return JSON.stringify(logEntry);
 };
 
 // 写入日志文件（使用 WriteStream 异步缓冲，避免 appendFileSync 阻塞事件循环）

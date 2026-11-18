@@ -215,4 +215,49 @@ describe('public DingTalk callback authorization', () => {
     expect(response.status).toBe(403);
     expect(expenses.updateExpenseFromDingtalk).not.toHaveBeenCalled();
   });
+
+  test('rejects stale timestamps and replayed (timestamp, nonce) callbacks', async () => {
+    const encrypt = encryptPayload();
+    const staleTs = String(Math.floor(Date.now() / 1000) - 600);
+    const staleSig = crypto
+      .createHash('sha1')
+      .update([service.config.callback.token, staleTs, 'stale-nonce', encrypt].sort().join(''))
+      .digest('hex');
+
+    const staleRes = await request(app)
+      .post('/callback-api/callback')
+      .query({ timestamp: staleTs, nonce: 'stale-nonce', signature: staleSig })
+      .send({ encrypt });
+    expect(staleRes.status).toBe(403);
+
+    const freshQuery = queryFor(encrypt);
+    const firstRes = await request(app)
+      .post('/callback-api/callback')
+      .query(freshQuery)
+      .send({ encrypt });
+    expect(firstRes.status).toBe(200);
+
+    const replayRes = await request(app)
+      .post('/callback-api/callback')
+      .query(freshQuery)
+      .send({ encrypt });
+    expect(replayRes.status).toBe(403);
+  });
+
+  test('import endpoint bounds days to 1..90 and passes authenticated userId', async () => {
+    const spy = jest
+      .spyOn(service, 'syncFromDingtalk')
+      .mockResolvedValue({ imported: 1, updated: 0, skipped: 0, total: 1 });
+
+    const invalidLow = await request(app).post('/callback-api/import').send({ days: 0 });
+    expect(invalidLow.status).toBe(400);
+    const invalidHigh = await request(app).post('/callback-api/import').send({ days: 365 });
+    expect(invalidHigh.status).toBe(400);
+    expect(spy).not.toHaveBeenCalled();
+
+    const validRes = await request(app).post('/callback-api/import').send({ days: 14 });
+    expect(validRes.status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ userId: null }));
+    spy.mockRestore();
+  });
 });

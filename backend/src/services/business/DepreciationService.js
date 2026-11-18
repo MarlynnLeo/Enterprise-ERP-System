@@ -115,7 +115,7 @@ class DepreciationService {
             asset,
             monthlyDepreciation,
           });
-          totalDepreciation += monthlyDepreciation;
+          totalDepreciation = roundMoney(totalDepreciation + monthlyDepreciation);
         }
       }
 
@@ -294,23 +294,53 @@ class DepreciationService {
       is_posted: 1,
     };
 
+    const expenseAccountId = await this.getDepreciationExpenseAccountId(connection);
+    const accumAccountId = await this.getAccumulatedDepreciationAccountId(connection);
+
+    // 按资产所属部门分组汇总折旧分录，满足费用科目部门辅助核算要求并保持各部门借贷平衡
+    const byDepartment = new Map();
+    for (const item of depreciationEntries) {
+      const deptId = item.asset?.department_id ?? null;
+      byDepartment.set(deptId, roundMoney((byDepartment.get(deptId) || 0) + item.monthlyDepreciation));
+    }
+
     const entryItems = [];
-
-    // 借：折旧费用
-    entryItems.push({
-      account_id: await this.getDepreciationExpenseAccountId(connection),
-      debit_amount: totalDepreciation,
-      credit_amount: 0,
-      description: `${periodMonth} 折旧费用`,
-    });
-
-    // 贷：累计折旧
-    entryItems.push({
-      account_id: await this.getAccumulatedDepreciationAccountId(connection),
-      debit_amount: 0,
-      credit_amount: totalDepreciation,
-      description: `${periodMonth} 累计折旧`,
-    });
+    if (byDepartment.size === 0) {
+      entryItems.push(
+        {
+          account_id: expenseAccountId,
+          debit_amount: roundMoney(totalDepreciation),
+          credit_amount: 0,
+          description: `${periodMonth} 折旧费用`,
+        },
+        {
+          account_id: accumAccountId,
+          debit_amount: 0,
+          credit_amount: roundMoney(totalDepreciation),
+          description: `${periodMonth} 累计折旧`,
+        }
+      );
+    } else {
+      for (const [deptId, deptAmount] of byDepartment.entries()) {
+        if (!(deptAmount > 0)) continue;
+        entryItems.push(
+          {
+            account_id: expenseAccountId,
+            department_id: deptId,
+            debit_amount: deptAmount,
+            credit_amount: 0,
+            description: `${periodMonth} 折旧费用`,
+          },
+          {
+            account_id: accumAccountId,
+            department_id: deptId,
+            debit_amount: 0,
+            credit_amount: deptAmount,
+            description: `${periodMonth} 累计折旧`,
+          }
+        );
+      }
+    }
 
     // 创建会计分录
     const entryId = await financeModel.createEntry(entryData, entryItems, connection);
@@ -451,7 +481,7 @@ class DepreciationService {
    */
   static async getPeriodIdByDate(connection, businessDate) {
     const [periods] = await connection.execute(
-      `SELECT id, period_name, is_closed
+      `SELECT id, period_name, is_closed, is_locked
          FROM gl_periods
          WHERE ? BETWEEN start_date AND end_date
          ORDER BY start_date DESC
@@ -468,6 +498,11 @@ class DepreciationService {
     if (period.is_closed === true || period.is_closed === 1 || period.is_closed === '1') {
       throw new Error(
         `[Depreciation] 日期 ${businessDate} 对应的期间 ${period.period_name} 已关闭`
+      );
+    }
+    if (period.is_locked === true || period.is_locked === 1 || period.is_locked === '1') {
+      throw new Error(
+        `[Depreciation] 日期 ${businessDate} 对应的期间 ${period.period_name} 已锁定`
       );
     }
 

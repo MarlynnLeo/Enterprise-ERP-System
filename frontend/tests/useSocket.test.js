@@ -9,7 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 import { tokenManager } from '@/utils/unifiedStorage'
 import { userApi } from '@/api/user'
 
-const navigation = vi.hoisted(() => ({ replace: vi.fn(async () => {}) }))
+const navigation = vi.hoisted(() => ({ replace: vi.fn(async () => {}), push: vi.fn(async () => {}) }))
 vi.mock('@/router', () => ({ default: navigation }))
 vi.mock('@/api/user', () => ({ userApi: { getPermissions: vi.fn() } }))
 vi.mock('@/services/axiosInstance', () => ({ resetCsrfToken: vi.fn() }))
@@ -176,5 +176,29 @@ describe('shared notification socket lifecycle', () => {
     expect(clients[0].disconnect).toHaveBeenCalledOnce()
     clients[1].emit('auth:revoked', { reason: 'current_login' })
     expect(auth.isAuthenticated).toBe(false)
+  })
+
+  test('notification click navigates via router.push for internal links and rejects external URLs', async () => {
+    const first = consumer()
+    first.connection.connect()
+    clients[0].emit('connect')
+    clients[0].emit('notification:new', { title: '订单提醒', link: '/sales/orders?id=8' })
+    expect(ElNotification).toHaveBeenCalledTimes(1)
+    const internalClick = ElNotification.mock.calls[0][0].onClick
+    internalClick()
+    await vi.waitFor(() =>
+      expect(navigation.push).toHaveBeenCalledWith({
+        path: '/sales/orders',
+        query: { id: '8' },
+        hash: '',
+      })
+    )
+
+    navigation.push.mockClear()
+    clients[0].emit('notification:new', { title: '外部钓鱼', link: 'https://evil.example/phish' })
+    expect(ElNotification).toHaveBeenCalledTimes(2)
+    const externalClick = ElNotification.mock.calls[1][0].onClick
+    expect(externalClick).toBeUndefined()
+    expect(navigation.push).not.toHaveBeenCalled()
   })
 })

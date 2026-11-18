@@ -5,6 +5,7 @@ import api from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useTheme } from '@/composables/useTheme'
 import { resetCsrfToken } from '@/api/client'
+import { disconnectSocket } from '@/composables/useSocket'
 
 vi.mock('@/api', () => ({
   default: {
@@ -445,4 +446,13 @@ describe('mobile authentication session isolation', () => {
       )
     }
   )
+
+  test('clearClientSession purges erp:chat:pending:* session keys and disconnects socket', () => {
+    sessionStorage.setItem('erp:chat:session', 'active-session')
+    sessionStorage.setItem('erp:chat:pending:42', JSON.stringify({ draft: 'secret' }))
+    auth.clearClientSession()
+    expect(sessionStorage.getItem('erp:chat:session')).toBeNull()
+    expect(sessionStorage.getItem('erp:chat:pending:42')).toBeNull()
+    expect(disconnectSocket).toHaveBeenCalled()
+  })
 })

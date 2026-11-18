@@ -187,14 +187,18 @@ class InventoryConsistencyService {
   /**
    * 生成库存调整单修复负库存
    * @param {string} operator - 操作人
+   * @param {Object} [actorContext] - 业务审核人上下文（用于职责分离）
    * @returns {Promise<Object>} 调整结果
    */
-  static async generateAdjustmentForNegativeStock(operator) {
-    const { resolveActorLabel } = require('../../utils/userUtils');
+  static async generateAdjustmentForNegativeStock(operator, actorContext = {}) {
+    const { resolveActorLabel, firstValidUserId } = require('../../utils/userUtils');
     const actor =
       operator != null && operator !== '' && operator !== 'system' && operator !== 'SYSTEM'
         ? String(operator)
         : await resolveActorLabel(null);
+    const businessApprovedById =
+      firstValidUserId(actorContext.businessApprovedById, actorContext.userId) || null;
+    const businessApprovedBy = actorContext.businessApprovedBy || actor || null;
 
     const connection = await db.pool.getConnection();
     try {
@@ -241,6 +245,8 @@ class InventoryConsistencyService {
             referenceNo: adjustmentNo,
             referenceType: 'inventory_adjustment',
             operator: actor,
+            businessApprovedById,
+            businessApprovedBy,
             remark: `System auto-adjust negative stock, original stock: ${currentStock}`,
             unitId: item.unit_id || null,
             batchNumber: adjustmentBatchNumber,
@@ -274,6 +280,73 @@ class InventoryConsistencyService {
   }
 
   /**
+   * 检查库存余额表 (inventory_stock_balances) 与台账汇总 (SUM(inventory_ledger)) 的漂移
+   * @param {Object} [connection] - 数据库连接
+   * @returns {Promise<Array>} 余额漂移明细
+   */
+  static async checkBalanceDrift(connection = null) {
+    const conn = connection || db.pool;
+    try {
+      const [results] = await conn.execute(`
+        SELECT
+          k.material_id,
+          m.code AS material_code,
+          m.name AS material_name,
+          k.location_id,
+          l.name AS location_name,
+          k.batch_key AS batch_number,
+          COALESCE(b.balance_quantity, 0) AS balance_quantity,
+          COALESCE(lg.ledger_quantity, 0) AS ledger_quantity,
+          (COALESCE(b.balance_quantity, 0) - COALESCE(lg.ledger_quantity, 0)) AS drift_quantity
+        FROM (
+          SELECT material_id, location_id, COALESCE(batch_number, '') AS batch_key
+            FROM inventory_stock_balances
+           WHERE batch_number <> '__LOCATION_LOCK__'
+          UNION
+          SELECT material_id, location_id, COALESCE(batch_number, '') AS batch_key
+            FROM inventory_ledger
+           WHERE location_id IS NOT NULL
+        ) k
+        LEFT JOIN (
+          SELECT material_id, location_id, COALESCE(batch_number, '') AS batch_key,
+                 COALESCE(SUM(quantity), 0) AS balance_quantity
+            FROM inventory_stock_balances
+           WHERE batch_number <> '__LOCATION_LOCK__'
+           GROUP BY material_id, location_id, COALESCE(batch_number, '')
+        ) b
+          ON b.material_id = k.material_id
+         AND b.location_id = k.location_id
+         AND b.batch_key = k.batch_key
+        LEFT JOIN (
+          SELECT material_id, location_id, COALESCE(batch_number, '') AS batch_key,
+                 COALESCE(SUM(quantity), 0) AS ledger_quantity
+            FROM inventory_ledger
+           WHERE location_id IS NOT NULL
+           GROUP BY material_id, location_id, COALESCE(batch_number, '')
+        ) lg
+          ON lg.material_id = k.material_id
+         AND lg.location_id = k.location_id
+         AND lg.batch_key = k.batch_key
+        LEFT JOIN materials m ON m.id = k.material_id
+        LEFT JOIN locations l ON l.id = k.location_id
+        WHERE ABS(COALESCE(b.balance_quantity, 0) - COALESCE(lg.ledger_quantity, 0)) > 0.001
+        ORDER BY ABS(COALESCE(b.balance_quantity, 0) - COALESCE(lg.ledger_quantity, 0)) DESC
+        LIMIT 200
+      `);
+      return Array.isArray(results) ? results : [];
+    } catch (error) {
+      if (
+        error?.code === 'ER_NO_SUCH_TABLE' ||
+        /no such table.*inventory_stock_balances/i.test(String(error?.message || ''))
+      ) {
+        return [];
+      }
+      logger.error('检查库存余额漂移失败:', error);
+      throw error;
+    }
+  }
+
+  /**
    * 执行完整的数据一致性检查
    * @returns {Promise<Object>} 检查报告
    */
@@ -281,6 +354,7 @@ class InventoryConsistencyService {
     try {
       const negativeStock = await this.checkNegativeStock();
       const quantityIssues = await this.checkQuantityConsistency();
+      const balanceDrift = await this.checkBalanceDrift();
 
       const report = {
         checkTime: new Date().toISOString(),
@@ -292,13 +366,20 @@ class InventoryConsistencyService {
           issueCount: quantityIssues.length,
           items: quantityIssues,
         },
+        balanceDrift: {
+          driftCount: balanceDrift.length,
+          items: balanceDrift,
+        },
         overallStatus:
-          negativeStock.length === 0 && quantityIssues.length === 0 ? 'HEALTHY' : 'ISSUES_FOUND',
+          negativeStock.length === 0 && quantityIssues.length === 0 && balanceDrift.length === 0
+            ? 'HEALTHY'
+            : 'ISSUES_FOUND',
       };
 
       logger.info('库存数据一致性检查完成:', {
         negativeStockCount: negativeStock.length,
         quantityIssueCount: quantityIssues.length,
+        balanceDriftCount: balanceDrift.length,
         status: report.overallStatus,
       });
 

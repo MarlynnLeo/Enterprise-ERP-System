@@ -748,14 +748,14 @@ class TaxAccountingService {
       `
       SELECT id
       FROM gl_periods
-      WHERE start_date <= ? AND end_date >= ? AND is_closed = false
+      WHERE start_date <= ? AND end_date >= ? AND COALESCE(is_closed, 0) = 0 AND COALESCE(is_locked, 0) = 0
       LIMIT 1 FOR SHARE
     `,
       [date, date]
     );
 
     if (periods.length === 0) {
-      throw new Error('未找到开启的会计期间');
+      throw new Error('未找到开启且未锁定的会计期间');
     }
 
     return periods[0].id;

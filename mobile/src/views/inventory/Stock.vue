@@ -132,7 +132,7 @@
           </div>
           <div class="popup-row">
             <span class="popup-label">规格型号</span>
-            <span class="popup-value">{{ currentStock.spec || '—' }}</span>
+            <span class="popup-value">{{ currentStock.specification || currentStock.spec || '—' }}</span>
           </div>
           <div class="popup-row">
             <span class="popup-label">库存数量</span>
@@ -153,21 +153,19 @@
           </div>
           <div class="popup-row">
             <span class="popup-label">单价</span>
-            <span class="popup-value">{{
-              currentStock.unitPrice ? `¥${currentStock.unitPrice}` : '—'
-            }}</span>
+            <span class="popup-value">{{ formatMaskedPrice(currentStock.unitPrice, canViewValue) }}</span>
           </div>
           <div class="popup-row">
             <span class="popup-label">库存金额</span>
             <span class="popup-value highlight">{{ calculateAmount(currentStock) }}</span>
           </div>
-          <div class="popup-row" v-if="currentStock.last_in_date">
+          <div class="popup-row" v-if="currentStock.lastInDate">
             <span class="popup-label">最近入库</span>
-            <span class="popup-value">{{ currentStock.last_in_date }}</span>
+            <span class="popup-value">{{ currentStock.lastInDate }}</span>
           </div>
-          <div class="popup-row" v-if="currentStock.last_out_date">
+          <div class="popup-row" v-if="currentStock.lastOutDate">
             <span class="popup-label">最近出库</span>
-            <span class="popup-value">{{ currentStock.last_out_date }}</span>
+            <span class="popup-value">{{ currentStock.lastOutDate }}</span>
           </div>
         </div>
       </div>
@@ -176,15 +174,31 @@
 </template>
 
 <script setup>
-  import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+  import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Search, Icon, Empty, PullRefresh, List, Popup, Picker, showToast } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { inventoryApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
   import { extractApiList, extractApiPaginated } from '@/utils/apiHelper'
   import { getAiBusinessHandoff, getAiBusinessFilterParams, watchAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
+  import {
+    canViewInventoryValues,
+    formatMaskedPrice,
+    isMaskedPriceValue
+  } from '@/utils/priceVisibility'
+
+  const tryGetAuthStore = () => {
+    try {
+      return useAuthStore()
+    } catch {
+      return null
+    }
+  }
 
   const router = useRouter()
+  const authStore = tryGetAuthStore()
+  const canViewValue = computed(() => canViewInventoryValues(authStore))
   let handoff = getAiBusinessHandoff(router.currentRoute?.value?.query)
   let handoffFilters = getAiBusinessFilterParams(handoff)
   const searchValue = ref(handoff.materialCode || handoff.keyword || handoff.search || '')
@@ -224,8 +238,24 @@
     currentStock.value = item
     showDetail.value = true
   }
-  const calculateAmount = (s) =>
-    s.quantity && s.unitPrice ? `¥${(s.quantity * s.unitPrice).toFixed(2)}` : '—'
+  const calculateAmount = (s) => {
+    if (!s) return '—'
+    if (
+      !canViewValue.value ||
+      isMaskedPriceValue(s.totalAmount) ||
+      isMaskedPriceValue(s.totalValue) ||
+      isMaskedPriceValue(s.unitPrice)
+    ) {
+      return '***'
+    }
+    if (s.totalAmount !== undefined && s.totalAmount !== null && s.totalAmount !== '') {
+      return formatMaskedPrice(s.totalAmount, true)
+    }
+    const qty = Number(s.quantity)
+    const price = Number(s.unitPrice)
+    if (!Number.isFinite(qty) || !Number.isFinite(price)) return '—'
+    return formatMaskedPrice(qty * price, true)
+  }
 
   const onWarehouseChange = ({ selectedValues }) => {
     showWarehousePicker.value = false

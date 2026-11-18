@@ -20,10 +20,31 @@ vi.mock('html5-qrcode', () => ({
     static getCameras(...args) { return state.cameraList(...args) }
     constructor() {
       this.isScanning = false
-      this.start = vi.fn(async (...args) => { this.decoded = args[2]; await state.start(...args); this.isScanning = true })
-      this.stop = vi.fn(async () => { this.isScanning = false })
-      this.clear = vi.fn(); this.pause = vi.fn(); this.resume = vi.fn()
-      this.getState = () => this.isScanning ? 2 : 1
+      this._paused = false
+      this.start = vi.fn(async (...args) => {
+        this.decoded = args[2]
+        await state.start(...args)
+        this.isScanning = true
+        this._paused = false
+      })
+      this.stop = vi.fn(async () => {
+        this.isScanning = false
+        this._paused = false
+      })
+      this.clear = vi.fn()
+      this.pause = vi.fn(() => {
+        if (this.isScanning) {
+          this.isScanning = false
+          this._paused = true
+        }
+      })
+      this.resume = vi.fn(() => {
+        if (this._paused) {
+          this.isScanning = true
+          this._paused = false
+        }
+      })
+      this.getState = () => (this._paused ? 3 : this.isScanning ? 2 : 1)
       this.getRunningTrackCameraCapabilities = () => ({ torchFeature: () => ({ isSupported: () => state.supportTorch }) })
       this.applyVideoConstraints = vi.fn((...args) => state.torch(...args))
       state.instances.push(this)
@@ -225,5 +246,38 @@ describe('mobile scan lifecycle and physical operations', () => {
     await wrapper.vm.switchCamera()
     pending.reject(new Error('旧摄像头约束失败')); await request
     expect(showToast).not.toHaveBeenCalledWith('该设备不支持闪光灯控制')
+  })
+
+  test('stops camera stream even after pause() sets isScanning=false and getState()===3', async () => {
+    camera(); open(); await flushPromises()
+    const scanner = state.instances[0]
+    expect(scanner.isScanning).toBe(true)
+    expect(scanner.getState()).toBe(2)
+
+    scanner.decoded('MAT-1')
+    await flushPromises()
+    expect(scanner.pause).toHaveBeenCalledTimes(1)
+    expect(scanner.isScanning).toBe(false)
+    expect(scanner.getState()).toBe(3)
+
+    wrapper.unmount(); wrapper = null
+    await flushPromises()
+    expect(scanner.stop).toHaveBeenCalledTimes(1)
+    expect(scanner.clear).toHaveBeenCalledTimes(1)
+    expect(scanner.getState()).toBe(1)
+  })
+
+  test('manual input popup submits barcode on Enter keydown for industrial PDA HID scanner', async () => {
+    open(); await flushPromises()
+    wrapper.vm.showManualInput = true
+    await flushPromises()
+    const input = wrapper.find('.popup-content input')
+    await input.setValue('MAT-2')
+    await input.trigger('keydown.enter')
+    await flushPromises()
+    expect(state.base.getMaterials).toHaveBeenCalledTimes(1)
+    expect(wrapper.vm.showManualInput).toBe(false)
+    expect(wrapper.vm.resultData?.id).toBe(2)
+    expect(showToast).not.toHaveBeenCalledWith('请输入编码')
   })
 })

@@ -9,7 +9,7 @@
     <li
       v-for="item in renderedItems"
       :key="item.key"
-      v-memo="[item.menu, item.open, item.active, item.activePath, item.visible, item.label, item.icon, item.theme, mini]"
+      v-memo="[item.menu, item.open, item.active, item.activePath, item.visible, item.label, item.icon, mini]"
       class="app-menu-node"
       :class="{
         'is-branch': item.menu.hasChildren,
@@ -34,7 +34,7 @@
         :title="mini ? item.label : undefined"
         @click.stop="toggleMenu(item)"
       >
-        <div class="app-menu-icon-badge" :style="{ backgroundColor: 'transparent', color: item.theme.color }">
+        <div class="app-menu-icon-badge" :style="{ backgroundColor: 'transparent', color: 'var(--ds-gray)' }">
           <el-icon v-if="item.icon" class="app-menu-icon"><component :is="item.icon" /></el-icon>
         </div>
         <span class="app-menu-label">{{ item.label }}</span>
@@ -53,7 +53,7 @@
         :title="mini ? item.label : undefined"
         @click.stop="navigate(item.menu.path)"
       >
-        <div class="app-menu-icon-badge" :style="{ backgroundColor: 'transparent', color: item.theme.color }">
+        <div class="app-menu-icon-badge" :style="{ backgroundColor: 'transparent', color: 'var(--ds-gray)' }">
           <el-icon v-if="item.icon" class="app-menu-icon"><component :is="item.icon" /></el-icon>
         </div>
         <span class="app-menu-label">{{ item.label }}</span>
@@ -68,7 +68,6 @@ import { useI18n } from 'vue-i18n'
 import { getIconComponent } from '../../utils/menuIcons'
 import { isRouteMatch } from '../../utils/menuTree'
 import { getMenuLabel } from '../../utils/menuLabels'
-import { getModuleTheme } from '../../views/dashboard/composables/customNavConstants'
 
 defineOptions({ name: 'SidebarMenu' })
 
@@ -135,7 +134,6 @@ const menuIndex = computed(() => {
         parentChain,
         label: getMenuLabel(menu, t),
         icon: resolveItemIcon(menu),
-        theme: getModuleTheme(menu),
         position: items.length,
         end: 0,
         open: false,

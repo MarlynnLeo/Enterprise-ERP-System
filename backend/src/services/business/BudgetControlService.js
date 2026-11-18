@@ -10,6 +10,8 @@ const budgetModel = require('../../models/budget');
 const { logger } = require('../../utils/logger');
 const db = require('../../config/db');
 const BusinessError = require('../../utils/BusinessError');
+const { roundMoney } = require('../../utils/money');
+const { toLocalDateString } = require('../../utils/dateUtils');
 const {
   budgetDepartmentExpression,
   budgetDetailActualAmountSql,
@@ -127,8 +129,8 @@ class BudgetControlService {
 
       query += ` ORDER BY
         CASE WHEN ${departmentExpr} IS NULL THEN ${normalizedDepartmentId ? '1 ELSE 0' : '0 ELSE 1'} END,
-        b.budget_year DESC
-        LIMIT 1`;
+        b.budget_year DESC,
+        b.start_date DESC`;
       if (connection) {
         query += ' FOR UPDATE';
       }
@@ -140,50 +142,68 @@ class BudgetControlService {
           available: false,
           reason: '未找到适用的预算',
           budget: null,
+          matchedBudgets: [],
         };
       }
 
-      const budget = budgets[0];
-      if (!normalizedDepartmentId && budget.effective_department_id) {
-        return {
-          available: false,
-          reason: '该科目存在部门预算，请选择费用归属成本中心',
-          budget,
-        };
-      }
-      const budgetAmount = Number.parseFloat(budget.budget_amount) || 0;
-      const usedAmount =
-        (Number.parseFloat(budget.actual_used) || 0) +
-        (Number.parseFloat(budget.reserved_amount) || 0);
-      const remainingAmount = budgetAmount - usedAmount;
-      budget.used_amount = usedAmount;
-      budget.remaining_amount = remainingAmount;
+      let primaryBudget = budgets[0];
+      let highestUsageRate = 0;
+      let highestWarningLevel = 'low';
+      let needWarning = false;
 
-      // 检查剩余金额是否充足
-      if (budget.remaining_amount < requestedAmount) {
-        return {
-          available: false,
-          reason: '预算余额不足',
-          budget: budget,
-          shortage: requestedAmount - budget.remaining_amount,
-        };
-      }
+      for (const b of budgets) {
+        if (!normalizedDepartmentId && b.effective_department_id) {
+          return {
+            available: false,
+            reason: '该科目存在部门预算，请选择费用归属成本中心',
+            budget: b,
+            matchedBudgets: budgets,
+          };
+        }
+        const budgetAmount = roundMoney(Number.parseFloat(b.budget_amount) || 0);
+        const usedAmount = roundMoney(
+          (Number.parseFloat(b.actual_used) || 0) + (Number.parseFloat(b.reserved_amount) || 0)
+        );
+        const remainingAmount = roundMoney(budgetAmount - usedAmount);
+        b.used_amount = usedAmount;
+        b.remaining_amount = remainingAmount;
 
-      // 检查是否接近预警阈值
-      const usageRate = ((budget.used_amount + requestedAmount) / budget.budget_amount) * 100;
-      const warningLevel =
-        usageRate >= budget.warning_threshold
-          ? 'high'
-          : usageRate >= budget.warning_threshold - 10
-            ? 'medium'
-            : 'low';
+        if (remainingAmount < roundMoney(requestedAmount)) {
+          return {
+            available: false,
+            reason: '预算余额不足',
+            budget: b,
+            matchedBudgets: budgets,
+            shortage: roundMoney(requestedAmount - remainingAmount),
+          };
+        }
+
+        const rate = budgetAmount > 0 ? ((usedAmount + requestedAmount) / budgetAmount) * 100 : 0;
+        const threshold = Number.parseFloat(b.warning_threshold) || 80;
+        const level = rate >= threshold ? 'high' : rate >= threshold - 10 ? 'medium' : 'low';
+        b._usageRate = rate;
+        b._warningLevel = level;
+        b._needWarning = rate >= threshold;
+
+        if (rate >= highestUsageRate) {
+          highestUsageRate = rate;
+          primaryBudget = b;
+        }
+        if (level === 'high' || (level === 'medium' && highestWarningLevel === 'low')) {
+          highestWarningLevel = level;
+        }
+        if (b._needWarning) {
+          needWarning = true;
+        }
+      }
 
       return {
         available: true,
-        budget: budget,
-        usageRate: usageRate,
-        warningLevel: warningLevel,
-        needWarning: usageRate >= budget.warning_threshold,
+        budget: primaryBudget,
+        matchedBudgets: budgets,
+        usageRate: highestUsageRate,
+        warningLevel: highestWarningLevel,
+        needWarning,
       };
     } catch (error) {
       logger.error('检查预算可用性失败:', error);
@@ -250,60 +270,72 @@ class BudgetControlService {
         throw new BusinessError(checkResult.reason);
       }
 
-      const budget = checkResult.budget;
+      const targets =
+        Array.isArray(checkResult.matchedBudgets) && checkResult.matchedBudgets.length > 0
+          ? checkResult.matchedBudgets
+          : [checkResult.budget];
 
-      // 更新预算明细的已使用金额
-      await budgetModel.updateBudgetDetailUsedAmount(budget.detail_id, amount, connection);
+      let firstExecutionId = null;
+      for (const budget of targets) {
+        // 更新预算明细的已使用金额
+        await budgetModel.updateBudgetDetailUsedAmount(budget.detail_id, amount, connection);
 
-      // 同步更新主表的已使用金额和剩余金额
-      await connection.execute(
-        `UPDATE budgets SET
-           used_amount = COALESCE(used_amount, 0) + ?,
-           remaining_amount = total_amount - COALESCE(used_amount, 0)
-         WHERE id = ?`,
-        [amount, budget.budget_id]
-      );
+        // 同步更新主表的已使用金额和剩余金额（先算 remaining_amount 以兼容标准 SQL 与 MySQL）
+        await connection.execute(
+          `UPDATE budgets SET
+             remaining_amount = total_amount - (COALESCE(used_amount, 0) + ?),
+             used_amount = COALESCE(used_amount, 0) + ?
+           WHERE id = ?`,
+          [amount, amount, budget.budget_id]
+        );
 
-      // 创建预算执行记录
-      const executionId = await budgetModel.createBudgetExecution(
-        {
-          budget_id: budget.budget_id,
-          budget_detail_id: budget.detail_id,
-          execution_date: date,
-          execution_amount: amount,
-          document_type: documentType,
-          document_id: documentId,
-          document_no: documentNo,
-          gl_entry_id: glEntryId,
-          description: description,
-          created_by: userId,
-        },
-        connection
-      );
-
-      // 如果需要预警，创建预警记录
-      if (checkResult.needWarning) {
-        await budgetModel.createBudgetWarning(
+        // 创建预算执行记录
+        const executionId = await budgetModel.createBudgetExecution(
           {
             budget_id: budget.budget_id,
             budget_detail_id: budget.detail_id,
-            warning_type: '接近预算',
-            warning_level: checkResult.warningLevel === 'high' ? '高' : '中',
-            warning_message: `预算 ${budget.budget_no} 使用率已达 ${checkResult.usageRate.toFixed(2)}%`,
+            execution_date: date,
+            execution_amount: amount,
+            document_type: documentType,
+            document_id: documentId,
+            document_no: documentNo,
+            gl_entry_id: glEntryId,
+            description: description,
+            created_by: userId,
           },
           connection
         );
+        if (firstExecutionId === null) firstExecutionId = executionId;
+
+        // 如果需要预警，创建预警记录
+        const budgetNeedWarning =
+          budget._needWarning !== undefined ? budget._needWarning : checkResult.needWarning;
+        const budgetWarningLevel = budget._warningLevel || checkResult.warningLevel;
+        const budgetUsageRate =
+          budget._usageRate !== undefined ? budget._usageRate : checkResult.usageRate;
+        if (budgetNeedWarning) {
+          await budgetModel.createBudgetWarning(
+            {
+              budget_id: budget.budget_id,
+              budget_detail_id: budget.detail_id,
+              warning_type: '接近预算',
+              warning_level: budgetWarningLevel === 'high' ? '高' : '中',
+              warning_message: `预算 ${budget.budget_no} 使用率已达 ${Number(budgetUsageRate || 0).toFixed(2)}%`,
+            },
+            connection
+          );
+        }
       }
 
       if (ownsTransaction) {
         await connection.commit();
       }
 
-      logger.info('预算控制执行成功', { executionId, amount });
+      logger.info('预算控制执行成功', { executionId: firstExecutionId, amount });
 
       return {
         success: true,
-        executionId: executionId,
+        executionId: firstExecutionId,
         usageRate: checkResult.usageRate,
       };
     } catch (error) {
@@ -311,6 +343,125 @@ class BudgetControlService {
         await connection.rollback();
       }
       logger.error('执行预算控制失败:', error);
+      throw error;
+    } finally {
+      if (ownsTransaction) {
+        connection.release();
+      }
+    }
+  }
+
+  /**
+   * 冲回/释放已作废业务单据的预算执行与已用额度
+   */
+  static async reverseBudgetControl(params = {}, externalConnection = null) {
+    const connection = externalConnection || (await db.pool.getConnection());
+    const ownsTransaction = !externalConnection;
+
+    try {
+      if (ownsTransaction) {
+        await connection.beginTransaction();
+      }
+
+      const {
+        documentType,
+        documentId,
+        documentNo,
+        glEntryId = null,
+        reversalGlEntryId = null,
+        reversalDate = null,
+        description = null,
+        userId = null,
+      } = params;
+
+      const voidDocType = `${documentType || 'document'}_void`;
+      const [existingVoidRows] = await connection.execute(
+        `SELECT id
+           FROM budget_execution
+          WHERE document_type = ?
+            AND document_id = ?
+          LIMIT 1
+          FOR UPDATE`,
+        [voidDocType, documentId || 0]
+      );
+      if (Array.isArray(existingVoidRows) && existingVoidRows.length > 0) {
+        if (ownsTransaction) await connection.commit();
+        return { success: true, skipped: true, reversedCount: 0 };
+      }
+
+      const conditions = [];
+      const queryParams = [];
+      if (documentType && documentId) {
+        conditions.push('(document_type = ? AND document_id = ?)');
+        queryParams.push(documentType, documentId);
+      }
+      if (glEntryId) {
+        conditions.push('(gl_entry_id = ?)');
+        queryParams.push(glEntryId);
+      }
+      if (conditions.length === 0) {
+        if (ownsTransaction) await connection.commit();
+        return { success: true, skipped: true, reversedCount: 0 };
+      }
+
+      const [executions] = await connection.execute(
+        `SELECT id, budget_id, budget_detail_id, execution_date, execution_amount, document_no
+           FROM budget_execution
+          WHERE (${conditions.join(' OR ')})
+            AND execution_amount > 0
+          FOR UPDATE`,
+        queryParams
+      );
+
+      if (!Array.isArray(executions) || executions.length === 0) {
+        if (ownsTransaction) await connection.commit();
+        return { success: true, skipped: true, reversedCount: 0 };
+      }
+
+      const execDate = reversalDate || toLocalDateString(new Date());
+      let reversedCount = 0;
+
+      for (const exec of executions) {
+        const amount = Number.parseFloat(exec.execution_amount) || 0;
+        if (amount <= 0) continue;
+
+        await budgetModel.updateBudgetDetailUsedAmount(exec.budget_detail_id, -amount, connection);
+
+        await connection.execute(
+          `UPDATE budgets
+              SET remaining_amount = total_amount - GREATEST(0, COALESCE(used_amount, 0) - ?),
+                  used_amount = GREATEST(0, COALESCE(used_amount, 0) - ?)
+            WHERE id = ?`,
+          [amount, amount, exec.budget_id]
+        );
+
+        await budgetModel.createBudgetExecution(
+          {
+            budget_id: exec.budget_id,
+            budget_detail_id: exec.budget_detail_id,
+            execution_date: execDate,
+            execution_amount: -amount,
+            document_type: voidDocType,
+            document_id: documentId || null,
+            document_no: documentNo || exec.document_no || null,
+            gl_entry_id: reversalGlEntryId || null,
+            description: description || `作废冲回预算执行 #${exec.id}`,
+            created_by: userId || null,
+          },
+          connection
+        );
+        reversedCount += 1;
+      }
+
+      if (ownsTransaction) {
+        await connection.commit();
+      }
+      return { success: true, reversedCount };
+    } catch (error) {
+      if (ownsTransaction) {
+        await connection.rollback();
+      }
+      logger.error('冲回预算执行失败:', error);
       throw error;
     } finally {
       if (ownsTransaction) {

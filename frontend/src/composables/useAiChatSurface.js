@@ -1,6 +1,6 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index';
 import { useAuthStore } from '@/stores/auth';
 import { AI_MESSAGE_LIMIT, useAiAgentStore } from '@/stores/aiAgent';
 

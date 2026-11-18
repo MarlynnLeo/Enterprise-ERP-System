@@ -9,10 +9,14 @@ const db = require('../../config/db');
 const { logger } = require('../../utils/logger');
 const crypto = require('crypto');
 const BusinessError = require('../../utils/BusinessError');
-const { assertManualAccountCurrency } = require('../../utils/finance/manualAccountCurrency');
+const {
+  assertManualAccountCurrency,
+  isManualVoucherSource,
+} = require('../../utils/finance/manualAccountCurrency');
 const {
   currentDateString,
   normalizeDateInput,
+  normalizeMysqlFlag,
   isClosedFlag,
   isDateWithinPeriod,
 } = require('../../models/finance/helpers');
@@ -264,7 +268,8 @@ class GLService {
 
       const accountPlaceholders = accountIds.map(() => '?').join(',');
       const [activeAccounts] = await conn.query(
-        `SELECT id, account_code, currency_code, has_customer, has_supplier, has_employee, has_department, has_project
+        `SELECT id, account_code, currency_code, has_customer, has_supplier, has_employee, has_department, has_project,
+                EXISTS(SELECT 1 FROM gl_accounts child WHERE child.parent_id = gl_accounts.id AND child.is_active = 1) AS has_children
          FROM gl_accounts WHERE id IN (${accountPlaceholders}) AND is_active = 1 LOCK IN SHARE MODE`,
         accountIds
       );
@@ -272,6 +277,22 @@ class GLService {
       const missingAccountIds = accountIds.filter((accountId) => !activeAccountIds.has(accountId));
       if (missingAccountIds.length > 0) {
         throw new Error('会计科目不存在或未启用，请检查科目配置');
+      }
+
+      const accountsById = new Map(activeAccounts.map((acc) => [Number(acc.id), acc]));
+      const requireLeafAccount =
+        options.requireManualAccountCurrency === true ||
+        options.requireLeafAccount === true ||
+        (isManualVoucherSource(entryData) && !options.allowHistoricalAuxiliaries);
+      if (requireLeafAccount) {
+        normalizedItems.forEach((item, index) => {
+          const acc = accountsById.get(Number(item.account_id));
+          if (normalizeMysqlFlag(acc?.has_children)) {
+            throw new BusinessError(
+              `第${index + 1}行科目 ${acc.account_code || item.account_id} 存在下级明细科目，请选择最末级科目`
+            );
+          }
+        });
       }
 
       // Only the HTTP manual-entry boundary enables this server-owned policy.

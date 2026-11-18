@@ -170,7 +170,7 @@
             </div>
           </div>
           <Field
-            v-model="reportForm.completed_quantity"
+            v-model="reportForm.completedQuantity"
             type="number"
             label="完成数量"
             placeholder="请输入完成数量"
@@ -236,8 +236,9 @@
   const showReportDialog = ref(false)
   const currentTask = ref(null)
   const submitting = ref(false)
+  const startingTaskIds = reactive(new Set())
   const reportScope = ref({ ready: false, processId: null })
-  const reportForm = reactive({ completed_quantity: '', defectiveQuantity: '', remarks: '' })
+  const reportForm = reactive({ completedQuantity: '', defectiveQuantity: '', remarks: '' })
   const reportSession = ref(0)
   const processSelectorRef = ref(null)
   const quotaReloadNeeded = ref(false)
@@ -360,13 +361,17 @@
   const viewTaskDetail = (id) => router.push(`/production/tasks/${id}`)
 
   const startTask = async (task) => {
+    if (!task?.id || startingTaskIds.has(task.id)) return
+    startingTaskIds.add(task.id)
     try {
       await productionApi.startProductionTask(task.id)
       showToast('任务已开始')
       onRefresh()
     } catch (error) {
       console.error('开始任务失败:', error)
-      showToast('操作失败')
+      showToast(getApiErrorMessage(error, '操作失败'))
+    } finally {
+      startingTaskIds.delete(task.id)
     }
   }
 
@@ -376,7 +381,7 @@
     reportSession.value += 1
     reportScope.value = { ready: false, processId: null }
     quotaReloadNeeded.value = false
-    reportForm.completed_quantity = ''
+    reportForm.completedQuantity = ''
     reportForm.defectiveQuantity = ''
     reportForm.remarks = ''
     showReportDialog.value = true
@@ -385,11 +390,11 @@
   const submitReport = async () => {
     if (submitting.value || !showReportDialog.value || !currentTask.value || !authStore.hasPermission('production:reports:create')) return
     if (!reportScope.value.ready || String(reportScope.value.taskId) !== String(currentTask.value.id)) { showToast('请先加载报工工序和额度'); return }
-    if (!reportForm.completed_quantity) {
+    if (!reportForm.completedQuantity) {
       showToast('请输入完成数量')
       return
     }
-    const completed = Number(reportForm.completed_quantity)
+    const completed = Number(reportForm.completedQuantity)
     const defective = Number(reportForm.defectiveQuantity || 0)
     if (!Number.isFinite(completed) || completed <= 0 || completed > reportScope.value.remainingQuantity + 0.000001) return showToast('完成数量必须大于0且不超过剩余可报工额度')
     if (!Number.isFinite(defective) || defective < 0 || defective > completed) return showToast('不良数量必须在0与完成数量之间')

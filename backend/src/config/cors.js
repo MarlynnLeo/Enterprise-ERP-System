@@ -42,11 +42,7 @@ function isOriginAllowed(origin) {
       return false;
     }
     if (!origin) return true;
-    return (
-      allowedOrigins.includes(origin) ||
-      isPrivateNetworkOrigin(origin) ||
-      LOCAL_DEV_ORIGIN.test(origin)
-    );
+    return allowedOrigins.includes(origin) || isPrivateNetworkOrigin(origin);
   }
 
   if (!origin) return true;

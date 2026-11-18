@@ -168,22 +168,47 @@ class WorkStationService {
   }
 
   /**
-   * 获取工位实时状态 (空闲/忙碌)
+   * 获取工位实时状态 (空闲/忙碌，按生产任务车间范围过滤工单信息)
    */
-  static async getStationStatus() {
+  static async getStationStatus(reqOrScope = null) {
+    const ScopeGuard = require('../../authorization/ScopeGuard');
+    let scope = { join: '', where: ' AND 1 = 0', params: [] };
+    if (reqOrScope && typeof reqOrScope === 'object') {
+      if ('where' in reqOrScope || 'join' in reqOrScope || 'params' in reqOrScope) {
+        scope = {
+          join: reqOrScope.join || '',
+          where: reqOrScope.where || '',
+          params: Array.isArray(reqOrScope.params) ? reqOrScope.params : [],
+        };
+      } else {
+        scope = await ScopeGuard.applyListScope(reqOrScope, 'production_task', {
+          tableAlias: 'pt',
+          ownerAlias: 'work_station_status_task_owner_scope',
+          accessMode: 'read',
+        });
+      }
+    }
+
     const [rows] = await pool.query(
       `SELECT ws.id, ws.code, ws.name, ws.line_code, ws.line_name, ws.station_type,
               CASE WHEN ats.id IS NOT NULL THEN 'busy' ELSE 'idle' END AS current_status,
               ats.task_id AS current_task_id,
-              pt.code AS current_task_code,
+              ats.task_code AS current_task_code,
               ats.process_name AS current_step_name,
               u.real_name AS current_operator
        FROM work_stations ws
-       LEFT JOIN production_processes ats ON ws.id = ats.station_id AND ats.status = 'in_progress'
-       LEFT JOIN production_tasks pt ON ats.task_id = pt.id
+       LEFT JOIN (
+         SELECT sp.id, sp.station_id, sp.task_id, sp.process_name, sp.operator_id,
+                pt.code AS task_code
+           FROM production_processes sp
+           JOIN production_tasks pt ON pt.id = sp.task_id AND pt.deleted_at IS NULL
+           ${scope.join || ''}
+          WHERE sp.status = 'in_progress'${scope.where || ''}
+       ) ats ON ws.id = ats.station_id
        LEFT JOIN users u ON ats.operator_id = u.id
        WHERE ws.is_active = 1
-       ORDER BY ws.sort_order ASC, ws.code ASC`
+       ORDER BY ws.sort_order ASC, ws.code ASC`,
+      scope.params || []
     );
     return rows;
   }

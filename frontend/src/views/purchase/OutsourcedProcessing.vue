@@ -735,6 +735,7 @@ let productRequestId = 0;
 
 // 价格格式化
 const formatPrice = (price) => {
+  if (price === '***') return '***';
   if (price === null || price === undefined || price === '') return '¥ 0.00';
   const value = Number(price);
   return Number.isNaN(value) ? '¥ 0.00' : `¥ ${value.toFixed(2)}`;

@@ -87,7 +87,16 @@
           </el-select>
         </el-form-item>
         <el-form-item label="文件">
-          <el-upload v-model:file-list="fileList" :disabled="saving" :auto-upload="false" :on-change="onFileChange" :on-remove="onFileRemove" :limit="1">
+          <el-upload
+            v-model:file-list="fileList"
+            :accept="ATTACHMENT_ACCEPT"
+            :disabled="saving"
+            :auto-upload="false"
+            :before-upload="beforeUploadFile"
+            :on-change="onFileChange"
+            :on-remove="onFileRemove"
+            :limit="1"
+          >
             <el-button type="primary">选择文件</el-button>
           </el-upload>
         </el-form-item>
@@ -111,6 +120,12 @@ import { documentApi } from '@/api/enhanced'
 import { commonApi } from '@/api/common'
 import { buildResourceUrl } from '@/config/app'
 import { useAuthStore } from '@/stores/auth'
+import {
+  ATTACHMENT_ACCEPT,
+  ATTACHMENT_EXTENSIONS,
+  ATTACHMENT_MAX_SIZE_MB,
+  ATTACHMENT_MIME_TYPES
+} from '@/constants/attachmentUpload'
 
 const loading = ref(false)
 const saving = ref(false)
@@ -175,13 +190,49 @@ const openForm = () => {
   form.value = { name: '', category: 'other', version: '1.0', description: '' }; fileList.value = []; formVis.value = true
 }
 
+const validateDocumentFile = (rawFile, fallbackMeta = {}) => {
+  const fileName = String(rawFile?.name || fallbackMeta?.name || '').trim()
+  const fileSize = Number(rawFile?.size ?? fallbackMeta?.size ?? 0)
+  const maxSizeBytes = ATTACHMENT_MAX_SIZE_MB * 1024 * 1024
+  if (!Number.isFinite(fileSize) || fileSize < 0 || fileSize > maxSizeBytes) {
+    ElMessage.error(`文件大小不能超过 ${ATTACHMENT_MAX_SIZE_MB}MB`)
+    return false
+  }
+
+  const dotIndex = fileName.lastIndexOf('.')
+  const extension = dotIndex >= 0 ? fileName.slice(dotIndex).toLowerCase() : ''
+  const mimeType = String(rawFile?.type || fallbackMeta?.type || '').split(';', 1)[0].trim().toLowerCase()
+  const hasSupportedExtension = ATTACHMENT_EXTENSIONS.includes(extension)
+  const hasSupportedMime = !mimeType || ATTACHMENT_MIME_TYPES.includes(mimeType)
+  const isOctetStreamExcel =
+    mimeType === 'application/octet-stream' && ['.xls', '.xlsx', '.csv'].includes(extension)
+  const hasSupportedType =
+    hasSupportedExtension &&
+    hasSupportedMime &&
+    (mimeType !== 'application/octet-stream' || isOctetStreamExcel)
+
+  if (!hasSupportedType) {
+    ElMessage.error('不支持的文件类型')
+    return false
+  }
+  return true
+}
+
+const beforeUploadFile = (rawFile) => validateDocumentFile(rawFile)
+
 const onFileChange = (file) => {
   if (saving.value) return
+  const rawFile = file?.raw || file
+  if (!validateDocumentFile(rawFile, file)) {
+    fileList.value = []
+    onFileRemove()
+    return
+  }
   uploadedFile = null; uploadedUrl = ''
-  form.value.file_name = file.name
-  form.value.file_size = file.size
-  form.value.file_type = file.raw?.type
-  form.value._file = file.raw
+  form.value.file_name = file.name || rawFile?.name
+  form.value.file_size = file.size ?? rawFile?.size
+  form.value.file_type = rawFile?.type
+  form.value._file = rawFile
 }
 
 const onFileRemove = () => {
@@ -196,6 +247,13 @@ const onFileRemove = () => {
 const handleSave = async () => {
   if (saving.value || !authStore.hasPermission('system:documents:create')) return
   if (!form.value.name?.trim()) return ElMessage.warning('请输入文档名称')
+  if (form.value._file && !validateDocumentFile(form.value._file, {
+    name: form.value.file_name,
+    size: form.value.file_size,
+    type: form.value.file_type
+  })) {
+    return
+  }
   saving.value = true
   const { _file: file, ...metadata } = form.value
   metadata.name = metadata.name.trim()

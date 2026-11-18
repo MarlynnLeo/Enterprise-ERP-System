@@ -37,7 +37,7 @@ function normalizeTransferData(data) {
 class FundTransferModel {
   static async getTransferRequests({ status = 'pending', page = 1, pageSize = 20 } = {}) {
     const safeStatus = String(status || 'pending').trim();
-    const allowedStatuses = new Set(['pending', 'approved', 'rejected']);
+    const allowedStatuses = new Set(['pending', 'approved', 'rejected', 'void']);
     if (!allowedStatuses.has(safeStatus)) {
       throw new BusinessError('资金调拨状态筛选条件无效');
     }
@@ -232,6 +232,135 @@ class FundTransferModel {
     }
   }
 
+  /**
+   * 作废已审核资金调拨：回滚双方账户余额、作废成对调拨流水并冲销关联凭证
+   */
+  static async voidApprovedTransfer(requestId, actorId, reason = '') {
+    const connection = await db.pool.getConnection();
+    const VoucherReversalService = require('../../services/finance/VoucherReversalService');
+    try {
+      await connection.beginTransaction();
+      const id = requirePositiveInteger(requestId, '调拨申请ID');
+      const voidedBy = requirePositiveInteger(actorId, 'voided_by');
+      const [[request]] = await connection.execute(
+        'SELECT id, transaction_number, from_account_id, to_account_id, amount, transaction_date, status, from_transaction_id, to_transaction_id, gl_entry_id FROM fund_transfer_requests WHERE id = ? FOR UPDATE',
+        [id]
+      );
+      if (!request) throw new BusinessError('资金调拨申请不存在', null, 'NOT_FOUND', 404);
+      if (request.status !== 'approved') {
+        throw new BusinessError(`当前调拨状态 ${request.status} 不允许作废冲销`);
+      }
+
+      const fromAccountId = Number(request.from_account_id);
+      const toAccountId = Number(request.to_account_id);
+      const amount = requirePositiveMoney(request.amount, '调拨金额');
+      const transactionDate = normalizeDateInput(request.transaction_date, '资金调拨日期');
+
+      // 校验原调拨日期所在期间未结账/未锁定
+      await getOpenAccountingPeriodId(connection, transactionDate);
+
+      // 按账户 ID 升序锁定，避免死锁
+      const orderedAccountIds = [fromAccountId, toAccountId].sort((a, b) => a - b);
+      const [lockedAccounts] = await connection.execute(
+        `SELECT id, account_name, current_balance, is_active
+           FROM bank_accounts
+          WHERE id IN (?, ?)
+          ORDER BY id
+          FOR UPDATE`,
+        orderedAccountIds
+      );
+      if (lockedAccounts.length !== 2) {
+        throw new BusinessError('源银行账户或目标银行账户不存在');
+      }
+      const accountMap = new Map(lockedAccounts.map((acc) => [Number(acc.id), acc]));
+      const sourceAccount = accountMap.get(fromAccountId);
+      const targetAccount = accountMap.get(toAccountId);
+      if (!isActiveFlag(sourceAccount.is_active) || !isActiveFlag(targetAccount.is_active)) {
+        throw new BusinessError('源银行账户或目标银行账户已停用，无法作废调拨');
+      }
+      if (roundMoney(targetAccount.current_balance) < amount) {
+        throw new BusinessError(
+          `目标账户 "${targetAccount.account_name}" 当前余额不足，无法回滚调拨金额`
+        );
+      }
+
+      const txIds = [request.from_transaction_id, request.to_transaction_id]
+        .map((v) => Number(v))
+        .filter((v) => Number.isInteger(v) && v > 0);
+      if (txIds.length > 0) {
+        const placeholders = txIds.map(() => '?').join(', ');
+        const [txRows] = await connection.execute(
+          `SELECT id, is_reconciled, status FROM bank_transactions WHERE id IN (${placeholders}) FOR UPDATE`,
+          txIds
+        );
+        if (txRows.some((t) => t.is_reconciled === 1 || t.is_reconciled === true || t.is_reconciled === '1')) {
+          throw new BusinessError('调拨生成的银行流水已完成对账，请先取消对账后再作废调拨');
+        }
+      }
+
+      let reversalInfo = null;
+      if (request.gl_entry_id) {
+        const results = await VoucherReversalService.reverseBusinessVouchers(connection, {
+          sourceType: DocType.BANK_TRANSFER,
+          sourceId: request.from_transaction_id || request.id,
+          documentNumber: request.transaction_number,
+          documentType: DOCUMENT_TYPE_MAPPING.BANK_TRANSFER,
+          voidedBy,
+          reason: String(reason || '').trim() || `作废资金调拨 ${request.transaction_number}`,
+          entryDate: transactionDate,
+        });
+        reversalInfo = results[0] || null;
+      }
+
+      await connection.execute(
+        'UPDATE bank_accounts SET current_balance = current_balance + ?, last_transaction_date = ? WHERE id = ?',
+        [amount, transactionDate, fromAccountId]
+      );
+      await connection.execute(
+        'UPDATE bank_accounts SET current_balance = current_balance - ?, last_transaction_date = ? WHERE id = ?',
+        [amount, transactionDate, toAccountId]
+      );
+
+      if (txIds.length > 0) {
+        const placeholders = txIds.map(() => '?').join(', ');
+        await connection.execute(
+          `UPDATE bank_transactions
+              SET status = 'void',
+                  reject_reason = ?,
+                  approved_by = ?,
+                  approved_at = NOW(),
+                  gl_entry_id = NULL
+            WHERE id IN (${placeholders})`,
+          [String(reason || '').trim() || '资金调拨作废冲销', voidedBy, ...txIds]
+        );
+      }
+
+      await connection.execute(
+        `UPDATE fund_transfer_requests
+            SET status = 'void',
+                reject_reason = ?,
+                gl_entry_id = NULL,
+                updated_at = NOW()
+          WHERE id = ? AND status = 'approved'`,
+        [String(reason || '').trim() || '资金调拨作废冲销', request.id]
+      );
+
+      await connection.commit();
+      return {
+        request_id: request.id,
+        status: 'void',
+        reversal_entry_id: reversalInfo?.entryId || null,
+        reversal_entry_number: reversalInfo?.entryNumber || null,
+      };
+    } catch (error) {
+      await connection.rollback();
+      logger.error('作废资金调拨失败，事务已回滚:', error);
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   /** Execute an approved transfer inside the approval transaction. */
   static async _executeTransfer(transferData, connection) {
     const { fromAccountId, toAccountId, createdBy, amount, transactionNumber, transactionDate } =
@@ -284,10 +413,14 @@ class FundTransferModel {
     if (!isActiveFlag(sourceAccount.is_active) || !isActiveFlag(targetAccount.is_active)) {
       throw new BusinessError('源银行账户或目标银行账户已停用');
     }
-    if (
-      (sourceAccount.currency_code || financeConfig.get('account.defaultCurrency', 'CNY')) !==
-      (targetAccount.currency_code || financeConfig.get('account.defaultCurrency', 'CNY'))
-    ) {
+    const defaultCurrency = financeConfig.get('account.defaultCurrency', 'CNY');
+    const sourceCurrency = String(sourceAccount.currency_code || defaultCurrency)
+      .trim()
+      .toUpperCase();
+    const targetCurrency = String(targetAccount.currency_code || defaultCurrency)
+      .trim()
+      .toUpperCase();
+    if (sourceCurrency !== targetCurrency) {
       throw new BusinessError('不同币种银行账户不能直接调拨');
     }
     if (roundMoney(sourceAccount.current_balance) < amount) {
@@ -297,6 +430,29 @@ class FundTransferModel {
     const bankAccountCode = accountingConfig.getAccountCode('BANK_DEPOSIT');
     const bankGlAccountId = await getActiveGlAccountId(connection, bankAccountCode, '银行存款');
     const periodId = await getOpenAccountingPeriodId(connection, transactionDate);
+
+    let baseAmount = amount;
+    let exchangeRate = 1;
+    if (sourceCurrency !== 'CNY') {
+      const Decimal = require('decimal.js');
+      let resolvedRate = Number(transferData.exchange_rate);
+      if (!Number.isFinite(resolvedRate) || resolvedRate <= 0) {
+        const ExchangeRateService = require('../../services/business/ExchangeRateService');
+        const latestRateRow = await ExchangeRateService.getLatestRate(sourceCurrency, 'CNY');
+        resolvedRate = Number(latestRateRow?.rate);
+      }
+      if (!Number.isFinite(resolvedRate) || resolvedRate <= 0) {
+        throw new BusinessError(
+          `未找到币种 ${sourceCurrency} 对人民币的有效汇率，无法执行外币账户调拨`
+        );
+      }
+      const rateDecimal = new Decimal(resolvedRate).toDecimalPlaces(8, Decimal.ROUND_HALF_UP);
+      exchangeRate = Number(rateDecimal.toFixed(8));
+      baseAmount = new Decimal(amount)
+        .times(rateDecimal)
+        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+        .toNumber();
+    }
 
     const entryNumber = `${transactionNumber}-GL`;
     const entryData = {
@@ -312,20 +468,46 @@ class FundTransferModel {
       is_posted: 1,
     };
 
-    const entryItems = [
-      {
-        account_id: bankGlAccountId,
-        debit_amount: amount,
-        credit_amount: 0,
-        description: `转入 ${targetAccount.bank_name} ${targetAccount.account_name}`,
-      },
-      {
-        account_id: bankGlAccountId,
-        debit_amount: 0,
-        credit_amount: amount,
-        description: `转出 ${sourceAccount.bank_name} ${sourceAccount.account_name}`,
-      },
-    ];
+    const entryItems =
+      sourceCurrency !== 'CNY'
+        ? [
+            {
+              account_id: bankGlAccountId,
+              debit_amount: baseAmount,
+              credit_amount: 0,
+              currency_code: sourceCurrency,
+              exchange_rate: exchangeRate,
+              foreign_amount: amount,
+              foreign_debit_amount: amount,
+              foreign_credit_amount: 0,
+              description: `转入 ${targetAccount.bank_name} ${targetAccount.account_name}`,
+            },
+            {
+              account_id: bankGlAccountId,
+              debit_amount: 0,
+              credit_amount: baseAmount,
+              currency_code: sourceCurrency,
+              exchange_rate: exchangeRate,
+              foreign_amount: amount,
+              foreign_debit_amount: 0,
+              foreign_credit_amount: amount,
+              description: `转出 ${sourceAccount.bank_name} ${sourceAccount.account_name}`,
+            },
+          ]
+        : [
+            {
+              account_id: bankGlAccountId,
+              debit_amount: amount,
+              credit_amount: 0,
+              description: `转入 ${targetAccount.bank_name} ${targetAccount.account_name}`,
+            },
+            {
+              account_id: bankGlAccountId,
+              debit_amount: 0,
+              credit_amount: amount,
+              description: `转出 ${sourceAccount.bank_name} ${sourceAccount.account_name}`,
+            },
+          ];
     const entryId = await financeModel.createEntry(entryData, entryItems, connection);
 
     const [fromResult] = await connection.execute(

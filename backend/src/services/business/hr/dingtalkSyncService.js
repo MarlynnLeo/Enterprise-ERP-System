@@ -289,15 +289,38 @@ class DingtalkSyncService {
         const departmentId = await matchLocalDept(user._dingDeptId);
 
         const [existing] = await connection.query(
-          'SELECT id FROM hr_employees WHERE employee_no = ?',
+          'SELECT id, employment_status FROM hr_employees WHERE employee_no = ?',
           [userId]
         );
 
         if (existing.length > 0) {
-          // 更新人员名称/状态/部门
+          const currentStatus = String(existing[0].employment_status || '')
+            .trim()
+            .toLowerCase();
+          const isResigned = [
+            'left',
+            'inactive',
+            'resigned',
+            'terminated',
+            '离职',
+            '停用',
+          ].includes(currentStatus);
+
+          if (isResigned) {
+            logger.info(
+              `[花名册同步] 员工 ${name} (${userId}) 本地状态为 ${existing[0].employment_status}，保留离职/停用状态不重置为 active`
+            );
+            continue;
+          }
+
+          // 更新在职人员名称与部门，保留既有在职子状态（如 probation）
           await connection.query(
-            'UPDATE hr_employees SET name = ?, employment_status = ?, department_id = COALESCE(?, department_id) WHERE employee_no = ?',
-            [name, 'active', departmentId, userId]
+            `UPDATE hr_employees
+                SET name = ?,
+                    employment_status = COALESCE(NULLIF(employment_status, ''), 'active'),
+                    department_id = COALESCE(?, department_id)
+              WHERE employee_no = ?`,
+            [name, departmentId, userId]
           );
           upCount++;
         } else {
@@ -370,6 +393,11 @@ class DingtalkSyncService {
   static async syncAttendanceToDb(period) {
     if (!period || !/^\d{4}-\d{2}$/.test(period)) {
       throw new Error('period 格式必须是 YYYY-MM');
+    }
+
+    const HrService = require('../HrService');
+    if (typeof HrService?.assertAttendancePeriodWritable === 'function') {
+      await HrService.assertAttendancePeriodWritable(period, pool);
     }
 
     logger.info(`[考勤] 开始同步 ${period} 月考勤数据...`);

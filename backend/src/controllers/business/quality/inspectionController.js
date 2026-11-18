@@ -384,7 +384,7 @@ const inspectionController = {
         return ResponseHandler.error(res, '检验类型参数错误', 'VALIDATION_ERROR', 400);
       }
 
-      const data = await QualityInspection.getReferenceData(type);
+      const data = await QualityInspection.getReferenceData(type, req);
 
       return ResponseHandler.success(res, { success: true, data });
     } catch (error) {

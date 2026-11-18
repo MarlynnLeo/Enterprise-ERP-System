@@ -89,9 +89,10 @@
   }
 
   const handleNextStatus = async () => {
-    if (!nextAction.value) return
+    if (submitting.value || !nextAction.value) return
     try {
       await showConfirmDialog({ title: nextAction.value.label, message: '确认执行该操作？' })
+      if (submitting.value || !nextAction.value) return
       submitting.value = true
       await purchaseApi.updateProcessingReceiptStatus(route.params.id, nextAction.value.status)
       showToast({ type: 'success', message: '状态已更新' })

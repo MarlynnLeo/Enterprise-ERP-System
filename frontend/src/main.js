@@ -116,9 +116,6 @@ const pinia = createPinia()
 const stopPerformanceMode = initPerformanceMode()
 app.onUnmount(stopPerformanceMode)
 
-// 全局错误处理与上报（替代简单的 console.error）
-setupErrorReporter(app)
-
 app.config.warnHandler = (msg, _instance, trace) => {
   const message = typeof msg === 'string' ? msg : 'Non-string Vue warning'
   const warning = typeof trace === 'string' && trace

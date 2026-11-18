@@ -60,7 +60,9 @@ test.each(['query', 'updateHasSubBomFlag', 'invalidateCache'])(
     approval.approveBom.mockResolvedValue({ id: 10, productId: 100 });
     pool.query.mockResolvedValue([[{ product_id: 100 }]]);
     const effectError = new Error('synthetic post-commit failure');
-    (failedEffect === 'query' ? pool.query : explosion[failedEffect]).mockRejectedValue(effectError);
+    (failedEffect === 'query' ? pool.query : explosion[failedEffect]).mockRejectedValue(
+      effectError
+    );
     DLQService.recordSideEffectFailure.mockRejectedValue(new Error('synthetic queue failure'));
     const response = {};
     await controller.approveBom({ params: { id: '10' }, user: { id: 7 } }, response);
@@ -74,3 +76,77 @@ test.each(['query', 'updateHasSubBomFlag', 'invalidateCache'])(
     expect(approval.approveBom).toHaveBeenCalledTimes(1);
   }
 );
+
+describe('unapproveBom safety guards', () => {
+  function makeConnection(queryImpl) {
+    const conn = {
+      beginTransaction: jest.fn(),
+      query: jest.fn(queryImpl),
+      commit: jest.fn(),
+      rollback: jest.fn(),
+      release: jest.fn(),
+    };
+    pool.getConnection.mockResolvedValue(conn);
+    return conn;
+  }
+
+  test('blocks unapproving an archived history version BOM (status === 2)', async () => {
+    const conn = makeConnection(async () => [
+      [{ id: 10, product_id: 100, version: 'A', status: 2, approved_by: 7 }],
+    ]);
+    const res = {};
+    await controller.unapproveBom({ params: { id: '10' }, user: { id: 7 } }, res);
+
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
+    expect(ResponseHandler.error).toHaveBeenCalledWith(
+      res,
+      expect.stringContaining('历史归档版本BOM不能反审核'),
+      'VALIDATION_ERROR',
+      400
+    );
+  });
+
+  test('blocks unapproving a BOM referenced by an approved parent BOM', async () => {
+    const conn = makeConnection();
+    conn.query
+      .mockResolvedValueOnce([
+        [{ id: 10, product_id: 100, version: 'A', status: 1, approved_by: 7 }],
+      ])
+      .mockResolvedValueOnce([[{ id: 25, version: 'B', product_code: 'FG-001' }]]);
+
+    const res = {};
+    await controller.unapproveBom({ params: { id: '10' }, user: { id: 7 } }, res);
+
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
+    expect(ResponseHandler.error).toHaveBeenCalledWith(
+      res,
+      expect.stringContaining('已被已审核父级BOM'),
+      'VALIDATION_ERROR',
+      400
+    );
+  });
+
+  test('blocks unapproving a BOM referenced by an unfinished production plan', async () => {
+    const conn = makeConnection();
+    conn.query
+      .mockResolvedValueOnce([
+        [{ id: 10, product_id: 100, version: 'A', status: 1, approved_by: 7 }],
+      ])
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([[{ id: 88, code: 'PP-2026-001' }]]);
+
+    const res = {};
+    await controller.unapproveBom({ params: { id: '10' }, user: { id: 7 } }, res);
+
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
+    expect(ResponseHandler.error).toHaveBeenCalledWith(
+      res,
+      expect.stringContaining('未完结的生产计划'),
+      'VALIDATION_ERROR',
+      400
+    );
+  });
+});

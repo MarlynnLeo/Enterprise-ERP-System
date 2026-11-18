@@ -67,8 +67,16 @@ async function calculate(connection, period, baseline = {}) {
   );
   const [deductions] = await connection.execute(
     `SELECT COALESCE(SUM(tax_amount), 0) AS input_tax_deduction FROM tax_invoices
-     WHERE invoice_type = '进项' AND status = '已抵扣' AND deduction_date BETWEEN ? AND ?`,
-    [range.start, range.end]
+     WHERE invoice_type = '进项'
+       AND (
+         (status = '已抵扣' AND deduction_date BETWEEN ? AND ?)
+         OR (
+           status = '已认证'
+           AND tax_amount < 0
+           AND COALESCE(deduction_date, certification_date, invoice_date) BETWEEN ? AND ?
+         )
+       )`,
+    [range.start, range.end, range.start, range.end]
   );
   const output = roundMoney(salesRows[0]?.sales_output_tax || 0);
   const deduction = roundMoney(deductions[0]?.input_tax_deduction || 0);

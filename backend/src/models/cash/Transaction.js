@@ -412,8 +412,8 @@ class BankTransactionModel {
           amount,
           transactionData.reference_number || null,
           transactionData.description || null,
-          transactionData.is_reconciled || false,
-          transactionData.reconciliation_date || null,
+          false,
+          null,
           transactionData.related_party || null,
           transactionData.category || null,
           transactionData.payment_method || null,
@@ -481,7 +481,7 @@ class BankTransactionModel {
       const pageInt = Math.max(parseInt(page, 10) || 1, 1);
       const pageSizeInt = noPagination
         ? null
-        : Math.min(Math.max(parseInt(pageSize, 10) || 20, 1), 100);
+        : Math.min(Math.max(parseInt(pageSize, 10) || 20, 1), 200);
 
       const scopeClause = filters.scopeClause || { join: '', where: '', params: [] };
 
@@ -557,6 +557,13 @@ class BankTransactionModel {
       if (filters.related_party) {
         whereClause += ' AND t.related_party LIKE ?';
         params.push(`%${filters.related_party}%`);
+      }
+
+      if (filters.search || filters.keyword) {
+        const kw = `%${String(filters.search || filters.keyword).trim()}%`;
+        whereClause +=
+          ' AND (t.transaction_number LIKE ? OR t.description LIKE ? OR t.related_party LIKE ? OR t.reference_number LIKE ?)';
+        params.push(kw, kw, kw, kw);
       }
 
       if (scopeClause.where) {
@@ -900,6 +907,9 @@ class BankTransactionModel {
       const originalDelta = getBankBalanceDelta(tx.transaction_type, amount);
       const reverseDelta = -originalDelta;
       const transactionDate = formatDateOnly(tx.transaction_date);
+
+      // 无论是否关联 gl_entry_id，均须确保流水日期所属期间处于开启且未锁定状态
+      await getOpenAccountingPeriodId(connection, transactionDate);
 
       const account = accounts.get(Number(tx.bank_account_id));
       if (!isTruthyFlag(account.is_active)) {

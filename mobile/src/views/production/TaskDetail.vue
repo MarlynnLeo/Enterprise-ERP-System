@@ -88,27 +88,27 @@
         <div class="info-grid">
           <div class="info-item">
             <span class="info-label">计划开始</span
-            ><span class="info-value">{{ formatDate(task.plan_start_time) }}</span>
+            ><span class="info-value">{{ formatDate(task.startDate || task.plannedStartTime || task.planStartTime) }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">计划结束</span
-            ><span class="info-value">{{ formatDate(task.plan_end_time) }}</span>
+            ><span class="info-value">{{ formatDate(task.expectedEndDate || task.plannedEndTime || task.planEndTime) }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">实际开始</span
-            ><span class="info-value">{{ formatDate(task.actual_start_time) }}</span>
+            ><span class="info-value">{{ formatDate(task.actualStartTime) }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">实际结束</span
-            ><span class="info-value">{{ formatDate(task.actual_end_time) }}</span>
+            ><span class="info-value">{{ formatDate(task.actualEndDate || task.actualEndTime) }}</span>
           </div>
         </div>
       </div>
 
       <!-- 备注 -->
-      <div class="info-section" v-if="task.remark">
+      <div class="info-section" v-if="task.remarks || task.remark">
         <div class="section-title">备注</div>
-        <div class="remark-text">{{ task.remark }}</div>
+        <div class="remark-text">{{ task.remarks || task.remark }}</div>
       </div>
 
       <!-- 操作按钮（与网页端一致） -->
@@ -300,7 +300,7 @@
   const canShowIssue = computed(() => {
     const s = task.value?.status
     const issued = Number(task.value?.hasOutboundDocument) === 1
-    const start = task.value?.startDate || task.value?.planStartTime || task.value?.plan_start_time
+    const start = task.value?.startDate || task.value?.plannedStartTime || task.value?.planStartTime
     return (
       canIssueMaterials.value &&
       ['pending', 'allocated', 'preparing'].includes(s) &&
@@ -603,23 +603,29 @@
     }
   }
 
+  let issueFingerprint = ''
+  let issueIdempotencyKey = ''
+  const deleting = ref(false)
+
   const handleIssueMaterials = async () => {
+    if (issueLoading.value || deleting.value) return
     if (!canIssueMaterials.value || !task.value) {
       showToast('无权执行发料')
       return
     }
-    try {
-      await showConfirmDialog({
-        title: '生产发料',
-        message: `确认为任务 ${task.value.code || task.value.taskCode} 生成发料出库单？`,
-        confirmButtonColor: 'var(--color-primary)'
-      })
-    } catch {
-      return
-    }
-
     issueLoading.value = true
     try {
+      try {
+        await showConfirmDialog({
+          title: '生产发料',
+          message: `确认为任务 ${task.value.code || task.value.taskCode} 生成发料出库单？`,
+          confirmButtonColor: 'var(--color-primary)'
+        })
+      } catch {
+        return
+      }
+      if (disposed || !task.value) return
+
       const productId = task.value.productId
       if (!productId) {
         showToast('任务缺少产品，无法发料')
@@ -647,24 +653,46 @@
         showToast('无法识别当前登录用户，请重新登录后再发料')
         return
       }
-      await inventoryApi.createOutbound({
+      const items = materials.map((material) => ({
+        materialId: material.materialId || material.id,
+        quantity: material.requiredQuantity,
+        unitId: material.unitId,
+        remark: `任务${task.value.code || task.value.taskCode}所需`
+      }))
+      const nextFingerprint = JSON.stringify({
+        productionTaskId: task.value.id,
+        items
+      })
+      if (nextFingerprint !== issueFingerprint || !issueIdempotencyKey) {
+        issueFingerprint = nextFingerprint
+        issueIdempotencyKey = createIdempotencyKey('task-outbound')
+      }
+      const outboundData = {
         outboundType: 'bom_issue',
         outboundDate: dayjs().format('YYYY-MM-DD HH:mm:ss'),
         operator,
         remark: `生产任务 ${task.value.code || task.value.taskCode} 发料`,
         status: 'draft',
         productionTaskId: task.value.id,
-        items: materials.map((material) => ({
-          materialId: material.materialId || material.id,
-          quantity: material.requiredQuantity,
-          unitId: material.unitId,
-          remark: `任务${task.value.code || task.value.taskCode}所需`
-        }))
-      })
+        items
+      }
+      await inventoryApi.createOutbound(outboundData, issueIdempotencyKey)
+      issueFingerprint = ''
+      issueIdempotencyKey = ''
+      if (disposed) return
       showToast('已生成发料出库草稿')
       router.push('/inventory/outbound')
     } catch (error) {
-      showToast(getApiErrorMessage(error, '发料失败'))
+      const body = error?.response?.data || {}
+      const committed = body.data?.transactionCommitted ?? body.transactionCommitted
+      const code = body.errorCode || body.code || error?.code
+      if (committed === false && code !== 'IDEMPOTENCY_CONFLICT') {
+        issueFingerprint = ''
+        issueIdempotencyKey = ''
+      }
+      if (!disposed) {
+        showToast(getApiErrorMessage(error, '发料失败'))
+      }
     } finally {
       issueLoading.value = false
     }
@@ -672,12 +700,15 @@
 
   // 删除任务（仅pending状态，与网页端一致）
   const handleDelete = async () => {
+    if (deleting.value || issueLoading.value || !task.value) return
+    deleting.value = true
     try {
       await showConfirmDialog({
         title: '删除确认',
         message: '确定要删除该生产任务吗？此操作无法恢复。',
         confirmButtonColor: 'var(--color-danger)'
       })
+      if (disposed || !task.value) return
       await productionApi.deleteProductionTask(task.value.id)
       showToast('已删除')
       router.back()
@@ -686,6 +717,8 @@
         const errorMsg = getApiErrorMessage(e, '操作失败')
         showToast(errorMsg)
       }
+    } finally {
+      deleting.value = false
     }
   }
 

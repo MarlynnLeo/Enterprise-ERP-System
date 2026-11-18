@@ -6,6 +6,26 @@
 const { logger } = require('./logger');
 const db = require('../config/db');
 
+const SQL_IDENTIFIER_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function quoteIdentifier(name, kind = 'identifier') {
+  if (typeof name !== 'string' || !SQL_IDENTIFIER_PATTERN.test(name)) {
+    throw new Error(`非法 SQL ${kind} 标识符: ${String(name)}`);
+  }
+  return `\`${name}\``;
+}
+
+function assertNonEmptyRecord(record, label) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    throw new Error(`${label} 必须是非空对象`);
+  }
+  const keys = Object.keys(record);
+  if (keys.length === 0) {
+    throw new Error(`${label} 不能为空`);
+  }
+  return keys;
+}
+
 class DBManager {
   /**
    * 获取数据库连接
@@ -75,11 +95,13 @@ class DBManager {
    * @returns {Promise<Object>} 插入结果 {insertId, affectedRows}
    */
   static async insert(table, data) {
-    const fields = Object.keys(data);
-    const values = Object.values(data);
-    const placeholders = fields.map(() => '?').join(', ');
+    const safeTable = quoteIdentifier(table, 'table');
+    const fields = assertNonEmptyRecord(data, '插入数据');
+    const safeFields = fields.map((field) => quoteIdentifier(field, 'column'));
+    const values = fields.map((field) => data[field]);
+    const placeholders = safeFields.map(() => '?').join(', ');
 
-    const sql = `INSERT INTO ${table} (${fields.join(', ')}) VALUES (${placeholders})`;
+    const sql = `INSERT INTO ${safeTable} (${safeFields.join(', ')}) VALUES (${placeholders})`;
 
     const connection = await this.getConnection();
 
@@ -105,15 +127,17 @@ class DBManager {
    * @returns {Promise<number>} 影响的行数
    */
   static async update(table, data, where) {
-    const setFields = Object.keys(data)
-      .map((field) => `${field} = ?`)
-      .join(', ');
-    const whereFields = Object.keys(where)
-      .map((field) => `${field} = ?`)
+    const safeTable = quoteIdentifier(table, 'table');
+    const dataKeys = assertNonEmptyRecord(data, '更新数据');
+    const whereKeys = assertNonEmptyRecord(where, 'WHERE 条件');
+
+    const setFields = dataKeys.map((field) => `${quoteIdentifier(field, 'column')} = ?`).join(', ');
+    const whereFields = whereKeys
+      .map((field) => `${quoteIdentifier(field, 'column')} = ?`)
       .join(' AND ');
 
-    const sql = `UPDATE ${table} SET ${setFields} WHERE ${whereFields}`;
-    const params = [...Object.values(data), ...Object.values(where)];
+    const sql = `UPDATE ${safeTable} SET ${setFields} WHERE ${whereFields}`;
+    const params = [...dataKeys.map((k) => data[k]), ...whereKeys.map((k) => where[k])];
 
     const connection = await this.getConnection();
 
@@ -135,11 +159,14 @@ class DBManager {
    * @returns {Promise<number>} 影响的行数
    */
   static async delete(table, where) {
-    const whereFields = Object.keys(where)
-      .map((field) => `${field} = ?`)
+    const safeTable = quoteIdentifier(table, 'table');
+    const whereKeys = assertNonEmptyRecord(where, 'WHERE 条件');
+
+    const whereFields = whereKeys
+      .map((field) => `${quoteIdentifier(field, 'column')} = ?`)
       .join(' AND ');
-    const sql = `DELETE FROM ${table} WHERE ${whereFields}`;
-    const params = Object.values(where);
+    const sql = `DELETE FROM ${safeTable} WHERE ${whereFields}`;
+    const params = whereKeys.map((k) => where[k]);
 
     const connection = await this.getConnection();
 
@@ -161,13 +188,15 @@ class DBManager {
    * @returns {Promise<Object>} 插入结果
    */
   static async batchInsert(table, dataArray) {
+    const safeTable = quoteIdentifier(table, 'table');
     if (!dataArray || dataArray.length === 0) {
       return { insertId: 0, affectedRows: 0 };
     }
 
-    const fields = Object.keys(dataArray[0]);
-    const placeholders = fields.map(() => '?').join(', ');
-    const sql = `INSERT INTO ${table} (${fields.join(', ')}) VALUES (${placeholders})`;
+    const fields = assertNonEmptyRecord(dataArray[0], '批量插入首行数据');
+    const safeFields = fields.map((field) => quoteIdentifier(field, 'column'));
+    const placeholders = safeFields.map(() => '?').join(', ');
+    const sql = `INSERT INTO ${safeTable} (${safeFields.join(', ')}) VALUES (${placeholders})`;
 
     return await this.executeTransaction(async (connection) => {
       let totalAffectedRows = 0;

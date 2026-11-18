@@ -175,16 +175,17 @@ test.each(['', '   ', undefined, null])(
   }
 );
 
-test('report keyword searches task codes with matching joins and filters for rows and totals', async () => {
+test('report keyword searches task codes with matching scoped joins and filters for rows and totals', async () => {
   pool.query
     .mockResolvedValueOnce([[{ total: 1 }]])
     .mockResolvedValueOnce([[{ id: 99, task_code: 'TASK-23' }]]);
-  const result = await service.getList({ keyword: 'TASK-23', page: 1, pageSize: 20 });
+  const result = await service.getList({ keyword: 'TASK-23', page: 1, pageSize: 20 }, req);
   expect(result.total).toBe(1);
   for (const [sql] of pool.query.mock.calls) {
-    expect(sql).toContain('LEFT JOIN production_tasks pt ON ar.task_id = pt.id');
+    expect(sql).toContain('FROM production_tasks pt');
+    expect(sql).toContain('WHERE pt.deleted_at IS NULL AND pt.created_by = ?');
     expect(sql).toContain('(ar.title LIKE ? OR ar.code LIKE ? OR pt.code LIKE ?)');
   }
-  expect(pool.query.mock.calls[0][1]).toEqual(Array(3).fill('%TASK-23%'));
-  expect(pool.query.mock.calls[1][1]).toEqual([...Array(3).fill('%TASK-23%'), 20, 0]);
+  expect(pool.query.mock.calls[0][1]).toEqual([7, 7, 7, ...Array(3).fill('%TASK-23%')]);
+  expect(pool.query.mock.calls[1][1]).toEqual([7, 7, 7, ...Array(3).fill('%TASK-23%')]);
 });

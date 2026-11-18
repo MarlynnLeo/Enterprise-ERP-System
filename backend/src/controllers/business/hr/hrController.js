@@ -262,13 +262,16 @@ const syncDingtalk = async (req, res) => {
 const syncAttendance = async (req, res) => {
   try {
     const { period } = req.body;
-    if (!period)
+    if (!validPeriod(period))
       return ResponseHandler.error(
         res,
         '请提供考勤周期(period)，格式 YYYY-MM',
         'VALIDATION_ERROR',
         400
       );
+    if (typeof HrService.assertAttendancePeriodWritable === 'function') {
+      await HrService.assertAttendancePeriodWritable(period, pool);
+    }
     const result = await DingtalkSyncService.syncAttendanceToDb(period);
     return ResponseHandler.success(
       res,
@@ -279,9 +282,9 @@ const syncAttendance = async (req, res) => {
     logger.error('[HR] 钉钉考勤同步失败:', error);
     return ResponseHandler.error(
       res,
-      '钉钉考勤同步失败: ' + error.message,
-      'OPERATION_ERROR',
-      500,
+      error.statusCode === 400 ? error.message : '钉钉考勤同步失败: ' + error.message,
+      error.statusCode === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR',
+      error.statusCode || 500,
       error
     );
   }
@@ -290,6 +293,9 @@ const syncAttendance = async (req, res) => {
 // ========== S-05 + W-04: 请假/加班列表使用 HrService.buildRequestListQuery ==========
 const getLeaveRequests = async (req, res) => {
   try {
+    if (typeof HrService.resolveEmployeeScopeClause === 'function') {
+      await HrService.resolveEmployeeScopeClause(req, 'e');
+    }
     const query = HrService.buildRequestListQuery(
       'hr_leave_requests',
       'lr',
@@ -394,6 +400,9 @@ const createLeaveRequest = async (req, res) => {
 
 const getOvertimeRequests = async (req, res) => {
   try {
+    if (typeof HrService.resolveEmployeeScopeClause === 'function') {
+      await HrService.resolveEmployeeScopeClause(req, 'e');
+    }
     const query = HrService.buildRequestListQuery(
       'hr_overtime_requests',
       'ot',
@@ -544,6 +553,9 @@ const batchSaveAttendance = async (req, res) => {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
+      if (typeof HrService.assertAttendancePeriodWritable === 'function') {
+        await HrService.assertAttendancePeriodWritable(period, connection);
+      }
       for (const record of records) {
         if (!(await HrService.assertEmployeeAccess(req, record.employee_id, connection))) {
           await connection.rollback();
@@ -662,6 +674,10 @@ const importAttendanceExcel = async (req, res) => {
       mappedColumnCount: Object.keys(colIndexMap).length,
       mappedFields: Object.values(colIndexMap),
     });
+
+    if (typeof HrService.assertAttendancePeriodWritable === 'function') {
+      await HrService.assertAttendancePeriodWritable(period, pool);
+    }
 
     let imported = 0,
       skipped = 0;
@@ -787,8 +803,12 @@ const calculateSalary = async (req, res) => {
   try {
     const { period } = req.body;
     if (!period) return ResponseHandler.error(res, '缺少计算周期参数', 'VALIDATION_ERROR', 400);
+    const actorId = getUserId(req);
+    if (!actorId) {
+      return ResponseHandler.error(res, '未获取到当前登录核算人信息', 'UNAUTHORIZED', 401);
+    }
 
-    const calcCount = await SalaryService.calculatePeriodSalary(period, getUserId(req));
+    const calcCount = await SalaryService.calculatePeriodSalary(period, actorId);
 
     return ResponseHandler.success(
       res,
@@ -797,7 +817,14 @@ const calculateSalary = async (req, res) => {
     );
   } catch (error) {
     logger.error('[HR] 薪资自动核算失败:', error);
-    return ResponseHandler.error(res, error.message || '核算失败', 'OPERATION_ERROR', 500, error);
+    const status = error.statusCode === 400 || /未找到|已结账|已锁定/.test(error.message || '') ? 400 : 500;
+    return ResponseHandler.error(
+      res,
+      error.message || '核算失败',
+      status === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR',
+      status,
+      error
+    );
   }
 };
 
@@ -820,7 +847,44 @@ const confirmSalary = async (req, res) => {
     );
   } catch (error) {
     logger.error('[HR] 确认工资单失败:', error);
-    return ResponseHandler.error(res, error.message || '确认失败', 'OPERATION_ERROR', 500, error);
+    const status = /不存在|必须分离|已结账|已锁定|应发工资为0/.test(error.message || '') ? 400 : 500;
+    return ResponseHandler.error(
+      res,
+      error.message || '确认失败',
+      status === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR',
+      status,
+      error
+    );
+  }
+};
+
+const unconfirmSalary = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const [[salary]] = await pool.query(
+      'SELECT employee_id FROM hr_salary_records WHERE id = ? LIMIT 1',
+      [id]
+    );
+    if (!salary || !(await HrService.assertEmployeeAccess(req, salary.employee_id))) {
+      return ResponseHandler.forbidden(res, '无权反确认该工资单');
+    }
+    const SalaryService = require('../../../services/business/hr/salaryService');
+    const result = await SalaryService.unconfirmSalary(
+      id,
+      req.user?.id || null,
+      req.body?.reason || ''
+    );
+    return ResponseHandler.success(res, result, '工资单已反确认并红冲计提凭证');
+  } catch (error) {
+    logger.error('[HR] 反确认工资单失败:', error);
+    const status = /不存在|不能|仅|已结账|已锁定/.test(error.message || '') ? 400 : 500;
+    return ResponseHandler.error(
+      res,
+      error.message || '反确认失败',
+      status === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR',
+      status,
+      error
+    );
   }
 };
 
@@ -862,6 +926,9 @@ const exportSalary = async (req, res) => {
   try {
     const { period } = req.query;
     if (!period) return ResponseHandler.error(res, '缺少周期参数', 'VALIDATION_ERROR', 400);
+    if (typeof HrService.resolveEmployeeScopeClause === 'function') {
+      await HrService.resolveEmployeeScopeClause(req, 'e');
+    }
 
     const [rows] = await pool.query(
       `
@@ -1046,6 +1113,7 @@ module.exports = {
   getSalaryRecords,
   calculateSalary,
   confirmSalary,
+  unconfirmSalary,
   batchConfirmSalary,
   exportSalary,
   getAttendanceRules,

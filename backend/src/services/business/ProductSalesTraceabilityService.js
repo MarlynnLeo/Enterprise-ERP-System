@@ -192,7 +192,7 @@ class ProductSalesTraceabilityService {
       );
 
       if (!productResult || productResult.length === 0) {
-        throw new Error('所选成品不存在或已停用，请重新选择有效物料');
+        throw validationError('所选成品不存在或已停用，请重新选择有效物料');
       }
 
       const product = productResult[0];
@@ -348,8 +348,29 @@ class ProductSalesTraceabilityService {
       }
 
       if (remainingQuantity > 0) {
-        throw new Error(
-          `成品“${productCode || '所选物料'}”库存不足，缺少数量: ${remainingQuantity}`
+        const [pendingInboundRows] = await connection.execute(
+          `SELECT COALESCE(SUM(l.signed_quantity), 0) AS pending_inbound_qty
+             FROM inventory_posting_lines l
+             JOIN inventory_posting_documents d ON d.id = l.posting_document_id
+            WHERE l.material_id = ?
+              AND l.signed_quantity > 0
+              AND d.finance_status = 'pending'
+              AND d.posting_kind = 'movement'`,
+          [productId]
+        );
+        const pendingInboundQty = Number(pendingInboundRows?.[0]?.pending_inbound_qty || 0);
+        const stockHint =
+          pendingInboundQty > 0
+            ? `（另有 ${pendingInboundQty} 件入库过账单待财务审核，请先由财务人员完成入库过账审核后再办理销售出库）`
+            : '';
+        throw Object.assign(
+          new Error(
+            `成品“${productCode || '所选物料'}”可用库存不足，缺少数量: ${remainingQuantity}${stockHint}`
+          ),
+          {
+            statusCode: 400,
+            code: 'INSUFFICIENT_STOCK',
+          }
         );
       }
 

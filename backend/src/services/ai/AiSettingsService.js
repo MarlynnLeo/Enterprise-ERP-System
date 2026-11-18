@@ -3,6 +3,9 @@ const {
   getAIConfig,
   assertAIConfigured,
   normalizeCompletionsUrl,
+  getConfiguredOllamaOrigins,
+  isAllowedOllamaOrigin,
+  isDisallowedAiHostname,
 } = require('../../config/aiConfig');
 const { httpGet, httpPost } = require('../../utils/httpClient');
 const { releaseTransactionConnection } = require('../../utils/transactionConnection');
@@ -24,6 +27,26 @@ function invalid(message) {
   return Object.assign(new Error(message), { statusCode: 400, code: 'VALIDATION_ERROR' });
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hasUnsafeModelIdChars(value) {
+  if (/[<>'"&]/.test(value)) return true;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function hasAllowedJsonContentType(headers) {
+  if (!headers || typeof headers !== 'object') return true;
+  const raw = headers['content-type'] ?? headers['Content-Type'];
+  if (raw === undefined || raw === null || raw === '') return true;
+  return /\bapplication\/(?:[a-z0-9.+-]+\+)?json\b/i.test(String(raw));
+}
+
 function validateUrl(value) {
   let url;
   try {
@@ -39,6 +62,10 @@ function validateUrl(value) {
     url.hash
   ) {
     throw invalid('AI 地址仅支持不含凭据、查询参数或片段的 HTTP/HTTPS 地址');
+  }
+  const allowedOrigins = getConfiguredOllamaOrigins(process.env);
+  if (!isAllowedOllamaOrigin(url.href, allowedOrigins) && isDisallowedAiHostname(url.hostname)) {
+    throw invalid('禁止将 AI 接口配置为环回地址、内网网段、云元数据或未授权内部容器地址');
   }
   return normalizeCompletionsUrl(url.href);
 }
@@ -137,6 +164,10 @@ function probeOptions(config) {
     timeout: Math.min(config.timeoutMs, 15000),
     retries: 0,
     maxResponseBytes: 1024 * 1024,
+    disallowPrivateNetwork: true,
+    allowedOrigins: Array.isArray(config.allowedOrigins)
+      ? config.allowedOrigins
+      : getConfiguredOllamaOrigins(process.env),
     headers: config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {},
   };
 }
@@ -225,23 +256,35 @@ class AiSettingsService {
         },
         options
       );
-      const reply = response.data?.choices?.[0]?.message?.content;
-      const connected =
+      const validEnvelope =
         response.status >= 200 &&
         response.status < 300 &&
+        hasAllowedJsonContentType(response.headers) &&
+        isPlainObject(response.data) &&
+        Array.isArray(response.data.choices) &&
+        response.data.choices.length > 0 &&
+        isPlainObject(response.data.choices[0]) &&
+        isPlainObject(response.data.choices[0].message);
+      const reply = validEnvelope ? response.data.choices[0].message.content : null;
+      const connected =
+        validEnvelope &&
         typeof reply === 'string' &&
-        Boolean(reply.trim());
+        Boolean(reply.trim()) &&
+        !/^\s*<(?:!doctype|html|head|body|script|xml)\b/i.test(reply);
       return {
         connected,
-        statusCode: response.status,
+        statusCode: Number.isInteger(response.status) ? response.status : undefined,
         latencyMs: Date.now() - started,
-        reply: connected ? reply.trim().slice(0, 500) : '',
+        reply: connected ? reply.trim().slice(0, 200) : '',
         availableModels: [],
         message: connected
           ? 'AI 连接成功'
-          : `AI 连接失败（HTTP ${response.status} 或响应内容无效）`,
+          : `AI 连接失败（HTTP ${Number.isInteger(response.status) ? response.status : '异常'} 或响应格式非预期 JSON 补全结构）`,
       };
-    } catch {
+    } catch (error) {
+      if (error?.code === 'SSRF_BLOCKED') {
+        throw invalid(error.message || '禁止访问环回地址、内网网段或未授权的本地地址');
+      }
       return {
         connected: false,
         latencyMs: Date.now() - started,
@@ -260,19 +303,31 @@ class AiSettingsService {
     let response;
     try {
       response = await httpGet(`${publicConfig(config).baseUrl}/models`, probeOptions(config));
-    } catch {
+    } catch (error) {
+      if (error?.code === 'SSRF_BLOCKED') {
+        throw invalid(error.message || '禁止访问环回地址、内网网段或未授权的本地地址');
+      }
       throw modelsError();
     }
-    if (!(response.status >= 200 && response.status < 300))
+    if (!(response.status >= 200 && response.status < 300)) {
       throw modelsError(`模型列表获取失败（HTTP ${response.status}）`);
-    if (!Array.isArray(response.data?.data)) throw modelsError('AI 服务返回的模型列表格式无效');
+    }
+    if (
+      !hasAllowedJsonContentType(response.headers) ||
+      !isPlainObject(response.data) ||
+      !Array.isArray(response.data.data)
+    ) {
+      throw modelsError('AI 服务返回的模型列表格式无效');
+    }
 
     const availableModels = [
       ...new Set(
         response.data.data
-          .map((entry) => entry?.id)
+          .filter((entry) => isPlainObject(entry))
+          .map((entry) => entry.id)
           .filter(
-            (id) => typeof id === 'string' && id.trim() && id.length <= 200 && !/[\r\n]/.test(id)
+            (id) =>
+              typeof id === 'string' && id.trim() && id.length <= 200 && !hasUnsafeModelIdChars(id)
           )
           .map((id) => id.trim())
       ),
@@ -284,6 +339,10 @@ class AiSettingsService {
       availableModels,
       message: availableModels.length ? '模型列表已获取' : 'AI 服务已连接，但未返回可用模型',
     };
+  }
+
+  static async fetchAvailableModels(payload = {}) {
+    return this.fetchModels(payload);
   }
 }
 

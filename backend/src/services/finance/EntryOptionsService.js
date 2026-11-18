@@ -5,9 +5,16 @@ const { toGlAccountApi } = require('../../utils/finance/glFieldMap');
 // payroll or login details from the source master records.
 async function getEntryOptions() {
   const [accounts, customers, suppliers, departments, costCenters, employees] = await Promise.all([
-    db.pool.execute(`SELECT id, account_code, account_name, account_type, parent_id, is_debit,
-      is_active, currency_code, has_customer, has_supplier, has_employee, has_department, has_project
-      FROM gl_accounts WHERE is_active = 1 ORDER BY account_code, id`),
+    db.pool
+      .execute(`SELECT a.id, a.account_code, a.account_name, a.account_type, a.parent_id, a.is_debit,
+      a.is_active, a.currency_code, a.has_customer, a.has_supplier, a.has_employee, a.has_department, a.has_project
+      FROM gl_accounts a
+      WHERE a.is_active = 1
+        AND NOT EXISTS (
+          SELECT 1 FROM gl_accounts child
+          WHERE child.parent_id = a.id AND child.is_active = 1
+        )
+      ORDER BY a.account_code, a.id`),
     db.pool.execute(
       "SELECT id, code, name FROM customers WHERE CAST(status AS CHAR) IN ('1','active') AND deleted_at IS NULL ORDER BY code, id"
     ),

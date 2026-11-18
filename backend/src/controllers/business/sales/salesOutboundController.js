@@ -1653,6 +1653,21 @@ exports.reverseSalesOutbound = async (req, res) => {
   try {
     const { id } = req.params;
     connection = await getConnection();
+
+    const ScopeGuard = require('../../../authorization/ScopeGuard');
+    if (
+      !(await ScopeGuard.denyUnlessAccess(
+        res,
+        connection,
+        req,
+        'sales_outbound',
+        id,
+        '无权冲销该销售出库单'
+      ))
+    ) {
+      return;
+    }
+
     await connection.beginTransaction();
 
     const [rows] = await connection.query(
@@ -1677,6 +1692,77 @@ exports.reverseSalesOutbound = async (req, res) => {
       return ResponseHandler.error(
         res,
         `仅已完成出库单可冲销，当前状态: ${outbound.status}`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const relatedOrderIds = new Set();
+    if (outbound.order_id) relatedOrderIds.add(Number(outbound.order_id));
+    if (outbound.related_orders) {
+      try {
+        const parsed =
+          typeof outbound.related_orders === 'string'
+            ? JSON.parse(outbound.related_orders)
+            : outbound.related_orders;
+        if (Array.isArray(parsed)) {
+          parsed
+            .map((oid) => Number(oid))
+            .filter((oid) => Number.isInteger(oid) && oid > 0)
+            .forEach((oid) => relatedOrderIds.add(oid));
+        }
+      } catch {
+        // ignore malformed JSON
+      }
+    }
+    const [sourceOrderRows] = await connection.query(
+      'SELECT DISTINCT source_order_id FROM sales_outbound_items WHERE outbound_id = ? AND source_order_id IS NOT NULL',
+      [id]
+    );
+    sourceOrderRows.forEach((row) => {
+      if (Number(row.source_order_id) > 0) relatedOrderIds.add(Number(row.source_order_id));
+    });
+    const orderIdList = [...relatedOrderIds];
+    const orderFallbackSql =
+      orderIdList.length > 0
+        ? ` OR (outbound_id IS NULL AND order_id IN (${orderIdList.map(() => '?').join(',')}))`
+        : '';
+
+    const [downstreamReturns] = await connection.query(
+      `SELECT id, return_no, status
+         FROM sales_returns
+        WHERE deleted_at IS NULL
+          AND status NOT IN ('cancelled', 'rejected')
+          AND (outbound_id = ?${orderFallbackSql})
+        LIMIT 1
+        FOR UPDATE`,
+      [Number(id), ...orderIdList]
+    );
+    if (downstreamReturns.length > 0) {
+      await connection.rollback();
+      return ResponseHandler.error(
+        res,
+        `该销售出库单已存在关联销售退货单（${downstreamReturns[0].return_no}），请先处理下游退货单后再冲销出库单`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const [downstreamExchanges] = await connection.query(
+      `SELECT id, exchange_no, status
+         FROM sales_exchanges
+        WHERE deleted_at IS NULL
+          AND status NOT IN ('cancelled', 'rejected')
+          AND (outbound_id = ?${orderFallbackSql})
+        LIMIT 1
+        FOR UPDATE`,
+      [Number(id), ...orderIdList]
+    );
+    if (downstreamExchanges.length > 0) {
+      await connection.rollback();
+      return ResponseHandler.error(
+        res,
+        `该销售出库单已存在关联销售换货单（${downstreamExchanges[0].exchange_no}），请先处理下游换货单后再冲销出库单`,
         'VALIDATION_ERROR',
         400
       );
@@ -1845,6 +1931,13 @@ exports.getMaterialSalesHistory = async (req, res) => {
 
     connection = await getConnection();
 
+    const ScopeGuard = require('../../../authorization/ScopeGuard');
+    const scopeClause = await ScopeGuard.applyListScope(req, 'sales_outbound', {
+      tableAlias: 'so',
+      ownerAlias: 'material_sales_history_owner_scope',
+      accessMode: 'read',
+    });
+
     // 构建查询条件
     let whereClause = 'WHERE soi.product_id = ? AND so.deleted_at IS NULL';
     const queryParams = [materialId];
@@ -1868,12 +1961,16 @@ exports.getMaterialSalesHistory = async (req, res) => {
     whereClause += ' AND so.status = ?';
     queryParams.push('completed');
 
-    // 查询总数
+    whereClause += scopeClause.where;
+    queryParams.push(...scopeClause.params);
+
+    // 查询总数（按出库明细行计数，避免多明细行或订单重复物料行造成分页总数失真）
     const countQuery = `
-      SELECT COUNT(DISTINCT so.id) as total
+      SELECT COUNT(soi.id) as total
       FROM sales_outbound so
       INNER JOIN sales_outbound_items soi ON so.id = soi.outbound_id
       LEFT JOIN sales_orders o ON COALESCE(soi.source_order_id, so.order_id) = o.id AND o.deleted_at IS NULL
+      ${scopeClause.join}
       ${whereClause}
   `;
 
@@ -1882,10 +1979,10 @@ exports.getMaterialSalesHistory = async (req, res) => {
 
     // 查询销售出库历史数据。
     // 注：sales_outbound_items.price/amount 创建出库单时可能未回填，
-    // 因此优先取出库明细价格，同时回退到关联订单明细的价格。
+    // 因此优先取出库明细价格，关联订单明细按 (order_id, material_id) 预聚合防同行物料 JOIN 翻倍。
     const dataQuery = `
   SELECT
-  so.id,
+    so.id,
     so.outbound_no,
     DATE_FORMAT(so.delivery_date, '%Y-%m-%d') as outbound_date,
     so.order_id,
@@ -1905,15 +2002,26 @@ exports.getMaterialSalesHistory = async (req, res) => {
     u.name as unit,
     soi.quantity,
     COALESCE(NULLIF(soi.price, 0), oi.unit_price, 0) as unit_price,
-    COALESCE(NULLIF(soi.amount, 0), oi.amount, soi.quantity * COALESCE(NULLIF(soi.price, 0), oi.unit_price, 0)) as total_amount,
+    COALESCE(NULLIF(soi.amount, 0), ROUND(soi.quantity * COALESCE(NULLIF(soi.price, 0), oi.unit_price, 0), 2)) as total_amount,
     soi.remarks as item_remarks
       FROM sales_outbound so
       INNER JOIN sales_outbound_items soi ON so.id = soi.outbound_id
       LEFT JOIN sales_orders o ON COALESCE(soi.source_order_id, so.order_id) = o.id AND o.deleted_at IS NULL
-      LEFT JOIN sales_order_items oi ON COALESCE(soi.source_order_id, so.order_id) = oi.order_id AND soi.product_id = oi.material_id
+      LEFT JOIN (
+        SELECT
+          order_id,
+          material_id,
+          CASE
+            WHEN SUM(quantity) > 0 THEN ROUND(SUM(amount) / SUM(quantity), 4)
+            ELSE MAX(unit_price)
+          END AS unit_price
+        FROM sales_order_items
+        GROUP BY order_id, material_id
+      ) oi ON COALESCE(soi.source_order_id, so.order_id) = oi.order_id AND soi.product_id = oi.material_id
       LEFT JOIN customers c ON o.customer_id = c.id
       LEFT JOIN materials m ON soi.product_id = m.id
       LEFT JOIN units u ON soi.unit_id = u.id
+      ${scopeClause.join}
       ${whereClause}
       ORDER BY so.delivery_date DESC, so.created_at DESC
       LIMIT ${actualPageSize} OFFSET ${offset}

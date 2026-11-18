@@ -94,4 +94,80 @@ describe('native preview dialog layout lifecycle', () => {
       else root.style.removeProperty('--font-size-base')
     }
   })
+
+  test.each(['workspace', 'kacon', 'dark'])(
+    '%s view dialogs keep transparent header, footer, and inner card/tab surfaces without white blocks',
+    async (themeId) => {
+      const mainStyles = readFileSync(resolve('src/assets/main.css'), 'utf8')
+      const compatStyles = readFileSync(resolve('src/assets/themes/pc/theme-compat.css'), 'utf8')
+      const themeStyles = readFileSync(resolve(`src/assets/themes/pc/${themeId}.css`), 'utf8')
+      const stylesheet = document.createElement('style')
+      stylesheet.textContent = `${nativeStyles}\n${mainStyles}\n${dialogStyles}\n${compatStyles}\n${themeStyles}`
+      document.head.append(stylesheet)
+      const host = document.createElement('div')
+      document.body.append(host)
+      const root = document.documentElement
+      const prevTheme = root.getAttribute('data-theme')
+      root.setAttribute('data-theme', themeId)
+
+      const wrapper = mount(
+        defineComponent({
+          render: () =>
+            h(
+              AppDialog,
+              { modelValue: true, mode: 'view', contentWidth: 'wide', title: '生产计划详情 · 第 1 / 10 条' },
+              {
+                default: () =>
+                  h('div', [
+                    h('div', { class: 'el-card' }, [h('div', { class: 'el-card__body' }, '卡片详情')]),
+                    h('div', { class: 'el-tabs el-tabs--border-card' }, [
+                      h('div', { class: 'el-tabs__content' }, '辅助核算内容')
+                    ])
+                  ]),
+                footer: () => h(ElButton, null, () => '关闭')
+              }
+            )
+        }),
+        { attachTo: host, global: { components: { ElDialog, ElButton } } }
+      )
+
+      try {
+        await flushPromises()
+        const dialog = document.querySelector('.el-dialog.app-dialog--view')
+        expect(dialog).not.toBeNull()
+        for (const selector of [
+          '.el-dialog__header',
+          '.el-dialog__footer',
+          '.el-card',
+          '.el-card__body',
+          '.el-tabs--border-card',
+          '.el-tabs--border-card > .el-tabs__content'
+        ]) {
+          const bg = getComputedStyle(dialog.querySelector(selector)).backgroundColor
+          expect(['transparent', 'rgba(0, 0, 0, 0)']).toContain(bg)
+        }
+      } finally {
+        wrapper.unmount()
+        stylesheet.remove()
+        host.remove()
+        if (prevTheme) root.setAttribute('data-theme', prevTheme)
+        else root.removeAttribute('data-theme')
+      }
+    }
+  )
+
+  test('voucher detail sheet and account aux dialog avoid hardcoded white background blocks', () => {
+    const voucherSheetSource = readFileSync(
+      resolve('src/views/finance/gl/entries/EntryVoucherSheet.vue'),
+      'utf8'
+    )
+    const accountAuxSource = readFileSync(
+      resolve('src/views/finance/gl/entries/AccountAuxDialog.vue'),
+      'utf8'
+    )
+
+    expect(voucherSheetSource).toMatch(/\.voucher-sheet\s*\{[\s\S]*?background:\s*transparent;/)
+    expect(accountAuxSource).toMatch(/\.aux-tabs-container\s*\{[\s\S]*?background:\s*transparent\s*!important;/)
+    expect(accountAuxSource).not.toMatch(/background:\s*#ffffff/i)
+  })
 })

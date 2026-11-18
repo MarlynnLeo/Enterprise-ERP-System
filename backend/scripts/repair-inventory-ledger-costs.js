@@ -1,7 +1,9 @@
 const db = require('../src/config/db');
 const InventoryService = require('../src/services/InventoryService');
 
-async function repairInventoryLedgerCosts() {
+async function repairInventoryLedgerCosts(options = {}) {
+  const apply =
+    options.apply !== undefined ? Boolean(options.apply) : process.argv.includes('--apply');
   const connection = await db.pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -64,6 +66,27 @@ async function repairInventoryLedgerCosts() {
          )
     `);
 
+    if (!apply) {
+      const [[candidateSummary]] = await connection.query(`
+        SELECT COUNT(*) AS count
+        FROM inventory_ledger l
+        ${sourceJoins}
+        ${candidateWhere}
+      `);
+      await connection.rollback();
+      const candidateRows = Number(candidateSummary?.count || 0);
+      console.log(
+        `[DRY-RUN] inventory ledger cost candidates: ${candidateRows}; materials to rebuild: ${affectedMaterials.length}; ` +
+          `locked rows skipped (immutable): ${Number(lockedResidual?.count || 0)}. Pass --apply to commit.`
+      );
+      return {
+        dryRun: true,
+        candidateRows,
+        materialsCount: affectedMaterials.length,
+        lockedSkipped: Number(lockedResidual?.count || 0),
+      };
+    }
+
     const [result] = await connection.query(`
       UPDATE inventory_ledger l
       ${sourceJoins}
@@ -97,18 +120,30 @@ async function repairInventoryLedgerCosts() {
     await connection.commit();
     console.log(
       `inventory ledger costs repaired: ${result.affectedRows}; stock balance materials rebuilt: ${affectedMaterials.length}; ` +
-      `locked rows skipped (immutable): ${Number(lockedResidual?.count || 0)}`
+        `locked rows skipped (immutable): ${Number(lockedResidual?.count || 0)}`
     );
+    return {
+      dryRun: false,
+      repairedRows: result.affectedRows,
+      materialsCount: affectedMaterials.length,
+      lockedSkipped: Number(lockedResidual?.count || 0),
+    };
   } catch (error) {
     await connection.rollback();
     throw error;
   } finally {
     connection.release();
-    await db.pool.end();
+    if (options.closePool !== false) {
+      await db.pool.end();
+    }
   }
 }
 
-repairInventoryLedgerCosts().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (require.main === module) {
+  repairInventoryLedgerCosts().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+module.exports = { repairInventoryLedgerCosts };

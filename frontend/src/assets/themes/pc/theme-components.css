@@ -23,8 +23,8 @@
   background-color: var(--erp-table-fixed-header-bg, var(--color-bg-light, var(--color-bg-section))) !important;
   color: var(--color-text-secondary) !important;
   font-size: var(--font-size-base, 14px) !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.02em;
+  font-weight: 500 !important;
+  letter-spacing: 0;
   border-bottom: 1px solid var(--color-border-base) !important;
   padding: 10px 0 !important;
   background-image: var(--erp-table-header-image, none) !important;
@@ -34,7 +34,7 @@
   border-bottom: 1px solid var(--color-border-light, var(--color-border-base)) !important;
   color: var(--color-text-primary) !important;
   font-size: var(--font-size-base, 14px) !important;
-  padding: 9px 0 !important;
+  padding: 10px 0 !important;
 }
 
 [data-theme] .el-table--border,
@@ -155,7 +155,7 @@
 [data-theme] .el-pagination .btn-next,
 [data-theme] .el-pagination .el-pager li {
   margin: 0 !important;
-  border-radius: var(--radius-round, 999px) !important;
+  border-radius: var(--radius-sm, 6px) !important;
   background-color: var(--color-bg-base) !important;
   border: 1px solid var(--color-border-base);
 }
@@ -168,13 +168,10 @@
 
 [data-theme] .el-pagination .el-pager li.is-active,
 [data-theme] .el-pagination.is-background .el-pager li:not(.is-disabled).is-active {
-  background: linear-gradient(
-    135deg,
-    var(--color-primary),
-    var(--color-primary-dark-2, var(--color-primary))
-  ) !important;
+  background: var(--color-primary) !important;
+  border-color: var(--color-primary) !important;
   color: var(--color-on-primary, #fff) !important;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-primary) 28%, transparent) !important;
+  box-shadow: none !important;
 }
 
 [data-theme] .el-pagination .el-pager li:hover:not(.is-active):not(.is-disabled) {
@@ -214,9 +211,9 @@
   border-radius: var(--radius-sm, 6px) !important;
   box-shadow: none;
   transition:
-    background-color 0.15s cubic-bezier(0.4, 0, 0.2, 1),
-    border-color 0.15s cubic-bezier(0.4, 0, 0.2, 1),
-    color 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+    background-color 0.15s var(--transition-timing, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color 0.15s var(--transition-timing, cubic-bezier(0.22, 1, 0.36, 1)),
+    color 0.15s var(--transition-timing, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 [data-theme] .el-button:hover {
@@ -319,7 +316,7 @@
   background: transparent !important;
 }
 
-/* ========== 对话框标题色条（布局仍走 dialog-system） ========== */
+/* ========== 对话框标题（纯净排版，移除装饰性渐变竖条） ========== */
 [data-theme] .el-dialog__title {
   display: flex !important;
   align-items: center !important;
@@ -328,22 +325,12 @@
 }
 
 [data-theme] .el-dialog__title::before {
-  content: '';
-  display: block;
-  width: 4px;
-  height: 18px;
-  margin-right: 8px;
-  border-radius: 2px;
-  background: linear-gradient(
-    180deg,
-    var(--color-primary),
-    var(--color-primary-dark-2, var(--color-primary))
-  );
-  flex-shrink: 0;
+  content: none;
+  display: none;
 }
 
 [data-theme] .el-dialog__headerbtn:hover .el-dialog__close {
-  color: var(--color-danger-text) !important;
+  color: var(--color-text-primary) !important;
 }
 
 /* ========== 标签页 / 链接 ========== */
@@ -353,21 +340,17 @@
 
 [data-theme] .el-tabs__item.is-active:not(.is-disabled) {
   color: var(--color-primary-text) !important;
-  font-weight: 600 !important;
+  font-weight: 500 !important;
 }
 
 [data-theme] .el-tabs__item:not(.is-disabled):hover {
-  color: var(--color-primary-text) !important;
+  color: var(--color-text-primary) !important;
 }
 
 [data-theme] .el-tabs__active-bar {
-  background: linear-gradient(
-    90deg,
-    var(--color-primary),
-    var(--color-primary-dark-2, var(--color-primary))
-  ) !important;
-  height: 3px !important;
-  border-radius: 2px !important;
+  background: var(--color-primary) !important;
+  height: 2px !important;
+  border-radius: 1px !important;
 }
 
 [data-theme] .el-tabs__nav-wrap::after {
@@ -880,14 +863,15 @@
 [data-theme] .stat-card .stat-card__value,
 [data-theme] .stat-card .number,
 [data-theme] .stat-card .animated-number {
-  font-weight: 800 !important;
-  font-variant-numeric: tabular-nums;
+  font-weight: 600 !important;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 [data-theme] .stat-card .stat-label,
 [data-theme] .stat-card .stat-title,
 [data-theme] .stat-card .stat-card__label {
-  font-weight: 600 !important;
+  font-weight: 500 !important;
   font-size: var(--font-size-xs, 12px) !important;
 }
 

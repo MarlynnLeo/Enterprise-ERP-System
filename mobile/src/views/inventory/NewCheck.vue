@@ -79,11 +79,11 @@
     <!-- 日期选择器 -->
     <Popup v-model:show="showDatePicker" position="bottom">
       <DatePicker
-        v-model="checkForm.checkDate"
+        v-model="datePickerValue"
         title="选择盘点日期"
         :min-date="minDate"
         :max-date="maxDate"
-        @confirm="showDatePicker = false"
+        @confirm="onConfirmDate"
         @cancel="showDatePicker = false"
       />
     </Popup>
@@ -127,6 +127,7 @@ import { getBusinessDate } from '@/utils/format'
   } from 'vant'
   import { inventoryApi } from '@/api'
   import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { createIdempotencyKey } from '@/utils/idempotency'
 
   // 获取当前日期 YYYY-MM-DD
   const getCurrentDate = () => getBusinessDate()
@@ -138,6 +139,9 @@ import { getBusinessDate } from '@/utils/format'
   const showWarehousePicker = ref(false)
   const loadingWarehouses = ref(false)
   const warehouseOptions = ref([])
+  const datePickerValue = ref(getCurrentDate().split('-'))
+  let submittedCheckFingerprint = ''
+  let checkIdempotencyKey = ''
 
   // 盘点单表单（纯 camel）
   const checkForm = ref({
@@ -182,6 +186,15 @@ import { getBusinessDate } from '@/utils/format'
     router.push('/inventory/check')
   }
 
+  // 盘点日期确认 (Vant 4 数组转字符串)
+  const onConfirmDate = ({ selectedValues }) => {
+    if (Array.isArray(selectedValues) && selectedValues.length > 0) {
+      datePickerValue.value = [...selectedValues]
+      checkForm.value.checkDate = selectedValues.join('-')
+    }
+    showDatePicker.value = false
+  }
+
   // 盘点类型确认 (Vant 4 格式)
   const onCheckTypeConfirm = ({ selectedValues }) => {
     if (selectedValues && selectedValues.length > 0) {
@@ -200,6 +213,7 @@ import { getBusinessDate } from '@/utils/format'
 
   // 表单提交
   const onSubmit = async () => {
+    if (submitting.value) return
     if (!checkForm.value.checkDate) {
       showToast('请选择盘点日期')
       return
@@ -210,9 +224,8 @@ import { getBusinessDate } from '@/utils/format'
       return
     }
 
+    submitting.value = true
     try {
-      submitting.value = true
-
       // 纯 camel；若后端尚未 FieldMap，控制器侧应 fromApi
       const formData = {
         checkDate: checkForm.value.checkDate,
@@ -222,14 +235,28 @@ import { getBusinessDate } from '@/utils/format'
         description: checkForm.value.description,
         status: 'draft'
       }
+      const fingerprint = JSON.stringify(formData)
+      if (fingerprint !== submittedCheckFingerprint || !checkIdempotencyKey) {
+        submittedCheckFingerprint = fingerprint
+        checkIdempotencyKey = createIdempotencyKey('inventory-check')
+      }
 
-      const response = await inventoryApi.createCheck(formData)
+      const response = await inventoryApi.createCheck(formData, checkIdempotencyKey)
+      submittedCheckFingerprint = ''
+      checkIdempotencyKey = ''
 
       if (response && response.data) {
         showToast('盘点单创建成功')
         router.push(`/inventory/check/${response.data.id}/edit`)
       }
     } catch (error) {
+      const body = error?.response?.data || {}
+      const committed = body.data?.transactionCommitted ?? body.transactionCommitted
+      const code = body.errorCode || body.code || error?.code
+      if (committed === false && code !== 'IDEMPOTENCY_CONFLICT') {
+        submittedCheckFingerprint = ''
+        checkIdempotencyKey = ''
+      }
       console.error('提交盘点单失败:', error)
       showToast(`提交盘点单失败：${getApiErrorMessage(error, '未知错误')}`)
     } finally {

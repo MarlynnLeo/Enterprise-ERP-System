@@ -11,11 +11,11 @@
             </div>
             <div class="header-actions">
               <el-badge v-if="isEditing" value="编辑中" type="primary">
-                <el-button type="primary" size="small" @click="saveProfile">
+                <el-button type="primary" size="small" :loading="saving" :disabled="saving" @click="saveProfile">
                   <el-icon><Check /></el-icon> 保存
                 </el-button>
               </el-badge>
-              <el-button v-if="isEditing" size="small" @click="cancelEditing">
+              <el-button v-if="isEditing" size="small" :disabled="saving" @click="cancelEditing">
                 <el-icon><Close /></el-icon> 取消
               </el-button>
               <el-button v-if="!isEditing" type="primary" size="small" @click="startEditing">
@@ -25,7 +25,7 @@
           </div>
         </template>
 
-        <el-form :model="localUserForm" :rules="rules" ref="userFormRef" label-width="100px" :disabled="!isEditing">
+        <el-form :model="localUserForm" :rules="rules" ref="userFormRef" label-width="100px" :disabled="!isEditing || saving">
           <div class="form-section">
             <div class="section-title">
               <el-icon><User /></el-icon>
@@ -182,7 +182,8 @@ const props = defineProps({
   activeTab: String,
   userForm: Object,
   locationOptions: Array,
-  isEditing: Boolean
+  isEditing: Boolean,
+  saving: Boolean
 })
 const emit = defineEmits([
   'start-editing', 'cancel-editing', 'save-profile',

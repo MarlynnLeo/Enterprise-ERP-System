@@ -119,6 +119,16 @@ export const financeApi = {
     getUnreconciledTransactions: (periodId) =>
       api.get(`/finance/gl/closing/unreconciled/${periodId}`),
     history: (periodId) => api.get(`/finance/gl/closing/history/${periodId}`),
+    getWizardsStatus: (periodId) => api.get(`/finance/period/month-end-wizards/${periodId}`),
+    previewFxRevaluation: (data) => api.post('/finance/period/fx-revaluation/preview', data),
+    executeFxRevaluation: (data) => api.post('/finance/period/fx-revaluation/execute', data),
+    reverseFxRevaluation: (data) => api.post('/finance/period/fx-revaluation/reverse', data),
+    previewVatSurcharges: (data) => api.post('/finance/period/vat-surcharges/preview', data),
+    executeVatSurcharges: (data) => api.post('/finance/period/vat-surcharges/execute', data),
+    reverseVatSurcharges: (data) => api.post('/finance/period/vat-surcharges/reverse', data),
+    previewBadDebtProvision: (data) => api.post('/finance/period/bad-debt/preview', data),
+    executeBadDebtProvision: (data) => api.post('/finance/period/bad-debt/execute', data),
+    reverseBadDebtProvision: (data) => api.post('/finance/period/bad-debt/reverse', data),
   },
 
   reports: {
@@ -317,6 +327,8 @@ export const financeApi = {
       api.post('/finance/bank-transactions/import', data, {
         headers: { 'Content-Type': 'multipart/form-data' },
       }),
+    export: (params) =>
+      api.get('/finance/bank-transactions/export', { params, responseType: 'blob' }),
     submit: (id, data) => api.post(`/finance/bank-transactions/${id}/submit`, data),
     audit: (id, data) => api.post(`/finance/bank-transactions/${id}/audit`, data),
   },
@@ -422,6 +434,8 @@ export const financeApi = {
     updateCostCenter: (id, data) => api.put(`/finance/cost-centers/${id}`, data),
     deleteCostCenter: (id) => api.delete(`/finance/cost-centers/${id}`),
     getCostLedger: (params) => api.get('/finance/cost-ledger', { params }),
+    exportLedger: (params) =>
+      api.get('/finance/cost/export/ledger', { params, responseType: 'blob' }),
     getCostLedgerSummary: (dimension, params) =>
       api.get(`/finance/cost-ledger/summary/${dimension}`, { params }),
     getCostLedgerTask: (taskId) => api.get(`/finance/cost-ledger/task/${taskId}`),
@@ -431,6 +445,8 @@ export const financeApi = {
     getTrend: (params) => api.get('/finance/cost/trend', { params }),
     getComposition: () => api.get('/finance/cost/composition'),
     getVariance: (params) => api.get('/finance/cost/variance', { params }),
+    exportVariance: (params) =>
+      api.get('/finance/cost/export/variance', { params, responseType: 'blob' }),
     getVarianceDetail: (taskId) => api.get(`/finance/cost/variance/${taskId}`),
     getEfficiencyVariance: (params) =>
       api.get('/finance/cost-centers/efficiency-variance', { params }),
@@ -522,6 +538,8 @@ export const financeApi = {
   generateAssetCode: (params) => api.get('/finance/assets/generate-code', { params }),
   calculateAssetDepreciation: (params) =>
     api.get('/finance/assets/depreciation/calculate', { params }),
+  exportAssetDepreciation: (params) =>
+    api.get('/finance/assets/depreciation/export', { params, responseType: 'blob' }),
   getAssetDepreciationRecords: (params) =>
     api.get('/finance/assets/depreciation/records', { params }),
   submitAssetDepreciation: (data) => api.post('/finance/assets/depreciation/submit', data),
@@ -553,6 +571,8 @@ export const financeApi = {
       api.post(`/finance/automation/period-end/manual-closing/${periodId}`),
     getFinanceYearEndStatus: (year) => api.get(`/finance/period/year-end-status/${year}`),
     executeFinanceYearEnd: (year) => api.post('/finance/period/year-end-transfer', { year }),
+    reverseFinanceYearEnd: (year, reason) =>
+      api.post('/finance/period/year-end-reverse', { year, reason }),
     getHistory: (params) => api.get('/finance/automation/history', { params }),
     getFailedJobs: (params) => api.get('/finance/automation/failed-jobs', { params }),
     retryFailedJobs: (data) => api.post('/finance/automation/failed-jobs/retry', data),

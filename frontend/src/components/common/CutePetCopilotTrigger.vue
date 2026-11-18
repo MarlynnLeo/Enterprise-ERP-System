@@ -1,8 +1,8 @@
 <!--
 /**
  * CutePetCopilotTrigger.vue
- * @description MES 全站右下角动态桌面萌宠 AI 助手唤起组件 (基于开源多动作序列帧精灵图)
- * @version 2.1.0
+ * @description 全站 AI 协同助手悬浮唤起器（默认轻量安静胶囊，支持个人菜单切换桌面萌宠模式）
+ * @version 3.0.0
  */
 -->
 <template>
@@ -10,74 +10,75 @@
     v-show="!modalOpen"
     class="cute-pet-copilot-trigger"
     :class="{
+      'is-capsule': isCapsuleMode,
+      'is-pet': !isCapsuleMode,
       'is-open': isOpen,
       'is-thinking': isThinking,
       'is-hovered': isHovered,
       'is-jumping': isJumping,
-      [`pet-theme-${currentPet.id}`]: true
+      [`pet-theme-${currentPet.id}`]: !isCapsuleMode
     }"
     @mouseenter="onMouseEnter"
     @mouseleave="onMouseLeave"
     @click="handleClick"
     :title="bubbleText"
   >
-    <!-- 1. 宠物交互对话气泡 (Speech Bubble) -->
-    <transition name="pet-bubble-fade">
-      <div v-if="bubbleVisible" class="pet-speech-bubble" @click.stop="handleClick">
-        <span class="bubble-heart-icon">{{ currentPet.icon }}</span>
-        <span class="bubble-text">{{ currentBubbleMessage }}</span>
-        <button
-          type="button"
-          class="bubble-close-btn"
-          @click.stop="dismissBubble"
-          title="稍后提醒"
-        >
-          ×
-        </button>
-      </div>
-    </transition>
-
-    <!-- 2. 外部柔光脉冲呼吸光环与地面自然投影 -->
-    <div class="pet-pulse-halo"></div>
-    <div class="pet-ground-shadow"></div>
-
-    <!-- 3. 漂浮爱心与星光 (Hover 时触发升空特效) -->
-    <div class="pet-float-heart" aria-hidden="true">
-      <svg viewBox="0 0 24 24" class="svg-heart">
-        <path
-          d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
-        />
+    <!-- 默认模式：克制干净的轻量胶囊入口，不遮挡表格分页 -->
+    <button v-if="isCapsuleMode" type="button" class="copilot-capsule-btn" :aria-label="bubbleText">
+      <svg class="capsule-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h8M8 14h5m-7 6l-3 1 1-3.5A8 8 0 1112 20H8z" />
       </svg>
-    </div>
+      <span class="badge-dot" :class="{ 'is-busy': isThinking }"></span>
+      <span class="badge-text">{{ isThinking ? '思考中...' : 'AI 助手' }}</span>
+    </button>
 
-    <!-- 4. 动态桌宠精灵主体 (支持 idle / waving / jumping / working 四态逐帧动画) -->
-    <div class="pet-pod-button">
-      <div
-        class="pet-sprite-stage"
-        :class="`state-${currentAnimState}`"
-        :style="{ backgroundImage: `url(${currentPet.sheet})` }"
-        role="img"
-        :aria-label="currentPet.name"
-      ></div>
-    </div>
+    <!-- 可选桌宠模式（由右上角个人菜单主动开启） -->
+    <template v-else>
+      <transition name="pet-bubble-fade">
+        <div v-if="bubbleVisible" class="pet-speech-bubble" @click.stop="handleClick">
+          <span class="bubble-text">{{ currentBubbleMessage }}</span>
+          <button
+            type="button"
+            class="bubble-close-btn"
+            @click.stop="dismissBubble"
+            title="关闭提示"
+            aria-label="关闭提示"
+          >
+            ×
+          </button>
+        </div>
+      </transition>
 
-    <!-- 5. 底部治愈小铭牌 -->
-    <div class="pet-pod-footer">
-      <div class="pet-pod-badge">
-        <span class="badge-dot" :class="{ 'is-pulse': isThinking }"></span>
-        <span class="badge-text">{{ isThinking ? '思考中...' : currentPet.badgeName }}</span>
+      <div class="pet-pulse-halo"></div>
+      <div class="pet-ground-shadow"></div>
+
+      <div class="pet-pod-button">
+        <div
+          class="pet-sprite-stage"
+          :class="`state-${currentAnimState}`"
+          :style="{ backgroundImage: `url(${currentPet.sheet})` }"
+          role="img"
+          :aria-label="currentPet.name"
+        ></div>
       </div>
-    </div>
+
+      <div class="pet-pod-footer">
+        <div class="pet-pod-badge">
+          <span class="badge-dot" :class="{ 'is-busy': isThinking }"></span>
+          <span class="badge-text">{{ isThinking ? '思考中...' : currentPet.badgeName }}</span>
+        </div>
+      </div>
+    </template>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import {
-  DEFAULT_PET_ID,
   PET_CHANGE_EVENT,
   getPetConfig,
-  getStoredPetId
+  getStoredPetId,
+  getStoredPetMode
 } from '@/utils/cutePets'
 
 const props = defineProps({
@@ -88,12 +89,17 @@ const props = defineProps({
   isThinking: {
     type: Boolean,
     default: false
+  },
+  mode: {
+    type: String,
+    default: ''
   }
 })
 
 const emit = defineEmits(['click', 'pet-change'])
 
-const activePetId = ref(DEFAULT_PET_ID)
+const activePetId = ref(getStoredPetId())
+const activeMode = ref(getStoredPetMode())
 const isHovered = ref(false)
 const isJumping = ref(false)
 const userDismissed = ref(false)
@@ -108,9 +114,13 @@ const syncModalVisibility = () => {
   modalOpen.value = document.body.classList.contains('el-popup-parent--hidden')
 }
 
+const isCapsuleMode = computed(() => {
+  const resolved = props.mode || activeMode.value
+  return resolved !== 'pet'
+})
+
 const currentPet = computed(() => getPetConfig(activePetId.value))
 
-// 计算当前动作行状态: idle (默认呼吸眨眼) / waving (悬停招手) / jumping (点击跳跃) / working (思考忙碌)
 const currentAnimState = computed(() => {
   if (isJumping.value) return 'jumping'
   if (props.isThinking) return 'working'
@@ -120,7 +130,7 @@ const currentAnimState = computed(() => {
 
 const currentBubbleMessage = computed(() => {
   if (props.isThinking) {
-    return '正在全力分析 BOM 与生产数据喵...'
+    return '正在全力分析 BOM 与生产数据...'
   }
   if (isHovered.value) {
     return currentPet.value.hoverGreeting
@@ -130,9 +140,8 @@ const currentBubbleMessage = computed(() => {
 })
 
 const bubbleText = computed(() => {
-  return props.isOpen
-    ? '收起 MES 智能中枢'
-    : `唤起 MES 智能萌宠 (${currentPet.value.name})`
+  if (props.isOpen) return '收起制造协同助手'
+  return isCapsuleMode.value ? '打开制造协同助手' : `打开制造协同助手 (${currentPet.value.name})`
 })
 
 const triggerJumpReaction = () => {
@@ -144,18 +153,24 @@ const triggerJumpReaction = () => {
 }
 
 const handleExternalPetChange = (event) => {
+  const nextMode = event?.detail?.mode
+  if (nextMode === 'capsule' || nextMode === 'pet') {
+    activeMode.value = nextMode
+  }
   const nextId = event?.detail?.petId
-  if (!nextId) return
-  const target = getPetConfig(nextId)
-  activePetId.value = target.id
-  emit('pet-change', target.id)
-  triggerJumpReaction()
-  bubbleVisible.value = true
+  if (nextId) {
+    const target = getPetConfig(nextId)
+    activePetId.value = target.id
+    emit('pet-change', target.id)
+    if (activeMode.value === 'pet') {
+      bubbleVisible.value = true
+    }
+  }
 }
 
 const onMouseEnter = () => {
   isHovered.value = true
-  if (!userDismissed.value) {
+  if (!isCapsuleMode.value && !userDismissed.value) {
     bubbleVisible.value = true
   }
 }
@@ -166,7 +181,9 @@ const onMouseLeave = () => {
 
 const handleClick = () => {
   if (modalOpen.value) return
-  triggerJumpReaction()
+  if (!isCapsuleMode.value) {
+    triggerJumpReaction()
+  }
   emit('click')
 }
 
@@ -177,6 +194,7 @@ const dismissBubble = () => {
 
 onMounted(() => {
   activePetId.value = getStoredPetId()
+  activeMode.value = getStoredPetMode()
   window.addEventListener(PET_CHANGE_EVENT, handleExternalPetChange)
   syncModalVisibility()
   modalObserver = new MutationObserver(syncModalVisibility)
@@ -184,7 +202,7 @@ onMounted(() => {
 
   greetingTimer = setInterval(() => {
     greetingIndex.value = (greetingIndex.value + 1) % 4
-  }, 12000)
+  }, 15000)
 })
 
 onBeforeUnmount(() => {
@@ -203,11 +221,10 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 1. 浮动根容器 (固定在右下角桌面伴随位置) */
 .cute-pet-copilot-trigger {
   position: fixed;
-  right: 26px;
-  bottom: 24px;
+  right: 20px;
+  bottom: 16px;
   z-index: 1900;
   display: flex;
   flex-direction: column;
@@ -216,163 +233,172 @@ onBeforeUnmount(() => {
   cursor: pointer;
   user-select: none;
   transition:
-    opacity 0.32s cubic-bezier(0.34, 1.56, 0.64, 1),
-    transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+    opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 抽屉打开时平滑隐藏，避免遮挡输入区域 */
 .cute-pet-copilot-trigger.is-open {
   opacity: 0;
   pointer-events: none;
-  transform: scale(0.65) translateY(32px);
+  transform: translateY(12px);
 }
 
-/* 2. 对话气泡 (Speech Bubble) */
+/* 默认安静胶囊模式 */
+.copilot-capsule-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  border: 1px solid var(--color-border-base, #e2e8f0);
+  background: var(--color-bg-base, #ffffff);
+  color: var(--color-text-primary, #0f172a);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  font: inherit;
+  font-size: var(--font-size-xs, 12px);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.copilot-capsule-btn:hover {
+  background: var(--color-bg-light, #f8fafc);
+  border-color: var(--color-border-darker, #cbd5e1);
+  color: var(--color-primary-dark-2, #1e4fbc);
+}
+
+.copilot-capsule-btn:active {
+  transform: scale(0.98);
+}
+
+.capsule-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-secondary, #475569);
+  flex-shrink: 0;
+}
+
+.copilot-capsule-btn:hover .capsule-icon {
+  color: currentColor;
+}
+
+/* 可选桌宠模式（收敛光晕与气泡干扰） */
 .pet-speech-bubble {
   position: absolute;
-  bottom: calc(100% + 6px);
+  bottom: calc(100% + 8px);
   right: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   background: var(--color-bg-base, #ffffff);
   border: 1px solid var(--color-border-base, #e2e8f0);
-  color: var(--color-text-primary, #1e293b);
+  color: var(--color-text-primary, #0f172a);
   padding: 6px 12px;
-  border-radius: var(--radius-lg, 8px);
+  border-radius: 8px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
-  animation: bubbleFloating 3.2s ease-in-out infinite;
-  transition: all 0.25s ease;
-}
-
-.pet-speech-bubble::after {
-  content: '';
-  position: absolute;
-  bottom: -6px;
-  right: 34px;
-  width: 10px;
-  height: 10px;
-  background: var(--color-bg-base, #ffffff);
-  border-right: 1px solid;
-  border-bottom: 1px solid;
-  border-color: inherit;
-  transform: rotate(45deg);
-}
-
-.bubble-heart-icon {
-  font-size: 14px;
-  line-height: 1;
-  animation: pawWiggle 2.2s ease infinite;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  transition:
+    border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.15s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .bubble-close-btn {
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--color-text-muted, #64748b);
   font-size: 14px;
   line-height: 1;
   padding: 0 0 0 4px;
   cursor: pointer;
-  transition: color 0.2s ease;
+  transition: color 0.15s ease;
 }
 
 .bubble-close-btn:hover {
-  color: #f43f5e;
+  color: var(--color-text-primary, #0f172a);
 }
 
 .pet-bubble-fade-enter-active,
 .pet-bubble-fade-leave-active {
-  transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1), transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .pet-bubble-fade-enter-from,
 .pet-bubble-fade-leave-to {
   opacity: 0;
-  transform: translateY(6px) scale(0.9);
+  transform: translateY(4px);
 }
 
-/* 3. 柔和桌面光晕与自然脚底投影 */
 .pet-pulse-halo {
   position: absolute;
-  width: 82px;
-  height: 82px;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    rgba(251, 191, 36, 0.22) 0%,
-    rgba(56, 189, 248, 0.14) 45%,
-    rgba(56, 189, 248, 0) 72%
-  );
-  animation: pulseHaloGlow 3s ease-in-out infinite;
+  background: transparent;
   pointer-events: none;
 }
 
 .pet-ground-shadow {
   position: absolute;
-  bottom: 10px;
-  width: 56px;
-  height: 14px;
+  bottom: 8px;
+  width: 44px;
+  height: 10px;
   border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.26) 0%, rgba(15, 23, 42, 0) 75%);
-  transition: transform 0.28s ease, opacity 0.28s ease;
+  background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.14) 0%, rgba(15, 23, 42, 0) 75%);
   pointer-events: none;
 }
 
-/* 4. 桌宠无边框透明舞台 (摆脱生硬黑圈束缚，展现真实自然动态萌宠) */
 .pet-pod-button {
   position: relative;
-  width: 92px;
-  height: 92px;
+  width: 72px;
+  height: 72px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
   background: transparent;
-  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   overflow: visible;
 }
 
-/* 6列 × 4行 高清序列帧画布 */
 .pet-sprite-stage {
-  width: 92px;
-  height: 92px;
+  width: 72px;
+  height: 72px;
   background-repeat: no-repeat;
   background-size: 600% 400%;
   background-position: 0% 0%;
-  filter: drop-shadow(0 6px 12px rgba(15, 23, 42, 0.18));
-  will-change: background-position, transform;
+  will-change: background-position;
 }
 
-/* Row 0: idle (自然呼吸眨眼摇尾) */
 .pet-sprite-stage.state-idle {
   background-position-y: 0%;
   animation: petSpriteStepX 0.96s steps(6, end) infinite;
 }
 
-/* Row 1: waving (悬停热情挥爪打招呼) */
 .pet-sprite-stage.state-waving {
   background-position-y: 33.3333%;
   animation: petSpriteStepX 0.72s steps(6, end) infinite;
 }
 
-/* Row 2: jumping (点击欢快蹦跳) */
 .pet-sprite-stage.state-jumping {
   background-position-y: 66.6667%;
   animation: petSpriteStepX 0.66s steps(6, end) infinite;
 }
 
-/* Row 3: working (AI 思考/分析中) */
 .pet-sprite-stage.state-working {
   background-position-y: 100%;
   animation: petSpriteStepX 0.68s steps(6, end) infinite;
 }
 
-/* 5. 底部铭牌 */
 .pet-pod-footer {
   position: relative;
-  margin-top: -8px;
+  margin-top: -4px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -382,145 +408,45 @@ onBeforeUnmount(() => {
 .pet-pod-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   background: var(--color-bg-base, #ffffff);
-  color: var(--color-text-secondary, #334155);
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 9px;
-  border-radius: var(--radius-md, 6px);
+  color: var(--color-text-secondary, #475569);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 6px;
   border: 1px solid var(--color-border-base, #e2e8f0);
-  letter-spacing: 0.3px;
   white-space: nowrap;
-  transition: all 0.25s ease;
+  transition: border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .badge-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #10b981;
+  background: var(--color-success, #047857);
+  flex-shrink: 0;
 }
 
-.badge-dot.is-pulse {
-  background: #f59e0b;
-  animation: dotBlink 0.75s infinite alternate;
+.badge-dot.is-busy {
+  background: var(--color-warning, #b45309);
 }
 
-/* 6. 漂浮爱心 (Hover 动画) */
-.pet-float-heart {
-  position: absolute;
-  top: 2px;
-  right: 8px;
-  opacity: 0;
-  pointer-events: none;
-  transform: translate(0, 0) scale(0);
-  z-index: 3;
+.cute-pet-copilot-trigger.is-pet:hover .pet-pod-badge,
+.cute-pet-copilot-trigger.is-pet:hover .pet-speech-bubble {
+  border-color: var(--color-border-darker, #cbd5e1);
 }
 
-.svg-heart {
-  width: 18px;
-  height: 18px;
-  fill: #f43f5e;
-  filter: drop-shadow(0 2px 4px rgba(244, 63, 94, 0.45));
+.cute-pet-copilot-trigger.is-pet:active .pet-pod-button {
+  transform: scale(0.97);
 }
 
-/* ==================== 7. 悬停与点击交互反馈 ==================== */
-.cute-pet-copilot-trigger:hover .pet-pod-button {
-  transform: translateY(-5px) scale(1.06);
-}
-
-.cute-pet-copilot-trigger:hover .pet-ground-shadow {
-  transform: scale(0.84);
-  opacity: 0.65;
-}
-
-.cute-pet-copilot-trigger:hover .pet-pod-badge {
-  border-color: var(--color-primary, #2563eb);
-}
-
-.cute-pet-copilot-trigger:hover .pet-float-heart {
-  animation: petHeartAscend 1.4s ease-out infinite;
-}
-
-.cute-pet-copilot-trigger:hover .pet-speech-bubble {
-  border-color: var(--color-primary, #2563eb);
-}
-
-.cute-pet-copilot-trigger:active .pet-pod-button {
-  transform: translateY(1px) scale(0.95);
-}
-
-/* ==================== 8. 关键帧动画 ==================== */
 @keyframes petSpriteStepX {
   from {
     background-position-x: 0%;
   }
   to {
     background-position-x: 120%;
-  }
-}
-
-@keyframes pulseHaloGlow {
-  0%,
-  100% {
-    transform: scale(0.92);
-    opacity: 0.45;
-  }
-  50% {
-    transform: scale(1.15);
-    opacity: 0.85;
-  }
-}
-
-@keyframes bubbleFloating {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-4px);
-  }
-}
-
-@keyframes petHeartAscend {
-  0% {
-    transform: translate(0, 0) scale(0);
-    opacity: 0;
-  }
-  25% {
-    transform: translate(4px, -8px) scale(1.1);
-    opacity: 1;
-  }
-  75% {
-    transform: translate(-3px, -22px) scale(0.95);
-    opacity: 0.85;
-  }
-  100% {
-    transform: translate(3px, -32px) scale(0.5);
-    opacity: 0;
-  }
-}
-
-@keyframes pawWiggle {
-  0%,
-  100% {
-    transform: rotate(0);
-  }
-  25% {
-    transform: rotate(-14deg);
-  }
-  75% {
-    transform: rotate(14deg);
-  }
-}
-
-@keyframes dotBlink {
-  from {
-    opacity: 0.4;
-  }
-  to {
-    opacity: 1;
   }
 }
 </style>

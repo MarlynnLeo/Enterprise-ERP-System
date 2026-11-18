@@ -10,6 +10,9 @@ const { logger } = require('../../../utils/logger');
 const CodeGeneratorService = require('../../../services/business/CodeGeneratorService');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const { isValidDateOnly } = require('../../../utils/dateOnly');
+const { currentDateString } = require('../../../models/finance/helpers');
+const PaymentApprovalGuard = require('../../../services/finance/PaymentApprovalGuard');
 const {
   SETTLEMENT_ELIGIBLE_STATUSES,
   parseSettlementLine,
@@ -45,76 +48,161 @@ const batchPayments = async (req, res) => {
     )
       return;
 
+    const normalizedPaymentDate =
+      paymentDate === undefined || paymentDate === null || paymentDate === ''
+        ? currentDateString()
+        : String(paymentDate).slice(0, 10);
+    if (!isValidDateOnly(normalizedPaymentDate)) {
+      return ResponseHandler.error(
+        res,
+        '请提供有效的付款日期（YYYY-MM-DD）',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
     const batchNumber = await CodeGeneratorService.nextCode('ap_payment_batch');
     const results = [];
+    const errors = [];
 
     if (atomic) {
       await connection.beginTransaction();
     }
 
     try {
+      // 防拆单绕过大额审批：按同一供应商累计本批本位币总金额做整体阈值校验
+      const supplierBatchTotals = new Map();
+      const loadedInvoices = new Map();
       for (const item of payments) {
-        const invoice = await apModel.getInvoiceById(item.invoiceId);
-        if (!invoice) {
-          throw new Error('发票不存在或已被删除');
+        const inv = await apModel.getInvoiceById(item?.invoiceId);
+        if (inv) {
+          loadedInvoices.set(item.invoiceId, inv);
+          const rate =
+            String(inv.currencyCode || 'CNY').toUpperCase() === 'CNY'
+              ? 1
+              : Number(inv.exchangeRate || 1);
+          const baseAmt = Math.round((Number(item.amount) || 0) * rate * 100) / 100;
+          const group = supplierBatchTotals.get(inv.supplierId) || {
+            supplierId: inv.supplierId,
+            totalBaseAmount: 0,
+            invoiceIds: [],
+            approvalId: item.approvalId || req.body.approvalId || null,
+          };
+          group.totalBaseAmount = Math.round((group.totalBaseAmount + baseAmt) * 100) / 100;
+          group.invoiceIds.push(Number(item.invoiceId));
+          supplierBatchTotals.set(inv.supplierId, group);
         }
-        if (!SETTLEMENT_ELIGIBLE_STATUSES.includes(invoice.status)) {
-          throw new Error(
-            `发票 ${invoice.invoiceNumber || item.invoiceId} 当前状态为"${invoice.status}"，不能直接付款`
-          );
+      }
+      for (const group of supplierBatchTotals.values()) {
+        if (group.invoiceIds.length > 1 && !group.approvalId) {
+          await PaymentApprovalGuard.assertPayable(connection, {
+            supplierId: group.supplierId,
+            totalAmount: group.totalBaseAmount,
+            approvalId: null,
+            invoiceIds: group.invoiceIds,
+          });
         }
+      }
 
-        const line = parseSettlementLine({
-          amount: item.amount,
-          discount_amount: item.discountAmount ?? 0,
-        });
-        assertWithinBalance(
-          line.settlementCents,
-          toCents(invoice.balanceAmount || invoice.balance || 0),
-          `发票 ${invoice.invoiceNumber || item.invoiceId} 付款核销金额`
-        );
+      for (const item of payments) {
+        const processSingleItem = async () => {
+          const invoice = loadedInvoices.get(item.invoiceId) || (await apModel.getInvoiceById(item.invoiceId));
+          if (!invoice) {
+            throw new Error('发票不存在或已被删除');
+          }
+          if (!SETTLEMENT_ELIGIBLE_STATUSES.includes(invoice.status)) {
+            throw new Error(
+              `发票 ${invoice.invoiceNumber || item.invoiceId} 当前状态为"${invoice.status}"，不能直接付款`
+            );
+          }
 
-        const paymentNumber = await CodeGeneratorService.nextCode(
-          'ap_payment',
-          atomic ? connection : null
-        );
-
-        const paymentData = {
-          payment_number: paymentNumber,
-          supplier_id: invoice.supplierId,
-          supplier_name: invoice.supplierName,
-          payment_date: paymentDate,
-          total_amount: item.amount,
-          payment_method: paymentMethod,
-          bank_account_id: bankAccountId,
-          notes: notes || `批量付款 - ${batchNumber}`,
-          created_by: createdBy,
-          approval_id: item.approvalId || req.body.approvalId || null,
-        };
-
-        const paymentItems = [
-          {
-            invoice_id: item.invoiceId,
+          const line = parseSettlementLine({
             amount: item.amount,
             discount_amount: item.discountAmount ?? 0,
-          },
-        ];
+          });
+          assertWithinBalance(
+            line.settlementCents,
+            toCents(invoice.balanceAmount || invoice.balance || 0),
+            `发票 ${invoice.invoiceNumber || item.invoiceId} 付款核销金额`
+          );
 
-        const paymentId = await apModel.createPayment(
-          paymentData,
-          paymentItems,
-          atomic ? connection : null
-        );
+          const paymentNumber = await CodeGeneratorService.nextCode(
+            'ap_payment',
+            atomic ? connection : null
+          );
 
-        results.push({
-          invoiceId: item.invoiceId,
-          paymentId,
-          success: true,
-        });
+          const paymentData = {
+            payment_number: paymentNumber,
+            supplier_id: invoice.supplierId,
+            supplier_name: invoice.supplierName,
+            payment_date: normalizedPaymentDate,
+            total_amount: item.amount,
+            currency_code: invoice.currencyCode || 'CNY',
+            exchange_rate: invoice.exchangeRate ?? 1,
+            payment_method: paymentMethod,
+            bank_account_id: bankAccountId,
+            notes: notes || `批量付款 - ${batchNumber}`,
+            created_by: createdBy,
+            approval_id: item.approvalId || req.body.approvalId || null,
+          };
+
+          const paymentItems = [
+            {
+              invoice_id: item.invoiceId,
+              amount: item.amount,
+              discount_amount: item.discountAmount ?? 0,
+            },
+          ];
+
+          const paymentId = await apModel.createPayment(
+            paymentData,
+            paymentItems,
+            atomic ? connection : null
+          );
+
+          results.push({
+            invoiceId: item.invoiceId,
+            paymentId,
+            success: true,
+          });
+        };
+
+        if (atomic) {
+          await processSingleItem();
+        } else {
+          try {
+            await processSingleItem();
+          } catch (itemError) {
+            logger.warn('[批量付款] 非原子模式下单笔失败:', {
+              invoiceId: item?.invoiceId,
+              error: itemError.message,
+            });
+            errors.push({
+              invoiceId: item?.invoiceId,
+              success: false,
+              error: itemError.message || '付款失败',
+            });
+          }
+        }
       }
 
       if (atomic) {
         await connection.commit();
+      } else if (results.length === 0 && errors.length > 0) {
+        return ResponseHandler.error(
+          res,
+          errors[0].error || '批量付款失败',
+          'VALIDATION_ERROR',
+          400,
+          {
+            batchNumber,
+            atomic,
+            successCount: 0,
+            errorCount: errors.length,
+            results,
+            errors,
+          }
+        );
       }
 
       return ResponseHandler.success(
@@ -123,11 +211,13 @@ const batchPayments = async (req, res) => {
           batchNumber,
           atomic,
           successCount: results.length,
-          errorCount: 0,
+          errorCount: errors.length,
           results,
-          errors: [],
+          errors,
         },
-        `批量付款完成: 成功 ${results.length} 笔`
+        errors.length > 0
+          ? `批量付款部分完成: 成功 ${results.length} 笔，失败 ${errors.length} 笔`
+          : `批量付款完成: 成功 ${results.length} 笔`
       );
     } catch (error) {
       if (atomic) {

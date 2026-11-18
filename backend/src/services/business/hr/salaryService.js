@@ -3,9 +3,120 @@ const pool = db.pool;
 const { logger } = require('../../../utils/logger');
 const { resolveActorUserId } = require('../../../utils/userUtils');
 const { attendanceRuleValue } = require('./attendanceRuleInput');
+const { getMonthRange } = require('../../../utils/dateOnly');
 
 class SalaryService {
+  static resolveSalaryDebitAccountMapping(salary = {}) {
+    const deptCode = String(salary.dept_code || '').trim();
+    const parentDeptCode = String(salary.parent_dept_code || '').trim();
+    const deptName = String(salary.dept_name || '').trim();
+    const parentDeptName = String(salary.parent_dept_name || '').trim();
+    const combinedName = `${deptName} ${parentDeptName}`;
+
+    const isProductionDept =
+      deptCode === '10005' ||
+      parentDeptCode === '10005' ||
+      deptCode.startsWith('10005') ||
+      parentDeptCode.startsWith('10005') ||
+      /生产|车间|制造/.test(combinedName);
+
+    if (isProductionDept) {
+      if (/制造费用|车间管理|生产管理|设备|质检|品管|工艺/.test(deptName)) {
+        return { key: 'MANUFACTURING_EXPENSE', label: '制造费用', isProductionDirect: false };
+      }
+      return { key: 'PRODUCTION_COST', label: '生产成本', isProductionDirect: true };
+    }
+
+    if (/销售|贸易|营销|业务|外贸|市场/.test(combinedName)) {
+      return { key: 'SALES_EXPENSE', label: '销售费用', isProductionDirect: false };
+    }
+
+    return { key: 'ADMIN_EXPENSE', label: '管理费用', isProductionDirect: false };
+  }
+
+  static async resolveProductionLaborOffset(connection, salary, gross, employeePayableAccountId) {
+    if (!salary?.period || !/^\d{4}-\d{2}$/.test(String(salary.period))) {
+      return { offsetAmount: 0, netAmount: gross, poolEntryId: null, poolEntryNumber: null };
+    }
+
+    const [laborRows] = await connection.execute(
+      `SELECT COALESCE(SUM(gei.credit_amount), 0) AS accrued_labor,
+              MAX(ge.id) AS latest_entry_id,
+              MAX(ge.entry_number) AS latest_entry_number
+       FROM gl_entries ge
+       INNER JOIN gl_entry_items gei ON gei.entry_id = ge.id
+       WHERE ge.transaction_type = 'PRODUCTION_LABOR'
+         AND COALESCE(ge.is_reversed, 0) = 0
+         AND DATE_FORMAT(ge.entry_date, '%Y-%m') = ?
+         AND gei.account_id = ?`,
+      [salary.period, employeePayableAccountId]
+    );
+    const accruedLabor = Number(laborRows?.[0]?.accrued_labor || 0);
+    if (!Number.isFinite(accruedLabor) || accruedLabor <= 0) {
+      return { offsetAmount: 0, netAmount: gross, poolEntryId: null, poolEntryNumber: null };
+    }
+
+    const [consumedRows] = await connection.execute(
+      `SELECT COALESCE(SUM(s2.gross_salary), 0) AS approved_prod_gross,
+              COALESCE(SUM(CASE
+                WHEN ge.transaction_type = 'salary' AND COALESCE(ge.is_reversed, 0) = 0
+                THEN COALESCE(sal_credit.credit_total, 0)
+                ELSE 0
+              END), 0) AS posted_salary_credit
+       FROM hr_salary_records s2
+       LEFT JOIN hr_employees e2 ON e2.id = s2.employee_id
+       LEFT JOIN departments d2 ON d2.id = e2.department_id
+       LEFT JOIN departments pd2 ON pd2.id = d2.parent_id
+       LEFT JOIN gl_entries ge ON ge.id = s2.gl_entry_id
+       LEFT JOIN (
+         SELECT entry_id, SUM(credit_amount) AS credit_total
+         FROM gl_entry_items
+         WHERE account_id = ?
+         GROUP BY entry_id
+       ) sal_credit ON sal_credit.entry_id = ge.id
+       WHERE s2.period = ?
+         AND s2.status = 'approved'
+         AND s2.id <> ?
+         AND (
+           d2.code = '10005'
+           OR pd2.code = '10005'
+           OR d2.code LIKE '10005%'
+           OR pd2.code LIKE '10005%'
+           OR CONCAT(COALESCE(d2.name, ''), ' ', COALESCE(pd2.name, '')) REGEXP '生产|车间|制造'
+         )
+         AND COALESCE(d2.name, '') NOT REGEXP '制造费用|车间管理|生产管理|设备|质检|品管|工艺'`,
+      [employeePayableAccountId, salary.period, salary.id]
+    );
+
+    const approvedProdGross = Number(consumedRows?.[0]?.approved_prod_gross || 0);
+    const postedSalaryCredit = Number(consumedRows?.[0]?.posted_salary_credit || 0);
+    const alreadyOffset = Math.max(
+      0,
+      Math.round((approvedProdGross - postedSalaryCredit) * 100) / 100
+    );
+    const remainingPool = Math.max(0, Math.round((accruedLabor - alreadyOffset) * 100) / 100);
+    const offsetAmount = Math.min(gross, remainingPool);
+    const netAmount = Math.max(0, Math.round((gross - offsetAmount) * 100) / 100);
+
+    return {
+      offsetAmount,
+      netAmount,
+      poolEntryId: laborRows?.[0]?.latest_entry_id || null,
+      poolEntryNumber: laborRows?.[0]?.latest_entry_number || null,
+    };
+  }
+
   static async assertReusableSalaryVoucher(connection, salary, entry, gross) {
+    // 若该生产工资单已全额冲抵当期生产完工预提人工凭证，允许重入幂等跳过
+    if (
+      Number(salary.gl_entry_id) === Number(entry.id) &&
+      entry.transaction_type === 'PRODUCTION_LABOR' &&
+      Number(entry.is_posted) === 1 &&
+      Number(entry.is_reversed) !== 1 &&
+      entry.status !== 'reversed'
+    ) {
+      return;
+    }
     const hasSalaryIdentity =
       entry.transaction_type === 'salary' && Number(entry.transaction_id) === Number(salary.id);
     // 历史计提未写来源ID/员工维度，只允许工资记录已经明确绑定的旧凭证。
@@ -28,7 +139,7 @@ class SalaryService {
       throw new Error('工资关联凭证必须已过账且未冲销');
     }
     const [items] = await connection.execute(
-      'SELECT account_id, debit_amount, credit_amount, employee_id FROM gl_entry_items WHERE entry_id = ? FOR UPDATE',
+      'SELECT account_id, debit_amount, credit_amount, employee_id, description FROM gl_entry_items WHERE entry_id = ? FOR UPDATE',
       [entry.id]
     );
     let debit = 0;
@@ -55,8 +166,17 @@ class SalaryService {
       debit += Math.round(debitAmount * 100);
       credit += Math.round(creditAmount * 100);
     }
-    if (debit !== Math.round(gross * 100) || credit !== Math.round(gross * 100)) {
+    const hasLaborOffsetNote = items.some((item) =>
+      String(item.description || '').includes('已冲抵工单预提人工')
+    );
+    if (debit !== credit || debit <= 0) {
+      throw new Error('工资凭证借贷不平衡');
+    }
+    if (!hasLaborOffsetNote && debit !== Math.round(gross * 100)) {
       throw new Error('工资凭证金额与应发工资不一致');
+    }
+    if (hasLaborOffsetNote && debit > Math.round(gross * 100)) {
+      throw new Error('工资补差凭证金额超过应发工资');
     }
   }
 
@@ -70,6 +190,25 @@ class SalaryService {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
+
+      // 0a. 校验所属会计期间是否已结账或已锁定
+      try {
+        const [closedPeriods] = await connection.query(
+          `SELECT period_name, is_closed, is_locked
+           FROM gl_periods
+           WHERE period_name = ?
+             AND (COALESCE(is_closed, 0) = 1 OR COALESCE(is_locked, 0) = 1)
+           LIMIT 1`,
+          [period]
+        );
+        if (Array.isArray(closedPeriods) && closedPeriods.length > 0) {
+          const err = new Error(`会计期间 ${period} 已结账或已锁定，不能重新核算工资`);
+          err.statusCode = 400;
+          throw err;
+        }
+      } catch (periodErr) {
+        if (periodErr.statusCode === 400) throw periodErr;
+      }
 
       // 0. 加载考勤规则配置
       const [rulesRows] = await connection.query(
@@ -121,20 +260,19 @@ class SalaryService {
         throw new Error('未找到该月相关的考勤基础数据，请先录入/确认考勤表。');
       }
 
-      // 2. 清理当月未审批的旧账单（防止重复累加，幂等性）
-      // [修复 B3] 删除所有非 approved 的记录，而非只删 draft
+      // 2. 清理当月未审批/未发放的旧账单（防止重复累加，幂等性，严禁删除已确认 approved 或已发放 paid 工资单）
       await connection.query(
         `
         DELETE FROM hr_salary_records
-        WHERE period = ? AND status != 'approved'
+        WHERE period = ? AND status NOT IN ('approved', 'paid')
       `,
         [period]
       );
 
-      // 获取已确认的员工ID列表（跳过已 approved 的工资单）
+      // 获取已确认或已发放的员工ID列表（跳过已 approved / paid 的工资单）
       const [approvedRows] = await connection.query(
-        'SELECT employee_id FROM hr_salary_records WHERE period = ? AND status = ?',
-        [period, 'approved']
+        "SELECT employee_id FROM hr_salary_records WHERE period = ? AND status IN ('approved', 'paid')",
+        [period]
       );
       const approvedEmpIds = new Set(approvedRows.map((r) => r.employee_id));
 
@@ -315,9 +453,13 @@ class SalaryService {
       if (ownsTransaction) await connection.beginTransaction();
 
       const [rows] = await connection.execute(
-        `SELECT s.*, e.name AS employee_name, e.employee_no, e.department_id AS employee_department_id
+        `SELECT s.*, e.name AS employee_name, e.employee_no, e.department_id AS employee_department_id,
+                d.code AS dept_code, d.name AS dept_name,
+                pd.code AS parent_dept_code, pd.name AS parent_dept_name
          FROM hr_salary_records s
          LEFT JOIN hr_employees e ON e.id = s.employee_id
+         LEFT JOIN departments d ON d.id = e.department_id
+         LEFT JOIN departments pd ON pd.id = d.parent_id
          WHERE s.id = ?
          FOR UPDATE`,
         [salaryId]
@@ -327,7 +469,10 @@ class SalaryService {
       }
       const salary = rows[0];
       const approverId = await resolveActorUserId(connection, userId);
-      if (salary.calculated_by && Number(salary.calculated_by) === Number(approverId)) {
+      if (!salary.calculated_by || !approverId) {
+        throw new Error('工资单缺少核算人或确认人记录，无法执行职责分离校验，请重新核算后再确认');
+      }
+      if (Number(salary.calculated_by) === Number(approverId)) {
         throw new Error('工资核算人与财务确认人必须分离');
       }
       const gross = Number(salary.gross_salary);
@@ -367,24 +512,71 @@ class SalaryService {
       if (salary.gl_entry_id || salary.status === 'approved') {
         throw new Error('已确认工资缺少有效关联凭证，请先核对修复');
       }
-      const accountIds = await FinanceIntegrationService.resolveAccountIds([
-        'ADMIN_EXPENSE',
-        'EMPLOYEE_PAYABLE',
-      ]);
+
+      const debitMapping = this.resolveSalaryDebitAccountMapping(salary);
+      const requiredKeys =
+        debitMapping.key === 'ADMIN_EXPENSE'
+          ? ['ADMIN_EXPENSE', 'EMPLOYEE_PAYABLE']
+          : [debitMapping.key, 'ADMIN_EXPENSE', 'EMPLOYEE_PAYABLE'];
+      const accountIds = await FinanceIntegrationService.resolveAccountIds(requiredKeys);
+      const debitAccountId = accountIds[debitMapping.key] || accountIds.ADMIN_EXPENSE;
+
+      let postingAmount = gross;
+      let laborOffsetInfo = { offsetAmount: 0, poolEntryId: null, poolEntryNumber: null };
+      if (debitMapping.isProductionDirect && accountIds.EMPLOYEE_PAYABLE) {
+        laborOffsetInfo = await this.resolveProductionLaborOffset(
+          connection,
+          salary,
+          gross,
+          accountIds.EMPLOYEE_PAYABLE
+        );
+        postingAmount = laborOffsetInfo.netAmount;
+
+        if (postingAmount <= 0 && laborOffsetInfo.poolEntryId) {
+          await connection.execute(
+            `UPDATE hr_salary_records
+             SET status = 'approved', gl_entry_id = ?, approved_by = ?, approved_at = NOW(), updated_at = NOW()
+             WHERE id = ?`,
+            [laborOffsetInfo.poolEntryId, approverId, salaryId]
+          );
+          if (ownsTransaction) await connection.commit();
+          if (ownsTransaction) {
+            logger.info(
+              `[薪酬] 生产工资单 ${salaryId} 全额冲抵当期工单预提人工 ${laborOffsetInfo.offsetAmount}，关联凭证 entryId=${laborOffsetInfo.poolEntryId}`
+            );
+          }
+          return {
+            salaryId: Number(salaryId),
+            skipped: true,
+            offsetAmount: laborOffsetInfo.offsetAmount,
+            amount: 0,
+            entryId: laborOffsetInfo.poolEntryId,
+            entryNumber: laborOffsetInfo.poolEntryNumber,
+            message: '已冲抵当期生产完工预提人工，避免重复贷记应付职工薪酬',
+          };
+        }
+      }
 
       const entryDate =
         salary.period && /^\d{4}-\d{2}$/.test(salary.period)
-          ? `${salary.period}-28`
+          ? getMonthRange(salary.period).end
           : currentDateString();
 
       const GLService = require('../../finance/GLService');
       let resolvedPeriodId = null;
       try {
         resolvedPeriodId = await GLService.getPeriodIdByDate(entryDate);
-      } catch {
+      } catch (periodError) {
+        if (/(已结账|已关闭|已锁定|年度结转|closed|locked)/i.test(periodError?.message || '')) {
+          throw periodError;
+        }
         resolvedPeriodId = null;
       }
 
+      const offsetSuffix =
+        laborOffsetInfo.offsetAmount > 0
+          ? `（已冲抵工单预提人工 ${laborOffsetInfo.offsetAmount.toFixed(2)}）`
+          : '';
       const entryData = {
         period_id: resolvedPeriodId,
         entry_date: entryDate,
@@ -393,29 +585,29 @@ class SalaryService {
         document_number: docNumber,
         transaction_type: 'salary',
         transaction_id: salary.id,
-        description: `工资计提 ${salary.period || ''} ${salary.employee_name || salary.employee_id}`,
+        description: `工资计提(${debitMapping.label}) ${salary.period || ''} ${salary.employee_name || salary.employee_id}${offsetSuffix}`,
         created_by: approverId,
         is_posted: 1,
         status: 'posted',
       };
       const entryItems = [
         {
-          account_id: accountIds.ADMIN_EXPENSE,
-          debit_amount: gross,
+          account_id: debitAccountId,
+          debit_amount: postingAmount,
           credit_amount: 0,
           employee_id: salary.employee_id,
           employee_source: 'hr',
           department_id: salary.employee_department_id || null,
-          description: `工资费用-${salary.employee_name || salary.employee_id}`,
+          description: `${debitMapping.label}-${salary.employee_name || salary.employee_id}${offsetSuffix}`,
         },
         {
           account_id: accountIds.EMPLOYEE_PAYABLE,
           debit_amount: 0,
-          credit_amount: gross,
+          credit_amount: postingAmount,
           employee_id: salary.employee_id,
           employee_source: 'hr',
           department_id: salary.employee_department_id || null,
-          description: `应付职工薪酬-${salary.employee_name || salary.employee_id}`,
+          description: `应付职工薪酬-${salary.employee_name || salary.employee_id}${offsetSuffix}`,
         },
       ];
 
@@ -431,7 +623,13 @@ class SalaryService {
       if (ownsTransaction) await connection.commit();
       if (ownsTransaction)
         logger.info(`[薪酬] 工资单 ${salaryId} 已确认并生成凭证 entryId=${entryId}`);
-      return { salaryId: Number(salaryId), entryId, documentNumber: docNumber, amount: gross };
+      return {
+        salaryId: Number(salaryId),
+        entryId,
+        documentNumber: docNumber,
+        amount: postingAmount,
+        offsetAmount: laborOffsetInfo.offsetAmount || 0,
+      };
     } catch (error) {
       if (ownsTransaction) await connection.rollback();
       throw error;
@@ -459,6 +657,81 @@ class SalaryService {
         salaryIds: drafts.map((row) => row.id),
       });
       return { count: results.length, results };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  /**
+   * 反确认工资单并红冲计提凭证（仅允许未发放 approved 状态且所在期间未结账）
+   */
+  static async unconfirmSalary(salaryId, userId = null, reason = '') {
+    const connection = await pool.getConnection();
+    const financeModel = require('../../../models/finance');
+    const { currentDateString } = require('../../../utils/dateUtils');
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.execute(
+        'SELECT id, employee_id, period, status, gl_entry_id FROM hr_salary_records WHERE id = ? FOR UPDATE',
+        [salaryId]
+      );
+      if (rows.length === 0) {
+        throw new Error('工资单不存在');
+      }
+      const salary = rows[0];
+      if (salary.status === 'paid') {
+        throw new Error('已发放的工资单不能反确认');
+      }
+      if (salary.status !== 'approved') {
+        throw new Error('仅已确认状态的工资单可以执行反确认');
+      }
+
+      const actorId = await resolveActorUserId(connection, userId);
+      let reversalEntryId = null;
+      if (salary.gl_entry_id) {
+        const [entries] = await connection.execute(
+          'SELECT id, entry_date, transaction_type, is_reversed FROM gl_entries WHERE id = ? FOR UPDATE',
+          [salary.gl_entry_id]
+        );
+        const entry = entries[0];
+        if (entry && entry.transaction_type !== 'PRODUCTION_LABOR' && Number(entry.is_reversed) !== 1) {
+          const reversalDate =
+            salary.period && /^\d{4}-\d{2}$/.test(salary.period)
+              ? getMonthRange(salary.period).end
+              : currentDateString();
+          reversalEntryId = await financeModel.reverseEntry(
+            entry.id,
+            {
+              entry_date: reversalDate,
+              posting_date: reversalDate,
+              description: `反确认冲销工资计提 ${salary.period || ''} #${salary.id}${reason ? ': ' + reason : ''}`,
+              created_by: actorId,
+            },
+            connection
+          );
+        }
+      }
+
+      await connection.execute(
+        `UPDATE hr_salary_records
+            SET status = 'draft',
+                gl_entry_id = NULL,
+                approved_by = NULL,
+                approved_at = NULL,
+                updated_at = NOW()
+          WHERE id = ? AND status = 'approved'`,
+        [salaryId]
+      );
+
+      await connection.commit();
+      return {
+        salaryId: Number(salaryId),
+        status: 'draft',
+        reversalEntryId,
+      };
     } catch (error) {
       await connection.rollback();
       throw error;

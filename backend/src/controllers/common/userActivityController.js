@@ -634,6 +634,14 @@ exports.exportActivities = async (req, res) => {
     }));
 
     if (format === 'csv') {
+      const escapeCsvCell = (raw) => {
+        let text = raw === null || raw === undefined ? '' : String(raw);
+        if (/^[=+\-@\t\r]/.test(text) && !/^[+-]?\d+(?:\.\d+)?$/.test(text.trim())) {
+          text = `'${text}`;
+        }
+        return `"${text.replace(/"/g, '""')}"`;
+      };
+
       // 生成CSV格式
       const csvHeaders = ['时间', '内容', '类型'];
       const csvRows = activities.map((activity) => [
@@ -643,8 +651,8 @@ exports.exportActivities = async (req, res) => {
       ]);
 
       const csvContent = [
-        csvHeaders.join(','),
-        ...csvRows.map((row) => row.map((field) => `"${field}"`).join(',')),
+        csvHeaders.map((header) => escapeCsvCell(header)).join(','),
+        ...csvRows.map((row) => row.map((field) => escapeCsvCell(field)).join(',')),
       ].join('\n');
 
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');

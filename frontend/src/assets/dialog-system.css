@@ -42,12 +42,38 @@
 .el-dialog:not(.is-fullscreen) .el-dialog__header {
   padding: 16px 20px !important;
   margin-right: 0 !important;
+  background: transparent;
   border-bottom: 1px solid var(--color-border-lighter, var(--color-border-base));
 }
 
 .el-dialog:not(.is-fullscreen) .el-dialog__footer {
   padding: 14px 20px !important;
+  background: transparent;
   border-top: 1px solid var(--color-border-lighter, var(--color-border-base));
+}
+
+.el-dialog.app-dialog--view .el-dialog__header,
+.el-dialog.app-dialog--view .el-dialog__footer {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+.el-dialog.app-dialog--view .el-card,
+.el-dialog.app-dialog--view .el-card__header,
+.el-dialog.app-dialog--view .el-card__body,
+.el-dialog.app-dialog--view .el-tabs--border-card,
+.el-dialog.app-dialog--view .el-tabs--border-card > .el-tabs__content {
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.el-dialog.app-dialog--view .el-tabs--border-card > .el-tabs__header {
+  background: color-mix(in srgb, var(--color-text-primary, #0f172a) 4%, transparent) !important;
+}
+
+.el-dialog.app-dialog--view .el-tabs--border-card > .el-tabs__header .el-tabs__item.is-active {
+  background: var(--color-primary-light-9, rgba(37, 99, 235, 0.08)) !important;
 }
 
 .el-dialog.is-align-center {

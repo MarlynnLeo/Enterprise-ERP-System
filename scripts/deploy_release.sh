@@ -42,6 +42,7 @@ fi
 SWITCH_STARTED=0
 MAINTENANCE_STOP_STARTED=0
 MIGRATION_STARTED=0
+MIGRATION_APPLIED=0
 BACKEND_STOPPED=0
 export PHASE=validation
 ROLLBACK_STATUS=not-needed
@@ -158,14 +159,14 @@ finish() {
   local forward_recovery=0
   trap - EXIT
   set +e
-  if [ "$code" -ne 0 ] && [ "$MAINTENANCE_MODE" -eq 1 ] && [ "$MIGRATION_STARTED" -eq 1 ]; then
+  if [ "$code" -ne 0 ] && [ "$MIGRATION_STARTED" -eq 1 ] && { [ "$MAINTENANCE_MODE" -eq 1 ] || [ "$MIGRATION_APPLIED" -eq 1 ]; }; then
     forward_recovery=1
     ROLLBACK_STATUS=disabled-after-migration
     if ! stop_backend; then
       echo 'Cannot confirm backend is stopped; stop it manually before attempting forward recovery.' >&2
     fi
     record_state forward-recovery-required
-    echo "Maintenance deployment failed after migration started. Do not start the previous backend image." >&2
+    echo "Deployment failed after database migrations changed state. Do not start the previous backend image." >&2
     echo "Forward recovery is required for $RELEASE_ID; candidate source, environment, images and recovery files are retained at $TARGET, $INCOMING and $BACKUP_DIR." >&2
   elif [ "$code" -ne 0 ] && { [ "$SWITCH_STARTED" -eq 1 ] || [ "$MAINTENANCE_STOP_STARTED" -eq 1 ]; }; then
     if rollback_release; then
@@ -385,9 +386,9 @@ cd "$TARGET"
 compose config --quiet
 if [ "$RELEASE_SCOPE" = all ]; then
   PHASE=migration
+  install -m 0600 "$TARGET/.env" "$BACKUP_DIR/candidate-env"
+  printf '%s' "$MANIFEST_BASE64" | base64 --decode > "$BACKUP_DIR/candidate-manifest.json"
   if [ "$MAINTENANCE_MODE" -eq 1 ]; then
-    install -m 0600 "$TARGET/.env" "$BACKUP_DIR/candidate-env"
-    printf '%s' "$MANIFEST_BASE64" | base64 --decode > "$BACKUP_DIR/candidate-manifest.json"
     assert_backend_stopped
   fi
   MIGRATION_STARTED=1
@@ -398,7 +399,20 @@ if [ "$RELEASE_SCOPE" = all ]; then
     maintenance_backend_run npm run migrate
     assert_backend_stopped
   else
-    compose run -T --interactive=false --rm --no-deps backend npm run migrate </dev/null
+    migrate_output=""
+    if migrate_output=$(compose run -T --interactive=false --rm --no-deps backend npm run migrate </dev/null 2>&1); then
+      if [ -n "$migrate_output" ]; then printf '%s\n' "$migrate_output"; fi
+      if printf '%s\n' "$migrate_output" | grep -Eq 'Batch [0-9]+ run: [1-9][0-9]* migrations?'; then
+        MIGRATION_APPLIED=1
+      fi
+    else
+      migrate_code=$?
+      if [ -n "$migrate_output" ]; then printf '%s\n' "$migrate_output" >&2; fi
+      if printf '%s\n' "$migrate_output" | grep -Eiq 'Batch [0-9]+|migration.*failed|migrating|20[0-9]{12}_'; then
+        MIGRATION_APPLIED=1
+      fi
+      exit "$migrate_code"
+    fi
   fi
 fi
 PHASE=container-switch

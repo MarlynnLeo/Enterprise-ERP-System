@@ -86,9 +86,9 @@
                             <span class="detail-label">规格:</span>
                             <span class="detail-value">{{ item.specification }}</span>
                         </div>
-                        <div class="detail-row" v-if="item.unitPrice > 0 || item.price > 0">
+                        <div class="detail-row" v-if="item.unitPrice != null || item.price != null">
                             <span class="detail-label">单价:</span>
-                            <span class="detail-value">¥{{ parseFloat(item.unitPrice || item.price).toFixed(2) }}</span>
+                            <span class="detail-value">{{ formatMaskedPrice(item.unitPrice ?? item.price, canViewPrice) }}</span>
                         </div>
                         <div class="detail-row" v-if="item.warehouseName">
                             <span class="detail-label">入库仓库:</span>
@@ -124,14 +124,16 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showConfirmDialog, Button, NavBar } from 'vant'
 import { purchaseApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
 import { extractApiData } from '@/utils/apiHelper'
 import Icon from '@/components/icons/index.vue'
 import dayjs from 'dayjs'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { canViewPurchaseCosts, formatMaskedPrice } from '@/utils/priceVisibility'
 import {
     PURCHASE_RECEIPT_STATUS,
     getPurchaseReceiptStatusText,
@@ -139,8 +141,18 @@ import {
     canCancelPurchaseReceipt,
 } from '@/constants/purchaseReceiptStatus'
 
+const tryGetAuthStore = () => {
+    try {
+        return useAuthStore()
+    } catch {
+        return null
+    }
+}
+
 const route = useRoute()
 const router = useRouter()
+const authStore = tryGetAuthStore()
+const canViewPrice = computed(() => canViewPurchaseCosts(authStore))
 const id = route.params.id
 
 const loading = ref(true)
@@ -190,11 +202,13 @@ const formatDate = (date, format = 'YYYY-MM-DD HH:mm') => {
 
 // 入库 (inspected → completed)
 const handleComplete = async () => {
+    if (actionLoading.value) return
     try {
         await showConfirmDialog({
             title: '完成入库',
             message: '确认将该收货单标记为已完成？库存数量将相应增加。'
         })
+        if (actionLoading.value) return
         actionLoading.value = true
         await purchaseApi.updateReceiptStatus(id, 'completed', '移动端完成入库')
         showToast({ type: 'success', message: '入库成功' })
@@ -211,11 +225,13 @@ const handleComplete = async () => {
 
 // 取消收货单 (draft/inspected → cancelled)
 const handleCancel = async () => {
+    if (actionLoading.value) return
     try {
         await showConfirmDialog({
             title: '取消确认',
             message: '确定取消该收货单？'
         })
+        if (actionLoading.value) return
         actionLoading.value = true
         await purchaseApi.updateReceiptStatus(id, 'cancelled', '移动端取消')
         showToast('收货单已取消')

@@ -69,6 +69,24 @@ class ThreeWayMatchService {
         throw new BusinessError('收货明细缺少明确的采购订单行，请先补全来源明细后再进行三单匹配');
       }
 
+      const [existingMatches] = await connection.execute(
+        `SELECT id, match_no, status
+           FROM ap_match_headers
+          WHERE purchase_receipt_id = ?
+            AND status <> 'cancelled'
+          LIMIT 1
+          FOR UPDATE`,
+        [receiptId]
+      );
+      if (Array.isArray(existingMatches) && existingMatches.length > 0) {
+        throw new BusinessError(
+          `采购入库单 ${receipt.receipt_no || receiptId} 已存在有效的三单匹配记录（${existingMatches[0].match_no}），请勿重复创建`,
+          null,
+          'DUPLICATE_MATCH',
+          409
+        );
+      }
+
       const tol = await this.getTolerances();
       // Number allocation participates in this transaction. A disabled rule or
       // database failure must abort the match rather than bypass numbering controls.
@@ -397,12 +415,16 @@ class ThreeWayMatchService {
   }
 
   static async confirm(matchId, userId, options = {}) {
+    const normalizedUserId = Number(userId || 0);
+    if (!Number.isInteger(normalizedUserId) || normalizedUserId <= 0) {
+      throw new BusinessError('确认三单匹配必须提供当前有效审核人', null, 'UNAUTHORIZED', 401);
+    }
     const connection = await db.pool.getConnection();
     try {
       await connection.beginTransaction();
       const [rows] = await connection.execute(
         `SELECT id, match_no, supplier_id, purchase_order_id, purchase_receipt_id,
-                status, match_result, remark
+                invoice_amount, amount_tolerance, status, match_result, remark, created_by
          FROM ap_match_headers WHERE id = ? FOR UPDATE`,
         [matchId]
       );
@@ -413,21 +435,53 @@ class ThreeWayMatchService {
         await connection.commit();
         return this.getById(matchId);
       }
-      const overTolerance = row.status === 'variance' || row.match_result === 'over_tolerance';
-      if (overTolerance && !options.forceVariance) {
+      const isSuperAdmin = options.isSuperAdmin === true;
+      if (!isSuperAdmin && row.created_by != null && Number(row.created_by) === normalizedUserId) {
         throw new BusinessError(
-          '差异超容差，不能确认匹配；请调整发票数量/单价，或使用强制确认（需权限）'
+          '制单人与确认人必须分离，不能确认自己创建的三单匹配单',
+          null,
+          'SEPARATION_OF_DUTIES',
+          403
         );
+      }
+      const overTolerance = row.status === 'variance' || row.match_result === 'over_tolerance';
+      let forceRemark = '';
+      if (overTolerance) {
+        if (!options.forceVariance) {
+          throw new BusinessError(
+            '差异超容差，不能确认匹配；请调整发票数量/单价，或使用强制确认（需权限）'
+          );
+        }
+        if (!isSuperAdmin && options.canForceVariance !== true) {
+          throw new BusinessError(
+            '无权强制确认超容差的三单匹配差异，请联系财务主管审批',
+            null,
+            'FORBIDDEN',
+            403
+          );
+        }
+        const varianceReason = String(
+          options.varianceReason || options.reason || options.remark || ''
+        ).trim();
+        if (!varianceReason) {
+          throw new BusinessError(
+            '强制确认超容差差异必须填写明确的审批原因',
+            null,
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+        forceRemark = `强制确认超容差差异: ${varianceReason}`;
       }
       await connection.execute(
         `UPDATE ap_match_headers
          SET status = 'confirmed', confirmed_by = ?, confirmed_at = NOW(),
              remark = CASE WHEN ? = 1
-               THEN CONCAT(COALESCE(remark,''), CASE WHEN COALESCE(remark,'')='' THEN '' ELSE ' | ' END, '强制确认超容差差异')
+               THEN CONCAT(COALESCE(remark,''), CASE WHEN COALESCE(remark,'')='' THEN '' ELSE ' | ' END, ?)
                ELSE remark END,
              updated_at = NOW()
          WHERE id = ?`,
-        [userId || null, overTolerance && options.forceVariance ? 1 : 0, matchId]
+        [normalizedUserId, overTolerance && options.forceVariance ? 1 : 0, forceRemark, matchId]
       );
       await connection.commit();
       return this.getById(matchId);
@@ -440,16 +494,37 @@ class ThreeWayMatchService {
   }
 
   /**
-   * 收货单是否已有 confirmed 匹配（强制三单时用）
+   * 收货单是否已有 confirmed 匹配（强制三单时在事务内锁定并核对发票金额不超匹配确认额）
    */
-  static async hasConfirmedMatchForReceipt(receiptId) {
-    const [rows] = await db.pool.execute(
-      `SELECT id FROM ap_match_headers
-       WHERE purchase_receipt_id = ? AND status = 'confirmed'
-       LIMIT 1`,
+  static async hasConfirmedMatchForReceipt(receiptId, options = {}) {
+    const executor = options.connection || db.pool;
+    const lockClause = options.connection ? ' FOR UPDATE' : '';
+    const [rows] = await executor.execute(
+      `SELECT id, match_no, invoice_amount, amount_tolerance
+         FROM ap_match_headers
+        WHERE purchase_receipt_id = ? AND status = 'confirmed'
+        ORDER BY id DESC
+        LIMIT 1${lockClause}`,
       [receiptId]
     );
-    return rows.length > 0;
+    if (!rows.length) {
+      return false;
+    }
+    const matched = rows[0];
+    if (options.invoiceSubtotalAmount !== undefined && options.invoiceSubtotalAmount !== null) {
+      const requestedSubtotal = money(Math.abs(Number(options.invoiceSubtotalAmount || 0)));
+      const confirmedSubtotal = money(Number(matched.invoice_amount || 0));
+      const tolerance = Math.max(0, Number(matched.amount_tolerance ?? 0.01));
+      if (requestedSubtotal > money(confirmedSubtotal + tolerance)) {
+        throw new BusinessError(
+          `应付发票未税金额 ${requestedSubtotal.toFixed(2)} 超过三单匹配单（${matched.match_no}）已确认金额 ${confirmedSubtotal.toFixed(2)}（容差 ${tolerance.toFixed(2)}），请先重新调整匹配单`,
+          null,
+          'MATCH_AMOUNT_EXCEEDED',
+          400
+        );
+      }
+    }
+    return true;
   }
 }
 

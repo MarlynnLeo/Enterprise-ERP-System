@@ -8,7 +8,7 @@
 
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import { financeApi } from '@/api'
+import { financeApi } from '@/api/finance'
 import logger from '@/utils/logger'
 
 /**
@@ -88,6 +88,24 @@ export const useFinanceStore = defineStore('finance', () => {
   const glConfig = ref({ documentTypes: [], entryStatuses: [] })
   /** @type {import('vue').Ref<boolean>} */
   const isLoaded = ref(false)
+  let settingsGeneration = 0
+
+  function resetForSession() {
+    settingsGeneration++
+    vatRateOptions.value = [...DEFAULT_VAT_RATES]
+    defaultVATRate.value = 0.13
+    currencySymbol.value = '¥'
+    paymentTermOptions.value = [...DEFAULT_PAYMENT_TERMS]
+    defaultPaymentTermDays.value = 30
+    pagination.value = {
+      defaultPageSize: DEFAULT_PAGINATION.defaultPageSize,
+      pageSizeOptions: [...DEFAULT_PAGINATION.pageSizeOptions]
+    }
+    taxConfig.value = { returnTypes: [], returnStatuses: [], invoiceTypes: [], invoiceStatuses: [] }
+    bankConfig.value = { transactionTypes: [], paymentMethods: [], transactionCategories: {} }
+    glConfig.value = { documentTypes: [], entryStatuses: [] }
+    isLoaded.value = false
+  }
 
   /**
    * 从后端加载财务配置（幂等，已加载则跳过）
@@ -95,9 +113,11 @@ export const useFinanceStore = defineStore('finance', () => {
    */
   async function loadSettings() {
     if (isLoaded.value) return
+    const generation = settingsGeneration
 
     try {
       const response = await financeApi.settings.getOptions()
+      if (generation !== settingsGeneration) return
       const data = response.data || {}
 
       if (data.tax) {
@@ -159,6 +179,7 @@ export const useFinanceStore = defineStore('finance', () => {
     glConfig,
     isLoaded,
     loadSettings,
+    resetForSession,
     formatTaxRate
   }
 })

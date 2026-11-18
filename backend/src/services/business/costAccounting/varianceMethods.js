@@ -40,8 +40,12 @@ module.exports = {
 
       let actualCost;
       if (actualCostRecord.length === 0) {
-        // 如果没有实际成本记录，先计算
-        actualCost = await this.calculateActualCost(productionOrderId);
+        // 如果没有实际成本记录，仅做只读预计算（严禁在差异分析查询中写库或生成总账凭证）
+        actualCost = await this.calculateActualCost(productionOrderId, null, {
+          postToGL: false,
+          persist: false,
+          requireInventoryApproval: false,
+        });
       } else {
         const record = actualCostRecord[0];
         actualCost = {
@@ -246,7 +250,8 @@ module.exports = {
             AND EXISTS (
               SELECT 1 FROM gl_periods gp
               WHERE gp.id = ?
-              AND pt.completed_at BETWEEN gp.start_date AND gp.end_date
+              AND pt.completed_at >= gp.start_date
+              AND pt.completed_at < DATE_ADD(gp.end_date, INTERVAL 1 DAY)
             )
           GROUP BY pt.product_id, m.name
         `,

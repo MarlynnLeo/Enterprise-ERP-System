@@ -36,7 +36,7 @@
     fields: {
       id: 'id',
       title: 'entryNumber',
-      subtitle: 'summary',
+      subtitle: (item) => item.description || item.summary || '',
       icon: 'credit-card',
       status: 'status',
 

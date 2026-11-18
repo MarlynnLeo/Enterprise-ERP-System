@@ -127,8 +127,10 @@
 
   // 审批通过
   const handleApprove = async () => {
+    if (actionLoading.value) return
     try {
       await showConfirmDialog({ title: '审批确认', message: '确定审批通过此退货申请？' })
+      if (actionLoading.value) return
       actionLoading.value = true
       await salesApi.updateSalesReturnStatus(detail.value.id, 'approved')
       showToast('审批通过')
@@ -142,8 +144,10 @@
 
   // 拒绝退货
   const handleReject = async () => {
+    if (actionLoading.value) return
     try {
       await showConfirmDialog({ title: '拒绝确认', message: '确定拒绝此退货申请？' })
+      if (actionLoading.value) return
       actionLoading.value = true
       await salesApi.updateSalesReturnStatus(detail.value.id, 'rejected')
       showToast('已拒绝')
@@ -157,8 +161,10 @@
 
   // 完成退货
   const handleComplete = async () => {
+    if (actionLoading.value) return
     try {
       await showConfirmDialog({ title: '完成确认', message: '确定完成此退货？退货商品将入库。' })
+      if (actionLoading.value) return
       actionLoading.value = true
       await salesApi.updateSalesReturnStatus(detail.value.id, 'completed')
       showToast('退货完成')

@@ -201,6 +201,7 @@ function auditLogInterceptor(req, res, next) {
 
     AuditLogService.log({
       request_id:
+        req.traceId ||
         req.requestId ||
         req.id ||
         req.headers?.['x-request-id'] ||

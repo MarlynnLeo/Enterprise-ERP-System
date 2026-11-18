@@ -103,7 +103,8 @@
           </div>
           <div class="menu-row" @click="router.push('/profile/theme')">
             <div class="menu-icon-box"><SvgIcon name="sun" size="1rem" /></div>
-            <span class="menu-text">主题设置</span>
+            <span class="menu-text">外观与主题</span>
+            <span class="menu-meta">{{ currentTheme.label }} · {{ fontSize }}px</span>
             <SvgIcon name="chevron-right" size="1rem" class="menu-arrow" />
           </div>
           <div class="menu-row" @click="router.push('/about')">
@@ -142,6 +143,7 @@ import { useRouter } from 'vue-router'
 import SvgIcon from '@/components/icons/index.vue'
 import { showConfirmDialog, showToast, showLoadingToast, closeToast } from 'vant'
 import { useAuthStore } from '@/stores/auth'
+import { useTheme } from '@/composables/useTheme'
 import { authApi, productionApi } from '@/api'
 import dayjs from 'dayjs'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -149,6 +151,7 @@ import { extractApiData } from '@/utils/apiHelper'
 
 const router = useRouter()
 const authStore = useAuthStore()
+const { currentTheme, fontSize } = useTheme()
 
 // 状态
 const showAvatarUpload = ref(false)
@@ -302,7 +305,8 @@ onMounted(() => { loadStatistics() })
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--color-primary), var(--ds-purple));
+  background: var(--bg-tertiary, var(--bg-primary));
+  border: 1px solid var(--surface-border, var(--border-subtle));
   padding: 2px;
   display: flex;
   align-items: center;
@@ -313,11 +317,10 @@ onMounted(() => { loadStatistics() })
   height: 100%;
   border-radius: 50%;
   object-fit: cover;
-  border: 2px solid var(--bg-secondary);
 }
 .avatar-fallback {
-  width: calc(100% - 4px);
-  height: calc(100% - 4px);
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
   background: var(--bg-tertiary, var(--bg-primary));
   display: flex;
@@ -337,7 +340,7 @@ onMounted(() => { loadStatistics() })
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-primary);
+  color: var(--color-on-primary);
 }
 
 /* 用户文字 */
@@ -346,20 +349,20 @@ onMounted(() => { loadStatistics() })
   min-width: 0;
 }
 .user-name {
-  font-size: 1.0625rem;
-  font-weight: 700;
+  font-size: 1rem;
+  font-weight: 600;
   color: var(--text-primary);
-  margin: 0 0 3px;
-  line-height: 1.2;
+  margin: 0 0 4px;
+  line-height: 1.25;
 }
 .user-role-badge {
   display: inline-block;
-  font-size: 0.625rem;
-  font-weight: 600;
+  font-size: 0.75rem;
+  font-weight: 500;
   color: var(--color-primary-text);
   background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-  padding: 1px 8px;
-  border-radius: 99px;
+  padding: 2px 8px;
+  border-radius: 6px;
 }
 
 /* 联系方式芯片 */
@@ -373,13 +376,13 @@ onMounted(() => { loadStatistics() })
 .contact-chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   max-width: min(42vw, 160px);
-  font-size: 0.625rem;
-  color: var(--text-tertiary);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
   background: var(--bg-tertiary, var(--bg-primary));
-  padding: 3px 8px;
-  border-radius: 99px;
+  padding: 2px 8px;
+  border-radius: 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -387,14 +390,13 @@ onMounted(() => { loadStatistics() })
 
 /* === 通用 Section === */
 .section {
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 .section-label {
   font-size: 0.75rem;
-  font-weight: 700;
-  color: var(--text-tertiary);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-weight: 500;
+  color: var(--text-secondary);
+  letter-spacing: 0;
   margin: 0 0 8px 4px;
 }
 
@@ -408,23 +410,23 @@ onMounted(() => { loadStatistics() })
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 12px 4px;
+  gap: 4px;
+  padding: 12px 8px;
   background: var(--bg-secondary);
-  border: 1px solid var(--border-subtle, color-mix(in srgb, var(--ds-black) 6%, transparent));
+  border: 1px solid var(--surface-border, var(--border-subtle));
   border-radius: 12px;
   cursor: pointer;
-  transition: transform 0.15s;
-  &:active { transform: scale(0.95); }
+  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+  &:active { transform: scale(0.98); }
 }
 .stat-icon {
   width: 32px;
   height: 32px;
-  border-radius: 10px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   background: var(--bg-tertiary, var(--bg-primary));
   &.bg-indigo,
   &.bg-rose,
@@ -434,15 +436,17 @@ onMounted(() => { loadStatistics() })
   }
 }
 .stat-num {
+  font-family: var(--font-mono);
   font-size: 1.25rem;
-  font-weight: 800;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--text-primary);
-  line-height: 1;
+  line-height: 1.2;
 }
 .stat-text {
-  font-size: 0.625rem;
-  color: var(--text-tertiary);
-  font-weight: 500;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  font-weight: 400;
 }
 
 /* === 个人信息列表 === */
@@ -503,6 +507,10 @@ onMounted(() => { loadStatistics() })
   font-weight: 500;
   color: var(--text-primary);
 }
+.menu-meta {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
 .menu-arrow {
   color: var(--text-tertiary);
 }
@@ -515,19 +523,19 @@ onMounted(() => { loadStatistics() })
   width: 100%;
   height: 44px;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--ds-red) 20%, transparent);
-  background: color-mix(in srgb, var(--ds-red) 6%, transparent);
-  color: var(--color-danger-text);
+  border: 1px solid color-mix(in srgb, var(--color-error, var(--ds-red)) 28%, var(--surface-border));
+  background: var(--bg-secondary);
+  color: var(--color-error-text, var(--color-danger-text));
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: 500;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s, transform 0.15s;
+  transition: background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1), transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
   &:active {
-    background: color-mix(in srgb, var(--ds-red) 12%, transparent);
+    background: var(--color-error-bg);
     transform: scale(0.98);
   }
 }
@@ -545,15 +553,15 @@ onMounted(() => { loadStatistics() })
 }
 .popup-title {
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-primary);
   margin: 0 0 16px;
   text-align: center;
 }
 .upload-hint {
   margin-top: 12px;
-  font-size: 0.6875rem;
-  color: var(--text-tertiary);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
   text-align: center;
 }
 

@@ -28,15 +28,21 @@
 
           <!-- 成本分析 -->
           <CellGroup inset title="质量成本分析">
-            <Cell title="返工成本" :value="`¥${formatCost(costData.reworkCost)}`" value-class="cost-blue" />
-            <Cell title="报废成本" :value="`¥${formatCost(costData.scrapCost)}`" value-class="cost-red" />
-            <Cell title="退货成本" :value="`¥${formatCost(costData.return_cost)}`" value-class="cost-orange" />
-            <Cell title="总质量成本" :value="`¥${formatCost(costData.total_cost)}`" value-class="cost-bold" />
+            <Cell title="返工成本" :value="formatCostCell(costData.reworkCost)" value-class="cost-blue" />
+            <Cell title="报废成本" :value="formatCostCell(costData.scrapCost)" value-class="cost-red" />
+            <Cell title="退货成本" :value="formatCostCell(costData.returnCost)" value-class="cost-orange" />
+            <Cell title="总质量成本" :value="formatCostCell(costData.totalCost)" value-class="cost-bold" />
           </CellGroup>
 
           <!-- 供应商质量排名 -->
           <CellGroup inset title="供应商质量排名">
-            <Cell v-for="(s, i) in supplierList" :key="i" :title="`${i+1}. ${s.supplierName || '--'}`" :value="`不合格 ${s.ncp_count || 0} 件`" :label="`合格率 ${s.pass_rate ?? '--'}%`" />
+            <Cell
+              v-for="(s, i) in supplierList"
+              :key="i"
+              :title="`${i+1}. ${s.supplierName || '--'}`"
+              :value="`不合格 ${s.ncpCount || 0} 件`"
+              :label="s.passRate != null ? `合格率 ${s.passRate}%` : (s.totalDefectQuantity != null ? `缺陷数量 ${s.totalDefectQuantity}` : '')"
+            />
             <Cell v-if="supplierList.length === 0" title="暂无数据" />
           </CellGroup>
 
@@ -52,10 +58,29 @@
 </template>
 
 <script setup>
-  import { ref, onMounted } from 'vue'
+  import { ref, computed, onMounted } from 'vue'
   import { NavBar, CellGroup, Cell, Loading, PullRefresh } from 'vant'
   import { qualityApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
   import { extractApiData } from '@/utils/apiHelper'
+  import {
+    canViewInventoryValues,
+    canViewPurchaseCosts,
+    formatMaskedPrice
+  } from '@/utils/priceVisibility'
+
+  const tryGetAuthStore = () => {
+    try {
+      return useAuthStore()
+    } catch {
+      return null
+    }
+  }
+
+  const authStore = tryGetAuthStore()
+  const canViewCost = computed(
+    () => canViewPurchaseCosts(authStore) || canViewInventoryValues(authStore)
+  )
 
   const loading = ref(true)
   const refreshing = ref(false)
@@ -68,10 +93,7 @@
   const dispositionLabels = { return: '退货', rework: '返工', scrap: '报废', use_as_is: '让步接收', pending: '待处理', replacement: '换货' }
   const dispositionColors = { return: '#F56C6C', rework: '#E6A23C', scrap: '#909399', use_as_is: '#67C23A', pending: '#5E7BF6', replacement: '#00b4d8' }
 
-  const formatCost = (v) => {
-    if (v == null) return '0.00'
-    return Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  }
+  const formatCostCell = (v) => formatMaskedPrice(v ?? 0, canViewCost.value)
 
   const fetchAllData = async () => {
     try {
@@ -83,15 +105,15 @@
         qualityApi.getMaterialDefectAnalysis()
       ])
 
-      // 概览
-      const ov = ovRes.status === 'fulfilled' ? extractApiData(ovRes.value) : {}
+      // 概览（纯 camelCase）
+      const ov = ovRes.status === 'fulfilled' ? extractApiData(ovRes.value, {}) : {}
       overviewCards.value = [
-        { label: '不合格品总数', value: ov.total_ncp ?? 0, color: '#5E7BF6' },
-        { label: '待处理', value: ov.pending_count ?? 0, color: '#FFAA00' },
-        { label: '退货', value: ov.return_count ?? 0, color: '#F56C6C' },
-        { label: '返工', value: ov.rework_count ?? 0, color: '#E6A23C' },
-        { label: '报废', value: ov.scrap_count ?? 0, color: '#909399' },
-        { label: '让步接收', value: ov.use_as_is_count ?? 0, color: '#67C23A' }
+        { label: '不合格品总数', value: ov.totalNcp ?? 0, color: '#5E7BF6' },
+        { label: '待处理', value: ov.pendingCount ?? 0, color: '#FFAA00' },
+        { label: '退货', value: ov.returnCount ?? 0, color: '#F56C6C' },
+        { label: '返工', value: ov.reworkCount ?? 0, color: '#E6A23C' },
+        { label: '报废', value: ov.scrapCount ?? 0, color: '#909399' },
+        { label: '让步接收', value: ov.useAsIsCount ?? 0, color: '#67C23A' }
       ]
 
       // 处置分布

@@ -16,8 +16,8 @@
       </div>
 
       <CellGroup inset title="基本信息">
-        <Cell title="报价金额" :value="money(quotation.totalAmount ?? quotation.totalAmount)" />
-        <Cell title="有效期至" :value="dateText(quotation.validUntil || quotation.validUntil)" />
+        <Cell title="报价金额" :value="money(quotation.totalAmount)" />
+        <Cell title="有效期至" :value="dateText(quotation.validUntil)" />
         <Cell title="创建人" :value="quotation.creatorName || '-'" />
         <Cell title="备注" :label="quotation.remarks || quotation.remark || '-'" />
       </CellGroup>
@@ -52,25 +52,52 @@
   import { useRoute, useRouter } from 'vue-router'
   import { Button, Cell, CellGroup, Empty, Loading, NavBar, Tag, showConfirmDialog, showToast } from 'vant'
   import { salesApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
   import { extractApiData } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
+  import {
+    canViewSalesPrices,
+    formatMaskedPrice,
+    isMaskedPriceValue
+  } from '@/utils/priceVisibility'
+
+  const tryGetAuthStore = () => {
+    try {
+      return useAuthStore()
+    } catch {
+      return null
+    }
+  }
 
   const route = useRoute()
   const router = useRouter()
+  const authStore = tryGetAuthStore()
+  const canViewPrice = computed(() => canViewSalesPrices(authStore))
+  const canConvertPermission = computed(() =>
+    authStore ? authStore.hasPermission('sales:quotations:update') : false
+  )
   const loading = ref(true)
   const submitting = ref(false)
   const quotation = ref(null)
 
   const items = computed(() => quotation.value?.items || [])
-  const canConvert = computed(() => quotation.value && !['converted', 'cancelled'].includes(quotation.value.status))
+  const canConvert = computed(
+    () =>
+      canConvertPermission.value &&
+      quotation.value &&
+      !['converted', 'cancelled'].includes(quotation.value.status)
+  )
 
-  const money = (value) => {
-    if (value === null || value === undefined || value === '') return '--'
-    const amount = Number(value)
-    return Number.isNaN(amount) ? '--' : `¥${amount.toFixed(2)}`
-  }
+  const money = (value) => formatMaskedPrice(value, canViewPrice.value)
   const lineTotal = (item) => {
-    if (item.total_price !== null && item.total_price !== undefined && item.total_price !== '') return item.total_price
+    if (
+      isMaskedPriceValue(item.totalPrice) ||
+      isMaskedPriceValue(item.amount) ||
+      isMaskedPriceValue(item.unitPrice)
+    ) {
+      return '***'
+    }
+    if (item.totalPrice !== null && item.totalPrice !== undefined && item.totalPrice !== '') return item.totalPrice
     if (item.amount !== null && item.amount !== undefined && item.amount !== '') return item.amount
     if (item.unitPrice === null || item.unitPrice === undefined || item.unitPrice === '') return null
     const unitPrice = Number(item.unitPrice)
@@ -95,8 +122,10 @@
   }
 
   const handleConvert = async () => {
+    if (submitting.value || !canConvert.value) return
     try {
       await showConfirmDialog({ title: '转销售订单', message: '确认将该报价单转为销售订单？' })
+      if (submitting.value) return
       submitting.value = true
       await salesApi.convertQuotationToOrder(route.params.id)
       showToast({ type: 'success', message: '已转为销售订单' })

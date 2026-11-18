@@ -392,7 +392,7 @@ import { voucherStatus, postingMethodLabel, reversalUnavailableReason, isManualV
 import { appendVoucherPrintAudit } from './entries/voucherPrintAudit'
 import { buildVoucherLedgerTarget } from './entries/ledgerNavigation'
 // Vue核心和路由
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, watch } from 'vue';
 import { formatDate } from '@/utils/helpers/dateUtils'
 import { useRoute, useRouter } from 'vue-router';
 
@@ -1298,11 +1298,31 @@ const handleCurrentChange = (page) => {
   loadEntries();
 };
 
+let detailKeydownBound = false;
+const bindDetailKeydown = () => {
+  if (detailKeydownBound || disposed) return;
+  window.addEventListener('keydown', handleDetailKeydown);
+  detailKeydownBound = true;
+};
+const unbindDetailKeydown = () => {
+  if (!detailKeydownBound) return;
+  window.removeEventListener('keydown', handleDetailKeydown);
+  detailKeydownBound = false;
+};
+
 // 页面加载时执行
 onMounted(() => {
   loadPeriods();
   financeStore.loadSettings();
-  window.addEventListener('keydown', handleDetailKeydown);
+  bindDetailKeydown();
+});
+
+onActivated(() => {
+  bindDetailKeydown();
+});
+
+onDeactivated(() => {
+  unbindDetailKeydown();
 });
 
 // 监听fixedType和路由变化，重新加载数据
@@ -1325,7 +1345,7 @@ watch(detailDialogVisible, visible => {
 }, { flush: 'sync' });
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', handleDetailKeydown); disposed = true; listSequence++; detailSequence++; });
+  unbindDetailKeydown(); disposed = true; listSequence++; detailSequence++; });
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(journalRows, journalTable, { getKey: row => String(row.id) })
 const batchActions = createFinanceBatchActions('entries', financeApi, {

@@ -453,7 +453,15 @@ const expenseController = {
    */
   async voidExpensePayment(req, res) {
     try {
-      const { id } = req.params;
+      const id = safeParseId(req.params.id);
+      if (!id) {
+        return ResponseHandler.error(res, '无效的费用ID', 'VALIDATION_ERROR', 400);
+      }
+      if (
+        !(await ScopeGuard.denyUnlessAccess(res, db.pool, req, 'expense', id, '无权作废该费用记录'))
+      ) {
+        return;
+      }
       const body = mapKeysToSnake(req.body || {});
       const result = await expenseModel.voidExpensePayment(id, {
         voided_by: getAuthenticatedUserId(req),
@@ -471,7 +479,15 @@ const expenseController = {
    */
   async cancelExpense(req, res) {
     try {
-      const { id } = req.params;
+      const id = safeParseId(req.params.id);
+      if (!id) {
+        return ResponseHandler.error(res, '无效的费用ID', 'VALIDATION_ERROR', 400);
+      }
+      if (
+        !(await ScopeGuard.denyUnlessAccess(res, db.pool, req, 'expense', id, '无权取消该费用记录'))
+      ) {
+        return;
+      }
       const result = await expenseModel.cancelExpense(id);
       ResponseHandler.success(res, result, '费用已取消');
     } catch (error) {
@@ -489,6 +505,7 @@ const expenseController = {
       const filters = {};
       if (startDate) filters.startDate = startDate;
       if (endDate) filters.endDate = endDate;
+      filters.scopeClause = await ScopeGuard.applyListScope(req, 'expense', { tableAlias: 'e' });
 
       const data = await expenseModel.getExpenseStats(filters);
       ResponseHandler.success(res, data, '获取费用统计成功');

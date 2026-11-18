@@ -149,8 +149,10 @@
 
   // 草稿 → 删除
   const handleDelete = async () => {
+    if (actionLoading.value) return
     try {
       await showConfirmDialog({ title: '删除确认', message: '确定删除该采购申请？此操作不可撤销。' })
+      if (actionLoading.value) return
       actionLoading.value = true
       await purchaseApi.deleteRequisition(route.params.id)
       showToast('已删除')

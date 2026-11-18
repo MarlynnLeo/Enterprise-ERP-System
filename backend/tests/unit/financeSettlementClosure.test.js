@@ -151,8 +151,10 @@ function scenario(kind, { amount = 95, discount = 5, method = '现金', foreignP
           ],
         ];
       if (sql.includes('FROM budgets')) return [[]];
+      if (sql.includes('FROM budget_execution')) return [[]];
       if (sql.includes('FROM gl_entries')) return [[{ id: 850, entry_date: '2026-10-01' }]];
-      if (sql.includes('FROM gl_entry_items')) return [[{ account_id: 1405, department_id: null, recognized_amount: 100 }]];
+      if (sql.includes('FROM gl_entry_items'))
+        return [[{ account_id: 1405, department_id: null, recognized_amount: 100 }]];
       if (sql.includes('FROM gl_periods')) return [[{ id: 10 }]];
       throw new Error(`Unexpected settlement query: ${sql}`);
     }),
@@ -203,20 +205,32 @@ beforeEach(() => jest.clearAllMocks());
 test('AP model gates both standalone and batch-owned transactions on trusted invoice budgets', async () => {
   const Budget = require('../../src/services/business/BudgetControlService');
   const gate = jest.spyOn(Budget, 'checkBudgetAvailability').mockResolvedValue({
-    available: false, budget: { detail_id: 9 }, reason: '预算余额不足',
+    available: false,
+    budget: { detail_id: 9 },
+    reason: '预算余额不足',
   });
   try {
     for (const external of [false, true]) {
       const state = scenario('ap');
       state.data.budget_account_id = 999;
       state.data.department_id = 666;
-      await expect(models.ap.createPayment(state.data, [{ invoice_id: 11, amount: 95, discount_amount: 5 }], external ? state.connection : null)).rejects.toThrow(/预算余额不足/);
-      expect(gate).toHaveBeenLastCalledWith(1405, null, 0, '2026-10-01', state.connection, null, { allowZeroAmount: true });
+      await expect(
+        models.ap.createPayment(
+          state.data,
+          [{ invoice_id: 11, amount: 95, discount_amount: 5 }],
+          external ? state.connection : null
+        )
+      ).rejects.toThrow(/预算余额不足/);
+      expect(gate).toHaveBeenLastCalledWith(1405, null, 0, '2026-10-01', state.connection, null, {
+        allowZeroAmount: true,
+      });
       expect(state.journals).toHaveLength(0);
       expect(financeModel.createEntry).not.toHaveBeenCalled();
       if (!external) expect(state.connection.rollback).toHaveBeenCalled();
     }
-  } finally { gate.mockRestore(); }
+  } finally {
+    gate.mockRestore();
+  }
 });
 
 describe.each(['ar', 'ap'])('%s settlement ledger closure', (kind) => {
@@ -228,7 +242,9 @@ describe.each(['ar', 'ap'])('%s settlement ledger closure', (kind) => {
     const [, items] = financeModel.createEntry.mock.calls[0];
     expect(items.some((item) => item.account_id === 1001)).toBe(true);
     expect(items.some((item) => item.account_id === 1002)).toBe(false);
-    expect(items.every(item => item.settlement_method === '现金' && item.invoice_number === 'INV-11')).toBe(true);
+    expect(
+      items.every((item) => item.settlement_method === '现金' && item.invoice_number === 'INV-11')
+    ).toBe(true);
   });
 
   test.each(['other', '其他', 'invalid-method'])(
@@ -255,7 +271,9 @@ describe.each(['ar', 'ap'])('%s settlement ledger closure', (kind) => {
     ]);
     expect(financeModel.createEntry).toHaveBeenCalledTimes(1);
     const [, items, connection] = financeModel.createEntry.mock.calls[0];
-    expect(items.every(item => item.settlement_method === '现金' && item.invoice_number === 'INV-11')).toBe(true);
+    expect(
+      items.every((item) => item.settlement_method === '现金' && item.invoice_number === 'INV-11')
+    ).toBe(true);
     const partyAccount = kind === 'ar' ? 1122 : 2202;
     expect(items.find((item) => item.account_id === partyAccount)).toEqual(
       expect.objectContaining({

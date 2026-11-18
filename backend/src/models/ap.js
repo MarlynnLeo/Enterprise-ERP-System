@@ -494,21 +494,27 @@ const apModel = {
         if (!amountPolicy.isCreditNote && toCents(invoiceData.total_amount) <= 0) {
           throw new Error('发票金额必须大于0才能确认');
         }
-        // 强制三单匹配时：来源为收货的 AP 须先有 confirmed 匹配单
+        // 强制三单匹配时：来源为收货的 AP 须在事务内核对 confirmed 匹配单且未税金额不超匹配确认额（Fail-closed）
         if (invoiceData.source_type === 'purchase_receipt' && invoiceData.source_id) {
-          try {
-            const ThreeWayMatchService = require('../services/finance/ThreeWayMatchService');
-            if (await ThreeWayMatchService.isMatchRequired()) {
-              const ok = await ThreeWayMatchService.hasConfirmedMatchForReceipt(
-                invoiceData.source_id
+          const ThreeWayMatchService = require('../services/finance/ThreeWayMatchService');
+          if (await ThreeWayMatchService.isMatchRequired()) {
+            const invoiceSubtotalAmount =
+              invoiceData.amount_excluding_tax ??
+              invoiceData.subtotal ??
+              Math.max(
+                0,
+                Number(invoiceData.total_amount || 0) - Number(invoiceData.tax_amount || 0)
               );
-              if (!ok) {
-                throw new Error('已开启三单匹配强制：请先完成并确认 PO-收货-发票匹配，再确认应付');
+            const ok = await ThreeWayMatchService.hasConfirmedMatchForReceipt(
+              invoiceData.source_id,
+              {
+                connection: conn,
+                invoiceSubtotalAmount,
               }
+            );
+            if (!ok) {
+              throw new Error('已开启三单匹配强制：请先完成并确认 PO-收货-发票匹配，再确认应付');
             }
-          } catch (e) {
-            if (e.message && e.message.includes('三单匹配')) throw e;
-            // 表未建时忽略强制
           }
         }
         if (!invoiceData.skip_gl_entry) {
@@ -764,16 +770,18 @@ const apModel = {
           throw new Error('发票金额必须大于0才能确认');
         }
         if (invoice.source_type === 'purchase_receipt' && invoice.source_id) {
-          try {
-            const ThreeWayMatchService = require('../services/finance/ThreeWayMatchService');
-            if (await ThreeWayMatchService.isMatchRequired()) {
-              const ok = await ThreeWayMatchService.hasConfirmedMatchForReceipt(invoice.source_id);
-              if (!ok) {
-                throw new Error('已开启三单匹配强制：请先完成并确认 PO-收货-发票匹配，再确认应付');
-              }
+          const ThreeWayMatchService = require('../services/finance/ThreeWayMatchService');
+          if (await ThreeWayMatchService.isMatchRequired()) {
+            const invoiceSubtotalAmount =
+              invoice.amount_excluding_tax ??
+              Math.max(0, Number(invoice.total_amount || 0) - Number(invoice.tax_amount || 0));
+            const ok = await ThreeWayMatchService.hasConfirmedMatchForReceipt(invoice.source_id, {
+              connection,
+              invoiceSubtotalAmount,
+            });
+            if (!ok) {
+              throw new Error('已开启三单匹配强制：请先完成并确认 PO-收货-发票匹配，再确认应付');
             }
-          } catch (e) {
-            if (e.message && e.message.includes('三单匹配')) throw e;
           }
         }
         await createInvoiceConfirmationEntry(connection, invoice, approverId);
@@ -812,9 +820,15 @@ const apModel = {
       }
 
       if (invoice.status !== status) {
+        const isCancelStatus =
+          status === INVOICE_STATUS.CANCELLED ||
+          status === 'cancelled' ||
+          status === 'void' ||
+          status === '作废';
         await connection.execute(
           `UPDATE ap_invoices
               SET status = ?, updated_by = ?,
+                  balance_amount = ${isCancelStatus ? '0' : 'balance_amount'},
                   approved_by = CASE WHEN ? = ? THEN ? ELSE approved_by END,
                   approved_at = CASE WHEN ? = ? THEN NOW() ELSE approved_at END,
                   updated_at = NOW()
@@ -1064,6 +1078,8 @@ const apModel = {
             approvalNo: paymentData.approval_no || paymentData.approvalNo,
             supplierId: paymentData.supplier_id,
             invoiceIds: (paymentItems || []).map((item) => item.invoice_id),
+            invoices: fx.invoices,
+            paymentItems,
             serverAdminOverride: paymentData.server_admin_override === true,
             connection,
           });
@@ -1170,7 +1186,10 @@ const apModel = {
             ? totalAmountCents - paidAmountCents
             : Math.max(0, totalAmountCents - paidAmountCents)
         );
-        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents);
+        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents, {
+          dueDate: invoice.due_date,
+          asOfDate: paymentData.payment_date,
+        });
 
         await connection.execute(
           'UPDATE ap_invoices SET paid_amount = ?, balance_amount = ?, status = ? WHERE id = ?',
@@ -1752,7 +1771,10 @@ const apModel = {
             ? totalAmountCents - paidAmountCents
             : Math.max(0, totalAmountCents - paidAmountCents)
         );
-        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents);
+        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents, {
+          dueDate: invoice.due_date,
+          asOfDate: reversalDate,
+        });
 
         await connection.execute(
           'UPDATE ap_invoices SET paid_amount = ?, balance_amount = ?, status = ? WHERE id = ?',
@@ -1855,6 +1877,24 @@ const apModel = {
       } catch (err) {
         logger.error(`[作废付款] 冲销GL凭证失败: ${err.message}`);
         throw new Error(`冲销GL凭证失败: ${err.message}`, { cause: err });
+      }
+
+      // 6b. 同步冲回/释放关联预算执行与已用额度（如有）
+      const BudgetControlService = require('../services/business/BudgetControlService');
+      if (typeof BudgetControlService.reverseBudgetControl === 'function') {
+        await BudgetControlService.reverseBudgetControl(
+          {
+            documentType: 'ap_payment',
+            documentId: paymentId,
+            documentNo: payment.payment_number,
+            glEntryId: reversalEntries[0]?.originalEntryId || null,
+            reversalGlEntryId: reversalEntries[0]?.entryId || null,
+            reversalDate,
+            description: `冲销应付付款预算 - 原因: ${voidData.void_reason || ''}`,
+            userId: voidedBy,
+          },
+          connection
+        );
       }
 
       if (payment.payment_method === '现金') {
@@ -1965,13 +2005,15 @@ const apModel = {
       let query = `
         SELECT
           s.id AS supplier_id,
-          s.supplier_name,
+          s.name AS supplier_name,
           COUNT(a.id) AS invoice_count,
-          SUM(a.total_amount) AS total_amount,
-          SUM(a.paid_amount) AS paid_amount,
-          SUM(a.balance_amount) AS balance_amount
+          COALESCE(SUM(a.total_amount), 0) AS total_amount,
+          COALESCE(SUM(a.paid_amount), 0) AS paid_amount,
+          COALESCE(SUM(a.balance_amount), 0) AS balance_amount
         FROM suppliers s
-        LEFT JOIN ap_invoices a ON s.id = a.supplier_id AND a.status != '已取消'
+        LEFT JOIN ap_invoices a
+          ON s.id = a.supplier_id
+         AND a.status IN ('已确认', '部分付款', '已逾期', '已付款')
       `;
 
       const params = [];
@@ -1981,7 +2023,7 @@ const apModel = {
         params.push(supplierId);
       }
 
-      query += ' GROUP BY s.id, s.supplier_name ORDER BY balance_amount DESC';
+      query += ' GROUP BY s.id, s.name ORDER BY balance_amount DESC';
 
       const [results] = await db.pool.execute(query, params);
       return results;
@@ -2002,7 +2044,7 @@ const apModel = {
       let query = `
         SELECT
           s.id AS supplier_id,
-          s.supplier_name,
+          s.name AS supplier_name,
           SUM(CASE WHEN DATEDIFF(?, a.due_date) <= 0 THEN a.balance_amount ELSE 0 END) AS current_amount,
           SUM(CASE WHEN DATEDIFF(?, a.due_date) BETWEEN 1 AND 30 THEN a.balance_amount ELSE 0 END) AS '1_30_days',
           SUM(CASE WHEN DATEDIFF(?, a.due_date) BETWEEN 31 AND 60 THEN a.balance_amount ELSE 0 END) AS '31_60_days',
@@ -2010,7 +2052,10 @@ const apModel = {
           SUM(CASE WHEN DATEDIFF(?, a.due_date) > 90 THEN a.balance_amount ELSE 0 END) AS 'over_90_days',
           SUM(a.balance_amount) AS total_amount
         FROM suppliers s
-        LEFT JOIN ap_invoices a ON s.id = a.supplier_id AND a.status != '已付款' AND a.status != '已取消'
+        LEFT JOIN ap_invoices a
+          ON s.id = a.supplier_id
+         AND a.status IN ('已确认', '部分付款', '已逾期')
+         AND a.balance_amount > 0
       `;
 
       const params = [currentDate, currentDate, currentDate, currentDate, currentDate];
@@ -2020,7 +2065,7 @@ const apModel = {
         params.push(supplierId);
       }
 
-      query += ' GROUP BY s.id, s.supplier_name HAVING total_amount > 0 ORDER BY total_amount DESC';
+      query += ' GROUP BY s.id, s.name HAVING total_amount > 0 ORDER BY total_amount DESC';
 
       const [results] = await db.pool.execute(query, params);
       return results;
@@ -2125,9 +2170,9 @@ const apModel = {
          LEFT JOIN suppliers s ON a.supplier_id = s.id
          WHERE a.due_date < ?
            AND a.balance_amount > 0
-           AND a.status NOT IN ('已付款', '已取消', 'void')
+           AND a.status IN ('已确认', '部分付款', '已逾期')
          ORDER BY a.due_date ASC
-         LIMIT 100`,
+         LIMIT 500`,
         [asOfDate]
       );
 
@@ -2174,7 +2219,7 @@ const apModel = {
         MAX(i.invoice_date) AS lastInvoiceDate
       FROM suppliers s
       LEFT JOIN ap_invoices i ON s.id = i.supplier_id
-        AND i.status IN ('已确认', '部分付款')
+        AND i.status IN ('已确认', '部分付款', '已逾期')
       WHERE s.status = 1 ${whereClause}
       GROUP BY s.id, s.name, s.contact_person, s.contact_phone, currencyCode`,
       params
@@ -2207,32 +2252,36 @@ const apModel = {
 
     const whereSql = where.join(' AND ');
 
+    const baseExpr = (col) =>
+      `ROUND(${col} * CASE WHEN UPPER(COALESCE(NULLIF(TRIM(a.currency_code), ''), 'CNY')) = 'CNY' THEN 1 ELSE COALESCE(a.exchange_rate, 1) END, 2)`;
+
     const [summaryRows] = await db.pool.execute(
       `SELECT
          COUNT(*) AS total_count,
-         COALESCE(SUM(a.total_amount), 0) AS total_amount,
-         COALESCE(SUM(a.paid_amount), 0) AS paid_amount,
-         COALESCE(SUM(a.balance_amount), 0) AS balance_amount,
-         SUM(CASE WHEN a.status = '已付款' OR COALESCE(a.balance_amount, 0) <= 0.005 THEN 1 ELSE 0 END) AS paid_count,
-         COALESCE(SUM(CASE WHEN a.status = '已付款' OR COALESCE(a.balance_amount, 0) <= 0.005 THEN a.total_amount ELSE 0 END), 0) AS paid_total_amount,
+         COUNT(DISTINCT UPPER(COALESCE(NULLIF(TRIM(a.currency_code), ''), 'CNY'))) AS currency_count,
+         COALESCE(SUM(${baseExpr('a.total_amount')}), 0) AS total_amount,
+         COALESCE(SUM(${baseExpr('a.paid_amount')}), 0) AS paid_amount,
+         COALESCE(SUM(${baseExpr('a.balance_amount')}), 0) AS balance_amount,
+         SUM(CASE WHEN a.status = '已付款' OR ABS(COALESCE(a.balance_amount, 0)) <= 0.005 THEN 1 ELSE 0 END) AS paid_count,
+         COALESCE(SUM(CASE WHEN a.status = '已付款' OR ABS(COALESCE(a.balance_amount, 0)) <= 0.005 THEN ${baseExpr('a.total_amount')} ELSE 0 END), 0) AS paid_total_amount,
          SUM(CASE
                WHEN a.status = '部分付款'
-                 OR (COALESCE(a.paid_amount, 0) > 0.005 AND COALESCE(a.balance_amount, 0) > 0.005)
+                 OR (ABS(COALESCE(a.paid_amount, 0)) > 0.005 AND ABS(COALESCE(a.balance_amount, 0)) > 0.005)
              THEN 1 ELSE 0 END) AS partial_count,
          COALESCE(SUM(CASE
                WHEN a.status = '部分付款'
-                 OR (COALESCE(a.paid_amount, 0) > 0.005 AND COALESCE(a.balance_amount, 0) > 0.005)
-             THEN a.balance_amount ELSE 0 END), 0) AS partial_balance,
+                 OR (ABS(COALESCE(a.paid_amount, 0)) > 0.005 AND ABS(COALESCE(a.balance_amount, 0)) > 0.005)
+             THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS partial_balance,
          SUM(CASE
                WHEN a.status IN ('已确认', '已逾期')
-                AND COALESCE(a.paid_amount, 0) <= 0.005
-                AND COALESCE(a.balance_amount, 0) > 0.005
+                AND ABS(COALESCE(a.paid_amount, 0)) <= 0.005
+                AND ABS(COALESCE(a.balance_amount, 0)) > 0.005
              THEN 1 ELSE 0 END) AS unpaid_count,
          COALESCE(SUM(CASE
                WHEN a.status IN ('已确认', '已逾期')
-                AND COALESCE(a.paid_amount, 0) <= 0.005
-                AND COALESCE(a.balance_amount, 0) > 0.005
-             THEN a.balance_amount ELSE 0 END), 0) AS unpaid_balance,
+                AND ABS(COALESCE(a.paid_amount, 0)) <= 0.005
+                AND ABS(COALESCE(a.balance_amount, 0)) > 0.005
+             THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS unpaid_balance,
          SUM(CASE
                WHEN a.status = '已逾期'
                 AND COALESCE(a.balance_amount, 0) > 0.005
@@ -2245,14 +2294,14 @@ const apModel = {
          COALESCE(SUM(CASE
                WHEN a.status = '已逾期'
                 AND COALESCE(a.balance_amount, 0) > 0.005
-             THEN a.balance_amount
+             THEN ${baseExpr('a.balance_amount')}
                WHEN COALESCE(a.balance_amount, 0) > 0.005
                 AND a.due_date IS NOT NULL
                 AND a.due_date < CURDATE()
                 AND a.status NOT IN ('已付款')
-             THEN a.balance_amount ELSE 0 END), 0) AS overdue_balance,
-         SUM(CASE WHEN COALESCE(a.balance_amount, 0) > 0.005 THEN 1 ELSE 0 END) AS open_count,
-         COALESCE(SUM(CASE WHEN COALESCE(a.balance_amount, 0) > 0.005 THEN a.balance_amount ELSE 0 END), 0) AS open_balance
+             THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS overdue_balance,
+         SUM(CASE WHEN ABS(COALESCE(a.balance_amount, 0)) > 0.005 THEN 1 ELSE 0 END) AS open_count,
+         COALESCE(SUM(CASE WHEN ABS(COALESCE(a.balance_amount, 0)) > 0.005 THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS open_balance
        FROM ap_invoices a
        LEFT JOIN suppliers s ON a.supplier_id = s.id
        WHERE ${whereSql}`,
@@ -2262,6 +2311,8 @@ const apModel = {
     const s = summaryRows[0] || {};
     const summary = {
       totalCount: Number(s.total_count || 0),
+      hasMixedCurrencies: Number(s.currency_count || 0) > 1,
+      amountBasis: 'CNY',
       totalAmount: Number(s.total_amount || 0),
       paidAmount: Number(s.paid_amount || 0),
       balanceAmount: Number(s.balance_amount || 0),
@@ -2282,17 +2333,17 @@ const apModel = {
     const key = String(settlementKey || 'open').toLowerCase();
 
     if (key === 'paid') {
-      detailWhere.push("(a.status = '已付款' OR COALESCE(a.balance_amount, 0) <= 0.005)");
+      detailWhere.push("(a.status = '已付款' OR ABS(COALESCE(a.balance_amount, 0)) <= 0.005)");
     } else if (key === 'partial') {
       detailWhere.push(`(
         a.status = '部分付款'
-        OR (COALESCE(a.paid_amount, 0) > 0.005 AND COALESCE(a.balance_amount, 0) > 0.005)
+        OR (ABS(COALESCE(a.paid_amount, 0)) > 0.005 AND ABS(COALESCE(a.balance_amount, 0)) > 0.005)
       )`);
     } else if (key === 'unpaid') {
       detailWhere.push(`(
         a.status IN ('已确认', '已逾期')
-        AND COALESCE(a.paid_amount, 0) <= 0.005
-        AND COALESCE(a.balance_amount, 0) > 0.005
+        AND ABS(COALESCE(a.paid_amount, 0)) <= 0.005
+        AND ABS(COALESCE(a.balance_amount, 0)) > 0.005
       )`);
     } else if (key === 'overdue') {
       detailWhere.push(`(
@@ -2305,7 +2356,7 @@ const apModel = {
         )
       )`);
     } else if (key === 'open') {
-      detailWhere.push('COALESCE(a.balance_amount, 0) > 0.005');
+      detailWhere.push('ABS(COALESCE(a.balance_amount, 0)) > 0.005');
     }
 
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);

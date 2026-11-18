@@ -1,8 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import CutePetCopilotTrigger from '@/components/common/CutePetCopilotTrigger.vue';
 import CutePetAvatar from '@/components/common/CutePetAvatar.vue';
-import { setStoredPetId } from '@/utils/cutePets';
+import { setStoredPetId, setStoredPetMode } from '@/utils/cutePets';
 
 describe('CutePetAvatar Component', () => {
   test('renders dynamic pet sprite avatar with correct default properties', () => {
@@ -31,26 +31,48 @@ describe('CutePetAvatar Component', () => {
 });
 
 describe('CutePetCopilotTrigger Component', () => {
-  test('renders animated desktop pet sprite stage and bubble', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  test('defaults to quiet capsule mode without obscuring pagination', async () => {
+    const wrapper = mount(CutePetCopilotTrigger, {
+      props: { isOpen: false, isThinking: false }
+    });
+
+    expect(wrapper.classes()).toContain('is-capsule');
+    expect(wrapper.find('.copilot-capsule-btn').exists()).toBe(true);
+    expect(wrapper.find('.pet-sprite-stage').exists()).toBe(false);
+    expect(wrapper.find('.badge-text').text()).toBe('AI 助手');
+
+    await wrapper.trigger('click');
+    expect(wrapper.emitted('click')).toHaveLength(1);
+
+    await wrapper.setProps({ isThinking: true });
+    expect(wrapper.find('.badge-text').text()).toBe('思考中...');
+  });
+
+  test('renders animated desktop pet sprite stage when pet mode is selected', async () => {
+    setStoredPetMode('pet');
     const wrapper = mount(CutePetCopilotTrigger, {
       props: { isOpen: false, isThinking: false }
     });
 
     expect(wrapper.exists()).toBe(true);
-    expect(wrapper.find('.cute-pet-copilot-trigger').exists()).toBe(true);
+    expect(wrapper.classes()).toContain('is-pet');
     expect(wrapper.find('.pet-speech-bubble').exists()).toBe(true);
     expect(wrapper.find('.pet-pulse-halo').exists()).toBe(true);
     expect(wrapper.find('.pet-ground-shadow').exists()).toBe(true);
     expect(wrapper.find('.pet-pod-button').exists()).toBe(true);
     expect(wrapper.find('.pet-pod-badge').exists()).toBe(true);
 
-    // 默认处于 idle 序列帧状态
     const stage = wrapper.find('.pet-sprite-stage');
     expect(stage.exists()).toBe(true);
     expect(stage.classes()).toContain('state-idle');
   });
 
-  test('emits click event and enters jumping state when pet is clicked', async () => {
+  test('emits click event and enters jumping state when pet is clicked in pet mode', async () => {
+    setStoredPetMode('pet');
     const wrapper = mount(CutePetCopilotTrigger);
     await wrapper.trigger('click');
 
@@ -69,7 +91,8 @@ describe('CutePetCopilotTrigger Component', () => {
     expect(wrapper.classes()).not.toContain('is-open');
   });
 
-  test('reflects isThinking state with working animation and thinking text', async () => {
+  test('reflects isThinking state with working animation and thinking text in pet mode', async () => {
+    setStoredPetMode('pet');
     const wrapper = mount(CutePetCopilotTrigger, {
       props: { isThinking: true }
     });
@@ -80,36 +103,42 @@ describe('CutePetCopilotTrigger Component', () => {
     expect(wrapper.find('.pet-speech-bubble').text()).toContain('正在全力分析');
   });
 
-  test('switches to waving state on hover and reacts to personal settings pet switch', async () => {
+  test('switches between capsule mode and desktop pet via personal settings', async () => {
     const wrapper = mount(CutePetCopilotTrigger);
+    expect(wrapper.classes()).toContain('is-capsule');
 
-    // 悬停进入 waving 挥爪招手状态
+    setStoredPetId('hachiware');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('pet-change')).toBeTruthy();
+    expect(wrapper.classes()).toContain('is-pet');
+    expect(wrapper.classes()).toContain('pet-theme-hachiware');
+
     await wrapper.trigger('mouseenter');
     expect(wrapper.classes()).toContain('is-hovered');
     expect(wrapper.find('.pet-sprite-stage').classes()).toContain('state-waving');
 
-    // 移出鼠标恢复 idle
     await wrapper.trigger('mouseleave');
     expect(wrapper.classes()).not.toContain('is-hovered');
     expect(wrapper.find('.pet-sprite-stage').classes()).toContain('state-idle');
 
-    // 通过右上角个人设置菜单切换桌宠形象 (setStoredPetId)
-    setStoredPetId('hachiware');
-    await wrapper.vm.$nextTick();
-    expect(wrapper.emitted('pet-change')).toBeTruthy();
-    expect(wrapper.classes()).toContain('pet-theme-hachiware');
-
-    // 关闭气泡
     const closeBtn = wrapper.find('.bubble-close-btn');
     await closeBtn.trigger('click');
     expect(wrapper.find('.pet-speech-bubble').exists()).toBe(false);
+
+    setStoredPetMode('capsule');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.classes()).toContain('is-capsule');
   });
 });
 
 describe('desktop pet modal interaction', () => {
-  afterEach(() => document.body.classList.remove('el-popup-parent--hidden'));
+  afterEach(() => {
+    document.body.classList.remove('el-popup-parent--hidden');
+    localStorage.clear();
+  });
 
-  test('hides for business modals and resumes the same pet after the last modal closes', async () => {
+  test('hides for business modals and resumes the same assistant after the last modal closes', async () => {
+    setStoredPetMode('pet');
     const wrapper = mount(CutePetCopilotTrigger, { attachTo: document.body });
     const identity = wrapper.vm.$.uid;
     document.body.classList.add('el-popup-parent--hidden');

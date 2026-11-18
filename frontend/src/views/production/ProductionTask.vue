@@ -144,8 +144,8 @@
         </el-table-column>
         <el-table-column label="发料时间" width="110" show-overflow-tooltip>
           <template #default="scope">
-            <span v-if="scope.row.actualStartTime">
-              {{ dayjs(scope.row.actualStartTime).format('YYYY-MM-DD') }}
+            <span v-if="scope.row.materialIssuedAt || scope.row.actualStartTime">
+              {{ dayjs(scope.row.materialIssuedAt || scope.row.actualStartTime).format('YYYY-MM-DD') }}
             </span>
             <span v-else class="text-secondary">未发料</span>
           </template>
