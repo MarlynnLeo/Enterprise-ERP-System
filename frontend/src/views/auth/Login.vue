@@ -11,7 +11,7 @@
 
       <div class="panel-copy">
         <p class="eyebrow">制造与供应链协同系统</p>
-        <h1>从销售接单到业财核算的全链路工作台</h1>
+        <h1>从销售接单到业财核算<br />全链路制造协同工作台</h1>
         <p>统一连接销售、采购、主生产计划、工序报工、过程质检、批次仓储与财务凭证，单据流转全程留痕可追溯。</p>
       </div>
 
@@ -322,9 +322,9 @@ async function completeLogin() {
 .panel-copy h1 {
   margin: 0;
   color: var(--color-text-primary, #0f172a);
-  font-size: 36px;
+  font-size: 32px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.28;
   letter-spacing: -0.02em;
 }
 
