@@ -820,9 +820,15 @@ const apModel = {
       }
 
       if (invoice.status !== status) {
+        const isCancelStatus =
+          status === INVOICE_STATUS.CANCELLED ||
+          status === 'cancelled' ||
+          status === 'void' ||
+          status === '作废';
         await connection.execute(
           `UPDATE ap_invoices
               SET status = ?, updated_by = ?,
+                  balance_amount = ${isCancelStatus ? '0' : 'balance_amount'},
                   approved_by = CASE WHEN ? = ? THEN ? ELSE approved_by END,
                   approved_at = CASE WHEN ? = ? THEN NOW() ELSE approved_at END,
                   updated_at = NOW()
@@ -1180,7 +1186,10 @@ const apModel = {
             ? totalAmountCents - paidAmountCents
             : Math.max(0, totalAmountCents - paidAmountCents)
         );
-        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents);
+        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents, {
+          dueDate: invoice.due_date,
+          asOfDate: paymentData.payment_date,
+        });
 
         await connection.execute(
           'UPDATE ap_invoices SET paid_amount = ?, balance_amount = ?, status = ? WHERE id = ?',
@@ -1762,7 +1771,10 @@ const apModel = {
             ? totalAmountCents - paidAmountCents
             : Math.max(0, totalAmountCents - paidAmountCents)
         );
-        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents);
+        const newStatus = invoiceStatusAfterSettlement(paidAmountCents, totalAmountCents, {
+          dueDate: invoice.due_date,
+          asOfDate: reversalDate,
+        });
 
         await connection.execute(
           'UPDATE ap_invoices SET paid_amount = ?, balance_amount = ?, status = ? WHERE id = ?',
@@ -2158,9 +2170,9 @@ const apModel = {
          LEFT JOIN suppliers s ON a.supplier_id = s.id
          WHERE a.due_date < ?
            AND a.balance_amount > 0
-           AND a.status NOT IN ('已付款', '已取消', 'void')
+           AND a.status IN ('已确认', '部分付款', '已逾期')
          ORDER BY a.due_date ASC
-         LIMIT 100`,
+         LIMIT 500`,
         [asOfDate]
       );
 
@@ -2207,7 +2219,7 @@ const apModel = {
         MAX(i.invoice_date) AS lastInvoiceDate
       FROM suppliers s
       LEFT JOIN ap_invoices i ON s.id = i.supplier_id
-        AND i.status IN ('已确认', '部分付款')
+        AND i.status IN ('已确认', '部分付款', '已逾期')
       WHERE s.status = 1 ${whereClause}
       GROUP BY s.id, s.name, s.contact_person, s.contact_phone, currencyCode`,
       params
@@ -2240,32 +2252,36 @@ const apModel = {
 
     const whereSql = where.join(' AND ');
 
+    const baseExpr = (col) =>
+      `ROUND(${col} * CASE WHEN UPPER(COALESCE(NULLIF(TRIM(a.currency_code), ''), 'CNY')) = 'CNY' THEN 1 ELSE COALESCE(a.exchange_rate, 1) END, 2)`;
+
     const [summaryRows] = await db.pool.execute(
       `SELECT
          COUNT(*) AS total_count,
-         COALESCE(SUM(a.total_amount), 0) AS total_amount,
-         COALESCE(SUM(a.paid_amount), 0) AS paid_amount,
-         COALESCE(SUM(a.balance_amount), 0) AS balance_amount,
-         SUM(CASE WHEN a.status = '已付款' OR COALESCE(a.balance_amount, 0) <= 0.005 THEN 1 ELSE 0 END) AS paid_count,
-         COALESCE(SUM(CASE WHEN a.status = '已付款' OR COALESCE(a.balance_amount, 0) <= 0.005 THEN a.total_amount ELSE 0 END), 0) AS paid_total_amount,
+         COUNT(DISTINCT UPPER(COALESCE(NULLIF(TRIM(a.currency_code), ''), 'CNY'))) AS currency_count,
+         COALESCE(SUM(${baseExpr('a.total_amount')}), 0) AS total_amount,
+         COALESCE(SUM(${baseExpr('a.paid_amount')}), 0) AS paid_amount,
+         COALESCE(SUM(${baseExpr('a.balance_amount')}), 0) AS balance_amount,
+         SUM(CASE WHEN a.status = '已付款' OR ABS(COALESCE(a.balance_amount, 0)) <= 0.005 THEN 1 ELSE 0 END) AS paid_count,
+         COALESCE(SUM(CASE WHEN a.status = '已付款' OR ABS(COALESCE(a.balance_amount, 0)) <= 0.005 THEN ${baseExpr('a.total_amount')} ELSE 0 END), 0) AS paid_total_amount,
          SUM(CASE
                WHEN a.status = '部分付款'
-                 OR (COALESCE(a.paid_amount, 0) > 0.005 AND COALESCE(a.balance_amount, 0) > 0.005)
+                 OR (ABS(COALESCE(a.paid_amount, 0)) > 0.005 AND ABS(COALESCE(a.balance_amount, 0)) > 0.005)
              THEN 1 ELSE 0 END) AS partial_count,
          COALESCE(SUM(CASE
                WHEN a.status = '部分付款'
-                 OR (COALESCE(a.paid_amount, 0) > 0.005 AND COALESCE(a.balance_amount, 0) > 0.005)
-             THEN a.balance_amount ELSE 0 END), 0) AS partial_balance,
+                 OR (ABS(COALESCE(a.paid_amount, 0)) > 0.005 AND ABS(COALESCE(a.balance_amount, 0)) > 0.005)
+             THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS partial_balance,
          SUM(CASE
                WHEN a.status IN ('已确认', '已逾期')
-                AND COALESCE(a.paid_amount, 0) <= 0.005
-                AND COALESCE(a.balance_amount, 0) > 0.005
+                AND ABS(COALESCE(a.paid_amount, 0)) <= 0.005
+                AND ABS(COALESCE(a.balance_amount, 0)) > 0.005
              THEN 1 ELSE 0 END) AS unpaid_count,
          COALESCE(SUM(CASE
                WHEN a.status IN ('已确认', '已逾期')
-                AND COALESCE(a.paid_amount, 0) <= 0.005
-                AND COALESCE(a.balance_amount, 0) > 0.005
-             THEN a.balance_amount ELSE 0 END), 0) AS unpaid_balance,
+                AND ABS(COALESCE(a.paid_amount, 0)) <= 0.005
+                AND ABS(COALESCE(a.balance_amount, 0)) > 0.005
+             THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS unpaid_balance,
          SUM(CASE
                WHEN a.status = '已逾期'
                 AND COALESCE(a.balance_amount, 0) > 0.005
@@ -2278,14 +2294,14 @@ const apModel = {
          COALESCE(SUM(CASE
                WHEN a.status = '已逾期'
                 AND COALESCE(a.balance_amount, 0) > 0.005
-             THEN a.balance_amount
+             THEN ${baseExpr('a.balance_amount')}
                WHEN COALESCE(a.balance_amount, 0) > 0.005
                 AND a.due_date IS NOT NULL
                 AND a.due_date < CURDATE()
                 AND a.status NOT IN ('已付款')
-             THEN a.balance_amount ELSE 0 END), 0) AS overdue_balance,
-         SUM(CASE WHEN COALESCE(a.balance_amount, 0) > 0.005 THEN 1 ELSE 0 END) AS open_count,
-         COALESCE(SUM(CASE WHEN COALESCE(a.balance_amount, 0) > 0.005 THEN a.balance_amount ELSE 0 END), 0) AS open_balance
+             THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS overdue_balance,
+         SUM(CASE WHEN ABS(COALESCE(a.balance_amount, 0)) > 0.005 THEN 1 ELSE 0 END) AS open_count,
+         COALESCE(SUM(CASE WHEN ABS(COALESCE(a.balance_amount, 0)) > 0.005 THEN ${baseExpr('a.balance_amount')} ELSE 0 END), 0) AS open_balance
        FROM ap_invoices a
        LEFT JOIN suppliers s ON a.supplier_id = s.id
        WHERE ${whereSql}`,
@@ -2295,6 +2311,8 @@ const apModel = {
     const s = summaryRows[0] || {};
     const summary = {
       totalCount: Number(s.total_count || 0),
+      hasMixedCurrencies: Number(s.currency_count || 0) > 1,
+      amountBasis: 'CNY',
       totalAmount: Number(s.total_amount || 0),
       paidAmount: Number(s.paid_amount || 0),
       balanceAmount: Number(s.balance_amount || 0),
@@ -2315,17 +2333,17 @@ const apModel = {
     const key = String(settlementKey || 'open').toLowerCase();
 
     if (key === 'paid') {
-      detailWhere.push("(a.status = '已付款' OR COALESCE(a.balance_amount, 0) <= 0.005)");
+      detailWhere.push("(a.status = '已付款' OR ABS(COALESCE(a.balance_amount, 0)) <= 0.005)");
     } else if (key === 'partial') {
       detailWhere.push(`(
         a.status = '部分付款'
-        OR (COALESCE(a.paid_amount, 0) > 0.005 AND COALESCE(a.balance_amount, 0) > 0.005)
+        OR (ABS(COALESCE(a.paid_amount, 0)) > 0.005 AND ABS(COALESCE(a.balance_amount, 0)) > 0.005)
       )`);
     } else if (key === 'unpaid') {
       detailWhere.push(`(
         a.status IN ('已确认', '已逾期')
-        AND COALESCE(a.paid_amount, 0) <= 0.005
-        AND COALESCE(a.balance_amount, 0) > 0.005
+        AND ABS(COALESCE(a.paid_amount, 0)) <= 0.005
+        AND ABS(COALESCE(a.balance_amount, 0)) > 0.005
       )`);
     } else if (key === 'overdue') {
       detailWhere.push(`(
@@ -2338,7 +2356,7 @@ const apModel = {
         )
       )`);
     } else if (key === 'open') {
-      detailWhere.push('COALESCE(a.balance_amount, 0) > 0.005');
+      detailWhere.push('ABS(COALESCE(a.balance_amount, 0)) > 0.005');
     }
 
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);

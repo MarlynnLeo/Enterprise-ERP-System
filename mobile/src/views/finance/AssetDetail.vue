@@ -59,7 +59,7 @@
           </div>
           <div class="info-item">
             <span class="info-label">资产类别</span>
-            <span class="info-value">{{ asset.categoryName || asset.category || '—' }}</span>
+            <span class="info-value">{{ asset.categoryName || asset.assetType || asset.category || '—' }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">使用部门</span>

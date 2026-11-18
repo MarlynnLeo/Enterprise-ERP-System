@@ -3,6 +3,7 @@ const pool = db.pool;
 const { logger } = require('../../../utils/logger');
 const { resolveActorUserId } = require('../../../utils/userUtils');
 const { attendanceRuleValue } = require('./attendanceRuleInput');
+const { getMonthRange } = require('../../../utils/dateOnly');
 
 class SalaryService {
   static resolveSalaryDebitAccountMapping(salary = {}) {
@@ -190,6 +191,25 @@ class SalaryService {
     try {
       await connection.beginTransaction();
 
+      // 0a. 校验所属会计期间是否已结账或已锁定
+      try {
+        const [closedPeriods] = await connection.query(
+          `SELECT period_name, is_closed, is_locked
+           FROM gl_periods
+           WHERE period_name = ?
+             AND (COALESCE(is_closed, 0) = 1 OR COALESCE(is_locked, 0) = 1)
+           LIMIT 1`,
+          [period]
+        );
+        if (Array.isArray(closedPeriods) && closedPeriods.length > 0) {
+          const err = new Error(`会计期间 ${period} 已结账或已锁定，不能重新核算工资`);
+          err.statusCode = 400;
+          throw err;
+        }
+      } catch (periodErr) {
+        if (periodErr.statusCode === 400) throw periodErr;
+      }
+
       // 0. 加载考勤规则配置
       const [rulesRows] = await connection.query(
         'SELECT rule_key, rule_value FROM hr_attendance_rules'
@@ -240,20 +260,19 @@ class SalaryService {
         throw new Error('未找到该月相关的考勤基础数据，请先录入/确认考勤表。');
       }
 
-      // 2. 清理当月未审批的旧账单（防止重复累加，幂等性）
-      // [修复 B3] 删除所有非 approved 的记录，而非只删 draft
+      // 2. 清理当月未审批/未发放的旧账单（防止重复累加，幂等性，严禁删除已确认 approved 或已发放 paid 工资单）
       await connection.query(
         `
         DELETE FROM hr_salary_records
-        WHERE period = ? AND status != 'approved'
+        WHERE period = ? AND status NOT IN ('approved', 'paid')
       `,
         [period]
       );
 
-      // 获取已确认的员工ID列表（跳过已 approved 的工资单）
+      // 获取已确认或已发放的员工ID列表（跳过已 approved / paid 的工资单）
       const [approvedRows] = await connection.query(
-        'SELECT employee_id FROM hr_salary_records WHERE period = ? AND status = ?',
-        [period, 'approved']
+        "SELECT employee_id FROM hr_salary_records WHERE period = ? AND status IN ('approved', 'paid')",
+        [period]
       );
       const approvedEmpIds = new Set(approvedRows.map((r) => r.employee_id));
 
@@ -540,14 +559,17 @@ class SalaryService {
 
       const entryDate =
         salary.period && /^\d{4}-\d{2}$/.test(salary.period)
-          ? `${salary.period}-28`
+          ? getMonthRange(salary.period).end
           : currentDateString();
 
       const GLService = require('../../finance/GLService');
       let resolvedPeriodId = null;
       try {
         resolvedPeriodId = await GLService.getPeriodIdByDate(entryDate);
-      } catch {
+      } catch (periodError) {
+        if (/(已结账|已关闭|已锁定|年度结转|closed|locked)/i.test(periodError?.message || '')) {
+          throw periodError;
+        }
         resolvedPeriodId = null;
       }
 
@@ -635,6 +657,81 @@ class SalaryService {
         salaryIds: drafts.map((row) => row.id),
       });
       return { count: results.length, results };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  /**
+   * 反确认工资单并红冲计提凭证（仅允许未发放 approved 状态且所在期间未结账）
+   */
+  static async unconfirmSalary(salaryId, userId = null, reason = '') {
+    const connection = await pool.getConnection();
+    const financeModel = require('../../../models/finance');
+    const { currentDateString } = require('../../../utils/dateUtils');
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.execute(
+        'SELECT id, employee_id, period, status, gl_entry_id FROM hr_salary_records WHERE id = ? FOR UPDATE',
+        [salaryId]
+      );
+      if (rows.length === 0) {
+        throw new Error('工资单不存在');
+      }
+      const salary = rows[0];
+      if (salary.status === 'paid') {
+        throw new Error('已发放的工资单不能反确认');
+      }
+      if (salary.status !== 'approved') {
+        throw new Error('仅已确认状态的工资单可以执行反确认');
+      }
+
+      const actorId = await resolveActorUserId(connection, userId);
+      let reversalEntryId = null;
+      if (salary.gl_entry_id) {
+        const [entries] = await connection.execute(
+          'SELECT id, entry_date, transaction_type, is_reversed FROM gl_entries WHERE id = ? FOR UPDATE',
+          [salary.gl_entry_id]
+        );
+        const entry = entries[0];
+        if (entry && entry.transaction_type !== 'PRODUCTION_LABOR' && Number(entry.is_reversed) !== 1) {
+          const reversalDate =
+            salary.period && /^\d{4}-\d{2}$/.test(salary.period)
+              ? getMonthRange(salary.period).end
+              : currentDateString();
+          reversalEntryId = await financeModel.reverseEntry(
+            entry.id,
+            {
+              entry_date: reversalDate,
+              posting_date: reversalDate,
+              description: `反确认冲销工资计提 ${salary.period || ''} #${salary.id}${reason ? ': ' + reason : ''}`,
+              created_by: actorId,
+            },
+            connection
+          );
+        }
+      }
+
+      await connection.execute(
+        `UPDATE hr_salary_records
+            SET status = 'draft',
+                gl_entry_id = NULL,
+                approved_by = NULL,
+                approved_at = NULL,
+                updated_at = NOW()
+          WHERE id = ? AND status = 'approved'`,
+        [salaryId]
+      );
+
+      await connection.commit();
+      return {
+        salaryId: Number(salaryId),
+        status: 'draft',
+        reversalEntryId,
+      };
     } catch (error) {
       await connection.rollback();
       throw error;

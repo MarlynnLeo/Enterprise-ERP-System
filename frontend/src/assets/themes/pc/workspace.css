@@ -109,8 +109,8 @@
   --erp-table-fixed-current-bg: #EFF6FF;
   --erp-table-fixed-striped-bg: #FAFCFF;
   --theme-dialog-radius: var(--radius-lg);
-  --theme-dialog-header-bg: var(--color-bg-base);
-  --theme-dialog-footer-bg: #F8FAFC;
+  --theme-dialog-header-bg: transparent;
+  --theme-dialog-footer-bg: transparent;
   --theme-dialog-shadow: none;
 
   --theme-feature-card-bg: var(--color-bg-base);
@@ -980,6 +980,7 @@
 :root[data-theme="workspace"] .el-dialog .el-dialog__header {
   padding: 16px 48px 16px 20px !important;
   border-bottom: 1px solid var(--color-border-light);
+  background: transparent !important;
 }
 :root[data-theme="workspace"] .el-dialog .el-dialog__title {
   font-size: var(--font-size-lg);
@@ -998,7 +999,7 @@
 :root[data-theme="workspace"] .el-dialog .el-dialog__footer {
   padding: 12px 20px !important;
   border-top: 1px solid var(--color-border-light);
-  background: var(--color-bg-light);
+  background: transparent !important;
 }
 :root[data-theme="workspace"] .el-dialog .el-form-item { margin-bottom: 16px; }
 /* 提示参与字段布局，放大字号或换行时会自动留出空间，不覆盖下一字段。 */

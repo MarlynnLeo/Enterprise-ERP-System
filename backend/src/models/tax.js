@@ -151,14 +151,21 @@ const taxModel = {
       if (!['未认证', '已认证'].includes(status)) {
         throw validationError('新建税票只能为未认证或已认证状态，抵扣须通过抵扣操作');
       }
-      validateBusinessDate(invoice_date, '开票日期');
+      const normalizedInvoiceDate = validateBusinessDate(invoice_date, '开票日期');
       const normalizedAmounts = validateTaxInvoiceAmounts(invoiceData);
+      let certificationDate = null;
       if (status === '已认证') {
+        certificationDate = invoiceData.certification_date
+          ? validateBusinessDate(invoiceData.certification_date, '认证日期')
+          : normalizedInvoiceDate;
+        if (certificationDate < normalizedInvoiceDate) {
+          throw validationError('认证日期不能早于开票日期');
+        }
         const TaxPeriodGuard = require('../services/finance/TaxPeriodGuard');
         await TaxPeriodGuard.lock(conn);
-        await TaxPeriodGuard.assertMutable(conn, [invoice_date]);
+        await TaxPeriodGuard.assertMutable(conn, [normalizedInvoiceDate, certificationDate]);
         await require('../services/business/TaxAccountingService').getCurrentPeriodId(
-          invoice_date,
+          normalizedInvoiceDate,
           conn
         );
       }
@@ -169,14 +176,14 @@ const taxModel = {
           invoice_type, invoice_number, invoice_code, invoice_date,
           supplier_id, customer_id, supplier_or_customer_name, supplier_tax_number,
           amount_excluding_tax, tax_rate, tax_amount, total_amount,
-          status, related_document_type, related_document_id, remark, created_by, original_tax_invoice_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          status, certification_date, related_document_type, related_document_id, remark, created_by, original_tax_invoice_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
         [
           invoice_type,
           invoice_number,
           invoice_code ?? null,
-          invoice_date,
+          normalizedInvoiceDate,
           supplier_id ?? null,
           customer_id ?? null,
           supplier_or_customer_name ?? null,
@@ -186,6 +193,7 @@ const taxModel = {
           normalizedAmounts.tax_amount,
           normalizedAmounts.total_amount,
           status,
+          certificationDate,
           related_document_type ?? null,
           related_document_id ?? null,
           remark ?? null,
@@ -301,7 +309,7 @@ const taxModel = {
       }
 
       // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
-      const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 100);
+      const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
       const offsetNum = Math.max(parseInt(offset, 10) || 0, 0);
       // 汇总仅依赖税票主表；展示用关联不参与数量或税额计算。
       const [[summary]] = await db.pool.execute(
@@ -565,7 +573,7 @@ const taxModel = {
       }
 
       // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
-      const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 100);
+      const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
       const offsetNum = Math.max(parseInt(offset, 10) || 0, 0);
       const [[summary]] = await db.pool.execute(
         `SELECT COUNT(*) AS total ${query.slice(query.indexOf('FROM tax_returns tr'))}`,
@@ -634,10 +642,10 @@ const taxModel = {
         [id]
       );
       if (rows.length === 0) {
-        throw new Error('Tax return does not exist');
+        throw new Error('税务申报不存在');
       }
       if (rows[0].status !== '草稿') {
-        throw new Error('Only draft tax returns can be deleted');
+        throw new Error('只能删除草稿状态的申报');
       }
 
       const [result] = await connection.execute(

@@ -299,7 +299,7 @@ const handleClose = () => {
 :deep(.account-aux-fixed-dialog) .el-dialog__header {
   padding: 12px 20px !important;
   border-bottom: 1px solid var(--color-border-base, #dcdfe6) !important;
-  background: var(--color-bg-section, #f8fafc) !important;
+  background: transparent !important;
   flex-shrink: 0 !important;
 }
 

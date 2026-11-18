@@ -589,8 +589,8 @@
   --theme-dialog-border: var(--color-border-base);
   --theme-dialog-radius: var(--radius-lg);
   --theme-dialog-shadow: var(--shadow-lg);
-  --theme-dialog-header-bg: linear-gradient(135deg, var(--color-bg-hover), var(--color-bg-base));
-  --theme-dialog-footer-bg: var(--color-bg-section);
+  --theme-dialog-header-bg: transparent;
+  --theme-dialog-footer-bg: transparent;
 
   --theme-feature-card-bg: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark-2, var(--color-primary)) 100%);
   --theme-feature-card-color: var(--color-on-primary);
@@ -923,14 +923,20 @@
 
 [data-theme] .el-dialog .el-dialog__header,
 [data-theme] .el-dialog__header {
-  background: var(--theme-dialog-header-bg) !important;
+  background: var(--theme-dialog-header-bg, transparent) !important;
   border-bottom: 1px solid var(--color-border-lighter) !important;
 }
 
 [data-theme] .el-dialog .el-dialog__footer,
 [data-theme] .el-dialog__footer {
-  background: var(--theme-dialog-footer-bg) !important;
+  background: var(--theme-dialog-footer-bg, transparent) !important;
   border-top: 1px solid var(--color-border-lighter) !important;
+}
+
+[data-theme] .el-dialog.app-dialog--view .el-dialog__header,
+[data-theme] .el-dialog.app-dialog--view .el-dialog__footer {
+  background: transparent !important;
+  background-color: transparent !important;
 }
 
 [data-theme] .el-table__empty-block,

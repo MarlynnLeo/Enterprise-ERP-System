@@ -114,6 +114,7 @@
             <el-option label="负债" value="负债" />
             <el-option label="所有者权益" value="所有者权益" />
             <el-option label="权益" value="权益" />
+            <el-option label="成本" value="成本" />
             <el-option label="收入" value="收入" />
             <el-option label="费用" value="费用" />
           </el-select>
@@ -299,17 +300,17 @@ const handleResetSearch = () => {
 
 // 计算借方合计（基于全量数据）
 const totalDebit = computed(() => {
-  return accountList.value.reduce((sum, acc) => sum + getOpeningDebit(acc), 0)
+  return Math.round(accountList.value.reduce((sum, acc) => sum + getOpeningDebit(acc), 0) * 100) / 100
 })
 
 // 计算贷方合计（基于全量数据）
 const totalCredit = computed(() => {
-  return accountList.value.reduce((sum, acc) => sum + getOpeningCredit(acc), 0)
+  return Math.round(accountList.value.reduce((sum, acc) => sum + getOpeningCredit(acc), 0) * 100) / 100
 })
 
 // 判断是否平衡（基于全量数据）
 const isBalanced = computed(() => {
-  return Math.abs(totalDebit.value - totalCredit.value) < 0.01
+  return Math.round(totalDebit.value * 100) === Math.round(totalCredit.value * 100)
 })
 
 const hasImportedOpening = computed(() =>
@@ -325,7 +326,9 @@ const getAccountTypeTag = (type) => {
   const typeMap = {
     '资产': 'primary',
     '负债': 'warning',
+    '所有者权益': 'success',
     '权益': 'success',
+    '成本': 'warning',
     '收入': 'info',
     '费用': 'danger'
   }

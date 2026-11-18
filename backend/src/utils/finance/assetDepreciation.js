@@ -69,7 +69,10 @@ function calculateDepreciationSnapshot(asset, depreciationMonthStart, alreadySub
         usedMonths
       );
     } else {
-      depreciationAmount = (originalValue - residualValue) / usefulLifeMonths;
+      depreciationAmount =
+        usedMonths === usefulLifeMonths - 1
+          ? netValueBefore - residualValue
+          : (originalValue - residualValue) / usefulLifeMonths;
     }
     depreciationAmount = Math.min(Math.max(depreciationAmount, 0), netValueBefore - residualValue);
   }

@@ -10,6 +10,9 @@ const { logger } = require('../../../utils/logger');
 const CodeGeneratorService = require('../../../services/business/CodeGeneratorService');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const { isValidDateOnly } = require('../../../utils/dateOnly');
+const { currentDateString } = require('../../../models/finance/helpers');
+const PaymentApprovalGuard = require('../../../services/finance/PaymentApprovalGuard');
 const {
   SETTLEMENT_ELIGIBLE_STATUSES,
   parseSettlementLine,
@@ -45,6 +48,19 @@ const batchPayments = async (req, res) => {
     )
       return;
 
+    const normalizedPaymentDate =
+      paymentDate === undefined || paymentDate === null || paymentDate === ''
+        ? currentDateString()
+        : String(paymentDate).slice(0, 10);
+    if (!isValidDateOnly(normalizedPaymentDate)) {
+      return ResponseHandler.error(
+        res,
+        '请提供有效的付款日期（YYYY-MM-DD）',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
     const batchNumber = await CodeGeneratorService.nextCode('ap_payment_batch');
     const results = [];
     const errors = [];
@@ -54,9 +70,43 @@ const batchPayments = async (req, res) => {
     }
 
     try {
+      // 防拆单绕过大额审批：按同一供应商累计本批本位币总金额做整体阈值校验
+      const supplierBatchTotals = new Map();
+      const loadedInvoices = new Map();
+      for (const item of payments) {
+        const inv = await apModel.getInvoiceById(item?.invoiceId);
+        if (inv) {
+          loadedInvoices.set(item.invoiceId, inv);
+          const rate =
+            String(inv.currencyCode || 'CNY').toUpperCase() === 'CNY'
+              ? 1
+              : Number(inv.exchangeRate || 1);
+          const baseAmt = Math.round((Number(item.amount) || 0) * rate * 100) / 100;
+          const group = supplierBatchTotals.get(inv.supplierId) || {
+            supplierId: inv.supplierId,
+            totalBaseAmount: 0,
+            invoiceIds: [],
+            approvalId: item.approvalId || req.body.approvalId || null,
+          };
+          group.totalBaseAmount = Math.round((group.totalBaseAmount + baseAmt) * 100) / 100;
+          group.invoiceIds.push(Number(item.invoiceId));
+          supplierBatchTotals.set(inv.supplierId, group);
+        }
+      }
+      for (const group of supplierBatchTotals.values()) {
+        if (group.invoiceIds.length > 1 && !group.approvalId) {
+          await PaymentApprovalGuard.assertPayable(connection, {
+            supplierId: group.supplierId,
+            totalAmount: group.totalBaseAmount,
+            approvalId: null,
+            invoiceIds: group.invoiceIds,
+          });
+        }
+      }
+
       for (const item of payments) {
         const processSingleItem = async () => {
-          const invoice = await apModel.getInvoiceById(item.invoiceId);
+          const invoice = loadedInvoices.get(item.invoiceId) || (await apModel.getInvoiceById(item.invoiceId));
           if (!invoice) {
             throw new Error('发票不存在或已被删除');
           }
@@ -85,8 +135,10 @@ const batchPayments = async (req, res) => {
             payment_number: paymentNumber,
             supplier_id: invoice.supplierId,
             supplier_name: invoice.supplierName,
-            payment_date: paymentDate,
+            payment_date: normalizedPaymentDate,
             total_amount: item.amount,
+            currency_code: invoice.currencyCode || 'CNY',
+            exchange_rate: invoice.exchangeRate ?? 1,
             payment_method: paymentMethod,
             bank_account_id: bankAccountId,
             notes: notes || `批量付款 - ${batchNumber}`,

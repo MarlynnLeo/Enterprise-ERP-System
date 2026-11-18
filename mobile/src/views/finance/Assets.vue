@@ -32,7 +32,8 @@
       { label: '全部', value: 'all' },
       { label: '在用', value: 'in_use' },
       { label: '闲置', value: 'idle' },
-      { label: '报废', value: 'scrapped' }
+      { label: '报废', value: 'scrapped' },
+      { label: '已处置', value: 'disposed' }
     ],
     fields: {
       id: 'id',
@@ -43,7 +44,7 @@
         { label: '资产编号', field: 'assetCode' },
         { label: '原值', field: item => formatFinanceMoney(item.originalValue) },
         { label: '净值', field: item => formatFinanceMoney(item.netValue) },
-        { label: '使用部门', field: 'departmentName' }
+        { label: '使用部门', field: item => item.departmentName || item.department || '—' }
       ],
       status: {
         field: 'status',
@@ -53,7 +54,15 @@
           idle: { text: '闲置', class: 'status-warning' },
           闲置: { text: '闲置', class: 'status-warning' },
           scrapped: { text: '报废', class: 'status-danger' },
-          报废: { text: '报废', class: 'status-danger' }
+          报废: { text: '报废', class: 'status-danger' },
+          disposed: { text: '已处置', class: 'status-danger' },
+          已处置: { text: '已处置', class: 'status-danger' },
+          sold: { text: '已出售', class: 'status-danger' },
+          已出售: { text: '已出售', class: 'status-danger' },
+          transferred: { text: '已转让', class: 'status-danger' },
+          已转让: { text: '已转让', class: 'status-danger' },
+          donated: { text: '已捐赠', class: 'status-danger' },
+          已捐赠: { text: '已捐赠', class: 'status-danger' }
         }
       }
     }

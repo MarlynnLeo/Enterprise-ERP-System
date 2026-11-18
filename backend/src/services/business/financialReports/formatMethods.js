@@ -20,18 +20,24 @@ module.exports = {
       name: account.name,
       amount:
         account.currentBalance !== undefined && account.currentBalance !== null
-          ? account.currentBalance / unit
+          ? this.roundAmount(account.currentBalance / unit)
           : account.currentAmount !== undefined && account.currentAmount !== null
-            ? account.currentAmount / unit
+            ? this.roundAmount(account.currentAmount / unit)
             : 0,
+      yearBeginningAmount:
+        account.yearBeginningBalance !== undefined && account.yearBeginningBalance !== null
+          ? this.roundAmount(account.yearBeginningBalance / unit)
+          : null,
       compareAmount:
         account.compareBalance !== undefined && account.compareBalance !== null
-          ? account.compareBalance / unit
+          ? this.roundAmount(account.compareBalance / unit)
           : account.compareAmount !== undefined && account.compareAmount !== null
-            ? account.compareAmount / unit
+            ? this.roundAmount(account.compareAmount / unit)
             : null,
       change:
-        account.change !== undefined && account.change !== null ? account.change / unit : null,
+        account.change !== undefined && account.change !== null
+          ? this.roundAmount(account.change / unit)
+          : null,
       changePercent: account.changePercent,
     }));
   },
@@ -130,6 +136,7 @@ module.exports = {
       compareDate,
       accounts: [],
       totalBalance: 0,
+      totalYearBeginningBalance: 0,
       totalCompareBalance: compareDate ? 0 : null,
       accountCount: 0,
       calculationTime: 0,
