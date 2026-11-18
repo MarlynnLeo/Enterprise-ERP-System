@@ -4,7 +4,7 @@
  */
 
 const runtime = require('./runtime');
-const { db, logger, toLocalDateString, accountingConfig } = runtime;
+const { db, logger, accountingConfig } = runtime;
 const { loadProfitLossAccountCategories } = require('../../../utils/finance/profitLossAccounts');
 const {
   loadCashSettlementSources,
@@ -41,12 +41,7 @@ module.exports = {
       const connection = await db.pool.getConnection();
 
       try {
-        // 1. 获取期初期末资产负债表数据用于计算变动
-        const periodStartDate = new Date(startDate);
-        periodStartDate.setDate(periodStartDate.getDate() - 1);
-        const periodStart = toLocalDateString(periodStartDate);
-
-        // 2. 计算净利润（从利润表）
+        // 1. 计算净利润（从利润表）
         const incomeData = await this.calculatePeriodAmount('收入', startDate, endDate);
         const costData = await this.calculatePeriodAmount('成本', startDate, endDate);
         const expenseData = await this.calculatePeriodAmount('费用', startDate, endDate);
@@ -189,6 +184,19 @@ module.exports = {
           });
         }
 
+        const fxEffectOnCash = operatingAdjustments.fxEffectOnCash || 0;
+        if (fxEffectOnCash !== 0) {
+          reportData.push({
+            id: 'fx-unrealized-adjustment',
+            name: '财务费用（期末货币资金未实现汇兑损益调整）',
+            code: 'FX_UNREALIZED_ADJUSTMENT',
+            rowNum: rowNum++,
+            amount: this.roundAmount(-fxEffectOnCash / unit),
+            compareAmount: null,
+            level: 1,
+          });
+        }
+
         // 各项调整都有对应分录，禁止用总账现金差额倒挤经营现金流。
         const operatingCashFlow =
           netProfit +
@@ -199,7 +207,8 @@ module.exports = {
           operatingAdjustments.taxes +
           operatingAdjustments.noncashNonOperating +
           operatingAdjustments.nonOperatingSettlements +
-          operatingAdjustments.unclassifiedSettlements;
+          operatingAdjustments.unclassifiedSettlements -
+          fxEffectOnCash;
         reportData.push({
           id: 'operating-total',
           name: '经营活动产生的现金流量净额',
@@ -319,11 +328,34 @@ module.exports = {
           isTotal: true,
         });
 
+        if (fxEffectOnCash !== 0) {
+          reportData.push({
+            id: 'fx-effect-on-cash',
+            name: '四、汇率变动对现金及现金等价物的影响',
+            code: 'FX_EFFECT_ON_CASH',
+            rowNum: rowNum++,
+            amount: this.roundAmount(fxEffectOnCash / unit),
+            compareAmount: null,
+            level: 0,
+          });
+        }
+
         // 四、现金及现金等价物净增加额
-        const classifiedCashFlow = operatingCashFlow + investingCashFlow + financingCashFlow;
-        const beginningCash = await this.getCashBalance(connection, periodStart, accountCodes);
+        const classifiedCashFlow =
+          operatingCashFlow + investingCashFlow + financingCashFlow + fxEffectOnCash;
+        const [sy, sm, sd] = String(startDate).slice(0, 10).split('-').map(Number);
+        const prevEndDt = new Date(Date.UTC(sy, (sm || 1) - 1, (sd || 1) - 1));
+        const prevEndDateStr = prevEndDt.toISOString().slice(0, 10);
+        const beginningCash = await this.getCashBalance(connection, prevEndDateStr, accountCodes);
+        const midPeriodOpeningCash = await this.getMidPeriodOpeningCash(
+          connection,
+          startDate,
+          endDate,
+          accountCodes
+        );
         const endingCash = await this.getCashBalance(connection, endDate, accountCodes);
-        const totalCashFlow = endingCash - beginningCash;
+        const effectiveBeginningCash = beginningCash + midPeriodOpeningCash;
+        const totalCashFlow = endingCash - effectiveBeginningCash;
         const reconciliationDifference = this.roundAmount(totalCashFlow - classifiedCashFlow);
         const ambiguousEntryIds = [
           ...new Set([
@@ -356,13 +388,13 @@ module.exports = {
           isTotal: true,
         });
 
-        // 获取期初现金余额
+        // 获取期初现金余额（含建账期初）
         reportData.push({
           id: 'cash-beginning',
           name: '加：期初现金及现金等价物余额',
           code: 'CASH_BEGINNING',
           rowNum: rowNum++,
-          amount: this.roundAmount(beginningCash / unit),
+          amount: this.roundAmount(effectiveBeginningCash / unit),
           compareAmount: null,
           level: 0,
         });
@@ -398,8 +430,9 @@ module.exports = {
             operatingCashFlow: this.roundAmount(operatingCashFlow / unit),
             investingCashFlow: this.roundAmount(investingCashFlow / unit),
             financingCashFlow: this.roundAmount(financingCashFlow / unit),
+            fxEffectOnCash: this.roundAmount(fxEffectOnCash / unit),
             netCashIncrease: this.roundAmount(totalCashFlow / unit),
-            beginningCash: this.roundAmount(beginningCash / unit),
+            beginningCash: this.roundAmount(effectiveBeginningCash / unit),
             endingCash: this.roundAmount(endingCash / unit),
             reconciliationDifference: this.roundAmount(reconciliationDifference / unit),
             isReconciled,
@@ -424,6 +457,7 @@ module.exports = {
       amortization: await this.getConfiguredAccountCodes(['ACCUMULATED_AMORTIZATION']),
       receivables: await this.getConfiguredAccountCodes([
         'ACCOUNTS_RECEIVABLE',
+        'BAD_DEBT_ALLOWANCE',
         'PREPAYMENTS',
         'OTHER_RECEIVABLES',
       ]),
@@ -465,7 +499,11 @@ module.exports = {
       fixedAssetClearing: await this.getConfiguredAccountCodes(['FIXED_ASSET_CLEARING']),
       shortLoans: await this.getConfiguredAccountCodes(['SHORT_TERM_LOANS']),
       longLoans: await this.getConfiguredAccountCodes(['LONG_TERM_LOANS']),
-      paidInCapital: await this.getConfiguredAccountCodes(['PAID_IN_CAPITAL']),
+      paidInCapital: await this.getConfiguredAccountCodes([
+        'PAID_IN_CAPITAL',
+        'CAPITAL_RESERVE',
+        'RETAINED_EARNINGS',
+      ]),
       cashEquivalents: await this.getConfiguredAccountCodes([
         'CASH',
         'BANK_DEPOSIT',
@@ -487,7 +525,7 @@ module.exports = {
        JOIN gl_entry_items ei ON ei.entry_id = e.id
        JOIN gl_accounts a ON a.id = ei.account_id
        WHERE e.is_posted = 1 AND e.entry_date BETWEEN ? AND ?
-         AND COALESCE(e.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer')
+         AND COALESCE(e.document_type, '') NOT IN ('profit_loss_transfer', 'year_end_transfer', '损益结转', '年度结转')
        ORDER BY e.id, ei.line_number`,
       [startDate, endDate]
     );
@@ -523,15 +561,20 @@ module.exports = {
         Math.round(Number(row.debit_amount || 0) * 100) -
         Math.round(Number(row.credit_amount || 0) * 100);
       if (!cents) continue;
+      const isFxCashRevalRow = /^(R-)?FXRC-/.test(String(row.document_number || ''));
       const entry = entries.get(row.entry_id) || {
         ...empty(),
         cash: 0,
         hasCashLine: false,
         profit: 0,
         nonOperating: false,
+        isFxCashRevaluation: isFxCashRevalRow,
         settlementLines: [],
         otherNonSettlement: false,
       };
+      if (isFxCashRevalRow) {
+        entry.isFxCashRevaluation = true;
+      }
       if (matches(row.account_code, accountCodes.cashEquivalents || [])) {
         entry.cash += cents;
         entry.hasCashLine = true;
@@ -560,6 +603,7 @@ module.exports = {
     }
     const total = {
       ...empty(),
+      fxEffectOnCash: 0,
       noncashNonOperating: 0,
       nonOperatingSettlements: 0,
       unclassifiedSettlements: 0,
@@ -573,6 +617,9 @@ module.exports = {
       },
     };
     for (const [entryId, entry] of entries) {
+      if (entry.isFxCashRevaluation && entry.hasCashLine) {
+        total.fxEffectOnCash += entry.cash;
+      }
       const adjustment = Object.keys(groups).reduce((sum, key) => {
         total[key] += entry[key];
         return sum + entry[key];
@@ -627,6 +674,7 @@ module.exports = {
     }
     for (const key of [
       ...Object.keys(groups),
+      'fxEffectOnCash',
       'noncashNonOperating',
       'nonOperatingSettlements',
       'unclassifiedSettlements',
@@ -847,6 +895,8 @@ module.exports = {
            WHERE (${accountCodes.map(() => 'account_code LIKE ?').join(' OR ')})
              AND (
                is_active = 1
+               OR COALESCE(opening_debit, 0) <> 0
+               OR COALESCE(opening_credit, 0) <> 0
                OR EXISTS (
                  SELECT 1
                  FROM gl_entry_items gei
@@ -871,5 +921,38 @@ module.exports = {
       logger.error('获取现金余额失败:', error);
       throw error;
     }
+  },
+
+  /**
+   * 获取期间内（startDate..endDate 含边界）启用的建账期初现金余额，避免建账日当天（如 YYYY-01-01）生成报表时期初现金漏计
+   */
+  async getMidPeriodOpeningCash(connection, startDate, endDate, preloadedCodes = null) {
+    const accountCodes =
+      preloadedCodes?.cashEquivalents || (await this.getCashFlowAccountCodes()).cashEquivalents;
+    if (!accountCodes || accountCodes.length === 0) {
+      return 0;
+    }
+    const [rows] = await connection.execute(
+      `SELECT id as account_id, account_type, is_debit, opening_balance_date,
+              COALESCE(opening_debit, 0) as opening_debit,
+              COALESCE(opening_credit, 0) as opening_credit
+         FROM gl_accounts
+        WHERE (${accountCodes.map(() => 'account_code LIKE ?').join(' OR ')})
+          AND opening_balance_date >= ?
+          AND opening_balance_date <= ?
+          AND (COALESCE(opening_debit, 0) <> 0 OR COALESCE(opening_credit, 0) <> 0)`,
+      [...accountCodes.map((code) => `${code}%`), startDate, endDate]
+    );
+    if (!rows || !rows.length) return 0;
+    let total = 0;
+    for (const row of rows) {
+      const seedRow = { ...row, opening_balance_date: null, total_debit: 0, total_credit: 0 };
+      const signed =
+        typeof this.calculateSignedBalance === 'function'
+          ? this.calculateSignedBalance(seedRow, endDate)
+          : (row.is_debit ? 1 : -1) * (Number(row.opening_debit || 0) - Number(row.opening_credit || 0));
+      total += signed;
+    }
+    return total;
   },
 };

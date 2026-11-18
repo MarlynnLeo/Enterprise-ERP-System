@@ -1,6 +1,157 @@
 <template>
   <div class="module-page period-closing-page">
-    <PageHeader title="期末结转" subtitle="执行损益结转、关账前校验和结转历史追踪" />
+    <PageHeader title="期末结转" subtitle="执行月末外币调汇、税金与坏账计提、损益结转及关账前校验" />
+
+    <!-- 外资及制造业月末专项计提与外币调汇（结账前向导） -->
+    <el-card class="data-card wizard-card" shadow="never">
+      <template #header>
+        <div class="card-header">
+          <span>月末专项计提与外币调汇（结账前向导）</span>
+          <div class="table-actions">
+            <el-select
+              v-model="selectedPeriodId"
+              placeholder="选择会计期间"
+              filterable
+              :disabled="previewLoading || closingLoading"
+              class="form-control-240"
+            >
+              <el-option
+                v-for="period in openPeriods"
+                :key="period.id"
+                :label="periodLabel(period)"
+                :value="period.id"
+              />
+            </el-select>
+            <el-button
+              :loading="wizardsStatusLoading"
+              :disabled="!selectedPeriodId"
+              @click="fetchWizardsStatus"
+            >
+              刷新状态
+            </el-button>
+          </div>
+        </div>
+      </template>
+
+      <div class="month-end-grid" v-loading="wizardsStatusLoading">
+        <div class="month-end-item">
+          <div class="month-end-item__head">
+            <span class="month-end-item__title">① 期末外币自动调汇（CAS 19）</span>
+            <el-tag :type="wizardsStatus.fx.executed ? 'success' : 'info'" size="small">
+              {{ wizardsStatus.fx.executed ? '已生成凭证' : '待执行' }}
+            </el-tag>
+          </div>
+          <p class="month-end-item__desc">
+            重估外币银行存款及外币应收/应付客商余额，货币资金汇兑差额自动归集至现金流量表第四大项。
+          </p>
+          <div v-if="wizardsStatus.fx.entries.length" class="month-end-item__vouchers">
+            <span>本期凭证：</span>
+            <el-link
+              v-for="entry in wizardsStatus.fx.entries"
+              :key="entry.id"
+              type="primary"
+              :underline="false"
+              @click="openVoucherDetail(entry)"
+            >
+              {{ entry.voucherDisplay }}
+            </el-link>
+          </div>
+          <div class="table-actions">
+            <el-button type="primary" plain :disabled="!selectedPeriodId" @click="openFxDialog">
+              调汇测算向导
+            </el-button>
+            <el-button
+              v-if="wizardsStatus.fx.executed && wizardsStatus.fx.canReverse"
+              v-permission="'finance:closing:execute'"
+              type="warning"
+              plain
+              :loading="wizardReversingKey === 'fx'"
+              @click="handleReverseWizard('fx')"
+            >
+              冲回重算
+            </el-button>
+          </div>
+        </div>
+
+        <div class="month-end-item">
+          <div class="month-end-item__head">
+            <span class="month-end-item__title">② 增值税结转及附加税计提</span>
+            <el-tag :type="wizardsStatus.vat.executed ? 'success' : 'info'" size="small">
+              {{ wizardsStatus.vat.executed ? '已生成凭证' : '待执行' }}
+            </el-tag>
+          </div>
+          <p class="month-end-item__desc">
+            月末自动测算转出未交增值税，并合并外资出口免抵税额计提城建税、教育费附加及地方教育附加。
+          </p>
+          <div v-if="wizardsStatus.vat.entries.length" class="month-end-item__vouchers">
+            <span>本期凭证：</span>
+            <el-link
+              v-for="entry in wizardsStatus.vat.entries"
+              :key="entry.id"
+              type="primary"
+              :underline="false"
+              @click="openVoucherDetail(entry)"
+            >
+              {{ entry.voucherDisplay }}
+            </el-link>
+          </div>
+          <div class="table-actions">
+            <el-button type="primary" plain :disabled="!selectedPeriodId" @click="openVatDialog">
+              税金计提向导
+            </el-button>
+            <el-button
+              v-if="wizardsStatus.vat.executed && wizardsStatus.vat.canReverse"
+              v-permission="'finance:closing:execute'"
+              type="warning"
+              plain
+              :loading="wizardReversingKey === 'vat'"
+              @click="handleReverseWizard('vat')"
+            >
+              冲回重算
+            </el-button>
+          </div>
+        </div>
+
+        <div class="month-end-item">
+          <div class="month-end-item__head">
+            <span class="month-end-item__title">③ 应收坏账准备计提（CAS 22）</span>
+            <el-tag :type="wizardsStatus.badDebt.executed ? 'success' : 'info'" size="small">
+              {{ wizardsStatus.badDebt.executed ? '已生成凭证' : '待执行' }}
+            </el-tag>
+          </div>
+          <p class="month-end-item__desc">
+            基于期末应收账款本位币账龄结构按比例计算目标坏账准备余额，自动按差额补提或红字冲回。
+          </p>
+          <div v-if="wizardsStatus.badDebt.entries.length" class="month-end-item__vouchers">
+            <span>本期凭证：</span>
+            <el-link
+              v-for="entry in wizardsStatus.badDebt.entries"
+              :key="entry.id"
+              type="primary"
+              :underline="false"
+              @click="openVoucherDetail(entry)"
+            >
+              {{ entry.voucherDisplay }}
+            </el-link>
+          </div>
+          <div class="table-actions">
+            <el-button type="primary" plain :disabled="!selectedPeriodId" @click="openBadDebtDialog">
+              坏账计提向导
+            </el-button>
+            <el-button
+              v-if="wizardsStatus.badDebt.executed && wizardsStatus.badDebt.canReverse"
+              v-permission="'finance:closing:execute'"
+              type="warning"
+              plain
+              :loading="wizardReversingKey === 'badDebt'"
+              @click="handleReverseWizard('badDebt')"
+            >
+              冲回重算
+            </el-button>
+          </div>
+        </div>
+      </div>
+    </el-card>
 
     <!-- 结转向导 -->
     <el-card class="data-card wizard-card" shadow="never">
@@ -213,11 +364,24 @@
         <el-result
           icon="success"
           title="期末结转完成"
-          sub-title="损益科目已结转至本年利润，会计期间已关闭"
+          :sub-title="isYearEndPeriodClosed ? '第12期损益已结转至本年利润并关账，请继续执行年度损益结转与下年度期间初始化' : '损益科目已结转至本年利润，会计期间已关闭'"
         >
           <template #extra>
             <el-button type="primary" @click="resetWizard">返回</el-button>
             <el-button @click="scrollToHistory">查看历史记录</el-button>
+            <el-button
+              v-if="isYearEndPeriodClosed"
+              type="warning"
+              @click="router.push('/finance/settings')"
+            >
+              前往年度结转
+            </el-button>
+            <el-button
+              v-if="isYearEndPeriodClosed"
+              @click="router.push('/finance/gl/periods')"
+            >
+              管理下年度期间
+            </el-button>
           </template>
         </el-result>
       </div>
@@ -491,6 +655,431 @@
       </template>
         </AppDialog>
 
+    <!-- 向导 1：期末外币自动调汇 -->
+    <AppDialog
+      v-model="fxDialogVisible"
+      :title="`期末外币自动调汇向导${fxPreview?.period?.periodName ? `（${fxPreview.period.periodName}）` : ''}`"
+      mode="form"
+      width="1040px"
+      custom-class="dialog-max-vw"
+    >
+      <div v-loading="fxLoading" class="step-content">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="CAS 19 外币货币性项目期末重估规则"
+          description="系统将外币货币资金独立生成 FXRC 凭证（自动对接现金流量表「四、汇率变动对现金及现金等价物的影响」），外币应收/应付携带客商辅助核算生成 FXRP 凭证，不修改业务发票原币余额。"
+        />
+
+        <el-alert
+          v-if="hasUnconfirmedForeignCash"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="存在待确认原币余额的历史转入账户"
+          description="标记「待确认原币」的银行科目含未登记原币的历史本位币余额，默认汇兑差额按 0 保护；请核对实际外币存款余额后在表格中填写并点击「重新测算」。"
+        />
+
+        <el-alert
+          v-if="fxPreview?.alreadyExecuted"
+          type="success"
+          :closable="false"
+          show-icon
+          title="本期已生成期末调汇凭证"
+          description="如需调整期末汇率或原币余额重新生成，请先点击下方「冲回本期调汇」。"
+        />
+
+        <div v-if="fxPreview?.currencies?.length" class="step-block">
+          <div class="section-title">期末基准汇率（1 外币 = ? CNY）</div>
+          <div class="wizard-rate-bar">
+            <div v-for="curr in fxPreview.currencies" :key="curr.currencyCode" class="wizard-rate-item">
+              <span class="wizard-rate-label">{{ curr.currencyCode }} 期末汇率：</span>
+              <el-input-number
+                v-model="fxRatesForm[curr.currencyCode]"
+                :precision="6"
+                :step="0.001"
+                :min="0.000001"
+                controls-position="right"
+                style="width: 160px"
+              />
+              <span v-if="curr.rateEffectiveDate" class="text-secondary">
+                （参考日：{{ curr.rateEffectiveDate }}）
+              </span>
+            </div>
+            <el-button type="primary" plain :loading="fxLoading" @click="refreshFxPreview">
+              重新测算
+            </el-button>
+          </div>
+        </div>
+
+        <el-descriptions v-if="fxPreview?.summary" :column="4" border>
+          <el-descriptions-item label="外币敞口项数">
+            {{ fxPreview.summary.itemCount }} 项（待调汇 {{ fxPreview.summary.adjustableCount }} 项）
+          </el-descriptions-item>
+          <el-descriptions-item label="货币资金汇兑损益">
+            <span :class="toNumber(fxPreview.summary.cashGainLoss) >= 0 ? 'text-success' : 'text-danger'">
+              {{ formatSignedMoney(fxPreview.summary.cashGainLoss) }}
+            </span>
+          </el-descriptions-item>
+          <el-descriptions-item label="往来款项汇兑损益">
+            <span :class="toNumber(fxPreview.summary.partyGainLoss) >= 0 ? 'text-success' : 'text-danger'">
+              {{ formatSignedMoney(fxPreview.summary.partyGainLoss) }}
+            </span>
+          </el-descriptions-item>
+          <el-descriptions-item label="本期净汇兑损益">
+            <span :class="toNumber(fxPreview.summary.totalNetGainLoss) >= 0 ? 'text-success' : 'text-danger'">
+              {{ formatSignedMoney(fxPreview.summary.totalNetGainLoss) }}
+            </span>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <el-table :data="fxPreview?.items || []" border max-height="360" class="w-full">
+          <template #empty>
+            <EmptyState description="当前期间无外币货币资金或未结清外币应收/应付余额" />
+          </template>
+          <el-table-column label="类别" width="96">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.category === 'cash' ? 'primary' : row.category === 'ar' ? 'success' : 'warning'">
+                {{ formatFxCategory(row.category) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="会计科目" min-width="170" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ row.accountCode }} {{ row.accountName }}
+            </template>
+          </el-table-column>
+          <el-table-column label="往来客商" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ row.partyName || '-' }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="currencyCode" label="币种" width="70" />
+          <el-table-column label="期末原币余额" width="190" align="right">
+            <template #default="{ row }">
+              <div v-if="row.category === 'cash'" class="fx-override-cell">
+                <el-input-number
+                  v-model="fxOverridesForm[row.key]"
+                  :precision="2"
+                  :step="100"
+                  controls-position="right"
+                  size="small"
+                  style="width: 130px"
+                />
+                <el-tag v-if="row.needsForeignConfirm" type="warning" size="small">待确认原币</el-tag>
+              </div>
+              <span v-else>{{ Number(row.foreignBalance || 0).toFixed(2) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="调汇前本位币" width="130" align="right">
+            <template #default="{ row }">{{ formatMoney(row.bookCnyBefore) }}</template>
+          </el-table-column>
+          <el-table-column label="期末汇率" width="105" align="right">
+            <template #default="{ row }">{{ row.closingRate ? Number(row.closingRate).toFixed(6) : '-' }}</template>
+          </el-table-column>
+          <el-table-column label="重估本位币" width="130" align="right">
+            <template #default="{ row }">
+              {{ row.revaluedCny === null ? '-' : formatMoney(row.revaluedCny) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="本期汇兑损益" width="130" align="right">
+            <template #default="{ row }">
+              <span :class="toNumber(row.deltaCny) >= 0 ? 'text-success' : 'text-danger'">
+                {{ formatSignedMoney(row.deltaCny) }}
+              </span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button :disabled="fxExecuting" @click="fxDialogVisible = false">关闭</el-button>
+        <el-button
+          v-if="fxPreview?.alreadyExecuted"
+          v-permission="'finance:closing:execute'"
+          type="warning"
+          plain
+          :loading="wizardReversingKey === 'fx'"
+          @click="handleReverseWizard('fx')"
+        >
+          冲回本期调汇
+        </el-button>
+        <el-button :loading="fxLoading" :disabled="fxExecuting" @click="refreshFxPreview">
+          重新测算
+        </el-button>
+        <el-button
+          v-permission="'finance:closing:execute'"
+          type="primary"
+          :loading="fxExecuting"
+          :disabled="!fxPreview?.canExecute"
+          @click="submitFxRevaluation"
+        >
+          确认生成调汇凭证
+        </el-button>
+      </template>
+    </AppDialog>
+
+    <!-- 向导 2：月末增值税结转及附加税计提 -->
+    <AppDialog
+      v-model="vatDialogVisible"
+      :title="`月末增值税结转及附加税计提${vatPreview?.period?.periodName ? `（${vatPreview.period.periodName}）` : ''}`"
+      mode="form"
+      width="960px"
+      custom-class="dialog-max-vw"
+    >
+      <div v-loading="vatLoading" class="step-content">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="外资及一般纳税人月末增值税及附加计提说明"
+          description="自动汇总 222101 应交增值税各专栏净贷方余额结转至 222117 未交增值税，并支持将外资企业当期出口免抵税额合并纳入城建税、教育费附加、地方教育附加计税基数。"
+        />
+
+        <el-alert
+          v-if="vatPreview?.alreadyExecuted"
+          type="success"
+          :closable="false"
+          show-icon
+          title="本期已生成增值税结转/附加税计提凭证"
+          description="如需修改免抵税额或税率重算，请先点击下方「冲回本期计提」。"
+        />
+
+        <div class="wizard-form-grid">
+          <div class="wizard-form-field">
+            <label>转出未交增值税 (¥)</label>
+            <el-input-number
+              v-model="vatForm.unpaidVatAmount"
+              :precision="2"
+              :min="0"
+              :step="100"
+              controls-position="right"
+              class="w-full"
+            />
+          </div>
+          <div class="wizard-form-field">
+            <label>当期出口免抵税额 (¥)</label>
+            <el-input-number
+              v-model="vatForm.exportOffsetAmount"
+              :precision="2"
+              :min="0"
+              :step="100"
+              controls-position="right"
+              class="w-full"
+            />
+          </div>
+          <div class="wizard-form-field">
+            <label>城建税率 (%)</label>
+            <el-select v-model="vatForm.cityTaxRate" class="w-full">
+              <el-option :value="7" label="7%（市区）" />
+              <el-option :value="5" label="5%（县城/镇）" />
+              <el-option :value="1" label="1%（其他地区）" />
+              <el-option :value="0" label="0%（免征）" />
+            </el-select>
+          </div>
+          <div class="wizard-form-field">
+            <label>教育费附加率 (%)</label>
+            <el-input-number
+              v-model="vatForm.eduSurchargeRate"
+              :precision="2"
+              :min="0"
+              :max="20"
+              controls-position="right"
+              class="w-full"
+            />
+          </div>
+          <div class="wizard-form-field">
+            <label>地方教育附加率 (%)</label>
+            <el-input-number
+              v-model="vatForm.localEduSurchargeRate"
+              :precision="2"
+              :min="0"
+              :max="20"
+              controls-position="right"
+              class="w-full"
+            />
+          </div>
+          <div class="wizard-form-field wizard-form-field--inline">
+            <label>六税两费减半优惠</label>
+            <el-switch v-model="vatForm.halfReduction" @change="refreshVatPreview" />
+          </div>
+        </div>
+
+        <el-descriptions v-if="vatPreview" :column="3" border>
+          <el-descriptions-item label="账面自动测算未交增值税">
+            {{ formatMoney(vatPreview.autoUnpaidVat) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="期末留抵税额">
+            {{ formatMoney(vatPreview.closingInputCredit) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="附加税计税基数">
+            <strong>{{ formatMoney(vatPreview.surchargeBase) }}</strong>
+          </el-descriptions-item>
+          <el-descriptions-item label="应计提城建税">
+            {{ formatMoney(vatPreview.surcharges?.cityTaxAmount) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="应计提教育费附加">
+            {{ formatMoney(vatPreview.surcharges?.eduSurchargeAmount) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="应计提地方教育附加">
+            {{ formatMoney(vatPreview.surcharges?.localEduAmount) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="本次转出未交增值税">
+            <span class="text-danger">{{ formatMoney(vatPreview.unpaidVatTransfer) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="本次计提附加税合计" :span="2">
+            <span class="text-danger">{{ formatMoney(vatPreview.surcharges?.totalSurcharges) }}</span>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <div class="step-block">
+          <div class="section-title">应交增值税明细专栏发生及余额</div>
+          <el-table :data="vatPreview?.vatBreakdown || []" border max-height="260" class="w-full">
+            <template #empty>
+              <EmptyState description="当前期间应交增值税各明细专栏暂无发生额或余额" />
+            </template>
+            <el-table-column prop="accountCode" label="科目编码" width="130" />
+            <el-table-column prop="accountName" label="专栏名称" min-width="180" />
+            <el-table-column label="本期借方" width="130" align="right">
+              <template #default="{ row }">{{ formatMoney(row.periodDebit) }}</template>
+            </el-table-column>
+            <el-table-column label="本期贷方" width="130" align="right">
+              <template #default="{ row }">{{ formatMoney(row.periodCredit) }}</template>
+            </el-table-column>
+            <el-table-column prop="direction" label="期末方向" width="90" align="center" />
+            <el-table-column label="期末余额" width="140" align="right">
+              <template #default="{ row }">{{ formatMoney(row.endingBalance) }}</template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+      <template #footer>
+        <el-button :disabled="vatExecuting" @click="vatDialogVisible = false">关闭</el-button>
+        <el-button
+          v-if="vatPreview?.alreadyExecuted"
+          v-permission="'finance:closing:execute'"
+          type="warning"
+          plain
+          :loading="wizardReversingKey === 'vat'"
+          @click="handleReverseWizard('vat')"
+        >
+          冲回本期计提
+        </el-button>
+        <el-button :loading="vatLoading" :disabled="vatExecuting" @click="refreshVatPreview">
+          重新测算
+        </el-button>
+        <el-button
+          v-permission="'finance:closing:execute'"
+          type="primary"
+          :loading="vatExecuting"
+          :disabled="!vatPreview?.canExecute"
+          @click="submitVatSurcharges"
+        >
+          确认生成税金凭证
+        </el-button>
+      </template>
+    </AppDialog>
+
+    <!-- 向导 3：应收账款坏账准备月末计提 -->
+    <AppDialog
+      v-model="badDebtDialogVisible"
+      :title="`应收账款坏账准备月末计提${badDebtPreview?.period?.periodName ? `（${badDebtPreview.period.periodName}）` : ''}`"
+      mode="form"
+      width="880px"
+      custom-class="dialog-max-vw"
+    >
+      <div v-loading="badDebtLoading" class="step-content">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="CAS 22 账龄余额百分比差额法"
+          description="按截止期末时点的应收账款本位币账龄结构测算应保留坏账准备（1231），对比当前账面准备余额自动计算本期应补提或冲回金额。"
+        />
+
+        <el-alert
+          v-if="badDebtPreview?.alreadyExecuted"
+          type="success"
+          :closable="false"
+          show-icon
+          title="本期已生成坏账准备调整凭证"
+          description="如需修改账龄计提比例重新计算，请先点击下方「冲回本期计提」。"
+        />
+
+        <el-descriptions v-if="badDebtPreview" :column="4" border>
+          <el-descriptions-item label="期末应收本位币合计">
+            {{ formatMoney(badDebtPreview.totalReceivables) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="当前坏账准备余额">
+            {{ formatMoney(badDebtPreview.existingAllowance) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="期末应保留准备余额">
+            <strong>{{ formatMoney(badDebtPreview.targetAllowance) }}</strong>
+          </el-descriptions-item>
+          <el-descriptions-item label="本期调整方向与差额">
+            <el-tag
+              size="small"
+              :type="badDebtPreview.direction === '补提' ? 'danger' : badDebtPreview.direction === '冲回' ? 'success' : 'info'"
+            >
+              {{ badDebtPreview.direction }}
+            </el-tag>
+            <span style="margin-left: 6px; font-weight: 600">
+              {{ formatMoney(Math.abs(toNumber(badDebtPreview.provisionDelta))) }}
+            </span>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <el-table :data="badDebtPreview?.buckets || []" border class="w-full">
+          <el-table-column prop="label" label="账龄区间" min-width="150" />
+          <el-table-column label="期末应收本位币余额" width="180" align="right">
+            <template #default="{ row }">{{ formatMoney(row.amount) }}</template>
+          </el-table-column>
+          <el-table-column label="计提比例 (%)" width="180" align="right">
+            <template #default="{ row }">
+              <el-input-number
+                v-model="badDebtRatesForm[row.key]"
+                :precision="2"
+                :min="0"
+                :max="100"
+                :step="1"
+                controls-position="right"
+                size="small"
+                style="width: 130px"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="应保留坏账准备" width="180" align="right">
+            <template #default="{ row }">{{ formatMoney(row.expectedAllowance) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button :disabled="badDebtExecuting" @click="badDebtDialogVisible = false">关闭</el-button>
+        <el-button
+          v-if="badDebtPreview?.alreadyExecuted"
+          v-permission="'finance:closing:execute'"
+          type="warning"
+          plain
+          :loading="wizardReversingKey === 'badDebt'"
+          @click="handleReverseWizard('badDebt')"
+        >
+          冲回本期计提
+        </el-button>
+        <el-button :loading="badDebtLoading" :disabled="badDebtExecuting" @click="refreshBadDebtPreview">
+          重新测算
+        </el-button>
+        <el-button
+          v-permission="'finance:closing:execute'"
+          type="primary"
+          :loading="badDebtExecuting"
+          :disabled="!badDebtPreview?.canExecute"
+          @click="submitBadDebtProvision"
+        >
+          确认生成坏账凭证
+        </el-button>
+      </template>
+    </AppDialog>
+
     <!-- 穿透查看记账凭证（对标 A3 财务数据链） -->
     <VoucherDetailModal
       v-model="voucherModalVisible"
@@ -628,6 +1217,8 @@ const manualReconciledTransactions = ref([])
 const route = useRoute()
 const router = useRouter()
 
+const lastClosedPeriodName = ref('')
+const isYearEndPeriodClosed = computed(() => /-12$/.test(String(lastClosedPeriodName.value || '')))
 const openPeriods = computed(() => periods.value.filter(isOpenPeriod))
 const canExecuteClosing = computed(() => [true, 1].includes(previewData.value?.canClose) && !previewLoading.value && !closingLoading.value
   && String(previewPeriodId.value) === String(selectedPeriodId.value)
@@ -645,6 +1236,369 @@ const dateFixPrimaryText = computed(() => {
 })
 const toNumber = (value) => Number.parseFloat(value) || 0
 const formatMoney = (value) => formatCurrency(value, '¥')
+const formatSignedMoney = (value) => {
+  const num = toNumber(value)
+  if (num > 0.004) return `+${formatMoney(num)}`
+  if (num < -0.004) return `-${formatMoney(Math.abs(num))}`
+  return formatMoney(0)
+}
+const formatFxCategory = (category) => {
+  if (category === 'cash') return '货币资金'
+  if (category === 'ar') return '外币应收'
+  return '外币应付'
+}
+
+// ==================== 外资/制造业月末专项向导状态与操作 ====================
+const createEmptyWizardsStatus = () => ({
+  fx: { executed: false, canExecute: false, canReverse: false, entries: [] },
+  vat: { executed: false, canExecute: false, canReverse: false, entries: [] },
+  badDebt: { executed: false, canExecute: false, canReverse: false, entries: [] }
+})
+const wizardsStatus = ref(createEmptyWizardsStatus())
+const wizardsStatusLoading = ref(false)
+const wizardReversingKey = ref('')
+let wizardsVersion = 0
+
+const fxDialogVisible = ref(false)
+const fxLoading = ref(false)
+const fxExecuting = ref(false)
+const fxPreview = ref(null)
+const fxRatesForm = ref({})
+const fxOverridesForm = ref({})
+const hasUnconfirmedForeignCash = computed(() =>
+  Boolean(fxPreview.value?.items?.some(item => item.needsForeignConfirm))
+)
+
+const vatDialogVisible = ref(false)
+const vatLoading = ref(false)
+const vatExecuting = ref(false)
+const vatPreview = ref(null)
+const vatForm = ref({
+  unpaidVatAmount: null,
+  exportOffsetAmount: null,
+  cityTaxRate: 7,
+  eduSurchargeRate: 3,
+  localEduSurchargeRate: 2,
+  halfReduction: false
+})
+
+const badDebtDialogVisible = ref(false)
+const badDebtLoading = ref(false)
+const badDebtExecuting = ref(false)
+const badDebtPreview = ref(null)
+const badDebtRatesForm = ref({
+  current: 0,
+  within30Days: 1,
+  within60Days: 5,
+  within90Days: 10,
+  over90Days: 30
+})
+
+const fetchWizardsStatus = async () => {
+  const periodId = selectedPeriodId.value
+  const version = ++wizardsVersion
+  if (!periodId || typeof financeApi.glClosing?.getWizardsStatus !== 'function') {
+    wizardsStatus.value = createEmptyWizardsStatus()
+    wizardsStatusLoading.value = false
+    return
+  }
+  wizardsStatusLoading.value = true
+  try {
+    const res = await financeApi.glClosing.getWizardsStatus(periodId)
+    if (version !== wizardsVersion || String(periodId) !== String(selectedPeriodId.value)) return
+    const data = parseDataObject(res, { enableLog: false }) || {}
+    wizardsStatus.value = {
+      fx: data.fx || { executed: false, canExecute: false, canReverse: false, entries: [] },
+      vat: data.vat || { executed: false, canExecute: false, canReverse: false, entries: [] },
+      badDebt: data.badDebt || { executed: false, canExecute: false, canReverse: false, entries: [] }
+    }
+  } catch (error) {
+    if (version !== wizardsVersion) return
+    console.error('获取月末专项向导状态失败:', error)
+    wizardsStatus.value = createEmptyWizardsStatus()
+  } finally {
+    if (version === wizardsVersion) wizardsStatusLoading.value = false
+  }
+}
+
+watch(selectedPeriodId, (newVal, oldVal) => {
+  if (String(newVal || '') !== String(oldVal || '')) {
+    fetchWizardsStatus()
+  }
+})
+
+const refreshAfterWizardMutation = async () => {
+  await fetchWizardsStatus()
+  if (activeStep.value === 1 && selectedPeriodId.value) {
+    await fetchPreview()
+  }
+  if (historyPeriodId.value && String(historyPeriodId.value) === String(selectedPeriodId.value)) {
+    await fetchHistory()
+  }
+}
+
+const syncFxFormsFromPreview = (data, preserveEdits = false) => {
+  const nextRates = preserveEdits ? { ...fxRatesForm.value } : {}
+  for (const curr of data?.currencies || []) {
+    if (!preserveEdits || nextRates[curr.currencyCode] === undefined || nextRates[curr.currencyCode] === null) {
+      nextRates[curr.currencyCode] = curr.closingRate || undefined
+    }
+  }
+  fxRatesForm.value = nextRates
+
+  const nextOverrides = preserveEdits ? { ...fxOverridesForm.value } : {}
+  for (const item of data?.items || []) {
+    if (item.category === 'cash') {
+      if (!preserveEdits || nextOverrides[item.key] === undefined) {
+        nextOverrides[item.key] = item.needsForeignConfirm ? null : Number(item.foreignBalance || 0)
+      }
+    }
+  }
+  fxOverridesForm.value = nextOverrides
+}
+
+const buildCleanFxPayload = () => {
+  const rates = {}
+  for (const [code, rate] of Object.entries(fxRatesForm.value || {})) {
+    if (rate !== null && rate !== undefined && Number(rate) > 0) {
+      rates[code] = Number(rate)
+    }
+  }
+  const foreignOverrides = {}
+  for (const [key, val] of Object.entries(fxOverridesForm.value || {})) {
+    if (val !== null && val !== undefined && val !== '') {
+      foreignOverrides[key] = Number(val)
+    }
+  }
+  return { periodId: selectedPeriodId.value, rates, foreignOverrides }
+}
+
+const openFxDialog = async () => {
+  if (!selectedPeriodId.value) return
+  fxDialogVisible.value = true
+  fxLoading.value = true
+  fxPreview.value = null
+  fxRatesForm.value = {}
+  fxOverridesForm.value = {}
+  try {
+    const res = await financeApi.glClosing.previewFxRevaluation({ periodId: selectedPeriodId.value })
+    const data = parseDataObject(res, { enableLog: false }) || {}
+    fxPreview.value = data
+    syncFxFormsFromPreview(data, false)
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '加载期末外币调汇测算失败'))
+  } finally {
+    fxLoading.value = false
+  }
+}
+
+const refreshFxPreview = async () => {
+  if (!selectedPeriodId.value || fxLoading.value) return
+  fxLoading.value = true
+  try {
+    const res = await financeApi.glClosing.previewFxRevaluation(buildCleanFxPayload())
+    const data = parseDataObject(res, { enableLog: false }) || {}
+    fxPreview.value = data
+    syncFxFormsFromPreview(data, true)
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '重新测算期末调汇失败'))
+  } finally {
+    fxLoading.value = false
+  }
+}
+
+const submitFxRevaluation = async () => {
+  if (!fxPreview.value?.canExecute || fxExecuting.value) return
+  fxExecuting.value = true
+  try {
+    await ElMessageBox.confirm(
+      `确认按当前期末汇率生成 ${fxPreview.value.period?.periodName || ''} 外币调汇凭证吗？`,
+      '确认期末调汇',
+      { confirmButtonText: '确认生成', cancelButtonText: '取消', type: 'warning' }
+    )
+    const res = await financeApi.glClosing.executeFxRevaluation(buildCleanFxPayload())
+    const data = parseDataObject(res, { enableLog: false }) || {}
+    ElMessage.success(data.message || '期末外币调汇凭证已生成')
+    fxDialogVisible.value = false
+    await refreshAfterWizardMutation()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(getApiErrorMessage(error, '执行期末外币调汇失败'))
+    }
+  } finally {
+    fxExecuting.value = false
+  }
+}
+
+const openVatDialog = async () => {
+  if (!selectedPeriodId.value) return
+  vatDialogVisible.value = true
+  vatLoading.value = true
+  vatPreview.value = null
+  try {
+    const res = await financeApi.glClosing.previewVatSurcharges({ periodId: selectedPeriodId.value })
+    const data = parseDataObject(res, { enableLog: false }) || {}
+    vatPreview.value = data
+    vatForm.value = {
+      unpaidVatAmount: data.unpaidVatTransfer ?? 0,
+      exportOffsetAmount: data.exportOffsetTax ?? 0,
+      cityTaxRate: data.rates?.cityTaxRate ?? 7,
+      eduSurchargeRate: data.rates?.eduSurchargeRate ?? 3,
+      localEduSurchargeRate: data.rates?.localEduSurchargeRate ?? 2,
+      halfReduction: Boolean(data.halfReduction)
+    }
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '加载增值税及附加税测算失败'))
+  } finally {
+    vatLoading.value = false
+  }
+}
+
+const refreshVatPreview = async () => {
+  if (!selectedPeriodId.value || vatLoading.value) return
+  vatLoading.value = true
+  try {
+    const res = await financeApi.glClosing.previewVatSurcharges({
+      periodId: selectedPeriodId.value,
+      ...vatForm.value
+    })
+    vatPreview.value = parseDataObject(res, { enableLog: false }) || {}
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '重新测算税金失败'))
+  } finally {
+    vatLoading.value = false
+  }
+}
+
+const submitVatSurcharges = async () => {
+  if (!vatPreview.value?.canExecute || vatExecuting.value) return
+  vatExecuting.value = true
+  try {
+    await ElMessageBox.confirm(
+      `确认结转未交增值税 ${formatMoney(vatPreview.value.unpaidVatTransfer)} 并计提附加税 ${formatMoney(vatPreview.value.surcharges?.totalSurcharges)} 吗？`,
+      '确认月末税金计提',
+      { confirmButtonText: '确认生成', cancelButtonText: '取消', type: 'warning' }
+    )
+    const res = await financeApi.glClosing.executeVatSurcharges({
+      periodId: selectedPeriodId.value,
+      ...vatForm.value
+    })
+    const data = parseDataObject(res, { enableLog: false }) || {}
+    ElMessage.success(data.message || '增值税结转及附加税计提完成')
+    vatDialogVisible.value = false
+    await refreshAfterWizardMutation()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(getApiErrorMessage(error, '执行增值税及附加税计提失败'))
+    }
+  } finally {
+    vatExecuting.value = false
+  }
+}
+
+const openBadDebtDialog = async () => {
+  if (!selectedPeriodId.value) return
+  badDebtDialogVisible.value = true
+  badDebtLoading.value = true
+  badDebtPreview.value = null
+  try {
+    const res = await financeApi.glClosing.previewBadDebtProvision({
+      periodId: selectedPeriodId.value,
+      rates: badDebtRatesForm.value
+    })
+    const data = parseDataObject(res, { enableLog: false }) || {}
+    badDebtPreview.value = data
+    if (data.rates) {
+      badDebtRatesForm.value = { ...badDebtRatesForm.value, ...data.rates }
+    }
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '加载坏账准备测算失败'))
+  } finally {
+    badDebtLoading.value = false
+  }
+}
+
+const refreshBadDebtPreview = async () => {
+  if (!selectedPeriodId.value || badDebtLoading.value) return
+  badDebtLoading.value = true
+  try {
+    const res = await financeApi.glClosing.previewBadDebtProvision({
+      periodId: selectedPeriodId.value,
+      rates: badDebtRatesForm.value
+    })
+    badDebtPreview.value = parseDataObject(res, { enableLog: false }) || {}
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '重新测算坏账准备失败'))
+  } finally {
+    badDebtLoading.value = false
+  }
+}
+
+const submitBadDebtProvision = async () => {
+  if (!badDebtPreview.value?.canExecute || badDebtExecuting.value) return
+  badDebtExecuting.value = true
+  try {
+    await ElMessageBox.confirm(
+      `确认${badDebtPreview.value.direction}坏账准备 ${formatMoney(Math.abs(toNumber(badDebtPreview.value.provisionDelta)))} 吗？`,
+      '确认坏账准备计提',
+      { confirmButtonText: '确认生成', cancelButtonText: '取消', type: 'warning' }
+    )
+    const res = await financeApi.glClosing.executeBadDebtProvision({
+      periodId: selectedPeriodId.value,
+      rates: badDebtRatesForm.value
+    })
+    const data = parseDataObject(res, { enableLog: false }) || {}
+    ElMessage.success(data.message || '坏账准备调整凭证已生成')
+    badDebtDialogVisible.value = false
+    await refreshAfterWizardMutation()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(getApiErrorMessage(error, '执行坏账准备计提失败'))
+    }
+  } finally {
+    badDebtExecuting.value = false
+  }
+}
+
+const handleReverseWizard = async (wizardKey) => {
+  if (!selectedPeriodId.value || wizardReversingKey.value) return
+  const titleMap = {
+    fx: '期末外币调汇',
+    vat: '增值税及附加税计提',
+    badDebt: '坏账准备计提'
+  }
+  const apiMap = {
+    fx: financeApi.glClosing.reverseFxRevaluation,
+    vat: financeApi.glClosing.reverseVatSurcharges,
+    badDebt: financeApi.glClosing.reverseBadDebtProvision
+  }
+  const fn = apiMap[wizardKey]
+  if (typeof fn !== 'function') return
+  wizardReversingKey.value = wizardKey
+  try {
+    await ElMessageBox.confirm(
+      `确定红字冲回当前期间已生成的「${titleMap[wizardKey]}」凭证吗？冲回后可修改参数重新生成。`,
+      `冲回${titleMap[wizardKey]}`,
+      { confirmButtonText: '确定冲回', cancelButtonText: '取消', type: 'warning' }
+    )
+    const res = await fn({
+      periodId: selectedPeriodId.value,
+      reason: `重算前红冲${titleMap[wizardKey]}`
+    })
+    const data = parseDataObject(res, { enableLog: false }) || {}
+    ElMessage.success(data.message || `已冲回${titleMap[wizardKey]}`)
+    await refreshAfterWizardMutation()
+    if (wizardKey === 'fx' && fxDialogVisible.value) await refreshFxPreview()
+    if (wizardKey === 'vat' && vatDialogVisible.value) await openVatDialog()
+    if (wizardKey === 'badDebt' && badDebtDialogVisible.value) await refreshBadDebtPreview()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(getApiErrorMessage(error, `冲回${titleMap[wizardKey]}失败`))
+    }
+  } finally {
+    wizardReversingKey.value = ''
+  }
+}
 
 const fetchPeriods = async ({ completedPeriodId = null } = {}) => {
   try {
@@ -665,6 +1619,13 @@ const fetchPeriods = async ({ completedPeriodId = null } = {}) => {
 
     if (!completedPeriodId && isOpenPeriod(requestedPeriod)) {
       await fetchPreview()
+    }
+
+    if (!completedPeriodId && selectedPeriodId.value) {
+      const requestedWizard = String(route.query.wizard || '')
+      if (requestedWizard === 'fx') openFxDialog()
+      else if (requestedWizard === 'vat') openVatDialog()
+      else if (requestedWizard === 'badDebt') openBadDebtDialog()
     }
   } catch (error) {
     console.error('获取会计期间失败:', error)
@@ -979,7 +1940,9 @@ const executeClosing = async () => {
     )
 
     if (String(periodId) !== String(selectedPeriodId.value)) return
+    const closingTarget = periods.value.find(p => String(p.id) === String(periodId))
     const res = await financeApi.glClosing.execute(periodId)
+    lastClosedPeriodName.value = closingTarget?.periodName || previewData.value?.period?.periodName || ''
     ElMessage.success(res._message || '期末结转执行成功')
     activeStep.value = 3
 
@@ -1019,7 +1982,7 @@ const fetchHistory = async () => {
   }
 }
 
-onBeforeUnmount(() => { historyVersion += 1; previewVersion += 1; unpostedVersion += 1; reconciliationVersion += 1 })
+onBeforeUnmount(() => { historyVersion += 1; previewVersion += 1; unpostedVersion += 1; reconciliationVersion += 1; wizardsVersion += 1 })
 
 const resetWizard = () => {
   if (closingLoading.value) return
@@ -1044,6 +2007,9 @@ onActivated(() => {
     reconciliationDialogVisible.value = false
     entryDetailVisible.value = false
     dateFixDialogVisible.value = false
+    fxDialogVisible.value = false
+    vatDialogVisible.value = false
+    badDebtDialogVisible.value = false
     fetchPeriods()
   }
   activatedOnce = true
@@ -1141,5 +2107,97 @@ onActivated(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.month-end-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.month-end-item {
+  border: 1px solid var(--color-border-lighter, var(--el-border-color-lighter));
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--el-fill-color-blank, #fff);
+}
+
+.month-end-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.month-end-item__title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--color-text-primary, var(--el-text-color-primary));
+}
+
+.month-end-item__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
+}
+
+.month-end-item__vouchers {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
+}
+
+.wizard-rate-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.wizard-rate-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wizard-rate-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.fx-override-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.wizard-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.wizard-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wizard-form-field label {
+  font-size: 13px;
+  color: var(--color-text-regular, var(--el-text-color-regular));
+}
+
+.wizard-form-field--inline {
+  justify-content: center;
 }
 </style>

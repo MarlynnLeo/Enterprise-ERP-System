@@ -794,11 +794,13 @@ const receiptRules = {
       validator: (rule, value, callback) => {
         const amount = Number(value);
         const balance = Number(receiptForm.balanceValue);
+        const amountCents = Math.round(amount * 100);
+        const balanceCents = Math.round(balance * 100);
         if (
           !Number.isFinite(amount) ||
           !Number.isFinite(balance) ||
-          amount <= 0 ||
-          amount > balance
+          amountCents <= 0 ||
+          amountCents > balanceCents
         ) {
           callback(new Error('收款金额须大于 0 且不超过剩余金额'));
         } else {
@@ -945,7 +947,9 @@ const handleInvoiceChange = async () => {
     const invoice = res.data;
     const amount = Number(invoice.totalAmount ?? invoice.amount);
     const paidAmount = Number(invoice.paidAmount ?? 0);
-    const balance = Number(invoice.balanceAmount ?? invoice.balance ?? (amount - paidAmount));
+    const balance = Number(
+      invoice.balanceAmount ?? invoice.balance ?? Math.round((amount - paidAmount) * 100) / 100
+    );
     if (![amount, paidAmount, balance].every(Number.isFinite)) throw new Error('发票金额数据无效');
 
     Object.assign(receiptForm, settlementCurrencyFields(invoice));

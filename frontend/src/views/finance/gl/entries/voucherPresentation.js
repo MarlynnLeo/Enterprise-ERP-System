@@ -111,17 +111,23 @@ export const isOpenVoucherPeriod = period => Boolean(period) && !period.isClosed
 
 export const digitUppercase = (n) => {
   if (n == null || n === '' || !Number.isFinite(Number(n))) return '零元整'
-  const fraction = ['角', '分']
   const digit = ['零', '壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖']
   const unit = [['元', '万', '亿'], ['', '拾', '佰', '仟']]
-  let num = Math.abs(Number(n))
   const head = Number(n) < 0 ? '负' : ''
+  const totalCents = Math.round(Math.abs(Number(n)) * 100)
+  if (totalCents === 0) return '零元整'
+  const jiao = Math.floor((totalCents % 100) / 10)
+  const fen = totalCents % 10
+  let num = Math.floor(totalCents / 100)
   let s = ''
-  for (let i = 0; i < fraction.length; i++) {
-    s += (digit[Math.floor(num * 10 * Math.pow(10, i)) % 10] + fraction[i]).replace(/零./, '')
+  if (jiao === 0 && fen === 0) {
+    s = '整'
+  } else {
+    if (jiao > 0) s += digit[jiao] + '角'
+    else if (num > 0 && fen > 0) s += '零'
+    if (fen > 0) s += digit[fen] + '分'
   }
-  s = s || '整'
-  num = Math.floor(num)
+  if (num === 0) return head + s
   for (let i = 0; i < unit[0].length && num > 0; i++) {
     let p = ''
     for (let j = 0; j < unit[1].length && num > 0; j++) {

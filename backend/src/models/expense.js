@@ -1246,14 +1246,14 @@ const expenseModel = {
         categoryParams.push(...(scopeClause.params || []));
       }
 
-      // 总体统计
+      // 总体统计（total_amount 仅汇总已审批/已付款有效费用，排除草稿、驳回与取消单据）
       const [overview] = await db.pool.execute(
         `SELECT
           COUNT(*) as total_count,
           SUM(CASE WHEN e.status = 'pending' THEN 1 ELSE 0 END) as pending_count,
           SUM(CASE WHEN e.status = 'approved' THEN 1 ELSE 0 END) as approved_count,
           SUM(CASE WHEN e.status = 'paid' THEN 1 ELSE 0 END) as paid_count,
-          SUM(CASE WHEN e.status != 'cancelled' THEN e.amount ELSE 0 END) as total_amount,
+          SUM(CASE WHEN e.status IN ('approved', 'paid') THEN e.amount ELSE 0 END) as total_amount,
           SUM(CASE WHEN e.status = 'pending' THEN e.amount ELSE 0 END) as pending_amount,
           SUM(CASE WHEN e.status = 'approved' THEN e.amount ELSE 0 END) as approved_amount,
           SUM(CASE WHEN e.status = 'paid' THEN e.amount ELSE 0 END) as paid_amount
@@ -1268,9 +1268,9 @@ const expenseModel = {
           c.name as category_name,
           c.code as category_code,
           COUNT(e.id) as count,
-          SUM(e.amount) as amount
+          COALESCE(SUM(e.amount), 0) as amount
         FROM expense_categories c
-        LEFT JOIN expenses e ON c.id = e.category_id AND e.status != 'cancelled' AND e.deleted_at IS NULL
+        LEFT JOIN expenses e ON c.id = e.category_id AND e.status IN ('approved', 'paid') AND e.deleted_at IS NULL
           ${filters.startDate ? 'AND e.expense_date >= ?' : ''}
           ${filters.endDate ? 'AND e.expense_date <= ?' : ''}
           ${scopeClause.where || ''}
@@ -1286,10 +1286,10 @@ const expenseModel = {
         `SELECT
           DATE_FORMAT(e.expense_date, '%Y-%m') as month,
           COUNT(*) as count,
-          SUM(e.amount) as amount
+          COALESCE(SUM(e.amount), 0) as amount
         FROM expenses e
         ${scopeClause.join || ''}
-        WHERE e.status != 'cancelled' AND e.deleted_at IS NULL
+        WHERE e.status IN ('approved', 'paid') AND e.deleted_at IS NULL
           AND e.expense_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
           ${scopeClause.where || ''}
         GROUP BY DATE_FORMAT(e.expense_date, '%Y-%m')

@@ -91,6 +91,12 @@ router.put(
   requirePermission('finance:salary:approve'),
   hrController.confirmSalary
 );
+router.put(
+  '/salary/:id/unconfirm',
+  authenticateToken,
+  requirePermission('finance:salary:approve'),
+  hrController.unconfirmSalary
+);
 router.post(
   '/salary/batch-confirm',
   authenticateToken,

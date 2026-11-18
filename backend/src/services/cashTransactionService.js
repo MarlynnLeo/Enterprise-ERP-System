@@ -9,6 +9,7 @@ const CashTransactionModel = require('../models/cash/CashTransaction');
 const CashReportsModel = require('../models/cash/Reports');
 const ExcelJS = require('exceljs');
 const { getCommonStatusText } = require('../constants/systemConstants');
+const { toLocalDateString } = require('../utils/dateUtils');
 
 /**
  * 现金交易服务层
@@ -324,12 +325,18 @@ class CashTransactionService {
    */
   parseDate(value) {
     if (value instanceof Date) {
-      return value.toISOString().slice(0, 10);
+      return toLocalDateString(value);
     }
     if (typeof value === 'string') {
-      return new Date(value).toISOString().slice(0, 10);
+      const trimmed = value.trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+      if (/^\d{4}\/\d{1,2}\/\d{1,2}$/.test(trimmed)) {
+        const [y, m, d] = trimmed.split('/');
+        return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+      }
+      return toLocalDateString(new Date(trimmed));
     }
-    return new Date().toISOString().slice(0, 10);
+    return toLocalDateString(new Date());
   }
 
   /**

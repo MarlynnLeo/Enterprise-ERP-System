@@ -658,6 +658,43 @@ class InventoryYearEndService {
         throw new Error(`${nextYear}年度库存结存已冻结，请先反冻结下一年度后再反冻结${year}年度`);
       }
 
+      // 若该年度第12期总账已结账/已锁定或已完成财务年度结转，禁止单独反冻结库存年结
+      try {
+        const [closedPeriods] = await connection.execute(
+          `SELECT period_name, is_closed, is_locked
+             FROM gl_periods
+            WHERE period_name = ?
+              AND (COALESCE(is_closed, 0) = 1 OR COALESCE(is_locked, 0) = 1)
+            LIMIT 1`,
+          [`${year}-12`]
+        );
+        if (Array.isArray(closedPeriods) && closedPeriods.length > 0) {
+          const blockErr = new Error(
+            `${year}年12月会计期间已结账或已锁定，请先执行总账反结账/冲回年度结转后再反冻结库存结存`
+          );
+          blockErr.isYearEndBlock = true;
+          throw blockErr;
+        }
+        const [yearEndEntries] = await connection.execute(
+          `SELECT id
+             FROM gl_entries
+            WHERE document_type IN ('year_end_transfer', '年度结转')
+              AND entry_date BETWEEN ? AND ?
+              AND COALESCE(is_reversed, 0) = 0
+            LIMIT 1`,
+          [`${year}-01-01`, `${year}-12-31`]
+        );
+        if (Array.isArray(yearEndEntries) && yearEndEntries.length > 0) {
+          const blockErr = new Error(
+            `${year}年度已完成财务损益年度结转，请先冲回年度结转后再反冻结库存结存`
+          );
+          blockErr.isYearEndBlock = true;
+          throw blockErr;
+        }
+      } catch (finErr) {
+        if (finErr.isYearEndBlock) throw finErr;
+      }
+
       await connection.execute(
         `UPDATE inventory_year_end_balances
          SET is_frozen = 0, frozen_by = NULL, frozen_at = NULL

@@ -115,6 +115,11 @@
               {{ formatAmount(scope.row.amount) }}
             </template>
           </el-table-column>
+          <el-table-column prop="ytdAmount" label="本年累计金额" v-if="hasYtdColumn">
+            <template #default="scope">
+              {{ formatAmount(scope.row.ytdAmount) }}
+            </template>
+          </el-table-column>
           <el-table-column prop="compareAmount" :label="formatDateRange(reportQuery.compareStartDate, reportQuery.compareEndDate)" v-if="reportQuery.enableCompare">
             <template #default="scope">
               {{ formatAmount(scope.row.compareAmount) }}
@@ -164,6 +169,7 @@ const queryParams = reactive(defaultQuery())
 const showAdvancedSearch = ref(false)
 const { reportData, reportQuery, loading, printing, exporting, clearReport, loadReport, withSnapshot, isActive } = useGeneratedReport(() => [])
 const statementRows = computed(() => flattenIncomeRows(reportData.value))
+const hasYtdColumn = computed(() => statementRows.value.some(r => r.ytdAmount !== undefined))
 const unitText = computed(() => ReportHelper.getUnitText(reportQuery.value.unit))
 const generateReport = async () => {
   if (!validReportRange(queryParams.startDate, queryParams.endDate)) {

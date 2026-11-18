@@ -12,7 +12,7 @@
       <div class="date-picker-card">
         <div class="date-range">
           <span class="date-label">期间</span>
-          <span class="date-value">{{ startDate }} ~ {{ endDate }}</span>
+          <span class="date-value" @click="showMonthPicker = true">{{ startDate }} ~ {{ endDate }}</span>
         </div>
       </div>
 
@@ -46,12 +46,20 @@
             <span class="item-name" :class="{ indent: item.level > 1, bold: item.isTotal }">
               {{ item.accountName }}
             </span>
-            <span class="item-amount" :class="{ bold: item.isTotal }"
-              >¥{{ fm(item.amount) }}</span
-            >
+            <div class="item-values">
+              <span class="item-amount" :class="{ bold: item.isTotal }"
+                >¥{{ fm(item.amount) }}</span
+              >
+              <span v-if="item.ytdAmount != null" class="item-ytd"
+                >本年累计 ¥{{ fm(item.ytdAmount) }}</span
+              >
+            </div>
           </div>
           <div class="section-total" v-if="section.total !== undefined">
             <span>{{ section.totalLabel || '小计' }}</span>
+            <span v-if="section.ytdTotal != null" class="section-ytd"
+              >本年累计 ¥{{ fm(section.ytdTotal) }}</span
+            >
             <span>¥{{ fm(section.total) }}</span>
           </div>
         </div>
@@ -62,12 +70,22 @@
         <Button type="primary" plain @click="loadReport">重新加载报表</Button>
       </Empty>
     </div>
+
+    <Popup v-model:show="showMonthPicker" position="bottom" round>
+      <DatePicker
+        v-model="monthPickerValue"
+        title="选择核算月份"
+        :columns-type="['year', 'month']"
+        @confirm="onMonthConfirm"
+        @cancel="showMonthPicker = false"
+      />
+    </Popup>
   </div>
 </template>
 
 <script setup>
   import { ref, onMounted, onBeforeUnmount } from 'vue'
-  import { NavBar, Loading, Empty, Button } from 'vant'
+  import { NavBar, Loading, Empty, Button, Popup, DatePicker } from 'vant'
   import { financeApi } from '@/api'
   import { extractApiData } from '@/utils/apiHelper'
   import { normalizeIncomeStatement } from '@/utils/financeReports'
@@ -77,6 +95,8 @@
   const now = dayjs()
   const startDate = ref(now.startOf('month').format('YYYY-MM-DD'))
   const endDate = ref(now.format('YYYY-MM-DD'))
+  const monthPickerValue = ref([now.format('YYYY'), now.format('MM')])
+  const showMonthPicker = ref(false)
   const loading = ref(true)
   const report = ref(null)
   const errorMessage = ref('')
@@ -108,6 +128,19 @@
     } finally {
       if (sequence === requestSequence) loading.value = false
     }
+  }
+
+  const onMonthConfirm = ({ selectedValues }) => {
+    showMonthPicker.value = false
+    const [y, m] = selectedValues
+    const selectedMonth = dayjs(`${y}-${m}-01`)
+    startDate.value = selectedMonth.startOf('month').format('YYYY-MM-DD')
+    const current = dayjs()
+    endDate.value =
+      selectedMonth.format('YYYY-MM') === current.format('YYYY-MM')
+        ? current.format('YYYY-MM-DD')
+        : selectedMonth.endOf('month').format('YYYY-MM-DD')
+    loadReport()
   }
 
   onMounted(loadReport)
@@ -145,6 +178,20 @@
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--color-primary-text);
+    font-family: var(--font-ui);
+    cursor: pointer;
+  }
+  .item-values {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+  }
+  .item-ytd,
+  .section-ytd {
+    font-size: 0.6875rem;
+    font-weight: 400;
+    color: var(--text-tertiary);
     font-family: var(--font-ui);
   }
   .metrics-card {
