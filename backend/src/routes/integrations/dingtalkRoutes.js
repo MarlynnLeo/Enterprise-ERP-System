@@ -180,14 +180,28 @@ router.post(
   requirePermission('finance:expenses:update'),
   async (req, res) => {
     try {
-      const { days = 7 } = req.body;
+      const rawDays = req.body?.days ?? 7;
+      const days = Number(rawDays);
+      if (!Number.isInteger(days) || days < 1 || days > 90) {
+        return ResponseHandler.error(
+          res,
+          '查询天数 days 必须是 1 到 90 之间的整数',
+          'VALIDATION_ERROR',
+          400
+        );
+      }
 
       const now = Date.now();
       const startTime = now - days * 24 * 60 * 60 * 1000;
+      const operatorUserId = req.user?.id ?? req.user?.userId ?? null;
 
-      logger.info(`[Dingtalk] 开始从钉钉导入审批，最近 ${days} 天`);
+      logger.info(`[Dingtalk] 开始从钉钉导入审批，最近 ${days} 天`, { operatorUserId });
 
-      const result = await dingtalkService.syncFromDingtalk({ startTime, endTime: now });
+      const result = await dingtalkService.syncFromDingtalk({
+        startTime,
+        endTime: now,
+        userId: operatorUserId,
+      });
 
       ResponseHandler.success(
         res,

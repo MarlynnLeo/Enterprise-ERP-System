@@ -4,12 +4,15 @@ const { PermissionUtils } = require('./authUtils');
 
 const SENSITIVE_FIELDS = [
   'price',
+  'prices',
   'unit_price',
   'unitPrice',
   'cost_price',
   'costPrice',
   'purchase_price',
   'purchasePrice',
+  'processing_fee',
+  'processingFee',
   'estimated_price',
   'estimatedPrice',
   'latest_price',
@@ -308,19 +311,30 @@ const PRICE_VIEW_PERMISSIONS = [
   'basedata:materials:view_cost',
 ];
 
-/** 物料销售价/采购价：仅财务、采购、销售权限组可见 */
-const BUSINESS_PRICE_VIEW_PERMISSIONS = [
+const FINANCE_PRICE_VIEW_PERMISSIONS = [
   'finance:price:view',
   'finance:pricing:view',
   'finance:cost:view',
-  'purchase:price:view',
+];
+
+/** 销售价查看权限：仅销售价格权限与财务权限组可见 */
+const SALES_PRICE_VIEW_PERMISSIONS = [
+  ...FINANCE_PRICE_VIEW_PERMISSIONS,
   'sales:price:view',
   'basedata:materials:view_price',
+];
+
+/** 采购成本查看权限：仅采购价格权限与财务权限组可见 */
+const PURCHASE_COST_VIEW_PERMISSIONS = [
+  ...FINANCE_PRICE_VIEW_PERMISSIONS,
+  'purchase:price:view',
   'basedata:materials:view_cost',
 ];
 
-const SALES_PRICE_VIEW_PERMISSIONS = BUSINESS_PRICE_VIEW_PERMISSIONS;
-const PURCHASE_COST_VIEW_PERMISSIONS = BUSINESS_PRICE_VIEW_PERMISSIONS;
+/** 物料销售价/采购价并集（兼容旧引用） */
+const BUSINESS_PRICE_VIEW_PERMISSIONS = [
+  ...new Set([...SALES_PRICE_VIEW_PERMISSIONS, ...PURCHASE_COST_VIEW_PERMISSIONS]),
+];
 const MASKED_PRICE_PLACEHOLDER = '***';
 
 const PRICE_UPDATE_PERMISSIONS = [
@@ -368,6 +382,8 @@ const PURCHASE_COST_FIELDS = new Set([
   'costPrice',
   'purchase_price',
   'purchasePrice',
+  'processing_fee',
+  'processingFee',
   'latest_cost',
   'latestCost',
   'average_cost',
@@ -389,6 +405,55 @@ const PURCHASE_COST_FIELDS = new Set([
   'acquisition_cost',
   'acquisitionCost',
 ]);
+
+const PURCHASE_DOCUMENT_CONTEXT_KEYS = new Set([
+  'receipt_item_id',
+  'receiptItemId',
+  'requisition_id',
+  'requisitionId',
+  'requisition_no',
+  'requisitionNo',
+  'processing_id',
+  'processingId',
+  'processing_no',
+  'processingNo',
+  'warehoused_quantity',
+  'warehousedQuantity',
+  'qualified_quantity',
+  'qualifiedQuantity',
+  'received_percentage',
+  'receivedPercentage',
+  'metal_price_scheme_id',
+  'metalPriceSchemeId',
+  'source_receipt_no',
+  'sourceReceiptNo',
+  'auto_fill',
+  'autoFill',
+]);
+
+function isPurchaseDocumentLineContext(data, objectKeys, defaultPriceCategory = null) {
+  if (!data || typeof data !== 'object') return false;
+  // 若同对象同时携带 cost_price / costPrice，说明是物料主数据记录，其 price 恒为销售报价
+  if (
+    Object.prototype.hasOwnProperty.call(data, 'cost_price') ||
+    Object.prototype.hasOwnProperty.call(data, 'costPrice')
+  ) {
+    return false;
+  }
+  if (defaultPriceCategory === 'purchase') {
+    return true;
+  }
+  if (objectKeys.some((k) => PURCHASE_DOCUMENT_CONTEXT_KEYS.has(k))) {
+    return true;
+  }
+  const hasSupplier =
+    Object.prototype.hasOwnProperty.call(data, 'supplier_id') ||
+    Object.prototype.hasOwnProperty.call(data, 'supplierId');
+  const hasCustomer =
+    Object.prototype.hasOwnProperty.call(data, 'customer_id') ||
+    Object.prototype.hasOwnProperty.call(data, 'customerId');
+  return hasSupplier && !hasCustomer;
+}
 
 /**
  * 字段敏感类别：sales | purchase | general | null
@@ -412,7 +477,7 @@ function classifySensitiveField(fieldName) {
     return 'sales';
   }
   if (
-    /(^|_)(purchase_price|cost_price|unit_cost|material_cost|labor_cost|overhead_cost|actual_cost|standard_cost|latest_cost|average_cost|total_cost|acquisition_cost)($|_)/.test(
+    /(^|_)(purchase_price|cost_price|processing_fee|unit_cost|material_cost|labor_cost|overhead_cost|actual_cost|standard_cost|latest_cost|average_cost|total_cost|acquisition_cost)($|_)/.test(
       snake
     ) ||
     /(^|_)cost($|_)/.test(snake)
@@ -482,6 +547,7 @@ function desensitizeData(data, hasPermissionOrCaps) {
       sales: Boolean(hasPermissionOrCaps.sales ?? hasPermissionOrCaps.all),
       purchase: Boolean(hasPermissionOrCaps.purchase ?? hasPermissionOrCaps.all),
       general: Boolean(hasPermissionOrCaps.general ?? hasPermissionOrCaps.all),
+      defaultPriceCategory: hasPermissionOrCaps.defaultPriceCategory || null,
     };
     if (caps.all || (caps.sales && caps.purchase && caps.general)) {
       return data;
@@ -500,9 +566,13 @@ function desensitizeData(data, hasPermissionOrCaps) {
   const objectKeys = Object.keys(data);
   const hasMonetaryContext = objectKeys.some((key) => MONETARY_CONTEXT_FIELDS.has(key));
   const hasSensitiveDescriptor = hasSensitiveFieldDescriptor(data);
+  const isPurchaseLine = isPurchaseDocumentLineContext(data, objectKeys, caps.defaultPriceCategory);
 
   objectKeys.forEach((key) => {
-    const category = classifySensitiveField(key);
+    let category = classifySensitiveField(key);
+    if (key === 'price' && isPurchaseLine) {
+      category = 'purchase';
+    }
     const isContextualTotal = CONTEXTUAL_TOTAL_FIELDS.has(key) && hasMonetaryContext;
     const isContextualValue = hasSensitiveDescriptor && CONTEXTUAL_FIELD_VALUE_KEYS.has(key);
 
@@ -558,6 +628,26 @@ async function resolveUserPriceViewCapabilities(user, existingPermissions = null
 }
 
 async function desensitizeDataForUser(data, user, action = 'view', existingPermissions = null) {
+  if (action === 'sales_view') {
+    const caps = await resolveUserPriceViewCapabilities(user, existingPermissions);
+    return desensitizeData(data, {
+      all: caps.sales && caps.purchase,
+      sales: caps.sales,
+      purchase: caps.purchase,
+      general: caps.sales,
+      defaultPriceCategory: 'sales',
+    });
+  }
+  if (action === 'purchase_view') {
+    const caps = await resolveUserPriceViewCapabilities(user, existingPermissions);
+    return desensitizeData(data, {
+      all: caps.sales && caps.purchase,
+      sales: caps.sales,
+      purchase: caps.purchase,
+      general: caps.purchase,
+      defaultPriceCategory: 'purchase',
+    });
+  }
   // update/export 仍用「任一权限」总开关（mutation 侧有独立检查）
   if (action !== 'view') {
     const allowed = await hasPricePermission(user, action, existingPermissions);

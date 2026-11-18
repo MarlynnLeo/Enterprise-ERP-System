@@ -5,12 +5,13 @@ function budgetDepartmentExpression(budgetAlias = 'b', detailAlias = 'bd') {
 function budgetDepartmentPredicate(
   budgetAlias = 'b',
   detailAlias = 'bd',
-  costCenterAlias = 'cc_budget'
+  costCenterAlias = 'cc_budget',
+  itemAlias = 'gei'
 ) {
   const departmentExpr = budgetDepartmentExpression(budgetAlias, detailAlias);
   return `(
                 ${departmentExpr} IS NULL
-                OR ${costCenterAlias}.department_id = ${departmentExpr}
+                OR COALESCE(${itemAlias}.department_id, ${costCenterAlias}.department_id) = ${departmentExpr}
               )`;
 }
 

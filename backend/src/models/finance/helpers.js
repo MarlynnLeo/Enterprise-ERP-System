@@ -129,10 +129,60 @@ async function assertOpeningBalancesEditable(connection) {
   }
 
   const [[closedPeriods]] = await connection.execute(
-    'SELECT COUNT(*) AS count FROM gl_periods WHERE COALESCE(is_closed, 0) = 1'
+    'SELECT COUNT(*) AS count FROM gl_periods WHERE COALESCE(is_closed, 0) = 1 OR COALESCE(is_locked, 0) = 1'
   );
   if (Number(closedPeriods.count || 0) > 0) {
-    throw new Error('会计期间关闭后期初余额已锁定');
+    throw new Error('会计期间关闭或锁定后期初余额已锁定');
+  }
+}
+
+async function assertLeafAccountsForManualOpeningBalances(connection, accountIds) {
+  const uniqueIds = [
+    ...new Set(accountIds.map((id) => requirePositiveInteger(id, '期初余额科目'))),
+  ];
+  if (uniqueIds.length === 0) return;
+
+  const placeholders = uniqueIds.map(() => '?').join(',');
+  const [nonLeafRows] = await connection.execute(
+    `SELECT DISTINCT parent_acc.id, parent_acc.account_code, parent_acc.account_name
+       FROM gl_accounts parent_acc
+       JOIN gl_accounts child_acc
+         ON child_acc.parent_id = parent_acc.id
+        AND child_acc.is_active = 1
+      WHERE parent_acc.id IN (${placeholders})`,
+    uniqueIds
+  );
+  if (nonLeafRows.length > 0) {
+    const first = nonLeafRows[0];
+    throw new BusinessError(
+      `科目 ${first.account_code || first.id} 存在下级明细科目，手工期初余额只能录入最末级科目`
+    );
+  }
+}
+
+async function assertParentAccountCanAddChild(connection, parentId) {
+  const normalizedParentId = requirePositiveInteger(parentId, '上级科目');
+  const [rows] = await connection.execute(
+    `SELECT
+       (ABS(COALESCE(a.opening_debit, 0)) + ABS(COALESCE(a.opening_credit, 0))) AS opening_amount,
+       EXISTS(SELECT 1 FROM gl_entry_items ei WHERE ei.account_id = a.id) AS has_entries,
+       EXISTS(SELECT 1 FROM gl_accounts child WHERE child.parent_id = a.id AND child.is_active = 1) AS has_children
+     FROM gl_accounts a
+     WHERE a.id = ?`,
+    [normalizedParentId]
+  );
+  if (!rows.length) return;
+  const info = rows[0];
+  if (
+    !normalizeMysqlFlag(info.has_children) &&
+    (Number(info.opening_amount || 0) > 0 || normalizeMysqlFlag(info.has_entries))
+  ) {
+    throw new BusinessError(
+      '所选父级科目已有凭证记录或期初余额，不能直接在其下新建子科目',
+      null,
+      'ACCOUNT_HAS_ACTIVITY',
+      400
+    );
   }
 }
 
@@ -430,6 +480,8 @@ module.exports = {
   createOpeningBalanceBatchNo,
   assertOpeningBalancesEditable,
   assertAccountsAvailableForOpeningBalances,
+  assertLeafAccountsForManualOpeningBalances,
+  assertParentAccountCanAddChild,
   assertAccountCanBeDeactivated,
   createEmptyPostingDiagnostic,
   buildEntryPostingDiagnostic,

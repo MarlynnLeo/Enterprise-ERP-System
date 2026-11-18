@@ -59,6 +59,13 @@ vi.mock('element-plus', () => ({
     warning: vi.fn(),
   },
 }));
+vi.mock('element-plus/es/components/message/index', () => ({
+  ElMessage: {
+    error: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+  },
+}));
 
 const AppDialogStub = defineComponent({
   name: 'AppDialogStub',
@@ -346,5 +353,67 @@ describe('ReceiptDialog processing product mapping', () => {
         totalPrice: 20,
       }),
     ]);
+  });
+
+  test('preserves *** masked prices in view mode without turning them into NaN or 0', async () => {
+    getReceiptDetail.mockResolvedValueOnce({
+      data: {
+        id: 19,
+        receiptNo: 'WWRK-MASKED',
+        processingNo: 'WW-MASKED',
+        supplierName: '测试加工厂',
+        items: [
+          {
+            productId: 101,
+            productCode: 'P-101',
+            productName: '保密件',
+            expectedQuantity: 2,
+            actualQuantity: 2,
+            unitPrice: '***',
+            totalPrice: '***',
+          },
+        ],
+      },
+    });
+
+    const wrapper = mount(ReceiptDialog, {
+      props: { visible: true, mode: 'view', receiptId: 19 },
+      global: {
+        stubs: {
+          ...inventoryApprovalTestStubs,
+          AppDialog: AppDialogStub,
+          'el-form': PassthroughStub,
+          'el-card': PassthroughStub,
+          'el-row': PassthroughStub,
+          'el-col': PassthroughStub,
+          'el-form-item': PassthroughStub,
+          'el-input': true,
+          'el-date-picker': true,
+          'el-select': PassthroughStub,
+          'el-option': true,
+          'el-descriptions': PassthroughStub,
+          'el-descriptions-item': PassthroughStub,
+          'el-divider': PassthroughStub,
+          'el-tag': PassthroughStub,
+          'el-table': ElTableStub,
+          'el-table-column': true,
+          'el-input-number': true,
+          'el-button': PassthroughStub,
+        },
+        directives: inventoryApprovalTestDirectives,
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.findComponent(ElTableStub).props('data')).toEqual([
+      expect.objectContaining({
+        productCode: 'P-101',
+        unitPrice: '***',
+        totalPrice: '***',
+      }),
+    ]);
+    expect(wrapper.vm.formatPrice('***')).toBe('***');
+    expect(wrapper.text()).not.toContain('NaN');
+    wrapper.unmount();
   });
 });

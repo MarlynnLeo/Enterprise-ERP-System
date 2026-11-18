@@ -6,6 +6,7 @@ jest.mock('../../src/config/db', () => ({
 }));
 
 jest.mock('../../src/services/InventoryService', () => ({
+  _lockStockLocation: jest.fn(),
   getBatchMaterialInfo: jest.fn(),
   getCurrentStock: jest.fn(),
 }));
@@ -18,9 +19,7 @@ describe('InventoryReservationService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     InventoryService.getBatchMaterialInfo.mockResolvedValue(
-      new Map([
-        [1001, { code: 'MAT-1001', name: 'Material 1001', locationId: 10 }],
-      ])
+      new Map([[1001, { code: 'MAT-1001', name: 'Material 1001', locationId: 10 }]])
     );
   });
 
@@ -60,19 +59,24 @@ describe('InventoryReservationService', () => {
     return { connection, state };
   }
 
-  it('does not allocate stock already reserved by this order a second time', async () => {
+  it('does not allocate stock already reserved by this order a second time and writes no partial active rows on shortage', async () => {
     const { connection, state } = createReservationState({ reserved: 4, otherReserved: 5 });
     InventoryService.getCurrentStock.mockResolvedValue(10);
 
     const result = await InventoryReservationService.reserveInventoryForOrder(
-      200, 'SO-200', [{ material_id: 1001, quantity: 10 }], 1, connection
+      200,
+      'SO-200',
+      [{ material_id: 1001, quantity: 10 }],
+      1,
+      connection
     );
 
-    expect(state.reserved).toBe(5);
-    expect(state.reserved + 5).toBeLessThanOrEqual(10);
+    expect(state.reserved).toBe(4);
+    expect(state.writes).toBe(0);
     expect(result.fullSuccess).toBe(false);
+    expect(result.partialSuccess).toBe(false);
     expect(result.insufficientItems).toEqual([
-      expect.objectContaining({ required: 10, reserved: 5, shortage: 5 }),
+      expect.objectContaining({ required: 10, reserved: 4, shortage: 5 }),
     ]);
   });
 
@@ -85,10 +89,18 @@ describe('InventoryReservationService', () => {
     ];
 
     const first = await InventoryReservationService.reserveInventoryForOrder(
-      200, 'SO-200', items, 1, connection
+      200,
+      'SO-200',
+      items,
+      1,
+      connection
     );
     const repeated = await InventoryReservationService.reserveInventoryForOrder(
-      200, 'SO-200', items, 1, connection
+      200,
+      'SO-200',
+      items,
+      1,
+      connection
     );
 
     expect(first.fullSuccess).toBe(true);
@@ -97,21 +109,27 @@ describe('InventoryReservationService', () => {
     expect(state.writes).toBe(1);
   });
 
-  it('reports a shortage when repeated material lines exceed the available stock in total', async () => {
+  it('reports a shortage when repeated material lines exceed the available stock in total without inserting half-baked reservations', async () => {
     const { connection, state } = createReservationState();
     InventoryService.getCurrentStock.mockResolvedValue(8);
 
     const result = await InventoryReservationService.reserveInventoryForOrder(
-      200, 'SO-200', [
+      200,
+      'SO-200',
+      [
         { material_id: 1001, quantity: 4 },
         { material_id: 1001, quantity: 6 },
-      ], 1, connection
+      ],
+      1,
+      connection
     );
 
-    expect(state.reserved).toBe(8);
+    expect(state.reserved).toBe(0);
+    expect(state.writes).toBe(0);
     expect(result.fullSuccess).toBe(false);
+    expect(result.partialSuccess).toBe(false);
     expect(result.insufficientItems).toEqual([
-      expect.objectContaining({ required: 10, reserved: 8, shortage: 2 }),
+      expect.objectContaining({ required: 10, reserved: 0, shortage: 2 }),
     ]);
   });
 
@@ -125,14 +143,16 @@ describe('InventoryReservationService', () => {
     };
     db.pool.getConnection.mockResolvedValue(connection);
 
-    await expect(InventoryReservationService.releaseInventoryReservation(200, 1))
-      .resolves.toMatchObject({ success: true, releasedCount: 0 });
+    await expect(
+      InventoryReservationService.releaseInventoryReservation(200, 1)
+    ).resolves.toMatchObject({ success: true, releasedCount: 0 });
 
     expect(connection.beginTransaction).toHaveBeenCalledTimes(1);
     expect(connection.commit).toHaveBeenCalledTimes(1);
     expect(connection.rollback).not.toHaveBeenCalled();
-    expect(connection.commit.mock.invocationCallOrder[0])
-      .toBeLessThan(connection.release.mock.invocationCallOrder[0]);
+    expect(connection.commit.mock.invocationCallOrder[0]).toBeLessThan(
+      connection.release.mock.invocationCallOrder[0]
+    );
   });
 
   it('leaves the caller transaction open when there are no reservations to release', async () => {
@@ -144,8 +164,9 @@ describe('InventoryReservationService', () => {
       execute: jest.fn().mockResolvedValue([[]]),
     };
 
-    await expect(InventoryReservationService.releaseInventoryReservation(200, 1, connection))
-      .resolves.toMatchObject({ success: true, releasedCount: 0 });
+    await expect(
+      InventoryReservationService.releaseInventoryReservation(200, 1, connection)
+    ).resolves.toMatchObject({ success: true, releasedCount: 0 });
 
     expect(connection.beginTransaction).not.toHaveBeenCalled();
     expect(connection.commit).not.toHaveBeenCalled();
@@ -172,13 +193,12 @@ describe('InventoryReservationService', () => {
     );
   });
 
-  it('does not report full success when available stock cannot cover the order line', async () => {
+  it('does not report full success or leave partial active rows when available stock cannot cover the order line', async () => {
     const conn = {
       execute: jest
         .fn()
         .mockResolvedValueOnce([[{ reserved_quantity: 0 }]])
-        .mockResolvedValueOnce([[{ reserved_quantity: 0 }]])
-        .mockResolvedValueOnce([{ insertId: 89 }]),
+        .mockResolvedValueOnce([[{ reserved_quantity: 0 }]]),
     };
     InventoryService.getCurrentStock.mockResolvedValue(3);
 
@@ -190,14 +210,77 @@ describe('InventoryReservationService', () => {
       conn
     );
 
+    expect(result.success).toBe(false);
     expect(result.fullSuccess).toBe(false);
-    expect(result.partialSuccess).toBe(true);
+    expect(result.partialSuccess).toBe(false);
+    expect(result.reservations).toEqual([]);
+    expect(
+      conn.execute.mock.calls.some(([sql]) =>
+        /INSERT INTO inventory_reservations|UPDATE inventory_reservations/i.test(String(sql))
+      )
+    ).toBe(false);
     expect(result.insufficientItems[0]).toMatchObject({
       materialId: 1001,
       required: 10,
-      reserved: 3,
+      reserved: 0,
       shortage: 7,
     });
+  });
+
+  it('locks stock locations in material_id ASC order before locking inventory_reservations and writes nothing if any item is short', async () => {
+    const callOrder = [];
+    InventoryService.getBatchMaterialInfo.mockResolvedValue(
+      new Map([
+        [1001, { code: 'MAT-1001', name: 'Material 1001', locationId: 10 }],
+        [1002, { code: 'MAT-1002', name: 'Material 1002', locationId: 20 }],
+      ])
+    );
+    InventoryService._lockStockLocation.mockImplementation(async (materialId, locationId) => {
+      callOrder.push(`lockStock:${materialId}:${locationId}`);
+    });
+    InventoryService.getCurrentStock.mockImplementation(async (materialId) =>
+      materialId === 1001 ? 10 : 2
+    );
+
+    const conn = {
+      execute: jest.fn(async (sql, params) => {
+        if (sql.includes('SELECT id, reserved_quantity') && !sql.includes('order_id != ?')) {
+          callOrder.push(`lockOrderRes:${params[1]}`);
+          return [[]];
+        }
+        if (sql.includes('AND order_id != ?')) {
+          callOrder.push(`lockOtherRes:${params[0]}`);
+          return [[]];
+        }
+        callOrder.push(`write:${sql}`);
+        return [{ insertId: 90 }];
+      }),
+    };
+
+    const result = await InventoryReservationService.reserveInventoryForOrder(
+      205,
+      'SO-205',
+      [
+        { material_id: 1002, quantity: 5 },
+        { material_id: 1001, quantity: 5 },
+      ],
+      1,
+      conn
+    );
+
+    expect(callOrder).toEqual([
+      'lockStock:1001:10',
+      'lockOrderRes:1001',
+      'lockOtherRes:1001',
+      'lockStock:1002:20',
+      'lockOrderRes:1002',
+      'lockOtherRes:1002',
+    ]);
+    expect(result.fullSuccess).toBe(false);
+    expect(result.reservations).toEqual([]);
+    expect(result.insufficientItems).toEqual([
+      expect.objectContaining({ materialId: 1002, required: 5, available: 2, shortage: 3 }),
+    ]);
   });
 
   it('partially consumes active reservations by quantity in an external connection', async () => {

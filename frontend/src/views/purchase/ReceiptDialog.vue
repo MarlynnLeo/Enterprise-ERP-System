@@ -234,6 +234,8 @@ import { formatLocalDate } from '@/utils/format';
 import { ref, computed, reactive, watch, onDeactivated, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { purchaseApi } from '@/api/purchase';
+import { useAuthStore } from '@/stores/auth';
+import { canMaintainMaterialPrices, MASKED_PRICE } from '@/utils/priceVisibility';
 import { ensureValidId } from '@/utils/helpers/dataUtils'
 import {
   loadOutsourcedReceiptProcessingOptions,
@@ -271,6 +273,12 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['update:visible', 'success', 'loaded']);
+const authStore = useAuthStore();
+const isMaskedPrice = (value) => value === MASKED_PRICE;
+const canUpdatePrice = computed(() =>
+  typeof authStore?.hasPermission === 'function' &&
+  canMaintainMaterialPrices((code) => authStore.hasPermission(code))
+);
 
 // 计算属性：对话框标题
 const dialogTitle = computed(() => {
@@ -407,7 +415,8 @@ const toFiniteNumber = (value, fallback = 0) => {
 
 const normalizeProcessingProduct = (product) => {
   const expectedQuantity = toFiniteNumber(product.receivableQuantity, toFiniteNumber(product.quantity));
-  const unitPrice = toFiniteNumber(product.unitPrice);
+  const masked = isMaskedPrice(product.unitPrice) || isMaskedPrice(product.totalPrice);
+  const unitPrice = masked ? MASKED_PRICE : toFiniteNumber(product.unitPrice);
 
   return {
     productId: ensureValidId(product.productId),
@@ -420,13 +429,15 @@ const normalizeProcessingProduct = (product) => {
     // 新建单只登记应收数量；实际到货通过列表中的“到货”动作登记并触发 IQC。
     actualQuantity: 0,
     unitPrice,
-    totalPrice: 0
+    totalPrice: masked ? MASKED_PRICE : 0
   };
 };
 
 const normalizeReceiptItem = (item) => {
   const actualQuantity = toFiniteNumber(item.actualQuantity);
-  const unitPrice = toFiniteNumber(item.unitPrice);
+  const maskedPrice = isMaskedPrice(item.unitPrice);
+  const unitPrice = maskedPrice ? MASKED_PRICE : toFiniteNumber(item.unitPrice);
+  const maskedTotal = isMaskedPrice(item.totalPrice) || maskedPrice;
 
   return {
     productId: ensureValidId(item.productId),
@@ -439,23 +450,36 @@ const normalizeReceiptItem = (item) => {
     actualQuantity,
     arrivedQuantity: toFiniteNumber(item.arrivedQuantity, actualQuantity),
     unitPrice,
-    totalPrice: toFiniteNumber(item.totalPrice, actualQuantity * unitPrice)
+    totalPrice: maskedTotal ? MASKED_PRICE : toFiniteNumber(item.totalPrice, actualQuantity * unitPrice)
   };
 };
 
 // 计算行总价
 const calculateRowTotal = (row) => {
+  if (isMaskedPrice(row.unitPrice) || isMaskedPrice(row.totalPrice)) {
+    row.totalPrice = MASKED_PRICE;
+    return;
+  }
   row.totalPrice = (parseFloat(row.actualQuantity) || 0) * (parseFloat(row.unitPrice) || 0);
 };
 
 // 计算总金额
 const calculateTotal = () => {
+  if (
+    isMaskedPrice(receiptRecord.value?.totalAmount) ||
+    isMaskedPrice(receiptRecord.value?.totalPrice) ||
+    receiptForm.items.some((item) => isMaskedPrice(item.unitPrice) || isMaskedPrice(item.totalPrice))
+  ) {
+    return MASKED_PRICE;
+  }
   return receiptForm.items.reduce((sum, item) => sum + (parseFloat(item.totalPrice) || 0), 0);
 };
 
 // 格式化价格
 const formatPrice = (price) => {
-  return `¥ ${parseFloat(price || 0).toFixed(2)}`;
+  if (isMaskedPrice(price)) return MASKED_PRICE;
+  const num = parseFloat(price ?? 0);
+  return Number.isFinite(num) ? `¥ ${num.toFixed(2)}` : '¥ 0.00';
 };
 
 // 加载入库单详情
@@ -523,17 +547,21 @@ const handleSubmit = async () => {
       return;
     }
 
+    const shouldValidateUnitPrice = (item) =>
+      canUpdatePrice.value && !isMaskedPrice(item.unitPrice);
+
     const invalidIndex = receiptForm.items.findIndex(
       (item) =>
         !Number.isFinite(Number(item.actualQuantity)) ||
         Number(item.actualQuantity) < 0 ||
         (Number(item.actualQuantity) > 0 &&
           (!item.productId ||
-            item.unitPrice === null ||
-            item.unitPrice === undefined ||
-            item.unitPrice === '' ||
-            !Number.isFinite(Number(item.unitPrice)) ||
-            Number(item.unitPrice) < 0))
+            (shouldValidateUnitPrice(item) &&
+              (item.unitPrice === null ||
+                item.unitPrice === undefined ||
+                item.unitPrice === '' ||
+                !Number.isFinite(Number(item.unitPrice)) ||
+                Number(item.unitPrice) < 0))))
     );
     if (invalidIndex >= 0) {
       ElMessage.error(`第 ${invalidIndex + 1} 行入库明细无效，请检查产品、实收数量和单价`);
@@ -552,17 +580,26 @@ const handleSubmit = async () => {
       receiptDate: receiptForm.receiptDate,
       operator: receiptForm.operator,
       remarks: receiptForm.remarks,
-      items: receiptItems.map((item) => ({
-        productId: item.productId,
-        productCode: item.productCode,
-        productName: item.productName,
-        specification: item.specification || '',
-        unit: item.unit || '',
-        unitId: item.unitId,
-        expectedQuantity: Number(item.expectedQuantity || 0),
-        actualQuantity: Number(item.actualQuantity || 0),
-        unitPrice: Number(item.unitPrice || 0)
-      }))
+      items: receiptItems.map((item) => {
+        const includePrice =
+          canUpdatePrice.value &&
+          !isMaskedPrice(item.unitPrice) &&
+          item.unitPrice !== null &&
+          item.unitPrice !== undefined &&
+          item.unitPrice !== '' &&
+          Number.isFinite(Number(item.unitPrice));
+        return {
+          productId: item.productId,
+          productCode: item.productCode,
+          productName: item.productName,
+          specification: item.specification || '',
+          unit: item.unit || '',
+          unitId: item.unitId,
+          expectedQuantity: Number(item.expectedQuantity || 0),
+          actualQuantity: Number(item.actualQuantity || 0),
+          ...(includePrice ? { unitPrice: Number(item.unitPrice) } : {})
+        };
+      })
     };
 
     if (props.mode === 'create') {

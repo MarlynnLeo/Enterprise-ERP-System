@@ -100,4 +100,16 @@ describe('document management', () => {
     await flushPromises()
     expect(create).not.toHaveBeenCalled()
   })
+
+  test('rejects disallowed attachment extensions before uploading or creating a document', async () => {
+    const wrapper = open()
+    await click(wrapper, '上传文档')
+    wrapper.findComponent(Form).props('model').name = 'Blocked executable'
+    const badFile = new File(['MZ'], 'payload.exe', { type: 'application/x-msdownload' })
+    wrapper.findComponent(Upload).props('onChange')({ name: 'payload.exe', size: 2, raw: badFile })
+    await click(wrapper, '保存')
+    await flushPromises()
+    expect(uploadFile).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ file_url: 'manual' }))
+  })
 })

@@ -29,6 +29,9 @@ async function loadScope(req, connection) {
   if (isSuperAdminRole(user) || !user.department_id) return unrestricted();
 
   const [departments] = await connection.query('SELECT id, name, code, parent_id FROM departments');
+  const hasCanonicalRoot = departments.some((dept) => String(dept.code) === '10005');
+  const isProductionRoot = (dept) =>
+    hasCanonicalRoot ? String(dept.code) === '10005' : dept.name === '生产部' && !dept.parent_id;
   const byId = new Map(departments.map((department) => [Number(department.id), department]));
   const departmentId = Number(user.department_id);
   let department = byId.get(departmentId);
@@ -37,7 +40,7 @@ async function loadScope(req, connection) {
     const id = Number(department.id);
     if (visited.has(id)) return denied();
     visited.add(id);
-    if (department.code === '10005' || department.name === '生产部') {
+    if (isProductionRoot(department)) {
       return id === departmentId ? unrestricted() : { restricted: true, departmentId };
     }
     if (!department.parent_id) return unrestricted();

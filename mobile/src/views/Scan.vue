@@ -258,12 +258,13 @@
             </svg>
           </button>
         </div>
-        <div class="popup-content">
+        <div class="popup-content" @keydown.enter.prevent="confirmManualInput">
           <van-field
+            ref="manualInputRef"
             v-model="manualCode"
-            type="textarea"
-            placeholder="请输入编码或扫描内容"
-            :autosize="{ minHeight: 80, maxHeight: 120 }"
+            placeholder="请输入编码或使用扫码头扫描"
+            clearable
+            enterkeyhint="done"
             :border="false"
           />
         </div>
@@ -276,7 +277,7 @@
 </template>
 
 <script setup>
-  import { ref, computed, watch, onMounted } from 'vue'
+  import { ref, shallowRef, computed, watch, nextTick, onMounted } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
   import Icon from '@/components/icons/index.vue'
   import { showToast, showLoadingToast, closeToast } from 'vant'
@@ -331,9 +332,10 @@
   const resultData = ref(null)
   const showManualInput = ref(false)
   const manualCode = ref('')
+  const manualInputRef = ref(null)
   const loading = ref(false)
   const flashlightOn = ref(false)
-  const html5QrCode = ref(null)
+  const html5QrCode = shallowRef(null)
   const cameraBusy = ref(false)
   const torchBusy = ref(false)
   const cameraId = ref('')
@@ -897,7 +899,12 @@
     })
     html5QrCode.value = qrCodeScanner
     const disposeScanner = async () => {
-      try { if (qrCodeScanner.isScanning) await qrCodeScanner.stop() } catch { /* Camera may already be stopped. */ }
+      try {
+        const state = qrCodeScanner.getState?.()
+        if (qrCodeScanner.isScanning || state === 2 || state === 3) {
+          await qrCodeScanner.stop()
+        }
+      } catch { /* Camera may already be stopped. */ }
       try { qrCodeScanner.clear() } catch { /* Pending startup can defer cleanup. */ }
       if (html5QrCode.value === qrCodeScanner) html5QrCode.value = null
     }
@@ -1001,7 +1008,8 @@
     hasFlash.value = false
     if (scanner) {
       try {
-        if (scanner.isScanning) {
+        const state = scanner.getState?.()
+        if (scanner.isScanning || state === 2 || state === 3) {
           await scanner.stop()
         }
         scanner.clear()
@@ -1042,6 +1050,14 @@
   }
 
   watch(assemblyTaskId, () => { if (selectedType.value === 'assembly' && !loading.value) resetScan() })
+  watch(showManualInput, async (visible) => {
+    if (!visible) return
+    await nextTick()
+    manualInputRef.value?.focus?.()
+    if (typeof document !== 'undefined') {
+      document.querySelector('.manual-input-popup input')?.focus?.()
+    }
+  })
 
   onMounted(() => {
     try {

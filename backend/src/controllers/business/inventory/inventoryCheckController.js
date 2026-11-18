@@ -1208,6 +1208,8 @@ const adjustInventory = async (req, res) => {
         reference_no: check.check_no,
         reference_type: 'check',
         operator: checkOperator,
+        businessApprovedById: getAuthenticatedUserId(req) || req.user?.id || null,
+        businessApprovedBy: checkOperator,
         remark: `Inventory check adjustment: current stock ${currentQuantity}, counted stock ${newQuantity}, adjustment ${adjustmentQuantity}`,
         transaction_date: check.check_date,
         beforeQuantity: currentQuantity,

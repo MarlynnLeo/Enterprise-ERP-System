@@ -344,12 +344,17 @@ async function getPreview(balanceDate) {
   const connection = await db.pool.getConnection();
   try {
     const [accounts] = await connection.execute(
-      `SELECT id, account_code, account_name, account_type, is_debit,
+      `SELECT id, parent_id, account_code, account_name, account_type, is_debit,
               opening_debit, opening_credit, opening_balance_date, opening_balance_set,
               opening_source_type, opening_source_details, opening_source_updated_at
          FROM gl_accounts
         WHERE is_active = 1
         ORDER BY account_code`
+    );
+    const parentIds = new Set(
+      accounts
+        .map((account) => Number(account.parent_id))
+        .filter((parentId) => Number.isInteger(parentId) && parentId > 0)
     );
     const accountsByCode = new Map(accounts.map((account) => [account.account_code, account]));
     const collected = await collectSourceLines(connection, normalizedBalanceDate);
@@ -362,8 +367,10 @@ async function getPreview(balanceDate) {
     const rows = accounts.map((account) => {
       const generated = aggregated.rows.get(account.id);
       const hasSystemSource = Boolean(generated);
+      const isLeaf = !parentIds.has(Number(account.id));
       const shouldClearStaleSystemValue =
-        account.opening_source_type === 'system' && !hasSystemSource;
+        (account.opening_source_type === 'system' && !hasSystemSource) ||
+        (!hasSystemSource && !isLeaf);
       const currentNetCents = toCents(account.opening_debit) - toCents(account.opening_credit);
       const netCents = hasSystemSource
         ? generated.netCents
@@ -377,6 +384,7 @@ async function getPreview(balanceDate) {
 
       return {
         ...account,
+        is_leaf: isLeaf,
         opening_debit: parts.debit,
         opening_credit: parts.credit,
         opening_amount: fromCents(Math.abs(netCents)),
@@ -388,9 +396,13 @@ async function getPreview(balanceDate) {
             ? 'debit'
             : 'credit',
         source_type: hasSystemSource ? 'system' : 'manual',
-        source_label: hasSystemSource ? [...generated.sourceLabels].join('、') : '人工补录',
+        source_label: hasSystemSource
+          ? [...generated.sourceLabels].join('、')
+          : isLeaf
+            ? '人工补录'
+            : '汇总科目（仅允许末级录入）',
         source_details: hasSystemSource ? generated.details : null,
-        manual_allowed: !hasSystemSource,
+        manual_allowed: !hasSystemSource && isLeaf,
       };
     });
 
@@ -435,7 +447,12 @@ async function initialize({ balanceDate, manualBalances, setBy }) {
   }
   const preview = await getPreview(balanceDate);
   const systemAccountIds = new Set(
-    preview.rows.filter((row) => !row.manual_allowed).map((row) => Number(row.id))
+    preview.rows.filter((row) => row.source_type === 'system').map((row) => Number(row.id))
+  );
+  const nonLeafManualAccountIds = new Set(
+    preview.rows
+      .filter((row) => row.source_type !== 'system' && row.is_leaf === false)
+      .map((row) => Number(row.id))
   );
   const manualAccountIds = new Set(
     preview.rows.filter((row) => row.manual_allowed).map((row) => Number(row.id))
@@ -445,19 +462,32 @@ async function initialize({ balanceDate, manualBalances, setBy }) {
     if (systemAccountIds.has(accountId)) {
       throw new Error('系统生成的期初余额不允许手工覆盖');
     }
+    if (nonLeafManualAccountIds.has(accountId)) {
+      throw new Error('手工期初余额只能录入最末级明细科目，不能录入父级汇总科目');
+    }
     if (!manualAccountIds.has(accountId)) {
       throw new Error('该科目不允许手工录入期初余额');
     }
   }
 
   const balances = preview.rows.map((row) => {
-    if (!row.manual_allowed) {
+    if (row.source_type === 'system') {
       return {
         accountId: row.id,
         debit: row.opening_debit,
         credit: row.opening_credit,
         sourceType: 'system',
         sourceDetails: row.source_details,
+      };
+    }
+
+    if (row.is_leaf === false) {
+      return {
+        accountId: row.id,
+        debit: 0,
+        credit: 0,
+        sourceType: 'manual',
+        sourceDetails: null,
       };
     }
 

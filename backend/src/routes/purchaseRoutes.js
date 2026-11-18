@@ -9,7 +9,7 @@ const express = require('express');
 const router = express.Router();
 const { authenticateToken } = require('../middleware/authEnhanced');
 const { requirePermission } = require('../middleware/requirePermission');
-const { PRICE_VIEW_PERMISSIONS } = require('../utils/desensitizer');
+const { PURCHASE_COST_VIEW_PERMISSIONS } = require('../utils/desensitizer');
 const {
   desensitizeSensitiveResponse,
   requirePriceMutationPermission,
@@ -32,7 +32,7 @@ const requireOrderStatusPermission = (req, res, next) =>
   )(req, res, next);
 
 router.use(authenticateToken);
-router.use(desensitizeSensitiveResponse('view'));
+router.use(desensitizeSensitiveResponse('purchase_view'));
 router.use(requirePriceMutationPermission('update'));
 
 // 采购申请路由
@@ -91,13 +91,13 @@ router.get(
 router.get(
   '/orders/latest-price',
   authenticateToken,
-  requirePermission(PRICE_VIEW_PERMISSIONS),
+  requirePermission(PURCHASE_COST_VIEW_PERMISSIONS),
   purchaseOrderController.getLatestPrice
 );
 router.post(
   '/orders/latest-prices',
   authenticateToken,
-  requirePermission(PRICE_VIEW_PERMISSIONS),
+  requirePermission(PURCHASE_COST_VIEW_PERMISSIONS),
   purchaseOrderController.getLatestPrices
 );
 router.put(

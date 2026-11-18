@@ -976,11 +976,38 @@ const systemModel = {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      const [[existing]] = await connection.execute('SELECT id FROM departments WHERE id = ?', [
-        id,
-      ]);
-      if (!existing) return false;
+      const [[existing]] = await connection.execute(
+        'SELECT id, name, code, parent_id, status FROM departments WHERE id = ? FOR UPDATE',
+        [id]
+      );
+      if (!existing) {
+        await connection.rollback();
+        return false;
+      }
+
+      if (String(existing.code) === '10005') {
+        const requestedCode = String(departmentData.code ?? existing.code).trim();
+        const requestedName = String(departmentData.name ?? existing.name).trim();
+        const requestedParentId = normalizeNullableId(departmentData.parent_id);
+        const requestedStatus =
+          departmentData.status !== undefined ? normalizeBinaryStatus(departmentData.status) : 1;
+        if (
+          requestedCode !== '10005' ||
+          requestedName !== existing.name ||
+          requestedParentId !== null ||
+          requestedStatus !== 1
+        ) {
+          throw new Error(
+            '生产根部门(10005)为系统权限隔离锚点，禁止修改编码、名称、上级部门或停用'
+          );
+        }
+      }
+
       const data = await assertDepartmentIsValid(connection, departmentData, id);
+      const previousParentId = normalizeNullableId(existing.parent_id);
+      const nextParentId = data.parent_id;
+      const parentChanged = previousParentId !== nextParentId;
+
       const [result] = await connection.execute(
         `UPDATE departments SET
           name = ?,
@@ -1003,6 +1030,51 @@ const systemModel = {
         ]
       );
       await connection.commit();
+
+      if (parentChanged && result.affectedRows > 0) {
+        try {
+          const [allDepts] = await pool.execute('SELECT id, parent_id FROM departments');
+          const subtreeIds = new Set([Number(id)]);
+          let expanded = true;
+          while (expanded) {
+            expanded = false;
+            for (const dept of allDepts || []) {
+              const deptId = Number(dept.id);
+              const pId = dept.parent_id ? Number(dept.parent_id) : null;
+              if (pId && subtreeIds.has(pId) && !subtreeIds.has(deptId)) {
+                subtreeIds.add(deptId);
+                expanded = true;
+              }
+            }
+          }
+          const deptIdList = [...subtreeIds];
+          const placeholders = deptIdList.map(() => '?').join(',');
+          const [deptUsers] = await pool.execute(
+            `SELECT id FROM users WHERE department_id IN (${placeholders})`,
+            deptIdList
+          );
+          const PermissionService = require('../services/PermissionService');
+          const PermissionChangeService = require('../services/PermissionChangeService');
+          const affectedUserIds = (deptUsers || [])
+            .map((u) => Number(u.id))
+            .filter((uid) => Number.isInteger(uid) && uid > 0);
+          if (affectedUserIds.length > 0) {
+            await Promise.all(
+              affectedUserIds.map((uid) => PermissionService.clearUserPermissionsCache?.(uid))
+            );
+          }
+          await PermissionChangeService.logChange?.(null, {
+            action: 'update',
+            entityType: 'department_hierarchy',
+            entityId: id,
+            oldValue: { parent_id: previousParentId },
+            newValue: { parent_id: nextParentId, affectedUserIds },
+          });
+        } catch (cacheError) {
+          logger.warn('部门父节点变更后刷新关联用户权限缓存失败:', { error: cacheError.message });
+        }
+      }
+
       return result.affectedRows > 0;
     } catch (error) {
       await connection.rollback();
@@ -1014,6 +1086,15 @@ const systemModel = {
 
   async updateDepartmentStatus(id, status) {
     const normalizedStatus = normalizeBinaryStatus(status);
+    if (normalizedStatus === 0) {
+      const [[existing]] = await pool.execute(
+        'SELECT id, code FROM departments WHERE id = ? LIMIT 1',
+        [id]
+      );
+      if (existing && String(existing.code) === '10005') {
+        throw new Error('生产根部门(10005)为系统权限隔离锚点，禁止停用');
+      }
+    }
     const [result] = await pool.execute('UPDATE departments SET status = ? WHERE id = ?', [
       normalizedStatus,
       id,
@@ -1025,6 +1106,18 @@ const systemModel = {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
+
+      const [[existing]] = await connection.execute(
+        'SELECT id, name, code FROM departments WHERE id = ? FOR UPDATE',
+        [id]
+      );
+      if (!existing) {
+        await connection.rollback();
+        return false;
+      }
+      if (String(existing.code) === '10005') {
+        throw new Error('BLOCK_DELETE:生产根部门(10005)为系统核心权限锚点，禁止删除');
+      }
 
       // 防幽灵孤儿：1. 检查是否存在子部门
       const [children] = await connection.execute(

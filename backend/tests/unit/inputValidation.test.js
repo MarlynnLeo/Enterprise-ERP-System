@@ -239,4 +239,49 @@ describe('inputValidation middleware', () => {
     expect(next).toHaveBeenCalledTimes(1);
     expect(res.status).not.toHaveBeenCalled();
   });
+
+  test('blocks excessively deep nested objects instead of overflowing stack or bypassing sanitization', () => {
+    let deep = { leaf: '<script>alert(1)</script>' };
+    for (let i = 0; i < 15; i += 1) {
+      deep = { child: deep };
+    }
+
+    const req = createRequest('/api/base-data/materials', deep);
+    const res = createResponse();
+    const next = jest.fn();
+    validateAndSanitizeInput(req, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(400);
+
+    const enhancedReq = { ...createRequest('/api/base-data/materials', deep), get: jest.fn() };
+    const enhancedNext = jest.fn();
+    sqlInjectionDetection(enhancedReq, {}, enhancedNext);
+    expect(enhancedNext).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 400 }));
+  });
+
+  test('strips prototype-pollution keys and still sanitizes req.query on multipart requests', () => {
+    const rawBody = JSON.parse(
+      '{"safe":"<b>ok</b>","__proto__":{"polluted":true},"constructor":{"bad":1}}'
+    );
+    const req = createRequest('/api/base-data/materials', rawBody);
+    const next = jest.fn();
+    validateAndSanitizeInput(req, createResponse(), next);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(Object.prototype.hasOwnProperty.call(req.body, '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(req.body, 'constructor')).toBe(false);
+    expect({}.polluted).toBeUndefined();
+
+    const multipartReq = {
+      originalUrl: '/api/upload/file',
+      path: '/api/upload/file',
+      body: {},
+      query: { tag: '<script>x</script>' },
+      params: {},
+      is: jest.fn((type) => type === 'multipart/form-data'),
+    };
+    const multipartNext = jest.fn();
+    validateAndSanitizeInput(multipartReq, createResponse(), multipartNext);
+    expect(multipartNext).toHaveBeenCalledTimes(1);
+    expect(multipartReq.query.tag).toBe(sanitizeHTML('<script>x</script>'));
+  });
 });

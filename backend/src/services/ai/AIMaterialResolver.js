@@ -1,4 +1,5 @@
 const { pool } = require('../../config/db');
+const { materialCatalogueScope } = require('./AIMaterialProcurementPolicy');
 const MAX_CANDIDATES = 15;
 const failure = (message, code = 'VALIDATION_ERROR', extra = {}) => ({
   success: false,
@@ -12,14 +13,18 @@ async function findMaterial(keyword, options = {}) {
   if (!kw) return failure('请输入物料编码或规格型号');
 
   // 1. 查询匹配物料（包含精确匹配、前缀/包含匹配），并连表判断是否有已审核 BOM
+  // 预留 context.authzScope 库位过滤能力
   const executor = options.connection || pool;
+  const scopeContext =
+    options.context || (options.authzScope ? { authzScope: options.authzScope } : null);
+  const scope = materialCatalogueScope(scopeContext, 'm');
   const [matchedCandidates] = await executor.query(
     `SELECT m.id, m.code, m.name, m.specs, m.unit_id, u.name AS unit_name,
             COUNT(DISTINCT bm.id) AS bom_count
      FROM materials m
      LEFT JOIN units u ON m.unit_id = u.id AND u.status = 1 AND u.deleted_at IS NULL
      LEFT JOIN bom_masters bm ON bm.product_id = m.id AND bm.deleted_at IS NULL AND bm.approved_by IS NOT NULL
-     WHERE m.deleted_at IS NULL AND m.status = 1 
+     WHERE m.deleted_at IS NULL AND m.status = 1${scope.sql}
        AND (m.code = ? OR m.specs = ? OR m.name = ? OR m.specs LIKE ? OR m.code LIKE ? OR m.name LIKE ?)
      GROUP BY m.id, m.code, m.name, m.specs, m.unit_id, u.name
      ORDER BY 
@@ -30,7 +35,7 @@ async function findMaterial(keyword, options = {}) {
        (m.code LIKE '1%') DESC,
        m.id ASC
      LIMIT ${MAX_CANDIDATES + 1}`,
-    [kw, kw, kw, `${kw}%`, `${kw}%`, `%${kw}%`, kw, kw, kw]
+    [...scope.params, kw, kw, kw, `${kw}%`, `${kw}%`, `%${kw}%`, kw, kw, kw]
   );
 
   if (!matchedCandidates || matchedCandidates.length === 0) {

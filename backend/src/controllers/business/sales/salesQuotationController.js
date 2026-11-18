@@ -677,7 +677,7 @@ exports.convertQuotationToOrder = async (req, res) => {
     const quotation = quotationRows[0];
 
     const [[existingOrder]] = await conn.query(
-      'SELECT id, order_no FROM sales_orders WHERE quotation_id = ? ORDER BY id LIMIT 1 FOR UPDATE',
+      'SELECT id, order_no FROM sales_orders WHERE quotation_id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1 FOR UPDATE',
       [id]
     );
     if (existingOrder) {

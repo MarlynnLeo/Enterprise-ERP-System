@@ -7,6 +7,56 @@
 
 const db = require('../config/db');
 const { parsePagination } = require('../utils/safePagination');
+const BusinessError = require('../utils/BusinessError');
+
+const STANDARD_COLUMNS = [
+  'standard_no',
+  'standard_name',
+  'standard_type',
+  'target_type',
+  'target_id',
+  'version',
+  'is_active',
+  'description',
+  'is_aql',
+  'aql_level',
+];
+
+const STANDARD_ITEM_COLUMNS = [
+  'standard_id',
+  'item_name',
+  'item_standard',
+  'method',
+  'is_required',
+  'sequence',
+];
+
+function extractWhitelistedColumns(source, allowedColumns) {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    throw new BusinessError('质量标准参数格式非法', null, 'VALIDATION_ERROR', 400);
+  }
+  const columns = [];
+  const values = [];
+  for (const col of allowedColumns) {
+    if (source[col] !== undefined) {
+      const raw = source[col];
+      if (
+        raw !== null &&
+        typeof raw !== 'string' &&
+        typeof raw !== 'number' &&
+        typeof raw !== 'boolean'
+      ) {
+        throw new BusinessError(`字段 ${col} 必须为标量值`, null, 'VALIDATION_ERROR', 400);
+      }
+      if (typeof raw === 'number' && !Number.isFinite(raw)) {
+        throw new BusinessError(`字段 ${col} 数值非法`, null, 'VALIDATION_ERROR', 400);
+      }
+      columns.push(col);
+      values.push(typeof raw === 'boolean' ? (raw ? 1 : 0) : raw);
+    }
+  }
+  return { columns, values };
+}
 
 /**
  * 质量标准模型
@@ -135,22 +185,34 @@ class QualityStandard {
     await connection.beginTransaction();
 
     try {
-      // 插入标准主表
-      const { items, ...mainData } = standard;
-      const [result] = await connection.query('INSERT INTO quality_standards SET ?', [mainData]);
+      // 插入标准主表（显式标量列白名单 + 参数化占位符，严禁裸 SET ?）
+      const { items, ...mainData } = standard || {};
+      const { columns, values } = extractWhitelistedColumns(mainData, STANDARD_COLUMNS);
+      if (columns.length === 0) {
+        throw new BusinessError('质量标准缺少有效字段', null, 'VALIDATION_ERROR', 400);
+      }
+      const placeholders = columns.map(() => '?').join(', ');
+      const [result] = await connection.query(
+        `INSERT INTO quality_standards (${columns.join(', ')}) VALUES (${placeholders})`,
+        values
+      );
 
       const standardId = result.insertId;
 
       // 如果有标准项，批量插入
-      if (items && items.length > 0) {
+      if (Array.isArray(items) && items.length > 0) {
         for (let i = 0; i < items.length; i++) {
-          await connection.query('INSERT INTO quality_standard_items SET ?', [
-            {
-              ...items[i],
-              standard_id: standardId,
-              sequence: i + 1,
-            },
-          ]);
+          const itemPayload = {
+            ...(items[i] && typeof items[i] === 'object' ? items[i] : {}),
+            standard_id: standardId,
+            sequence: i + 1,
+          };
+          const itemExtracted = extractWhitelistedColumns(itemPayload, STANDARD_ITEM_COLUMNS);
+          const itemPlaceholders = itemExtracted.columns.map(() => '?').join(', ');
+          await connection.query(
+            `INSERT INTO quality_standard_items (${itemExtracted.columns.join(', ')}) VALUES (${itemPlaceholders})`,
+            itemExtracted.values
+          );
         }
       }
 
@@ -180,10 +242,15 @@ class QualityStandard {
     await connection.beginTransaction();
 
     try {
-      // 更新主表
-      const { items, ...mainData } = data;
-      if (Object.keys(mainData).length > 0) {
-        await connection.query('UPDATE quality_standards SET ? WHERE id = ?', [mainData, id]);
+      // 更新主表（显式标量列白名单 + 参数化占位符，严禁裸 SET ?）
+      const { items, ...mainData } = data || {};
+      const { columns, values } = extractWhitelistedColumns(mainData, STANDARD_COLUMNS);
+      if (columns.length > 0) {
+        const setClause = columns.map((col) => `${col} = ?`).join(', ');
+        await connection.query(`UPDATE quality_standards SET ${setClause} WHERE id = ?`, [
+          ...values,
+          id,
+        ]);
       }
 
       // 如果有标准项，先删除所有旧项，再重新插入
@@ -191,13 +258,17 @@ class QualityStandard {
         await connection.query('DELETE FROM quality_standard_items WHERE standard_id = ?', [id]);
 
         for (let i = 0; i < items.length; i++) {
-          await connection.query('INSERT INTO quality_standard_items SET ?', [
-            {
-              ...items[i],
-              standard_id: id,
-              sequence: i + 1,
-            },
-          ]);
+          const itemPayload = {
+            ...(items[i] && typeof items[i] === 'object' ? items[i] : {}),
+            standard_id: id,
+            sequence: i + 1,
+          };
+          const itemExtracted = extractWhitelistedColumns(itemPayload, STANDARD_ITEM_COLUMNS);
+          const itemPlaceholders = itemExtracted.columns.map(() => '?').join(', ');
+          await connection.query(
+            `INSERT INTO quality_standard_items (${itemExtracted.columns.join(', ')}) VALUES (${itemPlaceholders})`,
+            itemExtracted.values
+          );
         }
       }
 
@@ -233,23 +304,30 @@ class QualityStandard {
     switch (targetType) {
       case 'material':
         query = `
-          SELECT id, name, code, unit
-          FROM materials
-          ORDER BY name
+          SELECT m.id, m.name, m.code, u.name AS unit
+          FROM materials m
+          LEFT JOIN units u ON m.unit_id = u.id
+          WHERE m.deleted_at IS NULL
+          ORDER BY m.name
+          LIMIT 500
         `;
         break;
       case 'product':
         query = `
-          SELECT id, name, code, specs as unit
-          FROM materials
-          ORDER BY name
+          SELECT m.id, m.name, m.code, COALESCE(u.name, m.specs) AS unit
+          FROM materials m
+          LEFT JOIN units u ON m.unit_id = u.id
+          WHERE m.deleted_at IS NULL
+          ORDER BY m.name
+          LIMIT 500
         `;
         break;
       case 'process':
         query = `
-          SELECT id, process_name as name, id as code
+          SELECT id, process_name AS name, id AS code
           FROM production_processes
           ORDER BY process_name
+          LIMIT 500
         `;
         break;
       default:

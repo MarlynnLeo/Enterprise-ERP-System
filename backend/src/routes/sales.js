@@ -27,7 +27,7 @@ const deliveryStatsController = require('../controllers/business/sales/deliveryS
 
 // 使用中间件进行身份验证
 router.use(authenticateToken);
-router.use(desensitizeSensitiveResponse('view'));
+router.use(desensitizeSensitiveResponse('sales_view'));
 router.use(requirePriceMutationPermission('update'));
 
 // Customer routes

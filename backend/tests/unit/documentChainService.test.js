@@ -4,6 +4,9 @@
 
 jest.mock('../../src/services/business/DocumentLinkService', () => ({
   tryAutoLink: jest.fn().mockResolvedValue(undefined),
+  getDirectLinks: jest.fn().mockResolvedValue([]),
+  getAllLinks: jest.fn().mockResolvedValue([]),
+  getFullChain: jest.fn().mockResolvedValue([]),
 }));
 
 const DocumentLinkService = require('../../src/services/business/DocumentLinkService');
@@ -136,6 +139,13 @@ describe('DocumentChainService', () => {
       {}
     );
     expect(DocumentLinkService.tryAutoLink).not.toHaveBeenCalled();
+  });
+
+  test('getFullChain short-circuits already visited keys before delegating', async () => {
+    const visited = new Set(['purchase_order:10']);
+    const res = await DocumentChainService.getFullChain('purchase_order', '10', {}, visited);
+    expect(res).toEqual([]);
+    expect(DocumentLinkService.getFullChain).not.toHaveBeenCalled();
   });
 });
 

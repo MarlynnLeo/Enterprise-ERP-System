@@ -8,6 +8,7 @@ const router = express.Router();
 const eightDReportController = require('../../controllers/business/quality/eightDReportController');
 const { authenticateToken } = require('../../middleware/authEnhanced');
 const { requirePermission } = require('../../middleware/requirePermission');
+const { aiLimiter } = require('../../middleware/rateLimiter');
 
 // 所有路由需要认证
 router.use(authenticateToken);
@@ -25,6 +26,7 @@ router.get(
 // AI智能分析 — 根据问题描述自动生成8D内容
 router.post(
   '/ai-analyze',
+  aiLimiter,
   requirePermission('quality:8d:create'),
   eightDReportController.aiAnalyze
 );

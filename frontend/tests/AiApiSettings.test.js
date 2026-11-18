@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({ auth: null, get: vi.fn(), save: vi.fn(), test:
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => mocks.auth }));
 vi.mock('@/api/aiAgent', () => ({ aiAgentApi: { getConfig: mocks.get, saveConfig: mocks.save, testConfig: mocks.test, fetchModels: mocks.models } }));
 vi.mock('element-plus', async (importOriginal) => ({ ...await importOriginal(), ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
+vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 const formStub = defineComponent({
   setup(_props, { expose }) { expose({ validate: mocks.validate, validateField: mocks.validateField }); },
   template: '<form><slot /></form>',

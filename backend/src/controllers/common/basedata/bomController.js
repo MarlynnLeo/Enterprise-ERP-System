@@ -405,11 +405,17 @@ const bomController = {
       ResponseHandler.success(
         res,
         result,
-        `成功在 ${result.bomsCount} 个BOM中替换了 ${result.affectedRows} 条明细`
+        result.message || `成功在 ${result.bomsCount} 个BOM中替换了 ${result.affectedRows} 条明细`
       );
     } catch (error) {
       logger.error('替换BOM物料失败:', error);
-      ResponseHandler.error(res, error.message, 'SERVER_ERROR', 500, error);
+      ResponseHandler.error(
+        res,
+        error.message,
+        error.code || 'SERVER_ERROR',
+        error.statusCode || 500,
+        error
+      );
     }
   },
 
@@ -668,6 +674,8 @@ const bomController = {
   },
 
   async unapproveBom(req, res) {
+    let connection;
+    let transactionStarted = false;
     try {
       const { pool } = require('../../../config/db');
       const bomId = safeParseId(req.params.id);
@@ -675,23 +683,153 @@ const bomController = {
         return ResponseHandler.error(res, 'BOM参数无效', 'VALIDATION_ERROR', 400);
       }
 
-      // 反审前获取产品ID用于后处理
-      const [bomInfo] = await pool.query(
-        'SELECT product_id FROM bom_masters WHERE id = ? AND deleted_at IS NULL',
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      transactionStarted = true;
+
+      const [bomInfo] = await connection.query(
+        'SELECT id, product_id, version, status, approved_by FROM bom_masters WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        [bomId]
+      );
+      if (!bomInfo || bomInfo.length === 0) {
+        await connection.rollback();
+        transactionStarted = false;
+        return ResponseHandler.error(res, 'BOM不存在或已删除', 'NOT_FOUND', 404);
+      }
+
+      const bom = bomInfo[0];
+      if (Number(bom.status) === 2) {
+        await connection.rollback();
+        transactionStarted = false;
+        return ResponseHandler.error(
+          res,
+          '历史归档版本BOM不能反审核，请操作当前版本',
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+      if (bom.approved_by === null || bom.approved_by === undefined) {
+        await connection.rollback();
+        transactionStarted = false;
+        return ResponseHandler.error(res, '该BOM尚未审核，无需反审核', 'VALIDATION_ERROR', 400);
+      }
+
+      const productId = Number(bom.product_id);
+
+      // 校验未被其他已审核父级BOM引用
+      const [parentRefs] = await connection.query(
+        `SELECT bm.id, bm.version, p.code AS product_code
+         FROM bom_details bd
+         INNER JOIN bom_masters bm ON bm.id = bd.bom_id
+         LEFT JOIN materials p ON p.id = bm.product_id
+         WHERE bm.deleted_at IS NULL
+           AND bm.status != 2
+           AND bm.approved_by IS NOT NULL
+           AND bm.id != ?
+           AND (
+             bd.ref_bom_id = ?
+             OR (
+               bd.ref_bom_id IS NULL
+               AND bd.has_sub_bom = 1
+               AND bd.material_id = ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM bom_masters other
+                 WHERE other.product_id = ?
+                   AND other.id != ?
+                   AND other.status = 1
+                   AND other.approved_by IS NOT NULL
+                   AND other.deleted_at IS NULL
+               )
+             )
+           )
+         LIMIT 1
+         FOR SHARE`,
+        [bomId, bomId, productId, productId, bomId]
+      );
+      if (parentRefs.length > 0) {
+        await connection.rollback();
+        transactionStarted = false;
+        const parentLabel = `${parentRefs[0].product_code || parentRefs[0].id}(${parentRefs[0].version})`;
+        return ResponseHandler.error(
+          res,
+          `该BOM已被已审核父级BOM「${parentLabel}」引用，不能反审核`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+
+      // 校验未被未完结的生产计划引用
+      const [activePlans] = await connection.query(
+        `SELECT id, code FROM production_plans
+         WHERE bom_id = ?
+           AND deleted_at IS NULL
+           AND status NOT IN ('completed', 'cancelled')
+         LIMIT 1
+         FOR SHARE`,
+        [bomId]
+      );
+      if (activePlans.length > 0) {
+        await connection.rollback();
+        transactionStarted = false;
+        return ResponseHandler.error(
+          res,
+          `该BOM已被未完结的生产计划「${activePlans[0].code || activePlans[0].id}」引用，不能反审核`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+
+      // 校验未被未完结的生产任务引用
+      const [activeTasks] = await connection.query(
+        `SELECT pt.id, pt.code
+         FROM production_tasks pt
+         LEFT JOIN production_plans pp ON pp.id = pt.plan_id
+         WHERE pt.deleted_at IS NULL
+           AND pt.status NOT IN ('completed', 'cancelled')
+           AND (
+             pp.bom_id = ?
+             OR (
+               pt.plan_id IS NULL
+               AND pt.product_id = ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM bom_masters other
+                 WHERE other.product_id = ?
+                   AND other.id != ?
+                   AND other.status = 1
+                   AND other.approved_by IS NOT NULL
+                   AND other.deleted_at IS NULL
+               )
+             )
+           )
+         LIMIT 1
+         FOR SHARE`,
+        [bomId, productId, productId, bomId]
+      );
+      if (activeTasks.length > 0) {
+        await connection.rollback();
+        transactionStarted = false;
+        return ResponseHandler.error(
+          res,
+          `该BOM已被未完结的生产任务「${activeTasks[0].code || activeTasks[0].id}」引用，不能反审核`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+
+      await connection.query(
+        'UPDATE bom_masters SET status = 0, approved_at = NULL, approved_by = NULL WHERE id = ? AND deleted_at IS NULL',
         [bomId]
       );
 
-      await pool.query(
-        'UPDATE bom_masters SET status = 0, approved_at = NULL, approved_by = NULL WHERE id = ?',
-        [bomId]
-      );
+      await connection.commit();
+      transactionStarted = false;
 
       // 反审后触发关键后处理
       try {
         const BomExplosionService = require('../../../services/BomExplosionService');
-        if (bomInfo.length > 0) {
+        if (productId) {
           // 反审后该产品可能不再有已审核BOM，更新 has_sub_bom 标记
-          await BomExplosionService.updateHasSubBomFlag(bomInfo[0].product_id);
+          await BomExplosionService.updateHasSubBomFlag(productId);
           // 级联失效自身及所有祖先BOM的缓存
           await BomExplosionService.invalidateCache(bomId);
         }
@@ -701,8 +839,23 @@ const bomController = {
 
       ResponseHandler.success(res, null, 'BOM反审核成功');
     } catch (error) {
+      if (connection && transactionStarted) {
+        try {
+          await connection.rollback();
+        } catch {
+          // ignore rollback error
+        }
+      }
       logger.error('BOM反审核失败', error);
-      ResponseHandler.error(res, error.message, 'SERVER_ERROR', 500, error);
+      ResponseHandler.error(
+        res,
+        error.message,
+        error.code || 'SERVER_ERROR',
+        error.statusCode || 500,
+        error
+      );
+    } finally {
+      if (connection) connection.release();
     }
   },
 

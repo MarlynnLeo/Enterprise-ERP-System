@@ -331,7 +331,7 @@
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { parseResponseData } from '@/utils/responseParser';
 import { loadAssetCategoryOptions } from './loadAssetCategoryOptions';
-import { formatCurrency, formatLocalMonth } from '@/utils/format'
+import { formatCurrency, formatLocalDate, formatLocalMonth } from '@/utils/format'
 import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -339,7 +339,7 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { Loading, Refresh } from '@element-plus/icons-vue';
 import { financeApi } from '@/api/finance';
 import VoucherDetailModal from '../gl/entries/VoucherDetailModal.vue';
-import { buildApiUrl } from '@/config/app';
+import { downloadBlobResponse } from '@/utils/blobDownload';
 import { loadDepartmentOptions as loadCachedDepartmentOptions } from '@/utils/optionLoaders';
 import { useAuthStore } from '@/stores/auth';
 import { handleTableRowView } from '@/utils/tableRowView';
@@ -654,19 +654,33 @@ const submitDepreciation = async () => {
   }
 };
 // 导出数据
-const exportData = () => {
+const exportingDepreciation = ref(false);
+const exportData = async () => {
+  if (exportingDepreciation.value) return;
   if (!hasDepreciation.value) {
     ElMessage.warning('请先计算折旧');
     return;
   }
 
-  // 使用环境变量配置的API基础URL，默认为相对路径
-  const params = new URLSearchParams({
-    depreciationDate: searchForm.depreciationDate,
-    categoryId: searchForm.categoryId || '',
-    department: searchForm.department || ''
-  });
-  window.open(buildApiUrl(`/finance/assets/depreciation/export?${params.toString()}`));
+  exportingDepreciation.value = true;
+  try {
+    const params = {
+      depreciationDate: searchForm.depreciationDate,
+      ...(searchForm.categoryId ? { categoryId: searchForm.categoryId } : {}),
+      ...(searchForm.department ? { department: searchForm.department } : {})
+    };
+    const response = await financeApi.exportAssetDepreciation(params);
+    downloadBlobResponse(
+      response,
+      `折旧计提_${searchForm.depreciationDate || formatLocalDate(new Date())}.xlsx`
+    );
+    ElMessage.success('导出成功');
+  } catch (error) {
+    console.error('导出折旧计提失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '导出折旧计提失败'));
+  } finally {
+    exportingDepreciation.value = false;
+  }
 };
 // 表格合计行
 const getSummaries = (param) => {

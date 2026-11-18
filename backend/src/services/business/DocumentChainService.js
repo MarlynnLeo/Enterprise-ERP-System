@@ -190,6 +190,26 @@ class DocumentChainService {
       );
     }
   }
+
+  /** 查询某单据的直接关联边（委托至 DocumentLinkService） */
+  static async getDirectLinks(businessType, businessId, options = {}) {
+    return DocumentLinkService.getDirectLinks(businessType, businessId, options);
+  }
+
+  /** 查询关联列表（强制安全上限 LIMIT 200，委托至 DocumentLinkService） */
+  static async getAllLinks(filters = {}, options = {}) {
+    return DocumentLinkService.getAllLinks(filters, options);
+  }
+
+  /** 查询完整单据链（在 getDirectLinks 查询前先校验 visited 集合） */
+  static async getFullChain(businessType, businessId, options = {}, visited = new Set()) {
+    const normalizedType = String(businessType || '').trim();
+    const normalizedId = toPositiveId(businessId);
+    if (!normalizedType || !normalizedId) return [];
+    const key = `${normalizedType}:${normalizedId}`;
+    if (visited.has(key)) return [];
+    return DocumentLinkService.getFullChain(normalizedType, normalizedId, options, visited);
+  }
 }
 
 module.exports = DocumentChainService;

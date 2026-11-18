@@ -40,6 +40,9 @@ const {
 const FinalInspectionService = require('../../../services/business/FinalInspectionService');
 const ProductionLaborService = require('../../../services/business/ProductionLaborService');
 const ProductProcessTaskService = require('../../../services/business/ProductProcessTaskService');
+const {
+  assertTaskQualityReleased,
+} = require('../../../services/business/ProductionQualityHoldService');
 
 // 状态常量（统一引用 businessConfig，消除硬编码）
 const TASK_STATUS = businessConfig.status.productionTask;
@@ -286,6 +289,17 @@ exports.createProductionTask = async (req, res) => {
       // 审计创建人：强制当前登录用户，禁止信任 body
       created_by: getAuthenticatedUserId(req),
     });
+
+    await ScopeGuard.ensureAccess(
+      connection,
+      req,
+      'production_task',
+      taskId,
+      '无权创建或归属到目标生产车间',
+      {
+        lock: true,
+      }
+    );
 
     if (linkedPlan) {
       await TaskRepository.incrementPlanPushedQuantity(connection, plan_id, taskQuantity);
@@ -557,6 +571,17 @@ exports.updateProductionTask = async (req, res) => {
         dbStatus,
         id,
       ]
+    );
+
+    await ScopeGuard.ensureAccess(
+      connection,
+      req,
+      'production_task',
+      id,
+      '无权将生产任务变更至目标生产车间',
+      {
+        lock: true,
+      }
     );
 
     if (currentProductId !== nextProductId || templateChanged) {
@@ -907,6 +932,18 @@ exports.updateProductionTaskStatus = async (req, res) => {
     logger.info(`[执行更新] 任务ID: ${id}, 最终数据库状态: ${dbStatus}`);
     if (dbStatus === 'in_progress') {
       await promoteTaskToInProgress(connection, id);
+    } else if (dbStatus === 'inspection') {
+      try {
+        await promoteTaskToInspection(connection, id, {
+          setCompletedQuantityToPlan: false,
+          requireOpenInspectionClear: true,
+        });
+      } catch (inspectionPromoteErr) {
+        if (inspectionPromoteErr?.code === 'OPEN_INSPECTIONS') {
+          throw new BusinessError(inspectionPromoteErr.message, null, 'OPEN_INSPECTIONS', 400);
+        }
+        throw inspectionPromoteErr;
+      }
     } else {
       await connection.query(
         'UPDATE production_tasks SET status = ? WHERE id = ? AND deleted_at IS NULL',
@@ -1045,7 +1082,7 @@ exports.completeTask = async (req, res) => {
 
     // 第一性原理防御：获取当前任务信息并开启悲观排他锁，防并发完工超卖
     const [tasks] = await connection.query(
-      `SELECT pt.id, pt.code, pt.quantity, pt.completed_quantity, pt.status, pt.plan_id
+      `SELECT pt.id, pt.code, pt.quantity, pt.completed_quantity, pt.status, pt.plan_id, pt.pause_reason
        FROM production_tasks pt
        WHERE pt.id = ? AND pt.deleted_at IS NULL FOR UPDATE`,
       [id]
@@ -1065,6 +1102,10 @@ exports.completeTask = async (req, res) => {
         'INVALID_STATUS',
         400
       );
+    }
+
+    if (typeof assertTaskQualityReleased === 'function') {
+      await assertTaskQualityReleased(connection, task);
     }
 
     const totalQuantity = Number(task.quantity) || 0;

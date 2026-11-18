@@ -81,10 +81,22 @@ function parseBands(bands = []) {
       label: optionalString(band.label, 100) || buildBandLabel(min, max),
     };
   });
-  parsed.sort((a, b) => a.metal_price_min - b.metal_price_min || a.band_index - b.band_index);
+  parsed.sort(
+    (a, b) =>
+      a.metal_price_min - b.metal_price_min ||
+      a.metal_price_max - b.metal_price_max ||
+      a.band_index - b.band_index
+  );
   for (let i = 1; i < parsed.length; i += 1) {
-    if (parsed[i].metal_price_min <= parsed[i - 1].metal_price_max) {
-      throw new Error('区间 ' + parsed[i - 1].label + ' 与 ' + parsed[i].label + ' 存在重叠');
+    const prev = parsed[i - 1];
+    const curr = parsed[i];
+    const hasInteriorOverlap = curr.metal_price_min < prev.metal_price_max;
+    const hasPointCollision =
+      curr.metal_price_min === prev.metal_price_max &&
+      (prev.metal_price_min === prev.metal_price_max ||
+        curr.metal_price_min === curr.metal_price_max);
+    if (hasInteriorOverlap || hasPointCollision) {
+      throw new Error('区间 ' + prev.label + ' 与 ' + curr.label + ' 存在重叠');
     }
   }
   return parsed.map((band, index) => ({ ...band, band_index: index }));
@@ -484,20 +496,47 @@ class SupplierMetalRangePriceService {
     return null;
   }
 
+  static parseBands(bands = []) {
+    return parseBands(bands);
+  }
+
   static findMatchingBand(bands, metalPrice) {
     const price = optionalNumber(metalPrice);
     if (price === null || !Array.isArray(bands) || bands.length === 0) return null;
-    const exact = bands.find((band) => {
+    const sorted = [...bands].sort(
+      (a, b) =>
+        toNumber(a.metal_price_min, 0) - toNumber(b.metal_price_min, 0) ||
+        toNumber(a.metal_price_max, 0) - toNumber(b.metal_price_max, 0) ||
+        toNumber(a.band_index, 0) - toNumber(b.band_index, 0)
+    );
+    const exact = sorted.find((band) => {
       const min = toNumber(band.metal_price_min, Number.NEGATIVE_INFINITY);
       const max = toNumber(band.metal_price_max, Number.POSITIVE_INFINITY);
       return price >= min && price <= max;
     });
     if (exact) return exact;
-    const sorted = [...bands].sort(
-      (a, b) => toNumber(a.metal_price_min, 0) - toNumber(b.metal_price_min, 0)
-    );
-    if (price < toNumber(sorted[0].metal_price_min, 0)) return sorted[0];
-    return sorted[sorted.length - 1];
+
+    const lowestMin = toNumber(sorted[0].metal_price_min, 0);
+    if (price < lowestMin) return sorted[0];
+
+    const highestBand = sorted[sorted.length - 1];
+    const highestMax = toNumber(highestBand.metal_price_max, 0);
+    if (price > highestMax) return highestBand;
+
+    // 现货价落在两个相邻区间的间隙时，匹配距离最近的相邻档位（等距时优先取下档位），绝不跳至最高价档
+    for (let i = 1; i < sorted.length; i += 1) {
+      const lowerBand = sorted[i - 1];
+      const upperBand = sorted[i];
+      const lowerMax = toNumber(lowerBand.metal_price_max, Number.NEGATIVE_INFINITY);
+      const upperMin = toNumber(upperBand.metal_price_min, Number.POSITIVE_INFINITY);
+      if (price > lowerMax && price < upperMin) {
+        const distToLower = price - lowerMax;
+        const distToUpper = upperMin - price;
+        return distToLower <= distToUpper ? lowerBand : upperBand;
+      }
+    }
+
+    return sorted[0];
   }
 
   static async resolveActiveScheme(connection, supplierId, metalSymbol, orderDate) {

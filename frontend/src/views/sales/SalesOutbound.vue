@@ -675,6 +675,7 @@ import { formatDate } from '@/utils/helpers/dateUtils'
 import dayjs from 'dayjs'
 import { ref, computed, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import { canMaintainMaterialPrices, MASKED_PRICE } from '@/utils/priceVisibility'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { salesApi, inventoryApi } from '@/api'
@@ -1115,6 +1116,9 @@ const submitOutbound = async () => {
       return;
     }
     // 构建提交数据（仅 camel，与 salesOutboundMap.fromApi 对齐）
+    const canUpdatePrice =
+      typeof authStore?.hasPermission === 'function' &&
+      canMaintainMaterialPrices((code) => authStore.hasPermission(code));
     const submitData = {
       deliveryDate: outboundForm.value.deliveryDate,
       orderId:
@@ -1125,16 +1129,25 @@ const submitOutbound = async () => {
       isMultiOrder: outboundForm.value.relatedOrders.length > 1,
       status: outboundForm.value.status || 'draft',
       remarks: outboundForm.value.remarks || '',
-      items: validItems.map((item) => ({
-        productId: item.productId || item.materialId,
-        materialId: item.materialId || item.productId,
-        unitId: item.unitId,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice ?? 0,
-        remarks: item.remarks || '',
-        sourceOrderId: item.sourceOrderId || item.orderId || (outboundForm.value.relatedOrders.length === 1 ? outboundForm.value.relatedOrders[0].id : null),
-        sourceOrderNo: item.orderNo
-      }))
+      items: validItems.map((item) => {
+        const hasEditablePrice =
+          canUpdatePrice &&
+          item.unitPrice !== MASKED_PRICE &&
+          item.unitPrice !== null &&
+          item.unitPrice !== undefined &&
+          item.unitPrice !== '' &&
+          Number.isFinite(Number(item.unitPrice));
+        return {
+          productId: item.productId || item.materialId,
+          materialId: item.materialId || item.productId,
+          unitId: item.unitId,
+          quantity: item.quantity,
+          ...(hasEditablePrice ? { unitPrice: Number(item.unitPrice) } : {}),
+          remarks: item.remarks || '',
+          sourceOrderId: item.sourceOrderId || item.orderId || (outboundForm.value.relatedOrders.length === 1 ? outboundForm.value.relatedOrders[0].id : null),
+          sourceOrderNo: item.orderNo
+        };
+      })
     };
     await submitOutboundForm(submitData);
   } catch {

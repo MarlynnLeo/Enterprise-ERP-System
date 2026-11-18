@@ -41,8 +41,27 @@ const getForwardedProtocol = (req) => {
     .toLowerCase();
 };
 
+const isExpressRequest = (req) => typeof req?.app?.get === 'function';
+
 const isHttpsRequest = (req) => {
-  return Boolean(req?.secure) || req?.protocol === 'https' || getForwardedProtocol(req) === 'https';
+  if (Boolean(req?.secure) || req?.protocol === 'https') {
+    return true;
+  }
+
+  // On real Express requests, req.secure / req.protocol already evaluate
+  // `trust proxy` (including trusted proxy CIDRs). Never trust a raw
+  // client-supplied X-Forwarded-Proto header when Express rejected or disabled it.
+  if (isExpressRequest(req)) {
+    const trustProxy = req.app.get('trust proxy');
+    if (!trustProxy) {
+      return false;
+    }
+    if (typeof req.protocol === 'string') {
+      return false;
+    }
+  }
+
+  return getForwardedProtocol(req) === 'https';
 };
 
 const shouldUseSecureCookies = (req) => {

@@ -142,10 +142,11 @@ const ROUTE_PERMISSION_RULES = [
   { pattern: /^\/hr\/(leave|overtime)\/create$/, permission: ['hr:attendance:create', 'hr:attendance:update'] },
   { pattern: /^\/hr\/(attendance|leave|overtime|schedule)(\/.*)?$/, permission: 'hr:attendance' },
   { pattern: /^\/hr(\/.*)?$/, permission: 'hr' },
+  { pattern: /^\/system$/, permission: ['system:notifications', 'system:departments:view', 'system:workflow:use'] },
   { pattern: /^\/system\/users\/create$/, permission: 'system:users:create' },
   { pattern: /^\/system\/users(\/:id)?$/, permission: 'system:users' },
   { pattern: /^\/system\/departments(\/.*)?$/, permission: 'system:departments' },
-  { pattern: /^\/system\/hierarchy$/, permission: 'system:departments' },
+  { pattern: /^\/system\/hierarchy$/, permission: 'system:departments:view' },
   { pattern: /^\/system\/(positions|sessions)$/, permission: 'system:users' },
   { pattern: /^\/system\/(roles|permissions|access-control)(\/.*)?$/, permission: 'system:permissions' },
   { pattern: /^\/system\/(config|profiles)$/, permission: 'system:settings:read' },
@@ -237,16 +238,16 @@ router.beforeEach(async (to) => {
     loadThemeForUser(themeOwner).catch(() => {})
   }
 
-  if (to.meta.permission && isAuthenticated) {
-    if (!authStore.permissionsLoaded) {
-      try {
-        await authStore.fetchUserPermissions()
-        lastPermissionRefreshTime = Date.now()
-      } catch (error) {
-        console.error('[router] Failed to load permissions:', error)
-      }
+  if (isAuthenticated && !to.meta.allowGuest && !authStore.permissionsLoaded) {
+    try {
+      await authStore.fetchUserPermissions?.()
+      lastPermissionRefreshTime = Date.now()
+    } catch (error) {
+      console.error('[router] Failed to load permissions:', error)
     }
+  }
 
+  if (to.meta.permission && isAuthenticated) {
     const requiredPermission = to.meta.permission
     // 与桌面对齐：精确权限 或 子权限前缀（system:users → system:users:view）
     const checkRoutePerm = (perm) => {

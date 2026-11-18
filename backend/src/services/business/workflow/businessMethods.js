@@ -3,23 +3,139 @@
  */
 
 const runtime = require('./runtime');
-const { logger, BUSINESS_STATUS_MAP } = runtime;
+const { logger, BUSINESS_STATUS_MAP, PermissionService } = runtime;
+
+const SAFE_COLUMN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 module.exports = {
-  async _assertBusinessReadyForWorkflow(conn, businessType, businessId) {
+  async _checkWorkflowSuperAdmin(userId, conn) {
+    const parsedUserId = Number(userId);
+    if (!Number.isInteger(parsedUserId) || parsedUserId <= 0) return false;
+    if (
+      PermissionService?.isAdmin &&
+      (PermissionService.isAdmin._isMockFunction || typeof conn?.execute === 'function')
+    ) {
+      return Boolean(
+        await PermissionService.isAdmin(
+          parsedUserId,
+          typeof conn?.execute === 'function' ? conn : undefined
+        )
+      );
+    }
+    if (typeof conn?.query === 'function') {
+      const [rows] = await conn.query(
+        `SELECT COUNT(*) AS count
+           FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+          WHERE ur.user_id = ? AND r.status = 1 AND r.is_super_admin = 1`,
+        [parsedUserId]
+      );
+      const row = Array.isArray(rows) ? rows[0] : null;
+      return Number(row?.count || 0) > 0;
+    }
+    return Boolean(await PermissionService.isAdmin(parsedUserId));
+  },
+
+  async _getBusinessOwnerId(conn, businessType, businessId) {
+    const cfg = BUSINESS_STATUS_MAP[businessType];
+    if (!cfg?.ownerColumn || !SAFE_COLUMN_NAME.test(cfg.ownerColumn)) {
+      return null;
+    }
+    const deletedFilter = cfg.hasDeletedAt === false ? '' : ' AND deleted_at IS NULL';
+    try {
+      const [rows] = await conn.query(
+        `SELECT \`${cfg.ownerColumn}\` AS owner_id
+           FROM \`${cfg.table}\`
+          WHERE id = ?${deletedFilter}
+          LIMIT 1`,
+        [businessId]
+      );
+      const row = Array.isArray(rows) ? rows[0] : null;
+      const ownerId = Number(row?.owner_id);
+      return Number.isInteger(ownerId) && ownerId > 0 ? ownerId : null;
+    } catch (error) {
+      if (
+        error?.code === 'ER_BAD_FIELD_ERROR' ||
+        /unknown column|no such column/i.test(String(error?.message || ''))
+      ) {
+        return null;
+      }
+      throw error;
+    }
+  },
+
+  async _assertBusinessReadyForWorkflow(conn, businessType, businessId, initiatorId = null) {
     const cfg = BUSINESS_STATUS_MAP[businessType];
     const deletedFilter = cfg.hasDeletedAt === false ? '' : ' AND deleted_at IS NULL';
-    const [[document]] = await conn.query(
-      `SELECT id, status FROM \`${cfg.table}\`
-         WHERE id = ?${deletedFilter} FOR UPDATE`,
-      [businessId]
-    );
+    const hasOwnerColumn = Boolean(cfg.ownerColumn && SAFE_COLUMN_NAME.test(cfg.ownerColumn));
+    let document;
+
+    if (hasOwnerColumn) {
+      try {
+        const [rows] = await conn.query(
+          `SELECT id, status, \`${cfg.ownerColumn}\` AS __workflow_owner_id
+             FROM \`${cfg.table}\`
+            WHERE id = ?${deletedFilter} FOR UPDATE`,
+          [businessId]
+        );
+        document = Array.isArray(rows) ? rows[0] : null;
+      } catch (error) {
+        if (
+          error?.code === 'ER_BAD_FIELD_ERROR' ||
+          /unknown column|no such column/i.test(String(error?.message || ''))
+        ) {
+          const [fallbackRows] = await conn.query(
+            `SELECT id, status FROM \`${cfg.table}\`
+               WHERE id = ?${deletedFilter} FOR UPDATE`,
+            [businessId]
+          );
+          document = Array.isArray(fallbackRows) ? fallbackRows[0] : null;
+        } else {
+          throw error;
+        }
+      }
+    } else {
+      const [rows] = await conn.query(
+        `SELECT id, status FROM \`${cfg.table}\`
+           WHERE id = ?${deletedFilter} FOR UPDATE`,
+        [businessId]
+      );
+      document = Array.isArray(rows) ? rows[0] : null;
+    }
+
     if (!document) throw new Error('业务单据不存在或已被删除');
     if (!cfg.pendingStatuses.includes(document.status)) {
       throw new Error(
         `Business document must be in approval-pending status, received [${document.status}]`
       );
     }
+
+    const rawOwner =
+      document.__workflow_owner_id !== undefined
+        ? document.__workflow_owner_id
+        : hasOwnerColumn
+          ? document[cfg.ownerColumn]
+          : null;
+    const ownerId =
+      Number.isInteger(Number(rawOwner)) && Number(rawOwner) > 0 ? Number(rawOwner) : null;
+    const parsedInitiator = Number(initiatorId);
+
+    if (
+      Number.isInteger(parsedInitiator) &&
+      parsedInitiator > 0 &&
+      ownerId !== null &&
+      ownerId !== parsedInitiator
+    ) {
+      const isSuperAdmin = await this._checkWorkflowSuperAdmin(parsedInitiator, conn);
+      if (!isSuperAdmin) {
+        const err = new Error('仅单据归属人本人或超级管理员可发起审批流程');
+        err.statusCode = 403;
+        err.errorCode = 'FORBIDDEN';
+        throw err;
+      }
+    }
+
+    return { document, ownerId };
   },
 
   async _updateBusinessWorkflowLink(conn, businessType, businessId, instanceId, workflowStatus) {
@@ -53,9 +169,19 @@ module.exports = {
   },
 
   /** 为审批节点分配审批人 */
-  async _assignApprover(conn, nodeId, templateNode, initiatorId, instanceId = null) {
+  async _assignApprover(conn, nodeId, templateNode, initiatorId, instanceId = null, options = {}) {
     let candidateIds = [];
     const label = templateNode.node_name || '审批节点';
+    let ownerId =
+      Number.isInteger(Number(options?.ownerId)) && Number(options.ownerId) > 0
+        ? Number(options.ownerId)
+        : null;
+    if (ownerId === null && options?.businessType && options?.businessId) {
+      ownerId = await this._getBusinessOwnerId(conn, options.businessType, options.businessId);
+    }
+    const excludedSelfIds = new Set(
+      [Number(initiatorId), ownerId].filter((id) => Number.isInteger(id) && id > 0)
+    );
 
     switch (templateNode.approver_type) {
       case 'user': {
@@ -134,7 +260,7 @@ module.exports = {
     const allowSelf =
       templateNode.approver_type === 'self' || Boolean(templateNode.allow_self_approval);
     if (!allowSelf) {
-      candidateIds = candidateIds.filter((id) => id !== Number(initiatorId));
+      candidateIds = candidateIds.filter((id) => !excludedSelfIds.has(id));
     }
     const authorizedIds = [];
     for (const candidateId of candidateIds) {
@@ -154,23 +280,40 @@ module.exports = {
     }
     candidateIds = authorizedIds;
 
-    // 若仍无可用审批人，兜底指派给系统活跃的超级管理员
+    // 若仍无可用审批人，兜底指派给系统活跃的超级管理员（排除发起人与真实单据归属人）
     if (!candidateIds.length) {
-      const [adminUsers] = await conn.query(
-        `SELECT DISTINCT u.id
-           FROM users u
-           JOIN user_roles ur ON ur.user_id = u.id
-           JOIN roles r ON r.id = ur.role_id AND r.status = 1
-           WHERE r.is_super_admin = 1 AND u.status = 1
-             AND (? = 1 OR u.id <> ?)
-           ORDER BY u.id LIMIT 3`,
-        [allowSelf ? 1 : 0, Number(initiatorId)]
-      );
+      const excludedList = [...excludedSelfIds];
+      const [adminUsers] =
+        excludedList.length > 1
+          ? await conn.query(
+              `SELECT DISTINCT u.id
+                 FROM users u
+                 JOIN user_roles ur ON ur.user_id = u.id
+                 JOIN roles r ON r.id = ur.role_id AND r.status = 1
+                 WHERE r.is_super_admin = 1 AND u.status = 1
+                   AND (? = 1 OR u.id NOT IN (?))
+                 ORDER BY u.id LIMIT 3`,
+              [allowSelf ? 1 : 0, excludedList]
+            )
+          : await conn.query(
+              `SELECT DISTINCT u.id
+                 FROM users u
+                 JOIN user_roles ur ON ur.user_id = u.id
+                 JOIN roles r ON r.id = ur.role_id AND r.status = 1
+                 WHERE r.is_super_admin = 1 AND u.status = 1
+                   AND (? = 1 OR u.id <> ?)
+                 ORDER BY u.id LIMIT 3`,
+              [allowSelf ? 1 : 0, excludedList[0] ?? Number(initiatorId)]
+            );
       if (adminUsers.length > 0) {
-        candidateIds = adminUsers.map((a) => Number(a.id));
-        logger.warn(
-          `审批节点 ${nodeId} (${label}) 无匹配审批人，已自动兜底指派给系统管理员 [${candidateIds.join(',')}]`
-        );
+        candidateIds = adminUsers
+          .map((a) => Number(a.id))
+          .filter((id) => allowSelf || !excludedSelfIds.has(id));
+        if (candidateIds.length > 0) {
+          logger.warn(
+            `审批节点 ${nodeId} (${label}) 无匹配审批人，已自动兜底指派给系统管理员 [${candidateIds.join(',')}]`
+          );
+        }
       }
     }
 

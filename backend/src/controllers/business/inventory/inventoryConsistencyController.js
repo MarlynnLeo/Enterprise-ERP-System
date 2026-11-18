@@ -169,7 +169,10 @@ const fixNegativeStock = async (req, res) => {
     const operator = await getCurrentUserName(req);
     logger.info(`用户 ${operator} 执行负库存修复...`);
 
-    const result = await InventoryConsistencyService.generateAdjustmentForNegativeStock(operator);
+    const result = await InventoryConsistencyService.generateAdjustmentForNegativeStock(operator, {
+      businessApprovedById: req.user?.id ?? null,
+      businessApprovedBy: operator,
+    });
 
     ResponseHandler.success(res, result, result.message);
   } catch (error) {
@@ -446,6 +449,8 @@ async function smartOutboundStock(
           referenceNo: remark.split(': ')[1] || remark,
           referenceType: 'production_task',
           operator,
+          businessApprovedById: extraData.businessApprovedById ?? null,
+          businessApprovedBy: extraData.businessApprovedBy || operator || null,
           remark,
           issue_reason: extraData.issueReason || null,
           is_excess: extraData.isExcess || 0,
@@ -622,6 +627,8 @@ async function smartOutboundStock(
           referenceNo: remark.split(': ')[1] || remark,
           referenceType: 'production_task',
           operator,
+          businessApprovedById: extraData.businessApprovedById ?? null,
+          businessApprovedBy: extraData.businessApprovedBy || operator || null,
           remark: `${remark} (替代物料 ${materialId})`,
           issue_reason: extraData.issueReason || null,
           is_excess: extraData.isExcess || 0,

@@ -9,6 +9,14 @@ const fs = require('fs').promises;
 const crypto = require('crypto');
 const { ErrorFactory } = require('./unifiedErrorHandler');
 const { FILE_TYPES, ATTACHMENT_MAX_SIZE, EXCEL_EXTENSIONS } = require('../config/fileUploadPolicy');
+const {
+  SQL_FIELD_MODES,
+  containsSQLInjection,
+  getSQLFieldMode,
+  isOpaqueAIField,
+} = require('./inputSecurityPolicy');
+const { sanitizeObject, MAX_INPUT_DEPTH } = require('./inputValidation');
+const { XSS_PATTERNS } = require('./securityEnhanced');
 
 // 存储策略
 const STORAGE_STRATEGIES = {
@@ -85,18 +93,42 @@ const MAGIC_SIGNATURES = {
   'application/x-7z-compressed': [[0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]],
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': [
     [0x50, 0x4b, 0x03, 0x04],
+    [0x50, 0x4b, 0x05, 0x06],
   ],
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': [[0x50, 0x4b, 0x03, 0x04]],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': [
+    [0x50, 0x4b, 0x03, 0x04],
+    [0x50, 0x4b, 0x05, 0x06],
+  ],
   'application/vnd.openxmlformats-officedocument.presentationml.presentation': [
     [0x50, 0x4b, 0x03, 0x04],
+    [0x50, 0x4b, 0x05, 0x06],
   ],
   'application/msword': [[0xd0, 0xcf, 0x11, 0xe0]],
   'application/vnd.ms-excel': [[0xd0, 0xcf, 0x11, 0xe0]],
   'application/vnd.ms-powerpoint': [[0xd0, 0xcf, 0x11, 0xe0]],
-  'text/plain': null, // skip binary magic
+  'text/plain': null, // skip binary magic unless extension implies binary format
   'text/csv': null,
   'application/octet-stream': null,
 };
+
+const BINARY_EXTENSION_MIME_MAP = Object.freeze({
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.pdf': 'application/pdf',
+  '.zip': 'application/zip',
+  '.rar': 'application/vnd.rar',
+  '.7z': 'application/x-7z-compressed',
+  '.doc': 'application/msword',
+  '.xls': 'application/vnd.ms-excel',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+});
 
 // 文件验证器
 class FileValidator {
@@ -230,38 +262,34 @@ class FileValidator {
       }
     }
 
-    const sig = MAGIC_SIGNATURES[file.mimetype];
-    if (sig === null || sig === undefined) {
-      // 未知 MIME：若是图片/pdf 扩展仍强制读头
-      const ext = path.extname(file.originalname || '').toLowerCase();
-      if (!['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.pdf'].includes(ext)) {
-        return { isValid: true, errors: [] };
-      }
+    const mime = file.mimetype;
+    const sig = MAGIC_SIGNATURES[mime];
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const expectedByExt = BINARY_EXTENSION_MIME_MAP[ext];
+
+    if ((sig === null || sig === undefined) && !expectedByExt) {
+      return { isValid: true, errors: [] };
     }
+
     try {
       const head = await this.readFileHead(file, 16);
-      if (!head) return { isValid: true, errors: [] };
-      const mime = file.mimetype;
-      if (MAGIC_SIGNATURES[mime] === null) return { isValid: true, errors: [] };
-      if (MAGIC_SIGNATURES[mime] && !this.matchesMagic(head, mime)) {
+      if (!head || head.length === 0) {
+        return { isValid: false, errors: ['文件内容为空或无法读取（magic bytes 校验失败）'] };
+      }
+
+      if (sig && !this.matchesMagic(head, mime)) {
         return {
           isValid: false,
           errors: ['文件内容与声明类型不符（magic bytes 校验失败）'],
         };
       }
-      // 扩展名与常见图片/pdf 交叉检查
-      const ext = path.extname(file.originalname || '').toLowerCase();
-      const extMimeMap = {
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.png': 'image/png',
-        '.gif': 'image/gif',
-        '.webp': 'image/webp',
-        '.bmp': 'image/bmp',
-        '.pdf': 'application/pdf',
-      };
-      const expected = extMimeMap[ext];
-      if (expected && MAGIC_SIGNATURES[expected] && !this.matchesMagic(head, expected)) {
+
+      // 强制交叉核对二进制扩展名真实文件头，阻断 Content-Type: text/plain 等伪装绕过
+      if (
+        expectedByExt &&
+        (expectedByExt === 'image/webp' || MAGIC_SIGNATURES[expectedByExt]) &&
+        !this.matchesMagic(head, expectedByExt)
+      ) {
         return {
           isValid: false,
           errors: ['文件内容与扩展名不符（magic bytes 校验失败）'],
@@ -294,18 +322,73 @@ class FilenameGenerator {
   static generate(originalname, preserveOriginal = false) {
     const ext = path.extname(originalname).toLowerCase();
     const basename = path.basename(originalname, ext);
+    const random = crypto.randomBytes(16).toString('hex');
 
     if (preserveOriginal) {
-      // 清理原始文件名但保持可读性
+      // 清理原始文件名并附带 128-bit 随机熵防止路径枚举
       const cleanBasename = basename.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '_').substring(0, 50);
-      return `${cleanBasename}_${Date.now()}${ext}`;
+      return `${cleanBasename}_${Date.now()}_${random}${ext}`;
     } else {
-      // 生成唯一文件名
+      // 生成不可预测的唯一文件名（16字节 = 128-bit 熵）
       const timestamp = Date.now();
-      const random = crypto.randomBytes(4).toString('hex');
       return `file_${timestamp}_${random}${ext}`;
     }
   }
+}
+
+async function cleanupUploadedTempFiles(files) {
+  if (!Array.isArray(files) || files.length === 0) return;
+  await Promise.all(
+    files.map(async (item) => {
+      if (item?.path) {
+        try {
+          await fs.unlink(item.path);
+        } catch {
+          /* ignore */
+        }
+      }
+    })
+  );
+}
+
+function validateAndSanitizeParsedMultipartBody(req) {
+  if (
+    process.env.ENABLE_INPUT_SANITIZATION === 'false' ||
+    !req.body ||
+    typeof req.body !== 'object'
+  ) {
+    return;
+  }
+  const keys = Object.keys(req.body);
+  if (keys.length === 0) return;
+
+  const requestPath = (req.originalUrl || req.path || '').split('?')[0];
+  const checkField = (value, fieldPath, depth) => {
+    if (depth > MAX_INPUT_DEPTH) {
+      throw ErrorFactory.validation('输入数据嵌套层级超过限制');
+    }
+    if (typeof value === 'string') {
+      const sqlMode = getSQLFieldMode(requestPath, fieldPath);
+      if (sqlMode !== SQL_FIELD_MODES.SKIP && containsSQLInjection(value, sqlMode)) {
+        throw ErrorFactory.validation('检测到非法表单输入');
+      }
+      if (!isOpaqueAIField(requestPath, fieldPath)) {
+        for (const pattern of XSS_PATTERNS) {
+          if (pattern.test(value)) {
+            throw ErrorFactory.validation('检测到不安全的脚本输入');
+          }
+        }
+      }
+    } else if (value !== null && typeof value === 'object') {
+      for (const key of Object.keys(value)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        checkField(value[key], `${fieldPath}.${key}`, depth + 1);
+      }
+    }
+  };
+
+  checkField(req.body, 'body', 0);
+  req.body = sanitizeObject(req.body, 0, MAX_INPUT_DEPTH, 'body', requestPath);
 }
 
 // 存储策略工厂
@@ -398,18 +481,19 @@ function createFileUploadMiddleware(options = {}) {
         return next(error);
       }
 
+      const uploaded = req.files?.length
+        ? Array.isArray(req.files)
+          ? req.files
+          : Object.values(req.files).flat()
+        : req.file
+          ? [req.file]
+          : [];
+
       try {
-        const uploaded = req.files?.length ? req.files : req.file ? [req.file] : [];
         for (const file of uploaded) {
           const magic = await FileValidator.validateMagicAfterUpload(file);
           if (!magic.isValid) {
-            if (file.path) {
-              try {
-                await fs.unlink(file.path);
-              } catch {
-                /* ignore */
-              }
-            }
+            await cleanupUploadedTempFiles(uploaded);
             return next(
               ErrorFactory.business(
                 'INVALID_FILE_TYPE',
@@ -418,9 +502,15 @@ function createFileUploadMiddleware(options = {}) {
             );
           }
         }
-      } catch (magicError) {
+
+        validateAndSanitizeParsedMultipartBody(req);
+      } catch (validationError) {
+        await cleanupUploadedTempFiles(uploaded);
+        if (validationError?.name === 'UnifiedAppError') {
+          return next(validationError);
+        }
         return next(
-          ErrorFactory.business('FILE_UPLOAD_ERROR', magicError.message || '文件安全校验失败')
+          ErrorFactory.business('FILE_UPLOAD_ERROR', validationError.message || '文件安全校验失败')
         );
       }
 

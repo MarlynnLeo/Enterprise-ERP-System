@@ -231,7 +231,7 @@ const customerService = {
     try {
       // 检查是否有关联的销售订单
       const [orders] = await pool.query(
-        'SELECT COUNT(*) as count FROM sales_orders WHERE customer_id = ?',
+        'SELECT COUNT(*) as count FROM sales_orders WHERE customer_id = ? AND deleted_at IS NULL',
         [id]
       );
       if (orders[0].count > 0) {
@@ -239,10 +239,29 @@ const customerService = {
       }
 
       const [[invoices]] = await pool.query(
-        'SELECT COUNT(*) AS count FROM ar_invoices WHERE customer_id = ?',
-        [id]
+        `SELECT
+           (SELECT COUNT(*) FROM ar_invoices WHERE customer_id = ?) AS count,
+           EXISTS(SELECT 1 FROM sales_quotations WHERE customer_id = ? AND deleted_at IS NULL) AS has_quotation,
+           EXISTS(
+             SELECT 1
+               FROM sales_returns sr
+               INNER JOIN sales_orders so ON sr.order_id = so.id
+              WHERE sr.deleted_at IS NULL AND so.customer_id = ?
+           ) AS has_return,
+           EXISTS(
+             SELECT 1
+               FROM sales_exchanges se
+               INNER JOIN sales_orders so ON se.order_id = so.id
+              WHERE se.deleted_at IS NULL AND so.customer_id = ?
+           ) AS has_exchange,
+           EXISTS(SELECT 1 FROM packing_lists WHERE customer_id = ? AND deleted_at IS NULL) AS has_packing`,
+        [id, id, id, id, id]
       );
       if (Number(invoices.count) > 0) throw new Error('该客户有关联的应收发票，不能删除');
+      if (Number(invoices.has_quotation) > 0) throw new Error('该客户有关联的销售报价单，不能删除');
+      if (Number(invoices.has_return) > 0) throw new Error('该客户有关联的销售退货单，不能删除');
+      if (Number(invoices.has_exchange) > 0) throw new Error('该客户有关联的销售换货单，不能删除');
+      if (Number(invoices.has_packing) > 0) throw new Error('该客户有关联的销售装箱单，不能删除');
 
       // ✅ 软删除替代硬删除
       await softDelete(pool, 'customers', 'id', id);

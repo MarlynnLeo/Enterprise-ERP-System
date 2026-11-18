@@ -234,28 +234,48 @@ const assetsController = {
         locationId = req.body.location;
       }
 
-      // 处理department（使用部门）
+      // 处理department（使用部门，严禁向 departments 主数据表自动插入脏数据）
       let departmentId = null;
-      if (req.body.department) {
-        try {
-          // 查找是否已有此部门
-          const [departments] = await db.pool.query('SELECT id FROM departments WHERE name = ?', [
-            req.body.department,
-          ]);
-
-          if (departments && departments.length > 0) {
-            departmentId = departments[0].id;
-          } else {
-            // 创建新部门
-            const [insertResult] = await db.pool.query(
-              'INSERT INTO departments (name) VALUES (?)',
-              [req.body.department]
+      if (
+        req.body.departmentId !== undefined &&
+        req.body.departmentId !== null &&
+        req.body.departmentId !== ''
+      ) {
+        const parsedDeptId = Number.parseInt(req.body.departmentId, 10);
+        if (!Number.isInteger(parsedDeptId) || parsedDeptId <= 0) {
+          return ResponseHandler.error(res, '无效的使用部门ID', 'VALIDATION_ERROR', 400);
+        }
+        const [departments] = await db.pool.query('SELECT id FROM departments WHERE id = ?', [
+          parsedDeptId,
+        ]);
+        if (!departments || departments.length === 0) {
+          return ResponseHandler.error(
+            res,
+            '指定的使用部门不存在，请先在组织架构中维护部门',
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+        departmentId = departments[0].id;
+      } else if (req.body.department) {
+        const deptRaw = String(req.body.department).trim();
+        if (deptRaw) {
+          const querySql = /^\d+$/.test(deptRaw)
+            ? 'SELECT id FROM departments WHERE id = ? OR name = ? LIMIT 1'
+            : 'SELECT id FROM departments WHERE name = ? LIMIT 1';
+          const queryParams = /^\d+$/.test(deptRaw)
+            ? [Number.parseInt(deptRaw, 10), deptRaw]
+            : [deptRaw];
+          const [departments] = await db.pool.query(querySql, queryParams);
+          if (!departments || departments.length === 0) {
+            return ResponseHandler.error(
+              res,
+              `使用部门“${deptRaw}”不存在，请先在组织架构中维护部门`,
+              'VALIDATION_ERROR',
+              400
             );
-            departmentId = insertResult.insertId;
           }
-        } catch (departmentError) {
-          logger.error('处理部门信息失败:', departmentError);
-          // 继续执行，不中断流程
+          departmentId = departments[0].id;
         }
       }
 
@@ -372,28 +392,50 @@ const assetsController = {
         locationId = req.body.location;
       }
 
-      // 处理department（使用部门）
+      // 处理department（使用部门，严禁向 departments 主数据表自动插入脏数据）
       let departmentId = existingAsset.department_id;
-      if (req.body.department) {
-        try {
-          // 查找是否已有此部门
-          const [departments] = await db.pool.query('SELECT id FROM departments WHERE name = ?', [
-            req.body.department,
-          ]);
-
-          if (departments && departments.length > 0) {
-            departmentId = departments[0].id;
-          } else {
-            // 创建新部门
-            const [insertResult] = await db.pool.query(
-              'INSERT INTO departments (name) VALUES (?)',
-              [req.body.department]
+      if (
+        req.body.departmentId !== undefined &&
+        req.body.departmentId !== null &&
+        req.body.departmentId !== ''
+      ) {
+        const parsedDeptId = Number.parseInt(req.body.departmentId, 10);
+        if (!Number.isInteger(parsedDeptId) || parsedDeptId <= 0) {
+          return ResponseHandler.error(res, '无效的使用部门ID', 'VALIDATION_ERROR', 400);
+        }
+        const [departments] = await db.pool.query('SELECT id FROM departments WHERE id = ?', [
+          parsedDeptId,
+        ]);
+        if (!departments || departments.length === 0) {
+          return ResponseHandler.error(
+            res,
+            '指定的使用部门不存在，请先在组织架构中维护部门',
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+        departmentId = departments[0].id;
+      } else if (req.body.department !== undefined) {
+        const deptRaw = req.body.department === null ? '' : String(req.body.department).trim();
+        if (!deptRaw) {
+          departmentId = null;
+        } else {
+          const querySql = /^\d+$/.test(deptRaw)
+            ? 'SELECT id FROM departments WHERE id = ? OR name = ? LIMIT 1'
+            : 'SELECT id FROM departments WHERE name = ? LIMIT 1';
+          const queryParams = /^\d+$/.test(deptRaw)
+            ? [Number.parseInt(deptRaw, 10), deptRaw]
+            : [deptRaw];
+          const [departments] = await db.pool.query(querySql, queryParams);
+          if (!departments || departments.length === 0) {
+            return ResponseHandler.error(
+              res,
+              `使用部门“${deptRaw}”不存在，请先在组织架构中维护部门`,
+              'VALIDATION_ERROR',
+              400
             );
-            departmentId = insertResult.insertId;
           }
-        } catch (departmentError) {
-          logger.error('处理部门信息失败:', departmentError);
-          // 继续执行，不中断流程
+          departmentId = departments[0].id;
         }
       }
 

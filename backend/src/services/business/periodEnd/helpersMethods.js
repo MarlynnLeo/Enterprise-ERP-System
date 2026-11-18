@@ -4,7 +4,7 @@
  */
 
 const runtime = require('./runtime');
-const { db, DOCUMENT_TYPE_MAPPING, accountingConfig } = runtime;
+const { db, accountingConfig } = runtime;
 const { roundMoney } = require('../../../utils/money');
 const {
   toDateString,
@@ -97,15 +97,23 @@ module.exports = {
    * @param {number} year 年度
    * @returns {string} 分录编号
    */
-  async generateYearEndEntryNumber(year) {
-    // 获取年度结转序号
-    const [result] = await db.pool.execute(
-      'SELECT COUNT(*) as count FROM gl_entries WHERE document_type = ? AND YEAR(entry_date) = ?',
-      [DOCUMENT_TYPE_MAPPING.YEAR_END_TRANSFER, year]
+  async generateYearEndEntryNumber(year, connection = db.pool) {
+    const prefix = `YE${year}`;
+    const lockClause = connection && connection !== db.pool ? ' FOR UPDATE' : '';
+    const [result] = await connection.execute(
+      `SELECT entry_number
+         FROM gl_entries
+        WHERE entry_number LIKE ?
+        ORDER BY entry_number DESC
+        LIMIT 1${lockClause}`,
+      [`${prefix}%`]
     );
 
-    const sequence = (result[0].count + 1).toString().padStart(2, '0');
-    return `YE${year}${sequence}`;
+    const lastSequence = result[0]?.entry_number?.startsWith(prefix)
+      ? Number.parseInt(result[0].entry_number.slice(prefix.length), 10) || 0
+      : 0;
+    const sequence = (lastSequence + 1).toString().padStart(2, '0');
+    return `${prefix}${sequence}`;
   },
 
   /**

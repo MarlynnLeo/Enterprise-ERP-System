@@ -44,7 +44,8 @@ describe('cors config', () => {
     process.env.NODE_ENV = 'development';
     const app = express();
     app.use(cors(createCorsOptions()));
-    const response = await request(app).options('/api/finance/budget/ai/recommendation')
+    const response = await request(app)
+      .options('/api/finance/budget/ai/recommendation')
       .set('Origin', 'http://localhost:5173')
       .set('Access-Control-Request-Method', 'GET')
       .set('Access-Control-Request-Headers', 'authorization,x-ai-timeout-ms');
@@ -73,11 +74,16 @@ describe('cors config', () => {
       'https://10.0.0.2',
       'http://172.16.0.1:8080',
       'http://172.31.255.254',
-      'http://127.0.0.1:5173',
-      'http://localhost:5173',
-    ])('preserves valid LAN and local origins: %s', (origin) => {
+    ])('preserves valid LAN origins: %s', (origin) => {
       expect(isOriginAllowed(origin)).toBe(true);
     });
+
+    test.each(['http://127.0.0.1:5173', 'http://localhost:5173'])(
+      'restricts loopback dev origin %s in production while allowing it in development',
+      (origin) => {
+        expect(isOriginAllowed(origin)).toBe(environment !== 'production');
+      }
+    );
 
     test.each([
       'https://192.168.evil.example',

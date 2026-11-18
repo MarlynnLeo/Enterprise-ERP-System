@@ -318,6 +318,125 @@ class BudgetControlService {
       }
     }
   }
+
+  /**
+   * 冲回/释放已作废业务单据的预算执行与已用额度
+   */
+  static async reverseBudgetControl(params = {}, externalConnection = null) {
+    const connection = externalConnection || (await db.pool.getConnection());
+    const ownsTransaction = !externalConnection;
+
+    try {
+      if (ownsTransaction) {
+        await connection.beginTransaction();
+      }
+
+      const {
+        documentType,
+        documentId,
+        documentNo,
+        glEntryId = null,
+        reversalGlEntryId = null,
+        reversalDate = null,
+        description = null,
+        userId = null,
+      } = params;
+
+      const voidDocType = `${documentType || 'document'}_void`;
+      const [existingVoidRows] = await connection.execute(
+        `SELECT id
+           FROM budget_execution
+          WHERE document_type = ?
+            AND document_id = ?
+          LIMIT 1
+          FOR UPDATE`,
+        [voidDocType, documentId || 0]
+      );
+      if (Array.isArray(existingVoidRows) && existingVoidRows.length > 0) {
+        if (ownsTransaction) await connection.commit();
+        return { success: true, skipped: true, reversedCount: 0 };
+      }
+
+      const conditions = [];
+      const queryParams = [];
+      if (documentType && documentId) {
+        conditions.push('(document_type = ? AND document_id = ?)');
+        queryParams.push(documentType, documentId);
+      }
+      if (glEntryId) {
+        conditions.push('(gl_entry_id = ?)');
+        queryParams.push(glEntryId);
+      }
+      if (conditions.length === 0) {
+        if (ownsTransaction) await connection.commit();
+        return { success: true, skipped: true, reversedCount: 0 };
+      }
+
+      const [executions] = await connection.execute(
+        `SELECT id, budget_id, budget_detail_id, execution_date, execution_amount, document_no
+           FROM budget_execution
+          WHERE (${conditions.join(' OR ')})
+            AND execution_amount > 0
+          FOR UPDATE`,
+        queryParams
+      );
+
+      if (!Array.isArray(executions) || executions.length === 0) {
+        if (ownsTransaction) await connection.commit();
+        return { success: true, skipped: true, reversedCount: 0 };
+      }
+
+      const execDate = reversalDate || new Date().toISOString().slice(0, 10);
+      let reversedCount = 0;
+
+      for (const exec of executions) {
+        const amount = Number.parseFloat(exec.execution_amount) || 0;
+        if (amount <= 0) continue;
+
+        await budgetModel.updateBudgetDetailUsedAmount(exec.budget_detail_id, -amount, connection);
+
+        await connection.execute(
+          `UPDATE budgets
+              SET remaining_amount = total_amount - GREATEST(0, COALESCE(used_amount, 0) - ?),
+                  used_amount = GREATEST(0, COALESCE(used_amount, 0) - ?)
+            WHERE id = ?`,
+          [amount, amount, exec.budget_id]
+        );
+
+        await budgetModel.createBudgetExecution(
+          {
+            budget_id: exec.budget_id,
+            budget_detail_id: exec.budget_detail_id,
+            execution_date: execDate,
+            execution_amount: -amount,
+            document_type: voidDocType,
+            document_id: documentId || null,
+            document_no: documentNo || exec.document_no || null,
+            gl_entry_id: reversalGlEntryId || null,
+            description: description || `作废冲回预算执行 #${exec.id}`,
+            created_by: userId || null,
+          },
+          connection
+        );
+        reversedCount += 1;
+      }
+
+      if (ownsTransaction) {
+        await connection.commit();
+      }
+      return { success: true, reversedCount };
+    } catch (error) {
+      if (ownsTransaction) {
+        await connection.rollback();
+      }
+      logger.error('冲回预算执行失败:', error);
+      throw error;
+    } finally {
+      if (ownsTransaction) {
+        connection.release();
+      }
+    }
+  }
 }
 
 module.exports = BudgetControlService;

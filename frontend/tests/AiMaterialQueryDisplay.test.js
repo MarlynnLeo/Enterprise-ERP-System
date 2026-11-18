@@ -5,6 +5,7 @@ import { formatAiRecordDetails } from '@/utils/aiAgentPresentation';
 
 const messages = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn() }));
 vi.mock('element-plus', () => ({ ElMessage: messages }));
+vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: messages }));
 const views = [];
 const mountResult = props => { const view = mount(AiAgentResult, { props }); views.push(view); return view; };
 const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');

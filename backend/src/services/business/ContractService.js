@@ -4,23 +4,132 @@
  * @date 2026-04-21
  */
 
+const Decimal = require('decimal.js');
 const { pool } = require('../../config/db');
 const { softDelete } = require('../../utils/softDelete');
 const { parsePagination, appendPaginationSQL } = require('../../utils/safePagination');
 const CodeGeneratorService = require('./CodeGeneratorService');
+const FileAccessService = require('../FileAccessService');
 const { financeConfig } = require('../../config/financeConfig');
 const ScopeGuard = require('../../authorization/ScopeGuard');
 const { roundMoney, sumMoney } = require('../../utils/money');
+
+const DECIMAL_STRING_PATTERN = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
 const contractError = (message, statusCode = 400) =>
   Object.assign(new Error(message), { statusCode, code: 'CONTRACT_VALIDATION' });
 
+function parseNonNegativeDecimal(value, label, { allowBlank = true, max = null } = {}) {
+  if (value === undefined || value === null || value === '') {
+    if (allowBlank) return new Decimal(0);
+    throw contractError(`${label}不能为空`);
+  }
+  if (typeof value === 'boolean' || typeof value === 'object') {
+    throw contractError(`${label}必须为有效的非负数值`);
+  }
+  const text = typeof value === 'number' ? String(value) : String(value).trim();
+  if (!text || !DECIMAL_STRING_PATTERN.test(text)) {
+    throw contractError(`${label}必须为有效的非负数值`);
+  }
+  let parsed;
+  try {
+    parsed = new Decimal(text);
+  } catch {
+    throw contractError(`${label}必须为有效的非负数值`);
+  }
+  if (!parsed.isFinite() || parsed.isNegative()) {
+    throw contractError(`${label}必须为有效的非负数值`);
+  }
+  if (max !== null && parsed.gt(max)) {
+    throw contractError(`${label}不能超过 ${max}`);
+  }
+  return parsed;
+}
+
+function normalizeContractAttachments(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  let list = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('[')) {
+      try {
+        list = JSON.parse(trimmed);
+      } catch {
+        throw contractError('合同附件格式无效');
+      }
+    } else {
+      list = [trimmed];
+    }
+  }
+  if (!Array.isArray(list)) {
+    throw contractError('合同附件必须为数组格式');
+  }
+  if (list.length > 50) {
+    throw contractError('合同附件数量不能超过 50 个');
+  }
+
+  const normalized = [];
+  const uploadUrls = [];
+  for (const entry of list) {
+    const isStringEntry = typeof entry === 'string';
+    const isObjectEntry = Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry);
+    if (!isStringEntry && !isObjectEntry) {
+      throw contractError('合同附件项格式无效');
+    }
+    const rawUrl = isStringEntry ? entry : entry.url;
+    if (typeof rawUrl !== 'string' || !rawUrl.trim() || /[\0\r\n]/.test(rawUrl)) {
+      throw contractError('合同附件链接不能为空或包含控制字符');
+    }
+    const trimmedUrl = rawUrl.trim();
+    if (
+      /^(?:javascript|data|vbscript|file|blob):/i.test(trimmedUrl) ||
+      trimmedUrl.includes('..') ||
+      trimmedUrl.includes('\\')
+    ) {
+      throw contractError('合同附件包含危险协议或非法路径');
+    }
+    const safeUploadUrl = FileAccessService.normalizeUploadUrl(trimmedUrl);
+    if (!safeUploadUrl) {
+      throw contractError('合同附件仅支持受控的 /uploads/ 上传文件地址');
+    }
+    uploadUrls.push(safeUploadUrl);
+    normalized.push(isStringEntry ? safeUploadUrl : { ...entry, url: safeUploadUrl });
+  }
+  return { serialized: JSON.stringify(normalized), uploadUrls: [...new Set(uploadUrls)] };
+}
+
+async function bindContractUploadsInTransaction(conn, { uploadUrls, contractId, userId }) {
+  if (!Array.isArray(uploadUrls) || uploadUrls.length === 0) return;
+  for (const fileUrl of uploadUrls) {
+    try {
+      await FileAccessService.bindExistingUploadInTransaction(conn, {
+        userId,
+        fileUrl,
+        businessType: 'contract',
+        businessId: Number(contractId),
+      });
+    } catch (err) {
+      if (['FILE_OWNER_MISMATCH', 'FILE_ACCESS_BINDING_CONFLICT'].includes(err?.code)) {
+        throw contractError(err.message || '无权绑定该合同附件', 403);
+      }
+      throw contractError(err.message || '合同附件元数据校验失败', 400);
+    }
+  }
+}
+
 function validateContract(data) {
+  if (!data || typeof data !== 'object') {
+    throw contractError('合同数据格式无效');
+  }
   if (!data.name?.trim() || !data.party_a?.trim() || !data.party_b?.trim())
     throw contractError('合同名称、甲方和乙方不能为空');
   if (!['sales', 'purchase', 'service', 'other'].includes(data.type))
     throw contractError('合同类型无效');
-  if (!Number.isFinite(Number(data.total_amount ?? 0)) || Number(data.total_amount) < 0)
-    throw contractError('合同金额必须为有效的非负金额');
+  const totalAmount = parseNonNegativeDecimal(data.total_amount ?? 0, '合同金额');
+  if (data.tax_rate !== undefined && data.tax_rate !== null && data.tax_rate !== '') {
+    parseNonNegativeDecimal(data.tax_rate, '合同税率', { max: 100 });
+  }
   for (const field of ['sign_date', 'effective_date', 'expiry_date']) {
     if (data[field] && !Number.isFinite(new Date(data[field]).getTime()))
       throw contractError('合同日期格式无效');
@@ -31,6 +140,31 @@ function validateContract(data) {
     new Date(data.expiry_date) < new Date(data.effective_date)
   )
     throw contractError('合同到期日期不能早于生效日期');
+
+  if (data.items !== undefined && data.items !== null) {
+    if (!Array.isArray(data.items)) {
+      throw contractError('合同明细必须为数组');
+    }
+    let itemsAmountSum = new Decimal(0);
+    data.items.forEach((item, index) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw contractError(`第 ${index + 1} 行合同明细格式无效`);
+      }
+      parseNonNegativeDecimal(item.quantity ?? 0, `第 ${index + 1} 行数量`);
+      parseNonNegativeDecimal(item.unit_price ?? 0, `第 ${index + 1} 行单价`);
+      const lineAmount = parseNonNegativeDecimal(item.amount ?? 0, `第 ${index + 1} 行金额`);
+      if (item.tax_rate !== undefined && item.tax_rate !== null && item.tax_rate !== '') {
+        parseNonNegativeDecimal(item.tax_rate, `第 ${index + 1} 行税率`, { max: 100 });
+      }
+      parseNonNegativeDecimal(item.tax_amount ?? 0, `第 ${index + 1} 行税额`);
+      itemsAmountSum = itemsAmountSum.plus(lineAmount);
+    });
+    if (data.items.length > 0 && itemsAmountSum.minus(totalAmount).abs().gt(new Decimal('0.01'))) {
+      throw contractError('合同明细金额合计与表头合同总金额不一致（容差不超过 0.01）');
+    }
+  }
+
+  normalizeContractAttachments(data.attachment_urls);
 }
 
 class ContractService {
@@ -137,6 +271,8 @@ class ContractService {
   async create(data, userId, req = null) {
     validateContract(data);
     if (data.status && data.status !== 'draft') throw contractError('新合同必须从草稿开始审批');
+    const normalizedAttachments = normalizeContractAttachments(data.attachment_urls);
+    const effectiveUserId = userId ?? req?.user?.userId ?? req?.user?.id;
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
@@ -170,14 +306,22 @@ class ContractService {
           data.delivery_terms || null,
           data.warranty_terms || null,
           data.content || null,
-          data.attachment_urls ? JSON.stringify(data.attachment_urls) : null,
+          normalizedAttachments ? normalizedAttachments.serialized : null,
           data.signer_id || null,
           departmentId,
-          userId,
+          effectiveUserId,
         ]
       );
 
       const contractId = result.insertId;
+
+      if (normalizedAttachments?.uploadUrls?.length) {
+        await bindContractUploadsInTransaction(conn, {
+          uploadUrls: normalizedAttachments.uploadUrls,
+          contractId,
+          userId: effectiveUserId,
+        });
+      }
 
       // 插入明细
       if (data.items && data.items.length > 0) {
@@ -217,26 +361,37 @@ class ContractService {
   /** 更新合同 */
   async update(id, data, req = null) {
     validateContract(data);
+    const normalizedAttachments = normalizeContractAttachments(data.attachment_urls);
+    const effectiveUserId = req?.user?.userId ?? req?.user?.id ?? data.updated_by ?? null;
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
 
       const [[current]] = await conn.query(
-        'SELECT status, department_id FROM contracts WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        'SELECT * FROM contracts WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
         [id]
       );
       if (!current) {
-        throw contractError('合同不存在');
+        throw contractError('合同不存在', 404);
       }
       if (req && !(await ScopeGuard.assertAccess(conn, req, 'contract', id)))
-        throw contractError('无权修改该合同');
+        throw contractError('无权修改该合同', 403);
       const nextDepartmentId =
         data.department_id === undefined
           ? current.department_id
           : data.department_id === ''
             ? null
             : data.department_id;
-      if (!['draft', 'rejected'].includes(current.status)) {
+      const [[execution]] = await conn.query(
+        'SELECT id FROM contract_executions WHERE contract_id = ? LIMIT 1',
+        [id]
+      );
+      if (
+        !['draft', 'rejected'].includes(current.status) ||
+        current.workflow_status === 'approved' ||
+        Boolean(current.approved_at) ||
+        Boolean(execution)
+      ) {
         throw contractError(
           `当前状态[${current.status}]不允许直接编辑合同正文，请走变更或终止流程`
         );
@@ -267,12 +422,20 @@ class ContractService {
           data.delivery_terms || null,
           data.warranty_terms || null,
           data.content || null,
-          data.attachment_urls ? JSON.stringify(data.attachment_urls) : null,
+          normalizedAttachments ? normalizedAttachments.serialized : null,
           data.signer_id || null,
           nextDepartmentId,
           id,
         ]
       );
+
+      if (normalizedAttachments?.uploadUrls?.length) {
+        await bindContractUploadsInTransaction(conn, {
+          uploadUrls: normalizedAttachments.uploadUrls,
+          contractId: id,
+          userId: effectiveUserId ?? current.created_by,
+        });
+      }
 
       // 重建明细
       if (data.items) {
@@ -316,7 +479,7 @@ class ContractService {
     try {
       await conn.beginTransaction();
       const [[current]] = await conn.query(
-        'SELECT status, workflow_status FROM contracts WHERE id=? AND deleted_at IS NULL FOR UPDATE',
+        'SELECT * FROM contracts WHERE id=? AND deleted_at IS NULL FOR UPDATE',
         [id]
       );
       if (!current) throw contractError('合同不存在', 404);
@@ -324,9 +487,10 @@ class ContractService {
         throw contractError('无权删除该合同', 403);
       if (
         !['draft', 'rejected', 'cancelled'].includes(current.status) ||
-        ['pending', 'in_progress', 'running'].includes(current.workflow_status)
+        ['pending', 'in_progress', 'running', 'approved'].includes(current.workflow_status) ||
+        Boolean(current.approved_at)
       )
-        throw contractError('审批中或已生效的合同不能删除，请先撤回审批或办理终止');
+        throw contractError('审批中或已生效过的合同不能删除，请先撤回审批或办理终止');
       const [[execution]] = await conn.query(
         'SELECT id FROM contract_executions WHERE contract_id=? LIMIT 1',
         [id]
@@ -355,16 +519,16 @@ class ContractService {
       await conn.beginTransaction();
 
       const [[current]] = await conn.query(
-        'SELECT status, code, name FROM contracts WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        'SELECT * FROM contracts WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
         [id]
       );
-      if (!current) throw contractError('合同不存在');
+      if (!current) throw contractError('合同不存在', 404);
       if (req && !(await ScopeGuard.assertAccess(conn, req, 'contract', id)))
-        throw contractError('无权变更该合同状态');
+        throw contractError('无权变更该合同状态', 403);
       const allowedTransitions = {
         draft: ['pending_approval', 'cancelled'],
         pending_approval: [], // 等待工作流处理；需先撤回后再改状态
-        active: ['executing', 'terminated', 'cancelled'],
+        active: ['executing', 'terminated'],
         executing: ['completed', 'terminated'],
         completed: [],
         terminated: [],
@@ -374,6 +538,20 @@ class ContractService {
       const allowed = allowedTransitions[current.status] || [];
       if (!allowed.includes(status)) {
         throw contractError(`不允许从 [${current.status}] 转换到 [${status}]`);
+      }
+
+      if (['cancelled', 'draft'].includes(status)) {
+        const [[execution]] = await conn.query(
+          'SELECT id FROM contract_executions WHERE contract_id = ? LIMIT 1',
+          [id]
+        );
+        if (
+          current.workflow_status === 'approved' ||
+          Boolean(current.approved_at) ||
+          Boolean(execution)
+        ) {
+          throw contractError('已审批生效或存在执行记录的合同禁止取消或回退草稿，请办理终止');
+        }
       }
 
       let finalStatus = status;
@@ -395,10 +573,18 @@ class ContractService {
           finalStatus = 'active';
         }
       }
-      await conn.query('UPDATE contracts SET status = ? WHERE id = ? AND deleted_at IS NULL', [
-        finalStatus,
-        id,
-      ]);
+
+      if (finalStatus === 'draft') {
+        await conn.query(
+          "UPDATE contracts SET status = 'draft', workflow_status = 'not_started', workflow_instance_id = NULL, workflow_error = NULL WHERE id = ? AND deleted_at IS NULL",
+          [id]
+        );
+      } else {
+        await conn.query('UPDATE contracts SET status = ? WHERE id = ? AND deleted_at IS NULL', [
+          finalStatus,
+          id,
+        ]);
+      }
 
       await conn.commit();
       return this.getById(id, req);

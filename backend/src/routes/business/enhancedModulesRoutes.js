@@ -202,13 +202,18 @@ const ecnPerms = {
   view: 'basedata:ecn:view',
   create: 'basedata:ecn:create',
   update: 'basedata:ecn:update',
+  approve: 'basedata:ecn:approve',
   delete: 'basedata:ecn:delete',
 };
 
 router.get('/ecn', requirePermission(ecnPerms.view), ecn.getList);
 router.get('/ecn/:id', requirePermission(ecnPerms.view), ecn.getById);
 router.post('/ecn', requirePermission(ecnPerms.create), ecn.create);
-router.put('/ecn/:id/status', requirePermission(ecnPerms.update), ecn.updateStatus);
+router.put(
+  '/ecn/:id/status',
+  requirePermission([ecnPerms.update, ecnPerms.approve], 'any'),
+  ecn.updateStatus
+);
 router.put('/ecn/:id', requirePermission(ecnPerms.update), ecn.update);
 router.delete('/ecn/:id', requirePermission(ecnPerms.delete), ecn.delete);
 

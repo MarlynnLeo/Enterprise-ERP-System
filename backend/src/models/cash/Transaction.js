@@ -901,6 +901,9 @@ class BankTransactionModel {
       const reverseDelta = -originalDelta;
       const transactionDate = formatDateOnly(tx.transaction_date);
 
+      // 无论是否关联 gl_entry_id，均须确保流水日期所属期间处于开启且未锁定状态
+      await getOpenAccountingPeriodId(connection, transactionDate);
+
       const account = accounts.get(Number(tx.bank_account_id));
       if (!isTruthyFlag(account.is_active)) {
         throw new Error('银行账户不存在或已停用');

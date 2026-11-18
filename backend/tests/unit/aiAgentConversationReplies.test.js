@@ -7,7 +7,10 @@ jest.mock('../../src/services/DataScopeService', () => ({ attachRequestScope: je
 jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
-jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMutationOperationService', () => ({
+  execute: jest.fn(),
+  prepare: jest.fn(),
+}));
 jest.mock('../../src/services/ai/AIBomAnalysisService', () => ({}));
 jest.mock('../../src/utils/desensitizer', () => ({
   desensitizeDataForUser: jest.fn(async (data) => data),
@@ -43,7 +46,7 @@ test.each([
       ({ function: definition }) => Agent.TOOLS[definition.name].mutation
     )
   ).toBe(false);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(permissions.getUserPermissions).toHaveBeenCalledTimes(1);
 });
 
@@ -66,7 +69,7 @@ test.each(['你好', '谢谢，先聊一下', '这个审核流程是什么意思
     expect(response.reply).toBe(content);
     expect(response.toolUsed).toBeNull();
     expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
   }
 );
 
@@ -80,7 +83,7 @@ test.each([
 
   expect(response.reply).toBe(content);
   expect(response.toolUsed).toBeNull();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -96,7 +99,7 @@ test.each([
   expect(response.reply).not.toContain('FAKE-001');
   expect(response.reply).not.toContain('已审核');
   expect(response.toolUsed).toBeNull();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('a current purchase write retains the model clarification and an unexecuted status', async () => {
@@ -110,7 +113,7 @@ test('a current purchase write retains the model clarification and an unexecuted
 
   expect(response.reply).toContain('业务操作尚未完成');
   expect(response.reply).toContain(content);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test.each(['帮我加个编码，型号是 TEST-FG BF01', '帮我创建采购申请，TEST-WIRE 15米'])(
@@ -126,7 +129,7 @@ test.each(['帮我加个编码，型号是 TEST-FG BF01', '帮我创建采购申
 
     expect(response.reply).toContain('权限');
     expect(response.reply).not.toContain('FAKE-001');
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
   }
 );
 
@@ -152,7 +155,7 @@ test.each([
 
     expect(response).toEqual({ reply: content, toolUsed: null });
     expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
   }
 );
 
@@ -174,7 +177,7 @@ test('an unquoted historical creation receipt is not a new write in the current 
 
   expect(response).toEqual({ reply: content, toolUsed: null });
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -218,7 +221,7 @@ test.each([
   expect(response.reply).toMatch(/尚未|未完成|未执行|未创建|未提交/u);
   expect(response.reply).not.toContain('FAKE-NOTOOL');
   expect(response.toolUsed).toBeNull();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(
     client.createChatCompletion.mock.calls[0][0].tools.some(
       ({ function: definition }) => Agent.TOOLS[definition.name].mutation

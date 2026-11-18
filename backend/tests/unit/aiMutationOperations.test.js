@@ -388,13 +388,30 @@ describe('purchased products create archives without requiring or writing a BOM'
     `);
   });
 
-  test('a generic new T16 model requested through the wrong clone tool creates a purchase archive and returns an archive receipt', async () => {
+  test('a generic new T16 model requested through the wrong clone tool creates a purchase archive preview and commits on confirmation', async () => {
     const before = businessSnapshot();
     planMaterialClone({ newSpecs: 'T16-371HCPY/D4' });
-    const response = await Agent.run({
+    const previewResponse = await Agent.run({
       userPrompt: '新增编码，型号 T16-371HCPY/D4',
       request: actor,
     });
+    expect(previewResponse.toolUsed).toBe('create_material');
+    expect(previewResponse.toolResult).toMatchObject({
+      success: true,
+      type: 'mutation_preview',
+      executed: false,
+      requiresUserAction: true,
+      data: {
+        code: '自动生成',
+        name: '带灯自复按钮开关',
+        specs: 'T16-371HCPY/D4',
+        materialSource: '采购',
+        bomAction: '创建采购物料档案，无需BOM',
+      },
+      targetRoute: '/basedata/materials',
+    });
+    expect(businessSnapshot()).toEqual(before);
+    const response = await confirm(previewResponse.toolResult);
     expect(response.toolUsed).toBe('create_material');
     expect(response.toolResult).toMatchObject({
       success: true,
@@ -428,16 +445,22 @@ describe('purchased products create archives without requiring or writing a BOM'
   test('a material-create-only account can add a proved purchased product without manufacturing permission', async () => {
     permissions.set(7, ['basedata:materials:create']);
     planMaterialClone({ newSpecs: 'T16-371HCPY/D4' });
-    const response = await Agent.run({
+    const previewResponse = await Agent.run({
       userPrompt: '新增编码，型号 T16-371HCPY/D4',
       request: actor,
     });
-    expect(response.toolResult).toMatchObject({
+    expect(previewResponse.toolUsed).toBe('create_material');
+    expect(previewResponse.toolResult).toMatchObject({
+      success: true,
+      executed: false,
+      type: 'mutation_preview',
+    });
+    const confirmed = await confirm(previewResponse.toolResult);
+    expect(confirmed.toolResult).toMatchObject({
       success: true,
       executed: true,
       type: 'material_created',
     });
-    expect(response.toolUsed).toBe('create_material');
     expect(database.prepare('SELECT COUNT(*) count FROM bom_masters').get().count).toBe(1);
   });
 
@@ -473,11 +496,17 @@ describe('purchased products create archives without requiring or writing a BOM'
     database.exec('UPDATE materials SET material_source_id=2 WHERE id=3268');
     const before = businessSnapshot();
     planMaterialClone({ newSpecs: 'T16-371HCPY/D4', sourceProductKeyword: '102804052' });
-    const response = await Agent.run({
+    const previewResponse = await Agent.run({
       userPrompt: '新增外购成品，型号 T16-371HCPY/D4，参考编码 102804052',
       request: actor,
     });
-    expect(response.toolUsed).toBe('create_material');
+    expect(previewResponse.toolUsed).toBe('create_material');
+    expect(previewResponse.toolResult).toMatchObject({
+      success: true,
+      executed: false,
+      type: 'mutation_preview',
+    });
+    const response = await confirm(previewResponse.toolResult);
     expect(response.toolResult).toMatchObject({
       success: true,
       executed: true,
@@ -507,10 +536,16 @@ describe('purchased products create archives without requiring or writing a BOM'
         },
       ],
     });
-    const response = await Agent.run({
+    const previewResponse = await Agent.run({
       userPrompt: '新增采购物料，型号 BUY-NEW-01，名称 采购按钮，单位 个',
       request: actor,
     });
+    expect(previewResponse.toolResult).toMatchObject({
+      success: true,
+      executed: false,
+      type: 'mutation_preview',
+    });
+    const response = await confirm(previewResponse.toolResult);
     expect(response.toolResult).toMatchObject({
       success: true,
       executed: true,
@@ -593,13 +628,25 @@ describe('purchased products create archives without requiring or writing a BOM'
 describe('model-only material creation and classification numbering', () => {
   beforeEach(seedMaterialReference);
 
-  test('the reported prompt automatically creates the next code and complete BOM draft in one business transaction', async () => {
+  test('the reported prompt prepares a preview first and commits the next code and complete BOM draft only after confirmation', async () => {
     const before = businessSnapshot();
     planMaterialClone({ newSpecs: 'KTC-50 BF01' });
-    const response = await Agent.run({
+    const previewResponse = await Agent.run({
       userPrompt: '帮我加个编码 型号是KTC-50 BF01',
       request: actor,
     });
+    expect(previewResponse.toolUsed).toBe('clone_material_and_bom');
+    expect(previewResponse.toolResult).toMatchObject({
+      success: true,
+      type: 'mutation_preview',
+      executed: false,
+      requiresUserAction: true,
+    });
+    expect(previewResponse.toolResult.confirmationToken).toMatch(/^[a-f0-9]{64}$/);
+    expect(businessSnapshot()).toEqual(before);
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+
+    const response = await confirm(previewResponse.toolResult);
     expect(response.toolUsed).toBe('clone_material_and_bom');
     expect(response.toolResult).toMatchObject({
       success: true,
@@ -617,9 +664,7 @@ describe('model-only material creation and classification numbering', () => {
     });
     expect(response.reply).toContain('100302005');
     expect(response.reply).toContain('审核后生效');
-    expect(response.reply).not.toContain('确认执行');
     expect(response.toolResult).not.toHaveProperty('confirmationToken');
-    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
     expect(CodeGeneratorService.nextCode).not.toHaveBeenCalled();
     expect(JSON.parse(storedOperation(response.toolResult.operationId).args_json)).toEqual({
       newSpecs: 'KTC-50 BF01',
@@ -662,7 +707,7 @@ describe('model-only material creation and classification numbering', () => {
       connections[1].id,
     ]);
     expect(auditRows(response.toolResult.operationId)).toMatchObject([
-      { outcome: 'prepared_automatic', connection_id: connections[0].id },
+      { outcome: 'pending_confirmation', connection_id: connections[0].id },
       { outcome: 'committed', connection_id: connections[1].id },
     ]);
     const after = businessSnapshot();
@@ -798,44 +843,71 @@ describe('model-only material creation and classification numbering', () => {
     database.exec('DELETE FROM materials WHERE id=19');
     const before = businessSnapshot();
     planMaterialClone({ newSpecs: 'KTC-50 BF01' });
-    const result = await Agent.run({
+    const previewResponse = await Agent.run({
       userPrompt: '帮我加个编码 型号是KTC-50 BF01',
       request: actor,
     });
-    expect(result.toolUsed).toBe('create_material');
+    expect(previewResponse.toolUsed).toBe('create_material');
+    expect(previewResponse.toolResult).toMatchObject({
+      success: true,
+      executed: false,
+      type: 'mutation_preview',
+    });
+    expect(businessSnapshot()).toEqual(before);
+    const result = await confirm(previewResponse.toolResult);
     expect(result.toolResult).toMatchObject({
-      success: true, executed: true,
+      success: true,
+      executed: true,
       data: { name: '温度控制器', specs: 'KTC-50 BF01', bomCreated: false },
     });
-    expect(database.prepare('SELECT category_id,material_source_id FROM materials WHERE code=?')
-      .get(result.toolResult.data.code)).toMatchObject({ category_id: 126, material_source_id: 2 });
+    expect(
+      database
+        .prepare('SELECT category_id,material_source_id FROM materials WHERE code=?')
+        .get(result.toolResult.data.code)
+    ).toMatchObject({ category_id: 126, material_source_id: 2 });
     const after = businessSnapshot();
     expect(after.materials).toHaveLength(before.materials.length + 1);
     expect(after.bom_masters).toEqual(before.bom_masters);
     expect(after.bom_details).toEqual(before.bom_details);
-    expect(result.reply).not.toMatch(/税率|生产组|负责人/);
-    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
-    expect((await Operations.get(result.toolResult.operationId, actor)).toolResult).toEqual(result.toolResult);
+    expect(previewResponse.reply).not.toMatch(/税率|生产组|负责人/);
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+    expect((await Operations.get(result.toolResult.operationId, actor)).toolResult).toEqual(
+      result.toolResult
+    );
   });
 
   test('a legacy catalogue type is retained without invalidating the canonical tool arguments at confirmation', async () => {
-    database.exec("DELETE FROM bom_details WHERE bom_id=89; DELETE FROM bom_masters WHERE id=89; UPDATE materials SET material_type='legacy_custom_material' WHERE id=19;");
+    database.exec(
+      "DELETE FROM bom_details WHERE bom_id=89; DELETE FROM bom_masters WHERE id=89; UPDATE materials SET material_type='legacy_custom_material' WHERE id=19;"
+    );
     planMaterialClone({ newSpecs: 'KTC-50 LEGACY88' });
-    const result = await Agent.run({
+    const previewResponse = await Agent.run({
       userPrompt: '帮我加个编码 KTC-50 LEGACY88',
       request: actor,
     });
-    expect(result.toolUsed).toBe('create_material');
+    expect(previewResponse.toolUsed).toBe('create_material');
+    expect(previewResponse.toolResult).toMatchObject({
+      success: true,
+      executed: false,
+      type: 'mutation_preview',
+    });
+    const result = await confirm(previewResponse.toolResult);
     expect(result.toolResult).toMatchObject({
-      success: true, executed: true,
+      success: true,
+      executed: true,
       data: { specs: 'KTC-50 LEGACY88', materialType: 'legacy_custom_material', bomCreated: false },
     });
-    expect(database.prepare('SELECT material_type FROM materials WHERE code=?')
-      .get(result.toolResult.data.code).material_type).toBe('legacy_custom_material');
-    expect(JSON.parse(storedOperation(result.toolResult.operationId).args_json))
-      .not.toHaveProperty('materialType');
-    expect((await Operations.get(result.toolResult.operationId, actor)).toolResult)
-      .toEqual(result.toolResult);
+    expect(
+      database
+        .prepare('SELECT material_type FROM materials WHERE code=?')
+        .get(result.toolResult.data.code).material_type
+    ).toBe('legacy_custom_material');
+    expect(JSON.parse(storedOperation(result.toolResult.operationId).args_json)).not.toHaveProperty(
+      'materialType'
+    );
+    expect((await Operations.get(result.toolResult.operationId, actor)).toolResult).toEqual(
+      result.toolResult
+    );
   });
 
   test('ambiguous exact bases do not select a preferred material, but an explicit unique reference is allowed', async () => {
@@ -922,26 +994,42 @@ describe('model-only material creation and classification numbering', () => {
         },
       ],
     });
-    const result = await Agent.run({
+    const previewResponse = await Agent.run({
       userPrompt: '新增物料 型号 KTC-50 BF01 负责人张三',
       request: actor,
     });
+    expect(previewResponse.toolUsed).toBe('clone_material_and_bom');
+    expect(previewResponse.toolResult).toMatchObject({
+      success: true,
+      executed: false,
+      type: 'mutation_preview',
+    });
+    const result = await confirm(previewResponse.toolResult);
     expect(result.toolResult).toMatchObject({
       success: true,
       executed: true,
       type: 'material_cloned',
-      data: { newMaterial: { specs: 'KTC-50 BF01' }, detailsCount: 3, bomCreated: true, approvalStatus: 'unapproved' },
+      data: {
+        newMaterial: { specs: 'KTC-50 BF01' },
+        detailsCount: 3,
+        bomCreated: true,
+        approvalStatus: 'unapproved',
+      },
     });
-    expect(result.toolUsed).toBe('clone_material_and_bom');
-    expect(database.prepare('SELECT manager_id FROM materials WHERE code=?')
-      .get(result.toolResult.data.newMaterial.code)).toMatchObject({ manager_id: 7 });
+    expect(
+      database
+        .prepare('SELECT manager_id FROM materials WHERE code=?')
+        .get(result.toolResult.data.newMaterial.code)
+    ).toMatchObject({ manager_id: 7 });
     expect(
       client.createChatCompletion.mock.calls[0][0].tools.map((tool) => tool.function.name)
     ).toContain('create_material');
-    expect((await Operations.get(result.toolResult.operationId, actor)).toolResult).toEqual(result.toolResult);
+    expect((await Operations.get(result.toolResult.operationId, actor)).toolResult).toEqual(
+      result.toolResult
+    );
   });
 
-  test('an explicit standalone archive request executes automatically without copying a BOM', async () => {
+  test('an explicit standalone archive request prepares a preview first and commits without copying a BOM on confirm', async () => {
     const before = businessSnapshot();
     client.createChatCompletion.mockResolvedValueOnce({
       content: '',
@@ -956,11 +1044,20 @@ describe('model-only material creation and classification numbering', () => {
         },
       ],
     });
-    const result = await Agent.run({
+    const previewResponse = await Agent.run({
       userPrompt: '帮我只创建物料档案，型号是KTC-50 BF01，不复制BOM',
       request: actor,
     });
-    expect(result.toolUsed).toBe('create_material');
+    expect(previewResponse.toolUsed).toBe('create_material');
+    expect(previewResponse.toolResult).toMatchObject({
+      success: true,
+      type: 'mutation_preview',
+      executed: false,
+    });
+    expect(businessSnapshot()).toEqual(before);
+    expect(previewResponse.reply).toContain('确认执行');
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+    const result = await confirm(previewResponse.toolResult);
     expect(result.toolResult).toMatchObject({
       success: true,
       type: 'material_created',
@@ -970,8 +1067,6 @@ describe('model-only material creation and classification numbering', () => {
     expect(result.toolResult).not.toHaveProperty('confirmationToken');
     expect(businessSnapshot().bom_masters).toEqual(before.bom_masters);
     expect(businessSnapshot().bom_details).toEqual(before.bom_details);
-    expect(result.reply).not.toContain('确认执行');
-    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
   });
 
   test.each([true, false])(
@@ -1035,7 +1130,18 @@ describe('model-only material creation and classification numbering', () => {
           request: actor,
         });
         expect(response.toolUsed).toBe('query_materials, clone_material_and_bom');
-        const receipt = response.toolResult[1].result;
+        const preview = response.toolResult[1].result;
+        expect(preview).toMatchObject({
+          type: 'mutation_preview',
+          executed: false,
+          data: {
+            newMaterial: { specs: 'KTC-50 BF01' },
+            approvalStatus: 'unapproved',
+          },
+        });
+        expect(businessWrites()).toHaveLength(0);
+        const confirmed = await confirm(preview);
+        const receipt = confirmed.toolResult;
         expect(receipt).toMatchObject({
           type: 'material_cloned',
           executed: true,
@@ -1046,13 +1152,13 @@ describe('model-only material creation and classification numbering', () => {
           },
         });
         expect(receipt).not.toHaveProperty('confirmationToken');
-        expect(response.reply).not.toMatch(/确认执行|尚未完成|只能查询/);
+        expect(response.reply).not.toMatch(/尚未完成|只能查询/);
         expect(businessWrites().some(({ sql }) => /INSERT INTO bom_details/i.test(sql))).toBe(true);
         expect(
           businessWrites().filter(({ sql }) => /INSERT INTO materials\b/i.test(sql))
         ).toHaveLength(1);
         expect((await Operations.get(receipt.operationId, actor)).toolResult).toEqual(receipt);
-        expect(client.createChatCompletion).toHaveBeenCalledTimes(3);
+        expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
         const [initial, continuation] = client.createChatCompletion.mock.calls.map(
           ([options]) => options
         );
@@ -1118,7 +1224,14 @@ describe('model-only material creation and classification numbering', () => {
         userPrompt: `帮我加个编码 ${specs}&#x20;`,
         request: actor,
       });
-      const receipt = response.toolResult.at(-1).result;
+      const preview = response.toolResult.at(-1).result;
+      expect(preview).toMatchObject({
+        type: 'mutation_preview',
+        executed: false,
+      });
+      expect(businessWrites()).toHaveLength(0);
+      const confirmed = await confirm(preview);
+      const receipt = confirmed.toolResult;
       expect(receipt).toMatchObject({
         executed: true,
         data: {
@@ -1148,7 +1261,8 @@ describe('model-only material creation and classification numbering', () => {
         businessWrites().filter(({ sql }) => /INSERT INTO materials\b/i.test(sql))
       ).toHaveLength(1);
       expect((await Operations.get(receipt.operationId, actor)).toolResult).toEqual(receipt);
-      expect(response.reply).toContain('105224337');
+      expect(response.reply).toContain('105224336');
+      expect(confirmed.reply).toContain('105224337');
       expect(response.reply).not.toMatch(/查到.*条|尚未完成|请重试|已审核/);
     } finally {
       adapter.mockRestore();
@@ -1224,7 +1338,7 @@ describe('automatic Agent execution with durable operation recovery', () => {
     expect(database.prepare('SELECT COUNT(*) AS count FROM test_ai_audit').get().count).toBe(0);
   });
 
-  test('a model-driven clone and its chat checkpoint recover through history after both final projections fail', async () => {
+  test('a model-driven clone saves a preview in chat history without credentials and reconciles the committed receipt after confirmation', async () => {
     database.exec(`
       CREATE TABLE ai_chat_timelines (user_id INTEGER PRIMARY KEY, generation INTEGER NOT NULL,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -1256,28 +1370,30 @@ describe('automatic Agent execution with durable operation recovery', () => {
         },
       ],
     });
-    let finalSaves = 0;
-    faults.query = (sql) => {
-      if (
-        /UPDATE ai_chat_messages SET request_state = \?, updated_at/i.test(sql) &&
-        finalSaves < 2
-      ) {
-        finalSaves++;
-        return Object.assign(new Error('history projection connection reset'), {
-          code: 'ECONNRESET',
-        });
-      }
-    };
+    const before = businessSnapshot();
     const input = {
       message: '帮我加个编码 型号是KTC-50 BF06',
       clientMessageId: '77777777-7777-4777-8777-000000000006',
     };
-    await expect(History.chat(input, actor)).rejects.toMatchObject({ code: 'ECONNRESET' });
-    expect(finalSaves).toBe(2);
+    const chatResponse = await History.chat(input, actor);
+    expect(chatResponse.toolResult).toMatchObject({
+      success: true,
+      type: 'mutation_preview',
+      executed: false,
+    });
+    expect(chatResponse.toolResult.confirmationToken).toMatch(/^[a-f0-9]{64}$/);
+    expect(businessSnapshot()).toEqual(before);
+
     const operation = database.prepare('SELECT * FROM ai_operations').get();
-    expect(operation.status).toBe('completed');
-    const receipt = JSON.parse(operation.response_json);
-    expect(receipt.toolResult).toMatchObject({
+    expect(operation.status).toBe('pending');
+    const savedAssistant = database
+      .prepare("SELECT * FROM ai_chat_messages WHERE role='assistant'")
+      .get();
+    expect(JSON.parse(savedAssistant.operation_ids_json)).toEqual([operation.id]);
+    expect(savedAssistant.payload_json).not.toContain(operation.confirmation_token);
+
+    const confirmed = await confirm(chatResponse.toolResult);
+    expect(confirmed.toolResult).toMatchObject({
       success: true,
       executed: true,
       data: {
@@ -1286,36 +1402,18 @@ describe('automatic Agent execution with durable operation recovery', () => {
         detailsCount: 3,
       },
     });
-    const checkpoint = database
-      .prepare("SELECT * FROM ai_chat_messages WHERE role='assistant'")
-      .get();
-    expect(JSON.parse(checkpoint.operation_ids_json)).toEqual([operation.id]);
-    expect(checkpoint.payload_json).not.toContain(operation.confirmation_token);
-    const operationInsert = sqlExecutions.find(({ sql }) => /INSERT INTO ai_operations/i.test(sql));
-    const checkpointUpdate = sqlExecutions.find(({ sql }) =>
-      /UPDATE ai_chat_messages SET payload_json/i.test(sql)
-    );
-    expect(checkpointUpdate.connectionId).toBe(operationInsert.connectionId);
-    const businessAfter = businessSnapshot();
-    const whilePending = await History.get(actor);
-    expect(whilePending.messages[1].toolResult[0].result).toEqual(receipt.toolResult);
-    expect(whilePending.messages[1].pending).toBe(true);
-    database
-      .prepare('UPDATE ai_chat_messages SET created_at=?')
-      .run(new Date(Date.now() - 181000).toISOString());
     const restored = await History.get(actor);
-    expect(restored.messages[1]).toMatchObject({
-      id: String(checkpoint.id),
-      failed: false,
-      pending: false,
+    expect(restored.messages[1].toolResult).toMatchObject({
+      success: true,
+      executed: true,
+      operationId: operation.id,
+      data: { newMaterial: { code: '100302005', specs: 'KTC-50 BF06' } },
     });
-    expect(restored.messages[1].content).toContain('100302005');
+    const businessAfter = businessSnapshot();
     const replay = await History.chat(input, actor);
     expect(replay.historyMessages.map((row) => row.id)).toEqual(
       restored.messages.map((row) => row.id)
     );
-    expect(replay.toolResult[0].result).toEqual(receipt.toolResult);
-    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
     expect(businessSnapshot()).toEqual(businessAfter);
     expect(database.prepare('SELECT COUNT(*) AS count FROM ai_operations').get().count).toBe(1);
   });
@@ -1390,10 +1488,17 @@ describe('automatic Agent execution with durable operation recovery', () => {
       .prepare('SELECT * FROM bom_details WHERE bom_id=89 ORDER BY id')
       .all();
     planMaterialClone({ newSpecs: 'KTC-50 BF06' });
-    const response = await Agent.run({
+    const previewResponse = await Agent.run({
       userPrompt: '帮我加个编码 型号是KTC-50 BF06',
       request: actor,
     });
+    expect(previewResponse.toolResult).toMatchObject({
+      success: true,
+      executed: false,
+      type: 'mutation_preview',
+    });
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+    const response = await confirm(previewResponse.toolResult);
     expect(response.toolResult).toMatchObject({
       success: true,
       executed: true,
@@ -1424,8 +1529,6 @@ describe('automatic Agent execution with durable operation recovery', () => {
       sourceLines
     );
     expect(response.reply).toContain('2 条零用量明细');
-    expect(response.reply).not.toContain('确认执行');
-    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
   });
 
   test('BF06 preserves a referenced BOM with inherited zero-quantity components', async () => {
@@ -1562,12 +1665,17 @@ describe('automatic Agent execution with durable operation recovery', () => {
     async (tool, change, prompt, count) => {
       database.exec('UPDATE bom_details SET quantity=0 WHERE id IN (504,505)');
       planMaterialClone({ newSpecs: 'KTC-50 BF06' });
-      const cloned = await Agent.run({
+      const clonePreview = await Agent.run({
         userPrompt: '帮我加个编码 型号是KTC-50 BF06',
         request: actor,
       });
-      expect(cloned.toolResult.success).toBe(true);
-      expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+      expect(clonePreview.toolResult).toMatchObject({
+        success: true,
+        type: 'mutation_preview',
+        executed: false,
+      });
+      expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+      const cloned = await confirm(clonePreview.toolResult);
       const code = cloned.toolResult.data.newMaterial.code;
       expect(code).toBe('100302005');
       client.createChatCompletion.mockResolvedValueOnce({
@@ -1583,7 +1691,7 @@ describe('automatic Agent execution with durable operation recovery', () => {
           },
         ],
       });
-      const response = await Agent.run({
+      const editPreview = await Agent.run({
         userPrompt: prompt,
         history: [
           { role: 'user', content: '帮我加个编码 型号是KTC-50 BF06' },
@@ -1591,6 +1699,12 @@ describe('automatic Agent execution with durable operation recovery', () => {
         ],
         request: actor,
       });
+      expect(editPreview.toolResult).toMatchObject({
+        success: true,
+        type: 'mutation_preview',
+        executed: false,
+      });
+      const response = await confirm(editPreview.toolResult);
       expect(response.toolResult).toMatchObject({
         success: true,
         executed: true,
@@ -1610,8 +1724,7 @@ describe('automatic Agent execution with durable operation recovery', () => {
       expect(database.prepare('SELECT quantity FROM bom_details WHERE id=504').get().quantity).toBe(
         0
       );
-      expect(client.createChatCompletion).toHaveBeenCalledTimes(4);
-      expect(response.reply).not.toContain('确认执行');
+      expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
     }
   );
 
@@ -2128,7 +2241,23 @@ test('an approved 53-line finished-product source can retain a stopped historica
   );
   try {
     const response = await Agent.run({ userPrompt: `帮我加个编码 ${specs}&#x20;`, request: actor });
-    const receipt = response.toolResult.at(-1).result;
+    const preview = response.toolResult.at(-1).result;
+    expect(preview).toMatchObject({
+      success: true,
+      type: 'mutation_preview',
+      executed: false,
+      data: {
+        bomDependencyReview: {
+          requiresResolutionBeforeApproval: true,
+          materials: [expect.objectContaining({ materialCode: '3012001071' })],
+        },
+      },
+    });
+    expect(response.reply).toContain('3012001071');
+    expect(response.reply).toContain('审核前');
+    expect(response.reply).not.toContain('业务操作未完成');
+    const confirmed = await confirm(preview);
+    const receipt = confirmed.toolResult;
     expect(receipt).toMatchObject({
       success: true,
       executed: true,
@@ -2161,10 +2290,6 @@ test('an approved 53-line finished-product source can retain a stopped historica
       before
     );
     expect((await Operations.get(receipt.operationId, actor)).toolResult).toEqual(receipt);
-    expect(response.reply).toContain('105224337');
-    expect(response.reply).toContain('3012001071');
-    expect(response.reply).toContain('审核前');
-    expect(response.reply).not.toContain('业务操作未完成');
     expect(
       client.createChatCompletion.mock.calls.some(
         ([options]) => options.serviceName === 'ERP Agent summary'
@@ -2718,7 +2843,7 @@ describe('AI operation changes, rollback and recovery', () => {
     ).toBe(true);
   });
 
-  test('the chat envelope preserves an uncertain automatic operation ID without returning a new confirmation step', async () => {
+  test('the chat envelope preserves an uncertain preview operation ID on lost COMMIT acknowledgement and recovers the preview cleanly', async () => {
     faults.commitResponseLost = true;
     client.createChatCompletion.mockResolvedValue({
       content: '',
@@ -2747,16 +2872,22 @@ describe('AI operation changes, rollback and recovery', () => {
     expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
     const recovered = await Operations.get(result.toolResult.operationId, actor);
     expect(recovered.toolResult).toMatchObject({
-      success: false,
+      success: true,
+      type: 'mutation_preview',
       executed: false,
-      code: 'OPERATION_NOT_EXECUTED',
-      transactionCommitted: false,
-      requiresUserAction: false,
+      requiresUserAction: true,
       operationId: result.toolResult.operationId,
     });
-    expect(recovered.toolResult).not.toHaveProperty('confirmationToken');
-    expect(result.reply).not.toContain('确认执行');
     expect(businessWrites()).toHaveLength(0);
+    expect(
+      (
+        await Operations.confirm(
+          result.toolResult.operationId,
+          recovered.toolResult.confirmationToken,
+          actor
+        )
+      ).toolResult.executed
+    ).toBe(true);
   });
 
   test('failure to persist the final receipt rolls back its business rows and permits recovery of the original preview', async () => {
@@ -3097,5 +3228,73 @@ describe('confirmed BOM dependencies and replacement quantities', () => {
       .prepare('SELECT * FROM bom_details WHERE bom_id=? AND material_id=304')
       .get(result.toolResult.data.bomId);
     expect(persisted).toMatchObject({ quantity: 8.5, base_quantity: 2, unit_id: 2 });
+  });
+
+  test.each([
+    ['clone_material_and_bom', { newSpecs: 'KTC-50 BF01' }, '帮我加个编码 型号是KTC-50 BF01'],
+    [
+      'create_material',
+      argsByTool.create_material,
+      '只创建物料档案，不复制BOM，名称是新物料，型号是N-1，单位是个，指定编码是NEW',
+    ],
+    [
+      'update_bom_material_quantity',
+      argsByTool.update_bom_material_quantity,
+      '把 PRODUCT 的 BOM 里 PART 用量改为 4',
+    ],
+    ['delete_bom_material', argsByTool.delete_bom_material, '删除 PRODUCT 的 BOM 里的 PART'],
+    ['add_bom_material', argsByTool.add_bom_material, '给 PRODUCT 的 BOM 添加 SPRING 数量 2'],
+    [
+      'replace_bom_material',
+      argsByTool.replace_bom_material,
+      '把 PRODUCT 的 BOM 里 PART 换成 EXTRA 数量 4',
+    ],
+    [
+      'create_purchase_requisition',
+      argsByTool.create_purchase_requisition,
+      '创建采购申请，物料 PART，数量 2.5',
+    ],
+    [
+      'delete_purchase_requisition',
+      argsByTool.delete_purchase_requisition,
+      '删除采购申请 PR-DRAFT',
+    ],
+  ])(
+    'all 8 MUTATION_TOOLS (%s) return mutation_preview via Agent.executeTool and only commit on Operations.confirm',
+    async (tool, toolArgs, userPrompt) => {
+      if (tool === 'clone_material_and_bom') seedMaterialReference();
+      const before = businessSnapshot();
+      const preview = await Agent.executeTool(tool, toolArgs, { ...actor, userPrompt });
+      expect(preview).toMatchObject({
+        success: true,
+        type: 'mutation_preview',
+        executed: false,
+        requiresUserAction: true,
+      });
+      expect(preview.confirmationToken).toMatch(/^[a-f0-9]{64}$/);
+      expect(businessSnapshot()).toEqual(before);
+
+      const confirmed = await confirm(preview);
+      expect(confirmed.toolResult).toMatchObject({
+        success: true,
+        executed: true,
+        operationId: preview.operationId,
+      });
+    }
+  );
+
+  test('AIMaterialResolver.findMaterial filters by context.authzScope when warehouse scope (type=5) is passed', async () => {
+    const { findMaterial } = require('../../src/services/ai/AIMaterialResolver');
+    database.exec("UPDATE materials SET location_id = 3 WHERE code = 'PART'");
+    const allowed = await findMaterial('PART', {
+      context: { authzScope: { type: 5, locationIds: [3] } },
+    });
+    expect(allowed.success).toBe(true);
+    expect(allowed.material.code).toBe('PART');
+
+    const denied = await findMaterial('PART', {
+      context: { authzScope: { type: 5, locationIds: [99] } },
+    });
+    expect(denied.success).toBe(false);
   });
 });

@@ -547,6 +547,7 @@ router.post(
   '/suppliers/:id/metal-price-schemes',
   authenticateToken,
   requirePermission('basedata:suppliers:update'),
+  requirePermission(PRICE_UPDATE_PERMISSIONS),
   requirePriceMutationPermission('update'),
   baseDataController.saveSupplierMetalPriceScheme
 );
@@ -554,6 +555,7 @@ router.put(
   '/suppliers/:id/metal-price-schemes/:schemeId',
   authenticateToken,
   requirePermission('basedata:suppliers:update'),
+  requirePermission(PRICE_UPDATE_PERMISSIONS),
   requirePriceMutationPermission('update'),
   baseDataController.saveSupplierMetalPriceScheme
 );
@@ -561,6 +563,7 @@ router.delete(
   '/suppliers/:id/metal-price-schemes/:schemeId',
   authenticateToken,
   requirePermission('basedata:suppliers:update'),
+  requirePermission(PRICE_UPDATE_PERMISSIONS),
   baseDataController.deleteSupplierMetalPriceScheme
 );
 

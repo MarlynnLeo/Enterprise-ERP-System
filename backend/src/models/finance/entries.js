@@ -17,6 +17,7 @@ const {
 } = require('../../utils/finance/manualAccountCurrency');
 const {
   normalizeDateInput,
+  normalizeMysqlFlag,
   isClosedFlag,
   isDateWithinPeriod,
   getEntryPostingDiagnostics,
@@ -514,7 +515,8 @@ module.exports = {
       // cannot establish that its currency evidence and masters are still valid.
       const [storedItems] = await connection.execute(
         `SELECT ei.id, ei.entry_id, ei.line_number, ei.account_id, ei.debit_amount, ei.credit_amount, ei.description, ei.cost_center_id, ei.project_id, ei.created_at, ei.updated_at, ei.currency_code, ei.exchange_rate, ei.customer_id, ei.supplier_id, ei.employee_id, ei.department_id, ei.quantity, ei.unit_name, ei.unit_price, ei.foreign_amount, ei.base_rounding_adjustment, ei.settlement_method, ei.invoice_number, ei.project_name, ei.employee_source, a.id AS active_account_id, a.account_code, a.currency_code AS account_currency_code,
-                a.has_customer, a.has_supplier, a.has_employee, a.has_department, a.has_project
+                a.has_customer, a.has_supplier, a.has_employee, a.has_department, a.has_project,
+                EXISTS(SELECT 1 FROM gl_accounts child WHERE child.parent_id = ei.account_id AND child.is_active = 1) AS has_children
          FROM gl_entry_items ei
          LEFT JOIN gl_accounts a ON a.id = ei.account_id AND a.is_active = 1
          WHERE ei.entry_id = ?
@@ -539,7 +541,16 @@ module.exports = {
         id: item.account_id,
         currency_code: item.account_currency_code,
       }));
-      if (isManualVoucherSource(entry)) assertManualAccountCurrency(normalizedItems, accounts);
+      if (isManualVoucherSource(entry)) {
+        storedItems.forEach((item, index) => {
+          if (normalizeMysqlFlag(item.has_children)) {
+            throw new BusinessError(
+              `第${index + 1}行科目 ${item.account_code || item.account_id} 存在下级明细科目，请选择最末级科目`
+            );
+          }
+        });
+        assertManualAccountCurrency(normalizedItems, accounts);
+      }
       await assertEntryAuxiliaries(connection, normalizedItems, accounts);
 
       const [result] = await connection.execute(
@@ -617,7 +628,7 @@ module.exports = {
   },
 
   /**
-   * 批量审核会计分录
+   * 批量审核并过账会计分录（复用 postEntry 统一校验制单/审核分离、期间开关锁状态、科目及辅助核算）
    * @param {Array<number>} ids 凭证 ID 数组
    * @param {number} userId 审核人 ID
    */
@@ -632,38 +643,11 @@ module.exports = {
       const id = parseInt(rawId, 10);
       if (Number.isNaN(id) || id <= 0) continue;
 
-      const shouldManageTx = !externalConnection;
-      const conn = externalConnection || (await db.pool.getConnection());
       try {
-        if (shouldManageTx) await conn.beginTransaction();
-        const [entries] = await conn.execute(
-          'SELECT id, is_posted, is_reversed, status FROM gl_entries WHERE id = ? FOR UPDATE',
-          [id]
-        );
-        if (entries.length === 0) {
-          throw new Error('凭证不存在');
-        }
-        if (entries[0].is_reversed) {
-          throw new Error('已冲销凭证不能审核');
-        }
-        if (entries[0].is_posted) {
-          throw new Error('已过账凭证无需重复审核');
-        }
-
-        await conn.execute(
-          `UPDATE gl_entries
-           SET approved_by = ?,
-               approved_at = NOW()
-           WHERE id = ?`,
-          [String(userId), id]
-        );
-        if (shouldManageTx) await conn.commit();
+        await getSelf().postEntry(id, userId, externalConnection);
         successList.push({ id });
       } catch (err) {
-        if (shouldManageTx) await conn.rollback();
         failedList.push({ id, reason: err.message || '审核失败' });
-      } finally {
-        if (shouldManageTx) conn.release();
       }
     }
 

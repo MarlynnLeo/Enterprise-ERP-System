@@ -9,7 +9,10 @@ jest.mock('../../src/services/DataScopeService', () => ({ attachRequestScope: je
 jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
-jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMutationOperationService', () => ({
+  execute: jest.fn(),
+  prepare: jest.fn(),
+}));
 jest.mock('../../src/services/ai/AIMaterialCreationRouter', () => ({
   resolveMaterialCreationRoute: jest.fn(),
   markTrustedCloneContinuation() {},
@@ -66,7 +69,7 @@ beforeEach(() => {
       pagination: { total: 2, page: 1, pageSize: 8 },
     });
   });
-  mutations.execute.mockImplementation(async (name, args) => ({
+  mutations.prepare.mockImplementation(async (name, args) => ({
     success: true,
     executed: true,
     transactionCommitted: true,
@@ -106,10 +109,10 @@ test.each(['', '   ', '&#x20;', '&#32;', '&nbsp;'])(
 
     const response = await Agent.run({ userPrompt: prompt + suffix, request });
 
-    expect(mutations.execute).toHaveBeenCalledTimes(1);
-    expect(mutations.execute.mock.calls[0][0]).toBe('clone_material_and_bom');
-    expect(mutations.execute.mock.calls[0][1]).toEqual({ newSpecs: MODEL });
-    expect(mutations.execute.mock.calls[0][2]).toMatchObject({
+    expect(mutations.prepare).toHaveBeenCalledTimes(1);
+    expect(mutations.prepare.mock.calls[0][0]).toBe('clone_material_and_bom');
+    expect(mutations.prepare.mock.calls[0][1]).toEqual({ newSpecs: MODEL });
+    expect(mutations.prepare.mock.calls[0][2]).toMatchObject({
       user: { id: 7 },
       authzScope: { type: 1 },
       req: { userPrompt: (prompt + suffix).trim(), requestId: expect.any(String) },
@@ -145,8 +148,8 @@ test('repeated query-only model plans are bounded and never choose the first app
 
   expect(client.createChatCompletion).toHaveBeenCalledTimes(4);
   expect(materials.getAllMaterials).toHaveBeenCalledTimes(3);
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][1]).toEqual({ newSpecs: MODEL });
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({ newSpecs: MODEL });
   expect(response.reply).toContain('TEST-DATABASE-001');
   expect(entries(response).filter(({ result }) => result.executed === true)).toHaveLength(1);
 });
@@ -162,8 +165,8 @@ test('a completed read reserves enough request time for the normal creation tran
 
   try {
     const response = await Agent.run({ userPrompt: prompt, request });
-    expect(mutations.execute).toHaveBeenCalledTimes(1);
-    expect(mutations.execute.mock.calls[0][1]).toEqual({ newSpecs: MODEL });
+    expect(mutations.prepare).toHaveBeenCalledTimes(1);
+    expect(mutations.prepare.mock.calls[0][1]).toEqual({ newSpecs: MODEL });
     expect(
       client.createChatCompletion.mock.calls.some(
         ([options]) => options.serviceName === 'ERP Agent material creation'
@@ -192,7 +195,7 @@ test('continuation timeout and retries leave the shared deadline available for t
     expect(continuation.deadline).toBe(first.deadline);
     expect(continuation.timeoutMs).toBeLessThanOrEqual(15000);
     expect(continuation.retries).toBe(0);
-    expect(mutations.execute).toHaveBeenCalledTimes(1);
+    expect(mutations.prepare).toHaveBeenCalledTimes(1);
   } finally {
     clock?.mockRestore();
   }
@@ -224,18 +227,19 @@ test('a later model write cannot replace DH, 0M, the user reference or a user-sp
     request,
   });
 
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][1]).toEqual({
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({
     newSpecs: MODEL,
     newCode: 'CUSTOM-001',
     sourceProductKeyword: 'REF-ZERO',
   });
-  expect(entries(response).at(-1).args).toEqual(mutations.execute.mock.calls[0][1]);
+  expect(entries(response).at(-1).args).toEqual(mutations.prepare.mock.calls[0][1]);
 });
 
 test('recovery uses the unified archive route without inventing external or a target code', async () => {
   routing.resolveMaterialCreationRoute.mockImplementation(async (_name, args) => ({
-    name: 'create_material', args: { specs: args.newSpecs || args.specs },
+    name: 'create_material',
+    args: { specs: args.newSpecs || args.specs },
   }));
   client.createChatCompletion
     .mockResolvedValueOnce(planned(read()))
@@ -245,10 +249,10 @@ test('recovery uses the unified archive route without inventing external or a ta
   const response = await Agent.run({ userPrompt: prompt, request });
 
   expect(routing.resolveMaterialCreationRoute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][0]).toBe('create_material');
-  expect(mutations.execute.mock.calls[0][1]).toEqual({ specs: MODEL });
-  expect(mutations.execute.mock.calls[0][2]).not.toHaveProperty('requirePurchasedCreation');
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][0]).toBe('create_material');
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({ specs: MODEL });
+  expect(mutations.prepare.mock.calls[0][2]).not.toHaveProperty('requirePurchasedCreation');
   expect(entries(response).at(-1).tool).toBe('create_material');
   expect(entries(response).at(-1).result.data.bomCloned).toBe(false);
 });
@@ -257,7 +261,7 @@ test('a missing or ambiguous business reference remains an actionable failed rec
   client.createChatCompletion
     .mockResolvedValueOnce(planned(read()))
     .mockResolvedValueOnce({ content: '已查到参考。', toolCalls: [] });
-  mutations.execute.mockRejectedValue(
+  mutations.prepare.mockRejectedValue(
     Object.assign(new Error('同系列参考存在同等候选，请提供参考物料编码'), {
       code: 'AMBIGUOUS_MATERIAL',
       statusCode: 409,
@@ -268,7 +272,7 @@ test('a missing or ambiguous business reference remains an actionable failed rec
 
   const response = await Agent.run({ userPrompt: prompt, request });
 
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
   expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
   expect(response.reply).toContain('同系列参考存在同等候选');
   expect(response.reply).not.toContain('请重试新增');
@@ -284,7 +288,7 @@ test('an unknown durable commit is returned for recovery without a second creati
   client.createChatCompletion
     .mockResolvedValueOnce(planned(read()))
     .mockResolvedValueOnce({ content: '物料查询完成。', toolCalls: [] });
-  mutations.execute.mockResolvedValue({
+  mutations.prepare.mockResolvedValue({
     success: false,
     executed: false,
     operationId: 'pending-bare-material-operation',
@@ -294,7 +298,7 @@ test('an unknown durable commit is returned for recovery without a second creati
 
   const response = await Agent.run({ userPrompt: prompt, request });
 
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
   expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
   expect(entries(response).at(-1).result.operationId).toBe('pending-bare-material-operation');
   expect(response.reply).toContain('核对原操作结果');
@@ -310,7 +314,7 @@ test('permission revocation during text-only continuation prevents a determinist
 
   const response = await Agent.run({ userPrompt: prompt, request });
 
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.reply).toMatch(/权限|无权/u);
   expect(entries(response).at(-1).result.code).toBe('FORBIDDEN');
 });
@@ -324,7 +328,7 @@ test('a failed material read stops continuation before any automatic mutation', 
   const response = await Agent.run({ userPrompt: prompt, request });
 
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.reply).toContain('合成物料查询失败');
 });
 
@@ -341,7 +345,7 @@ test.each([
 
     const response = await Agent.run({ userPrompt, request });
 
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
     expect(response.reply).toMatch(/完整新型号|未创建/u);
   }
 );
@@ -357,7 +361,7 @@ test('a cancelled material continuation never starts the recovery writer', async
 
   const response = await Agent.run({ userPrompt: prompt, request, signal: controller.signal });
 
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(entries(response).some(({ result }) => result.executed === true)).toBe(false);
 });
 
@@ -376,6 +380,6 @@ test.each([
 
     await Agent.run({ userPrompt, request });
 
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
   }
 );

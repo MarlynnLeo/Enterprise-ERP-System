@@ -19,7 +19,7 @@ router.use(['/chat', '/history', '/operations'], (_req, res, next) => {
 router.post('/chat', authenticateToken, aiLimiter, aiAgentController.chat);
 router.get('/history', authenticateToken, aiAgentController.getHistory);
 router.delete('/history', authenticateToken, aiAgentController.clearHistory);
-router.post('/history/import', authenticateToken, aiAgentController.importHistory);
+router.post('/history/import', authenticateToken, aiLimiter, aiAgentController.importHistory);
 router.post(
   '/operations/:id/confirm',
   authenticateToken,

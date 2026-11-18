@@ -22,6 +22,7 @@ const {
 } = require('../../utils/money');
 const { currentDateString } = require('../../utils/dateUtils');
 const { firstValidUserId } = require('../../utils/userUtils');
+const Precision = require('../../utils/precision');
 const { DOCUMENT_LINK_TYPES: DocType } = require('../../constants/documentLinkTypes');
 
 /**
@@ -75,9 +76,9 @@ async function generateOrdersFromRequisition(requisitionId, conn, actorId) {
         s.contact_person as supplier_contact_person,
         s.contact_phone as supplier_contact_phone
       FROM purchase_requisition_items pri
-      LEFT JOIN materials m ON pri.material_id = m.id
-      LEFT JOIN units u ON m.unit_id = u.id
-      LEFT JOIN suppliers s ON m.supplier_id = s.id
+      LEFT JOIN materials m ON pri.material_id = m.id AND m.deleted_at IS NULL
+      LEFT JOIN units u ON m.unit_id = u.id AND u.deleted_at IS NULL
+      LEFT JOIN suppliers s ON m.supplier_id = s.id AND s.deleted_at IS NULL
       WHERE pri.requisition_id = ?
       ORDER BY pri.id`,
       [requisitionId]
@@ -151,14 +152,17 @@ async function generateOrdersFromRequisition(requisitionId, conn, actorId) {
     for (const item of activeOrderItems)
       allocated.set(
         Number(item.material_id),
-        (allocated.get(Number(item.material_id)) || 0) + Number(item.quantity)
+        Precision.add(allocated.get(Number(item.material_id)) || 0, Number(item.quantity) || 0)
       );
     itemsRows = itemsRows
       .map((item) => {
         const used = allocated.get(Number(item.material_id)) || 0;
-        const required = Number(item.quantity);
-        allocated.set(Number(item.material_id), Math.max(0, used - required));
-        return { ...item, quantity: Math.max(0, Math.round((required - used) * 100) / 100) };
+        const required = Number(item.quantity) || 0;
+        allocated.set(Number(item.material_id), Math.max(0, Precision.sub(used, required)));
+        return {
+          ...item,
+          quantity: Math.max(0, Precision.round(Precision.sub(required, used), 6)),
+        };
       })
       .filter((item) => item.quantity > 0);
     if (!itemsRows.length) {

@@ -451,7 +451,7 @@ class DepreciationService {
    */
   static async getPeriodIdByDate(connection, businessDate) {
     const [periods] = await connection.execute(
-      `SELECT id, period_name, is_closed
+      `SELECT id, period_name, is_closed, is_locked
          FROM gl_periods
          WHERE ? BETWEEN start_date AND end_date
          ORDER BY start_date DESC
@@ -468,6 +468,11 @@ class DepreciationService {
     if (period.is_closed === true || period.is_closed === 1 || period.is_closed === '1') {
       throw new Error(
         `[Depreciation] 日期 ${businessDate} 对应的期间 ${period.period_name} 已关闭`
+      );
+    }
+    if (period.is_locked === true || period.is_locked === 1 || period.is_locked === '1') {
+      throw new Error(
+        `[Depreciation] 日期 ${businessDate} 对应的期间 ${period.period_name} 已锁定`
       );
     }
 

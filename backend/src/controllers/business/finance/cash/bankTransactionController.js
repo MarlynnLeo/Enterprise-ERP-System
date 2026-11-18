@@ -438,6 +438,9 @@ const bankTransactionController = {
    */
   exportBankTransactions: async (req, res) => {
     try {
+      const scopeClause = await ScopeGuard.applyListScope(req, 'bank_transaction', {
+        tableAlias: 't',
+      });
       const filters = {
         startDate: req.query.startDate,
         endDate: req.query.endDate,
@@ -445,6 +448,7 @@ const bankTransactionController = {
         bank_account_id: req.query.accountId ? parseInt(req.query.accountId) : null,
         minAmount: req.query.minAmount ? parseFloat(req.query.minAmount) : null,
         maxAmount: req.query.maxAmount ? parseFloat(req.query.maxAmount) : null,
+        scopeClause,
       };
 
       // 获取所有符合条件的交易数据（不分页）

@@ -227,7 +227,8 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Close, Delete, Promotion, FullScreen } from '@element-plus/icons-vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index';
+import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { useAiChatSurface } from '@/composables/useAiChatSurface';
 import AiHistoryStatus from '@/components/common/AiHistoryStatus.vue';
 import AiAgentResult from './AiAgentResult.vue';

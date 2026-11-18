@@ -157,7 +157,7 @@
             </div>
             <div class="summary-row">
               <span class="label">入库总金额:</span>
-              <span class="value total-amount">¥{{ formatAmount(totalReceiptAmount) }}</span>
+              <span class="value total-amount">{{ formattedTotalReceiptAmount }}</span>
             </div>
           </div>
         </div>
@@ -274,11 +274,28 @@
     closeToast
   } from 'vant'
   import { purchaseApi, inventoryApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
+  import { getBusinessDate } from '@/utils/format'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import { createIdempotencyKey } from '@/utils/idempotency'
+  import {
+    canViewPurchaseCosts,
+    formatMaskedPrice,
+    isMaskedPriceValue
+  } from '@/utils/priceVisibility'
+
+  const tryGetAuthStore = () => {
+    try {
+      return useAuthStore()
+    } catch {
+      return null
+    }
+  }
 
   const router = useRouter()
   const route = useRoute()
+  const authStore = tryGetAuthStore()
+  const canViewPrice = computed(() => canViewPurchaseCosts(authStore))
   const formRef = ref()
 
   // 表单数据（纯 camel，后端 purchaseReceiptMap.fromApi）
@@ -333,10 +350,21 @@
 
   const totalReceiptAmount = computed(() => {
     return selectedItems.value.reduce((sum, item) => {
+      if (isMaskedPriceValue(item.unitPrice)) return sum
       const quantity = parseFloat(item.receiptQuantity) || 0
       const unitPrice = parseFloat(item.unitPrice) || 0
       return sum + quantity * unitPrice
     }, 0)
+  })
+
+  const formattedTotalReceiptAmount = computed(() => {
+    if (
+      !canViewPrice.value ||
+      selectedItems.value.some((item) => isMaskedPriceValue(item.unitPrice))
+    ) {
+      return '***'
+    }
+    return formatMaskedPrice(totalReceiptAmount.value, true)
   })
 
   // 获取可入库的采购订单
@@ -520,12 +548,6 @@
     return new Date(date).toLocaleDateString('zh-CN')
   }
 
-  // 格式化金额
-  const formatAmount = (amount) => {
-    if (!amount) return '0.00'
-    return parseFloat(amount).toFixed(2)
-  }
-
   // 提交表单
   const submitForm = async () => {
     if (submitting.value || orderLoading.value) return
@@ -611,9 +633,8 @@
     fetchOrders()
     fetchWarehouses()
 
-    // 设置默认入库日期为今天
-    const today = new Date()
-    receiptForm.receiptDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+    // 设置默认入库日期为今天（本地业务日期）
+    receiptForm.receiptDate = getBusinessDate()
 
     // 如果URL中有orderId参数，自动选择该订单
     const orderId = route.query.orderId

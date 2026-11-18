@@ -122,8 +122,10 @@
   const goBack = () => router.back()
 
   const updateStatus = async (status, title, message, successMessage) => {
+    if (actionLoading.value) return
     try {
       await showConfirmDialog({ title, message })
+      if (actionLoading.value) return
       actionLoading.value = true
       await purchaseApi.updateReturnStatus(route.params.id, status)
       showToast(successMessage)

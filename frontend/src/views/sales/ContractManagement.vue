@@ -273,7 +273,12 @@ watch(detailVisible, visible => { if (!visible) invalidateDetail() }, { flush: '
 onBeforeUnmount(invalidateDetail)
 onDeactivated(() => { detailVisible.value = false; invalidateDetail() })
 
-const formatAmount = (v) => v != null ? Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2 }) : '--'
+const formatAmount = (v) => {
+  if (v === '***') return '***'
+  if (v == null || v === '') return '--'
+  const num = Number(v)
+  return Number.isNaN(num) ? '--' : num.toLocaleString('zh-CN', { minimumFractionDigits: 2 })
+}
 
 const { approvalDialog, openApprovalDialog, handleApproval } = useBusinessApproval({
   businessType: 'contract',

@@ -261,9 +261,11 @@ module.exports = {
           { includeClosingEntries }
         );
 
+        const isRevenueGroup = ['收入', 'revenue'].includes(accountType);
         for (const account of accounts) {
           const amounts = periodAmounts.get(Number(account.id));
-          const direction = account.is_debit ? 1 : -1;
+          // 收入类统一按 credit - debit（-currentNet）计列，成本/费用类统一按 debit - credit（+currentNet）计列
+          const direction = isRevenueGroup ? -1 : 1;
           const currentAmount = amounts?.currentNet ? amounts.currentNet * direction : 0;
           const compareAmount =
             compareStartDate && compareEndDate

@@ -1327,12 +1327,65 @@ const getRequisitions = async (req, res) => {
     // 获取申请单的物料详情，并按申请单预先分组，避免在每一行申请单上
     // 重复 filter/find 导致列表数据量变大后出现 O(n²) 查询后处理。
     const itemsByRequisition = new Map();
-    const orderedByRequisitionMaterial = new Map();
+    const buildRequisitionMaterialKey = (materialId, materialCode) => {
+      const parsedId = Number(materialId);
+      if (Number.isInteger(parsedId) && parsedId > 0) return `id:${parsedId}`;
+      return `code:${String(materialCode || '').trim()}`;
+    };
+    const allocateOrderedQuantities = (items = [], orderedRowsForReq = []) => {
+      const Precision = require('../../../utils/precision');
+      const idToKey = new Map();
+      const codeToKey = new Map();
+      const countByKey = new Map();
+
+      items.forEach((item) => {
+        const key = buildRequisitionMaterialKey(item.material_id, item.material_code);
+        const parsedId = Number(item.material_id);
+        const trimmedCode = String(item.material_code || '').trim();
+        if (Number.isInteger(parsedId) && parsedId > 0) idToKey.set(parsedId, key);
+        if (trimmedCode) codeToKey.set(trimmedCode, key);
+        countByKey.set(key, (countByKey.get(key) || 0) + 1);
+      });
+
+      const remainingPoolByKey = new Map();
+      orderedRowsForReq.forEach((row) => {
+        const parsedId = Number(row.material_id);
+        const trimmedCode = String(row.material_code || '').trim();
+        const resolvedKey =
+          (Number.isInteger(parsedId) && parsedId > 0 ? idToKey.get(parsedId) : null) ||
+          (trimmedCode ? codeToKey.get(trimmedCode) : null) ||
+          buildRequisitionMaterialKey(row.material_id, row.material_code);
+        remainingPoolByKey.set(
+          resolvedKey,
+          Precision.add(remainingPoolByKey.get(resolvedKey) || 0, parseFloat(row.ordered_qty) || 0)
+        );
+      });
+
+      const seenByKey = new Map();
+      items.forEach((item) => {
+        const key = buildRequisitionMaterialKey(item.material_id, item.material_code);
+        const totalRowsForKey = countByKey.get(key) || 1;
+        const currentIndex = (seenByKey.get(key) || 0) + 1;
+        seenByKey.set(key, currentIndex);
+
+        const remainingPool = remainingPoolByKey.get(key) || 0;
+        const reqQty = Math.max(0, parseFloat(item.quantity) || 0);
+        const isLastRow = currentIndex >= totalRowsForKey;
+        const allocated = isLastRow ? remainingPool : Math.min(reqQty, remainingPool);
+        item.ordered_quantity = Precision.round(allocated, 6);
+        remainingPoolByKey.set(key, Math.max(0, Precision.sub(remainingPool, allocated)));
+      });
+    };
+
     if (rows.length > 0) {
       const requisitionIds = rows.map((row) => row.id);
       const itemsQuery = `
-        SELECT ri.*, m.cost_price AS estimated_price
-        FROM purchase_requisition_items ri LEFT JOIN materials m ON m.id = ri.material_id
+        SELECT
+          ri.id, ri.requisition_id, ri.material_id, ri.material_code, ri.material_name,
+          ri.specification, ri.unit, ri.unit_id, ri.quantity, ri.created_at, ri.updated_at,
+          m.cost_price AS estimated_price
+        FROM purchase_requisition_items ri
+        LEFT JOIN materials m ON m.id = ri.material_id AND m.deleted_at IS NULL
         WHERE ri.requisition_id IN (?)
         ORDER BY ri.id
       `;
@@ -1343,30 +1396,27 @@ const getRequisitions = async (req, res) => {
         itemsByRequisition.set(item.requisition_id, grouped);
       });
 
-      // 获取已订购数量统计（用于计算采购状态）
+      // 获取已订购数量统计（按申请单+物料汇总后逐行扣减，避免重复物料行被全部误标为已下单）
       const orderedQuery = `
-        SELECT po.requisition_id, poi.material_code, SUM(poi.quantity) as ordered_qty
+        SELECT po.requisition_id, poi.material_id, poi.material_code, SUM(poi.quantity) as ordered_qty
         FROM purchase_order_items poi
         JOIN purchase_orders po ON poi.order_id = po.id
         WHERE po.requisition_id IN (?)
         AND po.requisition_id IS NOT NULL
         AND po.deleted_at IS NULL
         AND po.status <> 'cancelled'
-        GROUP BY po.requisition_id, poi.material_code
+        GROUP BY po.requisition_id, poi.material_id, poi.material_code
       `;
       const [orderedRows] = await pool.query(orderedQuery, [requisitionIds]);
+      const orderedRowsByReq = new Map();
       orderedRows.forEach((row) => {
-        orderedByRequisitionMaterial.set(
-          `${row.requisition_id}:${row.material_code}`,
-          parseFloat(row.ordered_qty) || 0
-        );
+        const list = orderedRowsByReq.get(row.requisition_id) || [];
+        list.push(row);
+        orderedRowsByReq.set(row.requisition_id, list);
       });
 
-      for (const requisitionItems of itemsByRequisition.values()) {
-        requisitionItems.forEach((item) => {
-          item.ordered_quantity =
-            orderedByRequisitionMaterial.get(`${item.requisition_id}:${item.material_code}`) || 0;
-        });
+      for (const [reqId, requisitionItems] of itemsByRequisition.entries()) {
+        allocateOrderedQuantities(requisitionItems, orderedRowsByReq.get(reqId) || []);
       }
     }
 
@@ -1434,8 +1484,16 @@ const getRequisition = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const query =
-      'SELECT r.*, u.real_name as user_real_name FROM purchase_requisitions r LEFT JOIN users u ON r.requester = u.username WHERE r.id = ? AND r.status IN (?, ?, ?) AND r.deleted_at IS NULL';
+    const query = `
+      SELECT
+        r.id, r.requisition_number, r.request_date, r.requester, r.contract_code,
+        r.real_name, r.remarks, r.status, r.source_type, r.source_id, r.source_material_id,
+        r.created_by, r.created_at, r.updated_at, r.deleted_at,
+        u.real_name as user_real_name
+      FROM purchase_requisitions r
+      LEFT JOIN users u ON r.requester = u.username
+      WHERE r.id = ? AND r.status IN (?, ?, ?) AND r.deleted_at IS NULL
+    `;
     const [rows] = await pool.query(query, [id, 'submitted', 'approved', 'completed']);
 
     if (rows.length === 0) {
@@ -1464,23 +1522,61 @@ const getRequisition = async (req, res) => {
       'SELECT id, requisition_id, material_id, material_code, material_name, specification, unit, unit_id, quantity, created_at, updated_at FROM purchase_requisition_items WHERE requisition_id = ? ORDER BY id';
     const [itemRows] = await pool.query(itemsQuery, [id]);
 
-    // 获取已订购数量统计（用于过滤已采购物料）
+    // 获取已订购数量统计（按物料池汇总后逐行扣减，防止同名重复物料行被全部误标为已下单）
     const orderedQuery = `
-      SELECT poi.material_code, SUM(poi.quantity) as ordered_qty
+      SELECT poi.material_id, poi.material_code, SUM(poi.quantity) as ordered_qty
       FROM purchase_order_items poi
       JOIN purchase_orders po ON poi.order_id = po.id
       WHERE po.requisition_id = ?
       AND po.requisition_id IS NOT NULL
       AND po.deleted_at IS NULL
       AND po.status <> 'cancelled'
-      GROUP BY poi.material_code
+      GROUP BY poi.material_id, poi.material_code
     `;
     const [orderedRows] = await pool.query(orderedQuery, [id]);
 
-    // 将已订购信息附加到物料上
+    const Precision = require('../../../utils/precision');
+    const buildMaterialKey = (materialId, materialCode) => {
+      const parsedId = Number(materialId);
+      if (Number.isInteger(parsedId) && parsedId > 0) return `id:${parsedId}`;
+      return `code:${String(materialCode || '').trim()}`;
+    };
+    const idToKey = new Map();
+    const codeToKey = new Map();
+    const rowCountByKey = new Map();
     itemRows.forEach((item) => {
-      const orderedInfo = orderedRows.find((r) => r.material_code === item.material_code);
-      item.ordered_quantity = orderedInfo ? parseFloat(orderedInfo.ordered_qty) : 0;
+      const key = buildMaterialKey(item.material_id, item.material_code);
+      const parsedId = Number(item.material_id);
+      const trimmedCode = String(item.material_code || '').trim();
+      if (Number.isInteger(parsedId) && parsedId > 0) idToKey.set(parsedId, key);
+      if (trimmedCode) codeToKey.set(trimmedCode, key);
+      rowCountByKey.set(key, (rowCountByKey.get(key) || 0) + 1);
+    });
+    const orderedPool = new Map();
+    orderedRows.forEach((row) => {
+      const parsedId = Number(row.material_id);
+      const trimmedCode = String(row.material_code || '').trim();
+      const key =
+        (Number.isInteger(parsedId) && parsedId > 0 ? idToKey.get(parsedId) : null) ||
+        (trimmedCode ? codeToKey.get(trimmedCode) : null) ||
+        buildMaterialKey(row.material_id, row.material_code);
+      orderedPool.set(
+        key,
+        Precision.add(orderedPool.get(key) || 0, parseFloat(row.ordered_qty) || 0)
+      );
+    });
+    const seenCountByKey = new Map();
+    itemRows.forEach((item) => {
+      const key = buildMaterialKey(item.material_id, item.material_code);
+      const totalForKey = rowCountByKey.get(key) || 1;
+      const currentIdx = (seenCountByKey.get(key) || 0) + 1;
+      seenCountByKey.set(key, currentIdx);
+
+      const remaining = orderedPool.get(key) || 0;
+      const reqQty = Math.max(0, parseFloat(item.quantity) || 0);
+      const allocated = currentIdx >= totalForKey ? remaining : Math.min(reqQty, remaining);
+      item.ordered_quantity = Precision.round(allocated, 6);
+      orderedPool.set(key, Math.max(0, Precision.sub(remaining, allocated)));
     });
 
     // The purchase order page consumes the same camelCase contract as the

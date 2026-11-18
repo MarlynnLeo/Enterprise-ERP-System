@@ -9,7 +9,10 @@ jest.mock('../../src/services/DataScopeService', () => ({ attachRequestScope: je
 jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
-jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMutationOperationService', () => ({
+  execute: jest.fn(),
+  prepare: jest.fn(),
+}));
 jest.mock('../../src/services/ai/AIMaterialCreationRouter', () => ({
   resolveMaterialCreationRoute: jest.fn(),
   markTrustedCloneContinuation() {},
@@ -89,7 +92,7 @@ beforeEach(() => {
       pagination: { total: 1, page: 1, pageSize: 8 },
     });
   });
-  mutations.execute.mockImplementation(async (name, args) => {
+  mutations.prepare.mockImplementation(async (name, args) => {
     events.push('write');
     sequence += 1;
     const code = `TEST-MODEL-${String(sequence).padStart(3, '0')}`;
@@ -137,8 +140,8 @@ test.each([
     const response = await Agent.run({ userPrompt: `帮我加个编码，型号是 ${specs}`, request });
     expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
     expect(events).toEqual(['model', 'write', 'summary']);
-    expect(mutations.execute).toHaveBeenCalledTimes(1);
-    expect(canonical(mutations.execute.mock.calls[0][1].newSpecs)).toBe(canonical(specs));
+    expect(mutations.prepare).toHaveBeenCalledTimes(1);
+    expect(canonical(mutations.prepare.mock.calls[0][1].newSpecs)).toBe(canonical(specs));
     expect(entries(response)[0].result).toMatchObject({
       success: true,
       executed: true,
@@ -175,8 +178,8 @@ test('a model can query a reference then plan creation without losing the full c
     request,
   });
   expect(events).toEqual(['model', 'read', 'model', 'write', 'summary']);
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][1]).toMatchObject({
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][1]).toMatchObject({
     newSpecs: 'hrf-hd62yb2w',
     sourceProductKeyword: 'REF-HRF',
   });
@@ -205,8 +208,8 @@ test('multiple complete product models remain separate writes from one model pla
     request,
   });
   expect(events).toEqual(['model', 'write', 'write', 'write', 'summary']);
-  expect(mutations.execute).toHaveBeenCalledTimes(3);
-  expect(mutations.execute.mock.calls.map(([, args]) => args.newSpecs)).toEqual(specs);
+  expect(mutations.prepare).toHaveBeenCalledTimes(3);
+  expect(mutations.prepare.mock.calls.map(([, args]) => args.newSpecs)).toEqual(specs);
   expect(entries(response)).toHaveLength(3);
 });
 
@@ -221,7 +224,7 @@ test('text claiming success without a model tool plan cannot trigger a local cre
     request,
   });
   expect(client.createChatCompletion).toHaveBeenCalled();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.reply).not.toContain('FAKE-MODEL-999');
   expect(response.reply).toMatch(/未完成|尚未|未创建/u);
 });
@@ -241,7 +244,7 @@ test('an unavailable model cannot silently fall back to creating a complete mode
     thrown = error;
   }
   expect(client.createChatCompletion).toHaveBeenCalled();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   if (thrown) expect(thrown.code).toBe('AI_SERVICE_UNAVAILABLE');
   else {
     expect(response.reply).toMatch(/未完成|尚未|失败|不可用/u);
@@ -260,7 +263,7 @@ test.each(['HRF-HD62YB', 'HRF-HD62YB3W', 'HRF-HD6', 'HRF-HD72YB2W'])(
       request,
     });
     expect(client.createChatCompletion).toHaveBeenCalled();
-    for (const [name, args] of mutations.execute.mock.calls) {
+    for (const [name, args] of mutations.prepare.mock.calls) {
       expect(name).toBe('clone_material_and_bom');
       expect(canonical(args.newSpecs)).toBe('HRF-HD62YB2W');
     }
@@ -275,7 +278,8 @@ test.each(['HRF-HD62YB', 'HRF-HD62YB3W', 'HRF-HD6', 'HRF-HD72YB2W'])(
 
 test('a standalone model plan is corrected to the explicitly requested BOM operation', async () => {
   routing.resolveMaterialCreationRoute.mockImplementation(
-    jest.requireActual('../../src/services/ai/AIMaterialCreationRouter').resolveMaterialCreationRoute
+    jest.requireActual('../../src/services/ai/AIMaterialCreationRouter')
+      .resolveMaterialCreationRoute
   );
   client.createChatCompletion.mockResolvedValue(
     planned(toolCall('create_material', { specs: 'HRF-HD62YB2W' }))
@@ -285,12 +289,14 @@ test('a standalone model plan is corrected to the explicitly requested BOM opera
     request,
   });
   expect(client.createChatCompletion).toHaveBeenCalled();
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0].slice(0, 2)).toEqual([
-    'clone_material_and_bom', { newSpecs: 'hrf-hd62yb2w' },
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0].slice(0, 2)).toEqual([
+    'clone_material_and_bom',
+    { newSpecs: 'hrf-hd62yb2w' },
   ]);
   expect(entries(response).at(-1).result).toMatchObject({
-    success: true, executed: true,
+    success: true,
+    executed: true,
     data: { bomCloned: true, approvalStatus: 'unapproved' },
   });
   expect(response.reply).toContain('BOM');
@@ -305,7 +311,7 @@ test('missing creation permissions never allow a model-requested creation', asyn
     userPrompt: '帮我加个编码，型号是 hrf-hd62yb2w',
     request,
   });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.reply).toMatch(/权限|无权/u);
 });
 
@@ -319,7 +325,7 @@ test('permission revocation while the model is planning prevents the automatic w
     request,
   });
   expect(client.createChatCompletion).toHaveBeenCalled();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.reply).toMatch(/权限|无权/u);
 });
 
@@ -343,7 +349,7 @@ test('cancelled reference planning does not continue with a local automatic clon
     thrown = error;
   }
   expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   if (thrown) expect(thrown.code).toBe('ABORT_ERR');
   else expect(entries(response).some(({ result }) => result.executed === true)).toBe(false);
 });
@@ -364,7 +370,7 @@ test('standalone component creation remains model-planned without adding a BOM o
     request,
   });
   expect(events).toEqual(['model', 'write', 'summary']);
-  expect(mutations.execute.mock.calls[0][0]).toBe('create_material');
+  expect(mutations.prepare.mock.calls[0][0]).toBe('create_material');
   expect(entries(response)[0].result.data.bomCloned).toBe(false);
   expect(response.reply).not.toMatch(/确认执行|点击.{0,5}确认/u);
 });
@@ -385,8 +391,8 @@ test('a model-generated target code is discarded and only the business receipt c
     request,
   });
   expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][1]).not.toHaveProperty('newCode');
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][1]).not.toHaveProperty('newCode');
   expect(response.toolArgs).not.toHaveProperty('newCode');
   expect(response.reply).toContain('TEST-MODEL-001');
   expect(response.reply).not.toContain('FAKE-MODEL-999');
@@ -408,8 +414,8 @@ test('complex clone plans cannot alter an explicit model, name, code or referenc
       '帮我新增物料，型号 HRF-HD62YB2W，名称 脚踏开关，指定编码 CUSTOM-01，参考编码 105224001，并复制完整BOM',
     request,
   });
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][1]).toEqual({
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({
     newSpecs: 'HRF-HD62YB2W',
     newName: '脚踏开关',
     newCode: 'CUSTOM-01',
@@ -426,7 +432,7 @@ test('an out-of-list model plan cannot add an unrequested product in a multiple-
     request,
   });
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.reply).toMatch(/不一致|未完成/u);
 });
 
@@ -438,7 +444,7 @@ test('a natural shorthand creation is model-planned and retains the complete com
   });
   const response = await Agent.run({ userPrompt: '帮我再加一个hrf-hd62yb2w', request });
   expect(events).toEqual(['model', 'write', 'summary']);
-  expect(mutations.execute.mock.calls[0][1].newSpecs).toBe('hrf-hd62yb2w');
+  expect(mutations.prepare.mock.calls[0][1].newSpecs).toBe('hrf-hd62yb2w');
   expect(entries(response)[0].result.data).toMatchObject({ status: 'draft', bomCloned: true });
 });
 
@@ -453,7 +459,7 @@ test('a logging failure cannot turn a created BOM draft into a failed retry requ
     userPrompt: '帮我加个编码，型号是 hrf-hd62yb2w',
     request,
   });
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
   expect(entries(response)[0].result).toMatchObject({ success: true, executed: true });
   expect(response.reply).toContain('TEST-MODEL-001');
   expect(response.reply).not.toContain('业务操作失败');

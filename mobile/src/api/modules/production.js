@@ -4,6 +4,33 @@
 import api from '../client'
 import { buildResourceUrl } from '@/config/app'
 
+function postWithIdempotency(path, data, idempotencyKey, options) {
+  let payload = data
+  let resolvedKey = idempotencyKey
+  if (
+    resolvedKey === undefined &&
+    data &&
+    typeof data === 'object' &&
+    !Array.isArray(data) &&
+    'idempotencyKey' in data
+  ) {
+    const { idempotencyKey: inlineKey, ...rest } = data
+    payload = rest
+    resolvedKey = inlineKey
+  }
+  if (resolvedKey === undefined) {
+    return options === undefined ? api.post(path, payload) : api.post(path, payload, options)
+  }
+  if (typeof resolvedKey !== 'string' || !resolvedKey.trim()) {
+    throw new Error('请提供有效的创建请求标识')
+  }
+  return api.post(path, payload, {
+    ...options,
+    idempotent: true,
+    headers: { ...options?.headers, 'Idempotency-Key': resolvedKey }
+  })
+}
+
 export const productionApi = {
   // 仪表盘数据
   getDashboardStatistics() {
@@ -31,8 +58,8 @@ export const productionApi = {
     return api.get(`/production/plans/${id}`)
   },
 
-  createProductionPlan(data) {
-    return api.post('/production/plans', data)
+  createProductionPlan(data, idempotencyKey, options) {
+    return postWithIdempotency('/production/plans', data, idempotencyKey, options)
   },
 
   updateProductionPlan(id, data) {
@@ -65,8 +92,8 @@ export const productionApi = {
     return api.get(`/production/tasks/${id}`)
   },
 
-  createProductionTask(data) {
-    return api.post('/production/tasks', data)
+  createProductionTask(data, idempotencyKey, options) {
+    return postWithIdempotency('/production/tasks', data, idempotencyKey, options)
   },
 
   createMaterialRequest(taskId, data, idempotencyKey, options = {}) {
@@ -212,8 +239,8 @@ export const productionApi = {
     if (!url) return Promise.reject(new Error('图片地址不可用'))
     return api.get(url, { baseURL: '', responseType: 'blob' })
   },
-  createAnomaly(data) {
-    return api.post('/production/anomaly-reports', data)
+  createAnomaly(data, idempotencyKey, options) {
+    return postWithIdempotency('/production/anomaly-reports', data, idempotencyKey, options)
   },
   getAnomalies(params) {
     return api.get('/production/anomaly-reports', { params })

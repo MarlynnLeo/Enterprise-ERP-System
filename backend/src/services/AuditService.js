@@ -171,7 +171,7 @@ class AuditService {
       newValue,
       ipAddress,
       userAgent,
-      requestId: req.requestId || req.id || req.headers?.['x-request-id'] || null,
+      requestId: req.traceId || req.requestId || req.id || req.headers?.['x-request-id'] || null,
       method: req.method,
       path: req.originalUrl || req.url,
     });
@@ -336,13 +336,20 @@ class AuditService {
         params.push(`%${pathPattern}%`);
       }
 
+      const maxExportLimit = 10000;
+      const requestedLimit = Number(filters.limit);
+      const safeLimit =
+        Number.isInteger(requestedLimit) && requestedLimit > 0
+          ? Math.min(requestedLimit, maxExportLimit)
+          : maxExportLimit;
+
       connection = await getConnection();
       const [rows] = await connection.query(
-        `SELECT id, request_id, user_id, username, module, action, method, path, entity_type, entity_id, old_value, new_value, field_diff, request_body, response_status, response_body, ip_address, user_agent, created_at FROM audit_logs WHERE ${whereClause} ORDER BY created_at DESC, id DESC`,
+        `SELECT id, request_id, user_id, username, module, action, method, path, entity_type, entity_id, old_value, new_value, field_diff, request_body, response_status, response_body, ip_address, user_agent, created_at FROM audit_logs WHERE ${whereClause} ORDER BY created_at DESC, id DESC LIMIT ${safeLimit}`,
         params
       );
 
-      return { list: rows, total: rows.length };
+      return { list: rows, total: rows.length, truncated: rows.length >= safeLimit };
     } catch (error) {
       logger.error('导出审计日志查询失败:', error);
       throw error;

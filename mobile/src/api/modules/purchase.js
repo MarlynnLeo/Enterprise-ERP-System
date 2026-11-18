@@ -5,6 +5,15 @@ import api from '../client'
 import { baseDataApi } from './baseData'
 import { createIdempotencyKey } from '@/utils/idempotency'
 
+function postPurchaseDocument(path, prefix, data, idempotencyKey) {
+  const key = idempotencyKey || data?.idempotencyKey
+  if (!key) return api.post(path, data)
+  return api.post(path, data, {
+    idempotent: true,
+    headers: { 'Idempotency-Key': key || createIdempotencyKey(prefix) }
+  })
+}
+
 export const purchaseApi = {
   // 采购申请
   getRequisitions(params) {
@@ -15,8 +24,8 @@ export const purchaseApi = {
     return api.get(`/purchase/requisitions/${id}`)
   },
 
-  createRequisition(data) {
-    return api.post('/purchase/requisitions', data)
+  createRequisition(data, idempotencyKey) {
+    return postPurchaseDocument('/purchase/requisitions', 'purchase-requisition', data, idempotencyKey)
   },
 
   updateRequisition(id, data) {
@@ -40,8 +49,8 @@ export const purchaseApi = {
     return api.get(`/purchase/orders/${id}`)
   },
 
-  createOrder(data) {
-    return api.post('/purchase/orders', data)
+  createOrder(data, idempotencyKey) {
+    return postPurchaseDocument('/purchase/orders', 'purchase-order', data, idempotencyKey)
   },
 
   updateOrder(id, data) {
@@ -65,9 +74,9 @@ export const purchaseApi = {
     return api.get(`/purchase/receipts/${id}`)
   },
 
-  createReceipt(data) {
+  createReceipt(data, idempotencyKey) {
     return api.post('/purchase/receipts', data, {
-      headers: { 'Idempotency-Key': data.idempotencyKey || createIdempotencyKey('purchase-receipt') }
+      headers: { 'Idempotency-Key': idempotencyKey || data?.idempotencyKey || createIdempotencyKey('purchase-receipt') }
     })
   },
 

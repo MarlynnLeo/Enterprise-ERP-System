@@ -28,7 +28,7 @@ class FinanceAutomationController {
     }
 
     const [periodRows] = await db.pool.execute(
-      'SELECT id, period_name, is_closed FROM gl_periods WHERE id = ?',
+      'SELECT id, period_name, is_closed, is_locked FROM gl_periods WHERE id = ?',
       [pid]
     );
 
@@ -39,9 +39,13 @@ class FinanceAutomationController {
       throw error;
     }
 
-    if (periodRows[0].is_closed) {
-      const error = new Error(`会计期间已关闭，不能${actionName}`);
-      error.code = 'PERIOD_CLOSED';
+    if (
+      periodRows[0].is_closed ||
+      Number(periodRows[0].is_locked) === 1 ||
+      periodRows[0].is_locked === true
+    ) {
+      const error = new Error(`会计期间已关闭或锁定，不能${actionName}`);
+      error.code = periodRows[0].is_closed ? 'PERIOD_CLOSED' : 'PERIOD_LOCKED';
       error.statusCode = 400;
       throw error;
     }
@@ -362,14 +366,23 @@ class FinanceAutomationController {
         );
       }
       const [periodRows] = await db.pool.execute(
-        'SELECT id, period_name, is_closed FROM gl_periods WHERE id = ?',
+        'SELECT id, period_name, is_closed, is_locked FROM gl_periods WHERE id = ?',
         [pid]
       );
       if (periodRows.length === 0) {
         return ResponseHandler.error(res, '会计期间不存在', 'NOT_FOUND', 404);
       }
-      if (periodRows[0].is_closed) {
-        return ResponseHandler.error(res, '会计期间已关闭，不能执行成本结转', 'PERIOD_CLOSED', 400);
+      if (
+        periodRows[0].is_closed ||
+        Number(periodRows[0].is_locked) === 1 ||
+        periodRows[0].is_locked === true
+      ) {
+        return ResponseHandler.error(
+          res,
+          '会计期间已关闭或锁定，不能执行成本结转',
+          periodRows[0].is_closed ? 'PERIOD_CLOSED' : 'PERIOD_LOCKED',
+          400
+        );
       }
 
       const CostAccountingService = require('../../../services/business/CostAccountingService');

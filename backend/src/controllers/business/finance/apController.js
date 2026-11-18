@@ -883,7 +883,7 @@ const apController = {
             COALESCE(SUM(i.balance_amount), 0) AS balance
           FROM suppliers s
           LEFT JOIN ap_invoices i ON s.id = i.supplier_id
-            AND i.status IN ('已确认', '部分付款')
+            AND i.status IN ('已确认', '部分付款', '已逾期')
           WHERE s.id = ?
           GROUP BY s.id, s.name, s.contact_person, s.contact_phone, s.email, currencyCode
         `,
@@ -911,7 +911,7 @@ const apController = {
             DATEDIFF(CURDATE(), due_date) AS overdueDays
           FROM ap_invoices
           WHERE supplier_id = ? AND balance_amount > 0
-            AND status IN ('已确认', '部分付款')
+            AND status IN ('已确认', '部分付款', '已逾期')
           ORDER BY due_date ASC
         `,
           [supplierId]

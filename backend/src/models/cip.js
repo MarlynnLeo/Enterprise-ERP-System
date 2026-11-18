@@ -29,7 +29,8 @@ function mapDepreciationMethod(value) {
 async function getOpenAccountingPeriodId(connection, accountingDate) {
   const [periods] = await connection.execute(
     `SELECT id FROM gl_periods
-         WHERE is_closed = 0
+         WHERE COALESCE(is_closed, 0) = 0
+           AND COALESCE(is_locked, 0) = 0
            AND start_date <= ?
            AND end_date >= ?
          ORDER BY start_date DESC

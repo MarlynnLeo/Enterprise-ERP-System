@@ -68,7 +68,7 @@ module.exports = {
     }
 
     const [periods] = await connection.execute(
-      'SELECT id, period_name, is_closed FROM gl_periods WHERE id = ? FOR UPDATE',
+      'SELECT id, period_name, is_closed, is_locked FROM gl_periods WHERE id = ? FOR UPDATE',
       [periodId]
     );
 
@@ -79,6 +79,11 @@ module.exports = {
     if (Number(periods[0].is_closed) === 1 || periods[0].is_closed === true) {
       throw new Error(
         `会计期间 ${periods[0].period_name || periodId} 已关闭，不能执行成本期末动作`
+      );
+    }
+    if (Number(periods[0].is_locked) === 1 || periods[0].is_locked === true) {
+      throw new Error(
+        `会计期间 ${periods[0].period_name || periodId} 已锁定，不能执行成本期末动作`
       );
     }
 

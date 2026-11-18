@@ -182,6 +182,116 @@ const appendRoutePermissionEntries = (menus) => {
       sort: 15,
       status: 1,
     },
+    {
+      id: 9312,
+      parentId: 2,
+      name: '异常上报',
+      path: '/production/anomaly',
+      component: 'production/AnomalyReport',
+      icon: 'icon-warning',
+      type: 1,
+      permission: 'production:anomaly',
+      sort: 11,
+      status: 1,
+    },
+    {
+      id: 9313,
+      parentId: 2,
+      name: '物料齐套检查',
+      path: '/production/material-readiness',
+      component: 'production/MaterialReadiness',
+      icon: 'icon-box',
+      type: 1,
+      permission: 'production:material-check',
+      sort: 12,
+      status: 1,
+    },
+    {
+      id: 9314,
+      parentId: 2,
+      name: '工位管理',
+      path: '/production/work-stations',
+      component: 'production/WorkStations',
+      icon: 'icon-monitor',
+      type: 1,
+      permission: 'production:stations',
+      sort: 13,
+      status: 1,
+    },
+    {
+      id: 9315,
+      parentId: 2,
+      name: '装配看板',
+      path: '/production/assembly-board',
+      component: 'production/AssemblyBoard',
+      icon: 'icon-data-board',
+      type: 1,
+      permission: 'production:assembly',
+      sort: 14,
+      status: 1,
+    },
+    {
+      id: 9316,
+      parentId: 2,
+      name: '产品工艺路线',
+      path: '/production/process-routes',
+      component: '',
+      icon: 'icon-set-up',
+      type: 1,
+      permission: 'production:routes',
+      sort: 15,
+      visible: 0,
+      status: 1,
+    },
+    {
+      id: 9317,
+      parentId: 2,
+      name: 'MRP物料需求',
+      path: '/production/mrp',
+      component: '',
+      icon: '',
+      type: 1,
+      permission: 'production:mrp',
+      sort: 16,
+      visible: 0,
+      status: 1,
+    },
+    {
+      id: 9318,
+      parentId: 9,
+      name: '数据备份',
+      path: '/system/backup',
+      component: 'system/Backup',
+      icon: 'icon-folder',
+      type: 1,
+      permission: 'system:backup:view',
+      sort: 12,
+      status: 1,
+    },
+    {
+      id: 9319,
+      parentId: 9,
+      name: '通知规则',
+      path: '/system/notification-rules',
+      component: 'system/NotificationRules',
+      icon: 'icon-bell',
+      type: 1,
+      permission: 'system:notification-rules',
+      sort: 13,
+      status: 1,
+    },
+    {
+      id: 9320,
+      parentId: 12,
+      name: '员工技能矩阵',
+      path: '/hr/skills',
+      component: 'hr/EmployeeSkills',
+      icon: 'icon-trophy',
+      type: 1,
+      permission: 'hr:skills',
+      sort: 5,
+      status: 1,
+    },
   ];
 
   const usedIds = new Set(nextMenus.map((menu) => menu.id));
@@ -225,9 +335,27 @@ const appendActionPermissionEntries = (menus) => {
 
   const actionGroups = [
     { parentPermission: 'production:equipment', actions: ['view', 'create', 'update', 'delete'] },
+    { parentPermission: 'production:reports', actions: ['delete'] },
+    {
+      parentPermission: 'production:process',
+      permissions: ['production:supplement:create', 'production:exchange:create'],
+    },
+    { parentPermission: 'production:anomaly', actions: ['view', 'create', 'update'] },
+    { parentPermission: 'production:material-check', actions: ['view'] },
+    { parentPermission: 'production:stations', actions: ['view', 'create', 'update', 'delete'] },
+    { parentPermission: 'production:assembly', actions: ['view', 'execute'] },
     {
       parentPermission: 'basedata:materials',
-      actions: ['view', 'create', 'update', 'delete', 'import', 'export'],
+      permissions: [
+        'basedata:materials:view',
+        'basedata:materials:create',
+        'basedata:materials:update',
+        'basedata:materials:delete',
+        'basedata:materials:import',
+        'basedata:materials:export',
+        'basedata:materials:view_price',
+        'basedata:materials:view_cost',
+      ],
     },
     {
       parentPermission: 'basedata:boms',
@@ -274,7 +402,7 @@ const appendActionPermissionEntries = (menus) => {
         'basedata:inspectionmethods:delete',
       ],
     },
-    { parentPermission: 'basedata:ecn', actions: ['view', 'create', 'update', 'delete'] },
+    { parentPermission: 'basedata:ecn', actions: ['view', 'create', 'update', 'delete', 'approve'] },
     {
       parentPermission: 'inventory:stock',
       actions: ['view', 'adjust', 'edit', 'view-detail', 'export'],
@@ -285,7 +413,7 @@ const appendActionPermissionEntries = (menus) => {
     },
     {
       parentPermission: 'inventory:outbound',
-      actions: ['view', 'create', 'update', 'delete', 'export'],
+      actions: ['view', 'create', 'update', 'delete', 'export', 'cancel'],
     },
     {
       parentPermission: 'inventory:manual-transaction',
@@ -317,7 +445,17 @@ const appendActionPermissionEntries = (menus) => {
     },
     {
       parentPermission: 'purchase:orders',
-      actions: ['view', 'create', 'update', 'delete', 'approve', 'export', 'import'],
+      actions: [
+        'view',
+        'create',
+        'update',
+        'delete',
+        'approve',
+        'submit',
+        'pushdown',
+        'export',
+        'import',
+      ],
     },
     {
       parentPermission: 'purchase:receipts',
@@ -378,7 +516,7 @@ const appendActionPermissionEntries = (menus) => {
     { parentPermission: 'sales:delivery-stats', permissions: ['sales:reports:view'] },
     {
       parentPermission: 'contract:view',
-      permissions: ['contract:create', 'contract:edit', 'contract:delete'],
+      permissions: ['contract:create', 'contract:edit', 'contract:delete', 'contract:approve'],
     },
     {
       parentPermission: 'finance:accounts:view',
@@ -395,13 +533,20 @@ const appendActionPermissionEntries = (menus) => {
     },
     {
       parentPermission: 'finance:inventory:view',
-      permissions: ['finance:inventory:approve', 'finance:inventory:reverse'],
+      permissions: [
+        'finance:inventory:view',
+        'finance:inventory:approve',
+        'finance:inventory:reverse',
+      ],
     },
     {
       parentPermission: 'finance:periods:view',
       permissions: ['finance:periods:create', 'finance:periods:update'],
     },
-    { parentPermission: 'finance:closing:view', permissions: ['finance:closing:execute'] },
+    {
+      parentPermission: 'finance:closing:view',
+      permissions: ['finance:closing:execute', 'finance:periodEnd:execute'],
+    },
     {
       parentPermission: 'finance:ar:view',
       permissions: [
@@ -497,6 +642,7 @@ const appendActionPermissionEntries = (menus) => {
     {
       parentPermission: 'quality:incoming',
       permissions: [
+        'quality:incoming:update',
         'quality:inspections:view',
         'quality:inspections:create',
         'quality:inspections:update',
@@ -522,24 +668,24 @@ const appendActionPermissionEntries = (menus) => {
       ],
     },
     { parentPermission: 'quality:traceability', actions: ['view', 'create', 'update', 'export'] },
-    { parentPermission: 'quality:nonconforming', actions: ['view', 'create', 'update', 'delete'] },
+    {
+      parentPermission: 'quality:nonconforming',
+      actions: ['view', 'create', 'update', 'delete', 'approve'],
+    },
     { parentPermission: 'quality:replacement', actions: ['view', 'create', 'update', 'delete'] },
     { parentPermission: 'quality:rework', actions: ['view', 'create', 'update', 'delete'] },
-    { parentPermission: 'quality:scrap', actions: ['view', 'create', 'update', 'delete'] },
+    {
+      parentPermission: 'quality:scrap',
+      actions: ['view', 'create', 'update', 'delete', 'approve'],
+    },
     {
       parentPermission: 'quality:statistics',
       permissions: ['quality:reports:view', 'quality:reports:update'],
     },
-    { parentPermission: 'quality:8d', actions: ['view', 'create', 'update', 'delete'] },
+    { parentPermission: 'quality:8d', actions: ['view', 'create', 'update', 'delete', 'approve'] },
     {
       parentPermission: 'quality:aql',
-      permissions: [
-        'quality:aql:view',
-        'quality:standards:view',
-        'quality:standards:create',
-        'quality:standards:update',
-        'quality:standards:delete',
-      ],
+      actions: ['view', 'create', 'update', 'delete'],
     },
     {
       parentPermission: 'quality:gauges',
@@ -551,7 +697,11 @@ const appendActionPermissionEntries = (menus) => {
       ],
     },
     { parentPermission: 'quality:spc', permissions: ['quality:spc:view', 'quality:spc:update'] },
-    { parentPermission: 'system:users', actions: ['create', 'update', 'delete'] },
+    {
+      parentPermission: 'quality:supplier-quality',
+      permissions: ['quality:supplier-quality:view', 'quality:supplier-quality:update'],
+    },
+    { parentPermission: 'system:users', actions: ['view', 'create', 'update', 'delete'] },
     { parentPermission: 'system:departments', actions: ['create', 'update', 'delete'] },
     { parentPermission: 'system:permissions', permissions: ['system:permissions:manage'] },
     {
@@ -561,6 +711,7 @@ const appendActionPermissionEntries = (menus) => {
         'system:tech-comm:edit',
         'system:tech-comm:delete',
         'system:tech-comm:manage',
+        'system:tech-comm:broadcast',
       ],
     },
     {
@@ -602,15 +753,36 @@ const appendActionPermissionEntries = (menus) => {
         'system:settings:read',
         'system:settings:write',
         'system:settings:update',
+        'system:monitor',
       ],
     },
     {
       parentPermission: 'system:documents',
-      permissions: ['system:documents:view', 'system:documents:edit', 'system:documents:delete'],
+      permissions: [
+        'system:documents:view',
+        'system:documents:create',
+        'system:documents:edit',
+        'system:documents:delete',
+      ],
     },
     {
       parentPermission: 'system:business-alerts',
       permissions: ['system:business-alerts:view', 'system:business-alerts:edit'],
+    },
+    {
+      parentPermission: 'system:backup:view',
+      permissions: ['system:backup:create', 'system:backup:download'],
+    },
+    {
+      parentPermission: 'system:notification-rules',
+      permissions: [
+        'system:notification-rules:view',
+        'system:notification-rules:create',
+        'system:notification-rules:update',
+        'system:notification-rules:delete',
+        'system:notification-rules:toggle',
+        'system:notification-rules:test',
+      ],
     },
     { parentPermission: 'hr:employees', actions: ['view', 'create', 'update', 'delete'] },
     { parentPermission: 'hr:attendance', actions: ['view', 'update', 'export'] },
@@ -619,6 +791,7 @@ const appendActionPermissionEntries = (menus) => {
       parentPermission: 'hr:performance',
       permissions: ['hr:performance:view', 'hr:performance:edit'],
     },
+    { parentPermission: 'hr:skills', actions: ['view', 'create', 'update', 'delete'] },
   ];
 
   const usedIds = new Set(nextMenus.map((menu) => menu.id));

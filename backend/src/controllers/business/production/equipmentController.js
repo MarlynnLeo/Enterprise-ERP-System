@@ -786,6 +786,14 @@ exports.addMaintenanceRecord = async (req, res) => {
       ]
     );
 
+    await EquipmentRecordLifecycleService.syncEquipmentMasterStatus(
+      connection,
+      'maintenance',
+      existingEquipment[0],
+      maintenanceStatus,
+      result.insertId
+    );
+
     await EquipmentRecordLifecycleService.auditRecord(
       connection,
       'maintenance',
@@ -875,6 +883,14 @@ exports.addFailureRecord = async (req, res) => {
         repair_cost,
         remarks,
       ]
+    );
+
+    await EquipmentRecordLifecycleService.syncEquipmentMasterStatus(
+      connection,
+      'failure',
+      existingEquipment[0],
+      repair_status || 'reported',
+      result.insertId
     );
 
     await EquipmentRecordLifecycleService.auditRecord(
@@ -1020,9 +1036,19 @@ exports.addInspectionRecord = async (req, res) => {
 exports.importEquipment = async (req, res) => {
   try {
     const { equipments } = req.body;
+    const MAX_EQUIPMENT_IMPORT_ROWS = 500;
 
     if (!equipments || !Array.isArray(equipments) || equipments.length === 0) {
       return ResponseHandler.error(res, '请提供有效的设备数据', 'VALIDATION_ERROR', 400);
+    }
+
+    if (equipments.length > MAX_EQUIPMENT_IMPORT_ROWS) {
+      return ResponseHandler.error(
+        res,
+        `单次批量导入设备不能超过 ${MAX_EQUIPMENT_IMPORT_ROWS} 条`,
+        'VALIDATION_ERROR',
+        400
+      );
     }
 
     let successCount = 0;

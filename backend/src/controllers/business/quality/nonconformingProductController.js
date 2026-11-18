@@ -86,7 +86,13 @@ const update = async (req, res) => {
     return ResponseHandler.success(res, null, '不合格品单更新成功');
   } catch (error) {
     logger.error('Failed to update NCP:', error);
-    return ResponseHandler.error(res, '更新不合格品单失败', 'OPERATION_ERROR', 500, error);
+    return ResponseHandler.error(
+      res,
+      error.message || '更新不合格品单失败',
+      error.code || error.errorCode || 'OPERATION_ERROR',
+      error.statusCode || error.httpStatus || 500,
+      error
+    );
   }
 };
 
@@ -105,8 +111,8 @@ const updateDisposition = async (req, res) => {
     return ResponseHandler.error(
       res,
       error.message || '更新不合格品处置结果失败',
-      error.code || 'OPERATION_ERROR',
-      error.statusCode || 500,
+      error.code || error.errorCode || 'OPERATION_ERROR',
+      error.statusCode || error.httpStatus || 500,
       error
     );
   }
@@ -263,7 +269,14 @@ const approveConcession = async (req, res) => {
     }
 
     const approverId = getAuthenticatedUserId(req);
-    await NonconformingProductService.approveConcession(id, { status, approverId, approverName });
+    const isSuperAdmin =
+      Array.isArray(req.userPermissions) && req.userPermissions.includes('*') ? true : undefined;
+    await NonconformingProductService.approveConcession(id, {
+      status,
+      approverId,
+      approverName,
+      isSuperAdmin,
+    });
     return ResponseHandler.success(
       res,
       null,
@@ -274,8 +287,8 @@ const approveConcession = async (req, res) => {
     return ResponseHandler.error(
       res,
       error.message || '特采审批失败',
-      'OPERATION_ERROR',
-      500,
+      error.code || error.errorCode || 'OPERATION_ERROR',
+      error.statusCode || error.httpStatus || 500,
       error
     );
   }

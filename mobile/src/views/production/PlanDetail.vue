@@ -114,6 +114,7 @@
           plain
           block
           round
+          :loading="cancelling"
           @click="handleCancel"
           >取消计划</VanButton
         >
@@ -138,6 +139,7 @@
 
   const route = useRoute()
   const loading = ref(true)
+  const cancelling = ref(false)
   const plan = ref(null)
 
   // 与网页端一致：draft/preparing/material_issued/in_progress 状态均可取消
@@ -190,8 +192,8 @@
     ...data,
     productName: data.productName || data.materialName,
     productCode: data.productCode || data.materialCode,
-    completedQuantity: Number(data.completedQuantity ?? data.completed_quantity) || 0,
-    taskQuantity: Number(data.taskQuantity ?? data.task_quantity) || 0,
+    completedQuantity: Number(data.completedQuantity) || 0,
+    taskQuantity: Number(data.taskQuantity) || 0,
     progress: Number(data.progress) || 0,
     startDate: data.startDate,
     endDate: data.endDate,
@@ -214,20 +216,25 @@
 
   // 取消计划（与网页端 handleCancelPlan 一致）
   const handleCancel = async () => {
+    if (cancelling.value || !plan.value?.id) return
     try {
       await showConfirmDialog({
         title: '确认取消',
         message: '确定取消此生产计划？',
         confirmButtonColor: 'var(--color-danger)'
       })
+      if (cancelling.value) return
+      cancelling.value = true
       await productionApi.cancelProductionPlan(plan.value.id)
       showToast('已取消')
-      loadPlanDetail()
+      await loadPlanDetail()
     } catch (e) {
       if (e !== 'cancel' && e?.message !== 'cancel') {
         const errorMsg = getApiErrorMessage(e, '操作失败')
         showToast(errorMsg)
       }
+    } finally {
+      cancelling.value = false
     }
   }
 

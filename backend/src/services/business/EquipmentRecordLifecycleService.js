@@ -248,6 +248,80 @@ function assertCanStart(equipment, status) {
   }
 }
 
+async function syncEquipmentMasterStatus(connection, kind, equipment, nextRecordStatus, recordId) {
+  if (!equipment || !equipment.id) return;
+  const currentMasterStatus = equipment.status;
+  if (!currentMasterStatus || ['offline', 'scrapped'].includes(currentMasterStatus)) {
+    return;
+  }
+
+  if (kind === 'maintenance') {
+    if (nextRecordStatus === 'in_progress' && currentMasterStatus === 'normal') {
+      await connection.query(
+        "UPDATE equipment SET status = 'maintenance', updated_at = NOW() WHERE id = ? AND status = 'normal' AND deleted_at IS NULL",
+        [equipment.id]
+      );
+      return;
+    }
+    if (nextRecordStatus === 'completed' && currentMasterStatus === 'maintenance') {
+      await connection.query(
+        `UPDATE equipment
+            SET status = 'normal', updated_at = NOW()
+          WHERE id = ?
+            AND status = 'maintenance'
+            AND deleted_at IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM equipment_maintenance em
+              WHERE em.equipment_id = equipment.id AND em.id <> ? AND em.status = 'in_progress'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM equipment_failure ef
+              WHERE ef.equipment_id = equipment.id
+                AND ef.repair_status IN ('reported', 'diagnosing', 'repairing', 'unresolved')
+            )`,
+        [equipment.id, recordId || 0]
+      );
+    }
+    return;
+  }
+
+  if (kind === 'failure') {
+    if (
+      ['reported', 'diagnosing', 'repairing', 'unresolved'].includes(nextRecordStatus) &&
+      ['normal', 'maintenance'].includes(currentMasterStatus)
+    ) {
+      await connection.query(
+        "UPDATE equipment SET status = 'repair', updated_at = NOW() WHERE id = ? AND status IN ('normal', 'maintenance') AND deleted_at IS NULL",
+        [equipment.id]
+      );
+      return;
+    }
+    if (nextRecordStatus === 'resolved' && currentMasterStatus === 'repair') {
+      await connection.query(
+        `UPDATE equipment
+            SET status = CASE
+              WHEN EXISTS (
+                SELECT 1 FROM equipment_maintenance em
+                WHERE em.equipment_id = equipment.id AND em.status = 'in_progress'
+              ) THEN 'maintenance'
+              ELSE 'normal'
+            END,
+            updated_at = NOW()
+          WHERE id = ?
+            AND status = 'repair'
+            AND deleted_at IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM equipment_failure ef
+              WHERE ef.equipment_id = equipment.id
+                AND ef.id <> ?
+                AND ef.repair_status IN ('reported', 'diagnosing', 'repairing', 'unresolved')
+            )`,
+        [equipment.id, recordId || 0]
+      );
+    }
+  }
+}
+
 async function auditRecord(connection, kind, id, oldValue, newValue, req) {
   await connection.query(
     `INSERT INTO audit_logs (user_id, username, module, action, method, path, entity_type, entity_id, old_value, new_value, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -299,10 +373,18 @@ async function updateRecord(connection, kind, id, body, req) {
     [...Object.values(changes), id, record[statusField]]
   );
   if (result.affectedRows !== 1) reject('记录已被其他人处理，请刷新后重试', 409, 'CONFLICT');
+  await syncEquipmentMasterStatus(connection, kind, equipment[0], changes[statusField], id);
   // Audit shares the transaction: no successful transition without its actor,
   // timestamp and before/after evidence. Do not revive the equipment master.
   await auditRecord(connection, kind, id, record, { ...record, ...changes }, req);
   return { ...record, ...changes };
 }
 
-module.exports = { updateRecord, prepareCreation, prepareInspection, auditRecord, assertCanStart };
+module.exports = {
+  updateRecord,
+  prepareCreation,
+  prepareInspection,
+  auditRecord,
+  assertCanStart,
+  syncEquipmentMasterStatus,
+};

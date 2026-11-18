@@ -280,17 +280,35 @@ test.each(
       userPrompt: scenario.prompt(scenario.specs),
       request: sandbox.actor,
     });
-    const receipt = response.toolResult;
+    const preview = response.toolResult;
     expect({
       tool: response.toolUsed,
+      success: preview?.success,
+      type: preview?.type,
+      executed: preview?.executed === true,
+      error: preview?.success ? null : `${preview?.code}: ${preview?.message}`,
+    }).toEqual({
+      tool: scenario.tool,
+      success: true,
+      type: 'mutation_preview',
+      executed: false,
+      error: null,
+    });
+    expect(sandbox.businessSnapshot()).toEqual(before);
+    const confirmed = await Operations.confirm(
+      preview.operationId,
+      preview.confirmationToken,
+      sandbox.actor
+    );
+    const receipt = confirmed.toolResult;
+    expect({
+      tool: confirmed.toolUsed,
       success: receipt?.success,
       executed: receipt?.executed === true,
-      error: receipt?.success ? null : `${receipt?.code}: ${receipt?.message}`,
     }).toEqual({
       tool: scenario.tool,
       success: true,
       executed: true,
-      error: null,
     });
     const code = receipt.data.newMaterial?.code || receipt.data.code;
     const created = byCode(code);
@@ -339,7 +357,7 @@ test.each(
     const writes = sandbox.businessWrites().length;
     expect((await Operations.get(receipt.operationId, sandbox.actor)).toolResult).toEqual(receipt);
     expect(sandbox.businessWrites()).toHaveLength(writes);
-    expect(response.reply).not.toMatch(/尚未完成|请重试|确认执行/);
+    expect(response.reply).not.toMatch(/尚未完成|请重试/);
     expect(sandbox.connections.every((connection) => !connection.active)).toBe(true);
     if (scenario.label.includes('sub-material')) {
       expect(

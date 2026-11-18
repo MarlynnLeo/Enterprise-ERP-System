@@ -700,6 +700,21 @@ const financeController = {
   batchPostEntries: async (req, res) => {
     try {
       const { ids } = req.body || {};
+      if (!Array.isArray(ids) || ids.length === 0) {
+        return ResponseHandler.error(res, '请提供至少一张待过账凭证', 'VALIDATION_ERROR', 400);
+      }
+      if (
+        !(await ScopeGuard.denyUnlessAllAccess(
+          res,
+          db.pool,
+          req,
+          'gl_entry',
+          ids,
+          '无权过账所选会计分录'
+        ))
+      ) {
+        return;
+      }
       const userId = getAuthenticatedUserId(req);
       const result = await financeModel.batchPostEntries(ids, userId);
       ResponseHandler.success(
@@ -708,7 +723,7 @@ const financeController = {
         `批量过账完成：成功 ${result.successCount} 张，失败 ${result.failedCount} 张`
       );
     } catch (error) {
-      ResponseHandler.error(res, error.message, error.statusCode || 400);
+      BusinessError.handleError(res, error, '批量过账失败', ResponseHandler);
     }
   },
 
@@ -718,6 +733,21 @@ const financeController = {
   batchApproveEntries: async (req, res) => {
     try {
       const { ids } = req.body || {};
+      if (!Array.isArray(ids) || ids.length === 0) {
+        return ResponseHandler.error(res, '请提供至少一张待审核凭证', 'VALIDATION_ERROR', 400);
+      }
+      if (
+        !(await ScopeGuard.denyUnlessAllAccess(
+          res,
+          db.pool,
+          req,
+          'gl_entry',
+          ids,
+          '无权审核所选会计分录'
+        ))
+      ) {
+        return;
+      }
       const userId = getAuthenticatedUserId(req);
       const result = await financeModel.batchApproveEntries(ids, userId);
       ResponseHandler.success(
@@ -726,7 +756,7 @@ const financeController = {
         `批量审核完成：成功 ${result.successCount} 张，失败 ${result.failedCount} 张`
       );
     } catch (error) {
-      ResponseHandler.error(res, error.message, error.statusCode || 400);
+      BusinessError.handleError(res, error, '批量审核失败', ResponseHandler);
     }
   },
 

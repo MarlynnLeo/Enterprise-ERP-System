@@ -21,9 +21,30 @@ import { getAppFontFamily } from '@/utils/typography'
 import { SPPLM_FONT_FACE_CSS } from '@/assets/fonts/signatureFont'
 import { resolveSignatureCode } from '@/constants/signatureConstants'
 
+const ALLOWED_PRINT_ORIENTATIONS = new Set(['portrait', 'landscape'])
+const ALLOWED_PAPER_SIZES = new Set(['A3', 'A4', 'A5', 'B4', 'B5', 'Letter', 'Legal'])
+
 const getTemplateField = (template, snakeKey, camelKey, fallback = undefined) => {
   if (template?.[snakeKey] !== undefined && template?.[snakeKey] !== null) return template[snakeKey]
   if (template?.[camelKey] !== undefined && template?.[camelKey] !== null) return template[camelKey]
+  return fallback
+}
+
+const normalizePrintMargin = (value, fallback = 10) => {
+  if (value === null || value === undefined || value === '') return fallback
+  const numeric = Number(value)
+  return Number.isFinite(numeric) && numeric >= 0 ? numeric : fallback
+}
+
+const normalizePrintOrientation = (value, fallback = 'portrait') => {
+  const normalized = String(value || '').trim().toLowerCase()
+  return ALLOWED_PRINT_ORIENTATIONS.has(normalized) ? normalized : fallback
+}
+
+const normalizePrintPaperSize = (value, fallback = 'A4') => {
+  const raw = String(value || '').trim()
+  if (ALLOWED_PAPER_SIZES.has(raw)) return raw
+  if (/^\d+(?:\.\d+)?(?:mm|cm|in|pt)(?:\s+\d+(?:\.\d+)?(?:mm|cm|in|pt))?$/i.test(raw)) return raw
   return fallback
 }
 
@@ -313,12 +334,12 @@ const printService = {
     // Rendering errors must reach the caller. Partial placeholder replacement can silently
     // omit inspection rows and conditionals from an otherwise plausible report.
     const content = renderPrintTemplate(templateContent, normalizePrintData(data || {}))
-    const mt = getTemplateField(template, 'margin_top', 'marginTop', 10)
-    const mr = getTemplateField(template, 'margin_right', 'marginRight', 10)
-    const mb = getTemplateField(template, 'margin_bottom', 'marginBottom', 10)
-    const ml = getTemplateField(template, 'margin_left', 'marginLeft', 10)
-    const paperSize = getTemplateField(template, 'paper_size', 'paperSize', 'A4')
-    const orientation = getTemplateField(template, 'orientation', 'orientation', 'portrait')
+    const mt = normalizePrintMargin(getTemplateField(template, 'margin_top', 'marginTop', 10), 10)
+    const mr = normalizePrintMargin(getTemplateField(template, 'margin_right', 'marginRight', 10), 10)
+    const mb = normalizePrintMargin(getTemplateField(template, 'margin_bottom', 'marginBottom', 10), 10)
+    const ml = normalizePrintMargin(getTemplateField(template, 'margin_left', 'marginLeft', 10), 10)
+    const paperSize = normalizePrintPaperSize(getTemplateField(template, 'paper_size', 'paperSize', 'A4'), 'A4')
+    const orientation = normalizePrintOrientation(getTemplateField(template, 'orientation', 'orientation', 'portrait'), 'portrait')
     const docTitle = escapeHtml(template.name || data?.title || '打印文档')
     return sanitizePrintHtml(`<!DOCTYPE html>
       <html>

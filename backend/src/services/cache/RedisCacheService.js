@@ -188,7 +188,7 @@ class RedisCacheService {
   }
 
   /**
-   * 清空所有缓存
+   * 清空业务缓存（使用 SCAN 遍历删除，保护 rl:* / acc_lock:* / sess:* 安全控制键）
    */
   async flushAll() {
     if (!this.isConnected || !this.client) {
@@ -196,9 +196,21 @@ class RedisCacheService {
       return false;
     }
 
+    const protectedPrefixes = ['rl:', 'acc_lock:', 'sess:'];
+    const isProtectedKey = (key) =>
+      protectedPrefixes.some((prefix) => String(key).startsWith(prefix));
+
     try {
-      await this.client.flushDb();
-      logger.info('所有缓存已清空');
+      let deleted = 0;
+      for await (const page of this.client.scanIterator({ MATCH: '*', COUNT: 100 })) {
+        const keys = (Array.isArray(page) ? page : [page]).filter(
+          (key) => key && !isProtectedKey(key)
+        );
+        if (keys.length > 0) {
+          deleted += await this.client.del(keys);
+        }
+      }
+      logger.info(`业务缓存已清空（共删除 ${deleted} 个键，保留限流与锁定键）`);
       return true;
     } catch (error) {
       logger.error('清空缓存失败:', error);

@@ -11,6 +11,7 @@ const AI_ENV_KEYS = [
   'AI_MAX_TOKENS',
   'AI_TEMPERATURE',
   'AI_TOP_P',
+  'OLLAMA_HOST',
   'OLLAMA_API_URL',
   'OLLAMA_MODEL',
   'OLLAMA_TIMEOUT_MS',
@@ -152,5 +153,51 @@ describe('aiConfig', () => {
         enabled: false,
       })
     );
+  });
+
+  test('blocks loopback, private network, metadata, and dotless container URLs unless matching server OLLAMA_HOST/OLLAMA_API_URL origin', () => {
+    clearAIEnv();
+    const blockedUrls = [
+      'http://127.0.0.1:8080/v1',
+      'http://localhost:11434/v1',
+      'http://[::1]:11434/v1',
+      'http://0.0.0.0:11434/v1',
+      'http://10.0.0.8:8000/v1',
+      'http://172.16.5.4:8000/v1',
+      'http://192.168.1.251:3306/v1',
+      'http://169.254.169.254/latest/meta-data',
+      'http://[fe80::1]:8080/v1',
+      'http://[fd00::1]:8080/v1',
+      'http://redis:6379/v1',
+      'http://mysql:3306/v1',
+      'http://backend:3000/v1',
+    ];
+    for (const url of blockedUrls) {
+      const cfg = getAIConfig({
+        AI_PROVIDER: 'ollama',
+        AI_API_URL: url,
+        AI_MODEL: 'local-model',
+      });
+      expect(cfg.urlAllowed).toBe(false);
+      expect(cfg.enabled).toBe(false);
+      expect(() => assertAIConfigured('AI', cfg)).toThrow(/受限|禁止/);
+    }
+
+    process.env.OLLAMA_HOST = 'http://127.0.0.1:11434';
+    const allowedCfg = getAIConfig({
+      AI_PROVIDER: 'ollama',
+      AI_API_URL: 'http://127.0.0.1:11434/v1/chat/completions',
+      AI_MODEL: 'qwen2.5:14b',
+    });
+    expect(allowedCfg.urlAllowed).toBe(true);
+    expect(allowedCfg.enabled).toBe(true);
+
+    const wrongPortCfg = getAIConfig({
+      AI_PROVIDER: 'ollama',
+      AI_API_URL: 'http://127.0.0.1:6379/v1/chat/completions',
+      AI_MODEL: 'qwen2.5:14b',
+    });
+    expect(wrongPortCfg.urlAllowed).toBe(false);
+    expect(wrongPortCfg.enabled).toBe(false);
   });
 });

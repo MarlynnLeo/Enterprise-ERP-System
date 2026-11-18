@@ -34,7 +34,7 @@
             </template>
             <span class="ai-circle-text">AI</span>
           </TabbarItem>
-          <TabbarItem name="Notifications" to="/system/notifications" icon="bell" replace>通知</TabbarItem>
+          <TabbarItem v-if="canViewNotifications" name="Notifications" to="/system/notifications" icon="bell" replace>通知</TabbarItem>
           <TabbarItem name="Profile" to="/profile" icon="user-o" replace>我的</TabbarItem>
         </Tabbar>
       </footer>
@@ -79,6 +79,12 @@
   // 扫码 Tab 与路由权限对齐，避免无业务权限仍露出入口
   const canScan = computed(() => {
     return SCAN_PERMISSIONS.some((p) => authStore.hasPermission(p))
+  })
+  const canViewNotifications = computed(() => {
+    return (
+      authStore.hasPermission('system:notifications') ||
+      authStore.hasChildPermission('system:notifications')
+    )
   })
   const showTabbar = computed(() => {
     if (!authStore.isAuthenticated) return false

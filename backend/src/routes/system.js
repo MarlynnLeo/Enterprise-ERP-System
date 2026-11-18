@@ -21,7 +21,10 @@ const {
   validateRoleInfo,
   validateMenuInfo,
   validateIdParam,
+  createValidateIdParam,
 } = require('../middleware/validateInput');
+
+const validateUserIdParam = createValidateIdParam('userId');
 
 // 所有路由都需要身份验证
 router.use(authenticateToken);
@@ -208,7 +211,7 @@ router.delete(
 // ✅ 诊断用户权限（仅管理员可用）
 router.get(
   '/permissions/diagnose/:userId',
-  validateIdParam,
+  validateUserIdParam,
   requirePermission('system:permissions'),
   systemController.diagnosePermissions
 );

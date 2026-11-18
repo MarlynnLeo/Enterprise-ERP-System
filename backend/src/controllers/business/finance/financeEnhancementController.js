@@ -455,8 +455,31 @@ class FinanceEnhancementController {
     try {
       const ThreeWayMatchService = require('../../../services/finance/ThreeWayMatchService');
       const id = safeParseId(req.params.id);
+      const roles = Array.isArray(req.user?.roles) ? req.user.roles : [];
+      const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+      const isSuperAdmin =
+        req.user?.is_super_admin === true ||
+        req.user?.isSuperAdmin === true ||
+        roles.some((r) =>
+          ['super_admin', 'admin'].includes(String(r?.code || r || '').toLowerCase())
+        );
+      const canForceVariance =
+        isSuperAdmin ||
+        roles.some((r) =>
+          ['finance_manager', 'finance_director', 'cfo'].includes(
+            String(r?.code || r || '').toLowerCase()
+          )
+        ) ||
+        permissions.some((p) =>
+          ['finance:ap:approve', 'finance:match:force', 'finance:ap:match_force', '*'].includes(
+            String(p?.code || p || '')
+          )
+        );
       const data = await ThreeWayMatchService.confirm(id, req.user?.id, {
         forceVariance: req.body?.forceVariance === true || req.body?.force === true,
+        isSuperAdmin,
+        canForceVariance,
+        varianceReason: req.body?.varianceReason || req.body?.reason || req.body?.remark || '',
       });
       return ResponseHandler.success(res, data, '三单匹配已确认');
     } catch (error) {

@@ -23,11 +23,15 @@ test('date-only failure reports use local midnight while explicit timezone times
   const service = require('../../src/services/business/EquipmentRecordLifecycleService');
   const now = jest.spyOn(Date, 'now').mockReturnValue(new Date(2026, 9, 25, 0, 30).getTime());
   try {
-    expect(service.prepareCreation('failure', { repair_status: 'reported', failure_date: '2026-10-25' }).failure_date)
-      .toEqual(new Date(2026, 9, 25));
+    expect(
+      service.prepareCreation('failure', { repair_status: 'reported', failure_date: '2026-10-25' })
+        .failure_date
+    ).toEqual(new Date(2026, 9, 25));
     const timestamp = '2026-10-24T12:00:00+08:00';
-    expect(service.prepareCreation('failure', { repair_status: 'reported', failure_date: timestamp }).failure_date)
-      .toEqual(new Date(timestamp));
+    expect(
+      service.prepareCreation('failure', { repair_status: 'reported', failure_date: timestamp })
+        .failure_date
+    ).toEqual(new Date(timestamp));
   } finally {
     now.mockRestore();
   }
@@ -83,12 +87,17 @@ describe('equipment record lifecycle without a database', () => {
     };
     connection = {
       beginTransaction: jest.fn(async () => {
-        snapshot = { maintenance: { ...maintenance }, failure: { ...failure } };
+        snapshot = {
+          maintenance: { ...maintenance },
+          failure: { ...failure },
+          equipment: equipment ? { ...equipment } : null,
+        };
       }),
       commit: jest.fn(),
       rollback: jest.fn(async () => {
         maintenance = snapshot.maintenance;
         failure = snapshot.failure;
+        equipment = snapshot.equipment;
       }),
       release: jest.fn(),
       query: jest.fn(async (sql, values) => {
@@ -102,6 +111,16 @@ describe('equipment record lifecycle without a database', () => {
             .split(', ')
             .map((part) => part.split(' = ')[0]);
           for (const [index, field] of fields.entries()) record[field] = values[index];
+          return [{ affectedRows: 1 }];
+        }
+        if (/^UPDATE equipment\b/.test(sql)) {
+          if (equipment) {
+            if (sql.includes("SET status = 'maintenance'")) equipment.status = 'maintenance';
+            else if (sql.includes("SET status = 'repair'")) equipment.status = 'repair';
+            else if (sql.includes('WHEN EXISTS')) {
+              equipment.status = maintenance.status === 'in_progress' ? 'maintenance' : 'normal';
+            } else if (sql.includes("SET status = 'normal'")) equipment.status = 'normal';
+          }
           return [{ affectedRows: 1 }];
         }
         if (sql.startsWith('INSERT INTO audit_logs')) {
@@ -199,24 +218,39 @@ describe('equipment record lifecycle without a database', () => {
   });
 
   test('starting maintenance rejects a next date before its scheduled date without changing status', async () => {
-    await controller.updateMaintenanceRecord(req({
-      status: 'in_progress', expectedStatus: 'pending', maintenancePerson: '张工',
-      nextMaintenanceDate: '2026-09-30',
-    }), {});
+    await controller.updateMaintenanceRecord(
+      req({
+        status: 'in_progress',
+        expectedStatus: 'pending',
+        maintenancePerson: '张工',
+        nextMaintenanceDate: '2026-09-30',
+      }),
+      {}
+    );
     expect(ResponseHandler.error.mock.calls[0].slice(2, 4)).toEqual(['VALIDATION_ERROR', 400]);
     expect(maintenance.status).toBe('pending');
-    expect(connection.query.mock.calls.some(([sql]) => /^UPDATE|^INSERT INTO audit_logs/.test(sql))).toBe(false);
+    expect(
+      connection.query.mock.calls.some(([sql]) => /^UPDATE|^INSERT INTO audit_logs/.test(sql))
+    ).toBe(false);
     expect(connection.commit).not.toHaveBeenCalled();
   });
 
   test('new pending maintenance uses the same date-order rule as lifecycle updates', () => {
     const service = require('../../src/services/business/EquipmentRecordLifecycleService');
-    expect(() => service.prepareCreation('maintenance', {
-      status: 'pending', maintenance_date: '2026-10-01', next_maintenance_date: '2026-09-30',
-    })).toThrow('下次保养日期不能早于保养日期');
-    expect(service.prepareCreation('maintenance', {
-      status: 'pending', maintenance_date: '2026-10-01', next_maintenance_date: '2026-10-01',
-    }).next_maintenance_date).toBe('2026-10-01');
+    expect(() =>
+      service.prepareCreation('maintenance', {
+        status: 'pending',
+        maintenance_date: '2026-10-01',
+        next_maintenance_date: '2026-09-30',
+      })
+    ).toThrow('下次保养日期不能早于保养日期');
+    expect(
+      service.prepareCreation('maintenance', {
+        status: 'pending',
+        maintenance_date: '2026-10-01',
+        next_maintenance_date: '2026-10-01',
+      }).next_maintenance_date
+    ).toBe('2026-10-01');
   });
 
   test('failure diagnosing, repairing, unresolved retry and resolution keep one record and all repair facts', async () => {
@@ -439,7 +473,7 @@ describe('equipment record lifecycle without a database', () => {
       const app = express();
       app.use('/equipment', require('../../src/routes/equipmentRoutes'));
       const server = require('node:http').createServer(app);
-      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
       try {
         await request(server).put(`/equipment${path}`).expect(401);
         await request(server)
@@ -448,7 +482,7 @@ describe('equipment record lifecycle without a database', () => {
           .set('x-permission', 'production:equipment:view')
           .expect(403);
       } finally {
-        await new Promise(resolve => server.close(resolve));
+        await new Promise((resolve) => server.close(resolve));
       }
       expect(pool.getConnection).not.toHaveBeenCalled();
     }

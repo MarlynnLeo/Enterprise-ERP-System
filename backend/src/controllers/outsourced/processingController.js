@@ -17,10 +17,13 @@ const FinanceIntegrationService = require('../../services/external/FinanceIntegr
 const DocumentLinkService = require('../../services/business/DocumentLinkService');
 const { DOCUMENT_LINK_TYPES: DocType } = require('../../constants/documentLinkTypes');
 const InventoryService = require('../../services/InventoryService');
+const DataScopeService = require('../../services/DataScopeService');
 const QualityInspection = require('../../models/qualityInspection');
 const InspectionClosureService = require('../../services/quality/InspectionClosureService');
 const { safeString, safeNumber } = require('../../utils/typeHelper');
-const { roundMoney } = require('../../utils/money');
+const Precision = require('../../utils/precision');
+const { roundMoney, sumMoney } = require('../../utils/money');
+const { currentDateString } = require('../../utils/dateUtils');
 const {
   normalizePurchaseDate,
   purchaseQuantity,
@@ -98,6 +101,45 @@ const validationError = (message) => {
   return error;
 };
 
+const assertOutsourcedLocationScope = async (req, locationIds = []) => {
+  if (Number(req?.authzScope?.type) !== 5) return;
+  const uniqueIds = [
+    ...new Set(
+      (Array.isArray(locationIds) ? locationIds : [locationIds])
+        .map((id) => Number(id))
+        .filter((id) => Number.isInteger(id) && id > 0)
+    ),
+  ];
+  for (const locationId of uniqueIds) {
+    if (!(await DataScopeService.canAccessLocation(req, locationId))) {
+      const error = new Error('无权访问该仓库关联的委外业务单据');
+      error.code = 'FORBIDDEN';
+      error.statusCode = 403;
+      throw error;
+    }
+  }
+};
+
+const appendOutsourcedListLocationScope = (req, column = 'location_id') => {
+  if (Number(req?.authzScope?.type) !== 5) {
+    return { where: '', params: [] };
+  }
+  const locationIds = [
+    ...new Set(
+      (req.authzScope.locationIds || [])
+        .map((id) => Number(id))
+        .filter((id) => Number.isInteger(id) && id > 0)
+    ),
+  ];
+  if (locationIds.length === 0) {
+    return { where: ' AND 1 = 0', params: [] };
+  }
+  return {
+    where: ` AND ${column} IN (${locationIds.map(() => '?').join(',')})`,
+    params: locationIds,
+  };
+};
+
 const getValidSupplier = async (connection, supplierId) => {
   const normalizedSupplierId = safeNumber(supplierId);
   if (!Number.isInteger(normalizedSupplierId) || normalizedSupplierId <= 0) return null;
@@ -135,7 +177,7 @@ const normalizeProcessingLines = (lines, type) => {
       ...(type === 'product'
         ? {
             unit_price: unitPrice,
-            total_price: roundMoney(quantity * unitPrice),
+            total_price: roundMoney(Precision.mul(quantity, unitPrice)),
           }
         : {}),
     };
@@ -157,7 +199,7 @@ const validateProcessingReferences = async (connection, materials, products) => 
     `SELECT m.id, m.code, m.name, m.specs, m.unit_id, u.name AS unit_name
        FROM materials m
        LEFT JOIN units u ON u.id = m.unit_id
-      WHERE m.id IN (${placeholders}) AND m.status = 1`,
+      WHERE m.id IN (${placeholders}) AND m.status = 1 AND m.deleted_at IS NULL`,
     ids
   );
   const materialById = new Map(rows.map((row) => [Number(row.id), row]));
@@ -417,6 +459,10 @@ const getProcessings = async (req, res) => {
       params.push(start_date, end_date);
     }
 
+    const locationScope = appendOutsourcedListLocationScope(req, 'location_id');
+    query += locationScope.where;
+    params.push(...locationScope.params);
+
     // 获取总数
     const [countResult] = await db.pool.execute(
       `SELECT COUNT(*) AS total,
@@ -480,6 +526,11 @@ const getProcessing = async (req, res) => {
 
     if (processing.length === 0) {
       return ResponseHandler.error(res, '委外加工单不存在', 'NOT_FOUND', 404);
+    }
+    try {
+      await assertOutsourcedLocationScope(req, processing[0].location_id);
+    } catch (scopeErr) {
+      return ResponseHandler.forbidden(res, scopeErr.message);
     }
 
     // 获取发料信息
@@ -956,13 +1007,12 @@ const createProcessing = async (req, res) => {
       return ResponseHandler.error(res, error.message, 'VALIDATION_ERROR', 400);
     }
 
-    // 生成加工单号
-    const processing_no = await purchaseModel.generateProcessingNo();
+    // 生成加工单号（复用当前事务连接避免连接池耗尽死锁）
+    const processing_no = await purchaseModel.generateProcessingNo(connection);
 
-    // 计算总金额，确保不会有NaN
-    const total_amount = normalizedProcessing.products.reduce(
-      (sum, product) => sum + Number(product.total_price || 0),
-      0
+    // 计算总金额（高精度汇总）
+    const total_amount = sumMoney(
+      normalizedProcessing.products.map((product) => product.total_price)
     );
 
     // 插入加工单主表，确保所有值都是安全的
@@ -1103,7 +1153,7 @@ const updateProcessing = async (req, res) => {
 
     // 检查加工单是否存在且状态为待出库(pending)
     const [existingProcessing] = await connection.execute(
-      'SELECT status FROM outsourced_processings WHERE id = ?',
+      'SELECT status, location_id FROM outsourced_processings WHERE id = ? FOR UPDATE',
       [id]
     );
 
@@ -1112,15 +1162,21 @@ const updateProcessing = async (req, res) => {
       return ResponseHandler.error(res, '委外加工单不存在', 'NOT_FOUND', 404);
     }
 
+    try {
+      await assertOutsourcedLocationScope(req, [existingProcessing[0].location_id, location_id]);
+    } catch (scopeErr) {
+      await connection.rollback();
+      return ResponseHandler.forbidden(res, scopeErr.message);
+    }
+
     if (existingProcessing[0].status !== 'pending') {
       await connection.rollback();
       return ResponseHandler.error(res, '只能修改待出库状态的加工单', 'VALIDATION_ERROR', 400);
     }
 
-    // 计算总金额
-    const total_amount = normalizedProcessing.products.reduce(
-      (sum, product) => sum + Number(product.total_price || 0),
-      0
+    // 计算总金额（高精度汇总）
+    const total_amount = sumMoney(
+      normalizedProcessing.products.map((product) => product.total_price)
     );
 
     // 更新加工单主表
@@ -1232,13 +1288,20 @@ const deleteProcessing = async (req, res) => {
 
     // 检查加工单是否存在且状态为待确认
     const [existingProcessing] = await connection.execute(
-      'SELECT status FROM outsourced_processings WHERE id = ?',
+      'SELECT status, location_id FROM outsourced_processings WHERE id = ? FOR UPDATE',
       [id]
     );
 
     if (existingProcessing.length === 0) {
       await connection.rollback();
       return ResponseHandler.error(res, '委外加工单不存在', 'NOT_FOUND', 404);
+    }
+
+    try {
+      await assertOutsourcedLocationScope(req, existingProcessing[0].location_id);
+    } catch (scopeErr) {
+      await connection.rollback();
+      return ResponseHandler.forbidden(res, scopeErr.message);
     }
 
     if (existingProcessing[0].status !== 'pending') {
@@ -1301,6 +1364,8 @@ const updateProcessingStatus = async (req, res) => {
       return ResponseHandler.error(res, '委外加工单不存在', 'NOT_FOUND', 404);
     }
 
+    await assertOutsourcedLocationScope(req, existingProcessing[0].location_id);
+
     const currentStatus = existingProcessing[0].status;
     let canRetryRejectedPosting = false;
     if (['confirmed', 'in_progress'].includes(status) && currentStatus === status) {
@@ -1351,6 +1416,52 @@ const updateProcessingStatus = async (req, res) => {
       }
     }
 
+    // 如果从已发料状态（confirmed / in_progress）申请取消，必须保持当前业务状态，
+    // 仅提交库存冲销申请，待财务审批通过后由 InventoryPostingReversalClosureService 置为 cancelled。
+    if (
+      status === 'cancelled' &&
+      [STATUS.PROCESSING.CONFIRMED, STATUS.PROCESSING.IN_PROGRESS].includes(currentStatus)
+    ) {
+      const [materials] = await connection.execute(
+        'SELECT id, processing_id, material_id, material_code, material_name, specification, unit, unit_id, quantity, remark, created_at, updated_at FROM outsourced_processing_materials WHERE processing_id = ?',
+        [id]
+      );
+
+      if (materials.length > 0) {
+        const processingNo = existingProcessing[0].processing_no;
+        const InventoryPostingService = require('../../services/InventoryPostingService');
+        const posting = await InventoryPostingService.requireApprovedForTransaction(connection, {
+          reference_no: processingNo,
+          reference_type: 'outsourced_processing_material',
+        });
+        const reversal = await InventoryPostingService.requestReversal(
+          posting.id,
+          InventoryPostingService.actorFromRequest(req),
+          `取消委外加工单 ${processingNo}`,
+          {
+            sourceType: 'outsourced_processing_material',
+            sourceId: Number(id),
+            sourceNo: processingNo,
+            referenceType: 'outsourced_processing_material',
+            referenceId: Number(id),
+          },
+          connection
+        );
+        await connection.commit();
+        return ResponseHandler.success(
+          res,
+          {
+            id: Number(id),
+            status: currentStatus,
+            reversalDocumentId: reversal.reversalDocumentId,
+            financeStatus: reversal.financeStatus,
+            warnings,
+          },
+          '委外加工取消申请已提交，待财务审批后冲销发料并完成业务收尾'
+        );
+      }
+    }
+
     // 更新加工单状态
     await connection.execute(
       'UPDATE outsourced_processings SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -1373,6 +1484,7 @@ const updateProcessingStatus = async (req, res) => {
         connection,
         materials.map((material) => material.material_id)
       );
+      await assertOutsourcedLocationScope(req, [...warehouseContext.warehouseById.keys()]);
 
       // 减少每个发料物料的库存
       for (const material of materials) {
@@ -1436,7 +1548,7 @@ const updateProcessingStatus = async (req, res) => {
           );
 
           const receiptNo = await CodeGenerators.generateProcessingReceiptCode(connection);
-          const today = new Date().toISOString().slice(0, 10);
+          const today = currentDateString();
 
           const [receiptInsert] = await connection.execute(
             `INSERT INTO outsourced_processing_receipts (
@@ -1489,51 +1601,6 @@ const updateProcessingStatus = async (req, res) => {
       } catch (receiptError) {
         logger.error('发料出库自动生成入库单失败:', receiptError.message);
         throw receiptError;
-      }
-    }
-
-    // 如果从已确认状态取消，需要回退已扣减的发料库存
-    if (
-      status === 'cancelled' &&
-      [STATUS.PROCESSING.CONFIRMED, STATUS.PROCESSING.IN_PROGRESS].includes(currentStatus)
-    ) {
-      const [materials] = await connection.execute(
-        'SELECT id, processing_id, material_id, material_code, material_name, specification, unit, unit_id, quantity, remark, created_at, updated_at FROM outsourced_processing_materials WHERE processing_id = ?',
-        [id]
-      );
-
-      if (materials.length > 0) {
-        const processingNo = existingProcessing[0].processing_no;
-        const InventoryPostingService = require('../../services/InventoryPostingService');
-        const posting = await InventoryPostingService.requireApprovedForTransaction(connection, {
-          reference_no: processingNo,
-          reference_type: 'outsourced_processing_material',
-        });
-        const reversal = await InventoryPostingService.requestReversal(
-          posting.id,
-          InventoryPostingService.actorFromRequest(req),
-          `取消委外加工单 ${processingNo}`,
-          {
-            sourceType: 'outsourced_processing_material',
-            sourceId: Number(id),
-            sourceNo: processingNo,
-            referenceType: 'outsourced_processing_material',
-            referenceId: Number(id),
-          },
-          connection
-        );
-        await connection.commit();
-        return ResponseHandler.success(
-          res,
-          {
-            id: Number(id),
-            status: currentStatus,
-            reversalDocumentId: reversal.reversalDocumentId,
-            financeStatus: reversal.financeStatus,
-            warnings,
-          },
-          '委外加工取消申请已提交，待财务审批后冲销发料并完成业务收尾'
-        );
       }
     }
 
@@ -1652,6 +1719,10 @@ const getReceipts = async (req, res) => {
       params.push(start_date, end_date);
     }
 
+    const receiptLocationScope = appendOutsourcedListLocationScope(req, 'location_id');
+    query += receiptLocationScope.where;
+    params.push(...receiptLocationScope.params);
+
     // 获取总数
     const [countResult] = await db.pool.execute(
       `SELECT COUNT(*) AS total,
@@ -1707,6 +1778,11 @@ const getReceipt = async (req, res) => {
 
     if (receipt.length === 0) {
       return ResponseHandler.error(res, '委外入库单不存在', 'NOT_FOUND', 404);
+    }
+    try {
+      await assertOutsourcedLocationScope(req, [receipt[0].location_id, receipt[0].warehouse_id]);
+    } catch (scopeErr) {
+      return ResponseHandler.forbidden(res, scopeErr.message);
     }
 
     // 获取入库明细
@@ -1790,6 +1866,7 @@ const receiveReceiptWithInspection = async (req, res) => {
     }
 
     const receipt = receiptRows[0];
+    await assertOutsourcedLocationScope(req, [receipt.location_id, receipt.warehouse_id]);
     const fingerprint = crypto
       .createHash('sha256')
       .update(JSON.stringify({ receiptId, items: sourceItems }))
@@ -1928,8 +2005,9 @@ const receiveReceiptWithInspection = async (req, res) => {
 
     for (const [productId, quantity] of requestedByProductId.entries()) {
       const item = itemByProductId.get(productId);
-      const nextActualQuantity = Number(
-        (Number(item.arrived_quantity ?? item.actual_quantity ?? 0) + quantity).toFixed(6)
+      const nextActualQuantity = Precision.round(
+        Precision.add(Number(item.arrived_quantity ?? item.actual_quantity ?? 0), quantity),
+        6
       );
       const unitPrice = Number(item.unit_price || 0);
       const batchSuffix = `${String(Date.now()).slice(-8)}${String(sequence + 1).padStart(2, '0')}`;
@@ -1945,7 +2023,7 @@ const receiveReceiptWithInspection = async (req, res) => {
         [
           nextActualQuantity,
           nextActualQuantity,
-          Number((nextActualQuantity * unitPrice).toFixed(2)),
+          roundMoney(Precision.mul(nextActualQuantity, unitPrice)),
           item.id,
         ]
       );
@@ -1968,7 +2046,7 @@ const receiveReceiptWithInspection = async (req, res) => {
           quantity,
           unit: item.unit || '个',
           unit_id: item.unit_id || null,
-          planned_date: new Date().toISOString().slice(0, 10),
+          planned_date: currentDateString(),
           actual_date: null,
           status: 'pending',
           inspector_id: inspectorId,
@@ -2231,19 +2309,20 @@ const createReceipt = async (req, res) => {
         connection,
         normalizedItems.map((item) => item.product_id)
       );
+      await assertOutsourcedLocationScope(req, [...warehouseContext.warehouseById.keys()]);
     } catch (warehouseError) {
       await connection.rollback();
       return ResponseHandler.error(
         res,
         warehouseError.message,
-        'VALIDATION_ERROR',
-        400,
+        warehouseError.code || 'VALIDATION_ERROR',
+        warehouseError.statusCode || 400,
         warehouseError
       );
     }
 
-    // 生成入库单号
-    const receipt_no = await purchaseModel.generateProcessingReceiptNo();
+    // 生成入库单号（复用事务连接防止连接池死锁）
+    const receipt_no = await purchaseModel.generateProcessingReceiptNo(connection);
 
     try {
       // 插入入库单主表
@@ -2274,7 +2353,7 @@ const createReceipt = async (req, res) => {
           // 安全计算总价
           const unitPrice = safeNumber(item.unit_price || 0);
           const actualQty = safeNumber(item.actual_quantity || 0);
-          const total_price = unitPrice * actualQty;
+          const total_price = roundMoney(Precision.mul(unitPrice, actualQty));
 
           await connection.execute(
             `INSERT INTO outsourced_processing_receipt_items (
@@ -2425,13 +2504,14 @@ const updateReceipt = async (req, res) => {
         connection,
         normalizedItems.map((item) => item.product_id)
       );
+      await assertOutsourcedLocationScope(req, [...warehouseContext.warehouseById.keys()]);
     } catch (warehouseError) {
       await connection.rollback();
       return ResponseHandler.error(
         res,
         warehouseError.message,
-        'VALIDATION_ERROR',
-        400,
+        warehouseError.code || 'VALIDATION_ERROR',
+        warehouseError.statusCode || 400,
         warehouseError
       );
     }
@@ -2463,7 +2543,7 @@ const updateReceipt = async (req, res) => {
       for (const item of normalizedItems) {
         const unitPrice = safeNumber(item.unit_price || 0);
         const actualQty = safeNumber(item.actual_quantity || 0);
-        const total_price = unitPrice * actualQty;
+        const total_price = roundMoney(Precision.mul(unitPrice, actualQty));
 
         await connection.execute(
           `INSERT INTO outsourced_processing_receipt_items (
@@ -2526,6 +2606,11 @@ const updateReceiptStatus = async (req, res) => {
       await connection.rollback();
       return ResponseHandler.error(res, '委外入库单不存在', 'NOT_FOUND', 404);
     }
+
+    await assertOutsourcedLocationScope(req, [
+      existingReceipt[0].location_id,
+      existingReceipt[0].warehouse_id,
+    ]);
 
     const currentStatus = existingReceipt[0].status;
     if (['confirmed', 'completed'].includes(currentStatus) && status === currentStatus) {
@@ -2614,12 +2699,45 @@ const updateReceiptStatus = async (req, res) => {
           continue;
         await connection.execute(
           'UPDATE outsourced_processing_receipt_items SET arrived_quantity = COALESCE(arrived_quantity, actual_quantity), actual_quantity = ?, total_price = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-          [acceptedQuantity, roundMoney(acceptedQuantity * Number(item.unit_price || 0)), item.id]
+          [
+            acceptedQuantity,
+            roundMoney(Precision.mul(acceptedQuantity, Number(item.unit_price || 0))),
+            item.id,
+          ]
         );
       }
       existingReceipt[0].warehouseContext = await getMaterialWarehouseContext(
         connection,
         existingReceipt[0].itemsForPosting.map((item) => item.product_id)
+      );
+      await assertOutsourcedLocationScope(req, [
+        ...existingReceipt[0].warehouseContext.warehouseById.keys(),
+      ]);
+    }
+
+    // 委外入库单变更为 completed 前，强制校验其库存过账单已获财务批准
+    if (status === STATUS.RECEIPT.COMPLETED) {
+      const InventoryPostingService = require('../../services/InventoryPostingService');
+      await InventoryPostingService.requireApprovedForTransaction(connection, {
+        reference_no: existingReceipt[0].receipt_no,
+        reference_type: 'outsourced_processing_receipt',
+      });
+    }
+
+    // 当已到货单据（arrived）被取消时，联动软删除作废关联未结案的来料检验单
+    if (status === STATUS.RECEIPT.CANCELLED && currentStatus === STATUS.RECEIPT.ARRIVED) {
+      await connection.execute(
+        `UPDATE quality_inspections
+            SET deleted_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP,
+                note = CONCAT(COALESCE(note, ''), ' [关联委外入库单已取消]')
+          WHERE inspection_type = 'incoming'
+            AND source_type = 'outsourced_receipt'
+            AND reference_id = ?
+            AND reference_no = ?
+            AND deleted_at IS NULL
+            AND status NOT IN ('passed', 'failed', 'partial', 'completed')`,
+        [Number(id), existingReceipt[0].receipt_no]
       );
     }
 

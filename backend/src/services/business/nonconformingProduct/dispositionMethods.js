@@ -121,7 +121,7 @@ module.exports = {
         updated_by: await resolveActorLabel(null, completionData.updated_by),
       };
 
-      await NonconformingProduct.update(ncpId, updateData, connection);
+      await NonconformingProduct.updateHandlingProgress(ncpId, updateData, connection);
 
       logger.info(`NCP handling completed: ncpNo=${ncp.ncp_no}, disposition=${ncp.disposition}`);
 
@@ -172,7 +172,7 @@ module.exports = {
 
       // 仅当累计处置量达到 NCP 数量时关单
       const canComplete = finalHandledQuantity + 0.0001 >= ncpQuantity;
-      await NonconformingProduct.update(
+      await NonconformingProduct.updateHandlingProgress(
         ncpId,
         {
           handled_quantity: finalHandledQuantity,
@@ -249,51 +249,101 @@ module.exports = {
         return { ...result, path: 'inventory_inbound' };
       }
 
-      // 过程/首件让步：走库存其它入库，不创建采购收货
+      // 过程/首件让步：属于工序流转中的在制品（WIP），仅更新检验单放行标志并恢复因该检验暂停的生产任务，
+      // 严禁在过程阶段提前插入 inventory_inbound 成品入库单（避免完工终检重复入库翻倍）
       if (inspectionType === 'process' || inspectionType === 'first_article') {
-        const InventoryService = require('../../InventoryService');
-        const { CodeGenerators } = require('../../../utils/codeGenerator');
-        const warehouseId = await InventoryService.getMaterialLocation(ncp.material_id, connection);
-        if (!warehouseId) {
-          throw new Error(`不合格品 ${ncp.ncp_no} 物料未配置默认仓库，不能让步入库`);
+        const inspectorActorId = firstValidUserId(
+          actorId,
+          ncp.concession_approver_id,
+          ncp.created_by
+        );
+        const actorLabel = await resolveActorLabel(connection, ncp.disposition_by, actorId);
+        const releaseNote = `\n[特采让步放行] NCP ${ncp.ncp_no} 特采放行数量 ${quantity}`;
+
+        if (ncp.inspection_id) {
+          await connection.query(
+            `UPDATE quality_inspections
+                SET production_can_continue = 1,
+                    status = CASE
+                      WHEN inspection_type = 'process' AND status IN ('failed', 'partial', 'pending')
+                        THEN 'completed'
+                      ELSE status
+                    END,
+                    first_article_result = CASE
+                      WHEN inspection_type = 'first_article'
+                           AND (first_article_result IS NULL OR first_article_result = 'failed')
+                        THEN 'conditional'
+                      ELSE first_article_result
+                    END,
+                    actual_date = COALESCE(actual_date, CURDATE()),
+                    inspector_id = COALESCE(inspector_id, ?),
+                    notes = CONCAT(COALESCE(notes, ''), ?),
+                    updated_at = NOW()
+              WHERE id = ?`,
+            [inspectorActorId || null, releaseNote, ncp.inspection_id]
+          );
         }
-        const inboundNo = await CodeGenerators.generateInboundCode(connection);
-        const createdBy = firstValidUserId(actorId, ncp.created_by);
-        const [matRows] = await connection.query(
-          `SELECT unit_id FROM materials WHERE id = ? LIMIT 1`,
-          [ncp.material_id]
-        );
-        const unitId = matRows[0]?.unit_id || null;
-        const [inboundResult] = await connection.execute(
-          `INSERT INTO inventory_inbound (
-               inbound_no, inbound_type, reference_type, reference_id,
-               location_id, inbound_date, status, operator, remark, created_by
-             ) VALUES (?, 'other', 'ncp', ?, ?, NOW(), 'draft', ?, ?, ?)`,
+
+        const taskId = inspection.task_id || inspection.reference_id || null;
+        let taskResumed = false;
+        if (taskId) {
+          const [rawTaskRows] = await connection.query(
+            'SELECT id, plan_id, status, pause_reason FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+            [taskId]
+          );
+          const taskRow = Array.isArray(rawTaskRows) ? rawTaskRows[0] : null;
+          if (
+            taskRow &&
+            taskRow.status === 'paused' &&
+            (!taskRow.pause_reason ||
+              /首检|过程检|检验|质量|IPQC|FQC/i.test(String(taskRow.pause_reason)))
+          ) {
+            const { promoteTaskToInProgress, syncPlanStatus } = require('../TaskLifecycleService');
+            try {
+              await promoteTaskToInProgress(connection, taskRow.id);
+              await connection.query(
+                `UPDATE production_tasks
+                    SET pause_reason = NULL,
+                        pause_time = NULL,
+                        updated_at = NOW()
+                  WHERE id = ?`,
+                [taskRow.id]
+              );
+              if (taskRow.plan_id) {
+                await syncPlanStatus(taskRow.plan_id, connection);
+              }
+              taskResumed = true;
+            } catch (resumeErr) {
+              if (resumeErr?.code !== 'QUALITY_RELEASE_REQUIRED') {
+                throw resumeErr;
+              }
+              logger.info(
+                `Task ${taskRow.id} still has other unreleased quality holds after NCP ${ncp.ncp_no} release`
+              );
+            }
+          }
+        }
+
+        await connection.query(
+          `INSERT INTO nonconforming_product_actions (ncp_id, action_type, action_description, action_by)
+             VALUES (?, 'dispose', ?, ?)`,
           [
-            inboundNo,
             ncp.id,
-            warehouseId,
-            await resolveActorLabel(null, ncp.disposition_by),
-            `NCP ${ncp.ncp_no} 让步接收（${inspectionType}）`,
-            createdBy,
+            `在制品(${inspectionType})特采让步放行，更新检验放行标志${taskResumed ? '并恢复生产任务' : ''}`,
+            actorLabel,
           ]
         );
-        await connection.execute(
-          `INSERT INTO inventory_inbound_items (
-               inbound_id, material_id, quantity, unit_id, location_id, batch_number, remark
-             ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [
-            inboundResult.insertId,
-            ncp.material_id,
-            quantity,
-            unitId,
-            warehouseId,
-            ncp.batch_no || null,
-            `NCP ${ncp.ncp_no} use_as_is`,
-          ]
+
+        logger.info(
+          `NCP use-as-is (WIP ${inspectionType}) released without creating inventory_inbound: ncp=${ncp.ncp_no}, inspectionId=${ncp.inspection_id}, taskResumed=${taskResumed}`
         );
-        logger.info(`NCP use-as-is (internal) created inventory inbound draft: ${inboundNo}`);
-        return { inbound_no: inboundNo, path: 'inventory_inbound' };
+        return {
+          released: true,
+          inspection_id: ncp.inspection_id || null,
+          task_id: taskId,
+          task_resumed: taskResumed,
+          path: 'wip_release',
+        };
       }
 
       const PurchaseReceiptReleaseService = require('../PurchaseReceiptReleaseService');
@@ -498,15 +548,16 @@ module.exports = {
           `SELECT qi.*,
                     r.id as receipt_id,
                     r.receipt_no,
-                    r.order_id as purchase_order_id,
+                    COALESCE(po.id, r.order_id) as purchase_order_id,
                     po.order_no,
-                    po.supplier_id,
+                    COALESCE(po.supplier_id, qi.supplier_id) as supplier_id,
                     s.name as supplier_name
              FROM quality_inspections qi
-             LEFT JOIN purchase_receipts r ON qi.reference_id = r.id AND qi.inspection_type = 'incoming'
-             LEFT JOIN purchase_orders po ON r.order_id = po.id
-             LEFT JOIN suppliers s ON po.supplier_id = s.id
-             WHERE qi.id = ?`,
+             LEFT JOIN purchase_orders po ON qi.reference_id = po.id AND qi.inspection_type = 'incoming'
+             LEFT JOIN purchase_receipts r ON r.inspection_id = qi.id AND r.deleted_at IS NULL
+             LEFT JOIN suppliers s ON COALESCE(po.supplier_id, qi.supplier_id) = s.id
+             WHERE qi.id = ?
+             LIMIT 1`,
           [ncp.inspection_id]
         );
         if (inspectionRows.length > 0) {
@@ -514,6 +565,15 @@ module.exports = {
           // 回补未指派的供应商属性
           inspection.supplier_id = inspection.supplier_id || ncp.supplier_id;
           inspection.supplier_name = inspection.supplier_name || ncp.supplier_name || null;
+          if (inspection.supplier_id && !inspection.supplier_name) {
+            const [supRows] = await connection.query(
+              'SELECT name FROM suppliers WHERE id = ? LIMIT 1',
+              [inspection.supplier_id]
+            );
+            if (Array.isArray(supRows) && supRows[0]?.name) {
+              inspection.supplier_name = supRows[0].name;
+            }
+          }
           // 正确映射原始单据属性
           inspection.reference_id = inspection.purchase_order_id; // purchase_order_id 的兼容映射
         } else {
@@ -617,20 +677,32 @@ module.exports = {
         }
       }
 
-      if (!returnWarehouseId) {
+      let warehouse = null;
+      let returnStatus = 'draft';
+      const isIncomingUnwarehousedRejection =
+        !returnWarehouseId && String(inspection.inspection_type || '') === 'incoming';
+
+      if (returnWarehouseId) {
+        const [warehouseRows] = await connection.query(
+          'SELECT id, name FROM locations WHERE id = ? AND deleted_at IS NULL',
+          [returnWarehouseId]
+        );
+
+        if (warehouseRows.length === 0) {
+          throw new Error('退货出库的仓库不存在，请检查仓库设置');
+        }
+
+        warehouse = warehouseRows[0];
+      } else if (isIncomingUnwarehousedRejection) {
+        // IQC 未入库拒收退回场景：不良品尚未入库，无库存库位需要扣减，退货单直接记录为未入库拒收完成
+        warehouse = { id: null, name: 'IQC待检区(未入库拒收)' };
+        returnStatus = 'completed';
+        logger.info(
+          `NCP return for incoming unwarehoused rejection: ncpNo=${ncp.ncp_no}, inspectionId=${ncp.inspection_id}`
+        );
+      } else {
         throw new Error(`不合格品 ${ncp.ncp_no} 未找到实际不良品库存库位，不能生成采购退货单`);
       }
-
-      const [warehouseRows] = await connection.query(
-        'SELECT id, name FROM locations WHERE id = ? AND deleted_at IS NULL',
-        [returnWarehouseId]
-      );
-
-      if (warehouseRows.length === 0) {
-        throw new Error('退货出库的仓库不存在，请检查仓库设置');
-      }
-
-      const warehouse = warehouseRows[0];
 
       const createdBy = firstValidUserId(ncp.created_by, inspection.inspector_id);
       if (!createdBy) {
@@ -647,6 +719,8 @@ module.exports = {
       logger.info(
         `Creating purchase return from NCP: ncpNo=${ncp.ncp_no}, operator=${operator}, sourceUser=${ncp.created_by || 'n/a'}`
       );
+
+      const returnRemark = `${isIncomingUnwarehousedRejection ? '[IQC未入库拒收退回] ' : ''}不合格品退货 - ${ncp.ncp_no} ${ncp.inspection_no ? '- 检验单: ' + ncp.inspection_no : ''}`;
 
       // 创建采购退货单(写入purchase_returns表)
       const [returnResult] = await connection.query(
@@ -668,8 +742,8 @@ module.exports = {
           ncp.disposition_reason || '质量不合格',
           parseFloat(ncp.handling_cost) || 0, // total_amount - 使用处理成本作为退货金额
           operator, // ✅ 使用实际操作人而不是硬编码'system'
-          `不合格品退货 - ${ncp.ncp_no} ${ncp.inspection_no ? '- 检验单: ' + ncp.inspection_no : ''}`,
-          'draft', // ✅ 改为draft状态,与手动创建保持一致
+          returnRemark,
+          returnStatus,
           createdBy,
         ]
       );

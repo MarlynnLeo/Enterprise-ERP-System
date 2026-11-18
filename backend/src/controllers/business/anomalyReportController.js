@@ -7,16 +7,42 @@ const { logger } = require('../../utils/logger');
 const { mapKeysToSnake } = require('../../utils/fieldMap');
 const { pool } = require('../../config/db');
 const FileAccessService = require('../../services/FileAccessService');
+const ScopeGuard = require('../../authorization/ScopeGuard');
 
-async function assertAnomalyWriteAccess(_req, anomalyId) {
+async function assertAnomalyWriteAccess(req, anomalyId) {
   const [[row]] = await pool.query(
-    'SELECT id FROM anomaly_reports WHERE id = ? AND deleted_at IS NULL',
+    'SELECT id, task_id, reported_by, assigned_to FROM anomaly_reports WHERE id = ? AND deleted_at IS NULL',
     [anomalyId]
   );
   if (!row) {
     const error = new Error('异常报告不存在');
     error.statusCode = 404;
     throw error;
+  }
+  if (!req) {
+    const error = new Error('无权操作该异常报告');
+    error.statusCode = 403;
+    throw error;
+  }
+  if (row.task_id) {
+    if (!(await ScopeGuard.assertAccess(pool, req, 'production_task', row.task_id))) {
+      const error = new Error('无权操作该车间的异常报告');
+      error.statusCode = 403;
+      throw error;
+    }
+  } else {
+    const userId = Number(req.user?.id ?? req.user?.userId) || 0;
+    if (Number(row.reported_by) !== userId && Number(row.assigned_to) !== userId) {
+      const scope = await ScopeGuard.applyListScope(req, 'production_task', {
+        tableAlias: 'pt',
+        ownerAlias: 'anomaly_write_task_owner_scope',
+      });
+      if (scope.where) {
+        const error = new Error('无权操作该异常报告');
+        error.statusCode = 403;
+        throw error;
+      }
+    }
   }
 }
 
@@ -57,7 +83,7 @@ module.exports = {
 
   async getList(req, res) {
     try {
-      const result = await AnomalyReportService.getList(req.query);
+      const result = await AnomalyReportService.getList(req.query, req);
       ResponseHandler.paginated(res, result.list, result.total, result.page, result.pageSize);
     } catch (error) {
       logger.error('获取异常列表失败:', error);
@@ -67,11 +93,14 @@ module.exports = {
 
   async getById(req, res) {
     try {
-      const data = await AnomalyReportService.getById(req.params.id);
+      const data = await AnomalyReportService.getById(req.params.id, req);
       if (!data) return ResponseHandler.notFound(res, '异常报告不存在');
       ResponseHandler.success(res, data);
     } catch (error) {
       logger.error('获取异常详情失败:', error);
+      if (error.statusCode === 403) {
+        return ResponseHandler.forbidden(res, error.message || '无权访问该异常报告');
+      }
       ResponseHandler.error(res, '获取异常详情失败');
     }
   },
@@ -166,7 +195,7 @@ module.exports = {
 
   async getStats(req, res) {
     try {
-      const stats = await AnomalyReportService.getStats();
+      const stats = await AnomalyReportService.getStats(req);
       ResponseHandler.success(res, stats);
     } catch (error) {
       logger.error('获取异常统计失败:', error);

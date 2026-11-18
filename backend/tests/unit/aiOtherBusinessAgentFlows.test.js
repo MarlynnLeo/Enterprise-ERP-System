@@ -7,7 +7,10 @@ jest.mock('../../src/services/DataScopeService', () => ({ attachRequestScope: je
 jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
-jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMutationOperationService', () => ({
+  execute: jest.fn(),
+  prepare: jest.fn(),
+}));
 jest.mock('../../src/services/ai/AIBomAnalysisService', () => ({}));
 jest.mock('../../src/utils/desensitizer', () => ({
   desensitizeDataForUser: jest.fn(async (data) => data),
@@ -128,7 +131,7 @@ beforeEach(() => {
       },
     })
   );
-  mutations.execute.mockResolvedValue(created());
+  mutations.prepare.mockResolvedValue(created());
 });
 
 test('changing purchase filters to an approved status remains a query with a truthful empty result', async () => {
@@ -163,7 +166,7 @@ test('changing purchase filters to an approved status remains a query with a tru
   expect(response.reply).toContain('0张');
   expect(response.reply).not.toContain('本次尚未执行业务操作');
   expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('stock lookup continues into the explicitly requested purchase draft with the same deadline', async () => {
@@ -180,8 +183,8 @@ test('stock lookup continues into the explicitly requested purchase draft with t
     userPrompt: '先查询 TEST-WIRE 库存，然后按20米的需求缺口创建采购申请',
     request: actor,
   });
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute).toHaveBeenCalledWith(
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledWith(
     'create_purchase_requisition',
     { materialKeyword: 'TEST-WIRE', quantity: 15 },
     expect.objectContaining({
@@ -219,8 +222,8 @@ test('inventory shortage quantity is verified even when the model requests the f
     userPrompt: '先查询 TEST-WIRE 库存，然后按20米需求缺口创建采购申请',
     request: actor,
   });
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][1].quantity).toBe(15);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][1].quantity).toBe(15);
   expect(response.toolResult.at(-1).args.quantity).toBe(15);
 });
 
@@ -234,7 +237,7 @@ test('inventory shortage never creates a draft when the stock already satisfies 
     userPrompt: '先查询 TEST-WIRE 库存，需求3米，有缺口再创建采购申请',
     request: actor,
   });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.reply).toMatch(/未创建|无需创建/);
 });
 
@@ -248,7 +251,7 @@ test('inventory shortage cannot create a different material than the verified st
     userPrompt: '先查询 TEST-WIRE 库存，然后按20米需求缺口创建采购申请',
     request: actor,
   });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.toolResult.at(-1).result.code).toBe('INVENTORY_TARGET_MISMATCH');
 });
 
@@ -278,7 +281,7 @@ test('inventory shortage refreshes an incomplete page before calculating all ret
     request: actor,
   });
   expect(stock.getStockList).toHaveBeenCalledTimes(2);
-  expect(mutations.execute.mock.calls[0][1].quantity).toBe(11);
+  expect(mutations.prepare.mock.calls[0][1].quantity).toBe(11);
   expect(response.toolResult.at(-1).args.quantity).toBe(11);
 });
 
@@ -305,7 +308,7 @@ test('inventory shortage cannot create from a result that is still incomplete af
     userPrompt: '先查询 TEST-WIRE 的全部库存，然后按20米需求缺口创建采购申请',
     request: actor,
   });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.toolResult.at(-1).result.code).toBe('INVENTORY_RESULT_INCOMPLETE');
 });
 
@@ -319,7 +322,7 @@ test('a direct quantity after reading stock retains the requested purchase quant
     userPrompt: '先查询 TEST-WIRE 库存，再直接创建采购申请，数量20米',
     request: actor,
   });
-  expect(mutations.execute.mock.calls[0][1].quantity).toBe(20);
+  expect(mutations.prepare.mock.calls[0][1].quantity).toBe(20);
   expect(response.toolResult.at(-1).args.quantity).toBe(20);
   expect(stock.getStockList).toHaveBeenCalledTimes(1);
 });
@@ -336,7 +339,7 @@ test('an explicit purchase quantity after material lookup is not blocked by suff
   receipt.data.items = [
     { materialCode: '3001023004', materialName: '灰色踏板', quantity: 12, unit: '个' },
   ];
-  mutations.execute.mockResolvedValue(receipt);
+  mutations.prepare.mockResolvedValue(receipt);
   client.createChatCompletion
     .mockResolvedValueOnce(selected(call('query_materials', { keyword: '3001023004' })))
     .mockResolvedValueOnce(
@@ -356,8 +359,8 @@ test('an explicit purchase quantity after material lookup is not blocked by suff
     userPrompt: '给物料3001023004直接创建采购申请，数量12个，备注为AI流程隔离测试，请保留业务审核',
     request: actor,
   });
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][1]).toEqual({
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({
     materialKeyword: '3001023004',
     quantity: 12,
     remarks: 'AI流程隔离测试',
@@ -389,7 +392,7 @@ test('inventory shortage replaces an incorrect model remark with the verified ca
     userPrompt: '查询 TEST-WIRE 库存，需求20米，按缺口创建采购申请',
     request: actor,
   });
-  expect(mutations.execute.mock.calls[0][1]).toMatchObject({
+  expect(mutations.prepare.mock.calls[0][1]).toMatchObject({
     quantity: 15,
     remarks: expect.stringContaining('缺口15米'),
   });
@@ -415,7 +418,7 @@ test('inventory shortage verifies an empty stock page against actual material da
     request: actor,
   });
   expect(materials.getAllMaterials).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][1].quantity).toBe(20);
+  expect(mutations.prepare.mock.calls[0][1].quantity).toBe(20);
   expect(response.toolResult).toHaveLength(3);
   const planning = client.createChatCompletion.mock.calls[1][0];
   const assistant = planning.messages.find(
@@ -454,7 +457,7 @@ test.each([{ data: [] }, { data: [{ code: 'TEST-WIRE-OTHER', unitName: '米', st
       userPrompt: '查询物料编码 TEST-WIRE 库存，需求20米，按缺口创建采购申请',
       request: actor,
     });
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
     expect(response.toolResult.at(-1).result).toMatchObject({
       code: 'INVENTORY_TARGET_MISMATCH',
       executed: false,
@@ -484,7 +487,7 @@ test('inventory shortage refresh rechecks permissions after the first stock read
     request: actor,
   });
   expect(stock.getStockList).toHaveBeenCalledTimes(1);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.toolResult.at(-1).result.code).toBe('FORBIDDEN');
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
 });
@@ -512,7 +515,7 @@ test('inventory shortage cancellation during a refresh prevents planning and wri
   });
   expect(response.toolResult.at(-1).result).toMatchObject({ code: 'ABORT_ERR', executed: false });
   expect(response.reply).toContain('已取消');
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
 });
 
@@ -538,7 +541,7 @@ test('inventory shortage refresh reserves a write within the same four-tool budg
   expect(stock.getStockList).toHaveBeenCalledTimes(1);
   expect(response.toolResult).toHaveLength(4);
   expect(response.toolResult.at(-1).result.code).toBe('INVENTORY_RESULT_INCOMPLETE');
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('inventory shortage does not treat a filtered empty stock page as zero total stock', async () => {
@@ -577,7 +580,7 @@ test('zero inventory shortage retains a separately authorized deletion', async (
     .mockResolvedValueOnce(
       selected(call('delete_purchase_requisition', { requisitionNumber: 'PR-TEST-001' }))
     );
-  mutations.execute.mockResolvedValue({
+  mutations.prepare.mockResolvedValue({
     success: true,
     executed: true,
     type: 'purchase_requisition_deleted',
@@ -589,8 +592,8 @@ test('zero inventory shortage retains a separately authorized deletion', async (
       '查询 TEST-WIRE 库存，需求3米，有缺口再创建采购申请，并删除采购申请草稿 PR-TEST-001',
     request: actor,
   });
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][0]).toBe('delete_purchase_requisition');
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][0]).toBe('delete_purchase_requisition');
   expect(
     client.createChatCompletion.mock.calls[1][0].tools.map(
       ({ function: definition }) => definition.name
@@ -618,7 +621,7 @@ test('inventory shortage rejects a model-selected stock target absent from the o
     request: actor,
   });
   expect(response.toolResult.at(-1).result.code).toBe('INVENTORY_TARGET_MISMATCH');
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
 });
 
@@ -679,7 +682,7 @@ test('an explicitly negated shortage calculation retains a direct purchase quant
     userPrompt: '先查询 TEST-WIRE 库存，不要按缺口，直接创建采购申请20米',
     request: actor,
   });
-  expect(mutations.execute.mock.calls[0][1].quantity).toBe(20);
+  expect(mutations.prepare.mock.calls[0][1].quantity).toBe(20);
   expect(response.toolResult.at(-1).args.quantity).toBe(20);
 });
 
@@ -697,7 +700,7 @@ test('inventory shortage returns a failed receipt for a non-string model target'
     code: 'INVENTORY_TARGET_MISMATCH',
     executed: false,
   });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('inventory shortage preserves an explicit user remark while correcting the model quantity', async () => {
@@ -716,7 +719,7 @@ test('inventory shortage preserves an explicit user remark while correcting the 
     userPrompt: '查询 TEST-WIRE 库存，需求20米，按缺口创建采购申请，备注“紧急生产”',
     request: actor,
   });
-  expect(mutations.execute.mock.calls[0][1]).toMatchObject({ quantity: 15, remarks: '紧急生产' });
+  expect(mutations.prepare.mock.calls[0][1]).toMatchObject({ quantity: 15, remarks: '紧急生产' });
   expect(response.reply).toContain('请购缺口15米');
 });
 
@@ -745,7 +748,7 @@ test('inventory shortage rejects a fuzzy result with no exact requested identity
     request: actor,
   });
   expect(response.toolResult.at(-1).result.code).toBe('INVENTORY_TARGET_MISMATCH');
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('inventory shortage respects all-stock wording and a negated single warehouse name', async () => {
@@ -832,7 +835,7 @@ test('two material lookups and two purchase drafts stay within the four operatio
         )
       )
     );
-  mutations.execute
+  mutations.prepare
     .mockResolvedValueOnce(created('PR-WIRE'))
     .mockResolvedValueOnce(created('PR-SHELL'));
   const response = await Agent.run({
@@ -840,7 +843,7 @@ test('two material lookups and two purchase drafts stay within the four operatio
     request: actor,
   });
   expect(response.toolResult).toHaveLength(4);
-  expect(mutations.execute).toHaveBeenCalledTimes(2);
+  expect(mutations.prepare).toHaveBeenCalledTimes(2);
   expect(response.reply).toContain('PR-WIRE');
   expect(response.reply).toContain('PR-SHELL');
 });
@@ -853,7 +856,7 @@ test('looking up a requested draft can continue into its deletion', async () => 
     .mockResolvedValueOnce(
       selected(call('delete_purchase_requisition', { requisitionNumber: 'PR-TEST-001' }))
     );
-  mutations.execute.mockResolvedValue({
+  mutations.prepare.mockResolvedValue({
     success: true,
     executed: true,
     type: 'purchase_requisition_deleted',
@@ -864,7 +867,7 @@ test('looking up a requested draft can continue into its deletion', async () => 
     userPrompt: '先查采购申请 PR-TEST-001，再删除这个草稿',
     request: actor,
   });
-  expect(mutations.execute).toHaveBeenCalledWith(
+  expect(mutations.prepare).toHaveBeenCalledWith(
     'delete_purchase_requisition',
     { requisitionNumber: 'PR-TEST-001' },
     expect.anything()
@@ -892,7 +895,7 @@ test.each([
   expect(response.reply).not.toContain('PR-FAKE-999');
   expect(response.reply).toContain('TEST-WIRE');
   expect(response.toolResult).toMatchObject({ success: true });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('a tool-free write claim is reported as unexecuted and never becomes business data', async () => {
@@ -907,7 +910,7 @@ test('a tool-free write claim is reported as unexecuted and never becomes busine
   expect(response.reply).not.toContain('PR-FAKE-999');
   expect(response.reply).toMatch(/尚未|未完成|未创建/);
   expect(response.toolUsed).toBeNull();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('a model cannot write a guessed shortage before the requested stock verification', async () => {
@@ -923,7 +926,7 @@ test('a model cannot write a guessed shortage before the requested stock verific
     code: 'INVENTORY_READ_REQUIRED',
     executed: false,
   });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('read requests offer no writes and retain an ordinary truthful explanation', async () => {
@@ -938,7 +941,7 @@ test('read requests offer no writes and retain an ordinary truthful explanation'
       ({ function: definition }) => Agent.TOOLS[definition.name].mutation
     )
   ).toBe(false);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('an unsupported sales write gives a truthful business handoff', async () => {
@@ -956,7 +959,7 @@ test('an unsupported sales write gives a truthful business handoff', async () =>
   });
   expect(response.reply).toMatch(/尚未执行|未执行/);
   expect(response.reply).toContain('/sales/orders');
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -989,7 +992,7 @@ test.each([
     ]);
     expect(response.reply).toMatch(/尚未执行|未执行/);
     expect(response.reply).toContain('/sales/orders');
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
     expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
     const [initial, navigationPlan] = client.createChatCompletion.mock.calls.map(
       ([options]) => options
@@ -1013,7 +1016,7 @@ test('navigation permission is checked again after a sales lookup', async () => 
   const response = await Agent.run({ userPrompt: '帮我取消销售订单SO-TEST-001', request: actor });
   expect(response.toolResult[1].result).toMatchObject({ success: false, code: 'FORBIDDEN' });
   expect(response.reply).toMatch(/权限/);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('a tool-free cancellation claim is replaced by the actual navigation receipt', async () => {
@@ -1028,7 +1031,7 @@ test('a tool-free cancellation claim is replaced by the actual navigation receip
   });
   expect(response.reply).not.toContain('SO-FAKE-999');
   expect(response.reply).toMatch(/未执行/);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('a navigation-only continuation cannot substitute a purchase write', async () => {
@@ -1040,7 +1043,7 @@ test('a navigation-only continuation cannot substitute a purchase write', async 
   const response = await Agent.run({ userPrompt: '帮我取消销售订单SO-TEST-001', request: actor });
   expect(response.reply).toMatch(/尚未执行|未执行/);
   expect(response.toolUsed).toBe('query_sales_orders');
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -1058,7 +1061,7 @@ test.each([
     expect(response.reply).toBe(content);
     expect(isBusinessMutationCommand(userPrompt)).toBe(false);
     expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
   }
 );
 
@@ -1092,7 +1095,7 @@ test('a failed stock read stops purchase planning and retains its error', async 
   const response = await Agent.run({ userPrompt: '查询库存后按缺口创建采购申请', request: actor });
   expect(response.reply).toContain('不能读取该库存范围');
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('revoked write permissions after a successful read prevent a purchase operation', async () => {
@@ -1108,7 +1111,7 @@ test('revoked write permissions after a successful read prevent a purchase opera
     request: actor,
   });
   expect(response.reply).toContain('权限');
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
 });
 
@@ -1128,7 +1131,7 @@ test('purchase planning cannot substitute an unrequested BOM change', async () =
     request: actor,
   });
   expect(response.reply).toMatch(/范围|未完成/);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('planning failure retains the stock facts and does not claim a purchase exists', async () => {
@@ -1143,7 +1146,7 @@ test('planning failure retains the stock facts and does not claim a purchase exi
   });
   expect(response.reply).toContain('TEST-WIRE');
   expect(response.reply).toMatch(/尚未|未完成/);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('a no-deficit decision preserves the read receipt without making a draft', async () => {
@@ -1160,7 +1163,7 @@ test('a no-deficit decision preserves the read receipt without making a draft', 
   expect(response.reply).toContain('5');
   expect(response.reply).toMatch(/未|无需/);
   expect(response.toolResult).toMatchObject({ success: true });
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('four completed reads leave a bounded, explicitly unexecuted follow-up', async () => {
@@ -1178,14 +1181,14 @@ test('four completed reads leave a bounded, explicitly unexecuted follow-up', as
   expect(response.toolResult).toHaveLength(4);
   expect(response.reply).toMatch(/未完成|尚未|未执行/);
   expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('a pending commit result remains recoverable without a second model summary', async () => {
   client.createChatCompletion.mockResolvedValue(
     selected(call('create_purchase_requisition', { materialKeyword: 'TEST-WIRE', quantity: 15 }))
   );
-  mutations.execute.mockRejectedValue(
+  mutations.prepare.mockRejectedValue(
     Object.assign(new Error('Commit uncertain'), {
       code: 'OPERATION_FAILED',
       operationId: 'pending-operation',

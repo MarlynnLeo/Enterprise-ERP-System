@@ -51,9 +51,18 @@ const saveStandardCostSnapshot = async (productId, standardCost = {}, quantity =
 
   try {
     await connection.beginTransaction();
-    await connection.execute('DELETE FROM standard_costs WHERE product_id = ?', [
-      normalizedProductId,
-    ]);
+    const [frozenActive] = await connection.execute(
+      'SELECT id FROM standard_costs WHERE product_id = ? AND is_active = 1 AND COALESCE(is_frozen, 0) = 1 LIMIT 1 FOR UPDATE',
+      [normalizedProductId]
+    );
+    if (Array.isArray(frozenActive) && frozenActive.length > 0) {
+      throw new BusinessError('该产品当前标准成本已冻结，不能覆盖或删除，请先解冻后再操作');
+    }
+
+    await connection.execute(
+      'DELETE FROM standard_costs WHERE product_id = ? AND COALESCE(is_frozen, 0) = 0',
+      [normalizedProductId]
+    );
 
     for (const [element, amount] of elements) {
       const value = amount;
@@ -885,12 +894,29 @@ module.exports = {
         return ResponseHandler.error(res, '没有需要更新的字段', 'VALIDATION_ERROR', 400);
       }
 
+      const [existingRows] = await db.pool.execute(
+        'SELECT id, COALESCE(is_frozen, 0) AS is_frozen FROM standard_costs WHERE id = ? LIMIT 1',
+        [id]
+      );
+      if (
+        Array.isArray(existingRows) &&
+        existingRows.length > 0 &&
+        Number(existingRows[0].is_frozen) === 1
+      ) {
+        return ResponseHandler.error(
+          res,
+          '已冻结的标准成本不能直接修改，请先解冻或发布新版本',
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+
       params.push(id);
       await db.pool.execute(
         `
                 UPDATE standard_costs
                 SET ${updateFields.join(', ')}
-                WHERE id = ?
+                WHERE id = ? AND COALESCE(is_frozen, 0) = 0
             `,
         params
       );

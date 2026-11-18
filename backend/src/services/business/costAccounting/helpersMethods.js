@@ -647,6 +647,103 @@ module.exports = {
     return { ...retained, repaired: repairedCount > 0, repairedCount };
   },
 
+  /**
+   * 幂等冲回以前期间尚未回冲的期末 WIP 凭证（建立跨月 WIP 结转 -> 下期期初 WIP 回冲闭环）
+   * 不修改已关账历史期间凭证，而是在当前开放期间生成反向“期初WIP回冲”已过账凭证。
+   */
+  async reversePriorPeriodWIPVouchersIfNeeded(
+    connection,
+    periodId,
+    periodStartDate = null,
+    fallbackDate = null
+  ) {
+    if (!periodId) return [];
+
+    let startDate = periodStartDate ? this.toDateOnly(periodStartDate) : null;
+    if (!startDate) {
+      const [periodRows] = await connection.execute(
+        "SELECT DATE_FORMAT(start_date, '%Y-%m-%d') as start_date FROM gl_periods WHERE id = ?",
+        [periodId]
+      );
+      startDate = periodRows[0]?.start_date ? this.toDateOnly(periodRows[0].start_date) : null;
+    }
+    const reversalDate =
+      startDate || this.toDateOnly(fallbackDate) || toLocalDateString(new Date());
+
+    const [priorEntries] = await connection.execute(
+      `SELECT ge.id, ge.entry_number, ge.period_id, ge.entry_date
+         FROM gl_entries ge
+        WHERE COALESCE(ge.is_posted, 0) = 1
+          AND COALESCE(ge.is_reversed, 0) = 0
+          AND (ge.document_type = '期末WIP结转' OR ge.transaction_type = '期末WIP结转')
+          AND ge.period_id <> ?
+          AND (${startDate ? 'ge.entry_date < ?' : 'ge.period_id < ?'})
+          AND NOT EXISTS (
+            SELECT 1 FROM gl_entries rev
+             WHERE rev.transaction_type = '期初WIP回冲'
+               AND rev.transaction_id = ge.id
+               AND COALESCE(rev.is_reversed, 0) = 0
+          )
+        ORDER BY ge.entry_date ASC, ge.id ASC
+        FOR UPDATE`,
+      [periodId, startDate || periodId]
+    );
+
+    if (!Array.isArray(priorEntries) || priorEntries.length === 0) {
+      return [];
+    }
+
+    const actorId = await resolveActorUserId(connection);
+    const reversedList = [];
+
+    for (const priorEntry of priorEntries) {
+      const [items] = await connection.execute(
+        `SELECT account_id, debit_amount, credit_amount, currency_code, exchange_rate, cost_center_id, description
+           FROM gl_entry_items
+          WHERE entry_id = ?
+          ORDER BY line_number, id
+          FOR UPDATE`,
+        [priorEntry.id]
+      );
+      if (!Array.isArray(items) || items.length === 0) continue;
+
+      const reversalEntryId = await GLService.createEntry(
+        {
+          entry_date: reversalDate,
+          posting_date: reversalDate,
+          period_id: periodId,
+          document_type: '期初WIP回冲',
+          document_number: `WIP-REV-${priorEntry.id}`.slice(0, 50),
+          description: `冲回上期期末在制品结转 (${priorEntry.entry_number || `WIP-${priorEntry.period_id}`})`,
+          transaction_type: '期初WIP回冲',
+          transaction_id: priorEntry.id,
+          created_by: actorId,
+          voucher_word: '转',
+          status: 'posted',
+          is_posted: 1,
+        },
+        items.map((item) => ({
+          account_id: item.account_id,
+          debit_amount: item.credit_amount,
+          credit_amount: item.debit_amount,
+          currency_code: item.currency_code || financeConfig.get('invoice.defaultCurrency', 'CNY'),
+          exchange_rate: item.exchange_rate || 1,
+          cost_center_id: item.cost_center_id || null,
+          description: `冲回上期期末在制品: ${item.description || ''}`.trim(),
+        })),
+        connection
+      );
+
+      reversedList.push({
+        priorEntryId: priorEntry.id,
+        priorPeriodId: priorEntry.period_id,
+        reversalEntryId,
+      });
+    }
+
+    return reversedList;
+  },
+
   normalizeClassificationValue(value) {
     return String(value || '')
       .trim()

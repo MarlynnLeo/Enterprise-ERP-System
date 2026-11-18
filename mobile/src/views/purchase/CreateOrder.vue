@@ -333,6 +333,7 @@ import { getBusinessDate } from '@/utils/format'
   import { purchaseApi, baseDataApi } from '@/api'
   import { extractApiData, extractApiList } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { createIdempotencyKey } from '@/utils/idempotency'
 
   const router = useRouter()
   const route = useRoute()
@@ -451,14 +452,12 @@ import { getBusinessDate } from '@/utils/format'
       selectedSupplier.value = tempSelectedSupplier.value
       orderForm.supplierId = tempSelectedSupplier.value.id
 
-      // 自动填充联系信息
-      if (tempSelectedSupplier.value.contactPerson || tempSelectedSupplier.value.contact_person) {
-        orderForm.contactPerson =
-          tempSelectedSupplier.value.contactPerson || tempSelectedSupplier.value.contact_person
+      // 自动填充联系信息（纯 camelCase）
+      if (tempSelectedSupplier.value.contactPerson) {
+        orderForm.contactPerson = tempSelectedSupplier.value.contactPerson
       }
-      if (tempSelectedSupplier.value.contactPhone || tempSelectedSupplier.value.contact_phone) {
-        orderForm.contactPhone =
-          tempSelectedSupplier.value.contactPhone || tempSelectedSupplier.value.contact_phone
+      if (tempSelectedSupplier.value.contactPhone || tempSelectedSupplier.value.phone) {
+        orderForm.contactPhone = tempSelectedSupplier.value.contactPhone || tempSelectedSupplier.value.phone
       }
 
       showSupplierPicker.value = false
@@ -660,8 +659,13 @@ import { getBusinessDate } from '@/utils/format'
     }
   }
 
+  let submittedOrderPayload = ''
+  let orderIdempotencyKey = ''
+
   // 提交表单
   const submitForm = async () => {
+    if (submitting.value) return
+    submitting.value = true
     try {
       await formRef.value?.validate()
 
@@ -683,7 +687,6 @@ import { getBusinessDate } from '@/utils/format'
         }
       }
 
-      submitting.value = true
       showLoadingToast({ message: '保存中...', forbidClick: true })
 
       // 纯 camel，后端 purchaseOrderMap.fromApi
@@ -707,7 +710,12 @@ import { getBusinessDate } from '@/utils/format'
       if (isEdit.value) {
         await purchaseApi.updateOrder(route.params.id, formData)
       } else {
-        await purchaseApi.createOrder(formData)
+        const fingerprint = JSON.stringify(formData)
+        if (fingerprint !== submittedOrderPayload) {
+          submittedOrderPayload = fingerprint
+          orderIdempotencyKey = createIdempotencyKey('purchase-order')
+        }
+        await purchaseApi.createOrder(formData, orderIdempotencyKey)
       }
 
       closeToast()

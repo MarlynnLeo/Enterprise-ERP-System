@@ -110,10 +110,7 @@ describe('userActivityController', () => {
       expect.objectContaining({
         userId: 19,
         excludeActions: ['ACTIVITY'],
-        excludePaths: expect.arrayContaining([
-          '/unread-count',
-          '/user-activities',
-        ]),
+        excludePaths: expect.arrayContaining(['/unread-count', '/user-activities']),
       })
     );
 
@@ -123,7 +120,7 @@ describe('userActivityController', () => {
         data: expect.objectContaining({
           activities: [
             expect.objectContaining({
-              content: "财务操作 · #1",
+              content: '财务操作 · #1',
               category: 'finance',
             }),
           ],
@@ -132,5 +129,33 @@ describe('userActivityController', () => {
     );
   });
 
+  test('escapes CSV formula injection prefixes while preserving quotes', async () => {
+    AuditService.queryForExport.mockResolvedValueOnce({
+      list: [
+        {
+          id: 9,
+          user_id: 19,
+          module: "=CMD|' /C calc'!A0",
+          action: '=SUM(1,2)',
+          path: '',
+          entity_id: 'quote"test',
+          created_at: '2026-08-14T11:00:00.000Z',
+        },
+      ],
+      total: 1,
+    });
+    const res = {
+      setHeader: jest.fn(),
+      send: jest.fn(),
+    };
 
+    await userActivityController.exportActivities(
+      { user: { id: 19 }, query: { format: 'csv' } },
+      res
+    );
+
+    const body = res.send.mock.calls[0][0];
+    expect(body).toContain(`"'=CMD|`);
+    expect(body).toContain('quote""test');
+  });
 });

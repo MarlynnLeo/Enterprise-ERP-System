@@ -17,6 +17,7 @@
         <iframe
           ref="previewIframe"
           class="preview-iframe"
+          sandbox="allow-same-origin allow-modals"
           :srcdoc="previewHtml"
           @load="onPreviewLoaded"
         ></iframe>

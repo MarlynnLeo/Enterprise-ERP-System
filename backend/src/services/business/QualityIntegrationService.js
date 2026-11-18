@@ -411,43 +411,150 @@ class QualityIntegrationService {
     );
   }
 
-  static async handleScrapInventory(scrapRecord, connection) {
+  static async handleScrapInventory(scrapRecord, connection, actorContext = {}) {
     try {
       logger.info(
         `Handle scrap inventory: scrap=${scrapRecord.scrap_no}, material=${scrapRecord.material_code}, qty=${scrapRecord.quantity}`
       );
 
-      const [materials] = await connection.query(
+      let [materials] = await connection.query(
         'SELECT id, location_id, unit_id FROM materials WHERE code = ? AND deleted_at IS NULL',
         [scrapRecord.material_code]
       );
+      if ((!Array.isArray(materials) || materials.length === 0) && scrapRecord.material_id) {
+        [materials] = await connection.query(
+          'SELECT id, location_id, unit_id FROM materials WHERE id = ? AND deleted_at IS NULL',
+          [scrapRecord.material_id]
+        );
+      }
 
-      if (materials.length === 0) {
+      if (!Array.isArray(materials) || materials.length === 0) {
         throw new Error(
           `报废入库找不到物料“${scrapRecord.material_code || '所选物料'}”，请检查物料基础资料`
         );
       }
 
       const material = materials[0];
-      const locationId = await InventoryService.getMaterialLocation(material.id, connection);
+      let locationId = null;
+      let batchNumber = scrapRecord.batch_no || scrapRecord.batch_number || null;
+
+      if (scrapRecord.ncp_id) {
+        const [ncpRows] = await connection.query(
+          `SELECT ncp.id, ncp.inspection_id, ncp.batch_no, ncp.current_location,
+                  qi.inspection_type, qi.reference_type
+             FROM nonconforming_products ncp
+             LEFT JOIN quality_inspections qi
+               ON qi.id = ncp.inspection_id AND qi.deleted_at IS NULL
+            WHERE ncp.id = ? AND ncp.deleted_at IS NULL
+            LIMIT 1`,
+          [scrapRecord.ncp_id]
+        );
+        const ncp = Array.isArray(ncpRows) ? ncpRows[0] : null;
+        if (ncp) {
+          batchNumber = batchNumber || ncp.batch_no || null;
+          const inspectionType = ncp.inspection_type
+            ? String(ncp.inspection_type).toLowerCase()
+            : null;
+
+          if (
+            ncp.inspection_id &&
+            ['incoming', 'process', 'first_article', 'final'].includes(inspectionType)
+          ) {
+            // IQC / IPQC / 首检 / FQC 拦截的不良品：仅当确有不良品入库单（如隔离区入库）且有库存时才扣减对应隔离库位，
+            // 严禁对未收货拒收品或未入合格品仓的在制品/待检成品误扣默认合格品仓库存！
+            const [defectiveInboundRows] = await connection.query(
+              `SELECT ii.location_id, iii.batch_number
+                 FROM inventory_inbound ii
+                 LEFT JOIN inventory_inbound_items iii
+                   ON iii.inbound_id = ii.id AND iii.material_id = ?
+                WHERE ii.inspection_id = ?
+                  AND ii.inbound_type = 'defective_return'
+                  AND ii.status = 'completed'
+                LIMIT 1`,
+              [material.id, ncp.inspection_id]
+            );
+            const defectiveInbound = Array.isArray(defectiveInboundRows)
+              ? defectiveInboundRows[0]
+              : null;
+            if (!defectiveInbound || !defectiveInbound.location_id) {
+              logger.info(
+                `Scrap item from ${inspectionType} inspection was never warehoused; skip stock deduction: scrap=${scrapRecord.scrap_no}, ncpId=${ncp.id}`
+              );
+              return { deducted: false, reason: 'unwarehoused_inspection_defect' };
+            }
+            locationId = defectiveInbound.location_id;
+            batchNumber = batchNumber || defectiveInbound.batch_number || null;
+          }
+        }
+      }
+
+      if (!locationId && batchNumber) {
+        const [batchStockRows] = await connection.query(
+          `SELECT location_id, COALESCE(SUM(quantity), 0) AS qty
+             FROM inventory_ledger
+            WHERE material_id = ? AND batch_number = ?
+            GROUP BY location_id
+           HAVING SUM(quantity) > 0
+            ORDER BY qty DESC, location_id ASC
+            LIMIT 1`,
+          [material.id, batchNumber]
+        );
+        if (Array.isArray(batchStockRows) && batchStockRows.length > 0) {
+          locationId = batchStockRows[0].location_id;
+        } else {
+          const [everWarehousedRows] = await connection.query(
+            `SELECT COUNT(*) AS cnt FROM inventory_ledger WHERE material_id = ? AND batch_number = ?`,
+            [material.id, batchNumber]
+          );
+          const everCnt = Array.isArray(everWarehousedRows)
+            ? Number(everWarehousedRows[0]?.cnt || 0)
+            : 0;
+          if (everCnt === 0) {
+            logger.info(
+              `Scrap batch ${batchNumber} has no inbound ledger record; skip qualified stock deduction: scrap=${scrapRecord.scrap_no}`
+            );
+            return { deducted: false, reason: 'batch_never_warehoused' };
+          }
+        }
+      }
+
+      if (!locationId) {
+        locationId = await InventoryService.getMaterialLocation(material.id, connection);
+      }
+
+      const businessApprovedById =
+        firstValidUserId(actorContext.businessApprovedById, scrapRecord.created_by) || null;
+      const operatorLabel =
+        actorContext.businessApprovedBy ||
+        actorContext.operator ||
+        (await resolveActorLabel(
+          connection,
+          actorContext.businessApprovedById,
+          scrapRecord.created_by
+        ));
 
       await InventoryService.updateStock(
         {
           materialId: material.id,
           locationId,
-          quantity: -scrapRecord.quantity,
+          quantity: -Number(scrapRecord.quantity),
+          batchNumber: batchNumber || null,
           transactionType: 'scrap',
           referenceNo: scrapRecord.scrap_no,
           referenceType: 'scrap_record',
-          operator: await resolveActorLabel(null, scrapRecord.created_by),
+          sourceId: scrapRecord.id || null,
+          operator: operatorLabel,
+          businessApprovedById,
+          businessApprovedBy: operatorLabel,
           remark: `Scrap inventory deduction - ${scrapRecord.scrap_reason || ''}`,
           unitId: material.unit_id || null,
-          idempotencyKey: `scrap:${scrapRecord.scrap_no}:${material.id}:${locationId}:${scrapRecord.quantity}`,
+          idempotencyKey: `scrap:${scrapRecord.scrap_no}:${material.id}:${locationId}:${batchNumber || 'no-batch'}:${scrapRecord.quantity}`,
         },
         connection
       );
 
       logger.info(`Scrap inventory deducted: ${scrapRecord.scrap_no}`);
+      return { deducted: true, locationId, batchNumber: batchNumber || null };
     } catch (error) {
       logger.error('Failed to deduct scrap inventory:', error);
       throw error;

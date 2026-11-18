@@ -12,6 +12,16 @@ function parseLimit(value, fallback = 20) {
   return Math.min(parsed, 100);
 }
 
+const EXCLUDED_ORDER_STATUS_SQL = `so.status NOT IN ('draft', 'cancelled', 'rejected', '草稿', '已取消', '已驳回') AND so.deleted_at IS NULL`;
+const ACTIVE_STANDARD_COST_SUBQUERY = `
+  SELECT COALESCE(sc.product_id, sc.material_id) AS item_id,
+         SUM(sc.standard_price) AS unit_cost
+    FROM standard_costs sc
+   WHERE sc.is_active = 1
+     AND COALESCE(sc.product_id, sc.material_id) IS NOT NULL
+   GROUP BY COALESCE(sc.product_id, sc.material_id)
+`;
+
 class ProfitabilityService {
   /**
    * 获取产品盈利分析
@@ -46,14 +56,9 @@ class ProfitabilityService {
           ELSE 0
         END as gross_margin
       FROM materials m
-      LEFT JOIN sales_order_items soi ON m.id = soi.material_id
-      LEFT JOIN sales_orders so ON soi.order_id = so.id AND so.status != 'cancelled'
-      LEFT JOIN (
-        SELECT product_id, SUM(standard_price) as unit_cost
-        FROM standard_costs
-        WHERE is_active = 1
-        GROUP BY product_id
-      ) psc ON m.id = psc.product_id
+      INNER JOIN sales_order_items soi ON m.id = soi.material_id
+      INNER JOIN sales_orders so ON soi.order_id = so.id AND ${EXCLUDED_ORDER_STATUS_SQL}
+      LEFT JOIN (${ACTIVE_STANDARD_COST_SUBQUERY}) psc ON m.id = psc.item_id
       WHERE 1=1 ${dateCondition}
       GROUP BY m.id, m.code, m.name, psc.unit_cost
       HAVING total_quantity > 0
@@ -97,13 +102,13 @@ class ProfitabilityService {
         COALESCE(SUM(
           (SELECT SUM(soi2.quantity * COALESCE(psc2.unit_cost, 0))
            FROM sales_order_items soi2
-           LEFT JOIN (SELECT product_id, SUM(standard_price) as unit_cost FROM standard_costs WHERE is_active = 1 GROUP BY product_id) psc2 ON soi2.material_id = psc2.product_id
+           LEFT JOIN (${ACTIVE_STANDARD_COST_SUBQUERY}) psc2 ON soi2.material_id = psc2.item_id
            WHERE soi2.order_id = so.id)
         ), 0) as total_cost,
         COALESCE(SUM(so.total_amount) - SUM(
           (SELECT SUM(soi2.quantity * COALESCE(psc2.unit_cost, 0))
            FROM sales_order_items soi2
-           LEFT JOIN (SELECT product_id, SUM(standard_price) as unit_cost FROM standard_costs WHERE is_active = 1 GROUP BY product_id) psc2 ON soi2.material_id = psc2.product_id
+           LEFT JOIN (${ACTIVE_STANDARD_COST_SUBQUERY}) psc2 ON soi2.material_id = psc2.item_id
            WHERE soi2.order_id = so.id)
         ), 0) as gross_profit,
         CASE
@@ -111,13 +116,13 @@ class ProfitabilityService {
           THEN ROUND((SUM(so.total_amount) - SUM(
             (SELECT SUM(soi2.quantity * COALESCE(psc2.unit_cost, 0))
              FROM sales_order_items soi2
-             LEFT JOIN (SELECT product_id, SUM(standard_price) as unit_cost FROM standard_costs WHERE is_active = 1 GROUP BY product_id) psc2 ON soi2.material_id = psc2.product_id
+             LEFT JOIN (${ACTIVE_STANDARD_COST_SUBQUERY}) psc2 ON soi2.material_id = psc2.item_id
              WHERE soi2.order_id = so.id)
           )) / SUM(so.total_amount) * 100, 2)
           ELSE 0
         END as gross_margin
       FROM customers c
-      LEFT JOIN sales_orders so ON c.id = so.customer_id AND so.status != 'cancelled'
+      INNER JOIN sales_orders so ON c.id = so.customer_id AND ${EXCLUDED_ORDER_STATUS_SQL}
       WHERE 1=1 ${dateCondition}
       GROUP BY c.id, c.code, c.name
       HAVING total_revenue > 0
@@ -174,17 +179,17 @@ class ProfitabilityService {
         COALESCE(SUM(
           (SELECT SUM(soi2.quantity * COALESCE(psc2.unit_cost, 0))
            FROM sales_order_items soi2
-           LEFT JOIN (SELECT product_id, SUM(standard_price) as unit_cost FROM standard_costs WHERE is_active = 1 GROUP BY product_id) psc2 ON soi2.material_id = psc2.product_id
+           LEFT JOIN (${ACTIVE_STANDARD_COST_SUBQUERY}) psc2 ON soi2.material_id = psc2.item_id
            WHERE soi2.order_id = so.id)
         ), 0) as total_cost,
         COALESCE(SUM(so.total_amount) - SUM(
           (SELECT SUM(soi2.quantity * COALESCE(psc2.unit_cost, 0))
            FROM sales_order_items soi2
-           LEFT JOIN (SELECT product_id, SUM(standard_price) as unit_cost FROM standard_costs WHERE is_active = 1 GROUP BY product_id) psc2 ON soi2.material_id = psc2.product_id
+           LEFT JOIN (${ACTIVE_STANDARD_COST_SUBQUERY}) psc2 ON soi2.material_id = psc2.item_id
            WHERE soi2.order_id = so.id)
         ), 0) as gross_profit
       FROM sales_orders so
-      WHERE so.status != 'cancelled' ${dateCondition}
+      WHERE ${EXCLUDED_ORDER_STATUS_SQL} ${dateCondition}
       GROUP BY period
       ORDER BY period ASC
     `;
@@ -222,11 +227,11 @@ class ProfitabilityService {
         COALESCE(SUM(
           (SELECT SUM(soi2.quantity * COALESCE(psc2.unit_cost, 0))
            FROM sales_order_items soi2
-           LEFT JOIN (SELECT product_id, SUM(standard_price) as unit_cost FROM standard_costs WHERE is_active = 1 GROUP BY product_id) psc2 ON soi2.material_id = psc2.product_id
+           LEFT JOIN (${ACTIVE_STANDARD_COST_SUBQUERY}) psc2 ON soi2.material_id = psc2.item_id
            WHERE soi2.order_id = so.id)
         ), 0) as total_cost
       FROM sales_orders so
-      WHERE so.status != 'cancelled' ${dateCondition}
+      WHERE ${EXCLUDED_ORDER_STATUS_SQL} ${dateCondition}
     `;
 
     try {

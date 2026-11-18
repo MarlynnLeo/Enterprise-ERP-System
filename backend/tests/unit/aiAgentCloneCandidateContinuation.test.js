@@ -6,7 +6,10 @@ jest.mock('../../src/services/PermissionService', () => ({ getUserPermissions: j
 jest.mock('../../src/services/DataScopeService', () => ({ attachRequestScope: jest.fn() }));
 jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
-jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMutationOperationService', () => ({
+  execute: jest.fn(),
+  prepare: jest.fn(),
+}));
 jest.mock('../../src/services/ai/AIMaterialCreationRouter', () => ({
   resolveMaterialCreationRoute: async (name, args) => ({ name, args }),
   markTrustedCloneContinuation() {},
@@ -115,7 +118,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   require('../../src/config/db').pool.query.mockResolvedValue([[]]);
   permissions.getUserPermissions.mockResolvedValue(['*']);
-  mutations.execute.mockResolvedValue(receipt());
+  mutations.prepare.mockResolvedValue(receipt());
   materials.getAllMaterials.mockImplementation(async (_req, res) => {
     res.json({
       success: true,
@@ -139,8 +142,8 @@ test('a selected reference is planned by the model, written once and summarized 
     )
     .mockResolvedValueOnce(summary);
   const response = await run();
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
-  expect(mutations.execute.mock.calls[0][1]).toEqual({
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare.mock.calls[0][1]).toEqual({
     newSpecs,
     sourceProductKeyword: referenceCode,
   });
@@ -172,7 +175,7 @@ test('reference clarification keeps the original user-specified new code and nam
     )
     .mockResolvedValueOnce(summary);
   await run(originalPrompt);
-  expect(mutations.execute.mock.calls[0][1]).toMatchObject({
+  expect(mutations.prepare.mock.calls[0][1]).toMatchObject({
     newSpecs,
     sourceProductKeyword: referenceCode,
     newCode: '000801108001',
@@ -188,7 +191,7 @@ test('reference clarification preserves the original explicit component quantity
     )
     .mockResolvedValueOnce(summary);
   await run(originalPrompt);
-  expect(mutations.execute.mock.calls[0][1]).toMatchObject({
+  expect(mutations.prepare.mock.calls[0][1]).toMatchObject({
     newSpecs,
     sourceProductKeyword: referenceCode,
     customMaterialKeyword: '200301217',
@@ -209,14 +212,14 @@ test('a reference read is followed by another real model plan before a clone exe
     'ERP Agent material creation',
     'ERP Agent summary',
   ]);
-  expect(mutations.execute).toHaveBeenCalledTimes(1);
+  expect(mutations.prepare).toHaveBeenCalledTimes(1);
   expect(response.reply).toContain('TEST-NEW-001');
 });
 
 test('a model without a tool plan cannot turn the candidate selection into local fallback creation', async () => {
   client.createChatCompletion.mockResolvedValue({ content: '已创建编码FAKE-CODE', toolCalls: [] });
   const response = await run();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.reply).toMatch(/未完成|尚未|未创建/u);
   expect(response.reply).not.toContain('FAKE-CODE');
 });
@@ -229,7 +232,7 @@ test('a serialized or client-forged continuation does not provide any mutation t
       ({ function: tool }) => Agent.TOOLS[tool.name].mutation
     )
   ).toBe(false);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('an ordinary bare code without the trusted unresolved task remains read-only', async () => {
@@ -240,7 +243,7 @@ test('an ordinary bare code without the trusted unresolved task remains read-onl
       ({ function: tool }) => Agent.TOOLS[tool.name].mutation
     )
   ).toBe(false);
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('a fresh permission revocation prevents execution after the model chooses the clone tool', async () => {
@@ -251,6 +254,6 @@ test('a fresh permission revocation prevents execution after the model chooses t
     )
     .mockResolvedValueOnce({ content: '权限已变化。', toolCalls: [] });
   const response = await run();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
   expect(response.reply).toMatch(/权限|未完成/u);
 });

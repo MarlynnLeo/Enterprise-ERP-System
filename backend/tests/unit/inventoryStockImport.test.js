@@ -5,7 +5,10 @@ jest.mock('../../src/utils/logger', () => ({
 jest.mock('../../src/utils/codeGenerator', () => ({
   CodeGenerators: { generateAdjustmentCode: jest.fn() },
 }));
-jest.mock('../../src/services/InventoryService', () => ({ updateStock: jest.fn() }));
+jest.mock('../../src/services/InventoryService', () => ({
+  updateStock: jest.fn(),
+  _lockStockLocation: jest.fn(),
+}));
 jest.mock('../../src/services/BusinessTypeService', () => ({}));
 jest.mock('../../src/utils/userHelper', () => ({
   getCurrentUserName: jest.fn().mockResolvedValue('importer'),
@@ -124,6 +127,39 @@ describe('inventory stock import batches', () => {
     currentStock = [{ material_id: 1, location_id: 7, quantity: 100 }];
     await upload([['M1', 'L1', 100]]);
     expect(InventoryService.updateStock).not.toHaveBeenCalled();
+  });
+
+  it('locks (materialId, locationId) in ascending order, passes businessApprovedById, and rejects rows with pending finance postings', async () => {
+    const originalQuery = connection.query;
+    connection.query = jest.fn(async (sql, params) => {
+      if (/FROM inventory_posting_lines\b/.test(sql)) {
+        return [[{ material_id: 2, location_id: 7, posting_no: 'POST-PENDING-02' }]];
+      }
+      return originalQuery(sql, params);
+    });
+
+    const res = await upload([
+      ['M2', 'L1', 50],
+      ['M1', 'L1', 100],
+    ]);
+
+    expect(InventoryService._lockStockLocation.mock.calls.map(([m, l]) => [m, l])).toEqual([
+      [1, 7],
+      [2, 7],
+    ]);
+    expect(InventoryService.updateStock).toHaveBeenCalledTimes(1);
+    expect(InventoryService.updateStock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        materialId: 1,
+        locationId: 7,
+        businessApprovedById: 1,
+        businessApprovedBy: 'importer',
+      }),
+      connection
+    );
+    const payload = res.json.mock.calls[0][0].data;
+    expect(payload.errorCount).toBe(1);
+    expect(payload.errors[0].error).toContain('POST-PENDING-02');
   });
 
   it('documents the optional batch column in the downloadable template', async () => {

@@ -5,6 +5,8 @@ const bomService = require('../bomService');
 const CodeGeneratorService = require('../business/CodeGeneratorService');
 const PurchaseRequisitionService = require('../business/PurchaseRequisitionService');
 const { getRequestActorLabel } = require('../../utils/userUtils');
+const { hasPricePermission } = require('../../utils/desensitizer');
+const { operationError } = require('../../utils/operationIdentity');
 const { logger } = require('../../utils/logger');
 const { releaseTransactionConnection } = require('../../utils/transactionConnection');
 const {
@@ -30,6 +32,25 @@ const {
 
 const fetchBomDetailItems = async (bomId, connection) =>
   (await fetchBomDetails(bomId, connection)).map(lineView);
+
+function resolveContextPermissions(context) {
+  if (Array.isArray(context?.userPermissions)) return context.userPermissions;
+  if (Array.isArray(context?.user?.permissions)) return context.user.permissions;
+  return null;
+}
+
+function hasExplicitPriceInput(args = {}) {
+  return ['price', 'costPrice', 'cost_price'].some(
+    (key) => args[key] !== undefined && args[key] !== null && args[key] !== ''
+  );
+}
+
+function normalizeSpecsText(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toUpperCase();
+}
 
 async function mutateBom(type, args, context, change) {
   const { product, bomId } = await resolveProductWithBom(
@@ -106,24 +127,46 @@ const mutations = {
       reference.specificationReview ||
       buildCloneSpecificationReview(args.newSpecs, sourceMaterial.specs, details);
     const reviewRemark = specificationReview ? `；${specificationReview.message}` : '';
+    const canUpdatePrice = await hasPricePermission(
+      context?.user,
+      'update',
+      resolveContextPermissions(context)
+    );
+    if (hasExplicitPriceInput(args) && !canUpdatePrice) {
+      throw operationError(
+        '当前账号无价格维护权限，禁止设置物料单价或成本价',
+        403,
+        'PRICE_PERMISSION_REQUIRED'
+      );
+    }
     const definition = context.materialDefinition;
     const code = definition?.codePrefix
-      ? args.newCode || await materialCodeService.nextCategoryCode(
-          definition.categoryId, definition.codePrefix, connection
-        )
+      ? args.newCode ||
+        (await materialCodeService.nextCategoryCode(
+          definition.categoryId,
+          definition.codePrefix,
+          connection
+        ))
       : await nextCloneCode(sourceMaterial, connection, args.newCode);
-    const material = await materialService.createMaterial(
-      {
-        ...sourceMaterial,
-        ...(definition?.referenceAttributes || {}),
-        code,
-        name: args.newName || sourceMaterial.name,
-        specs: args.newSpecs,
-        remark: `参照物料 ${sourceMaterial.code} 创建${reviewRemark}`,
-        status: 1,
-      },
-      { connection }
-    );
+    const isSpecChange =
+      normalizeSpecsText(args.newSpecs) !== normalizeSpecsText(sourceMaterial.specs);
+    const shouldResetClonedPrices = !canUpdatePrice || isSpecChange;
+    const clonePayload = {
+      ...sourceMaterial,
+      ...(definition?.referenceAttributes || {}),
+      code,
+      name: args.newName || sourceMaterial.name,
+      specs: args.newSpecs,
+      remark: `参照物料 ${sourceMaterial.code} 创建${reviewRemark}`,
+      status: 1,
+    };
+    if (shouldResetClonedPrices) {
+      if (Object.hasOwn(sourceMaterial, 'price')) clonePayload.price = 0;
+      else delete clonePayload.price;
+      if (Object.hasOwn(sourceMaterial, 'cost_price')) clonePayload.cost_price = 0;
+      else delete clonePayload.cost_price;
+    }
+    const material = await materialService.createMaterial(clonePayload, { connection });
     const [materialUnits] = await connection.query(
       'SELECT id, name FROM units WHERE id = ? AND status = 1 AND deleted_at IS NULL FOR SHARE',
       [material.unit_id]
@@ -163,16 +206,26 @@ const mutations = {
         (reference.bomDependencyReview ? `；${reference.bomDependencyReview.message}` : ''),
       data: {
         newMaterial: {
-          ...materialView(material), unit: materialUnits[0].name, safetyStock: material.safety_stock,
-          materialType: normalizeMaterialType(material.material_type) || material.material_type || null,
+          ...materialView(material),
+          unit: materialUnits[0].name,
+          safetyStock: material.safety_stock,
+          materialType:
+            normalizeMaterialType(material.material_type) || material.material_type || null,
         },
         sourceMaterial: {
           ...materialView(sourceMaterial),
           unit: source.unit_name || '',
-          materialType: normalizeMaterialType(sourceMaterial.material_type) || sourceMaterial.material_type || null,
+          materialType:
+            normalizeMaterialType(sourceMaterial.material_type) ||
+            sourceMaterial.material_type ||
+            null,
         },
         sourceBomId: boms[0].id,
-        referenceMother: { ...materialView(sourceMaterial), unit: source.unit_name || '', autoMatched: reference.autoMatched },
+        referenceMother: {
+          ...materialView(sourceMaterial),
+          unit: source.unit_name || '',
+          autoMatched: reference.autoMatched,
+        },
         bomCloned: true,
         bomCreated: true,
         bomId: savedBom.id,
@@ -200,6 +253,18 @@ const mutations = {
 
   async createMaterial(args, context) {
     const connection = context.connection;
+    const canUpdatePrice = await hasPricePermission(
+      context?.user,
+      'update',
+      resolveContextPermissions(context)
+    );
+    if (hasExplicitPriceInput(args) && !canUpdatePrice) {
+      throw operationError(
+        '当前账号无价格维护权限，禁止设置物料单价或成本价',
+        403,
+        'PRICE_PERMISSION_REQUIRED'
+      );
+    }
     const [units] = await connection.query(
       'SELECT id, name FROM units WHERE name = ? AND status = 1 AND deleted_at IS NULL',
       [args.unitName || '个']
@@ -211,6 +276,11 @@ const mutations = {
     );
     if (duplicates.length) invalid(`同名同规格物料【${duplicates[0].code}】已存在`);
     const definition = context.materialDefinition;
+    const inheritedAttributes = { ...(definition?.referenceAttributes || {}) };
+    if (!canUpdatePrice) {
+      delete inheritedAttributes.price;
+      delete inheritedAttributes.cost_price;
+    }
     const code =
       args.code ||
       (definition?.codePrefix
@@ -222,7 +292,7 @@ const mutations = {
         : await CodeGeneratorService.nextCode('material', connection));
     const material = await materialService.createMaterial(
       {
-        ...(definition?.referenceAttributes || {}),
+        ...inheritedAttributes,
         code,
         name: args.name,
         specs: args.specs,
@@ -253,7 +323,8 @@ const mutations = {
         unit: units[0].name,
         safetyStock: material.safety_stock,
         status: 1,
-        materialType: normalizeMaterialType(material.material_type) || material.material_type || null,
+        materialType:
+          normalizeMaterialType(material.material_type) || material.material_type || null,
         bomCreated: false,
         ...(definition?.presentation
           ? {

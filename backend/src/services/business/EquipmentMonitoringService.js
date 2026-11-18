@@ -321,7 +321,7 @@ class EquipmentMonitoringService extends BaseService {
       const offset = (Math.max(1, parseInt(page, 10) || 1) - 1) * safePageSize;
       const [rows] = await connection.execute(
         `
-        SELECT ea.*, e.equipment_name, e.equipment_code, ep.parameter_name
+        SELECT ea.*, e.name AS equipment_name, e.code AS equipment_code, ep.parameter_name
         FROM equipment_alarms ea
         JOIN equipment e ON ea.equipment_id = e.id
         LEFT JOIN equipment_parameters ep ON ea.parameter_id = ep.id

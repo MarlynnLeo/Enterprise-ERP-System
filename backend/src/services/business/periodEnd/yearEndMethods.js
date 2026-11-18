@@ -7,6 +7,21 @@ const runtime = require('./runtime');
 const { logger, db, financeModel, DOCUMENT_TYPE_MAPPING, accountingConfig, resolveActorUserId } =
   runtime;
 const BusinessError = require('../../../utils/BusinessError');
+const { pickLineMetadata } = require('../../finance/voucherLineMetadata');
+
+const yearEndDimensions = [
+  'department_id',
+  'cost_center_id',
+  'customer_id',
+  'supplier_id',
+  'employee_id',
+  'employee_source',
+  'project_id',
+  'project_name',
+  'invoice_number',
+  'settlement_method',
+];
+const yearEndDimensionColumns = yearEndDimensions.map((field) => `gei.${field}`).join(', ');
 
 function parseFiscalYear(value) {
   const text = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
@@ -88,22 +103,7 @@ module.exports = {
         throw new BusinessError(`${year}年度已执行过年度结转`);
       }
 
-      // 4. 获取本年利润科目余额
-      const profitAccountId = await this.getCurrentYearProfitAccountId(connection);
-      const [profitBalance] = await connection.execute(
-        `
-          SELECT COALESCE(SUM(gei.credit_amount - gei.debit_amount), 0) as balance
-          FROM gl_entry_items gei
-          JOIN gl_entries ge ON gei.entry_id = ge.id
-          JOIN gl_periods p ON ge.period_id = p.id
-          WHERE gei.account_id = ? AND p.fiscal_year = ? AND ge.is_posted = true
-        `,
-        [profitAccountId, year]
-      );
-
-      const netProfit = parseFloat(profitBalance[0].balance) || 0;
-
-      // 5. 获取最后一个期间ID用于记录分录
+      // 4. 获取最后一个期间ID用于确定结转截止日与记录分录
       const [lastPeriod] = await connection.execute(
         'SELECT id, end_date FROM gl_periods WHERE fiscal_year = ? ORDER BY end_date DESC LIMIT 1',
         [year]
@@ -114,24 +114,86 @@ module.exports = {
       }
 
       const periodId = lastPeriod[0].id;
+      const yearEndDate = this.toDateString
+        ? this.toDateString(lastPeriod[0].end_date) || `${year}-12-31`
+        : `${year}-12-31`;
       const [laterClosedPeriods] = await connection.execute(
-        'SELECT COUNT(*) as count FROM gl_periods WHERE start_date > ? AND is_closed = true',
+        'SELECT COUNT(*) as count FROM gl_periods WHERE start_date > ? AND (is_closed = true OR COALESCE(is_locked, 0) = 1)',
         [lastPeriod[0].end_date]
       );
 
       if ((parseInt(laterClosedPeriods[0].count, 10) || 0) > 0) {
-        throw new BusinessError('存在已关闭的后续会计期间，不能再执行上一年度结转');
+        throw new BusinessError('存在已关闭或锁定的后续会计期间，不能再执行上一年度结转');
       }
 
-      // 6. 创建年度结转分录
-      const entryNumber = await this.generateYearEndEntryNumber(year);
+      // 5. 获取本年利润科目期初余额与按辅助核算维度分组的累计未结转余额
+      const profitAccountId = await this.getCurrentYearProfitAccountId(connection);
+      const [profitAccountRows] = await connection.execute(
+        `SELECT COALESCE(opening_credit, 0) - COALESCE(opening_debit, 0) AS opening_balance,
+                opening_balance_date
+           FROM gl_accounts
+          WHERE id = ?
+          FOR UPDATE`,
+        [profitAccountId]
+      );
+      const openingDateRaw = profitAccountRows[0]?.opening_balance_date;
+      const openingDateStr = openingDateRaw
+        ? String(
+            openingDateRaw instanceof Date
+              ? openingDateRaw.toISOString().slice(0, 10)
+              : openingDateRaw
+          ).slice(0, 10)
+        : null;
+      const openingCreditBalance =
+        !openingDateStr || openingDateStr <= yearEndDate
+          ? Math.round((parseFloat(profitAccountRows[0]?.opening_balance) || 0) * 100) / 100
+          : 0;
+
+      const [profitDimensionRows] = await connection.execute(
+        `SELECT ${yearEndDimensionColumns},
+                COALESCE(SUM(gei.credit_amount - gei.debit_amount), 0) AS balance
+           FROM gl_entry_items gei
+           JOIN gl_entries ge ON gei.entry_id = ge.id
+          WHERE gei.account_id = ?
+            AND ge.entry_date <= ?
+            AND ge.is_posted = true
+          GROUP BY ${yearEndDimensionColumns}
+         HAVING ABS(balance) >= 0.01`,
+        [profitAccountId, lastPeriod[0].end_date]
+      );
+
+      const profitBuckets = new Map();
+      const addBucketCents = (metadataObj, cents) => {
+        if (!cents) return;
+        const metadata = pickLineMetadata(metadataObj || {});
+        const key = JSON.stringify(yearEndDimensions.map((field) => metadata[field] ?? null));
+        const bucket = profitBuckets.get(key) || { metadata, cents: 0 };
+        bucket.cents += cents;
+        profitBuckets.set(key, bucket);
+      };
+
+      if (Math.round(openingCreditBalance * 100) !== 0) {
+        addBucketCents({}, Math.round(openingCreditBalance * 100));
+      }
+      for (const row of profitDimensionRows) {
+        addBucketCents(row, Math.round((parseFloat(row.balance) || 0) * 100));
+      }
+
+      let totalProfitCents = 0;
+      for (const bucket of profitBuckets.values()) {
+        totalProfitCents += bucket.cents;
+      }
+      const netProfit = totalProfitCents / 100;
+
+      // 6. 创建年度结转分录（在当前事务连接内安全生成凭证号）
+      const entryNumber = await this.generateYearEndEntryNumber(year, connection);
       const retainedEarningsAccountId = await this.getRetainedEarningsAccountId(connection);
 
       const yearActorId = await resolveActorUserId(connection, transferred_by);
       const entryData = {
         entry_number: entryNumber,
-        entry_date: `${year}-12-31`,
-        posting_date: `${year}-12-31`,
+        entry_date: yearEndDate,
+        posting_date: yearEndDate,
         document_type: DOCUMENT_TYPE_MAPPING.YEAR_END_TRANSFER,
         document_number: `YE-${year}`,
         period_id: periodId,
@@ -143,42 +205,49 @@ module.exports = {
       };
 
       const entryItems = [];
-
-      if (Math.abs(netProfit) >= 0.01) {
-        if (netProfit > 0) {
-          // 盈利：借记本年利润，贷记未分配利润
+      for (const { metadata, cents } of profitBuckets.values()) {
+        if (!cents) continue;
+        const absAmount = Math.abs(cents) / 100;
+        if (cents > 0) {
+          // 盈利维度：借记本年利润，贷记未分配利润
           entryItems.push(
             {
+              ...metadata,
               account_id: profitAccountId,
-              debit_amount: netProfit,
+              debit_amount: absAmount,
               credit_amount: 0,
               description: `${year}年度结转本年利润`,
             },
             {
+              ...metadata,
               account_id: retainedEarningsAccountId,
               debit_amount: 0,
-              credit_amount: netProfit,
+              credit_amount: absAmount,
               description: `${year}年度转入未分配利润`,
             }
           );
         } else {
-          // 亏损：借记未分配利润，贷记本年利润
+          // 亏损维度：借记未分配利润，贷记本年利润
           entryItems.push(
             {
+              ...metadata,
               account_id: retainedEarningsAccountId,
-              debit_amount: Math.abs(netProfit),
+              debit_amount: absAmount,
               credit_amount: 0,
               description: `${year}年度转入未分配利润（亏损）`,
             },
             {
+              ...metadata,
               account_id: profitAccountId,
               debit_amount: 0,
-              credit_amount: Math.abs(netProfit),
+              credit_amount: absAmount,
               description: `${year}年度结转本年利润（亏损）`,
             }
           );
         }
+      }
 
+      if (entryItems.length > 0) {
         await financeModel.createEntry(entryData, entryItems, connection);
         await this.calculatePeriodEndBalances(connection, periodId, {
           end_date: lastPeriod[0].end_date,
@@ -281,16 +350,26 @@ module.exports = {
         };
       }
       const profitAccountId = profitAccounts[0].id;
-
+      const endOfYearDate =
+        periods.length > 0 ? periods[periods.length - 1].end_date : `${year}-12-31`;
       const [profitBalance] = await db.pool.execute(
-        `
-          SELECT COALESCE(SUM(gei.credit_amount - gei.debit_amount), 0) as balance
-          FROM gl_entry_items gei
-          JOIN gl_entries ge ON gei.entry_id = ge.id
-          JOIN gl_periods p ON ge.period_id = p.id
-          WHERE gei.account_id = ? AND p.fiscal_year = ? AND ge.is_posted = true
-        `,
-        [profitAccountId, year]
+        `SELECT (
+           SELECT CASE
+             WHEN ga.opening_balance_date IS NULL OR ga.opening_balance_date <= ?
+               THEN COALESCE(ga.opening_credit, 0) - COALESCE(ga.opening_debit, 0)
+             ELSE 0
+           END
+           FROM gl_accounts ga
+           WHERE ga.id = ?
+         ) + COALESCE((
+           SELECT SUM(gei.credit_amount - gei.debit_amount)
+             FROM gl_entry_items gei
+             JOIN gl_entries ge ON gei.entry_id = ge.id
+            WHERE gei.account_id = ?
+              AND ge.entry_date <= ?
+              AND ge.is_posted = true
+         ), 0) AS balance`,
+        [endOfYearDate, profitAccountId, profitAccountId, endOfYearDate]
       );
 
       return {

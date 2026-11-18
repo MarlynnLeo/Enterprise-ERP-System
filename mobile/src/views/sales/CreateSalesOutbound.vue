@@ -19,7 +19,18 @@
             <div class="item-title">{{ item.productName || item.materialName || item.productCode || item.materialCode || '未命名物料' }}</div>
             <div class="item-subtitle">{{ item.productCode || item.materialCode || '-' }}</div>
             <Field v-model="item.quantity" label="出库数量" type="number" input-align="right" />
-            <Field v-model="item.unitPrice" label="单价" type="number" input-align="right" />
+            <Field
+              v-if="canViewPrice && canUpdatePrice"
+              v-model="item.unitPrice"
+              label="单价"
+              type="number"
+              input-align="right"
+            />
+            <Cell
+              v-else-if="canViewPrice"
+              title="单价"
+              :value="formatMaskedPrice(item.unitPrice, true)"
+            />
           </div>
         </div>
         <Empty v-else description="请选择销售订单后带出明细" />
@@ -50,21 +61,43 @@
 </template>
 
 <script setup>
-import { getBusinessDate } from '@/utils/format'
-
   import { computed, onMounted, reactive, ref } from 'vue'
   import { useRouter } from 'vue-router'
   import { Button, Cell, CellGroup, Empty, Field, NavBar, Popup, Search, showToast } from 'vant'
   import { salesApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
   import { extractApiData, extractApiList } from '@/utils/apiHelper'
+  import { getBusinessDate } from '@/utils/format'
+  import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { createIdempotencyKey } from '@/utils/idempotency'
+  import {
+    canUpdateSalesPrices,
+    canViewSalesPrices,
+    formatMaskedPrice,
+    isMaskedPriceValue
+  } from '@/utils/priceVisibility'
+
+  const tryGetAuthStore = () => {
+    try {
+      return useAuthStore()
+    } catch {
+      return null
+    }
+  }
 
   const router = useRouter()
+  const authStore = tryGetAuthStore()
+  const canViewPrice = computed(() => canViewSalesPrices(authStore))
+  const canUpdatePrice = computed(() => canUpdateSalesPrices(authStore))
   const submitting = ref(false)
   const showOrderPicker = ref(false)
   const orderKeyword = ref('')
   const orders = ref([])
   const selectedOrder = ref(null)
   const items = ref([])
+  let submittedPayload = ''
+  let outboundIdempotencyKey = ''
+  const nonOutboundStatuses = new Set(['draft', 'pending', 'cancelled', 'closed', 'completed', 'rejected'])
 
   // 纯 camel，后端 salesOutboundMap.fromApi
   const form = reactive({
@@ -82,6 +115,7 @@ import { getBusinessDate } from '@/utils/format'
     return sourceItems
       .map((item) => {
         const productId = item.productId || item.materialId
+        const rawUnitPrice = item.unitPrice ?? item.price ?? ''
         return {
           productId,
           materialId: productId,
@@ -90,7 +124,7 @@ import { getBusinessDate } from '@/utils/format'
           materialName: item.materialName || item.productName,
           materialCode: item.materialCode || item.productCode,
           quantity: item.remainingQuantity || item.unshippedQuantity || item.quantity || 0,
-          unitPrice: item.unitPrice || item.price || 0,
+          unitPrice: isMaskedPriceValue(rawUnitPrice) ? '***' : rawUnitPrice,
           sourceOrderId: order.id,
           sourceOrderNo: order.orderNo || order.code
         }
@@ -99,12 +133,19 @@ import { getBusinessDate } from '@/utils/format'
   }
 
   const fetchOrders = async () => {
-    const response = await salesApi.getSalesOrders({
-      search: orderKeyword.value || undefined,
-      page: 1,
-      pageSize: 50
-    })
-    orders.value = extractApiList(response)
+    try {
+      const response = await salesApi.getSalesOrders({
+        search: orderKeyword.value || undefined,
+        page: 1,
+        pageSize: 50
+      })
+      orders.value = extractApiList(response).filter(
+        (order) => !order?.status || !nonOutboundStatuses.has(order.status)
+      )
+    } catch (error) {
+      console.error('加载销售订单失败', error)
+      showToast(getApiErrorMessage(error, '加载销售订单失败'))
+    }
   }
 
   const pickOrder = async (order) => {
@@ -122,36 +163,53 @@ import { getBusinessDate } from '@/utils/format'
   }
 
   const handleSubmit = async () => {
+    if (submitting.value) return
     if (!selectedOrder.value) return showToast('请选择关联订单')
     const validItems = items.value
       .filter((item) => Number(item.quantity) > 0 && item.productId)
-      .map((item) => ({
-        productId: item.productId,
-        materialId: item.materialId,
-        quantity: Number(item.quantity),
-        unitPrice:
-          item.unitPrice === null || item.unitPrice === undefined || item.unitPrice === ''
-            ? null
-            : Number(item.unitPrice),
-        sourceOrderId: item.sourceOrderId,
-        sourceOrderNo: item.sourceOrderNo
-      }))
+      .map((item) => {
+        const itemPayload = {
+          productId: item.productId,
+          materialId: item.materialId,
+          quantity: Number(item.quantity),
+          sourceOrderId: item.sourceOrderId,
+          sourceOrderNo: item.sourceOrderNo
+        }
+        if (
+          canUpdatePrice.value &&
+          !isMaskedPriceValue(item.unitPrice) &&
+          item.unitPrice !== null &&
+          item.unitPrice !== undefined &&
+          item.unitPrice !== '' &&
+          Number.isFinite(Number(item.unitPrice))
+        ) {
+          itemPayload.unitPrice = Number(item.unitPrice)
+        }
+        return itemPayload
+      })
     if (validItems.length === 0) return showToast('请填写出库明细')
 
     submitting.value = true
     try {
-      const response = await salesApi.createSalesOutbound({
+      const payload = {
         orderId: selectedOrder.value.id,
         deliveryDate: form.deliveryDate,
         status: 'draft',
         remarks: form.remarks,
         items: validItems
-      })
+      }
+      const fingerprint = JSON.stringify(payload)
+      if (fingerprint !== submittedPayload) {
+        submittedPayload = fingerprint
+        outboundIdempotencyKey = createIdempotencyKey('sales-outbound')
+      }
+      const response = await salesApi.createSalesOutbound(payload, outboundIdempotencyKey)
       const data = extractApiData(response, {})
       showToast({ type: 'success', message: '销售出库单已创建' })
       router.replace(data.id ? `/sales/outbound/${data.id}` : '/sales/outbound')
     } catch (error) {
       console.error('创建销售出库失败', error)
+      showToast(getApiErrorMessage(error, '创建销售出库失败'))
     } finally {
       submitting.value = false
     }

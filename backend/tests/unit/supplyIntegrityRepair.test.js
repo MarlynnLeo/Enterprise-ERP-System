@@ -285,7 +285,13 @@ function ecnFixture(items = [change()], options = {}) {
     if (inTransaction) throw new Error('Pool query escaped the active transaction');
     return conn.query(...args);
   } };
-  const service = load('src/services/BomExplosionService.js', { '../config/db': { pool }, '../utils/logger': { logger } });
+  const service = load('src/services/BomExplosionService.js', {
+    'decimal.js': require('decimal.js'),
+    '../config/db': { pool },
+    '../utils/logger': { logger },
+    '../utils/precision': require('../../src/utils/precision'),
+    '../utils/money': require('../../src/utils/money'),
+  });
   const draftInheritance = load('src/utils/bomDraftInheritance.js', {
     '../services/BomExplosionService': service,
     './operationIdentity': require('../../src/utils/operationIdentity'),
@@ -314,6 +320,15 @@ function ecnFixture(items = [change()], options = {}) {
     '../../utils/logger': { logger }, '../../utils/safePagination': {}, '../../utils/fieldMap': fieldMap,
     '../../services/business/ExchangeRateService': {}, '../../services/BomExplosionService': service,
     '../../services/business/hr/performanceInput': require('../../src/services/business/hr/performanceInput'),
+    '../../services/PermissionService': {
+      getUserPermissions: async () => [
+        'basedata:ecn:update',
+        'basedata:boms:update',
+        'basedata:materials:update',
+      ],
+    },
+    '../../utils/desensitizer': { hasPricePermission: () => true },
+    '../../services/business/WorkflowService': {},
   });
   async function implement() {
     const response = {};

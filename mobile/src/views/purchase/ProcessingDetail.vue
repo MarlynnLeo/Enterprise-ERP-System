@@ -17,9 +17,9 @@
 
       <CellGroup inset title="基本信息">
         <Cell title="加工日期" :value="dateText(processing.processingDate)" />
-        <Cell title="预计交付" :value="dateText(processing.expectedDeliveryDate || processing.expectedDeliveryDate || processing.expectedDate)" />
-        <Cell title="联系人" :value="processing.contact_person || '-'" />
-        <Cell title="联系电话" :value="processing.contact_phone || '-'" />
+        <Cell title="预计交付" :value="dateText(processing.expectedDeliveryDate || processing.expectedDate)" />
+        <Cell title="联系人" :value="processing.contactPerson || '-'" />
+        <Cell title="联系电话" :value="processing.contactPhone || '-'" />
         <Cell title="备注" :label="processing.remarks || '-'" />
       </CellGroup>
 
@@ -50,7 +50,14 @@
       </CellGroup>
 
       <div v-if="nextAction" class="submit-area">
-        <Button type="primary" block round :loading="submitting" @click="handleNextStatus">
+        <Button
+          v-permission="'purchase:processing:update'"
+          type="primary"
+          block
+          round
+          :loading="submitting"
+          @click="handleNextStatus"
+        >
           {{ nextAction.label }}
         </Button>
       </div>
@@ -101,9 +108,10 @@
   }
 
   const handleNextStatus = async () => {
-    if (!nextAction.value) return
+    if (submitting.value || !nextAction.value) return
     try {
       await showConfirmDialog({ title: nextAction.value.label, message: '确认执行该操作？' })
+      if (submitting.value || !nextAction.value) return
       submitting.value = true
       await purchaseApi.updateProcessingStatus(route.params.id, nextAction.value.status)
       showToast({ type: 'success', message: '状态已更新' })

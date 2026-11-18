@@ -9,39 +9,58 @@ const { ResponseHandler } = require('../../../utils/responseHandler');
 const { logger } = require('../../../utils/logger');
 
 const { SALES_STATUS_KEYS } = require('../../../constants/systemConstants');
+const ScopeGuard = require('../../../authorization/ScopeGuard');
 
 const { getConnection } = require('./salesShared');
 
 exports.getSalesStatistics = async (req, res) => {
   const connection = await getConnection();
   try {
+    const orderScope = await ScopeGuard.applyListScope(req, 'sales_order', {
+      tableAlias: 'so',
+      ownerAlias: 'sales_stats_order_owner_scope',
+      accessMode: 'read',
+    });
+    const returnScope = await ScopeGuard.applyListScope(req, 'sales_return', {
+      tableAlias: 'sr',
+      ownerAlias: 'sales_stats_return_owner_scope',
+      accessMode: 'read',
+    });
+
     // 1. 获取销售订单总体统计
-    const [orderStats] = await connection.query(`
+    const [orderStats] = await connection.query(
+      `
       SELECT
         COUNT(*) as total_orders,
-        COUNT(CASE WHEN status IN ('${SALES_STATUS_KEYS.DRAFT}', '${SALES_STATUS_KEYS.PENDING}', 'confirmed', 'in_production', 'in_procurement') THEN 1 END) as pending_orders,
-        COUNT(CASE WHEN status IN ('${SALES_STATUS_KEYS.COMPLETED}', 'shipped', 'delivered') THEN 1 END) as completed_orders,
-        COALESCE(SUM(total_amount), 0) as total_sales_amount,
-        COALESCE(AVG(total_amount), 0) as avg_order_amount
-      FROM sales_orders
-      WHERE deleted_at IS NULL AND (status IS NULL OR status != 'cancelled')
-    `);
+        COUNT(CASE WHEN so.status IN ('${SALES_STATUS_KEYS.DRAFT}', '${SALES_STATUS_KEYS.PENDING}', 'confirmed', 'in_production', 'in_procurement') THEN 1 END) as pending_orders,
+        COUNT(CASE WHEN so.status IN ('${SALES_STATUS_KEYS.COMPLETED}', 'shipped', 'delivered') THEN 1 END) as completed_orders,
+        COALESCE(SUM(so.total_amount), 0) as total_sales_amount,
+        COALESCE(AVG(so.total_amount), 0) as avg_order_amount
+      FROM sales_orders so
+      ${orderScope.join}
+      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}
+    `,
+      orderScope.params
+    );
 
     // 2. 获取当月销售统计
     const [monthlyStats] = await connection.query(
       `
       SELECT
         COUNT(*) as monthly_orders,
-        COALESCE(SUM(total_amount), 0) as monthly_sales,
-        COUNT(CASE WHEN status IN ('${SALES_STATUS_KEYS.COMPLETED}', 'shipped', 'delivered') THEN 1 END) as monthly_completed
-      FROM sales_orders
-      WHERE deleted_at IS NULL
-        AND (status IS NULL OR status != 'cancelled')
-        AND DATE_FORMAT(created_at, '%Y-%m') = DATE_FORMAT(NOW(), '%Y-%m')
-    `
+        COALESCE(SUM(so.total_amount), 0) as monthly_sales,
+        COUNT(CASE WHEN so.status IN ('${SALES_STATUS_KEYS.COMPLETED}', 'shipped', 'delivered') THEN 1 END) as monthly_completed
+      FROM sales_orders so
+      ${orderScope.join}
+      WHERE so.deleted_at IS NULL
+        AND (so.status IS NULL OR so.status != 'cancelled')
+        AND DATE_FORMAT(so.created_at, '%Y-%m') = DATE_FORMAT(NOW(), '%Y-%m')
+        ${orderScope.where}
+    `,
+      orderScope.params
     );
 
-    // 3. 获取销售退货统计
+    // 3. 获取销售退货统计（订单明细按 order_id + material_id 预聚合，消除多行同物料 JOIN 金额翻倍）
     const [returnStats] = await connection.query(
       `
       SELECT
@@ -55,49 +74,69 @@ exports.getSalesStatistics = async (req, res) => {
         ), 0) as returns_amount
       FROM sales_returns sr
       LEFT JOIN sales_return_items sri ON sri.return_id = sr.id
-      LEFT JOIN sales_order_items soi ON soi.order_id = sr.order_id AND soi.material_id = sri.product_id
+      LEFT JOIN (
+        SELECT
+          order_id,
+          material_id,
+          CASE
+            WHEN SUM(quantity) > 0 THEN SUM(COALESCE(amount, quantity * unit_price)) / SUM(quantity)
+            ELSE MAX(unit_price)
+          END AS unit_price
+        FROM sales_order_items
+        GROUP BY order_id, material_id
+      ) soi ON soi.order_id = sr.order_id AND soi.material_id = sri.product_id
       LEFT JOIN materials m ON m.id = sri.product_id
-      WHERE sr.deleted_at IS NULL
+      ${returnScope.join}
+      WHERE sr.deleted_at IS NULL ${returnScope.where}
     `,
-      [SALES_STATUS_KEYS.COMPLETED, SALES_STATUS_KEYS.COMPLETED]
+      [SALES_STATUS_KEYS.COMPLETED, SALES_STATUS_KEYS.COMPLETED, ...returnScope.params]
     );
 
-    // 4. 获取应收账款统计
+    // 4. 获取应收账款统计（汇总有效发票 paid_amount 与未结清 balance_amount，排除已取消发票）
     const [receivableStats] = await connection.query(`
       SELECT
-        SUM(CASE WHEN status = 'paid' THEN balance_amount ELSE 0 END) as collected_amount,
-        SUM(CASE WHEN status != 'paid' THEN balance_amount ELSE 0 END) as pending_amount
+        COALESCE(SUM(paid_amount), 0) as collected_amount,
+        COALESCE(SUM(CASE WHEN status != 'paid' THEN balance_amount ELSE 0 END), 0) as pending_amount
       FROM ar_invoices
+      WHERE status IS NULL OR status != 'cancelled'
     `);
 
     // 5. 获取Top5客户销售排名
-    const [topCustomers] = await connection.query(`
+    const [topCustomers] = await connection.query(
+      `
       SELECT
         COALESCE(c.name, CONCAT('客户#', so.customer_id), '未知客户') as name,
         COALESCE(SUM(so.total_amount), 0) as sales
       FROM sales_orders so
       LEFT JOIN customers c ON so.customer_id = c.id
-      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled')
+      ${orderScope.join}
+      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}
       GROUP BY so.customer_id, c.name
       HAVING sales > 0
       ORDER BY sales DESC
       LIMIT 5
-    `);
+    `,
+      orderScope.params
+    );
 
     // 6. 获取Top5产品销售排名（通过订单明细）
-    const [topProducts] = await connection.query(`
+    const [topProducts] = await connection.query(
+      `
       SELECT
         COALESCE(m.name, soi.product_code, '未知产品') as name,
         COALESCE(SUM(COALESCE(soi.amount, soi.quantity * soi.unit_price, 0)), 0) as sales
       FROM sales_order_items soi
       LEFT JOIN materials m ON soi.material_id = m.id
-      LEFT JOIN sales_orders so ON soi.order_id = so.id
-      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled')
+      INNER JOIN sales_orders so ON soi.order_id = so.id
+      ${orderScope.join}
+      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}
       GROUP BY soi.material_id, m.name, soi.product_code
       HAVING sales > 0
       ORDER BY sales DESC
       LIMIT 5
-    `);
+    `,
+      orderScope.params
+    );
 
     // 格式化返回数据
     const stats = orderStats[0] || {};
@@ -154,26 +193,37 @@ exports.getSalesStatistics = async (req, res) => {
 exports.getSalesTrend = async (req, res) => {
   const connection = await getConnection();
   try {
-    // 获取最近12个月的数据
-    const [trendData] = await connection.query(`
-      SELECT
-        DATE_FORMAT(created_at, '%Y-%m') as month,
-        COUNT(*) as order_count,
-        COALESCE(SUM(total_amount), 0) as sales_amount
-      FROM sales_orders
-      WHERE deleted_at IS NULL
-        AND (status IS NULL OR status != 'cancelled')
-        AND created_at >= DATE_SUB(NOW(), INTERVAL 12 MONTH)
-      GROUP BY DATE_FORMAT(created_at, '%Y-%m')
-      ORDER BY month ASC
-    `);
+    const orderScope = await ScopeGuard.applyListScope(req, 'sales_order', {
+      tableAlias: 'so',
+      ownerAlias: 'sales_trend_order_owner_scope',
+      accessMode: 'read',
+    });
 
-    // 生成最近12个月的月份列表
+    // 获取最近12个月的数据
+    const [trendData] = await connection.query(
+      `
+      SELECT
+        DATE_FORMAT(so.created_at, '%Y-%m') as month,
+        COUNT(*) as order_count,
+        COALESCE(SUM(so.total_amount), 0) as sales_amount
+      FROM sales_orders so
+      ${orderScope.join}
+      WHERE so.deleted_at IS NULL
+        AND (so.status IS NULL OR so.status != 'cancelled')
+        AND so.created_at >= DATE_SUB(NOW(), INTERVAL 12 MONTH)
+        ${orderScope.where}
+      GROUP BY DATE_FORMAT(so.created_at, '%Y-%m')
+      ORDER BY month ASC
+    `,
+      orderScope.params
+    );
+
+    // 生成最近12个月的月份列表（使用本地年月格式，避免 UTC 转换在月初产生跨月偏移）
     const months = [];
     const now = new Date();
     for (let i = 11; i >= 0; i--) {
       const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const monthStr = date.toISOString().slice(0, 7); // YYYY-MM格式
+      const monthStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
       months.push(monthStr);
     }
 

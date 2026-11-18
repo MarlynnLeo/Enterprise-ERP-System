@@ -366,4 +366,19 @@ describe('auditLogInterceptor', () => {
       );
     }
   );
+
+  it('prefers validated req.traceId over untrusted request headers', () => {
+    AuditLogService.log.mockClear();
+    const req = createReq({
+      traceId: 'trace-safe-001',
+      requestId: 'legacy-req-id',
+      headers: { 'x-request-id': 'header-req-id' },
+    });
+    const res = createRes(200);
+    auditLogInterceptor(req, res, jest.fn());
+    res.emit('finish');
+    expect(AuditLogService.log).toHaveBeenCalledWith(
+      expect.objectContaining({ request_id: 'trace-safe-001' })
+    );
+  });
 });

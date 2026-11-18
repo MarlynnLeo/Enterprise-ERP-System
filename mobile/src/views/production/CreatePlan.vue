@@ -122,7 +122,7 @@
                   <span class="material-code">{{ material.code }}</span>
                 </div>
                 <div class="material-quantity">
-                  需求: {{ material.required_quantity }} {{ material.unit }}
+                  需求: {{ material.requiredQuantity }} {{ material.unit }}
                 </div>
               </div>
             </div>
@@ -212,16 +212,19 @@
   import { productionApi, baseDataApi } from '@/api'
   import { extractApiData, extractApiList } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { createIdempotencyKey } from '@/utils/idempotency'
 
   const router = useRouter()
   const formRef = ref()
+  let submittedPlanFingerprint = ''
+  let planIdempotencyKey = ''
 
   // 表单数据
   const planForm = reactive({
     code: '',
     name: '',
-    start_date: '',
-    end_date: '',
+    startDate: '',
+    endDate: '',
     productId: '',
     quantity: '',
     remark: ''
@@ -377,6 +380,8 @@
 
   // 提交表单
   const submitForm = async () => {
+    if (submitting.value) return
+    submitting.value = true
     try {
       await formRef.value?.validate()
 
@@ -393,20 +398,26 @@
         }
       }
 
-      submitting.value = true
       showLoadingToast({ message: '保存中...', forbidClick: true })
 
       const formData = {
         code: planForm.code,
         name: planForm.name,
-        start_date: planForm.startDate,
-        end_date: planForm.endDate,
+        startDate: planForm.startDate,
+        endDate: planForm.endDate,
         productId: planForm.productId,
-        quantity: parseInt(planForm.quantity),
+        quantity: parseInt(planForm.quantity, 10),
         remark: planForm.remark
       }
+      const fingerprint = JSON.stringify(formData)
+      if (fingerprint !== submittedPlanFingerprint || !planIdempotencyKey) {
+        submittedPlanFingerprint = fingerprint
+        planIdempotencyKey = createIdempotencyKey('production-plan')
+      }
 
-      await productionApi.createProductionPlan(formData)
+      await productionApi.createProductionPlan(formData, planIdempotencyKey)
+      submittedPlanFingerprint = ''
+      planIdempotencyKey = ''
 
       closeToast()
       showToast('生产计划创建成功')
@@ -415,6 +426,14 @@
       router.back()
     } catch (error) {
       closeToast()
+      if (Array.isArray(error)) return
+      const body = error?.response?.data || {}
+      const committed = body.data?.transactionCommitted ?? body.transactionCommitted
+      const code = body.errorCode || body.code || error?.code
+      if (committed === false && code !== 'IDEMPOTENCY_CONFLICT') {
+        submittedPlanFingerprint = ''
+        planIdempotencyKey = ''
+      }
       console.error('创建生产计划失败:', error)
       showToast(getApiErrorMessage(error, '创建生产计划失败'))
     } finally {

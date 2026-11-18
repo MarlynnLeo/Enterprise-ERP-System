@@ -208,13 +208,28 @@ module.exports = {
         order.quantity
       );
 
-      const totalActualCost = materialCost.totalCost + laborCost.totalCost + overheadCost.totalCost;
+      const totalActualCost = Precision.sumRound2(
+        materialCost.totalCost,
+        laborCost.totalCost,
+        overheadCost.totalCost
+      );
 
       if (!Number.isFinite(totalActualCost) || totalActualCost <= 0) {
         throw new Error(
           `生产任务 ${order.code || productionOrderId} 实际成本为0或无效，不能完成成本核算和成品入库`
         );
       }
+
+      // 对齐 calculateTaskActualCost：将料、工、费舍入到分，并将 0.01 元尾差归集到最大分项，杜绝分位精度报错
+      const roundedCostItems = [
+        { name: 'material', amount: Precision.round2(materialCost.totalCost) },
+        { name: 'labor', amount: Precision.round2(laborCost.totalCost) },
+        { name: 'overhead', amount: Precision.round2(overheadCost.totalCost) },
+      ];
+      Precision.adjustTail(roundedCostItems, totalActualCost, 'amount');
+      const settledMaterialCost = roundedCostItems[0].amount;
+      const settledLaborCost = roundedCostItems[1].amount;
+      const settledOverheadCost = roundedCostItems[2].amount;
 
       // 保存实际成本记录
 
@@ -238,9 +253,9 @@ module.exports = {
           productionOrderId,
           order.product_id,
           order.quantity,
-          materialCost.totalCost,
-          laborCost.totalCost,
-          overheadCost.totalCost,
+          settledMaterialCost,
+          settledLaborCost,
+          settledOverheadCost,
           totalActualCost,
           await resolveActorUserId(connection),
         ]
@@ -252,9 +267,9 @@ module.exports = {
            WHERE id = ? AND deleted_at IS NULL`,
         [
           totalActualCost,
-          materialCost.totalCost,
-          laborCost.totalCost,
-          overheadCost.totalCost,
+          settledMaterialCost,
+          settledLaborCost,
+          settledOverheadCost,
           productionOrderId,
         ]
       );
@@ -376,10 +391,10 @@ module.exports = {
           const standardOverheadCost = stdCostResult.overheadCost || 0;
           const standardTotalCost = stdCostResult.totalCost || 0;
 
-          const materialVariance = standardMaterialCost - materialCost.totalCost;
-          const laborVariance = standardLaborCost - laborCost.totalCost;
-          const overheadVariance = standardOverheadCost - overheadCost.totalCost;
-          const totalVariance = standardTotalCost - totalActualCost;
+          const materialVariance = Precision.round2(standardMaterialCost - settledMaterialCost);
+          const laborVariance = Precision.round2(standardLaborCost - settledLaborCost);
+          const overheadVariance = Precision.round2(standardOverheadCost - settledOverheadCost);
+          const totalVariance = Precision.round2(standardTotalCost - totalActualCost);
           const varianceRate =
             standardTotalCost > 0 ? (totalVariance / standardTotalCost) * 100 : 0;
           const isFavorable = totalVariance >= 0 ? 1 : 0;
@@ -415,9 +430,9 @@ module.exports = {
               standardLaborCost,
               standardOverheadCost,
               standardTotalCost,
-              materialCost.totalCost,
-              laborCost.totalCost,
-              overheadCost.totalCost,
+              settledMaterialCost,
+              settledLaborCost,
+              settledOverheadCost,
               totalActualCost,
               materialVariance,
               laborVariance,
@@ -559,8 +574,18 @@ module.exports = {
               );
             };
 
+            // 完工结转前幂等冲回以前期间尚未回冲的期末在制品凭证，建立跨月 WIP 闭环
+            if (typeof this.reversePriorPeriodWIPVouchersIfNeeded === 'function') {
+              await this.reversePriorPeriodWIPVouchersIfNeeded(
+                connection,
+                periodId,
+                null,
+                completionDate
+              );
+            }
+
             // --- 凭证 1: 生产领料 (借: 生产成本 / 贷: 原材料) ---
-            if (accRaw && materialCost.totalCost > 0) {
+            if (accRaw && settledMaterialCost > 0) {
               await createProductionEntry(
                 'PRODUCTION_MATERIAL',
                 {
@@ -571,14 +596,14 @@ module.exports = {
                 [
                   {
                     account_id: accWIP,
-                    debit_amount: materialCost.totalCost,
+                    debit_amount: settledMaterialCost,
                     credit_amount: 0,
                     description: `生产领料: ${order.code}`,
                   },
                   {
                     account_id: accRaw,
                     debit_amount: 0,
-                    credit_amount: materialCost.totalCost,
+                    credit_amount: settledMaterialCost,
                     description: `生产领料出库: ${order.code}`,
                   },
                 ],
@@ -586,35 +611,91 @@ module.exports = {
               );
             }
 
-            // --- 凭证 2: 直接人工 (借: 生产成本 / 贷: 应付职工薪酬) ---
-            if (accWages && laborCost.totalCost > 0) {
-              await createProductionEntry(
-                'PRODUCTION_LABOR',
-                {
-                  ...baseEntryData,
-                  description: `分配生产人工: ${order.code}`,
-                  transaction_type: 'PRODUCTION_LABOR',
-                },
-                [
+            // --- 凭证 2: 直接人工 (借: 生产成本 / 贷: 应付职工薪酬，冲抵当期已由工资单计提的生产直接人工防止双重贷记) ---
+            if (accWages && settledLaborCost > 0) {
+              let laborAmountToAccrue = settledLaborCost;
+              const completionPeriod = String(completionDate || '').slice(0, 7);
+              if (/^\d{4}-\d{2}$/.test(completionPeriod)) {
+                const [postedSalaryRows] = await connection.execute(
+                  `SELECT COALESCE(SUM(gei.credit_amount), 0) AS posted_prod_salary
+                   FROM gl_entries ge
+                   INNER JOIN gl_entry_items gei ON gei.entry_id = ge.id
+                   INNER JOIN gl_entry_items gei_dr
+                     ON gei_dr.entry_id = ge.id AND gei_dr.account_id = ? AND gei_dr.debit_amount > 0
+                   WHERE ge.transaction_type = 'salary'
+                     AND COALESCE(ge.is_reversed, 0) = 0
+                     AND DATE_FORMAT(ge.entry_date, '%Y-%m') = ?
+                     AND gei.account_id = ?`,
+                  [accWIP, completionPeriod, accWages]
+                );
+                const postedProdSalary = Number(postedSalaryRows?.[0]?.posted_prod_salary || 0);
+                if (postedProdSalary > 0) {
+                  const [priorTaskLaborRows] = await connection.execute(
+                    `SELECT COALESCE(SUM(pac.actual_labor_cost), 0) AS prior_task_labor,
+                            COALESCE(SUM(COALESCE(pl_credit.credit_total, 0)), 0) AS prior_posted_labor
+                     FROM production_actual_costs pac
+                     INNER JOIN production_tasks pt ON pt.id = pac.production_order_id
+                     LEFT JOIN (
+                       SELECT ge.transaction_id, SUM(gei.credit_amount) AS credit_total
+                       FROM gl_entries ge
+                       INNER JOIN gl_entry_items gei ON gei.entry_id = ge.id
+                       WHERE ge.transaction_type = 'PRODUCTION_LABOR'
+                         AND COALESCE(ge.is_reversed, 0) = 0
+                         AND DATE_FORMAT(ge.entry_date, '%Y-%m') = ?
+                         AND gei.account_id = ?
+                       GROUP BY ge.transaction_id
+                     ) pl_credit ON pl_credit.transaction_id = pac.production_order_id
+                     WHERE pac.production_order_id <> ?
+                       AND DATE_FORMAT(COALESCE(pt.actual_end_date, pac.calculation_date), '%Y-%m') = ?`,
+                    [completionPeriod, accWages, productionOrderId, completionPeriod]
+                  );
+                  const priorConsumedSalary = Math.max(
+                    0,
+                    Precision.round2(
+                      Number(priorTaskLaborRows?.[0]?.prior_task_labor || 0) -
+                        Number(priorTaskLaborRows?.[0]?.prior_posted_labor || 0)
+                    )
+                  );
+                  const availableSalaryOffset = Math.max(
+                    0,
+                    Precision.round2(postedProdSalary - priorConsumedSalary)
+                  );
+                  laborAmountToAccrue = Math.max(
+                    0,
+                    Precision.round2(settledLaborCost - availableSalaryOffset)
+                  );
+                }
+              }
+
+              if (laborAmountToAccrue > 0) {
+                await createProductionEntry(
+                  'PRODUCTION_LABOR',
                   {
-                    account_id: accWIP,
-                    debit_amount: laborCost.totalCost,
-                    credit_amount: 0,
+                    ...baseEntryData,
                     description: `分配生产人工: ${order.code}`,
+                    transaction_type: 'PRODUCTION_LABOR',
                   },
-                  {
-                    account_id: accWages,
-                    debit_amount: 0,
-                    credit_amount: laborCost.totalCost,
-                    description: `计提生产人工: ${order.code}`,
-                  },
-                ],
-                connection
-              );
+                  [
+                    {
+                      account_id: accWIP,
+                      debit_amount: laborAmountToAccrue,
+                      credit_amount: 0,
+                      description: `分配生产人工: ${order.code}`,
+                    },
+                    {
+                      account_id: accWages,
+                      debit_amount: 0,
+                      credit_amount: laborAmountToAccrue,
+                      description: `计提生产人工: ${order.code}`,
+                    },
+                  ],
+                  connection
+                );
+              }
             }
 
             // --- 凭证 3: 制造费用 (借: 生产成本 / 贷: 制造费用转出) ---
-            if (accOverhead && overheadCost.totalCost > 0) {
+            if (accOverhead && settledOverheadCost > 0) {
               await createProductionEntry(
                 'PRODUCTION_OVERHEAD',
                 {
@@ -625,14 +706,14 @@ module.exports = {
                 [
                   {
                     account_id: accWIP,
-                    debit_amount: overheadCost.totalCost,
+                    debit_amount: settledOverheadCost,
                     credit_amount: 0,
                     description: `分配制造费用: ${order.code}`,
                   },
                   {
                     account_id: accOverhead,
                     debit_amount: 0,
-                    credit_amount: overheadCost.totalCost,
+                    credit_amount: settledOverheadCost,
                     description: `制造费用结转: ${order.code}`,
                   },
                 ],
@@ -704,9 +785,9 @@ module.exports = {
         productId: order.product_id,
         quantity: order.quantity,
         actualCost: {
-          materialCost: materialCost.totalCost,
-          laborCost: laborCost.totalCost,
-          overheadCost: overheadCost.totalCost,
+          materialCost: settledMaterialCost,
+          laborCost: settledLaborCost,
+          overheadCost: settledOverheadCost,
           totalCost: totalActualCost,
           unitCost: totalActualCost / order.quantity,
         },

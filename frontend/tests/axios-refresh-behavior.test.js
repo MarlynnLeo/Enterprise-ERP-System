@@ -107,4 +107,56 @@ describe('shared authentication refresh', () => {
     expect(adapter).toHaveBeenCalledTimes(4)
     expect(refresh).toHaveBeenCalledTimes(1)
   })
+
+  test('decodes Blob JSON 403 INVALID_CSRF_TOKEN and automatically retries POST Blob exports', async () => {
+    const { api } = await import('@/services/axiosInstance')
+    vi.spyOn(axios, 'get')
+      .mockResolvedValueOnce({ data: { csrfToken: 'stale-csrf' } })
+      .mockResolvedValueOnce({ data: { csrfToken: 'fresh-csrf' } })
+    const excelBlob = new Blob(['PK-xlsx'], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    })
+    const adapter = vi.fn(async config => {
+      if (!config._csrfRetry) {
+        const errBlob = new Blob(
+          [JSON.stringify({ success: false, code: 'INVALID_CSRF_TOKEN', message: 'CSRF 令牌无效' })],
+          { type: 'application/json' }
+        )
+        throw new axios.AxiosError('Forbidden', 'ERR_BAD_REQUEST', config, {}, {
+          config, status: 403, headers: { 'content-type': 'application/json' }, data: errBlob
+        })
+      }
+      return { config, status: 200, headers: {}, data: excelBlob }
+    })
+
+    const res = await api.post('/finance/export', {}, { responseType: 'blob', adapter })
+    expect(adapter).toHaveBeenCalledTimes(2)
+    expect(adapter.mock.calls[1][0].headers.get('X-CSRF-Token')).toBe('fresh-csrf')
+    expect(res.data).toBe(excelBlob)
+  })
+
+  test('decodes Blob JSON business errors so callers receive backend Chinese error messages', async () => {
+    const { api } = await import('@/services/axiosInstance')
+    const adapter = vi.fn(async config => {
+      const errBlob = new Blob(
+        [JSON.stringify({ success: false, code: 'EXPORT_LIMIT', message: '导出记录超过上限' })],
+        { type: 'application/json; charset=utf-8' }
+      )
+      throw new axios.AxiosError('Bad Request', 'ERR_BAD_REQUEST', config, {}, {
+        config, status: 400, headers: { 'content-type': 'application/json' }, data: errBlob
+      })
+    })
+
+    await expect(
+      api.get('/finance/export', { responseType: 'blob', skipCache: true, adapter })
+    ).rejects.toMatchObject({
+      message: '导出记录超过上限',
+      response: {
+        data: expect.objectContaining({
+          code: 'EXPORT_LIMIT',
+          message: '导出记录超过上限'
+        })
+      }
+    })
+  })
 })

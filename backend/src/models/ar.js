@@ -97,7 +97,7 @@ const assertInvoiceItemsMatchTotal = (items, totalAmount, invoiceData = {}) => {
 
 const normalizeInvoiceAmountPolicy = (invoiceData) => {
   const totalCents = toCents(invoiceData.total_amount);
-  if (totalCents < 0 && invoiceData.source_type !== 'sales_return') {
+  if (totalCents < 0 && !['sales_return', 'sales_exchange'].includes(invoiceData.source_type)) {
     throw new Error('Negative AR invoices must be sales_return credit notes');
   }
 
@@ -1167,7 +1167,11 @@ const arModel = {
         assertInvoiceSettlementsEligible(invoice.status, `发票 ${invoice.invoice_number}`);
 
         const line = receiptData.is_refund
-          ? parseRefundLine(item, invoice, 'sales_return')
+          ? parseRefundLine(
+              item,
+              invoice,
+              invoice.source_type === 'sales_exchange' ? 'sales_exchange' : 'sales_return'
+            )
           : parseSettlementLine(item);
         if (!receiptData.is_refund)
           assertWithinBalance(
@@ -1769,11 +1773,22 @@ const arModel = {
       ) {
         try {
           const [bankAccounts] = await connection.execute(
-            'SELECT id FROM bank_accounts WHERE id = ? FOR UPDATE',
+            'SELECT id, current_balance, opening_balance, is_active FROM bank_accounts WHERE id = ? FOR UPDATE',
             [receipt.bank_account_id]
           );
           if (bankAccounts.length === 0) {
             throw new Error('收款账户不存在，无法冲销银行交易');
+          }
+          const lockedBankAccount = bankAccounts[0];
+          if (
+            Number(receipt.total_amount) > 0 &&
+            lockedBankAccount.current_balance !== undefined &&
+            lockedBankAccount.current_balance !== null
+          ) {
+            assertBankBalanceSufficient(
+              toCents(lockedBankAccount.current_balance),
+              toCents(Math.abs(Number(receipt.total_amount)))
+            );
           }
 
           // 获取原银行交易记录
@@ -1822,12 +1837,58 @@ const arModel = {
           reversalBankTransactionId = reversalBankTxResult.insertId;
 
           const BankBalanceService = require('../services/business/BankBalanceService');
-          await BankBalanceService.syncAccountBalance(connection, receipt.bank_account_id);
+          const syncResult = await BankBalanceService.syncAccountBalance(
+            connection,
+            receipt.bank_account_id
+          );
+          if (
+            Number(receipt.total_amount) > 0 &&
+            syncResult &&
+            syncResult.balance !== undefined &&
+            syncResult.balance !== null &&
+            toCents(syncResult.balance) < 0
+          ) {
+            throw new Error('银行账户可用余额不足，无法作废收款');
+          }
 
           logger.info('[作废收款] 已创建冲销银行交易并按流水重算余额');
         } catch (err) {
           logger.error(`[作废收款] 冲销银行交易失败: ${err.message}`);
           throw new Error(`冲销银行交易失败: ${err.message}`, { cause: err });
+        }
+      }
+
+      // 5b. 现金类正向收款作废前校验库存现金可用余额，防止出现负现金
+      if (receipt.payment_method === '现金' && toCents(receipt.total_amount) > 0) {
+        await accountingConfig.loadFromDatabase(db);
+        const cashAccountId = await getAccountIdByCode(
+          connection,
+          accountingConfig.getAccountCode('CASH'),
+          '库存现金'
+        );
+        const [cashAccRows] = await connection.execute(
+          'SELECT id, opening_debit, opening_credit FROM gl_accounts WHERE id = ? FOR UPDATE',
+          [cashAccountId]
+        );
+        const [cashMovRows] = await connection.execute(
+          `SELECT ROUND(COALESCE(SUM(gei.debit_amount - gei.credit_amount), 0), 2) AS net_movement
+             FROM gl_entries ge
+             INNER JOIN gl_entry_items gei ON gei.entry_id = ge.id
+            WHERE gei.account_id = ?
+              AND ge.is_posted = 1`,
+          [cashAccountId]
+        );
+        if (
+          cashAccRows[0]?.opening_debit !== undefined ||
+          cashMovRows?.[0]?.net_movement !== undefined
+        ) {
+          const availableCashCents =
+            toCents(cashAccRows[0]?.opening_debit || 0) -
+            toCents(cashAccRows[0]?.opening_credit || 0) +
+            toCents(cashMovRows?.[0]?.net_movement || 0);
+          if (availableCashCents < toCents(receipt.total_amount)) {
+            throw new Error('库存现金可用余额不足，无法作废收款');
+          }
         }
       }
 

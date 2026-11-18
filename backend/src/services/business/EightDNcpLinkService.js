@@ -13,14 +13,19 @@ class EightDNcpLinkError extends Error {
 }
 
 class EightDNcpLinkService {
-  static async findLinkedNcp(connection, ncpId) {
+  static async findLinkedNcp(connection, ncpId, options = {}) {
     if (!ncpId) return null;
 
+    const lockClause = options.lock ? ' FOR UPDATE' : '';
     const [rows] = await connection.query(
-      `SELECT ncp.*, qi.inspection_no AS qi_inspection_no, qi.status AS inspection_status
+      `SELECT ncp.*,
+              qi.inspection_no AS qi_inspection_no,
+              qi.status AS inspection_status,
+              qi.inspection_type,
+              qi.production_can_continue
        FROM nonconforming_products ncp
        LEFT JOIN quality_inspections qi ON qi.id = ncp.inspection_id
-       WHERE ncp.id = ? AND ncp.deleted_at IS NULL`,
+       WHERE ncp.id = ? AND ncp.deleted_at IS NULL${lockClause}`,
       [ncpId]
     );
 
@@ -30,6 +35,19 @@ class EightDNcpLinkService {
   static async getDownstreamState(connection, ncp) {
     if (!ncp?.id || !ncp.disposition || ncp.disposition === 'pending') {
       return null;
+    }
+
+    if (
+      ncp.disposition === 'use_as_is' &&
+      ['process', 'first_article'].includes(String(ncp.inspection_type || ''))
+    ) {
+      const total = ncp.concession_status === 'approved' ? 1 : 0;
+      const openCount = total > 0 && Number(ncp.production_can_continue) === 1 ? 0 : 1;
+      return {
+        label: '在制品特采放行',
+        total,
+        openCount,
+      };
     }
 
     const dispositionQueries = {
@@ -68,12 +86,48 @@ class EightDNcpLinkService {
       },
       use_as_is: {
         label: '让步接收入库单',
-        sql: `SELECT COUNT(*) AS total,
-                     SUM(CASE WHEN status = 'completed' THEN 0 ELSE 1 END) AS open_count
-              FROM purchase_receipts
-              WHERE from_inspection = 1
-                AND remarks LIKE ?`,
-        params: [`%${ncp.ncp_no}%`],
+        sql: `SELECT
+                (SELECT COUNT(*)
+                   FROM purchase_receipts
+                  WHERE from_inspection = 1
+                    AND remarks LIKE ?) +
+                (SELECT COUNT(DISTINCT ii.id)
+                   FROM inventory_inbound ii
+                   LEFT JOIN document_links dl
+                     ON dl.target_type = 'inventory_inbound'
+                    AND dl.target_id = ii.id
+                    AND dl.source_type = 'nonconforming_product'
+                    AND dl.source_id = ?
+                  WHERE (ii.reference_type = 'ncp' AND ii.reference_id = ?)
+                     OR dl.id IS NOT NULL
+                     OR ii.remark LIKE ?) AS total,
+                (SELECT COALESCE(SUM(CASE WHEN status = 'completed' THEN 0 ELSE 1 END), 0)
+                   FROM purchase_receipts
+                  WHERE from_inspection = 1
+                    AND remarks LIKE ?) +
+                (SELECT COALESCE(SUM(CASE WHEN t.status = 'completed' THEN 0 ELSE 1 END), 0)
+                   FROM (
+                     SELECT DISTINCT ii.id, ii.status
+                       FROM inventory_inbound ii
+                       LEFT JOIN document_links dl
+                         ON dl.target_type = 'inventory_inbound'
+                        AND dl.target_id = ii.id
+                        AND dl.source_type = 'nonconforming_product'
+                        AND dl.source_id = ?
+                      WHERE (ii.reference_type = 'ncp' AND ii.reference_id = ?)
+                         OR dl.id IS NOT NULL
+                         OR ii.remark LIKE ?
+                   ) t) AS open_count`,
+        params: [
+          `%${ncp.ncp_no}%`,
+          ncp.id,
+          ncp.id,
+          `%${ncp.ncp_no}%`,
+          `%${ncp.ncp_no}%`,
+          ncp.id,
+          ncp.id,
+          `%${ncp.ncp_no}%`,
+        ],
       },
     };
 
@@ -146,7 +200,7 @@ class EightDNcpLinkService {
   }
 
   static async prepareCreate(connection, reportData) {
-    const linkedNcp = await this.findLinkedNcp(connection, reportData.ncp_id);
+    const linkedNcp = await this.findLinkedNcp(connection, reportData.ncp_id, { lock: true });
 
     if (reportData.ncp_id && !linkedNcp) {
       throw new EightDNcpLinkError('关联NCP不存在，无法创建8D报告');
@@ -176,7 +230,7 @@ class EightDNcpLinkService {
       throw new EightDNcpLinkError('报告提交流程后不可变更关联NCP');
     }
 
-    const linkedNcp = await this.findLinkedNcp(connection, nextNcpId);
+    const linkedNcp = await this.findLinkedNcp(connection, nextNcpId, { lock: changed });
     if (reportData.ncp_id && !linkedNcp) {
       throw new EightDNcpLinkError('关联NCP不存在，无法更新8D报告');
     }
@@ -285,7 +339,7 @@ class EightDNcpLinkService {
   static async closeLinkedNcp(connection, report, operator) {
     if (!report.ncp_id) return;
 
-    const linkedNcp = await this.findLinkedNcp(connection, report.ncp_id);
+    const linkedNcp = await this.findLinkedNcp(connection, report.ncp_id, { lock: true });
     if (!linkedNcp) {
       throw new EightDNcpLinkError('关联NCP不存在，无法完成归档闭环');
     }

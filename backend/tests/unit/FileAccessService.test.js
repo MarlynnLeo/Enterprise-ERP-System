@@ -87,47 +87,63 @@ describe('FileAccessService', () => {
     };
 
     // 作者可读写自己的通讯。
-    pool.execute.mockResolvedValueOnce([[{
-      id: 10,
-      author_id: 7,
-      status: 'draft',
-      visibility: 'private',
-    }]]);
+    pool.execute.mockResolvedValueOnce([
+      [
+        {
+          id: 10,
+          author_id: 7,
+          status: 'draft',
+          visibility: 'private',
+        },
+      ],
+    ]);
     await expect(
       FileAccessService.assertBusinessObjectAccess(req, 'technical_communication', 10, 'write')
     ).resolves.toBe(true);
 
     // 非作者、非抄送人不能读取私有通讯附件。
-    pool.execute.mockResolvedValueOnce([[{
-      id: 10,
-      author_id: 8,
-      status: 'published',
-      visibility: 'private',
-    }]]);
+    pool.execute.mockResolvedValueOnce([
+      [
+        {
+          id: 10,
+          author_id: 8,
+          status: 'published',
+          visibility: 'private',
+        },
+      ],
+    ]);
     pool.execute.mockResolvedValueOnce([[]]);
     await expect(
       FileAccessService.assertBusinessObjectAccess(req, 'technical_communication', 10, 'read')
     ).resolves.toBe(false);
 
     // 部门/用户抄送命中后可读取。
-    pool.execute.mockResolvedValueOnce([[{
-      id: 10,
-      author_id: 8,
-      status: 'published',
-      visibility: 'private',
-    }]]);
+    pool.execute.mockResolvedValueOnce([
+      [
+        {
+          id: 10,
+          author_id: 8,
+          status: 'published',
+          visibility: 'private',
+        },
+      ],
+    ]);
     pool.execute.mockResolvedValueOnce([[{ 1: 1 }]]);
     await expect(
       FileAccessService.assertBusinessObjectAccess(req, 'technical_communication', 10, 'read')
     ).resolves.toBe(true);
 
     // 管理权限可读取/维护任意私有通讯。
-    pool.execute.mockResolvedValueOnce([[{
-      id: 10,
-      author_id: 8,
-      status: 'draft',
-      visibility: 'private',
-    }]]);
+    pool.execute.mockResolvedValueOnce([
+      [
+        {
+          id: 10,
+          author_id: 8,
+          status: 'draft',
+          visibility: 'private',
+        },
+      ],
+    ]);
     await expect(
       FileAccessService.assertBusinessObjectAccess(
         { user: { id: 7 }, userPermissions: ['system:tech-comm:manage'] },
@@ -140,13 +156,19 @@ describe('FileAccessService', () => {
 
   test('技术通讯附件绑定只允许自己的临时上传，且支持显式登记历史文件', async () => {
     const connection = createConnection();
-    connection.execute.mockResolvedValueOnce([[{
-      id: 1,
-      business_type: null,
-      business_id: null,
-      uploaded_by: 7,
-      deleted_at: null,
-    }]]).mockResolvedValueOnce([{ affectedRows: 1 }]);
+    connection.execute
+      .mockResolvedValueOnce([
+        [
+          {
+            id: 1,
+            business_type: null,
+            business_id: null,
+            uploaded_by: 7,
+            deleted_at: null,
+          },
+        ],
+      ])
+      .mockResolvedValueOnce([{ affectedRows: 1 }]);
 
     await expect(
       FileAccessService.bindOrRegisterUploadInTransaction(connection, {
@@ -161,13 +183,17 @@ describe('FileAccessService', () => {
     expect(connection.execute.mock.calls[1][0]).toContain('SET business_type');
 
     const conflictConnection = createConnection();
-    conflictConnection.execute.mockResolvedValueOnce([[{
-      id: 2,
-      business_type: 'quality_inspection',
-      business_id: 99,
-      uploaded_by: 7,
-      deleted_at: null,
-    }]]);
+    conflictConnection.execute.mockResolvedValueOnce([
+      [
+        {
+          id: 2,
+          business_type: 'quality_inspection',
+          business_id: 99,
+          uploaded_by: 7,
+          deleted_at: null,
+        },
+      ],
+    ]);
     await expect(
       FileAccessService.bindOrRegisterUploadInTransaction(conflictConnection, {
         userId: 7,
@@ -302,7 +328,9 @@ describe('FileAccessService', () => {
       { fileUrl: '/uploads/b.txt', uploadedBy: 7 },
     ];
 
-    await expect(FileAccessService.recordUploads(payloads)).rejects.toThrow('metadata write failed');
+    await expect(FileAccessService.recordUploads(payloads)).rejects.toThrow(
+      'metadata write failed'
+    );
     expect(connection.rollback).toHaveBeenCalledTimes(1);
     expect(connection.commit).not.toHaveBeenCalled();
     expect(cleanup).toHaveBeenCalledWith(['/uploads/a.txt', '/uploads/b.txt']);
@@ -336,6 +364,41 @@ describe('FileAccessService', () => {
       FileAccessService.authorizeMutation({
         userId: 8,
         fileUrl: '/uploads/private.txt',
+        userPermissions: ['system:files:manage'],
+      })
+    ).resolves.toMatchObject({ allowed: true });
+  });
+
+  test('非公开未绑定上传仅允许上传者本人或文件管理员读取', async () => {
+    jest.spyOn(FileAccessService, 'findAccessRecord').mockResolvedValue({
+      file_url: '/uploads/attachments/unbound.pdf',
+      business_type: null,
+      business_id: null,
+      source: 'upload',
+      is_public: 0,
+      uploaded_by: 7,
+    });
+
+    await expect(
+      FileAccessService.authorize({
+        userId: 7,
+        fileUrl: '/uploads/attachments/unbound.pdf',
+        userPermissions: ['system:files:download'],
+      })
+    ).resolves.toMatchObject({ allowed: true });
+
+    await expect(
+      FileAccessService.authorize({
+        userId: 8,
+        fileUrl: '/uploads/attachments/unbound.pdf',
+        userPermissions: ['system:files:download'],
+      })
+    ).resolves.toMatchObject({ allowed: false, reason: 'FILE_OWNER_MISMATCH' });
+
+    await expect(
+      FileAccessService.authorize({
+        userId: 8,
+        fileUrl: '/uploads/attachments/unbound.pdf',
         userPermissions: ['system:files:manage'],
       })
     ).resolves.toMatchObject({ allowed: true });

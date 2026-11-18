@@ -1433,6 +1433,8 @@ class InventoryService {
       sourceId = null,
       sourceLineKey = null,
       operator,
+      businessApprovedById = null,
+      businessApprovedBy = null,
       remark = '',
       unitId = null,
       batchNumber = null, // 调用方可明确指定批次；否则自动从 FIFO 溯源
@@ -1443,18 +1445,52 @@ class InventoryService {
       throw new Error('transferStock必须在数据库事务中调用');
     }
 
+    const absQuantity = Math.abs(quantity);
+    await this._lockStockLocation(materialId, fromLocationId, connection);
+    const onHandStock = await this.getCurrentStock(materialId, fromLocationId, connection, true);
+    let reservedQty = 0;
+    try {
+      const [resRows] = await connection.execute(
+        `SELECT COALESCE(SUM(reserved_quantity), 0) AS reserved_qty
+           FROM inventory_reservations
+          WHERE material_id = ? AND location_id = ? AND status = 'active'
+          FOR UPDATE`,
+        [materialId, fromLocationId]
+      );
+      reservedQty = parseFloat(resRows?.[0]?.reserved_qty || 0) || 0;
+    } catch (resErr) {
+      if (
+        resErr?.code !== 'ER_NO_SUCH_TABLE' &&
+        !/no such table|Unexpected (SELECT|query|SQL)/i.test(String(resErr?.message || ''))
+      ) {
+        throw resErr;
+      }
+    }
+    if (reservedQty > 0 && onHandStock - reservedQty + 1e-6 < absQuantity) {
+      const err = new Error(
+        `源库位可用库存不足（物理库存: ${onHandStock}，已预留: ${reservedQty}，可用: ${Math.max(0, onHandStock - reservedQty)}，调拨需要: ${absQuantity}）`
+      );
+      err.statusCode = 400;
+      err.code = 'INSUFFICIENT_STOCK';
+      throw err;
+    }
+
+    const resolvedBusinessApprovedBy = businessApprovedBy || operator || null;
+
     // 1. 从源库位按 FIFO 扣减库存（未指定批次时由 updateStock 自动拆批）
     const sourceResult = await this.updateStock(
       {
         materialId,
         locationId: fromLocationId,
-        quantity: -Math.abs(quantity), // 确保是负数
+        quantity: -absQuantity, // 确保是负数
         transactionType: 'transfer_out',
         referenceNo,
         referenceType,
         sourceId,
         sourceLineKey: sourceLineKey ? `${sourceLineKey}:out` : null,
         operator,
+        businessApprovedById,
+        businessApprovedBy: resolvedBusinessApprovedBy,
         remark: `${remark} (转出)`,
         unitId,
         batchNumber, // 如果调用方指定了批次则直接使用
@@ -1497,6 +1533,8 @@ class InventoryService {
             sourceId,
             sourceLineKey: sourceLineKey ? `${sourceLineKey}:in` : null,
             operator,
+            businessApprovedById,
+            businessApprovedBy: resolvedBusinessApprovedBy,
             remark: `${remark} (转入)`,
             unitId,
             batchNumber:
@@ -1516,13 +1554,15 @@ class InventoryService {
         {
           materialId,
           locationId: toLocationId,
-          quantity: Math.abs(quantity),
+          quantity: absQuantity,
           transactionType: 'transfer_in',
           referenceNo,
           referenceType,
           sourceId,
           sourceLineKey: sourceLineKey ? `${sourceLineKey}:in` : null,
           operator,
+          businessApprovedById,
+          businessApprovedBy: resolvedBusinessApprovedBy,
           remark: `${remark} (转入)`,
           unitId,
           batchNumber: transferInBatch,

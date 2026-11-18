@@ -18,6 +18,11 @@ export const ACTION_SEGMENTS = new Set([
   'close',
   'pushdown',
   'submit',
+  'receive',
+  'reconcile',
+  'adjust',
+  'use',
+  'access',
 ])
 
 export function isActionPermission(code) {

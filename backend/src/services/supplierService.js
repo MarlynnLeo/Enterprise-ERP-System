@@ -92,7 +92,12 @@ const supplierService = {
           : 30;
 
       return await masterDataCodeTransaction(
-        { table: 'suppliers', prefix: `GYS${year}${month}`, width: 3 },
+        {
+          table: 'suppliers',
+          prefix: `GYS${year}${month}`,
+          width: 3,
+          providedCode: data.code,
+        },
         async (connection, code) => {
           const [result] = await connection.query(
             'INSERT INTO suppliers (code, name, contact_person, contact_phone, email, address, status, payment_term_days, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -194,7 +199,7 @@ const supplierService = {
     try {
       // 检查供应商是否有关联数据
       const [purchaseOrders] = await pool.query(
-        'SELECT COUNT(*) as count FROM purchase_orders WHERE supplier_id = ?',
+        'SELECT COUNT(*) as count FROM purchase_orders WHERE supplier_id = ? AND deleted_at IS NULL',
         [id]
       );
 
@@ -203,7 +208,7 @@ const supplierService = {
       }
 
       const [purchaseReceipts] = await pool.query(
-        'SELECT COUNT(*) as count FROM purchase_receipts WHERE supplier_id = ?',
+        'SELECT COUNT(*) as count FROM purchase_receipts WHERE supplier_id = ? AND deleted_at IS NULL',
         [id]
       );
 
@@ -211,13 +216,34 @@ const supplierService = {
         throw new Error(`无法删除供应商,存在 ${purchaseReceipts[0].count} 个关联的采购收货单`);
       }
 
-      const [apRecords] = await pool.query(
-        'SELECT COUNT(*) as count FROM ap_invoices WHERE supplier_id = ?',
-        [id]
+      const [[extraRefs]] = await pool.query(
+        `SELECT
+           (SELECT COUNT(*) FROM ap_invoices WHERE supplier_id = ?) AS ap_count,
+           EXISTS(SELECT 1 FROM purchase_returns WHERE supplier_id = ? AND deleted_at IS NULL) AS has_purchase_return,
+           EXISTS(SELECT 1 FROM outsourced_processings WHERE supplier_id = ?) AS has_outsourced_processing,
+           EXISTS(SELECT 1 FROM outsourced_processing_receipts WHERE supplier_id = ?) AS has_outsourced_receipt,
+           EXISTS(SELECT 1 FROM materials WHERE supplier_id = ? AND deleted_at IS NULL) AS has_material,
+           EXISTS(SELECT 1 FROM quality_inspections WHERE supplier_id = ? AND deleted_at IS NULL) AS has_inspection`,
+        [id, id, id, id, id, id]
       );
 
-      if (apRecords[0].count > 0) {
-        throw new Error(`无法删除供应商,存在 ${apRecords[0].count} 个关联的应付账款记录`);
+      if (Number(extraRefs.ap_count) > 0) {
+        throw new Error(`无法删除供应商,存在 ${extraRefs.ap_count} 个关联的应付账款记录`);
+      }
+      if (Number(extraRefs.has_purchase_return) > 0) {
+        throw new Error('无法删除供应商,存在关联的采购退货单');
+      }
+      if (
+        Number(extraRefs.has_outsourced_processing) > 0 ||
+        Number(extraRefs.has_outsourced_receipt) > 0
+      ) {
+        throw new Error('无法删除供应商,存在关联的委外加工或委外入库记录');
+      }
+      if (Number(extraRefs.has_material) > 0) {
+        throw new Error('无法删除供应商,存在关联该默认供应商的物料档案');
+      }
+      if (Number(extraRefs.has_inspection) > 0) {
+        throw new Error('无法删除供应商,存在关联的质量检验记录');
       }
 
       // 如果没有关联数据,执行删除

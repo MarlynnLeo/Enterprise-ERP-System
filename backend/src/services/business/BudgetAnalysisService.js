@@ -207,9 +207,9 @@ class BudgetAnalysisService {
             / NULLIF(SUM(bd.budget_amount), 0) * 100,
             2
           ) as execution_rate
-        FROM departments d
-        LEFT JOIN budget_details bd ON d.id = bd.department_id
-        LEFT JOIN budgets b ON bd.budget_id = b.id
+        FROM budgets b
+        JOIN budget_details bd ON bd.budget_id = b.id
+        JOIN departments d ON d.id = COALESCE(bd.department_id, b.department_id)
         WHERE b.budget_year = ?
           AND b.status IN ('已审批', '执行中', '已完成')
         GROUP BY d.id, d.name

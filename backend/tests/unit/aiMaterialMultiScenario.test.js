@@ -60,10 +60,15 @@ beforeEach(() => {
     async (type) => `${type === 'material' ? 'TEST-M' : 'TEST-PR'}${++sequence}`
   );
   jest.spyOn(bomService, '_asyncRecalcStandardCost').mockImplementation(() => {});
-  const executeOperation = Operations.execute.bind(Operations);
-  jest.spyOn(Operations, 'execute').mockImplementation(async (...args) => {
-    flowEvents.push('write');
-    return executeOperation(...args);
+  const prepareOperation = Operations.prepare.bind(Operations);
+  jest.spyOn(Operations, 'prepare').mockImplementation(async (...args) => {
+    flowEvents.push('prepare');
+    return prepareOperation(...args);
+  });
+  const confirmOperation = Operations.confirm.bind(Operations);
+  jest.spyOn(Operations, 'confirm').mockImplementation(async (...args) => {
+    flowEvents.push('confirm');
+    return confirmOperation(...args);
   });
 });
 
@@ -131,10 +136,22 @@ describe('multiple finished products, models and complete draft BOMs', () => {
     async (_baseModel, model, family) => {
       const before = sandbox.businessSnapshot();
       planMaterialCreation('clone_material_and_bom', { newSpecs: model });
-      const result = await Agent.run({
+      const previewResponse = await Agent.run({
         userPrompt: `帮我加个编码 型号是${model}`,
         request: sandbox.actor,
       });
+      expect(previewResponse.toolResult).toMatchObject({
+        success: true,
+        executed: false,
+        type: 'mutation_preview',
+      });
+      expect(sandbox.businessSnapshot()).toEqual(before);
+      const confirmed = await Operations.confirm(
+        previewResponse.toolResult.operationId,
+        previewResponse.toolResult.confirmationToken,
+        sandbox.actor
+      );
+      const result = confirmed;
       expect(result.toolResult).toMatchObject({
         success: true,
         executed: true,
@@ -164,12 +181,12 @@ describe('multiple finished products, models and complete draft BOMs', () => {
         'max_stock',
         'material_type',
         'drawing_no',
-        'price',
-        'cost_price',
         'tax_rate',
       ]) {
         expect({ [field]: material[field] }).toEqual({ [field]: source[field] });
       }
+      expect([0, null]).toContain(material.price);
+      expect([0, null]).toContain(material.cost_price);
       expect(material.specs).toBe(model);
       assertDraft(data.bomId);
       const lines = detailsFor(data.bomId);
@@ -199,10 +216,10 @@ describe('multiple finished products, models and complete draft BOMs', () => {
       expect(detailsFor(100 + family.id)).toEqual(
         before.bom_details.filter((line) => line.bom_id === 100 + family.id)
       );
+      expect(previewResponse.reply).toContain('待确认');
       expect(result.reply).toContain('审核后生效');
-      expect(result.reply).not.toContain('确认执行');
-      expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
-      expect(flowEvents).toEqual(['model', 'write', 'summary']);
+      expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+      expect(flowEvents).toEqual(['model', 'prepare', 'confirm']);
     }
   );
 
@@ -267,10 +284,21 @@ describe('multiple component archives without inventing BOMs', () => {
         specs: model,
         referenceMaterialKeyword: family.code,
       });
-      const result = await Agent.run({
+      const previewResponse = await Agent.run({
         userPrompt: `帮我新增一个零部件编码，型号是 ${model}，参考编码 ${family.code}，无需BOM`,
         request: sandbox.actor,
       });
+      expect(previewResponse.toolResult).toMatchObject({
+        success: true,
+        executed: false,
+        type: 'mutation_preview',
+      });
+      expect(sandbox.businessSnapshot()).toEqual(before);
+      const result = await Operations.confirm(
+        previewResponse.toolResult.operationId,
+        previewResponse.toolResult.confirmationToken,
+        sandbox.actor
+      );
       expect(result.toolResult).toMatchObject({
         success: true,
         executed: true,
@@ -297,11 +325,11 @@ describe('multiple component archives without inventing BOMs', () => {
         'material',
         'color_code',
         'location_detail',
-        'price',
-        'cost_price',
         'tax_rate',
       ])
         expect({ [field]: material[field] }).toEqual({ [field]: source[field] });
+      expect([0, null]).toContain(material.price);
+      expect([0, null]).toContain(material.cost_price);
       expect(material.code).toBe(
         `${family.code.slice(0, -3)}${String(Number(family.code.slice(-3)) + 1).padStart(3, '0')}`
       );
@@ -309,9 +337,9 @@ describe('multiple component archives without inventing BOMs', () => {
       const after = sandbox.businessSnapshot();
       expect(after.bom_masters).toEqual(before.bom_masters);
       expect(after.bom_details).toEqual(before.bom_details);
-      expect(result.reply).not.toContain('确认执行');
-      expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
-      expect(flowEvents).toEqual(['model', 'write', 'summary']);
+      expect(previewResponse.reply).toContain('确认执行');
+      expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
+      expect(flowEvents).toEqual(['model', 'prepare', 'confirm']);
     }
   );
 

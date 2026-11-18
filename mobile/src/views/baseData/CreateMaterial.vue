@@ -172,7 +172,7 @@
         </div>
 
         <!-- 价格信息 -->
-        <div class="form-section">
+        <div v-if="canViewPrices" class="form-section">
           <div class="section-title">
             <span class="section-icon">💰</span>价格信息
           </div>
@@ -182,6 +182,7 @@
             label="销售价格"
             placeholder="0.00"
             type="number"
+            :disabled="!canMaintainPrices"
           />
           <Field
             v-model="form.costPrice"
@@ -197,8 +198,9 @@
             label="税率"
             placeholder="请选择税率"
             readonly
-            is-link
-            @click="showTaxRatePicker = true"
+            :is-link="canMaintainPrices"
+            :disabled="!canMaintainPrices"
+            @click="canMaintainPrices && (showTaxRatePicker = true)"
           />
         </div>
 
@@ -345,6 +347,11 @@
   import { useAuthStore } from '@/stores/auth'
   import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
   import { flattenTree as flattenRecords } from '@/utils/treeData'
+  import {
+    canMaintainMaterialPrices,
+    canViewMaterialPrices,
+    isMaskedPriceValue
+  } from '@/utils/priceVisibility'
 
   const router = useRouter()
   const route = useRoute()
@@ -353,6 +360,14 @@
   const editId = computed(() => route.params.id || savedMaterialId.value)
   const authStore = useAuthStore()
   const canUploadImages = computed(() => authStore.hasPermission('basedata:materials:update'))
+  const canViewPrices = computed(() => canViewMaterialPrices(authStore))
+  const canMaintainPrices = computed(() => canMaintainMaterialPrices(authStore))
+  const formatTaxRateLabel = (rate) => {
+    if (rate === undefined || rate === null || rate === '' || isMaskedPriceValue(rate)) return ''
+    const numeric = Number(rate)
+    if (!Number.isFinite(numeric)) return ''
+    return `${Math.round(numeric * 100)}%`
+  }
   const materialImages = ref(null)
   const imagesBusy = ref(false)
   const formRef = ref()
@@ -507,7 +522,9 @@
       'price', 'costPrice', 'safetyStock', 'minStock', 'maxStock', 'taxRate', 'remark'
     ]
     copyFields.forEach((key) => {
-      if (data[key] !== undefined && data[key] !== null) form[key] = data[key]
+      if (data[key] !== undefined && data[key] !== null && !isMaskedPriceValue(data[key])) {
+        form[key] = data[key]
+      }
     })
     form.code = keptCode
     form.categoryId = keptCategoryId || data.categoryId || keptProductCategoryId
@@ -520,6 +537,8 @@
     selectedProductionGroupName.value = data.productionGroupName || selectedProductionGroupName.value
     selectedLocationName.value = data.locationName || selectedLocationName.value
     selectedManagerName.value = data.managerName || selectedManagerName.value
+    const copiedTaxLabel = formatTaxRateLabel(data.taxRate)
+    if (copiedTaxLabel) selectedTaxRateName.value = copiedTaxLabel
   }
 
   const promptCopyPreviousMaterial = async (categoryId) => {
@@ -689,6 +708,17 @@
     submitting.value = true
     const targetId = editId.value
     const snapshot = JSON.parse(JSON.stringify(form))
+    if (!canMaintainPrices.value) {
+      delete snapshot.price
+      delete snapshot.costPrice
+      delete snapshot.taxRate
+    } else {
+      for (const priceKey of ['price', 'costPrice', 'taxRate']) {
+        if (isMaskedPriceValue(snapshot[priceKey])) {
+          delete snapshot[priceKey]
+        }
+      }
+    }
     let loadingToast
     try {
       await formRef.value?.validate()
@@ -746,10 +776,14 @@
       const data = extractApiData(res, null)
       if (!data?.id) throw new Error('物料不存在或已删除')
       if (data) {
-        // 回填表单数据
+        // 回填表单数据（过滤脱敏占位符 '***'，避免污染数字输入框或产生 NaN%）
         Object.keys(form).forEach(key => {
           if (data[key] !== undefined && data[key] !== null) {
-            form[key] = data[key]
+            if (isMaskedPriceValue(data[key])) {
+              form[key] = ''
+            } else {
+              form[key] = data[key]
+            }
           }
         })
         // 回填选择器显示文本
@@ -768,7 +802,9 @@
         if (data.inspectionMethodName) selectedInspectionMethodName.value = data.inspectionMethodName
         if (data.locationName) selectedLocationName.value = data.locationName
         if (data.managerName) selectedManagerName.value = data.managerName
-        if (data.taxRate !== undefined) selectedTaxRateName.value = `${Math.round(data.taxRate * 100)}%`
+        selectedTaxRateName.value = isMaskedPriceValue(data.taxRate)
+          ? ''
+          : (formatTaxRateLabel(data.taxRate) || selectedTaxRateName.value)
         loadReady.value = true
         markSaved()
       }

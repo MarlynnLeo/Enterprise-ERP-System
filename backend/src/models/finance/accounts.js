@@ -22,6 +22,8 @@ const {
   createOpeningBalanceBatchNo,
   assertOpeningBalancesEditable,
   assertAccountsAvailableForOpeningBalances,
+  assertLeafAccountsForManualOpeningBalances,
+  assertParentAccountCanAddChild,
   assertAccountCanBeDeactivated,
 } = require('./helpers');
 
@@ -133,9 +135,13 @@ module.exports = {
           'SELECT id, is_active FROM gl_accounts WHERE id = ?',
           [accountData.parent_id]
         );
-        if (parents.length && !parents[0].is_active) {
+        if (!parents.length) {
+          throw new BusinessError('所选父级会计科目不存在');
+        }
+        if (!parents[0].is_active) {
           throw new BusinessError('所选父级会计科目已停用，不能在其下添加子科目');
         }
+        await assertParentAccountCanAddChild(db.pool, accountData.parent_id);
       }
 
       const [result] = await db.pool.execute(
@@ -211,6 +217,7 @@ module.exports = {
         if (parents.length && !parents[0].is_active) {
           throw new BusinessError('所选上级会计科目已停用，不能挂载到已停用科目下');
         }
+        await assertParentAccountCanAddChild(connection, accountData.parent_id);
       }
       if (
         Boolean(current.is_active) &&
@@ -316,6 +323,12 @@ module.exports = {
 
       await assertOpeningBalancesEditable(connection);
       await assertAccountsAvailableForOpeningBalances(connection, [normalizedAccountId]);
+      if (
+        sourceType !== 'system' &&
+        (toCents(normalized.debit) > 0 || toCents(normalized.credit) > 0)
+      ) {
+        await assertLeafAccountsForManualOpeningBalances(connection, [normalizedAccountId]);
+      }
 
       await connection.execute(
         `UPDATE gl_accounts SET
@@ -413,6 +426,16 @@ module.exports = {
           sourceDetails: serializeOpeningSourceDetails(item.sourceDetails),
         };
       });
+
+      const manualNonZeroAccountIds = normalizedBalances
+        .filter(
+          (item) =>
+            item.sourceType !== 'system' && (toCents(item.debit) > 0 || toCents(item.credit) > 0)
+        )
+        .map((item) => item.accountId);
+      if (manualNonZeroAccountIds.length > 0) {
+        await assertLeafAccountsForManualOpeningBalances(connection, manualNonZeroAccountIds);
+      }
 
       const totalDebit = normalizedBalances.reduce((sum, item) => sum + toCents(item.debit), 0);
       const totalCredit = normalizedBalances.reduce((sum, item) => sum + toCents(item.credit), 0);

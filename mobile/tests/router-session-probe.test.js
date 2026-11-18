@@ -73,4 +73,13 @@ describe('mobile router session probes', () => {
     expect(await state.guard(protectedRoute)).toBe(true)
     expect(state.auth.fetchUserProfile).not.toHaveBeenCalled()
   })
+
+  test('pre-fetches permissions on authenticated routes without meta.permission so tabbar items stay visible', async () => {
+    state.auth.isAuthenticated = true
+    state.auth.profileLoaded = true
+    state.auth.permissionsLoaded = false
+    const profileRoute = { name: 'Profile', fullPath: '/profile', meta: {} }
+    expect(await state.guard(profileRoute)).toBe(true)
+    expect(state.auth.fetchUserPermissions).toHaveBeenCalledTimes(1)
+  })
 })

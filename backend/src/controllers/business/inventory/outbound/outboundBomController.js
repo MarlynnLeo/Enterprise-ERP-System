@@ -417,6 +417,7 @@ const supplementOutbound = async (req, res) => {
       // 补发时正常扣减库存
       logger.info(`物料 ${materialName} 补发扣减库存: ${supplementQty}`);
 
+      const supplementOperator = getRequestActorLabel(req);
       const movementKey = `outbound_supplement:${supplementIdentity}:${item.outbound_item_id}`;
       const stockResult = await InventoryService.updateStock(
         {
@@ -432,7 +433,9 @@ const supplementOutbound = async (req, res) => {
           referenceNo: refNo,
           sourceId: Number(id),
           sourceLineKey: movementKey,
-          operator: getRequestActorLabel(req),
+          operator: supplementOperator,
+          businessApprovedById: req.user?.id ?? null,
+          businessApprovedBy: supplementOperator,
           remark: `补发: ${remark || ''}`,
           idempotencyKey: movementKey,
         },

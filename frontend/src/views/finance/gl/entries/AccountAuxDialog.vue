@@ -200,7 +200,8 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { ElTabs, ElTabPane, ElButton } from 'element-plus'
+import { ElTabs, ElTabPane } from 'element-plus/es/components/tabs/index'
+import { ElButton } from 'element-plus/es/components/button/index'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import { formatJournalAmount } from './journalGrid'
 import { settlementMethodLabel } from './voucherPresentation'

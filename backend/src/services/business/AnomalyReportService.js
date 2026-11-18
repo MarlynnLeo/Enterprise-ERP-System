@@ -93,14 +93,44 @@ class AnomalyReportService {
     return { list, total, page: pagination.page, pageSize: pagination.pageSize };
   }
 
-  /** 列表查询（分页 + 筛选） */
-  static async getList(params = {}) {
-    const page = parseInt(params.page, 10) || 1;
-    const pageSize = parseInt(params.pageSize, 10) || 20;
+  /** 列表查询（分页 + 筛选 + 生产车间数据范围隔离） */
+  static async getList(params = {}, req = null) {
+    const pagination = parsePagination(params.page, params.pageSize, {
+      defaultPageSize: 20,
+      maxPageSize: 100,
+    });
+    const { page, pageSize, limit, offset } = pagination;
     const { status, category, severity, keyword } = params;
-    const offset = (page - 1) * pageSize;
+    const scope = req
+      ? await ScopeGuard.applyListScope(req, 'production_task', {
+          tableAlias: 'pt',
+          ownerAlias: 'anomaly_list_task_owner_scope',
+          accessMode: 'read',
+        })
+      : { join: '', where: ' AND 1 = 0', params: [] };
+
+    const scopedTasksJoin = `LEFT JOIN (
+      SELECT pt.*
+        FROM production_tasks pt
+        ${scope.join || ''}
+       WHERE pt.deleted_at IS NULL${scope.where || ''}
+    ) pt ON ar.task_id = pt.id`;
+
     let where = 'WHERE ar.deleted_at IS NULL';
-    const values = [];
+    const values = [...(scope.params || [])];
+
+    if (scope.where) {
+      const userId = Number(req?.user?.id ?? req?.user?.userId) || 0;
+      if (userId > 0) {
+        where +=
+          ' AND (pt.id IS NOT NULL OR (ar.task_id IS NULL AND (ar.reported_by = ? OR ar.assigned_to = ?)))';
+        values.push(userId, userId);
+      } else {
+        where += ' AND pt.id IS NOT NULL';
+      }
+    } else {
+      where += ' AND (ar.task_id IS NULL OR pt.id IS NOT NULL)';
+    }
 
     if (status) {
       where += ' AND ar.status = ?';
@@ -120,35 +150,40 @@ class AnomalyReportService {
     }
 
     const [[{ total }]] = await pool.query(
-      `SELECT COUNT(*) as total FROM anomaly_reports ar
-       LEFT JOIN production_tasks pt ON ar.task_id = pt.id ${where}`,
+      `SELECT COUNT(*) as total
+       FROM anomaly_reports ar
+       ${scopedTasksJoin}
+       ${where}`,
       values
     );
 
     const [list] = await pool.query(
-      `SELECT ar.id, ar.code, ar.task_id, ar.category, ar.severity, ar.title,
-              ar.description, ar.location, ar.images, ar.status, ar.reported_by,
-              ar.assigned_to, ar.resolution, ar.resolved_at, ar.resolved_by,
-              ar.created_at, ar.updated_at,
-              u1.real_name AS reporter_name,
-              u2.real_name AS assignee_name,
-              pt.code AS task_code, ${TASK_CONTEXT_FIELDS}
-       FROM anomaly_reports ar
-       LEFT JOIN users u1 ON ar.reported_by = u1.id
-       LEFT JOIN users u2 ON ar.assigned_to = u2.id
-       LEFT JOIN production_tasks pt ON ar.task_id = pt.id
-       ${TASK_CONTEXT_JOINS}
-       ${where}
-       ORDER BY ar.created_at DESC
-       LIMIT ? OFFSET ?`,
-      [...values, pageSize, offset]
+      appendPaginationSQL(
+        `SELECT ar.id, ar.code, ar.task_id, ar.category, ar.severity, ar.title,
+                ar.description, ar.location, ar.images, ar.status, ar.reported_by,
+                ar.assigned_to, ar.resolution, ar.resolved_at, ar.resolved_by,
+                ar.created_at, ar.updated_at,
+                u1.real_name AS reporter_name,
+                u2.real_name AS assignee_name,
+                pt.code AS task_code, ${TASK_CONTEXT_FIELDS}
+         FROM anomaly_reports ar
+         LEFT JOIN users u1 ON ar.reported_by = u1.id
+         LEFT JOIN users u2 ON ar.assigned_to = u2.id
+         ${scopedTasksJoin}
+         ${TASK_CONTEXT_JOINS}
+         ${where}
+         ORDER BY ar.created_at DESC`,
+        limit,
+        offset
+      ),
+      values
     );
 
     return { list, total, page, pageSize };
   }
 
-  /** 详情 */
-  static async getById(id) {
+  /** 详情（外部查询传入 req 时校验生产车间范围） */
+  static async getById(id, req = undefined) {
     const [rows] = await pool.query(
       `SELECT ar.*, u1.real_name AS reporter_name, u2.real_name AS assignee_name,
               u3.real_name AS resolver_name, pt.code AS task_code, ${TASK_CONTEXT_FIELDS}
@@ -156,12 +191,39 @@ class AnomalyReportService {
        LEFT JOIN users u1 ON ar.reported_by = u1.id
        LEFT JOIN users u2 ON ar.assigned_to = u2.id
        LEFT JOIN users u3 ON ar.resolved_by = u3.id
-       LEFT JOIN production_tasks pt ON ar.task_id = pt.id
+       LEFT JOIN production_tasks pt ON ar.task_id = pt.id AND pt.deleted_at IS NULL
        ${TASK_CONTEXT_JOINS}
        WHERE ar.id = ? AND ar.deleted_at IS NULL`,
       [id]
     );
-    return rows[0] || null;
+    const row = rows[0] || null;
+    if (!row || req === undefined) return row;
+
+    if (!req) {
+      throw Object.assign(new Error('无权访问该异常报告'), { statusCode: 403 });
+    }
+    if (row.task_id) {
+      if (
+        !(await ScopeGuard.assertAccess(pool, req, 'production_task', row.task_id, {
+          accessMode: 'read',
+        }))
+      ) {
+        throw Object.assign(new Error('无权访问该车间的异常报告'), { statusCode: 403 });
+      }
+    } else {
+      const userId = Number(req.user?.id ?? req.user?.userId) || 0;
+      if (Number(row.reported_by) !== userId && Number(row.assigned_to) !== userId) {
+        const scope = await ScopeGuard.applyListScope(req, 'production_task', {
+          tableAlias: 'pt',
+          ownerAlias: 'anomaly_detail_task_owner_scope',
+          accessMode: 'read',
+        });
+        if (scope.where) {
+          throw Object.assign(new Error('无权访问该异常报告'), { statusCode: 403 });
+        }
+      }
+    }
+    return row;
   }
 
   /** 创建异常报告 */
@@ -311,10 +373,42 @@ class AnomalyReportService {
     await pool.query('UPDATE anomaly_reports SET deleted_at = NOW() WHERE id = ?', [id]);
   }
 
-  /** 统计仪表板 */
-  static async getStats() {
+  /** 统计仪表板（按生产车间数据范围隔离） */
+  static async getStats(req = null) {
+    const scope = req
+      ? await ScopeGuard.applyListScope(req, 'production_task', {
+          tableAlias: 'pt',
+          ownerAlias: 'anomaly_stats_task_owner_scope',
+          accessMode: 'read',
+        })
+      : { join: '', where: ' AND 1 = 0', params: [] };
+    const values = [...(scope.params || [])];
+    let where = 'WHERE ar.deleted_at IS NULL';
+    if (scope.where) {
+      const userId = Number(req?.user?.id ?? req?.user?.userId) || 0;
+      if (userId > 0) {
+        where +=
+          ' AND (pt.id IS NOT NULL OR (ar.task_id IS NULL AND (ar.reported_by = ? OR ar.assigned_to = ?)))';
+        values.push(userId, userId);
+      } else {
+        where += ' AND pt.id IS NOT NULL';
+      }
+    } else {
+      where += ' AND (ar.task_id IS NULL OR pt.id IS NOT NULL)';
+    }
+
     const [rows] = await pool.query(
-      `SELECT status, COUNT(*) AS count FROM anomaly_reports WHERE deleted_at IS NULL GROUP BY status`
+      `SELECT ar.status, COUNT(*) AS count
+         FROM anomaly_reports ar
+         LEFT JOIN (
+           SELECT pt.id
+             FROM production_tasks pt
+             ${scope.join || ''}
+            WHERE pt.deleted_at IS NULL${scope.where || ''}
+         ) pt ON ar.task_id = pt.id
+        ${where}
+        GROUP BY ar.status`,
+      values
     );
     const stats = { open: 0, processing: 0, resolved: 0, closed: 0 };
     rows.forEach((r) => {

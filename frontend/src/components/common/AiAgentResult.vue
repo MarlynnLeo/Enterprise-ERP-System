@@ -233,7 +233,7 @@
 
 <script setup>
 import { computed, getCurrentInstance, nextTick, onUnmounted, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from 'element-plus/es/components/message/index';
 import {
   formatToolDisplayName,
   formatArgsToBusinessTags,

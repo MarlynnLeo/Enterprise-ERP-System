@@ -61,6 +61,23 @@ manager.on('leak:detected', (leaks) => {
   logger.warn(`Potential database connection leaks detected: count=${leaks.length}`);
 });
 
+const closeLoadedSequelize = async () => {
+  try {
+    const sequelizeModulePath = require.resolve('./sequelize');
+    const cached = require.cache[sequelizeModulePath];
+    const sequelizeInstance = cached?.exports;
+    if (sequelizeInstance) {
+      sequelizeInstance.stopInitialization?.();
+      if (typeof sequelizeInstance.close === 'function') {
+        await sequelizeInstance.close();
+        logger.info('Sequelize connection pool closed');
+      }
+    }
+  } catch {
+    /* Sequelize 未加载或已关闭 */
+  }
+};
+
 // 优雅关闭处理
 const gracefulShutdown = async (signal) => {
   logger.info(`收到${signal}信号,开始优雅关闭...`);
@@ -74,6 +91,7 @@ const gracefulShutdown = async (signal) => {
       /* Redis 可能未启用 */
     }
 
+    await closeLoadedSequelize();
     await poolFactory.closeAll();
     logger.info('All database connection pools closed');
     process.exit(0);
@@ -88,6 +106,7 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.once('SIGUSR2', async () => {
   logger.info(`收到 SIGUSR2 信号(nodemon),开始优雅关闭...`);
   try {
+    await closeLoadedSequelize();
     await poolFactory.closeAll();
     logger.info('All database connection pools closed');
     process.kill(process.pid, 'SIGUSR2');

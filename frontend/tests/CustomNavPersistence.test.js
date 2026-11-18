@@ -16,6 +16,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }))
 vi.mock('@/api/user', () => ({ userApi: { getCustomNav: mocks.get, saveCustomNav: mocks.save } }))
 vi.mock('@/utils/logger', () => ({ default: { warn: vi.fn() } }))
 vi.mock('element-plus', () => ({ ElMessage: { success: mocks.success, warning: mocks.warning, error: mocks.error } }))
+vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: { success: mocks.success, warning: mocks.warning, error: mocks.error } }))
 
 const orders = '/purchase/orders'
 const stock = '/inventory/stock'

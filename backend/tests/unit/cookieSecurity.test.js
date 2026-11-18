@@ -2,14 +2,16 @@
 
 const {
   buildAuthCookieOptions,
-  clearAuthCookies,
-  clearCsrfCookies,
   getCookieSameSite,
   getCookieSecureMode,
   getCsrfCookieName,
   isHttpsRequest,
   shouldUseSecureCookies,
 } = require('../../src/utils/cookieSecurity');
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'unit-test-jwt-secret-key-minimum-32-bytes!';
+process.env.JWT_REFRESH_SECRET =
+  process.env.JWT_REFRESH_SECRET || 'unit-test-jwt-refresh-secret-min-32-bytes!';
+
 const { clearTokenCookies, setTokensToCookies } = require('../../src/config/jwtEnhanced');
 
 const originalNodeEnv = process.env.NODE_ENV;
@@ -108,5 +110,29 @@ describe('cookie security policy', () => {
       .filter((call) => call[0] === 'accessToken')
       .map((call) => call[1].secure);
     expect(accessOptions).toEqual(expect.arrayContaining([true, false]));
+  });
+
+  test('real Express requests ignore spoofed X-Forwarded-Proto unless trust proxy accepts the peer', async () => {
+    const express = require('express');
+    const request = require('supertest');
+    process.env.COOKIE_SECURE = 'auto';
+
+    const untrustedApp = express();
+    untrustedApp.set('trust proxy', false);
+    untrustedApp.get('/probe', (req, res) => {
+      res.json({ https: isHttpsRequest(req), secureCookie: shouldUseSecureCookies(req) });
+    });
+
+    const spoofed = await request(untrustedApp).get('/probe').set('X-Forwarded-Proto', 'https');
+    expect(spoofed.body).toEqual({ https: false, secureCookie: false });
+
+    const trustedApp = express();
+    trustedApp.set('trust proxy', 'loopback');
+    trustedApp.get('/probe', (req, res) => {
+      res.json({ https: isHttpsRequest(req), secureCookie: shouldUseSecureCookies(req) });
+    });
+
+    const trusted = await request(trustedApp).get('/probe').set('X-Forwarded-Proto', 'https');
+    expect(trusted.body).toEqual({ https: true, secureCookie: true });
   });
 });

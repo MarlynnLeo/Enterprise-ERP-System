@@ -569,9 +569,12 @@ module.exports = {
       await this.assertOpenPeriod(connection, periodId);
 
       const [periodInfo] = await connection.execute(
-        "SELECT DATE_FORMAT(end_date, '%Y-%m-%d') as end_date FROM gl_periods WHERE id = ?",
+        "SELECT DATE_FORMAT(start_date, '%Y-%m-%d') as start_date, DATE_FORMAT(end_date, '%Y-%m-%d') as end_date FROM gl_periods WHERE id = ?",
         [periodId]
       );
+      const periodStartDate = periodInfo[0]?.start_date
+        ? toLocalDateString(periodInfo[0].start_date)
+        : null;
       const entryDate = toLocalDateString(periodInfo[0]?.end_date || currentDateString());
 
       // A monthly closing uses the period-end snapshot, not a sum of all
@@ -625,6 +628,16 @@ module.exports = {
 
       const totalWIP = Precision.round2(parseFloat(wipSummary[0]?.total_cost) || 0);
 
+      const priorReversals =
+        typeof this.reversePriorPeriodWIPVouchersIfNeeded === 'function'
+          ? await this.reversePriorPeriodWIPVouchersIfNeeded(
+              connection,
+              periodId,
+              periodStartDate,
+              entryDate
+            )
+          : [];
+
       if (totalWIP <= 0) {
         const repair = await this.releaseExistingWIPVoucherIfNeeded(
           connection,
@@ -635,7 +648,12 @@ module.exports = {
           null
         );
         await connection.commit();
-        return { skipped: true, reason: '无在制品成本', repair: repair || null };
+        return {
+          skipped: true,
+          reason: '无在制品成本',
+          repair: repair || null,
+          priorReversals,
+        };
       }
 
       // 获取科目
@@ -680,6 +698,7 @@ module.exports = {
           totalWIPCost: totalWIP,
           debitAccountCode: wipCode,
           creditAccountCode: productionCostCode,
+          priorReversals,
         };
       }
 
@@ -738,6 +757,7 @@ module.exports = {
         debitAccountCode: wipCode,
         creditAccountCode: productionCostCode,
         repair: existingWIPVoucherResult || null,
+        priorReversals,
       };
     } catch (error) {
       await connection.rollback();

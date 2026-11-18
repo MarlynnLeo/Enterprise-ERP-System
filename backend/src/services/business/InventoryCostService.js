@@ -519,7 +519,7 @@ class InventoryCostService {
     const today = toLocalDateString(date);
 
     const [periods] = await connection.execute(
-      'SELECT id FROM gl_periods WHERE start_date <= ? AND end_date >= ? AND is_closed = 0 LIMIT 1',
+      'SELECT id FROM gl_periods WHERE start_date <= ? AND end_date >= ? AND COALESCE(is_closed, 0) = 0 AND COALESCE(is_locked, 0) = 0 LIMIT 1',
       [today, today]
     );
 
@@ -581,9 +581,26 @@ class InventoryCostService {
         accountKey = 'SALES_COST'; // 销售退货入库冲回主营业务成本
         break;
       case 'manual_in':
-      case 'adjustment_in':
-        accountKey = 'BANK_DEPOSIT'; // 银行存款
+      case 'adjustment_in': {
+        const candidateKeys = [
+          'INVENTORY_GAIN_LOSS',
+          'MANUFACTURING_EXPENSE',
+          'NON_OPERATING_INCOME',
+        ];
+        for (const candidateKey of candidateKeys) {
+          const candidateCode = accountingConfig.getAccountCode(candidateKey);
+          if (!candidateCode) continue;
+          const [matched] = await connection.execute(
+            'SELECT id FROM gl_accounts WHERE account_code = ? LIMIT 1',
+            [candidateCode]
+          );
+          if (matched.length > 0) {
+            return matched[0].id;
+          }
+        }
+        accountKey = 'MANUFACTURING_EXPENSE';
         break;
+      }
       default:
         accountKey = 'ACCOUNTS_PAYABLE'; // 默认应付账款
     }

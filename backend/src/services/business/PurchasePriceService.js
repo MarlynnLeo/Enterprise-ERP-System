@@ -275,24 +275,46 @@ class PurchasePriceService {
       connection,
       `
       SELECT
-        poi.material_id,
-        poi.material_code,
-        po.supplier_id,
-        poi.price,
-        poi.tax_rate,
-        po.order_no,
-        po.order_date,
-        s.code AS supplier_code,
-        s.name AS supplier_name
-      FROM purchase_order_items poi
-      JOIN purchase_orders po ON poi.order_id = po.id
-      LEFT JOIN suppliers s ON po.supplier_id = s.id
-      WHERE ${materialWhere.clause}
-        AND po.supplier_id IN (${supplierWhere})
-        AND po.deleted_at IS NULL
-        AND po.status NOT IN ('cancelled')
-        AND poi.price > 0
-      ORDER BY po.order_date DESC, po.id DESC, poi.id DESC
+        ranked.material_id,
+        ranked.material_code,
+        ranked.supplier_id,
+        ranked.price,
+        ranked.tax_rate,
+        ranked.order_no,
+        ranked.order_date,
+        ranked.supplier_code,
+        ranked.supplier_name
+      FROM (
+        SELECT
+          poi.id AS item_id,
+          po.id AS order_id,
+          poi.material_id,
+          poi.material_code,
+          po.supplier_id,
+          poi.price,
+          poi.tax_rate,
+          po.order_no,
+          po.order_date,
+          s.code AS supplier_code,
+          s.name AS supplier_name,
+          ROW_NUMBER() OVER (
+            PARTITION BY
+              po.supplier_id,
+              COALESCE(CAST(poi.material_id AS CHAR), ''),
+              COALESCE(poi.material_code, '')
+            ORDER BY po.order_date DESC, po.id DESC, poi.id DESC
+          ) AS rn
+        FROM purchase_order_items poi
+        JOIN purchase_orders po ON poi.order_id = po.id
+        LEFT JOIN suppliers s ON po.supplier_id = s.id
+        WHERE ${materialWhere.clause}
+          AND po.supplier_id IN (${supplierWhere})
+          AND po.deleted_at IS NULL
+          AND po.status NOT IN ('cancelled')
+          AND poi.price > 0
+      ) ranked
+      WHERE ranked.rn = 1
+      ORDER BY ranked.order_date DESC, ranked.order_id DESC, ranked.item_id DESC
       `,
       [...materialWhere.params, ...supplierIds]
     );
@@ -315,25 +337,55 @@ class PurchasePriceService {
       connection,
       `
       SELECT
-        pri.material_id,
-        pri.material_code,
-        pr.supplier_id,
-        pri.price,
-        poi.tax_rate,
-        pr.receipt_no,
-        pr.receipt_date,
-        s.code AS supplier_code,
-        pr.supplier_name
-      FROM purchase_receipt_items pri
-      JOIN purchase_receipts pr ON pri.receipt_id = pr.id
-      LEFT JOIN purchase_order_items poi ON pr.order_id = poi.order_id AND pri.material_id = poi.material_id
-      LEFT JOIN suppliers s ON pr.supplier_id = s.id
-      WHERE ${materialWhere.clause}
-        AND pr.supplier_id IN (${supplierWhere})
-        AND pr.deleted_at IS NULL
-        AND pr.status NOT IN ('cancelled')
-        AND pri.price > 0
-      ORDER BY pr.receipt_date DESC, pr.id DESC, pri.id DESC
+        ranked.material_id,
+        ranked.material_code,
+        ranked.supplier_id,
+        ranked.price,
+        ranked.tax_rate,
+        ranked.receipt_no,
+        ranked.receipt_date,
+        ranked.supplier_code,
+        ranked.supplier_name
+      FROM (
+        SELECT
+          pri.id AS item_id,
+          pr.id AS receipt_id,
+          pri.material_id,
+          pri.material_code,
+          pr.supplier_id,
+          pri.price,
+          COALESCE(
+            poi_exact.tax_rate,
+            (
+              SELECT MAX(poi_fallback.tax_rate)
+              FROM purchase_order_items poi_fallback
+              WHERE poi_fallback.order_id = pr.order_id
+                AND poi_fallback.material_id = pri.material_id
+            )
+          ) AS tax_rate,
+          pr.receipt_no,
+          pr.receipt_date,
+          s.code AS supplier_code,
+          pr.supplier_name,
+          ROW_NUMBER() OVER (
+            PARTITION BY
+              pr.supplier_id,
+              COALESCE(CAST(pri.material_id AS CHAR), ''),
+              COALESCE(pri.material_code, '')
+            ORDER BY pr.receipt_date DESC, pr.id DESC, pri.id DESC
+          ) AS rn
+        FROM purchase_receipt_items pri
+        JOIN purchase_receipts pr ON pri.receipt_id = pr.id
+        LEFT JOIN purchase_order_items poi_exact ON poi_exact.id = pri.order_item_id
+        LEFT JOIN suppliers s ON pr.supplier_id = s.id
+        WHERE ${materialWhere.clause}
+          AND pr.supplier_id IN (${supplierWhere})
+          AND pr.deleted_at IS NULL
+          AND pr.status NOT IN ('cancelled')
+          AND pri.price > 0
+      ) ranked
+      WHERE ranked.rn = 1
+      ORDER BY ranked.receipt_date DESC, ranked.receipt_id DESC, ranked.item_id DESC
       `,
       [...materialWhere.params, ...supplierIds]
     );
@@ -349,24 +401,45 @@ class PurchasePriceService {
       connection,
       `
       SELECT
-        poi.material_id,
-        poi.material_code,
-        po.supplier_id,
-        poi.price,
-        poi.tax_rate,
-        po.order_no,
-        po.order_date,
-        s.code AS supplier_code,
-        s.name AS supplier_name
-      FROM purchase_order_items poi
-      JOIN purchase_orders po ON poi.order_id = po.id
-      LEFT JOIN suppliers s ON po.supplier_id = s.id
-      WHERE ${materialWhere.clause}
-        AND po.supplier_id IS NOT NULL
-        AND po.deleted_at IS NULL
-        AND po.status NOT IN ('cancelled')
-        AND poi.price > 0
-      ORDER BY po.order_date DESC, po.id DESC, poi.id DESC
+        ranked.material_id,
+        ranked.material_code,
+        ranked.supplier_id,
+        ranked.price,
+        ranked.tax_rate,
+        ranked.order_no,
+        ranked.order_date,
+        ranked.supplier_code,
+        ranked.supplier_name
+      FROM (
+        SELECT
+          poi.id AS item_id,
+          po.id AS order_id,
+          poi.material_id,
+          poi.material_code,
+          po.supplier_id,
+          poi.price,
+          poi.tax_rate,
+          po.order_no,
+          po.order_date,
+          s.code AS supplier_code,
+          s.name AS supplier_name,
+          ROW_NUMBER() OVER (
+            PARTITION BY
+              COALESCE(CAST(poi.material_id AS CHAR), ''),
+              COALESCE(poi.material_code, '')
+            ORDER BY po.order_date DESC, po.id DESC, poi.id DESC
+          ) AS rn
+        FROM purchase_order_items poi
+        JOIN purchase_orders po ON poi.order_id = po.id
+        LEFT JOIN suppliers s ON po.supplier_id = s.id
+        WHERE ${materialWhere.clause}
+          AND po.supplier_id IS NOT NULL
+          AND po.deleted_at IS NULL
+          AND po.status NOT IN ('cancelled')
+          AND poi.price > 0
+      ) ranked
+      WHERE ranked.rn = 1
+      ORDER BY ranked.order_date DESC, ranked.order_id DESC, ranked.item_id DESC
       `,
       materialWhere.params
     );
@@ -382,25 +455,54 @@ class PurchasePriceService {
       connection,
       `
       SELECT
-        pri.material_id,
-        pri.material_code,
-        pr.supplier_id,
-        pri.price,
-        poi.tax_rate,
-        pr.receipt_no,
-        pr.receipt_date,
-        s.code AS supplier_code,
-        pr.supplier_name
-      FROM purchase_receipt_items pri
-      JOIN purchase_receipts pr ON pri.receipt_id = pr.id
-      LEFT JOIN purchase_order_items poi ON pr.order_id = poi.order_id AND pri.material_id = poi.material_id
-      LEFT JOIN suppliers s ON pr.supplier_id = s.id
-      WHERE ${materialWhere.clause}
-        AND pr.supplier_id IS NOT NULL
-        AND pr.deleted_at IS NULL
-        AND pr.status NOT IN ('cancelled')
-        AND pri.price > 0
-      ORDER BY pr.receipt_date DESC, pr.id DESC, pri.id DESC
+        ranked.material_id,
+        ranked.material_code,
+        ranked.supplier_id,
+        ranked.price,
+        ranked.tax_rate,
+        ranked.receipt_no,
+        ranked.receipt_date,
+        ranked.supplier_code,
+        ranked.supplier_name
+      FROM (
+        SELECT
+          pri.id AS item_id,
+          pr.id AS receipt_id,
+          pri.material_id,
+          pri.material_code,
+          pr.supplier_id,
+          pri.price,
+          COALESCE(
+            poi_exact.tax_rate,
+            (
+              SELECT MAX(poi_fallback.tax_rate)
+              FROM purchase_order_items poi_fallback
+              WHERE poi_fallback.order_id = pr.order_id
+                AND poi_fallback.material_id = pri.material_id
+            )
+          ) AS tax_rate,
+          pr.receipt_no,
+          pr.receipt_date,
+          s.code AS supplier_code,
+          pr.supplier_name,
+          ROW_NUMBER() OVER (
+            PARTITION BY
+              COALESCE(CAST(pri.material_id AS CHAR), ''),
+              COALESCE(pri.material_code, '')
+            ORDER BY pr.receipt_date DESC, pr.id DESC, pri.id DESC
+          ) AS rn
+        FROM purchase_receipt_items pri
+        JOIN purchase_receipts pr ON pri.receipt_id = pr.id
+        LEFT JOIN purchase_order_items poi_exact ON poi_exact.id = pri.order_item_id
+        LEFT JOIN suppliers s ON pr.supplier_id = s.id
+        WHERE ${materialWhere.clause}
+          AND pr.supplier_id IS NOT NULL
+          AND pr.deleted_at IS NULL
+          AND pr.status NOT IN ('cancelled')
+          AND pri.price > 0
+      ) ranked
+      WHERE ranked.rn = 1
+      ORDER BY ranked.receipt_date DESC, ranked.receipt_id DESC, ranked.item_id DESC
       `,
       materialWhere.params
     );

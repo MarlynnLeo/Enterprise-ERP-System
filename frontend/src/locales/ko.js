@@ -399,6 +399,11 @@ export default {
     menuLoadFailed: '메뉴 로딩에 실패했습니다. 새로고침 후 다시 시도하세요'
   },
 
+  dashboard: {
+    todoItems: '할 일 항목',
+    completed: '완료됨'
+  },
+
   // 페이지 제목 및 내용
   page: {
     // 대시보드

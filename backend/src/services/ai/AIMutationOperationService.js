@@ -5,6 +5,7 @@ const { releaseTransactionConnection } = require('../../utils/transactionConnect
 const { normalizeId } = require('../../utils/safeParseId');
 const { PermissionUtils } = require('../../utils/authUtils');
 const { getRequestActorLabel } = require('../../utils/userUtils');
+const { desensitizeDataForUser } = require('../../utils/desensitizer');
 const { mapKeysToCamel } = require('../../utils/fieldMap');
 const {
   canonicalJson,
@@ -108,6 +109,18 @@ async function freshContext(request, toolName, connection, actorContext) {
 
 function envelope(toolName, args, result) {
   return { reply: result.message, toolUsed: toolName, toolArgs: args, toolResult: result };
+}
+
+async function desensitizeOperationOutput(payload, context) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const cloned = structuredClone(payload);
+  const masked = await desensitizeDataForUser(
+    cloned,
+    context?.user,
+    'view',
+    Array.isArray(context?.userPermissions) ? context.userPermissions : null
+  );
+  return masked !== undefined ? masked : cloned;
 }
 
 function receiptTarget(record, result) {
@@ -313,7 +326,7 @@ class AIMutationOperationService {
       }
       commitAttempted = true;
       await connection.commit();
-      return result;
+      return await desensitizeOperationOutput(result, context);
     } catch (error) {
       const rolledBack = await rollbackConnection(connection, id);
       discardConnection = !rolledBack;
@@ -381,7 +394,7 @@ class AIMutationOperationService {
         }
       }
       await connection.commit();
-      return response;
+      return await desensitizeOperationOutput(response, context);
     } catch (error) {
       discardConnection = !(await rollbackConnection(connection, id));
       if (terminalizing) {
@@ -549,7 +562,7 @@ class AIMutationOperationService {
       if (!discardConnection) await releaseConnection(connection, id);
     }
     await mutations.runAfterCommit(afterCommit);
-    return response;
+    return desensitizeOperationOutput(response, context);
   }
 }
 

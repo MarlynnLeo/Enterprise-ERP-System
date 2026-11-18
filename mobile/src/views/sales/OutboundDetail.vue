@@ -210,6 +210,7 @@ const buildStatusPayload = (status) => ({
 
 // 草稿 → 出库中
 const handleStart = async () => {
+    if (submitting.value) return
     submitting.value = true
     try {
         await salesApi.updateSalesOutbound(id, buildStatusPayload('processing'))
@@ -225,6 +226,7 @@ const handleStart = async () => {
 
 // 出库中 → 已完成
 const handleExecute = async () => {
+    if (submitting.value) return
     submitting.value = true
     try {
         await salesApi.updateSalesOutbound(id, buildStatusPayload('completed'))

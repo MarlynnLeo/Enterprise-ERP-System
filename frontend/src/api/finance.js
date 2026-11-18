@@ -317,6 +317,8 @@ export const financeApi = {
       api.post('/finance/bank-transactions/import', data, {
         headers: { 'Content-Type': 'multipart/form-data' },
       }),
+    export: (params) =>
+      api.get('/finance/bank-transactions/export', { params, responseType: 'blob' }),
     submit: (id, data) => api.post(`/finance/bank-transactions/${id}/submit`, data),
     audit: (id, data) => api.post(`/finance/bank-transactions/${id}/audit`, data),
   },
@@ -422,6 +424,8 @@ export const financeApi = {
     updateCostCenter: (id, data) => api.put(`/finance/cost-centers/${id}`, data),
     deleteCostCenter: (id) => api.delete(`/finance/cost-centers/${id}`),
     getCostLedger: (params) => api.get('/finance/cost-ledger', { params }),
+    exportLedger: (params) =>
+      api.get('/finance/cost/export/ledger', { params, responseType: 'blob' }),
     getCostLedgerSummary: (dimension, params) =>
       api.get(`/finance/cost-ledger/summary/${dimension}`, { params }),
     getCostLedgerTask: (taskId) => api.get(`/finance/cost-ledger/task/${taskId}`),
@@ -431,6 +435,8 @@ export const financeApi = {
     getTrend: (params) => api.get('/finance/cost/trend', { params }),
     getComposition: () => api.get('/finance/cost/composition'),
     getVariance: (params) => api.get('/finance/cost/variance', { params }),
+    exportVariance: (params) =>
+      api.get('/finance/cost/export/variance', { params, responseType: 'blob' }),
     getVarianceDetail: (taskId) => api.get(`/finance/cost/variance/${taskId}`),
     getEfficiencyVariance: (params) =>
       api.get('/finance/cost-centers/efficiency-variance', { params }),
@@ -522,6 +528,8 @@ export const financeApi = {
   generateAssetCode: (params) => api.get('/finance/assets/generate-code', { params }),
   calculateAssetDepreciation: (params) =>
     api.get('/finance/assets/depreciation/calculate', { params }),
+  exportAssetDepreciation: (params) =>
+    api.get('/finance/assets/depreciation/export', { params, responseType: 'blob' }),
   getAssetDepreciationRecords: (params) =>
     api.get('/finance/assets/depreciation/records', { params }),
   submitAssetDepreciation: (data) => api.post('/finance/assets/depreciation/submit', data),

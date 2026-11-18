@@ -219,6 +219,12 @@ async function paymentContext(connection, input, request) {
   );
   const threshold = await PaymentApprovalGuard.getThreshold();
   const baseAmount = Number(fx.baseAmount);
+  const invoiceRate = Number(fx.exchangeRate || invoice.exchange_rate || 1) || 1;
+  const invoiceBaseTotal =
+    Math.round(Math.abs(Number(invoice.total_amount || 0)) * invoiceRate * 100) / 100;
+  const priorPaidBase =
+    Math.round(Math.abs(Number(invoice.paid_amount || 0)) * invoiceRate * 100) / 100;
+  const cumulativeBasePaid = Math.round((priorPaidBase + baseAmount) * 100) / 100;
   return {
     invoiceId,
     invoiceIds: [invoiceId],
@@ -230,7 +236,8 @@ async function paymentContext(connection, input, request) {
     baseAmount,
     approvalCurrencyCode: 'CNY',
     threshold,
-    required: baseAmount > threshold,
+    required:
+      baseAmount > threshold || invoiceBaseTotal > threshold || cumulativeBasePaid > threshold,
   };
 }
 

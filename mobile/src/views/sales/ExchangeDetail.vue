@@ -18,9 +18,9 @@
       <CellGroup inset title="基本信息">
         <Cell title="销售订单" :value="exchange.orderNo || '-'" />
         <Cell title="换货日期" :value="dateText(exchange.exchangeDate)" />
-        <Cell title="联系电话" :value="exchange.contact_phone || '-'" />
+        <Cell title="联系电话" :value="exchange.contactPhone || '-'" />
         <Cell title="换货原因" :label="exchange.exchangeReason || '-'" />
-        <Cell title="差价" :value="money(exchange.differenceAmount ?? exchange.difference_amount)" />
+        <Cell title="差价" :value="money(exchange.differenceAmount)" />
       </CellGroup>
 
       <CellGroup inset title="退回商品">
@@ -65,27 +65,50 @@
   import { useRoute, useRouter } from 'vue-router'
   import { Button, Cell, CellGroup, Empty, Loading, NavBar, Tag, showConfirmDialog, showToast } from 'vant'
   import { salesApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
   import { extractApiData } from '@/utils/apiHelper'
+  import { getApiErrorMessage } from '@/utils/errorHandler'
+  import { canViewSalesPrices, formatMaskedPrice } from '@/utils/priceVisibility'
+
+  const tryGetAuthStore = () => {
+    try {
+      return useAuthStore()
+    } catch {
+      return null
+    }
+  }
 
   const route = useRoute()
   const router = useRouter()
+  const authStore = tryGetAuthStore()
+  const canViewPrice = computed(() => canViewSalesPrices(authStore))
+  const canUpdateExchange = computed(() =>
+    authStore ? authStore.hasPermission('sales:exchanges:update') : true
+  )
   const loading = ref(true)
   const submitting = ref(false)
   const exchange = ref(null)
 
-  const returnItems = computed(() => exchange.value?.returnItems || exchange.value?.items?.filter((item) => item.item_type === 'return') || [])
-  const newItems = computed(() => exchange.value?.newItems || exchange.value?.items?.filter((item) => item.item_type === 'new') || [])
+  const returnItems = computed(
+    () =>
+      exchange.value?.returnItems ||
+      exchange.value?.items?.filter((item) => item.itemType === 'return') ||
+      []
+  )
+  const newItems = computed(
+    () =>
+      exchange.value?.newItems ||
+      exchange.value?.items?.filter((item) => item.itemType === 'new') ||
+      []
+  )
   const nextStatus = computed(() => {
+    if (!canUpdateExchange.value) return null
     if (exchange.value?.status === 'pending') return { status: 'processing', label: '开始处理' }
     if (exchange.value?.status === 'processing') return { status: 'completed', label: '完成换货' }
     return null
   })
 
-  const money = (value) => {
-    if (value === null || value === undefined || value === '') return '--'
-    const amount = Number(value)
-    return Number.isNaN(amount) ? '--' : `¥${amount.toFixed(2)}`
-  }
+  const money = (value) => formatMaskedPrice(value, canViewPrice.value)
   const dateText = (value) => (value ? String(value).slice(0, 10) : '-')
   const statusText = (status) =>
     ({ pending: '待处理', processing: '处理中', completed: '已完成', cancelled: '已取消' })[status] || status || '-'
@@ -105,15 +128,19 @@
   }
 
   const handleNextStatus = async () => {
-    if (!nextStatus.value) return
+    if (submitting.value || !nextStatus.value) return
     try {
       await showConfirmDialog({ title: nextStatus.value.label, message: '确认执行该操作？' })
+      if (submitting.value || !nextStatus.value) return
       submitting.value = true
       await salesApi.updateSalesExchangeStatus(route.params.id, nextStatus.value.status)
       showToast({ type: 'success', message: '状态已更新' })
       await fetchDetail()
     } catch (error) {
-      if (error !== 'cancel') console.error('更新换货状态失败', error)
+      if (error !== 'cancel') {
+        console.error('更新换货状态失败', error)
+        showToast({ type: 'fail', message: getApiErrorMessage(error, '更新换货状态失败') })
+      }
     } finally {
       submitting.value = false
     }

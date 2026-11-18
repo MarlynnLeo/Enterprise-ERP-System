@@ -594,12 +594,18 @@ class TaskRepository {
       queryParams.push(`%${manager}%`);
     }
     if (startDate) {
-      whereClause += ' AND DATE(pt.created_at) >= ?';
-      queryParams.push(startDate);
+      const normalizedStart = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate).trim())
+        ? `${String(startDate).trim()} 00:00:00`
+        : startDate;
+      whereClause += ' AND pt.created_at >= ?';
+      queryParams.push(normalizedStart);
     }
     if (endDate) {
-      whereClause += ' AND DATE(pt.created_at) <= ?';
-      queryParams.push(endDate);
+      const normalizedEnd = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate).trim())
+        ? `${String(endDate).trim()} 23:59:59`
+        : endDate;
+      whereClause += ' AND pt.created_at <= ?';
+      queryParams.push(normalizedEnd);
     }
 
     if (params.has_started_process === 'true' || params.has_started_process === true) {

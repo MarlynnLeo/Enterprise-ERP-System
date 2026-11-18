@@ -182,13 +182,19 @@ export const usePermissionStore = defineStore('permission', () => {
 
   const resetAllState = () => {
     roleList.value = []
+    roleLoading.value = false
+    roleSaveLoading.value = false
     menuList.value = []
     menuTree.value = []
+    menuLoading.value = false
+    menuSaveLoading.value = false
     currentRole.value = null
     selectedMenuIds.value = []
     halfCheckedMenuIds.value = []
+    permissionSaveLoading.value = false
     closeAllDialogs()
     treeRenderFlag.value = false
+    refreshTreeKey()
   }
 
   // ==================== 返回 ====================

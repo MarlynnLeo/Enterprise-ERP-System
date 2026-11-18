@@ -344,15 +344,33 @@ class NonconformingProduct {
   }
 
   /**
-   * Update NCP
+   * Update NCP (external general edit: basic descriptive fields only, restricted to pending status)
    */
   static async update(id, updateData, externalConnection = null) {
+    const BusinessError = require('../utils/BusinessError');
     let connection;
     const useOwnConnection = !externalConnection;
     try {
       connection = externalConnection || (await db.pool.getConnection());
       if (useOwnConnection) {
         await connection.beginTransaction();
+      }
+
+      const [lockedRows] = await connection.query(
+        'SELECT id, status FROM nonconforming_products WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        [id]
+      );
+      const current = Array.isArray(lockedRows) ? lockedRows[0] : null;
+      if (!current) {
+        throw new BusinessError('不合格品单不存在或已被删除', null, 'NOT_FOUND', 404);
+      }
+      if (current.status !== 'pending') {
+        throw new BusinessError(
+          '仅待处理状态的不合格品单允许修改基础描述信息',
+          null,
+          'CONFLICT',
+          409
+        );
       }
 
       const fields = [];
@@ -362,13 +380,7 @@ class NonconformingProduct {
         'defect_type',
         'defect_description',
         'severity',
-        'disposition',
-        'disposition_reason',
-        'disposition_by',
-        'disposition_date',
-        'handled_quantity',
         'handling_cost',
-        'status',
         'current_location',
         'isolation_area',
         'responsible_party',
@@ -385,7 +397,7 @@ class NonconformingProduct {
       });
 
       if (fields.length === 0) {
-        throw new Error('No fields to update');
+        throw new BusinessError('无可更新的允许字段', null, 'VALIDATION_ERROR', 400);
       }
 
       values.push(id);
@@ -404,6 +416,39 @@ class NonconformingProduct {
     } finally {
       if (connection && useOwnConnection) connection.release();
     }
+  }
+
+  /**
+   * Internal handling progress update (used exclusively by disposition workflow within transaction)
+   */
+  static async updateHandlingProgress(id, updateData, connection) {
+    if (!connection) {
+      throw new Error('updateHandlingProgress requires an active transaction connection');
+    }
+    const fields = [];
+    const values = [];
+    const internalAllowedFields = [
+      'handled_quantity',
+      'handling_cost',
+      'status',
+      'note',
+      'updated_by',
+    ];
+    internalAllowedFields.forEach((field) => {
+      if (updateData[field] !== undefined) {
+        fields.push(`${field} = ?`);
+        values.push(updateData[field]);
+      }
+    });
+    if (fields.length === 0) {
+      return false;
+    }
+    values.push(id);
+    await connection.query(
+      `UPDATE nonconforming_products SET ${fields.join(', ')} WHERE id = ? AND deleted_at IS NULL`,
+      values
+    );
+    return true;
   }
 
   /**

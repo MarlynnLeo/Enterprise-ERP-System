@@ -52,13 +52,25 @@ describe('customerService', () => {
 
   describe('createCustomer', () => {
     beforeEach(() => {
-      pool.getConnection.mockResolvedValue({ beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn(), destroy: jest.fn(),
-        query: jest.fn((sql, params) => sql.includes('GET_LOCK') ? Promise.resolve([[{ acquired: 1 }]]) : sql.includes('RELEASE_LOCK') ? Promise.resolve([[{ released: 1 }]]) : pool.query(sql, params)) });
+      pool.getConnection.mockResolvedValue({
+        beginTransaction: jest.fn(),
+        commit: jest.fn(),
+        rollback: jest.fn(),
+        release: jest.fn(),
+        destroy: jest.fn(),
+        query: jest.fn((sql, params) =>
+          sql.includes('GET_LOCK')
+            ? Promise.resolve([[{ acquired: 1 }]])
+            : sql.includes('RELEASE_LOCK')
+              ? Promise.resolve([[{ released: 1 }]])
+              : pool.query(sql, params)
+        ),
+      });
     });
     test('有编码时应直接使用', async () => {
       pool.query
-        .mockResolvedValueOnce([{ insertId: 10 }])  // INSERT
-        .mockResolvedValueOnce([[{ id: 10, code: 'C001', name: '测试客户' }]]);  // SELECT
+        .mockResolvedValueOnce([{ insertId: 10 }]) // INSERT
+        .mockResolvedValueOnce([[{ id: 10, code: 'C001', name: '测试客户' }]]); // SELECT
 
       const result = await customerService.createCustomer({
         code: 'C001',
@@ -70,9 +82,9 @@ describe('customerService', () => {
 
     test('无编码时应自动生成 KH+年月+序号', async () => {
       pool.query
-        .mockResolvedValueOnce([[{ max_sequence: '5' }]])  // MySQL may return aggregate values as strings
-        .mockResolvedValueOnce([{ insertId: 11 }])  // INSERT
-        .mockResolvedValueOnce([[{ id: 11, code: 'KH26060006', name: '新客户' }]]);  // SELECT
+        .mockResolvedValueOnce([[{ max_sequence: '5' }]]) // MySQL may return aggregate values as strings
+        .mockResolvedValueOnce([{ insertId: 11 }]) // INSERT
+        .mockResolvedValueOnce([[{ id: 11, code: 'KH26060006', name: '新客户' }]]); // SELECT
 
       const result = await customerService.createCustomer({
         name: '新客户',
@@ -85,9 +97,7 @@ describe('customerService', () => {
     });
 
     test('默认状态应为启用(1)', async () => {
-      pool.query
-        .mockResolvedValueOnce([{ insertId: 12 }])
-        .mockResolvedValueOnce([[{ id: 12 }]]);
+      pool.query.mockResolvedValueOnce([{ insertId: 12 }]).mockResolvedValueOnce([[{ id: 12 }]]);
 
       await customerService.createCustomer({
         code: 'C002',
@@ -104,9 +114,9 @@ describe('customerService', () => {
     test('客户不存在时应抛出异常', async () => {
       pool.query.mockResolvedValueOnce([[]]);
 
-      await expect(
-        customerService.updateCustomer(999, { name: '新名称' })
-      ).rejects.toThrow('客户不存在');
+      await expect(customerService.updateCustomer(999, { name: '新名称' })).rejects.toThrow(
+        '客户不存在'
+      );
     });
 
     test('无变更字段时应返回原数据', async () => {
@@ -121,8 +131,8 @@ describe('customerService', () => {
 
     test('应只更新传入的字段', async () => {
       pool.query
-        .mockResolvedValueOnce([[{ id: 1, name: '旧名' }]])  // 存在性检查
-        .mockResolvedValueOnce([{ affectedRows: 1 }])        // UPDATE
+        .mockResolvedValueOnce([[{ id: 1, name: '旧名' }]]) // 存在性检查
+        .mockResolvedValueOnce([{ affectedRows: 1 }]) // UPDATE
         .mockResolvedValueOnce([[{ id: 1, name: '新名' }]]); // 查询更新后
 
       const result = await customerService.updateCustomer(1, { name: '新名' });
@@ -146,19 +156,37 @@ describe('customerService', () => {
     test('有关联订单时应拒绝删除', async () => {
       pool.query.mockResolvedValueOnce([[{ count: 3 }]]);
 
-      await expect(customerService.deleteCustomer(1))
-        .rejects.toThrow('该客户有关联的销售订单，不能删除');
+      await expect(customerService.deleteCustomer(1)).rejects.toThrow(
+        '该客户有关联的销售订单，不能删除'
+      );
+    });
+
+    test('有关联报价单或装箱单时应拒绝删除', async () => {
+      pool.query
+        .mockResolvedValueOnce([[{ count: 0 }]])
+        .mockResolvedValueOnce([
+          [{ count: 0, has_quotation: 1, has_return: 0, has_exchange: 0, has_packing: 0 }],
+        ]);
+
+      await expect(customerService.deleteCustomer(2)).rejects.toThrow(
+        '该客户有关联的销售报价单，不能删除'
+      );
+      expect(softDelete).not.toHaveBeenCalled();
     });
   });
 
   describe('getCustomerStats', () => {
     test('应返回统计数据', async () => {
-      pool.query.mockResolvedValueOnce([[{
-        total: 100,
-        active: 80,
-        inactive: 20,
-        totalCredit: 5000000,
-      }]]);
+      pool.query.mockResolvedValueOnce([
+        [
+          {
+            total: 100,
+            active: 80,
+            inactive: 20,
+            totalCredit: 5000000,
+          },
+        ],
+      ]);
 
       const stats = await customerService.getCustomerStats();
       expect(stats.total).toBe(100);

@@ -10,7 +10,10 @@ jest.mock('../../src/services/DataScopeService', () => ({ attachRequestScope: je
 jest.mock('../../src/services/system/AuditLogService', () => ({ log: jest.fn() }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({ createChatCompletion: jest.fn() }));
 jest.mock('../../src/services/ai/AIBusinessMutationService', () => ({}));
-jest.mock('../../src/services/ai/AIMutationOperationService', () => ({ execute: jest.fn() }));
+jest.mock('../../src/services/ai/AIMutationOperationService', () => ({
+  execute: jest.fn(),
+  prepare: jest.fn(),
+}));
 jest.mock('../../src/services/ai/AIBomAnalysisService', () => ({}));
 jest.mock('../../src/utils/desensitizer', () => ({
   desensitizeDataForUser: jest.fn(async (data) => data),
@@ -263,7 +266,7 @@ test('the API model can request overdue orders and receives the same filtered to
   expect(statistics(modelResult)).toEqual(statistics(response.toolResult));
   expect(modelResult.pagination.total).toBe(241);
   expect(response.reply).toBe('截至2026-11-07，当前权限内共有241张逾期采购订单。');
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('duplicate list/items aliases are removed before sending the page to the summary model', async () => {
@@ -425,7 +428,7 @@ test('query permission is enforced even if a model requests an unoffered purchas
   );
   expect(response.toolResult).toMatchObject({ success: false, code: 'FORBIDDEN' });
   expect(orders.getOrders).not.toHaveBeenCalled();
-  expect(mutations.execute).not.toHaveBeenCalled();
+  expect(mutations.prepare).not.toHaveBeenCalled();
 });
 
 test('scoped statistics are desensitized together with headers before reaching the summary model', async () => {
@@ -492,7 +495,7 @@ test.each(['已新增采购订单PO-FAKE-01。', '采购订单已审批。', '�
     expect(response.reply).not.toBe(content);
     expect(response.reply).toContain('PO-AUD-001');
     expect(response.reply).not.toContain('PO-FAKE-01');
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
   }
 );
 
@@ -562,7 +565,7 @@ test.each([
     expect(response.toolResult.success).toBe(true);
     expect(response.toolResult.pagination).toMatchObject({ page: pageNumber, pageSize });
     expect(response.reply).toBe(content);
-    expect(mutations.execute).not.toHaveBeenCalled();
+    expect(mutations.prepare).not.toHaveBeenCalled();
   }
 );
 

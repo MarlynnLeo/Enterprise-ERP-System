@@ -8,8 +8,47 @@
 const { ResponseHandler } = require('../../../utils/responseHandler');
 const { logger } = require('../../../utils/logger');
 const { parsePagination } = require('../../../utils/safePagination');
+const ScopeGuard = require('../../../authorization/ScopeGuard');
 
 const { getConnection } = require('../../../config/db');
+
+// 按 (order_id, material_id) 精确汇总已发货数量：
+// 1. 不与未聚合的 sales_order_items 内连接，消除同订单同物料多行明细造成的 JOIN 翻倍；
+// 2. related_orders 仅使用严格 JSON_CONTAINS 精确匹配订单ID，彻底消除 LIKE '%1%' 误匹配 10/11/21。
+const SHIPPED_SUMMARY_SUBQUERY = `
+  SELECT
+    matched.order_id,
+    matched.material_id,
+    SUM(matched.quantity) as shipped_quantity
+  FROM (
+    SELECT
+      CASE
+        WHEN COALESCE(sob.is_multi_order, 0) = 0 THEN sob.order_id
+        WHEN sobi.source_order_id IS NOT NULL THEN sobi.source_order_id
+        ELSE rel_ord.order_id
+      END as order_id,
+      sobi.product_id as material_id,
+      sobi.quantity
+    FROM sales_outbound_items sobi
+    INNER JOIN sales_outbound sob ON sob.id = sobi.outbound_id
+    LEFT JOIN (
+      SELECT DISTINCT order_id, material_id
+      FROM sales_order_items
+    ) rel_ord
+      ON sob.is_multi_order = 1
+     AND sobi.source_order_id IS NULL
+     AND rel_ord.material_id = sobi.product_id
+     AND JSON_VALID(sob.related_orders)
+     AND (
+       JSON_CONTAINS(sob.related_orders, CAST(rel_ord.order_id AS JSON))
+       OR JSON_CONTAINS(sob.related_orders, JSON_QUOTE(CAST(rel_ord.order_id AS CHAR)))
+     )
+    WHERE sob.deleted_at IS NULL
+      AND sob.status IN ('completed', 'processing')
+  ) matched
+  WHERE matched.order_id IS NOT NULL
+  GROUP BY matched.order_id, matched.material_id
+`;
 
 /**
  * 获取发货统计数据
@@ -33,6 +72,12 @@ exports.getDeliveryStats = async (req, res) => {
     const pagination = parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
 
     connection = await getConnection();
+
+    const scopeClause = await ScopeGuard.applyListScope(req, 'sales_order', {
+      tableAlias: 'so',
+      ownerAlias: 'delivery_stats_order_owner_scope',
+      accessMode: 'read',
+    });
 
     // 构建查询条件
     let whereClause = '';
@@ -73,7 +118,10 @@ exports.getDeliveryStats = async (req, res) => {
       params.push(startDate, endDate);
     }
 
-    // 主查询：获取订单产品的发货统计
+    whereClause += scopeClause.where;
+    params.push(...scopeClause.params);
+
+    // 主查询：按订单+物料聚合订购量再关联已发货汇总，避免同物料多行明细重复统计发货量
     const mainQuery = `
       SELECT
         so.id as order_id,
@@ -84,27 +132,27 @@ exports.getDeliveryStats = async (req, res) => {
         so.contract_code,
         c.id as customer_id,
         c.name as customer_name,
-        soi.id as order_item_id,
+        soi.order_item_id,
         soi.material_id,
         m.code as material_code,
         m.name as material_name,
         m.specs as specification,
         m.unit_id,
         u.name as unit_name,
-        soi.quantity as ordered_quantity,
+        soi.ordered_quantity,
         soi.unit_price,
         soi.amount,
         COALESCE(shipped_summary.shipped_quantity, 0) as shipped_quantity,
-        (soi.quantity - COALESCE(shipped_summary.shipped_quantity, 0)) as unshipped_quantity,
+        GREATEST(0, soi.ordered_quantity - COALESCE(shipped_summary.shipped_quantity, 0)) as unshipped_quantity,
         ROUND(COALESCE(inv.quantity, 0), 1) as stock_quantity,
         CASE
           WHEN COALESCE(shipped_summary.shipped_quantity, 0) = 0 THEN 'unshipped'
-          WHEN COALESCE(shipped_summary.shipped_quantity, 0) >= soi.quantity THEN 'shipped'
+          WHEN COALESCE(shipped_summary.shipped_quantity, 0) >= soi.ordered_quantity THEN 'shipped'
           ELSE 'partial'
         END as delivery_status,
         CASE
-          WHEN COALESCE(shipped_summary.shipped_quantity, 0) = 0 THEN 0
-          ELSE ROUND((COALESCE(shipped_summary.shipped_quantity, 0) / soi.quantity) * 100, 2)
+          WHEN COALESCE(shipped_summary.shipped_quantity, 0) = 0 OR soi.ordered_quantity <= 0 THEN 0
+          ELSE ROUND((COALESCE(shipped_summary.shipped_quantity, 0) / soi.ordered_quantity) * 100, 2)
         END as delivery_progress,
         CASE
           WHEN pending_outbound.outbound_count > 0 THEN 1
@@ -112,7 +160,17 @@ exports.getDeliveryStats = async (req, res) => {
         END as has_pending_outbound
       FROM sales_orders so
       INNER JOIN customers c ON so.customer_id = c.id
-      INNER JOIN sales_order_items soi ON so.id = soi.order_id
+      INNER JOIN (
+        SELECT
+          MIN(id) as order_item_id,
+          order_id,
+          material_id,
+          SUM(quantity) as ordered_quantity,
+          CASE WHEN SUM(quantity) > 0 THEN ROUND(SUM(amount) / SUM(quantity), 4) ELSE MAX(unit_price) END as unit_price,
+          SUM(amount) as amount
+        FROM sales_order_items
+        GROUP BY order_id, material_id
+      ) soi ON so.id = soi.order_id
       INNER JOIN materials m ON soi.material_id = m.id
       LEFT JOIN units u ON m.unit_id = u.id
       LEFT JOIN (
@@ -125,43 +183,21 @@ exports.getDeliveryStats = async (req, res) => {
         GROUP BY il.material_id
       ) inv ON m.id = inv.material_id
       LEFT JOIN (
-        SELECT
-          soi_inner.order_id,
-          soi_inner.material_id,
-          SUM(sobi.quantity) as shipped_quantity
-        FROM sales_order_items soi_inner
-        INNER JOIN sales_outbound_items sobi ON soi_inner.material_id = sobi.product_id
-        INNER JOIN sales_outbound sob ON sob.id = sobi.outbound_id
-          AND soi_inner.material_id = sobi.product_id
-        WHERE sob.deleted_at IS NULL
-          AND sob.status IN ('completed', 'processing')
-          AND (
-            (COALESCE(sob.is_multi_order, 0) = 0 AND sob.order_id = soi_inner.order_id)
-            OR (sob.is_multi_order = 1 AND sobi.source_order_id = soi_inner.order_id)
-            OR (
-              sob.is_multi_order = 1
-              AND sobi.source_order_id IS NULL
-              AND sob.related_orders IS NOT NULL
-              AND (
-                JSON_CONTAINS(sob.related_orders, CAST(soi_inner.order_id AS JSON))
-                OR sob.related_orders LIKE CONCAT('%', soi_inner.order_id, '%')
-              )
-            )
-          )
-        GROUP BY soi_inner.order_id, soi_inner.material_id
+        ${SHIPPED_SUMMARY_SUBQUERY}
       ) shipped_summary ON soi.order_id = shipped_summary.order_id
         AND soi.material_id = shipped_summary.material_id
       LEFT JOIN (
         SELECT
-          sob.order_id,
+          COALESCE(sobi.source_order_id, sob.order_id) as order_id,
           sobi.product_id,
           COUNT(*) as outbound_count
         FROM sales_outbound sob
         INNER JOIN sales_outbound_items sobi ON sob.id = sobi.outbound_id
         WHERE sob.deleted_at IS NULL AND sob.status = 'draft'
-        GROUP BY sob.order_id, sobi.product_id
+        GROUP BY COALESCE(sobi.source_order_id, sob.order_id), sobi.product_id
       ) pending_outbound ON soi.order_id = pending_outbound.order_id
         AND soi.material_id = pending_outbound.product_id
+      ${scopeClause.join}
       WHERE 1=1 ${whereClause}
     `;
 
@@ -279,7 +315,23 @@ exports.getOrderDeliveryDetails = async (req, res) => {
       return ResponseHandler.error(res, '订单不存在', 'NOT_FOUND', 404);
     }
 
-    // 查询订单产品及发货明细
+    if (
+      !(await ScopeGuard.denyUnlessAccess(
+        res,
+        connection,
+        req,
+        'sales_order',
+        orderId,
+        '无权查看该销售订单发货明细',
+        { accessMode: 'read' }
+      ))
+    ) {
+      return;
+    }
+
+    const numericOrderId = Number(orderId);
+
+    // 查询订单产品及发货明细（支持单订单出库与合并出库精确匹配）
     const [details] = await connection.query(
       `
       SELECT
@@ -300,13 +352,28 @@ exports.getOrderDeliveryDetails = async (req, res) => {
       FROM sales_order_items soi
       INNER JOIN materials m ON soi.material_id = m.id
       LEFT JOIN units u ON m.unit_id = u.id
-      LEFT JOIN sales_outbound sob ON soi.order_id = sob.order_id AND sob.deleted_at IS NULL
-      LEFT JOIN sales_outbound_items sobi ON sob.id = sobi.outbound_id
-        AND soi.material_id = sobi.product_id
+      LEFT JOIN sales_outbound_items sobi ON soi.material_id = sobi.product_id
+      LEFT JOIN sales_outbound sob
+        ON sob.id = sobi.outbound_id
+       AND sob.deleted_at IS NULL
+       AND (
+         (COALESCE(sob.is_multi_order, 0) = 0 AND sob.order_id = soi.order_id)
+         OR (sob.is_multi_order = 1 AND sobi.source_order_id = soi.order_id)
+         OR (
+           sob.is_multi_order = 1
+           AND sobi.source_order_id IS NULL
+           AND JSON_VALID(sob.related_orders)
+           AND (
+             JSON_CONTAINS(sob.related_orders, CAST(? AS JSON))
+             OR JSON_CONTAINS(sob.related_orders, JSON_QUOTE(?))
+           )
+         )
+       )
       WHERE soi.order_id = ?
+        AND (sobi.id IS NULL OR sob.id IS NOT NULL)
       ORDER BY m.code, sob.created_at
     `,
-      [orderId]
+      [String(numericOrderId), String(numericOrderId), orderId]
     );
 
     return ResponseHandler.success(res, {
@@ -333,45 +400,42 @@ exports.getDeliveryOverview = async (req, res) => {
   try {
     connection = await getConnection();
 
-    // 获取总体统计
-    const [overviewResult] = await connection.query(`
+    const scopeClause = await ScopeGuard.applyListScope(req, 'sales_order', {
+      tableAlias: 'so',
+      ownerAlias: 'delivery_overview_order_owner_scope',
+      accessMode: 'read',
+    });
+
+    // 获取总体统计（订购量与已发货量均按 order_id + material_id 预聚合，消除多行 JOIN 翻倍）
+    const [overviewResult] = await connection.query(
+      `
       SELECT
         COUNT(DISTINCT so.id) as total_orders,
-        COUNT(soi.id) as total_items,
-        SUM(CASE WHEN COALESCE(shipped_summary.shipped_quantity, 0) >= soi.quantity THEN 1 ELSE 0 END) as fully_shipped_items,
+        COUNT(soi.order_item_id) as total_items,
+        SUM(CASE WHEN COALESCE(shipped_summary.shipped_quantity, 0) >= soi.ordered_quantity THEN 1 ELSE 0 END) as fully_shipped_items,
         SUM(CASE WHEN COALESCE(shipped_summary.shipped_quantity, 0) = 0 THEN 1 ELSE 0 END) as unshipped_items,
-        SUM(CASE WHEN COALESCE(shipped_summary.shipped_quantity, 0) > 0 AND COALESCE(shipped_summary.shipped_quantity, 0) < soi.quantity THEN 1 ELSE 0 END) as partial_shipped_items
+        SUM(CASE WHEN COALESCE(shipped_summary.shipped_quantity, 0) > 0 AND COALESCE(shipped_summary.shipped_quantity, 0) < soi.ordered_quantity THEN 1 ELSE 0 END) as partial_shipped_items
       FROM sales_orders so
-      INNER JOIN sales_order_items soi ON so.id = soi.order_id
-      LEFT JOIN (
+      INNER JOIN (
         SELECT
-          soi_inner.order_id,
-          soi_inner.material_id,
-          SUM(sobi.quantity) as shipped_quantity
-        FROM sales_order_items soi_inner
-        INNER JOIN sales_outbound_items sobi ON soi_inner.material_id = sobi.product_id
-        INNER JOIN sales_outbound sob ON sob.id = sobi.outbound_id
-          AND soi_inner.material_id = sobi.product_id
-        WHERE sob.deleted_at IS NULL
-          AND sob.status IN ('completed', 'processing')
-          AND (
-            (COALESCE(sob.is_multi_order, 0) = 0 AND sob.order_id = soi_inner.order_id)
-            OR (sob.is_multi_order = 1 AND sobi.source_order_id = soi_inner.order_id)
-            OR (
-              sob.is_multi_order = 1
-              AND sobi.source_order_id IS NULL
-              AND sob.related_orders IS NOT NULL
-              AND (
-                JSON_CONTAINS(sob.related_orders, CAST(soi_inner.order_id AS JSON))
-                OR sob.related_orders LIKE CONCAT('%', soi_inner.order_id, '%')
-              )
-            )
-          )
-        GROUP BY soi_inner.order_id, soi_inner.material_id
+          MIN(id) as order_item_id,
+          order_id,
+          material_id,
+          SUM(quantity) as ordered_quantity
+        FROM sales_order_items
+        GROUP BY order_id, material_id
+      ) soi ON so.id = soi.order_id
+      LEFT JOIN (
+        ${SHIPPED_SUMMARY_SUBQUERY}
       ) shipped_summary ON soi.order_id = shipped_summary.order_id
         AND soi.material_id = shipped_summary.material_id
-      WHERE so.deleted_at IS NULL AND so.status IN ('confirmed', 'processing', 'shipped', 'ready_to_ship', 'in_production', 'partial_shipped', 'completed')
-    `);
+      ${scopeClause.join}
+      WHERE so.deleted_at IS NULL
+        AND so.status IN ('confirmed', 'processing', 'shipped', 'ready_to_ship', 'in_production', 'partial_shipped', 'completed')
+        ${scopeClause.where}
+    `,
+      scopeClause.params
+    );
 
     ResponseHandler.success(res, overviewResult[0], '操作成功');
   } catch (error) {

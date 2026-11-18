@@ -21,8 +21,20 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { purchaseApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
+  import { canViewPurchaseCosts, formatMaskedPrice } from '@/utils/priceVisibility'
+
+  const tryGetAuthStore = () => {
+    try {
+      return useAuthStore()
+    } catch {
+      return null
+    }
+  }
 
   const router = useRouter()
+  const authStore = tryGetAuthStore()
+  const canViewPrice = computed(() => canViewPurchaseCosts(authStore))
 
   const pageConfig = computed(() => ({
     title: '采购退货',
@@ -40,7 +52,7 @@
       subtitle: 'returnNo',
       icon: 'exchange',
       details: [
-        { label: '退货金额', field: 'totalAmount', prefix: '¥' },
+        { label: '退货金额', field: (item) => formatMaskedPrice(item.totalAmount, canViewPrice.value) },
         { label: '退货日期', field: 'returnDate', type: 'date' },
         { label: '退货原因', field: 'reason' }
       ],

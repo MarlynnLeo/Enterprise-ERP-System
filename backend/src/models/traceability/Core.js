@@ -7,6 +7,7 @@
 
 const { logger } = require('../../utils/logger');
 const db = require('../../config/db');
+const { parsePagination } = require('../../utils/safePagination');
 
 class TraceabilityCore {
   /**
@@ -22,10 +23,11 @@ class TraceabilityCore {
 
     while (retries > 0) {
       try {
-        // 确保页码和每页记录数是数字类型
-        const pageNum = parseInt(page, 10) || 1;
-        const pageSizeNum = parseInt(pageSize, 10) || 10;
-        const offset = (pageNum - 1) * pageSizeNum;
+        // 使用安全分页工具封顶 pageSize
+        const { limit, offset } = parsePagination(page, pageSize, {
+          defaultPageSize: 10,
+          maxPageSize: 100,
+        });
 
         let query = `
           SELECT
@@ -89,7 +91,7 @@ class TraceabilityCore {
           const total = countRows.length > 0 ? parseInt(countRows[0].count || 0) : 0;
 
           // 添加排序和分页
-          query += ` ORDER BY t.production_date DESC LIMIT ${pageSizeNum} OFFSET ${offset}`;
+          query += ` ORDER BY t.production_date DESC LIMIT ${limit} OFFSET ${offset}`;
 
           // 执行数据查询
           const rowsResult = await connection.query(query, queryParams);
@@ -268,27 +270,37 @@ class TraceabilityCore {
    * @returns {Promise<boolean>} - 是否删除成功
    */
   static async deleteTraceability(id) {
+    const connection =
+      typeof db.getConnection === 'function'
+        ? await db.getConnection()
+        : await db.pool.getConnection();
     try {
+      await connection.beginTransaction();
+
       // 首先删除关联的工序记录
-      await db.query('DELETE FROM traceability_process WHERE traceability_id = ?', [id]);
+      await connection.query('DELETE FROM traceability_process WHERE traceability_id = ?', [id]);
 
       // 删除关联的物料记录
-      await db.query('DELETE FROM traceability_material WHERE traceability_id = ?', [id]);
+      await connection.query('DELETE FROM traceability_material WHERE traceability_id = ?', [id]);
 
       // 更新关联的质检记录，将traceability_id和traceability_batch字段设为NULL
-      await db.query(
+      await connection.query(
         'UPDATE quality_inspections SET traceability_id = NULL, traceability_batch = NULL WHERE traceability_id = ?',
         [id]
       );
 
       // 最后删除追溯记录
-      const result = await db.query('DELETE FROM traceability WHERE id = ?', [id]);
-      const affectedRows = result.rows && result.rows.affectedRows ? result.rows.affectedRows : 0;
+      const [deleteRes] = await connection.query('DELETE FROM traceability WHERE id = ?', [id]);
+      const affectedRows = Number(deleteRes?.affectedRows || 0);
 
+      await connection.commit();
       return affectedRows > 0;
     } catch (error) {
+      await connection.rollback();
       logger.error('删除追溯记录失败:', error);
       throw error;
+    } finally {
+      connection.release();
     }
   }
 
@@ -317,12 +329,12 @@ class TraceabilityCore {
         FROM
           traceability_process
         WHERE
-          traceability_id = ${id}
+          traceability_id = ?
         ORDER BY
           id
       `;
 
-      const result = await db.query(query, []);
+      const result = await db.query(query, [id]);
       return result.rows || [];
     } catch (error) {
       logger.error('获取工序记录失败:', error);
@@ -356,12 +368,12 @@ class TraceabilityCore {
         LEFT JOIN
           suppliers s ON tm.supplier_id = s.id
         WHERE
-          tm.traceability_id = ${id}
+          tm.traceability_id = ?
         ORDER BY
           tm.id
       `;
 
-      const result = await db.query(query, []);
+      const result = await db.query(query, [id]);
 
       return result.rows || [];
     } catch (error) {

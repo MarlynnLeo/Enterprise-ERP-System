@@ -46,11 +46,13 @@ async function prepareDocument(connection, input) {
   let order = null;
   if (data.sales_order_id) {
     [[order]] = await connection.query(
-      'SELECT id, order_no, customer_id FROM sales_orders WHERE id = ? AND deleted_at IS NULL',
+      'SELECT id, order_no, customer_id, status FROM sales_orders WHERE id = ? AND deleted_at IS NULL',
       [data.sales_order_id]
     );
     if (!order || Number(order.customer_id) !== Number(customer.id))
       fail('销售订单不存在或不属于所选客户');
+    if (['draft', 'cancelled'].includes(String(order.status || '').toLowerCase()))
+      fail(`销售订单当前状态为 ${order.status}，不允许创建或关联装箱单`);
   }
 
   const products = new Map();

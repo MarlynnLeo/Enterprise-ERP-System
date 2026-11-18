@@ -85,7 +85,10 @@ describe('AuditService', () => {
           action: 'update',
         })
       ).resolves.toBeUndefined();
-      expect(writeAuditFailure).toHaveBeenCalledWith(expect.objectContaining({ action: 'update' }), expect.any(Error));
+      expect(writeAuditFailure).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'update' }),
+        expect.any(Error)
+      );
     });
 
     test('应正确序列化 JSON 值', async () => {
@@ -126,7 +129,9 @@ describe('AuditService', () => {
   test('transaction audit failure propagates and leaves connection ownership to the caller', async () => {
     const error = new Error('audit insert denied');
     mockConnection.query.mockRejectedValueOnce(error);
-    await expect(AuditService.log({ module: 'finance', action: 'approve' }, mockConnection)).rejects.toBe(error);
+    await expect(
+      AuditService.log({ module: 'finance', action: 'approve' }, mockConnection)
+    ).rejects.toBe(error);
     expect(getConnection).not.toHaveBeenCalled();
     expect(mockConnection.release).not.toHaveBeenCalled();
   });
@@ -145,16 +150,10 @@ describe('AuditService', () => {
         originalUrl: '/api/materials/100?access_token=private',
       };
 
-      await AuditService.logFromRequest(
-        mockReq,
-        'material',
-        'create',
-        'material',
-        '100'
-      );
+      await AuditService.logFromRequest(mockReq, 'material', 'create', 'material', '100');
 
       const args = mockConnection.query.mock.calls[0][1];
-      expect(args[0]).toBe(3);  // userId
+      expect(args[0]).toBe(3); // userId
       expect(args[1]).toBe('testuser');
       expect(args[8]).toBe('10.0.0.1');
       expect(args.slice(10)).toEqual(['server-request', 'POST', '/api/materials/100']);
@@ -175,9 +174,7 @@ describe('AuditService', () => {
     });
 
     test('应正确拼接过滤条件', async () => {
-      mockConnection.query
-        .mockResolvedValueOnce([[]])
-        .mockResolvedValueOnce([[{ total: 0 }]]);
+      mockConnection.query.mockResolvedValueOnce([[]]).mockResolvedValueOnce([[{ total: 0 }]]);
 
       await AuditService.query({
         module: 'system',
@@ -192,6 +189,13 @@ describe('AuditService', () => {
       expect(sql).toContain('response_status');
       expect(sql).toContain('field_diff');
       expect(sql).toContain('ORDER BY created_at DESC, id DESC');
+    });
+
+    test('queryForExport enforces a safe row LIMIT cap', async () => {
+      mockConnection.query.mockResolvedValueOnce([[{ id: 1 }]]);
+      await AuditService.queryForExport({ module: 'finance', limit: 999999 });
+      const sql = mockConnection.query.mock.calls[0][0];
+      expect(sql).toContain('LIMIT 10000');
     });
   });
 });

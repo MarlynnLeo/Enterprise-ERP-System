@@ -1348,73 +1348,164 @@ const bomService = {
     return this.getBomById(id);
   },
 
-  // 批量替换BOM物料
+  // 批量替换BOM物料（仅允许原地替换启用态未审核草稿BOM，阻断已审核/历史BOM原地篡改与环路）
   async replaceBom(oldMaterialCode, newMaterialCode) {
     let connection;
+    let transactionStarted = false;
     try {
       connection = await pool.getConnection();
+      await connection.beginTransaction();
+      transactionStarted = true;
 
-      // 1. 查找旧物料
-      const [oldMaterials] = await connection.query('SELECT id FROM materials WHERE code = ?', [
-        oldMaterialCode,
-      ]);
-      if (oldMaterials.length === 0) throw new Error(`找不到被替换物料编码: ${oldMaterialCode}`);
-      const oldMaterialId = oldMaterials[0].id;
+      // 1. 校验旧物料有效（启用且未删除）
+      const [oldMaterials] = await connection.query(
+        'SELECT id, code, name FROM materials WHERE code = ? AND status = 1 AND deleted_at IS NULL FOR SHARE',
+        [oldMaterialCode]
+      );
+      if (oldMaterials.length === 0) {
+        throw invalidBom(`被替换物料编码不存在、已停用或已删除: ${oldMaterialCode}`);
+      }
+      const oldMaterialId = Number(oldMaterials[0].id);
 
-      // 2. 查找新物料
+      // 2. 校验新物料有效（启用且未删除）
       const [newMaterials] = await connection.query(
-        'SELECT id, unit_id FROM materials WHERE code = ?',
+        'SELECT id, code, name, unit_id FROM materials WHERE code = ? AND status = 1 AND deleted_at IS NULL FOR SHARE',
         [newMaterialCode]
       );
-      if (newMaterials.length === 0) throw new Error(`找不到新物料编码: ${newMaterialCode}`);
-      const newMaterialId = newMaterials[0].id;
-      const newUnitId = newMaterials[0].unit_id || null;
+      if (newMaterials.length === 0) {
+        throw invalidBom(`新物料编码不存在、已停用或已删除: ${newMaterialCode}`);
+      }
+      const newMaterialId = Number(newMaterials[0].id);
+      const newUnitId = newMaterials[0].unit_id ? Number(newMaterials[0].unit_id) : null;
 
-      if (oldMaterialId === newMaterialId) throw new Error('新旧物料不能相同');
+      if (oldMaterialId === newMaterialId) {
+        throw invalidBom('新旧物料不能相同');
+      }
 
-      // 3. 查找受影响的BOM并检查循环引用
+      // 3. 锁定并分类受影响的BOM（区分未审核启用草稿与已审核BOM）
       const [affectedBoms] = await connection.query(
-        'SELECT DISTINCT bom_id FROM bom_details WHERE material_id = ?',
+        `SELECT DISTINCT b.id, b.product_id, b.version, b.status, b.approved_by, p.code AS product_code
+         FROM bom_details bd
+         INNER JOIN bom_masters b ON b.id = bd.bom_id
+         LEFT JOIN materials p ON p.id = b.product_id
+         WHERE bd.material_id = ? AND b.deleted_at IS NULL
+         ORDER BY b.id ASC
+         FOR UPDATE`,
         [oldMaterialId]
       );
 
-      if (affectedBoms.length === 0) {
-        return { affectedRows: 0, bomsCount: 0, message: '没有找到使用该被替换物料的BOM' };
+      const draftBoms = affectedBoms.filter(
+        (b) => Number(b.status) === 1 && (b.approved_by === null || b.approved_by === undefined)
+      );
+      const approvedBoms = affectedBoms.filter(
+        (b) => Number(b.status) === 1 && b.approved_by !== null && b.approved_by !== undefined
+      );
+
+      if (draftBoms.length === 0) {
+        if (approvedBoms.length > 0) {
+          const labels = approvedBoms
+            .slice(0, 5)
+            .map((b) => `${b.product_code || b.product_id}(${b.version})`)
+            .join('、');
+          throw invalidBom(
+            `受影响的BOM（${labels}${approvedBoms.length > 5 ? '等' : ''}）均已审核，禁止原地批量替换，请通过BOM升版或ECN变更处理`
+          );
+        }
+        await connection.commit();
+        transactionStarted = false;
+        return {
+          affectedRows: 0,
+          bomsCount: 0,
+          skippedApprovedCount: 0,
+          skippedApprovedBoms: [],
+          message: '没有找到使用该被替换物料的未审核草稿BOM',
+        };
       }
 
-      await connection.beginTransaction();
+      // 4. 对每张目标草稿BOM校验产品自身引用及多级环路
+      const BomExplosionService = require('./BomExplosionService');
+      for (const bom of draftBoms) {
+        const productId = Number(bom.product_id);
+        const bomLabel = `${bom.product_code || productId}(${bom.version})`;
+        if (productId === newMaterialId) {
+          throw invalidBom(`BOM ${bomLabel} 不能将产品自身替换为子件`);
+        }
+        const circular = await BomExplosionService.detectCircularReference(
+          productId,
+          newMaterialId,
+          connection
+        );
+        if (circular.hasCircle) {
+          throw invalidBom(`替换后 BOM ${bomLabel} 存在循环引用: ${circular.path}`);
+        }
+      }
+
+      // 5. 查询新物料是否存在有效已审核子BOM，同步更新 has_sub_bom 与 ref_bom_id
+      const subBomMap = await BomExplosionService.getLatestApprovedBomMap(
+        [newMaterialId],
+        connection
+      );
+      const newSubBom = subBomMap.get(newMaterialId) || null;
+      const hasSubBom = newSubBom ? 1 : 0;
+      const refBomId = newSubBom ? Number(newSubBom.id) : null;
+
+      const draftBomIds = draftBoms.map((b) => Number(b.id));
+      const bomPlaceholders = draftBomIds.map(() => '?').join(',');
 
       let updateSql;
       let params;
       if (newUnitId) {
-        updateSql = 'UPDATE bom_details SET material_id = ?, unit_id = ? WHERE material_id = ?';
-        params = [newMaterialId, newUnitId, oldMaterialId];
+        updateSql = `UPDATE bom_details
+                     SET material_id = ?, unit_id = ?, has_sub_bom = ?, ref_bom_id = ?
+                     WHERE bom_id IN (${bomPlaceholders}) AND material_id = ?`;
+        params = [newMaterialId, newUnitId, hasSubBom, refBomId, ...draftBomIds, oldMaterialId];
       } else {
-        updateSql = 'UPDATE bom_details SET material_id = ? WHERE material_id = ?';
-        params = [newMaterialId, oldMaterialId];
+        updateSql = `UPDATE bom_details
+                     SET material_id = ?, has_sub_bom = ?, ref_bom_id = ?
+                     WHERE bom_id IN (${bomPlaceholders}) AND material_id = ?`;
+        params = [newMaterialId, hasSubBom, refBomId, ...draftBomIds, oldMaterialId];
       }
 
       const [result] = await connection.query(updateSql, params);
 
       await connection.commit();
+      transactionStarted = false;
 
-      // 失效受影响的缓存
+      // 失效受影响草稿BOM及祖先的缓存
       try {
-        const BomExplosionService = require('./BomExplosionService');
-        for (const row of affectedBoms) {
-          await BomExplosionService.invalidateCache(row.bom_id);
+        for (const bomId of draftBomIds) {
+          await BomExplosionService.invalidateCache(bomId);
         }
       } catch (e) {
         await DLQService.recordSideEffectFailure(
           'BOM:replaceMaterialInvalidateCache',
-          { oldMaterialId, newMaterialId, affectedBomIds: affectedBoms.map((row) => row.bom_id) },
+          { oldMaterialId, newMaterialId, affectedBomIds: draftBomIds },
           e
         );
       }
 
-      return { affectedRows: result.affectedRows, bomsCount: affectedBoms.length };
+      const skippedApprovedBoms = approvedBoms.map((b) => ({
+        id: Number(b.id),
+        productId: Number(b.product_id),
+        productCode: b.product_code || null,
+        version: b.version,
+      }));
+      const message =
+        skippedApprovedBoms.length > 0
+          ? `已在 ${draftBoms.length} 个未审核草稿BOM中替换 ${result.affectedRows} 条明细；另有 ${skippedApprovedBoms.length} 个已审核BOM未原地修改，请通过升版或ECN处理`
+          : `成功在 ${draftBoms.length} 个草稿BOM中替换了 ${result.affectedRows} 条明细`;
+
+      return {
+        affectedRows: result.affectedRows,
+        bomsCount: draftBoms.length,
+        skippedApprovedCount: skippedApprovedBoms.length,
+        skippedApprovedBoms,
+        message,
+      };
     } catch (error) {
-      if (connection) await connection.rollback();
+      if (connection && transactionStarted) {
+        await connection.rollback();
+      }
       logger.error('替换BOM物料失败:', error);
       throw error;
     } finally {

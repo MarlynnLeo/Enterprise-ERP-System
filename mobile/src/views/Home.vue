@@ -211,7 +211,7 @@
       path: '/system',
       colorClass: 'mod-gray',
       icon: Cog6ToothIcon,
-      permission: ['system:users', 'system:permissions', 'system:settings:read', 'system:departments:view']
+      permission: ['system:notifications', 'system:departments:view', 'system:workflow:use']
     }
   ])
 
@@ -310,7 +310,7 @@
       }
       if (canSales && results[2].status === 'fulfilled' && results[2].value) {
         const d = unwrapData(results[2].value)
-        dashboardStats.value[2].value = String(firstNumber(d.pending_orders, d.pendingOrders, d.orders?.pending, d.pending))
+        dashboardStats.value[2].value = String(firstNumber(d.pendingOrders, d.orders?.pending, d.pending))
       }
       if (results[3].status === 'fulfilled' && results[3].value) {
         const data = unwrapData(results[3].value)

@@ -48,10 +48,13 @@ class InventoryReservationService {
           Precision.add(requiredByMaterial.get(materialId) || 0, quantity)
         );
       }
-      const materialIds = [...requiredByMaterial.keys()];
+      const sortedRequirements = [...requiredByMaterial.entries()].sort(([a], [b]) => a - b);
+      const materialIds = sortedRequirements.map(([id]) => id);
       const materialInfoMap = await InventoryService.getBatchMaterialInfo(materialIds, conn);
+      const reservationPlans = [];
 
-      for (const [materialId, requiredQuantity] of requiredByMaterial) {
+      // 第一阶段：严格按 material_id ASC 锁库存再锁预留表（与销售出库锁序一致防死锁），并完成整单可用量预检
+      for (const [materialId, requiredQuantity] of sortedRequirements) {
         const matInfo = materialInfoMap.get(materialId);
         if (!matInfo) {
           throw new Error('所选物料不存在或未配置默认仓库，请先维护物料资料');
@@ -63,6 +66,10 @@ class InventoryReservationService {
           name: matInfo.name || matInfo.materialName,
         };
         const locationId = matInfo.locationId;
+
+        if (typeof InventoryService._lockStockLocation === 'function') {
+          await InventoryService._lockStockLocation(materialId, locationId, conn);
+        }
 
         const reservationKey = this.buildReservationKey(orderId, materialId, locationId);
         const [existingRows] = await conn.execute(
@@ -91,78 +98,109 @@ class InventoryReservationService {
           Precision.sub(availableForOrder, alreadyReserved)
         );
         const reservableQuantity = Math.min(availableForNewReservation, remainingQuantity);
+        const projectedTotal = Precision.add(alreadyReserved, reservableQuantity);
 
-        if (reservableQuantity > 0) {
-          let reservationId = existingRows[0]?.id || null;
-          if (reservationId) {
-            await conn.execute(
-              `UPDATE inventory_reservations
-                  SET reserved_quantity = reserved_quantity + ?,
-                      reservation_key = ?,
-                      updated_at = NOW()
-                WHERE id = ? AND status = 'active'`,
-              [reservableQuantity, reservationKey, reservationId]
-            );
-          } else {
-            const [reservationResult] = await conn.execute(
-              `INSERT INTO inventory_reservations (
-                order_id, order_no, material_id, material_code, material_name,
-                location_id, reserved_quantity, status, created_by, remarks, reservation_key
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
-              ON DUPLICATE KEY UPDATE
-                reserved_quantity = reserved_quantity + VALUES(reserved_quantity),
-                updated_at = NOW(),
-                id = LAST_INSERT_ID(id)`,
-              [
-                orderId,
-                orderNo,
-                materialId,
-                material.code,
-                material.name,
-                locationId,
-                reservableQuantity,
-                userId || null,
-                `Order ${orderNo} inventory reservation`,
-                reservationKey,
-              ]
-            );
-            reservationId = reservationResult.insertId;
-          }
-
-          reservations.push({
-            id: reservationId,
-            materialId,
-            materialCode: material.code,
-            materialName: material.name,
-            locationId,
-            reservedQuantity: reservableQuantity,
-            requiredQuantity,
-            alreadyReserved,
-          });
-        } else if (alreadyReserved > 0) {
-          reservations.push({
-            id: null,
-            materialId,
-            materialCode: material.code,
-            materialName: material.name,
-            locationId,
-            reservedQuantity: alreadyReserved,
-            requiredQuantity,
-            alreadyReserved,
-          });
-        }
-
-        const totalReservedForOrder = Precision.add(alreadyReserved, reservableQuantity);
-        if (totalReservedForOrder < requiredQuantity) {
+        if (projectedTotal < requiredQuantity) {
           insufficientItems.push({
             materialId,
             materialCode: material.code,
             materialName: material.name,
             required: requiredQuantity,
+            requiredQuantity,
             available: availableForOrder,
-            reserved: totalReservedForOrder,
-            shortage: Precision.sub(requiredQuantity, totalReservedForOrder),
+            availableStock: availableForOrder,
+            reserved: alreadyReserved,
+            shortage: Precision.sub(requiredQuantity, projectedTotal),
           });
+        }
+
+        reservationPlans.push({
+          materialId,
+          material,
+          locationId,
+          reservationKey,
+          existingId: existingRows[0]?.id || null,
+          requiredQuantity,
+          alreadyReserved,
+          reservableQuantity,
+        });
+      }
+
+      const fullSuccess = insufficientItems.length === 0;
+
+      // 第二阶段：仅当整单所有明细均满足库存时才写入 active 预留；任一缺货绝不残留半截预留记录
+      if (fullSuccess) {
+        for (const plan of reservationPlans) {
+          const {
+            materialId,
+            material,
+            locationId,
+            reservationKey,
+            existingId,
+            requiredQuantity,
+            alreadyReserved,
+            reservableQuantity,
+          } = plan;
+
+          if (reservableQuantity > 0) {
+            let reservationId = existingId;
+            if (reservationId) {
+              await conn.execute(
+                `UPDATE inventory_reservations
+                    SET reserved_quantity = reserved_quantity + ?,
+                        reservation_key = ?,
+                        updated_at = NOW()
+                  WHERE id = ? AND status = 'active'`,
+                [reservableQuantity, reservationKey, reservationId]
+              );
+            } else {
+              const [reservationResult] = await conn.execute(
+                `INSERT INTO inventory_reservations (
+                  order_id, order_no, material_id, material_code, material_name,
+                  location_id, reserved_quantity, status, created_by, remarks, reservation_key
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                  reserved_quantity = reserved_quantity + VALUES(reserved_quantity),
+                  updated_at = NOW(),
+                  id = LAST_INSERT_ID(id)`,
+                [
+                  orderId,
+                  orderNo,
+                  materialId,
+                  material.code,
+                  material.name,
+                  locationId,
+                  reservableQuantity,
+                  userId || null,
+                  `Order ${orderNo} inventory reservation`,
+                  reservationKey,
+                ]
+              );
+              reservationId = reservationResult.insertId;
+            }
+
+            reservations.push({
+              id: reservationId,
+              materialId,
+              materialCode: material.code,
+              materialName: material.name,
+              locationId,
+              reservedQuantity: reservableQuantity,
+              requiredQuantity,
+              alreadyReserved,
+            });
+          } else if (alreadyReserved > 0) {
+            reservations.push({
+              id: existingId,
+              materialId,
+              materialCode: material.code,
+              materialName: material.name,
+              locationId,
+              reservedQuantity: alreadyReserved,
+              requiredQuantity,
+              alreadyReserved,
+            });
+          }
         }
       }
 
@@ -170,20 +208,17 @@ class InventoryReservationService {
         await conn.commit();
       }
 
-      const fullSuccess = insufficientItems.length === 0;
-      const partialSuccess = reservations.length > 0 && insufficientItems.length > 0;
+      const partialSuccess = false;
 
       return {
-        success: reservations.length > 0,
+        success: fullSuccess,
         fullSuccess,
         partialSuccess,
         reservations,
         insufficientItems,
         message: fullSuccess
           ? `Reserved all inventory for ${reservations.length} items`
-          : partialSuccess
-            ? `Partially reserved inventory; ${insufficientItems.length} items remain short`
-            : `${insufficientItems.length} items have no reservable inventory`,
+          : `Insufficient inventory for ${insufficientItems.length} items; no partial active reservations written`,
       };
     } catch (error) {
       if (!connection) {
@@ -283,7 +318,11 @@ class InventoryReservationService {
 
   async getOrderReservations(orderId) {
     const [reservations] = await db.pool.execute(
-      `SELECT ir.*, m.name as material_name, l.name as location_name
+      `SELECT ir.id, ir.order_id, ir.order_no, ir.material_id, ir.material_code,
+              COALESCE(m.name, ir.material_name) as material_name,
+              ir.location_id, ir.reserved_quantity, ir.status, ir.reserved_at,
+              ir.released_at, ir.created_by, ir.remarks, ir.reservation_key,
+              ir.created_at, ir.updated_at, l.name as location_name
        FROM inventory_reservations ir
        LEFT JOIN materials m ON ir.material_id = m.id
        LEFT JOIN locations l ON ir.location_id = l.id
@@ -332,8 +371,12 @@ class InventoryReservationService {
       }
 
       let consumedCount = 0;
+      const sortedConsumedItems = [...consumedItems].sort(
+        (a, b) =>
+          Number(a.material_id || a.product_id || 0) - Number(b.material_id || b.product_id || 0)
+      );
 
-      for (const item of consumedItems) {
+      for (const item of sortedConsumedItems) {
         const materialId = item.material_id || item.product_id;
         let remaining = parseFloat(item.quantity ?? item.consumed_quantity ?? 0);
         if (!materialId || !(remaining > 0)) {

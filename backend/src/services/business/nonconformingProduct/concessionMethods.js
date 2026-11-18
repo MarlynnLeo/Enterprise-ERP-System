@@ -41,9 +41,10 @@ module.exports = {
            SET concession_status = 'pending',
                concession_reason = ?,
                disposition = 'use_as_is',
+               disposition_by = COALESCE(?, disposition_by),
                status = 'processing'
            WHERE id = ? AND deleted_at IS NULL`,
-        [String(reason).trim(), ncpId]
+        [String(reason).trim(), applicant || null, ncpId]
       );
 
       // 记录操作日志
@@ -73,8 +74,10 @@ module.exports = {
     return retryDeadlockedTransaction(() => this._approveConcessionTransaction(ncpId, approval));
   },
 
-  async _approveConcessionTransaction(ncpId, { status, approverId, approverName }) {
+  async _approveConcessionTransaction(ncpId, { status, approverId, approverName, isSuperAdmin }) {
     const db = require('../../../config/db');
+    const BusinessError = require('../../../utils/BusinessError');
+    const { normalizeUserId } = require('../../../utils/userUtils');
     let connection;
     try {
       if (!['approved', 'rejected'].includes(status)) {
@@ -97,6 +100,49 @@ module.exports = {
         throw new Error('该不合格品单已完结，无法审批特采');
       }
       if (ncp.concession_status !== 'pending') throw new Error('该单据非特采待审状态');
+
+      const normalizedApproverId = normalizeUserId(approverId);
+      const normalizedCreatorId = normalizeUserId(ncp.created_by);
+      const normalizedApproverName = approverName ? String(approverName).trim() : '';
+      const [applyRows] = await connection.query(
+        `SELECT action_by
+           FROM nonconforming_product_actions
+          WHERE ncp_id = ? AND action_type = 'evaluate' AND action_description LIKE '申请特采%'
+          ORDER BY id DESC
+          LIMIT 1`,
+        [ncpId]
+      );
+      const latestApplicant =
+        Array.isArray(applyRows) && applyRows[0]?.action_by
+          ? String(applyRows[0].action_by).trim()
+          : '';
+      const creatorName = ncp.created_by ? String(ncp.created_by).trim() : '';
+      const dispositionByName = ncp.disposition_by ? String(ncp.disposition_by).trim() : '';
+
+      const isSameActor =
+        (normalizedApproverId &&
+          normalizedCreatorId &&
+          normalizedApproverId === normalizedCreatorId) ||
+        (normalizedApproverName &&
+          (normalizedApproverName === creatorName ||
+            normalizedApproverName === dispositionByName ||
+            (latestApplicant && normalizedApproverName === latestApplicant)));
+
+      if (isSameActor) {
+        let superAdmin = isSuperAdmin === true;
+        if (isSuperAdmin === undefined && normalizedApproverId) {
+          const PermissionService = require('../../PermissionService');
+          superAdmin = await PermissionService.isAdmin(normalizedApproverId);
+        }
+        if (!superAdmin) {
+          throw new BusinessError(
+            '职责分离限制：特采制单人或申请人不能自行审批特采',
+            null,
+            'SEPARATION_OF_DUTIES',
+            403
+          );
+        }
+      }
 
       const approvalDate = new Date().toISOString().slice(0, 19).replace('T', ' ');
 

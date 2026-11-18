@@ -422,6 +422,13 @@ const createReturn = async (req, res) => {
       warehouse_name: warehouseName,
     } = receiptResult[0];
 
+    // 强制校验原采购收货单已通过财务库存过账审核
+    const InventoryPostingService = require('../../../services/InventoryPostingService');
+    await InventoryPostingService.requireApprovedForTransaction(connection, {
+      reference_no: receiptNo,
+      reference_type: 'purchase_receipt',
+    });
+
     // 生成退货单号
     const returnNo = await purchaseModel.generateReturnNo(connection);
 
@@ -508,7 +515,7 @@ const createReturn = async (req, res) => {
     logger.error('创建采购退货单失败:', error);
     const statusCode = error.statusCode || 500;
     const errorCode = error.code || (statusCode === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR');
-    const message = statusCode === 400 ? error.message : '操作失败';
+    const message = statusCode < 500 && error.message ? error.message : '操作失败';
     return ResponseHandler.error(res, message, errorCode, statusCode, error);
   } finally {
     connection.release();
@@ -781,25 +788,40 @@ const updateReturnStatus = async (req, res) => {
         throw createValidationError('采购退货单缺少出库仓库，不能完成退货');
       }
 
-      // 通过入库单获取采购订单ID
+      // 通过入库单获取采购订单ID及单号，并加锁校验财务过账状态
       let orderId = null;
+      let receiptNo = null;
       const receiptQuery =
-        'SELECT order_id FROM purchase_receipts WHERE id = ? AND deleted_at IS NULL AND status = ?';
+        'SELECT order_id, receipt_no FROM purchase_receipts WHERE id = ? AND deleted_at IS NULL AND status = ? FOR UPDATE';
       const [receiptResult] = await connection.query(receiptQuery, [
         receiptId,
         STATUS.PURCHASE_RETURN.COMPLETED,
       ]);
       if (receiptResult.length > 0) {
         orderId = receiptResult[0].order_id;
+        receiptNo = receiptResult[0].receipt_no;
         logger.info(`退货单 ${returnNo} 关联的采购订单ID: ${orderId}`);
+      } else {
+        throw createValidationError('完成状态的原入库单不存在，不能完成退货');
       }
       if (!orderId) {
         throw createValidationError('原入库单缺少采购订单，不能完成退货');
       }
 
+      const InventoryPostingService = require('../../../services/InventoryPostingService');
+      await InventoryPostingService.requireApprovedForTransaction(connection, {
+        reference_no: receiptNo,
+        reference_type: 'purchase_receipt',
+      });
+
       // 获取退货单物料
-      const itemsQuery = `SELECT ri.*, ri.price AS unit_price, source.batch_number, source.order_item_id
-        FROM purchase_return_items ri JOIN purchase_receipt_items source ON source.id = ri.receipt_item_id WHERE ri.return_id = ? ORDER BY ri.id`;
+      const itemsQuery = `SELECT ri.id, ri.return_id, ri.receipt_item_id, ri.material_id, ri.material_code, ri.material_name,
+        ri.specification, ri.unit, ri.unit_id, ri.quantity, ri.return_quantity, ri.price, ri.return_reason,
+        ri.price AS unit_price, source.batch_number, source.order_item_id
+        FROM purchase_return_items ri
+        JOIN purchase_receipt_items source ON source.id = ri.receipt_item_id
+        WHERE ri.return_id = ?
+        ORDER BY ri.id`;
       const [itemsResult] = await connection.query(itemsQuery, [id]);
       if (!itemsResult || itemsResult.length === 0) {
         throw createValidationError('退货单没有明细，不能完成退货');
@@ -816,13 +838,28 @@ const updateReturnStatus = async (req, res) => {
 
       // 完成采购退货必须真实扣减库存；库存不足时直接回滚，不能标记为已完成。
       for (const item of itemsResult) {
-        // 获取当前库存（使用新的单表架构）
-        const stockQuery = `
+        const normalizedBatchNumber =
+          item.batch_number && String(item.batch_number).trim()
+            ? String(item.batch_number).trim()
+            : null;
+        // 获取当前库存（优先按原收货批次锁定校验）
+        const stockQuery = normalizedBatchNumber
+          ? `
+            SELECT COALESCE(SUM(quantity), 0) as current_quantity
+            FROM inventory_ledger
+            WHERE material_id = ? AND location_id = ? AND batch_number = ? FOR UPDATE
+          `
+          : `
             SELECT COALESCE(SUM(quantity), 0) as current_quantity
             FROM inventory_ledger
             WHERE material_id = ? AND location_id = ? FOR UPDATE
           `;
-        const [stockResult] = await connection.query(stockQuery, [item.material_id, warehouseId]);
+        const [stockResult] = await connection.query(
+          stockQuery,
+          normalizedBatchNumber
+            ? [item.material_id, warehouseId, normalizedBatchNumber]
+            : [item.material_id, warehouseId]
+        );
 
         const currentQuantity = parseFloat(stockResult[0].current_quantity) || 0;
         const returnQuantity = parseFloat(item.return_quantity);
@@ -830,7 +867,7 @@ const updateReturnStatus = async (req, res) => {
         // 确保库存不会变为负数
         if (currentQuantity < returnQuantity) {
           throw createValidationError(
-            `物料 ${item.material_name} 库存不足，当前库存: ${currentQuantity}, 退货数量: ${returnQuantity}`
+            `物料 ${item.material_name}${normalizedBatchNumber ? `（批次 ${normalizedBatchNumber}）` : ''}库存不足，当前库存: ${currentQuantity}, 退货数量: ${returnQuantity}`
           );
         }
 
@@ -839,8 +876,7 @@ const updateReturnStatus = async (req, res) => {
         const [unitResult] = await connection.query(unitQuery, [item.material_id]);
         const unitId = unitResult.length > 0 ? unitResult[0].unit_id : null;
 
-        // 使用统一的 InventoryService 更新库存
-        // 明细无批次字段：省略 batchNumber，由 updateStock 按 FIFO 自动拆批（勿显式传 null）
+        // 使用统一的 InventoryService 更新库存，存在原收货明细批次时精确透传 batchNumber
         const InventoryService = require('../../../services/InventoryService');
         await InventoryService.updateStock(
           {
@@ -856,7 +892,7 @@ const updateReturnStatus = async (req, res) => {
             remark: `采购退货：${returnNo}`,
             unitId,
             unitCost: item.unit_price, // 透传退货单价以保证存货账面精确相减
-            ...(item.batch_number ? { batchNumber: item.batch_number } : {}),
+            ...(normalizedBatchNumber ? { batchNumber: normalizedBatchNumber } : {}),
             transactionDate: returnResult[0].return_date,
             sourceLineKey: `purchase_return:${id}:item:${item.id}`,
             idempotencyKey: `purchase_return:${returnNo}:${item.material_id}:${warehouseId}:${returnQuantity}:${item.id}`,
@@ -971,7 +1007,7 @@ const updateReturnStatus = async (req, res) => {
     logger.error('更新采购退货状态失败:', error);
     const statusCode = error.statusCode || 500;
     const errorCode = error.code || (statusCode === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR');
-    const message = statusCode === 400 ? error.message : '操作失败';
+    const message = statusCode < 500 && error.message ? error.message : '操作失败';
     return ResponseHandler.error(res, message, errorCode, statusCode, error);
   } finally {
     connection.release();

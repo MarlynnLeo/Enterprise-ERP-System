@@ -168,7 +168,7 @@
     <el-image-viewer
       v-if="showImageViewer"
       :url-list="previewList"
-      @close="showImageViewer = false"
+      @close="closeImageViewer"
     />
 
     <template #footer>
@@ -178,7 +178,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { View, Download } from '@element-plus/icons-vue';
 import { ElImageViewer } from 'element-plus/es/components/image-viewer/index';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -201,6 +201,22 @@ const emit = defineEmits(['update:modelValue', 'locate']);
 const activeTab = ref('details');
 const showImageViewer = ref(false);
 const previewList = ref([]);
+const revokePreviewUrls = () => {
+  for (const item of previewList.value) {
+    if (typeof item === 'string' && item.startsWith('blob:')) {
+      URL.revokeObjectURL(item);
+    }
+  }
+  previewList.value = [];
+};
+const closeImageViewer = () => {
+  showImageViewer.value = false;
+  revokePreviewUrls();
+};
+watch(() => props.modelValue, (visible) => {
+  if (!visible) closeImageViewer();
+});
+onBeforeUnmount(revokePreviewUrls);
 
 const formatBomQuantity = (value) => {
   if (typeof value !== 'number' && typeof value !== 'string') return '-';
@@ -275,12 +291,13 @@ const previewAttachment = (url) => {
   }
 
   if (isImage(url)) {
+    revokePreviewUrls();
     previewList.value = [fullUrl];
     showImageViewer.value = true;
   } else if (isPdf(url)) {
-    window.open(fullUrl, '_blank');
+    window.open(fullUrl, '_blank', 'noopener,noreferrer');
   } else {
-    window.open(fullUrl, '_blank');
+    window.open(fullUrl, '_blank', 'noopener,noreferrer');
   }
 };
 
@@ -295,20 +312,22 @@ const downloadAttachment = async (url) => {
   }
 
   // 根本解决：采用二进制下载文件，防止跨域、路由Fallback或强制变成_uid_xxxx.htm
+  let downloadUrl = '';
   try {
     const response = await commonApi.downloadResource(fullUrl);
     const blob = new Blob([response.data]);
-    const downloadUrl = window.URL.createObjectURL(blob);
+    downloadUrl = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = downloadUrl;
     link.download = url.split('/').pop() || 'attachment';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    window.URL.revokeObjectURL(downloadUrl);
   } catch {
     ElMessage.error('无法直接下载预览文件，尝试新窗口打开');
-    window.open(fullUrl, '_blank');
+    window.open(fullUrl, '_blank', 'noopener,noreferrer');
+  } finally {
+    if (downloadUrl) window.URL.revokeObjectURL(downloadUrl);
   }
 };
 </script>

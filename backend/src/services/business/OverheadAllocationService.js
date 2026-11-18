@@ -242,24 +242,36 @@ class OverheadAllocationService {
       }
 
       const config = configs[0];
+      const rawRate = parseFloat(config.rate);
+      if (!Number.isFinite(rawRate) || rawRate < 0) {
+        throw new BusinessError(`制造费用分摊配置费率无效: ${config.rate}`, {
+          route: '/finance/cost/settings',
+          buttonText: '检查分摊费率',
+        });
+      }
+      const normalizeRatioRate = (rateValue) =>
+        rateValue > 1 ? Precision.div(rateValue, 100) : rateValue;
+      let effectiveRate = rawRate;
       let overhead = 0;
 
-      // 2. 根据分摊基础计算费用
+      // 2. 根据分摊基础计算费用（比例类基准兼容百分数如 15 => 0.15 与小数如 0.5 => 0.5）
       switch (config.allocation_base) {
         case 'labor_cost':
-          overhead = Precision.mul(params.laborCost || 0, parseFloat(config.rate));
+          effectiveRate = normalizeRatioRate(rawRate);
+          overhead = Precision.mul(params.laborCost || 0, effectiveRate);
           break;
         case 'labor_hours':
-          overhead = Precision.mul(params.laborHours || 0, parseFloat(config.rate));
+          overhead = Precision.mul(params.laborHours || 0, rawRate);
           break;
         case 'machine_hours':
-          overhead = Precision.mul(params.machineHours || 0, parseFloat(config.rate));
+          overhead = Precision.mul(params.machineHours || 0, rawRate);
           break;
         case 'quantity':
-          overhead = Precision.mul(params.quantity || 0, parseFloat(config.rate));
+          overhead = Precision.mul(params.quantity || 0, rawRate);
           break;
         case 'material_cost':
-          overhead = Precision.mul(params.materialCost || 0, parseFloat(config.rate));
+          effectiveRate = normalizeRatioRate(rawRate);
+          overhead = Precision.mul(params.materialCost || 0, effectiveRate);
           break;
         default:
           throw new BusinessError(`遇到未受支持的费用分摊计算基准: ${config.allocation_base}`, {
@@ -272,13 +284,14 @@ class OverheadAllocationService {
       overhead = Precision.round2(overhead);
 
       logger.info(
-        `[OverheadAllocation] 计算制造费用: base=${config.allocation_base}, rate=${config.rate}, result=${overhead}`
+        `[OverheadAllocation] 计算制造费用: base=${config.allocation_base}, rate=${config.rate}, effectiveRate=${effectiveRate}, result=${overhead}`
       );
 
       return {
         overhead,
         allocation_base: config.allocation_base,
-        rate: parseFloat(config.rate),
+        rate: rawRate,
+        effective_rate: effectiveRate,
         config_id: config.id,
         config_name: config.name,
       };

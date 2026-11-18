@@ -9,7 +9,8 @@ export const useDictionaryStore = defineStore('dictionary', {
     // 按分组分类的数据
     groups: {},
     isLoaded: false,
-    isLoading: false
+    isLoading: false,
+    _generation: 0
   }),
 
   // 全局无需 getters 封壳，统一迁移至 actions 以获取纯净的响应式代理追踪
@@ -75,6 +76,14 @@ export const useDictionaryStore = defineStore('dictionary', {
       return item?.tagType || item?.tag_type || 'info';
     },
 
+    resetForSession() {
+      this._generation += 1;
+      this.types = [];
+      this.groups = {};
+      this.isLoaded = false;
+      this.isLoading = false;
+    },
+
     /**
      * 初始化/刷新全局业务字典
      */
@@ -84,6 +93,7 @@ export const useDictionaryStore = defineStore('dictionary', {
       // 如果已经加载过并要求优先使用缓存
       if (this.isLoaded && !force) return;
 
+      const generation = this._generation;
       this.isLoading = true;
       try {
         // 请求后台数据，需确保引入的是正确的 api
@@ -95,6 +105,7 @@ export const useDictionaryStore = defineStore('dictionary', {
         }
 
         const response = await apiToUse.getBusinessTypeDictionary();
+        if (generation !== this._generation) return;
         if (response.data) {
           // 处理后端分页包裹或者直接数组的格式
           const allTypes = Array.isArray(response.data) ? response.data : (response.data.list || []);
@@ -118,7 +129,9 @@ export const useDictionaryStore = defineStore('dictionary', {
       } catch (error) {
         console.error('[Dictionary Store] 初始化字典错误:', error);
       } finally {
-        this.isLoading = false;
+        if (generation === this._generation) {
+          this.isLoading = false;
+        }
       }
     }
   }

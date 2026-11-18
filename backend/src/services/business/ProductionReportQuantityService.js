@@ -44,7 +44,56 @@ class ProductionReportQuantityService {
     if (hasTaskReports && hasProcessReports) {
       throw invalid('任务报工与工序报工已混用，请先核对并统一已有报工的工序归属');
     }
-    return { processes, scopes, hasTaskReports, hasProcessReports };
+
+    const reworkQualifiedByProcess = new Map();
+    const activeProcesses = (Array.isArray(processes) ? processes : []).filter(
+      (row) => row.status !== 'cancelled'
+    );
+    const hasDefectiveProcessReport = rows.some(
+      (row) => scopeId(row.process_id) !== null && Number(row.defective_quantity || 0) > 0
+    );
+    if (activeProcesses.length > 1 && hasDefectiveProcessReport) {
+      try {
+        const [rawReworkRows] = await connection.query(
+          `SELECT COALESCE(src_qi.process_id, reinsp.process_id) AS process_id,
+                  COALESCE(SUM(reinsp.qualified_quantity), 0) AS rework_qualified
+             FROM quality_inspections reinsp
+             JOIN document_links dl
+               ON dl.target_type = 'quality_inspection'
+              AND dl.target_id = reinsp.id
+              AND dl.source_type = 'rework_task'
+             JOIN rework_tasks rt
+               ON rt.id = dl.source_id
+              AND rt.status = 'completed'
+             JOIN nonconforming_products ncp
+               ON ncp.id = rt.ncp_id
+              AND ncp.deleted_at IS NULL
+             LEFT JOIN quality_inspections src_qi
+               ON src_qi.id = ncp.inspection_id
+              AND src_qi.deleted_at IS NULL
+            WHERE reinsp.deleted_at IS NULL
+              AND reinsp.status IN ('passed', 'partial', 'completed')
+              AND (reinsp.task_id = ? OR src_qi.task_id = ? OR src_qi.reference_id = ?)
+            GROUP BY COALESCE(src_qi.process_id, reinsp.process_id)`,
+          [taskId, taskId, taskId]
+        );
+        for (const rRow of Array.isArray(rawReworkRows) ? rawReworkRows : []) {
+          const pid = scopeId(rRow.process_id);
+          if (pid !== null) {
+            reworkQualifiedByProcess.set(pid, Number(rRow.rework_qualified) || 0);
+          }
+        }
+      } catch (reworkErr) {
+        if (
+          reworkErr?.code !== 'ER_NO_SUCH_TABLE' &&
+          !/no such table|Unexpected SQL/i.test(String(reworkErr?.message || ''))
+        ) {
+          throw reworkErr;
+        }
+      }
+    }
+
+    return { processes, scopes, hasTaskReports, hasProcessReports, reworkQualifiedByProcess };
   }
 
   static assertCanReport(context, task, processId, quantity) {
@@ -63,6 +112,30 @@ class ProductionReportQuantityService {
       throw invalid(
         `累计报工数量不能超过${process ? '工序' : '任务'}数量，剩余可报工 ${Math.max(0, limit - used)}`
       );
+    }
+
+    // 存在 sequence 更小的非取消前序工序时，强制校验当前工序累计报工不得超过紧邻前序工序的累计合格数量（含关联复检合格返工数）
+    if (id !== null && process) {
+      const activeProcesses = (context.processes || []).filter((row) => row.status !== 'cancelled');
+      const predecessors = activeProcesses.filter(
+        (row) => Number(row.sequence) < Number(process.sequence)
+      );
+      if (predecessors.length > 0) {
+        const immediatePrev = predecessors[predecessors.length - 1];
+        const prevId = scopeId(immediatePrev.id);
+        const prevScope = context.scopes.get(prevId);
+        const prevReported = Number(prevScope?.total_reported || 0);
+        if (prevReported > 0 || immediatePrev.status !== 'completed') {
+          const prevQualified = Number(prevScope?.qualified_quantity || 0);
+          const prevReworkQualified = Number(context.reworkQualifiedByProcess?.get(prevId) || 0);
+          const maxFromPrev = prevQualified + prevReworkQualified;
+          if (used + quantity > maxFromPrev + 0.000001) {
+            throw invalid(
+              `累计报工数量不能超过前序工序合格数量(${maxFromPrev})，剩余可报工 ${Math.max(0, maxFromPrev - used)}`
+            );
+          }
+        }
+      }
     }
   }
 

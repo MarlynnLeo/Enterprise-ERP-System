@@ -284,10 +284,14 @@ class FundTransferModel {
     if (!isActiveFlag(sourceAccount.is_active) || !isActiveFlag(targetAccount.is_active)) {
       throw new BusinessError('源银行账户或目标银行账户已停用');
     }
-    if (
-      (sourceAccount.currency_code || financeConfig.get('account.defaultCurrency', 'CNY')) !==
-      (targetAccount.currency_code || financeConfig.get('account.defaultCurrency', 'CNY'))
-    ) {
+    const defaultCurrency = financeConfig.get('account.defaultCurrency', 'CNY');
+    const sourceCurrency = String(sourceAccount.currency_code || defaultCurrency)
+      .trim()
+      .toUpperCase();
+    const targetCurrency = String(targetAccount.currency_code || defaultCurrency)
+      .trim()
+      .toUpperCase();
+    if (sourceCurrency !== targetCurrency) {
       throw new BusinessError('不同币种银行账户不能直接调拨');
     }
     if (roundMoney(sourceAccount.current_balance) < amount) {
@@ -297,6 +301,29 @@ class FundTransferModel {
     const bankAccountCode = accountingConfig.getAccountCode('BANK_DEPOSIT');
     const bankGlAccountId = await getActiveGlAccountId(connection, bankAccountCode, '银行存款');
     const periodId = await getOpenAccountingPeriodId(connection, transactionDate);
+
+    let baseAmount = amount;
+    let exchangeRate = 1;
+    if (sourceCurrency !== 'CNY') {
+      const Decimal = require('decimal.js');
+      let resolvedRate = Number(transferData.exchange_rate);
+      if (!Number.isFinite(resolvedRate) || resolvedRate <= 0) {
+        const ExchangeRateService = require('../../services/business/ExchangeRateService');
+        const latestRateRow = await ExchangeRateService.getLatestRate(sourceCurrency, 'CNY');
+        resolvedRate = Number(latestRateRow?.rate);
+      }
+      if (!Number.isFinite(resolvedRate) || resolvedRate <= 0) {
+        throw new BusinessError(
+          `未找到币种 ${sourceCurrency} 对人民币的有效汇率，无法执行外币账户调拨`
+        );
+      }
+      const rateDecimal = new Decimal(resolvedRate).toDecimalPlaces(8, Decimal.ROUND_HALF_UP);
+      exchangeRate = Number(rateDecimal.toFixed(8));
+      baseAmount = new Decimal(amount)
+        .times(rateDecimal)
+        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+        .toNumber();
+    }
 
     const entryNumber = `${transactionNumber}-GL`;
     const entryData = {
@@ -312,20 +339,46 @@ class FundTransferModel {
       is_posted: 1,
     };
 
-    const entryItems = [
-      {
-        account_id: bankGlAccountId,
-        debit_amount: amount,
-        credit_amount: 0,
-        description: `转入 ${targetAccount.bank_name} ${targetAccount.account_name}`,
-      },
-      {
-        account_id: bankGlAccountId,
-        debit_amount: 0,
-        credit_amount: amount,
-        description: `转出 ${sourceAccount.bank_name} ${sourceAccount.account_name}`,
-      },
-    ];
+    const entryItems =
+      sourceCurrency !== 'CNY'
+        ? [
+            {
+              account_id: bankGlAccountId,
+              debit_amount: baseAmount,
+              credit_amount: 0,
+              currency_code: sourceCurrency,
+              exchange_rate: exchangeRate,
+              foreign_amount: amount,
+              foreign_debit_amount: amount,
+              foreign_credit_amount: 0,
+              description: `转入 ${targetAccount.bank_name} ${targetAccount.account_name}`,
+            },
+            {
+              account_id: bankGlAccountId,
+              debit_amount: 0,
+              credit_amount: baseAmount,
+              currency_code: sourceCurrency,
+              exchange_rate: exchangeRate,
+              foreign_amount: amount,
+              foreign_debit_amount: 0,
+              foreign_credit_amount: amount,
+              description: `转出 ${sourceAccount.bank_name} ${sourceAccount.account_name}`,
+            },
+          ]
+        : [
+            {
+              account_id: bankGlAccountId,
+              debit_amount: amount,
+              credit_amount: 0,
+              description: `转入 ${targetAccount.bank_name} ${targetAccount.account_name}`,
+            },
+            {
+              account_id: bankGlAccountId,
+              debit_amount: 0,
+              credit_amount: amount,
+              description: `转出 ${sourceAccount.bank_name} ${sourceAccount.account_name}`,
+            },
+          ];
     const entryId = await financeModel.createEntry(entryData, entryItems, connection);
 
     const [fromResult] = await connection.execute(

@@ -21,9 +21,38 @@ const LOCK_DURATION_MS = LOCK_DURATION_MINUTES * 60 * 1000;
 const LOCK_DURATION_SECONDS = LOCK_DURATION_MINUTES * 60;
 // Redis key 前缀
 const KEY_PREFIX = 'acc_lock:';
+const MAX_MEMORY_STORE_ENTRIES = 10000;
 
 // 内存降级存储
 const memoryStore = new Map();
+
+function normalizeClientIp(ip) {
+  const cleaned = String(ip || '')
+    .trim()
+    .toLowerCase();
+  if (!cleaned) return '';
+  return cleaned.slice(0, 64);
+}
+
+function ipScopedAuxKey(username, ip) {
+  const normalizedIp = normalizeClientIp(ip) || 'unknown';
+  return `ip:${username}:${normalizedIp}`;
+}
+
+function setMemoryStoreBounded(key, record) {
+  if (memoryStore.has(key)) {
+    memoryStore.delete(key);
+  }
+  memoryStore.set(key, record);
+  if (memoryStore.size > MAX_MEMORY_STORE_ENTRIES) {
+    AccountLockService.cleanup();
+    while (memoryStore.size > MAX_MEMORY_STORE_ENTRIES) {
+      const oldestKey = memoryStore.keys().next().value;
+      if (oldestKey === undefined) break;
+      memoryStore.delete(oldestKey);
+    }
+  }
+}
 
 function canonicalUsername(username) {
   const normalized = normalizeUsername(username);
@@ -60,61 +89,129 @@ function isLockedRow(row) {
   return Number.isFinite(timestamp) && timestamp > Date.now();
 }
 
-async function getAuxiliaryRecord(username) {
+async function getAuxiliaryRecord(keySuffix) {
   const client = await getClient();
   if (client) {
     try {
-      const data = await client.get(`${KEY_PREFIX}${username}`);
+      const data = await client.get(`${KEY_PREFIX}${keySuffix}`);
       if (!data) return null;
       try {
         return JSON.parse(data);
       } catch (error) {
-        logger.warn('清理损坏的账号锁定 Redis 记录', { username, error: error.message });
-        await client.del(`${KEY_PREFIX}${username}`);
+        logger.warn('清理损坏的账号锁定 Redis 记录', { keySuffix, error: error.message });
+        await client.del(`${KEY_PREFIX}${keySuffix}`);
       }
     } catch (error) {
       logger.warn('读取账号锁定 Redis 记录失败，转入降级策略', {
-        username,
+        keySuffix,
         error: error.message,
       });
     }
   }
-  return memoryStore.get(username) || null;
+  return memoryStore.get(keySuffix) || null;
 }
 
-async function clearAuxiliaryRecord(username) {
+async function clearAuxiliaryRecord(username, specificIp = null) {
   const client = await getClient();
+  if (specificIp) {
+    const ipKey = ipScopedAuxKey(username, specificIp);
+    if (client) {
+      try {
+        await client.del([`${KEY_PREFIX}${username}`, `${KEY_PREFIX}${ipKey}`]);
+      } catch (error) {
+        logger.warn('清理账号锁定 Redis 记录失败', { username, error: error.message });
+      }
+    }
+    memoryStore.delete(username);
+    memoryStore.delete(ipKey);
+    return;
+  }
+
   if (client) {
     try {
       await client.del(`${KEY_PREFIX}${username}`);
+      if (typeof client.scanIterator === 'function') {
+        for await (const page of client.scanIterator({
+          MATCH: `${KEY_PREFIX}ip:${username}:*`,
+          COUNT: 100,
+        })) {
+          const keys = (Array.isArray(page) ? page : [page]).filter(Boolean);
+          if (keys.length > 0) {
+            await client.del(keys);
+          }
+        }
+      }
     } catch (error) {
       logger.warn('清理账号锁定 Redis 记录失败', { username, error: error.message });
     }
   }
   memoryStore.delete(username);
+  const ipPrefix = `ip:${username}:`;
+  for (const key of [...memoryStore.keys()]) {
+    if (key.startsWith(ipPrefix)) {
+      memoryStore.delete(key);
+    }
+  }
 }
 
-async function setAuxiliaryRecord(username, record) {
+async function setAuxiliaryRecord(keySuffix, record) {
   const client = await getClient();
   if (client) {
     try {
       const ttl = record.lockedUntil ? LOCK_DURATION_SECONDS + 300 : 1800;
-      await client.setEx(`${KEY_PREFIX}${username}`, ttl, JSON.stringify(record));
+      await client.setEx(`${KEY_PREFIX}${keySuffix}`, ttl, JSON.stringify(record));
       return;
     } catch (error) {
       logger.warn('写入账号锁定 Redis 记录失败，转入降级策略', {
-        username,
+        keySuffix,
         error: error.message,
       });
     }
   }
-  memoryStore.set(username, record);
+  setMemoryStoreBounded(keySuffix, record);
+}
+
+async function recordAuxiliaryFailure(keySuffix, meta = {}) {
+  const record = (await getAuxiliaryRecord(keySuffix)) || {
+    failedCount: 0,
+    lockedUntil: null,
+    lastFailedAt: null,
+    ...meta,
+  };
+  if (record.lockedUntil && Date.now() >= Number(record.lockedUntil)) {
+    record.failedCount = 0;
+    record.lockedUntil = null;
+  }
+  record.failedCount = Number(record.failedCount || 0) + 1;
+  record.lastFailedAt = Date.now();
+  if (record.failedCount >= MAX_FAILED_ATTEMPTS) {
+    record.lockedUntil = Date.now() + LOCK_DURATION_MS;
+    await setAuxiliaryRecord(keySuffix, record);
+    return {
+      locked: true,
+      failedCount: record.failedCount,
+      remainingAttempts: 0,
+      lockDurationMinutes: LOCK_DURATION_MINUTES,
+    };
+  }
+  await setAuxiliaryRecord(keySuffix, record);
+  return {
+    locked: false,
+    failedCount: record.failedCount,
+    remainingAttempts: MAX_FAILED_ATTEMPTS - record.failedCount,
+    lockDurationMinutes: 0,
+  };
 }
 
 async function findUserLockRow(username, connection = pool) {
   const [rows] = await connection.execute(
     `SELECT id, username, COALESCE(failed_login_attempts, 0) AS failed_login_attempts,
             locked_until,
+            EXISTS (
+              SELECT 1 FROM user_roles ur
+              JOIN roles r ON r.id = ur.role_id
+              WHERE ur.user_id = users.id AND r.status = 1 AND r.is_super_admin = 1
+            ) AS is_super_admin,
             CASE WHEN locked_until IS NOT NULL AND locked_until > NOW() THEN 1 ELSE 0 END AS login_locked,
             CASE WHEN locked_until IS NOT NULL AND locked_until > NOW()
               THEN GREATEST(TIMESTAMPDIFF(SECOND, NOW(), locked_until), 0)
@@ -133,8 +230,23 @@ class AccountLockService {
    * @param {string} username - 用户名
    * @returns {Promise<{ locked: boolean, remainingMinutes: number }>}
    */
-  static async isLocked(username) {
+  static async isLocked(username, ip = '') {
     username = canonicalUsername(username);
+    const normalizedIp = normalizeClientIp(ip);
+    if (normalizedIp) {
+      const ipKey = ipScopedAuxKey(username, normalizedIp);
+      const ipRecord = await getAuxiliaryRecord(ipKey);
+      if (ipRecord?.lockedUntil) {
+        if (Date.now() < Number(ipRecord.lockedUntil)) {
+          return {
+            locked: true,
+            remainingMinutes: Math.ceil((Number(ipRecord.lockedUntil) - Date.now()) / 60000),
+          };
+        }
+        await clearAuxiliaryRecord(username, normalizedIp);
+      }
+    }
+
     // Persist lock state for real users in MySQL. This avoids a login turning
     // into HTTP 500 merely because the optional Redis counter is unavailable.
     const userRow = await findUserLockRow(username);
@@ -159,7 +271,8 @@ class AccountLockService {
 
     // Unknown usernames are tracked only as an auxiliary anti-enumeration
     // measure. Redis/memory failures are intentionally fail-open to 401.
-    const record = await getAuxiliaryRecord(username);
+    const auxKey = normalizedIp ? ipScopedAuxKey(username, normalizedIp) : username;
+    const record = await getAuxiliaryRecord(auxKey);
     if (!record || !record.lockedUntil) return { locked: false, remainingMinutes: 0 };
     if (Date.now() < Number(record.lockedUntil)) {
       return {
@@ -167,7 +280,7 @@ class AccountLockService {
         remainingMinutes: Math.ceil((Number(record.lockedUntil) - Date.now()) / 60000),
       };
     }
-    await clearAuxiliaryRecord(username);
+    await clearAuxiliaryRecord(username, normalizedIp || null);
     return { locked: false, remainingMinutes: 0 };
   }
 
@@ -179,13 +292,14 @@ class AccountLockService {
    */
   static async recordFailedAttempt(username, ip = '') {
     username = canonicalUsername(username);
+    const normalizedIp = normalizeClientIp(ip);
     const connection = await pool.getConnection();
+    let handledSuperAdminByIp = false;
+
     try {
       await connection.beginTransaction();
       const userRow = await findUserLockRow(username, connection);
       if (userRow) {
-        // A concurrent request cannot bypass the threshold because the row is
-        // locked for the duration of this transaction.
         if (isLockedRow(userRow)) {
           await connection.rollback();
           return {
@@ -195,36 +309,69 @@ class AccountLockService {
           };
         }
 
-        const previousCount = userRow.locked_until ? 0 : Number(userRow.failed_login_attempts || 0);
-        const failedCount = previousCount + 1;
-        const locked = failedCount >= MAX_FAILED_ATTEMPTS;
-        const lockedUntil = locked ? new Date(Date.now() + LOCK_DURATION_MS) : null;
-        await connection.execute(
-          `UPDATE users
-              SET failed_login_attempts = ?,
-                  locked_until = ?,
-                  updated_at = NOW()
-            WHERE id = ?`,
-          [failedCount, lockedUntil, userRow.id]
-        );
-        await connection.commit();
+        // Prevent malicious lockout DoS against super administrators: lock the
+        // offending client IP rather than globally locking out the admin account.
+        if (Number(userRow.is_super_admin) === 1) {
+          await connection.rollback();
+          handledSuperAdminByIp = true;
+        } else {
+          let ipStreakOutcome = null;
+          if (normalizedIp) {
+            ipStreakOutcome = await recordAuxiliaryFailure(ipScopedAuxKey(username, normalizedIp), {
+              username,
+              ip: normalizedIp,
+            });
+          }
 
-        if (locked) {
-          logger.warn('Account locked after repeated login failures', {
+          const previousCount = userRow.locked_until
+            ? 0
+            : Number(userRow.failed_login_attempts || 0);
+          const failedCount = previousCount + 1;
+          // Only lock the global account when no IP context is available or the
+          // same source IP reached the brute-force threshold.
+          const locked = normalizedIp
+            ? Boolean(ipStreakOutcome?.locked)
+            : failedCount >= MAX_FAILED_ATTEMPTS;
+          const lockedUntil = locked ? new Date(Date.now() + LOCK_DURATION_MS) : null;
+          await connection.execute(
+            `UPDATE users
+                SET failed_login_attempts = ?,
+                    locked_until = ?,
+                    updated_at = NOW()
+              WHERE id = ?`,
+            [failedCount, lockedUntil, userRow.id]
+          );
+          await connection.commit();
+
+          const effectiveCount = normalizedIp
+            ? Number(ipStreakOutcome?.failedCount || failedCount)
+            : failedCount;
+          if (locked) {
+            logger.warn('Account locked after repeated login failures', {
+              username,
+              ip,
+              failedCount: effectiveCount,
+              lockMinutes: LOCK_DURATION_MINUTES,
+            });
+            return {
+              locked: true,
+              remainingAttempts: 0,
+              lockDurationMinutes: LOCK_DURATION_MINUTES,
+            };
+          }
+
+          const remainingAttempts = Math.max(0, MAX_FAILED_ATTEMPTS - effectiveCount);
+          logger.info('Login failure recorded', {
             username,
             ip,
-            failedCount,
-            lockMinutes: LOCK_DURATION_MINUTES,
+            failedCount: effectiveCount,
+            remainingAttempts,
           });
-          return { locked: true, remainingAttempts: 0, lockDurationMinutes: LOCK_DURATION_MINUTES };
+          return { locked: false, remainingAttempts, lockDurationMinutes: 0 };
         }
-
-        const remainingAttempts = Math.max(0, MAX_FAILED_ATTEMPTS - failedCount);
-        logger.info('Login failure recorded', { username, ip, failedCount, remainingAttempts });
-        return { locked: false, remainingAttempts, lockDurationMinutes: 0 };
+      } else {
+        await connection.rollback();
       }
-
-      await connection.rollback();
     } catch (error) {
       try {
         await connection.rollback();
@@ -236,43 +383,52 @@ class AccountLockService {
       connection.release();
     }
 
-    // Unknown username: keep the previous Redis/memory anti-enumeration
-    // behavior, but never let its storage failure escape as a 500.
-    const record = (await getAuxiliaryRecord(username)) || {
-      failedCount: 0,
-      lockedUntil: null,
-      lastFailedAt: null,
-    };
-    if (record.lockedUntil && Date.now() >= Number(record.lockedUntil)) {
-      record.failedCount = 0;
-      record.lockedUntil = null;
+    if (handledSuperAdminByIp) {
+      const outcome = await recordAuxiliaryFailure(ipScopedAuxKey(username, normalizedIp), {
+        username,
+        ip: normalizedIp || 'unknown',
+      });
+      if (outcome.locked) {
+        logger.warn('Super-admin login locked for source IP after repeated failures', {
+          username,
+          ip,
+          failedCount: outcome.failedCount,
+          lockMinutes: LOCK_DURATION_MINUTES,
+        });
+      }
+      return {
+        locked: outcome.locked,
+        remainingAttempts: outcome.remainingAttempts,
+        lockDurationMinutes: outcome.lockDurationMinutes,
+      };
     }
-    record.failedCount = Number(record.failedCount || 0) + 1;
-    record.lastFailedAt = Date.now();
-    if (record.failedCount >= MAX_FAILED_ATTEMPTS) {
-      record.lockedUntil = Date.now() + LOCK_DURATION_MS;
-      await setAuxiliaryRecord(username, record);
-      return { locked: true, remainingAttempts: 0, lockDurationMinutes: LOCK_DURATION_MINUTES };
-    }
-    await setAuxiliaryRecord(username, record);
+
+    // Unknown username: keep anti-enumeration behavior without letting storage failures escape.
+    const auxKey = normalizedIp ? ipScopedAuxKey(username, normalizedIp) : username;
+    const outcome = await recordAuxiliaryFailure(auxKey, {
+      username,
+      ip: normalizedIp || undefined,
+    });
     return {
-      locked: false,
-      remainingAttempts: MAX_FAILED_ATTEMPTS - record.failedCount,
-      lockDurationMinutes: 0,
+      locked: outcome.locked,
+      remainingAttempts: outcome.remainingAttempts,
+      lockDurationMinutes: outcome.lockDurationMinutes,
     };
   }
 
   /**
    * 登录成功，清除失败记录
    * @param {string} username - 用户名
+   * @param {string} ip - 客户端IP（可选）
    */
-  static async clearFailedAttempts(username) {
+  static async clearFailedAttempts(username, ip = '') {
     username = canonicalUsername(username);
     await pool.execute(
       'UPDATE users SET failed_login_attempts = 0, locked_until = NULL, updated_at = NOW() WHERE LOWER(username) = ?',
       [username]
     );
-    await clearAuxiliaryRecord(username);
+    const normalizedIp = normalizeClientIp(ip);
+    await clearAuxiliaryRecord(username, normalizedIp || null);
   }
 
   /**
@@ -311,20 +467,26 @@ class AccountLockService {
     }));
 
     const client = await getClient();
-    if (client) {
+    if (client && typeof client.scanIterator === 'function') {
       try {
-        const keys = await client.keys(`${KEY_PREFIX}*`);
-        for (const key of keys) {
-          const username = key.slice(KEY_PREFIX.length);
-          const record = await getAuxiliaryRecord(username);
-          if (record?.lockedUntil && Date.now() < Number(record.lockedUntil)) {
-            locked.push({
-              username,
-              failedCount: Number(record.failedCount || 0),
-              lockedUntil: new Date(Number(record.lockedUntil)).toISOString(),
-              remainingMinutes: Math.ceil((Number(record.lockedUntil) - Date.now()) / 60000),
-              source: 'redis',
-            });
+        for await (const page of client.scanIterator({ MATCH: `${KEY_PREFIX}*`, COUNT: 100 })) {
+          const keys = (Array.isArray(page) ? page : [page]).filter(Boolean);
+          for (const key of keys) {
+            const keySuffix = String(key).slice(KEY_PREFIX.length);
+            const record = await getAuxiliaryRecord(keySuffix);
+            if (record?.lockedUntil && Date.now() < Number(record.lockedUntil)) {
+              const displayUsername =
+                record.username ||
+                (keySuffix.startsWith('ip:') ? keySuffix.split(':')[1] : keySuffix);
+              locked.push({
+                username: displayUsername,
+                ip: record.ip || undefined,
+                failedCount: Number(record.failedCount || 0),
+                lockedUntil: new Date(Number(record.lockedUntil)).toISOString(),
+                remainingMinutes: Math.ceil((Number(record.lockedUntil) - Date.now()) / 60000),
+                source: 'redis',
+              });
+            }
           }
         }
       } catch (error) {
@@ -340,14 +502,22 @@ class AccountLockService {
   static cleanup() {
     const now = Date.now();
     const expireThreshold = 30 * 60 * 1000;
-    memoryStore.forEach((record, username) => {
+    memoryStore.forEach((record, key) => {
       if (
         (record.lockedUntil && now > record.lockedUntil) ||
         (record.lastFailedAt && now - record.lastFailedAt > expireThreshold)
       ) {
-        memoryStore.delete(username);
+        memoryStore.delete(key);
       }
     });
+  }
+
+  static _getMemoryStoreSizeForTests() {
+    return memoryStore.size;
+  }
+
+  static _clearMemoryStoreForTests() {
+    memoryStore.clear();
   }
 }
 

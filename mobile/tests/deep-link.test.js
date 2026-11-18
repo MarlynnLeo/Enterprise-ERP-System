@@ -33,8 +33,11 @@ describe('resolveMobileDeepLink', () => {
     )
   })
 
-  it('falls back for approval without id', () => {
+  it('falls back for approval, fixed_asset and equipment_failure without id and encodes path ids', () => {
     expect(resolveMobileDeepLink('approval', null).path).toBe('/workflow/approvals')
+    expect(resolveMobileDeepLink('fixed_asset', null).path).toBe('/finance/assets/list')
+    expect(resolveMobileDeepLink('equipment_failure', null).path).toBe('/equipment/repair')
+    expect(resolveMobileDeepLink('material', 'MAT/01#A').path).toBe('/basedata/materials/MAT%2F01%23A')
     expect(resolveMobileDeepLink('unknown_thing', 1).path).toBe(null)
   })
 

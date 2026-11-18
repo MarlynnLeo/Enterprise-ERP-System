@@ -263,12 +263,16 @@ const cashTransactionController = {
   getCashTransactionsForPrint: async (req, res) => {
     try {
       const { type, category, startDate, endDate, search } = req.query;
+      const scopeClause = await ScopeGuard.applyListScope(req, 'cash_transaction', {
+        tableAlias: 't',
+      });
       const result = await CashTransactionModel.getCashTransactionsForExport({
         type,
         category,
         startDate,
         endDate,
         search,
+        scopeClause,
       });
 
       return ResponseHandler.success(
@@ -284,12 +288,16 @@ const cashTransactionController = {
   getCashTransactionStats: async (req, res) => {
     try {
       const { type, category, startDate, endDate } = req.query;
+      const scopeClause = await ScopeGuard.applyListScope(req, 'cash_transaction', {
+        tableAlias: 't',
+      });
 
       const filters = {
         type,
         category,
         startDate,
         endDate,
+        scopeClause,
       };
 
       const stats = await CashTransactionModel.getCashTransactionStats(filters);
@@ -306,8 +314,11 @@ const cashTransactionController = {
   exportCashTransactions: async (req, res) => {
     try {
       const { type, category, startDate, endDate } = req.query;
+      const scopeClause = await ScopeGuard.applyListScope(req, 'cash_transaction', {
+        tableAlias: 't',
+      });
 
-      const filters = { type, category, startDate, endDate };
+      const filters = { type, category, startDate, endDate, scopeClause };
 
       // 使用服务层导出功能
       const result = await cashTransactionService.exportCashTransactions(filters);
@@ -357,8 +368,20 @@ const cashTransactionController = {
   submitCashTransactionForAudit: async (req, res) => {
     try {
       const id = safeParseId(req.params.id);
-      if (isNaN(id)) {
+      if (!id || isNaN(id)) {
         return ResponseHandler.error(res, '无效的交易ID', 'VALIDATION_ERROR', 400);
+      }
+      if (
+        !(await ScopeGuard.denyUnlessAccess(
+          res,
+          db.pool,
+          req,
+          'cash_transaction',
+          id,
+          '无权提交该现金交易'
+        ))
+      ) {
+        return;
       }
 
       const userId = getAuthenticatedUserId(req);
@@ -381,8 +404,20 @@ const cashTransactionController = {
   approveCashTransaction: async (req, res) => {
     try {
       const id = safeParseId(req.params.id);
-      if (isNaN(id)) {
+      if (!id || isNaN(id)) {
         return ResponseHandler.error(res, '无效的交易ID', 'VALIDATION_ERROR', 400);
+      }
+      if (
+        !(await ScopeGuard.denyUnlessAccess(
+          res,
+          db.pool,
+          req,
+          'cash_transaction',
+          id,
+          '无权审核该现金交易'
+        ))
+      ) {
+        return;
       }
 
       const userId = getAuthenticatedUserId(req);
@@ -414,8 +449,20 @@ const cashTransactionController = {
   rejectCashTransaction: async (req, res) => {
     try {
       const id = safeParseId(req.params.id);
-      if (isNaN(id)) {
+      if (!id || isNaN(id)) {
         return ResponseHandler.error(res, '无效的交易ID', 'VALIDATION_ERROR', 400);
+      }
+      if (
+        !(await ScopeGuard.denyUnlessAccess(
+          res,
+          db.pool,
+          req,
+          'cash_transaction',
+          id,
+          '无权驳回该现金交易'
+        ))
+      ) {
+        return;
       }
 
       const userId = getAuthenticatedUserId(req);
@@ -439,8 +486,20 @@ const cashTransactionController = {
   voidCashTransaction: async (req, res) => {
     try {
       const id = safeParseId(req.params.id);
-      if (isNaN(id)) {
+      if (!id || isNaN(id)) {
         return ResponseHandler.error(res, '无效的交易ID', 'VALIDATION_ERROR', 400);
+      }
+      if (
+        !(await ScopeGuard.denyUnlessAccess(
+          res,
+          db.pool,
+          req,
+          'cash_transaction',
+          id,
+          '无权作废该现金交易'
+        ))
+      ) {
+        return;
       }
       const userId = getAuthenticatedUserId(req);
       const reason = (req.body && (req.body.reason || req.body.remark)) || '作废冲销';

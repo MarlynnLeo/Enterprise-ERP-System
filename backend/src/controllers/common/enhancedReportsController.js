@@ -214,15 +214,28 @@ const enhancedReportsController = {
          ORDER BY bank_name, account_name`
       );
 
-      const incomeTypes =
+      const incomeTypes = "('存款', '转入', '利息', 'income', '收入', 'deposit', 'interest')";
+      const expenseTypes = "('取款', '转出', '费用', 'expense', '支出', 'withdrawal', 'fee')";
+      const allBankInflowTypes =
         "('存款', '转入', '利息', 'income', '收入', 'deposit', 'transfer_in', 'interest')";
-      const expenseTypes =
+      const allBankOutflowTypes =
         "('取款', '转出', '费用', 'expense', '支出', 'withdrawal', 'transfer_out', 'fee')";
+      const excludeInternalTransferSql = `
+        AND bt.transaction_type NOT IN ('transfer_in', 'transfer_out')
+        AND COALESCE(bt.description, '') NOT LIKE '资金调拨%'
+        AND NOT EXISTS (
+          SELECT 1 FROM gl_entries ge_tf
+          WHERE ge_tf.id = bt.gl_entry_id
+            AND ge_tf.document_type = 'transfer'
+        )
+      `;
       const cashIncomeTypes = "('income', 'receipt', 'cash_income', '收入', '现金收入')";
       const cashExpenseTypes = "('expense', 'payment', 'cash_expense', '支出', '现金支出')";
-      const effectiveTransactionStatus = "(status IS NULL OR status = 'approved')";
+      const effectiveTransactionStatus = "(bt.status IS NULL OR bt.status = 'approved')";
+      const effectiveCashStatus = "(status IS NULL OR status = 'approved')";
       let incomeMap = new Map();
       let expenseMap = new Map();
+      let transferNetMap = new Map();
       let histIncomeMap = new Map();
       let histExpenseMap = new Map();
 
@@ -230,52 +243,74 @@ const enhancedReportsController = {
         const accountIds = accounts.map((a) => a.id);
         const ph = accountIds.map(() => '?').join(',');
 
-        // 一次性查出本月收入
+        // 一次性查出本月外部现金流收入（剔除内部银行间调拨）
         const [incomeRows] = await db.pool.execute(
-          `SELECT bank_account_id, COALESCE(SUM(amount), 0) as total
-           FROM bank_transactions
-           WHERE bank_account_id IN (${ph}) AND transaction_date BETWEEN ? AND ?
-             AND transaction_type IN ${incomeTypes}
+          `SELECT bt.bank_account_id, COALESCE(SUM(bt.amount), 0) as total
+           FROM bank_transactions bt
+           WHERE bt.bank_account_id IN (${ph}) AND bt.transaction_date BETWEEN ? AND ?
+             AND bt.transaction_type IN ${incomeTypes}
              AND ${effectiveTransactionStatus}
-           GROUP BY bank_account_id`,
+             ${excludeInternalTransferSql}
+           GROUP BY bt.bank_account_id`,
           [...accountIds, startDate, endDate]
         );
         incomeMap = new Map(incomeRows.map((r) => [r.bank_account_id, parseFloat(r.total) || 0]));
 
-        // 一次性查出本月支出
+        // 一次性查出本月外部现金流支出（剔除内部银行间调拨）
         const [expenseRows] = await db.pool.execute(
-          `SELECT bank_account_id, COALESCE(SUM(amount), 0) as total
-           FROM bank_transactions
-           WHERE bank_account_id IN (${ph}) AND transaction_date BETWEEN ? AND ?
-             AND transaction_type IN ${expenseTypes}
+          `SELECT bt.bank_account_id, COALESCE(SUM(bt.amount), 0) as total
+           FROM bank_transactions bt
+           WHERE bt.bank_account_id IN (${ph}) AND bt.transaction_date BETWEEN ? AND ?
+             AND bt.transaction_type IN ${expenseTypes}
              AND ${effectiveTransactionStatus}
-           GROUP BY bank_account_id`,
+             ${excludeInternalTransferSql}
+           GROUP BY bt.bank_account_id`,
           [...accountIds, startDate, endDate]
         );
         expenseMap = new Map(expenseRows.map((r) => [r.bank_account_id, parseFloat(r.total) || 0]));
 
-        // 一次性查出历史总收入（startDate 之前）
-        const [histIncomeRows] = await db.pool.execute(
-          `SELECT bank_account_id, COALESCE(SUM(amount), 0) as total
-           FROM bank_transactions
-           WHERE bank_account_id IN (${ph}) AND transaction_date < ?
-             AND transaction_type IN ${incomeTypes}
+        // 本月内部调拨净变动（仅用于单账户余额钩稽，不计入收支流量）
+        const [transferRows] = await db.pool.execute(
+          `SELECT bt.bank_account_id,
+                  COALESCE(SUM(
+                    CASE
+                      WHEN bt.transaction_type IN ${allBankInflowTypes} THEN bt.amount
+                      WHEN bt.transaction_type IN ${allBankOutflowTypes} THEN -bt.amount
+                      ELSE 0
+                    END
+                  ), 0) as net_total
+           FROM bank_transactions bt
+           WHERE bt.bank_account_id IN (${ph}) AND bt.transaction_date BETWEEN ? AND ?
              AND ${effectiveTransactionStatus}
-           GROUP BY bank_account_id`,
+           GROUP BY bt.bank_account_id`,
+          [...accountIds, startDate, endDate]
+        );
+        transferNetMap = new Map(
+          transferRows.map((r) => [r.bank_account_id, parseFloat(r.net_total) || 0])
+        );
+
+        // 一次性查出历史总流入（startDate 之前，计算期初真实账面余额）
+        const [histIncomeRows] = await db.pool.execute(
+          `SELECT bt.bank_account_id, COALESCE(SUM(bt.amount), 0) as total
+           FROM bank_transactions bt
+           WHERE bt.bank_account_id IN (${ph}) AND bt.transaction_date < ?
+             AND bt.transaction_type IN ${allBankInflowTypes}
+             AND ${effectiveTransactionStatus}
+           GROUP BY bt.bank_account_id`,
           [...accountIds, startDate]
         );
         histIncomeMap = new Map(
           histIncomeRows.map((r) => [r.bank_account_id, parseFloat(r.total) || 0])
         );
 
-        // 一次性查出历史总支出（startDate 之前）
+        // 一次性查出历史总流出（startDate 之前）
         const [histExpenseRows] = await db.pool.execute(
-          `SELECT bank_account_id, COALESCE(SUM(amount), 0) as total
-           FROM bank_transactions
-           WHERE bank_account_id IN (${ph}) AND transaction_date < ?
-             AND transaction_type IN ${expenseTypes}
+          `SELECT bt.bank_account_id, COALESCE(SUM(bt.amount), 0) as total
+           FROM bank_transactions bt
+           WHERE bt.bank_account_id IN (${ph}) AND bt.transaction_date < ?
+             AND bt.transaction_type IN ${allBankOutflowTypes}
              AND ${effectiveTransactionStatus}
-           GROUP BY bank_account_id`,
+           GROUP BY bt.bank_account_id`,
           [...accountIds, startDate]
         );
         histExpenseMap = new Map(
@@ -289,7 +324,7 @@ const enhancedReportsController = {
            COALESCE(SUM(CASE WHEN transaction_type IN ${cashExpenseTypes} THEN amount ELSE 0 END), 0) as expense
          FROM cash_transactions
          WHERE transaction_date BETWEEN ? AND ?
-           AND ${effectiveTransactionStatus}`,
+           AND ${effectiveCashStatus}`,
         [startDate, endDate]
       );
       const [[cashHistoryRow]] = await db.pool.execute(
@@ -298,7 +333,7 @@ const enhancedReportsController = {
            COALESCE(SUM(CASE WHEN transaction_type IN ${cashExpenseTypes} THEN amount ELSE 0 END), 0) as expense
          FROM cash_transactions
          WHERE transaction_date < ?
-           AND ${effectiveTransactionStatus}`,
+           AND ${effectiveCashStatus}`,
         [startDate]
       );
 
@@ -310,7 +345,10 @@ const enhancedReportsController = {
         const histExpense = histExpenseMap.get(account.id) || 0;
         const openingBalance = parseFloat(account.opening_balance || 0);
         const lastBalance = openingBalance + histIncome - histExpense;
-        const currentBalance = lastBalance + currentIncome - currentExpense;
+        const allPeriodNet = transferNetMap.has(account.id)
+          ? transferNetMap.get(account.id)
+          : currentIncome - currentExpense;
+        const currentBalance = lastBalance + allPeriodNet;
 
         reportData.push({
           id: account.id,
@@ -458,35 +496,33 @@ const enhancedReportsController = {
         return ResponseHandler.error(res, '请提供报表日期', 'VALIDATION_ERROR', 400);
       }
 
-      // 获取基础财务数据汇总
-      const assets = await FinancialReportsService.calculateAccountBalance('资产', reportDate);
-      const liabilities = await FinancialReportsService.calculateAccountBalance('负债', reportDate);
-      const equity = await FinancialReportsService.calculateAccountBalance(
-        '所有者权益',
-        reportDate
-      );
+      // 复用标准资产负债表的平衡计算（含未结转当期损益与未结转生产成本存货）
+      const balanceSheet = await FinancialReportsService.generateBalanceSheet(reportDate);
 
-      // 计算关键财务指标
-      const totalAssets = assets.totalBalance;
-      const totalLiabilities = liabilities.totalBalance;
-      const totalEquity = equity.totalBalance;
+      const totalAssets = Number(balanceSheet?.summary?.assetsTotal || 0);
+      const totalLiabilities = Number(balanceSheet?.summary?.liabilitiesTotal || 0);
+      const totalEquity = Number(balanceSheet?.summary?.equityTotal || 0);
+      const isBalanced =
+        balanceSheet?.summary?.isBalanced !== undefined
+          ? Boolean(balanceSheet.summary.isBalanced)
+          : Math.abs(totalAssets - (totalLiabilities + totalEquity)) < 0.01;
 
       const summary = {
         reportDate,
         generatedAt: new Date().toISOString(),
         keyMetrics: {
-          totalAssets: totalAssets,
-          totalLiabilities: totalLiabilities,
-          totalEquity: totalEquity,
+          totalAssets,
+          totalLiabilities,
+          totalEquity,
           debtToAssetRatio:
             totalAssets > 0 ? ((totalLiabilities / totalAssets) * 100).toFixed(2) : 0,
           equityRatio: totalAssets > 0 ? ((totalEquity / totalAssets) * 100).toFixed(2) : 0,
-          isBalanced: Math.abs(totalAssets - (totalLiabilities + totalEquity)) < 0.01,
+          isBalanced,
         },
         accountCounts: {
-          assetsCount: assets.accounts.length,
-          liabilitiesCount: liabilities.accounts.length,
-          equityCount: equity.accounts.length,
+          assetsCount: Number(balanceSheet?.assets?.accountCount || 0),
+          liabilitiesCount: Number(balanceSheet?.liabilities?.accountCount || 0),
+          equityCount: Number(balanceSheet?.equity?.accountCount || 0),
         },
       };
 

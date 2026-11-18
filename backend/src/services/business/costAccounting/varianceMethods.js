@@ -246,7 +246,8 @@ module.exports = {
             AND EXISTS (
               SELECT 1 FROM gl_periods gp
               WHERE gp.id = ?
-              AND pt.completed_at BETWEEN gp.start_date AND gp.end_date
+              AND pt.completed_at >= gp.start_date
+              AND pt.completed_at < DATE_ADD(gp.end_date, INTERVAL 1 DAY)
             )
           GROUP BY pt.product_id, m.name
         `,

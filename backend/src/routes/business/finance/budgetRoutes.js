@@ -9,6 +9,7 @@ const router = express.Router();
 const budgetController = require('../../../controllers/business/finance/budgetController');
 const { authenticateToken } = require('../../../middleware/authEnhanced');
 const { requirePermission } = require('../../../middleware/requirePermission');
+const { aiLimiter } = require('../../../middleware/rateLimiter');
 const { PRICE_VIEW_PERMISSIONS, PRICE_UPDATE_PERMISSIONS } = require('../../../utils/desensitizer');
 const {
   desensitizeSensitiveResponse,
@@ -100,6 +101,7 @@ router.get(
   '/ai/recommendation',
   requirePermission('finance:budgets:view'),
   requirePermission(PRICE_VIEW_PERMISSIONS),
+  aiLimiter,
   budgetController.getAIRecommendation
 );
 
@@ -112,6 +114,7 @@ router.post(
   '/ai/create-from-ai',
   requirePermission('finance:budgets:create'),
   requirePermission(PRICE_UPDATE_PERMISSIONS),
+  aiLimiter,
   budgetController.createBudgetFromAI
 );
 
@@ -124,6 +127,7 @@ router.get(
   '/ai/year-comparison',
   requirePermission('finance:budgets:view'),
   requirePermission(PRICE_VIEW_PERMISSIONS),
+  aiLimiter,
   budgetController.getAIYearComparison
 );
 
@@ -281,6 +285,7 @@ router.get(
   '/:id/ai/anomalies',
   requirePermission('finance:budgets:view'),
   requirePermission(PRICE_VIEW_PERMISSIONS),
+  aiLimiter,
   budgetController.getAIAnomalies
 );
 
@@ -293,6 +298,7 @@ router.get(
   '/:id/ai/optimization',
   requirePermission('finance:budgets:view'),
   requirePermission(PRICE_VIEW_PERMISSIONS),
+  aiLimiter,
   budgetController.getAIOptimization
 );
 
@@ -305,6 +311,7 @@ router.get(
   '/:id/ai/comprehensive-report',
   requirePermission('finance:budgets:view'),
   requirePermission(PRICE_VIEW_PERMISSIONS),
+  aiLimiter,
   budgetController.getAIComprehensiveReport
 );
 

@@ -687,6 +687,8 @@ const adjustStock = async (req, res) => {
         referenceNo: adjustmentNo,
         referenceType: 'manual_adjustment',
         operator,
+        businessApprovedById: req.user?.id ?? null,
+        businessApprovedBy: operator,
         remark: remark || '',
         batchNumber: inboundBatchNumber,
         unitCost: type === 'out' ? null : resolvedUnitCost,
@@ -1214,7 +1216,39 @@ const importStock = async (req, res) => {
       }
     }
 
+    const InventoryService = require('../../../services/InventoryService');
+    const importOperator = await getCurrentUserName(req);
+    const importBusinessApprovedById = req.user?.id ?? null;
+
+    // 收集本次导入涉及的所有合法 (materialId, locationId) 并按升序加锁，防止并发重复导入
+    const lockPairSeen = new Set();
+    const lockPairs = [];
+    for (const stock of stockData) {
+      const mat = materialMap.get(String(stock?.material_code || '').trim());
+      const loc = locationMap.get(String(stock?.location_code || '').trim());
+      if (
+        mat &&
+        mat.status === 1 &&
+        loc &&
+        (loc.status === undefined || loc.status === 1) &&
+        parseFloat(stock.quantity) >= 0
+      ) {
+        const pairKey = `${mat.id}_${loc.id}`;
+        if (!lockPairSeen.has(pairKey)) {
+          lockPairSeen.add(pairKey);
+          lockPairs.push({ materialId: Number(mat.id), locationId: Number(loc.id) });
+        }
+      }
+    }
+    lockPairs.sort((a, b) => a.materialId - b.materialId || a.locationId - b.locationId);
+    for (const pair of lockPairs) {
+      if (typeof InventoryService._lockStockLocation === 'function') {
+        await InventoryService._lockStockLocation(pair.materialId, pair.locationId, connection);
+      }
+    }
+
     const stockQuantityMap = new Map();
+    const pendingPostingMap = new Map();
     const materialIds = [...new Set([...materialMap.values()].map((material) => material.id))];
     const locationIds = [...new Set([...locationMap.values()].map((location) => location.id))];
     if (materialIds.length > 0 && locationIds.length > 0) {
@@ -1225,7 +1259,8 @@ const importStock = async (req, res) => {
          FROM inventory_stock_balances
          WHERE material_id IN (${materialIdPlaceholders}) AND location_id IN (${locationIdPlaceholders})
            AND batch_number <> '__LOCATION_LOCK__'
-         GROUP BY material_id, location_id`,
+         GROUP BY material_id, location_id
+         FOR UPDATE`,
         [...materialIds, ...locationIds]
       );
       for (const stockRow of stockRows) {
@@ -1233,6 +1268,34 @@ const importStock = async (req, res) => {
           `${stockRow.material_id}_${stockRow.location_id}`,
           parseFloat(stockRow.quantity || 0)
         );
+      }
+
+      if (lockPairs.length > 0) {
+        try {
+          const [pendingRows] = await connection.query(
+            `SELECT DISTINCT l.material_id, l.location_id, d.posting_no
+             FROM inventory_posting_lines l
+             JOIN inventory_posting_documents d ON d.id = l.posting_document_id
+             WHERE l.material_id IN (${materialIdPlaceholders})
+               AND l.location_id IN (${locationIdPlaceholders})
+               AND d.finance_status = 'pending'
+             FOR UPDATE`,
+            [...materialIds, ...locationIds]
+          );
+          for (const pendingRow of Array.isArray(pendingRows) ? pendingRows : []) {
+            const pKey = `${pendingRow.material_id}_${pendingRow.location_id}`;
+            if (!pendingPostingMap.has(pKey)) {
+              pendingPostingMap.set(pKey, pendingRow.posting_no || '');
+            }
+          }
+        } catch (pendingErr) {
+          if (
+            pendingErr?.code !== 'ER_NO_SUCH_TABLE' &&
+            !/no such table|Unexpected (SELECT|query|SQL)/i.test(String(pendingErr?.message || ''))
+          ) {
+            throw pendingErr;
+          }
+        }
       }
     }
 
@@ -1322,8 +1385,19 @@ const importStock = async (req, res) => {
         const materialName = material.name;
         const locationName = location.name;
 
-        // 检查当前库存（从inventory_ledger表计算）
-        const currentQuantity = stockQuantityMap.get(`${materialId}_${locationId}`) || 0;
+        const pairKey = `${materialId}_${locationId}`;
+        if (pendingPostingMap.has(pairKey)) {
+          const pendingDocNo = pendingPostingMap.get(pairKey);
+          results.errors.push({
+            row: stock.row,
+            data: stock,
+            error: `物料 ${stock.material_code} 在库位 ${stock.location_code} 存在待财务审核的过账单${pendingDocNo ? `(${pendingDocNo})` : ''}，请先完成财务审核后再导入库存`,
+          });
+          continue;
+        }
+
+        // 检查当前库存（从inventory_stock_balances加锁快照计算）
+        const currentQuantity = stockQuantityMap.get(pairKey) || 0;
         const newQuantity = parsedQuantity; // ✅ 使用已验证的数量
         const adjustmentQuantity = newQuantity - currentQuantity;
 
@@ -1351,7 +1425,6 @@ const importStock = async (req, res) => {
             : '');
 
         // 使用统一的 InventoryService 更新库存
-        const InventoryService = require('../../../services/InventoryService');
         await InventoryService.updateStock(
           {
             materialId: materialId,
@@ -1360,7 +1433,9 @@ const importStock = async (req, res) => {
             transactionType: 'initial_import',
             referenceNo: adjustmentNo,
             referenceType: 'import_adjustment',
-            operator: await getCurrentUserName(req),
+            operator: importOperator,
+            businessApprovedById: importBusinessApprovedById,
+            businessApprovedBy: importOperator,
             remark: stock.remark || '初始导入',
             unitId: material.unit_id || null,
             batchNumber: importBatch,

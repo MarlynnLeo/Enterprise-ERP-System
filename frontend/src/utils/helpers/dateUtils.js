@@ -3,6 +3,36 @@
  */
 
 /**
+ * 解析日期入参，纯日期字符串 YYYY-MM-DD 按本地日历日解析，避免 UTC 时区偏移跨日
+ * @param {string|Date|number} date
+ * @returns {Date}
+ */
+function parseDateInput(date) {
+  if (date instanceof Date) {
+    return new Date(date.getTime())
+  }
+  if (typeof date === 'string') {
+    const trimmed = date.trim()
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+    if (match) {
+      const year = Number(match[1])
+      const month = Number(match[2])
+      const day = Number(match[3])
+      const localDate = new Date(year, month - 1, day)
+      if (
+        localDate.getFullYear() === year &&
+        localDate.getMonth() === month - 1 &&
+        localDate.getDate() === day
+      ) {
+        return localDate
+      }
+      return new Date(NaN)
+    }
+  }
+  return new Date(date)
+}
+
+/**
  * 格式化日期时间
  * @param {string|Date} date - 日期
  * @param {string} format - 格式 (默认: 'YYYY-MM-DD HH:mm:ss')
@@ -11,7 +41,7 @@
 export function formatDateTime(date, format = 'YYYY-MM-DD HH:mm:ss') {
   if (!date) return '-'
 
-  const d = new Date(date)
+  const d = parseDateInput(date)
   if (isNaN(d.getTime())) return '-'
 
   const year = d.getFullYear()
@@ -56,7 +86,7 @@ export function formatTime(date) {
 export function formatRelativeTime(date) {
   if (!date) return '-'
 
-  const d = new Date(date)
+  const d = parseDateInput(date)
   if (isNaN(d.getTime())) return '-'
 
   const now = new Date()
@@ -104,7 +134,7 @@ export function getTimeRange(range) {
       }
 
     case 'week':
-      const weekStart = new Date(today.getTime() - (today.getDay() || 7) * 24 * 60 * 60 * 1000)
+      const weekStart = new Date(today.getTime() - ((today.getDay() || 7) - 1) * 24 * 60 * 60 * 1000)
       return {
         start: weekStart,
         end: new Date(weekStart.getTime() + 7 * 24 * 60 * 60 * 1000 - 1)
@@ -134,7 +164,7 @@ export function getTimeRange(range) {
 export function isToday(date) {
   if (!date) return false
 
-  const d = new Date(date)
+  const d = parseDateInput(date)
   if (isNaN(d.getTime())) return false
 
   const today = new Date()
@@ -150,8 +180,8 @@ export function isToday(date) {
  * @returns {number} 天数差
  */
 export function daysBetween(date1, date2) {
-  const d1 = new Date(date1)
-  const d2 = new Date(date2)
+  const d1 = parseDateInput(date1)
+  const d2 = parseDateInput(date2)
 
   if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return 0
 
@@ -166,7 +196,7 @@ export function daysBetween(date1, date2) {
  * @returns {Date} 新日期
  */
 export function addDays(date, days) {
-  const d = new Date(date)
+  const d = parseDateInput(date)
   d.setDate(d.getDate() + days)
   return d
 }

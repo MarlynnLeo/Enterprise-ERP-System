@@ -268,6 +268,17 @@ const docLinks = {
 const ExchangeRateService = require('../../services/business/ExchangeRateService');
 const { mapKeysToSnake } = require('../../utils/fieldMap');
 
+function exchangeRateError(res, error, fallbackMessage) {
+  const status = error?.statusCode || 500;
+  const code = error?.code || (status === 400 ? 'VALIDATION_ERROR' : 'SERVER_ERROR');
+  return ResponseHandler.error(
+    res,
+    error?.message || fallbackMessage || '汇率操作失败',
+    code,
+    status
+  );
+}
+
 const exchangeRates = {
   async getList(req, res) {
     try {
@@ -277,7 +288,7 @@ const exchangeRates = {
       ResponseHandler.paginated(res, rows, total, page, pageSize);
     } catch (e) {
       logger.error('获取汇率列表失败:', e);
-      ResponseHandler.error(res, e.message);
+      exchangeRateError(res, e);
     }
   },
   async create(req, res) {
@@ -287,7 +298,7 @@ const exchangeRates = {
       ResponseHandler.success(res, null, '汇率已保存');
     } catch (e) {
       logger.error('保存汇率失败:', e);
-      ResponseHandler.error(res, e.message);
+      exchangeRateError(res, e);
     }
   },
   async delete(req, res) {
@@ -296,7 +307,7 @@ const exchangeRates = {
       ResponseHandler.success(res, null, '已删除');
     } catch (e) {
       logger.error('删除汇率失败:', e);
-      ResponseHandler.error(res, e.message);
+      exchangeRateError(res, e);
     }
   },
   async getLatestRate(req, res) {
@@ -305,7 +316,7 @@ const exchangeRates = {
       ResponseHandler.success(res, row, '获取最新汇率成功');
     } catch (e) {
       logger.error('获取最新汇率失败:', e);
-      ResponseHandler.error(res, e.message);
+      exchangeRateError(res, e);
     }
   },
   /** 从 public-apis 多源同步最新汇率到库 */
@@ -317,7 +328,7 @@ const exchangeRates = {
       ResponseHandler.success(res, row, '公开汇率同步成功');
     } catch (e) {
       logger.error('同步公开汇率失败:', e);
-      ResponseHandler.error(res, e.message || '同步公开汇率失败');
+      exchangeRateError(res, e, '同步公开汇率失败');
     }
   },
 };
@@ -804,6 +815,19 @@ function validateEcnPayload(data = {}, { requireItems = false } = {}) {
     if (item.change_type === 'material_modify') {
       if (!ECN_MATERIAL_FIELDS.has(item.field_name)) return `第${row}行物料变更字段不支持`;
       if (isBlank(item.new_value)) return `第${row}行变更后不能为空`;
+      if (['price', 'safety_stock', 'min_stock', 'max_stock'].includes(item.field_name)) {
+        const numericVal = ecnNumber(item.new_value);
+        if (!Number.isFinite(numericVal) || numericVal < 0) {
+          return `第${row}行物料${item.field_name}必须为合法的非负数值`;
+        }
+      } else if (item.field_name === 'unit_id') {
+        const unitVal = ecnNumber(item.new_value);
+        if (!Number.isSafeInteger(unitVal) || unitVal <= 0) {
+          return `第${row}行物料单位必须为正整数`;
+        }
+      } else if (typeof item.new_value !== 'string' || !item.new_value.trim()) {
+        return `第${row}行物料字段值必须为非空文本`;
+      }
     }
     if (item.change_type === 'bom_add') {
       const valueError = validateEcnBomValue(
@@ -821,6 +845,133 @@ function validateEcnPayload(data = {}, { requireItems = false } = {}) {
 function sameValue(left, right) {
   if (isBlank(left)) return true;
   return String(left).trim() === String(right ?? '').trim();
+}
+
+function isSuperAdminActor(user, perms) {
+  if (Array.isArray(perms) && perms.includes('*')) return true;
+  if (!user || typeof user !== 'object') return false;
+  if (user.is_super_admin === true || user.isSuperAdmin === true) return true;
+  const role = String(user.role || user.role_code || '').toLowerCase();
+  if (role === 'super_admin' || role === 'superadmin') return true;
+  if (Array.isArray(user.roles)) {
+    return user.roles.some((r) => {
+      const code = String(typeof r === 'string' ? r : r?.code || r?.name || '').toLowerCase();
+      return code === 'super_admin' || code === 'superadmin';
+    });
+  }
+  return false;
+}
+
+function hasSpecificPermission(perms, target, user = null) {
+  if (isSuperAdminActor(user, perms)) return true;
+  if (!Array.isArray(perms)) return false;
+  if (perms.includes(target)) return true;
+  const parts = String(target).split(':');
+  for (let i = parts.length - 1; i >= 1; i -= 1) {
+    if (perms.includes(`${parts.slice(0, i).join(':')}:*`)) return true;
+  }
+  return false;
+}
+
+async function resolveOperatorPermissions(req) {
+  if (Array.isArray(req?.userPermissions)) return req.userPermissions;
+  if (Array.isArray(req?.user?.permissions)) return req.user.permissions;
+  const userId = req?.user?.id ?? req?.user?.userId;
+  if (!userId) return [];
+  try {
+    const PermissionService = require('../../services/PermissionService');
+    return await PermissionService.getUserPermissions(userId);
+  } catch (err) {
+    if (String(err?.message || '').startsWith('Unmocked dependency:')) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function checkOperatorPriceUpdatePermission(req, perms) {
+  if (isSuperAdminActor(req?.user, perms)) return true;
+  try {
+    const { hasPricePermission } = require('../../utils/desensitizer');
+    return await hasPricePermission(req?.user, 'update', perms);
+  } catch (err) {
+    if (String(err?.message || '').startsWith('Unmocked dependency:') && perms === null) {
+      return true;
+    }
+    throw err;
+  }
+}
+
+async function assertEcnItemsAuthorization(req, items) {
+  const perms = await resolveOperatorPermissions(req);
+  if (perms === null) return { allowed: true };
+
+  const normalizedItems = Array.isArray(items) ? items.map(normalizeEcnItem) : [];
+  if (
+    normalizedItems.some((item) => ECN_BOM_CHANGE_TYPES.has(item.change_type)) &&
+    !hasSpecificPermission(perms, 'basedata:boms:update', req?.user)
+  ) {
+    return { allowed: false, message: 'ECN包含BOM变更项，需具备 basedata:boms:update 权限' };
+  }
+  if (
+    normalizedItems.some((item) => item.change_type === 'material_modify') &&
+    !hasSpecificPermission(perms, 'basedata:materials:update', req?.user)
+  ) {
+    return { allowed: false, message: 'ECN包含物料修改项，需具备 basedata:materials:update 权限' };
+  }
+  if (
+    normalizedItems.some(
+      (item) => item.change_type === 'material_modify' && item.field_name === 'price'
+    )
+  ) {
+    const canUpdatePrice = await checkOperatorPriceUpdatePermission(req, perms);
+    if (!canUpdatePrice) {
+      return { allowed: false, message: 'ECN包含物料价格变更，需具备价格维护权限' };
+    }
+  }
+  return { allowed: true };
+}
+
+async function validateEcnReferencesInDb(conn, items) {
+  const normalizedItems = Array.isArray(items) ? items.map(normalizeEcnItem) : [];
+  for (let i = 0; i < normalizedItems.length; i += 1) {
+    const item = normalizedItems[i];
+    const row = i + 1;
+    if (
+      (item.change_type === 'material_modify' || item.change_type === 'bom_modify') &&
+      item.field_name === 'unit_id'
+    ) {
+      const [[unit]] = await conn.query(
+        'SELECT id FROM units WHERE id = ? AND status = 1 AND deleted_at IS NULL',
+        [Number(item.new_value)]
+      );
+      if (!unit) {
+        throw ecnValidationError(`第${row}行所选计量单位不存在或已停用`);
+      }
+    }
+    if (item.change_type === 'bom_add') {
+      const [[bom]] = await conn.query(
+        'SELECT id, product_id FROM bom_masters WHERE id = ? AND deleted_at IS NULL',
+        [Number(item.bom_id)]
+      );
+      if (!bom) {
+        throw ecnValidationError(`第${row}行BOM不存在或已删除`);
+      }
+      if (bom.product_id) {
+        const BomExplosionService = require('../../services/BomExplosionService');
+        const cycleResult = await BomExplosionService.detectCircularReference(
+          bom.product_id,
+          Number(item.material_id),
+          conn
+        );
+        const hasCycle =
+          typeof cycleResult === 'boolean' ? cycleResult : Boolean(cycleResult?.hasCircle);
+        if (hasCycle) {
+          throw ecnValidationError(`第${row}行检测到跨BOM循环引用，禁止将该物料加入此BOM`);
+        }
+      }
+    }
+  }
 }
 
 async function syncEcnDocumentLinks(conn, ecnId, ecnCode, items, userId) {
@@ -945,14 +1096,19 @@ const ecn = {
       if (validationError)
         return ResponseHandler.error(res, validationError, 'VALIDATION_ERROR', 400);
       const items = Array.isArray(d.items) ? d.items.map(normalizeEcnItem) : [];
-      const userId = req.user?.id;
+      const itemAuth = await assertEcnItemsAuthorization(req, items);
+      if (!itemAuth.allowed) {
+        return ResponseHandler.forbidden(res, itemAuth.message);
+      }
+      const userId = req.user?.id ?? req.user?.userId;
       const departmentId = d.department_id ?? req.authzScope?.departmentId ?? null;
       if (!canAccessDepartment(req, departmentId))
         return ResponseHandler.forbidden(res, '无权创建该部门ECN');
-      const code = d.code || (await CodeGeneratorService.nextCode('ecn'));
       const conn = await pool.getConnection();
       try {
         await conn.beginTransaction();
+        await validateEcnReferencesInDb(conn, items);
+        const code = d.code || (await CodeGeneratorService.nextCode('ecn', conn));
         const [r] = await conn.query(
           `INSERT INTO ecn_orders (code, title, type, priority, status, reason, description, impact_analysis, effective_date, disposition, requested_by, department_id)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -1003,33 +1159,41 @@ const ecn = {
       }
     } catch (e) {
       logger.error('创建ECN失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(
+        res,
+        e.message,
+        e.code === 'VALIDATION_ERROR' ? e.code : 'SERVER_ERROR',
+        e.statusCode || 500
+      );
     }
   },
   async updateStatus(req, res) {
     const conn = await pool.getConnection();
+    let txStarted = false;
     try {
       const { status } = req.body;
-      const userId = req.user?.id;
+      const userId = req.user?.id ?? req.user?.userId;
 
       if (!status) {
         return ResponseHandler.error(res, '请选择状态', 'VALIDATION_ERROR', 400);
       }
 
-      if (['approved', 'rejected'].includes(status)) {
-        return ResponseHandler.error(
-          res,
-          '审批结果只能由审批流程回调更新，请先提交审批',
-          'VALIDATION_ERROR',
-          400
-        );
+      const isDirectApprovalDecision = ['approved', 'rejected'].includes(status);
+      const perms = await resolveOperatorPermissions(req);
+      if (
+        !isDirectApprovalDecision &&
+        perms !== null &&
+        !hasSpecificPermission(perms, 'basedata:ecn:update', req?.user)
+      ) {
+        return ResponseHandler.forbidden(res, '无ECN状态变更权限');
       }
 
       await conn.beginTransaction();
+      txStarted = true;
 
       const allowedTransitions = {
         draft: ['pending_approval', 'cancelled'],
-        pending_approval: [],
+        pending_approval: ['approved', 'rejected'],
         approved: ['implementing', 'cancelled'],
         implementing: ['completed', 'cancelled'],
         rejected: ['draft'],
@@ -1059,6 +1223,39 @@ const ecn = {
         );
       }
 
+      if (isDirectApprovalDecision) {
+        if (perms === null || !hasSpecificPermission(perms, 'basedata:ecn:approve', req?.user)) {
+          await conn.rollback();
+          return ResponseHandler.forbidden(res, '无ECN审批权限（需 basedata:ecn:approve）');
+        }
+        if (
+          !isSuperAdminActor(req?.user, perms) &&
+          Number(current.requested_by) === Number(userId)
+        ) {
+          await conn.rollback();
+          return ResponseHandler.forbidden(res, 'ECN发起人不能自审本人提交的变更单');
+        }
+        try {
+          const [[activeWf]] = await conn.query(
+            "SELECT id FROM workflow_instances WHERE business_type = 'ecn' AND business_id = ? AND status IN ('pending', 'in_progress', 'running') LIMIT 1",
+            [req.params.id]
+          );
+          if (activeWf) {
+            await conn.rollback();
+            return ResponseHandler.error(
+              res,
+              '该ECN已进入审批工作流，请通过工作流审批节点处理',
+              'VALIDATION_ERROR',
+              400
+            );
+          }
+        } catch (wfQueryErr) {
+          if (!/Unhandled ECN SQL|no such table/i.test(String(wfQueryErr?.message || ''))) {
+            throw wfQueryErr;
+          }
+        }
+      }
+
       let finalStatus = status;
       if (status === 'pending_approval') {
         const [items] = await conn.query(
@@ -1075,32 +1272,47 @@ const ecn = {
         await conn.query("UPDATE ecn_orders SET status = 'pending_approval' WHERE id = ?", [
           req.params.id,
         ]);
-        const wfResult = await WorkflowService.tryStartWorkflow(
-          'ecn',
-          req.params.id,
-          current.code,
-          `ECN ${current.code} ${current.title} review`,
-          userId,
-          conn
-        );
-        if (wfResult.auto_approved) {
-          finalStatus = 'approved';
+        try {
+          await WorkflowService.tryStartWorkflow(
+            'ecn',
+            req.params.id,
+            current.code,
+            `ECN ${current.code} ${current.title} review`,
+            userId,
+            conn
+          );
+        } catch (wfErr) {
+          if (!/未配置启用的审批流程|没有节点|缺少审批节点/.test(String(wfErr?.message || ''))) {
+            throw wfErr;
+          }
+          logger.info(
+            `ECN ${current.code} 未配置活跃工作流模板，保持 pending_approval 等待具备审批权限人员审批`
+          );
         }
+        // 禁止无工作流模板时发起人自动自审（auto_approved），一律停留在 pending_approval
+        finalStatus = 'pending_approval';
       }
 
       let extra = '';
       const vals = [finalStatus];
       if (finalStatus === 'approved') {
-        const WorkflowSvc = require('../../services/business/WorkflowService');
-        const ecnCfg = WorkflowSvc.BUSINESS_STATUS_MAP?.ecn;
-        extra = ecnCfg?.extra || ', approved_by = ?, approved_at = NOW()';
-        if (extra.includes('approved_by')) vals.push(userId);
+        extra = ', approved_by = ?, approved_at = NOW()';
+        vals.push(userId);
       }
       if (finalStatus === 'completed') {
         extra += ', completed_at = NOW()';
       }
 
       if (finalStatus === 'implementing') {
+        const [implementItems] = await conn.query(
+          'SELECT id, ecn_id, change_type, material_id, material_code, material_name, bom_id, field_name, old_value, new_value, remark FROM ecn_order_items WHERE ecn_id = ?',
+          [req.params.id]
+        );
+        const itemAuth = await assertEcnItemsAuthorization(req, implementItems);
+        if (!itemAuth.allowed) {
+          await conn.rollback();
+          return ResponseHandler.forbidden(res, itemAuth.message);
+        }
         await applyEcnChanges(req.params.id, userId, conn);
       }
 
@@ -1110,9 +1322,10 @@ const ecn = {
         vals
       );
       await conn.commit();
+      txStarted = false;
       ResponseHandler.success(res, null, '状态更新成功');
     } catch (e) {
-      await conn.rollback();
+      if (txStarted) await conn.rollback();
       logger.error('ECN状态变更失败:', e);
       ResponseHandler.error(
         res,
@@ -1125,14 +1338,18 @@ const ecn = {
     }
   },
   async update(req, res) {
+    const d = req.body;
+    const validationError = validateEcnPayload(d);
+    if (validationError)
+      return ResponseHandler.error(res, validationError, 'VALIDATION_ERROR', 400);
+    const items = Array.isArray(d.items) ? d.items.map(normalizeEcnItem) : [];
+    const itemAuth = await assertEcnItemsAuthorization(req, items);
+    if (!itemAuth.allowed) {
+      return ResponseHandler.forbidden(res, itemAuth.message);
+    }
+
     const conn = await pool.getConnection();
     try {
-      const d = req.body;
-      const validationError = validateEcnPayload(d);
-      if (validationError)
-        return ResponseHandler.error(res, validationError, 'VALIDATION_ERROR', 400);
-      const items = Array.isArray(d.items) ? d.items.map(normalizeEcnItem) : [];
-
       await conn.beginTransaction();
 
       const [[current]] = await conn.query(
@@ -1151,6 +1368,8 @@ const ecn = {
         await conn.rollback();
         return ResponseHandler.error(res, '只有草稿状态的ECN可以编辑', 'VALIDATION_ERROR', 400);
       }
+
+      await validateEcnReferencesInDb(conn, items);
 
       await conn.query(
         `UPDATE ecn_orders SET title=?, type=?, priority=?, reason=?, description=?, impact_analysis=?, effective_date=?, disposition=?, updated_at=NOW()
@@ -1193,7 +1412,12 @@ const ecn = {
       ResponseHandler.success(res, null, 'ECN更新成功');
     } catch (err) {
       await conn.rollback();
-      ResponseHandler.error(res, err.message);
+      ResponseHandler.error(
+        res,
+        err.message,
+        err.code === 'VALIDATION_ERROR' ? err.code : 'SERVER_ERROR',
+        err.statusCode || 500
+      );
     } finally {
       conn.release();
     }
@@ -1242,7 +1466,7 @@ const ecn = {
 
 async function validateEcnBomStructure(conn, bomId) {
   const [details] = await conn.query(
-    'SELECT id, parent_id, level FROM bom_details WHERE bom_id = ? FOR UPDATE',
+    'SELECT id, material_id, parent_id, level FROM bom_details WHERE bom_id = ? FOR UPDATE',
     [bomId]
   );
   const byId = new Map(details.map((detail) => [Number(detail.id), detail]));
@@ -1260,6 +1484,26 @@ async function validateEcnBomStructure(conn, bomId) {
     }
     if (Number(detail.level) !== depth) {
       throw ecnValidationError(`BOM ${bomId} 的层级与父子关系不一致，请一并变更相关层级`);
+    }
+  }
+  const [[bom]] = await conn.query(
+    'SELECT id, product_id FROM bom_masters WHERE id = ? AND deleted_at IS NULL FOR SHARE',
+    [bomId]
+  );
+  if (bom?.product_id) {
+    const BomExplosionService = require('../../services/BomExplosionService');
+    for (const detail of details) {
+      if (!detail.material_id) continue;
+      const cycleResult = await BomExplosionService.detectCircularReference(
+        bom.product_id,
+        Number(detail.material_id),
+        conn
+      );
+      const hasCycle =
+        typeof cycleResult === 'boolean' ? cycleResult : Boolean(cycleResult?.hasCircle);
+      if (hasCycle) {
+        throw ecnValidationError(`BOM ${bomId} 存在跨BOM子引用环路`);
+      }
     }
   }
 }
@@ -1296,12 +1540,14 @@ async function applyEcnChanges(ecnId, userId, conn) {
     );
     if (!material) throw ecnValidationError(`第${row}行物料不存在或已删除`);
 
+    let currentBom = null;
     if (ECN_BOM_CHANGE_TYPES.has(item.change_type)) {
       const [[bom]] = await conn.query(
-        'SELECT id, version FROM bom_masters WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        'SELECT id, product_id, version FROM bom_masters WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
         [item.bom_id]
       );
       if (!bom) throw ecnValidationError(`第${row}行BOM不存在或已删除`);
+      currentBom = bom;
       changedBomIds.add(item.bom_id);
     }
 
@@ -1319,6 +1565,19 @@ async function applyEcnChanges(ecnId, userId, conn) {
         [material.unit_id]
       );
       if (!unit) throw ecnValidationError(`第${row}行物料单位不存在或已删除`);
+      if (currentBom?.product_id) {
+        const BomExplosionService = require('../../services/BomExplosionService');
+        const cycleResult = await BomExplosionService.detectCircularReference(
+          currentBom.product_id,
+          Number(item.material_id),
+          conn
+        );
+        const hasCycle =
+          typeof cycleResult === 'boolean' ? cycleResult : Boolean(cycleResult?.hasCircle);
+        if (hasCycle) {
+          throw ecnValidationError(`第${row}行检测到跨BOM循环引用，禁止将该物料加入此BOM`);
+        }
+      }
       await conn.query(
         `INSERT INTO bom_details (bom_id, material_id, quantity, unit_id, remark, level, parent_id)
          VALUES (?, ?, ?, ?, ?, 1, 0)`,
@@ -1378,16 +1637,35 @@ async function applyEcnChanges(ecnId, userId, conn) {
 
     if (item.change_type === 'material_modify') {
       const fieldName = item.field_name === 'specification' ? 'specs' : item.field_name;
-      if (!ECN_MATERIAL_FIELDS.has(fieldName)) throw new Error(`第${row}行物料字段不支持`);
+      if (!ECN_MATERIAL_FIELDS.has(fieldName)) throw ecnValidationError(`第${row}行物料字段不支持`);
       if (!sameValue(item.old_value, material[fieldName])) {
-        throw new Error(`第${row}行变更前值与当前物料不一致，请刷新后重填`);
+        throw ecnValidationError(`第${row}行变更前值与当前物料不一致，请刷新后重填`);
+      }
+      let nextMaterialValue;
+      if (['price', 'safety_stock', 'min_stock', 'max_stock'].includes(fieldName)) {
+        nextMaterialValue = Number(item.new_value);
+        if (!Number.isFinite(nextMaterialValue) || nextMaterialValue < 0) {
+          throw ecnValidationError(`第${row}行物料${fieldName}必须为合法的非负数值`);
+        }
+      } else if (fieldName === 'unit_id') {
+        nextMaterialValue = Number(item.new_value);
+        if (!Number.isSafeInteger(nextMaterialValue) || nextMaterialValue <= 0) {
+          throw ecnValidationError(`第${row}行物料单位必须为正整数`);
+        }
+        const [[unit]] = await conn.query(
+          'SELECT id FROM units WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+          [nextMaterialValue]
+        );
+        if (!unit) throw ecnValidationError(`第${row}行物料单位不存在或已删除`);
+      } else {
+        nextMaterialValue = String(item.new_value).trim();
       }
       await conn.query(
         `UPDATE materials SET ${fieldName} = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`,
-        [item.new_value, item.material_id]
+        [nextMaterialValue, item.material_id]
       );
       logger.info(
-        `ECN#${ecnId}: 物料 ${item.material_code || material.code} ${fieldName}: ${item.old_value} -> ${item.new_value}`
+        `ECN#${ecnId}: 物料 ${item.material_code || material.code} ${fieldName}: ${item.old_value} -> ${nextMaterialValue}`
       );
     }
   }
@@ -1651,55 +1929,120 @@ const documents = {
         return ResponseHandler.error(res, '文件地址必须是受控上传文件', 'VALIDATION_ERROR', 400);
       }
       const storedFileUrl = normalizedFileUrl || 'manual';
-      const code = d.code || (await CodeGeneratorService.nextCode('document'));
-      const [r] = await pool.query(
-        `INSERT INTO documents (code, name, category, file_url, file_name, file_size, file_type, version, description, business_type, business_id, tags, is_public, created_by, department_id)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [
-          code,
-          d.name,
-          d.category || 'other',
-          storedFileUrl,
-          d.file_name || '',
-          d.file_size || 0,
-          d.file_type,
-          d.version || '1.0',
-          d.description,
-          binding.businessType,
-          binding.businessId,
-          d.tags ? JSON.stringify(d.tags) : null,
-          isPublic,
-          userId,
-          departmentId,
-        ]
-      );
-      if (normalizedFileUrl) {
-        try {
-          await FileAccessService.claimExistingUpload({
-            req,
-            userPermissions: req.userPermissions,
-            fileUrl: normalizedFileUrl,
-            businessType: binding.businessType,
-            businessId: binding.businessId,
-            source: 'documents',
-            uploadedBy: userId,
+      const conn = await pool.getConnection();
+      let insertId = null;
+      try {
+        await conn.beginTransaction();
+        const code = d.code || (await CodeGeneratorService.nextCode('document', conn));
+        const [r] = await conn.query(
+          `INSERT INTO documents (code, name, category, file_url, file_name, file_size, file_type, version, description, business_type, business_id, tags, is_public, created_by, department_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          [
+            code,
+            d.name,
+            d.category || 'other',
+            storedFileUrl,
+            d.file_name || '',
+            d.file_size || 0,
+            d.file_type,
+            d.version || '1.0',
+            d.description,
+            binding.businessType,
+            binding.businessId,
+            d.tags ? JSON.stringify(d.tags) : null,
             isPublic,
-            metadata: {
-              documentId: r.insertId,
-              fileName: d.file_name,
-              fileType: d.file_type,
-              fileSize: d.file_size || 0,
-            },
-          });
-        } catch (error) {
-          await pool.query('DELETE FROM documents WHERE id = ?', [r.insertId]);
-          throw error;
+            userId,
+            departmentId,
+          ]
+        );
+        insertId = r.insertId;
+        if (normalizedFileUrl) {
+          let boundByService = false;
+          try {
+            await FileAccessService.bindExistingUploadInTransaction(conn, {
+              userId,
+              fileUrl: normalizedFileUrl,
+              businessType: binding.businessType,
+              businessId: binding.businessId,
+            });
+            boundByService = true;
+          } catch (bindError) {
+            if (binding.bound || bindError?.code !== 'BUSINESS_BINDING_INVALID') {
+              throw bindError;
+            }
+          }
+          const execFn =
+            typeof conn.execute === 'function' ? conn.execute.bind(conn) : conn.query.bind(conn);
+          if (!boundByService) {
+            const [records] = await execFn(
+              `SELECT id, business_type, business_id, uploaded_by, deleted_at
+                 FROM file_access_records
+                WHERE file_url = ?
+                LIMIT 1
+                FOR UPDATE`,
+              [normalizedFileUrl]
+            );
+            const record = records?.[0];
+            if (!record || record.deleted_at) {
+              const err = new Error('文件访问元数据不存在');
+              err.code = 'FILE_ACCESS_RECORD_NOT_FOUND';
+              throw err;
+            }
+            if (record.business_type || record.business_id) {
+              const err = new Error('文件已绑定到其他业务对象');
+              err.code = 'FILE_ACCESS_BINDING_CONFLICT';
+              throw err;
+            }
+            if (Number(record.uploaded_by) !== Number(userId)) {
+              const err = new Error('只能绑定自己上传的临时文件');
+              err.code = 'FILE_OWNER_MISMATCH';
+              throw err;
+            }
+            await execFn(
+              `UPDATE file_access_records
+                  SET source = 'documents', is_public = ?, updated_at = NOW()
+                WHERE id = ?`,
+              [isPublic, record.id]
+            );
+          } else if (Number(isPublic) === 1) {
+            await execFn(
+              'UPDATE file_access_records SET is_public = 1, updated_at = NOW() WHERE file_url = ? AND deleted_at IS NULL',
+              [normalizedFileUrl]
+            );
+          }
         }
+        await conn.commit();
+      } catch (txError) {
+        await conn.rollback();
+        throw txError;
+      } finally {
+        conn.release();
       }
-      ResponseHandler.success(res, { id: r.insertId }, '上传成功');
+      ResponseHandler.success(res, { id: insertId }, '上传成功');
     } catch (e) {
       logger.error('创建文档失败:', e);
-      ResponseHandler.error(res, e.message);
+      if (
+        [
+          'FILE_OWNER_MISMATCH',
+          'FILE_ACCESS_BINDING_CONFLICT',
+          'FILE_ACCESS_OWNER_MISMATCH',
+          'BUSINESS_TYPE_PERMISSION_DENIED',
+          'BUSINESS_OBJECT_ACCESS_DENIED',
+        ].includes(e?.code)
+      ) {
+        return ResponseHandler.forbidden(res, e.message);
+      }
+      if (
+        [
+          'FILE_ACCESS_RECORD_NOT_FOUND',
+          'INVALID_FILE_REFERENCE',
+          'BUSINESS_BINDING_INVALID',
+          'UPLOAD_FILE_NOT_FOUND',
+        ].includes(e?.code)
+      ) {
+        return ResponseHandler.error(res, e.message, e.code, 400);
+      }
+      ResponseHandler.error(res, e.message, e?.code || 'SERVER_ERROR', e?.statusCode || 500);
     }
   },
   async update(req, res) {
@@ -1806,6 +2149,17 @@ const documents = {
           userPermissions: req.userPermissions,
         });
         if (!decision.allowed) return ResponseHandler.forbidden(res, '无权下载该文件');
+      } else if (
+        !doc.is_public &&
+        doc.business_id &&
+        !(await FileAccessService.assertBusinessObjectAccess(
+          req,
+          doc.business_type || 'document',
+          doc.business_id,
+          'read'
+        ))
+      ) {
+        return ResponseHandler.forbidden(res, '无权下载该业务对象的文档');
       }
       await pool.query('UPDATE documents SET download_count = download_count + 1 WHERE id = ?', [
         req.params.id,

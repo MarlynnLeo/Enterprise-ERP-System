@@ -3,6 +3,20 @@
  */
 import api from '../client'
 
+function postWithIdempotency(path, data, idempotencyKey, options) {
+  if (idempotencyKey === undefined) {
+    return options === undefined ? api.post(path, data) : api.post(path, data, options)
+  }
+  if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
+    throw new Error('请提供有效的创建请求标识')
+  }
+  return api.post(path, data, {
+    ...options,
+    idempotent: true,
+    headers: { ...options?.headers, 'Idempotency-Key': idempotencyKey }
+  })
+}
+
 export const salesApi = {
   // 客户管理
   getCustomers(params) {
@@ -34,8 +48,8 @@ export const salesApi = {
     return api.get(`/sales/quotations/${id}`)
   },
 
-  createSalesQuotation(data) {
-    return api.post('/sales/quotations', data)
+  createSalesQuotation(data, idempotencyKey, options) {
+    return postWithIdempotency('/sales/quotations', data, idempotencyKey, options)
   },
 
   updateSalesQuotation(id, data) {
@@ -63,8 +77,8 @@ export const salesApi = {
     return api.get(`/sales/orders/${id}`)
   },
 
-  createSalesOrder(data) {
-    return api.post('/sales/orders', data)
+  createSalesOrder(data, idempotencyKey, options) {
+    return postWithIdempotency('/sales/orders', data, idempotencyKey, options)
   },
 
   updateSalesOrder(id, data) {
@@ -92,8 +106,8 @@ export const salesApi = {
     return api.get(`/sales/outbound/${id}`)
   },
 
-  createSalesOutbound(data) {
-    return api.post('/sales/outbound', data)
+  createSalesOutbound(data, idempotencyKey, options) {
+    return postWithIdempotency('/sales/outbound', data, idempotencyKey, options)
   },
 
   updateSalesOutbound(id, data) {

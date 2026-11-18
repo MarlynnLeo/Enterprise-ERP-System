@@ -682,12 +682,12 @@ exports.updateProductionPlan = async (req, res) => {
       return ResponseHandler.forbidden(res, '无权修改该生产计划');
     }
 
-    // 如果只是更新pushed_quantity（下推数量追踪），允许任何状态
+    // 如果只是更新pushed_quantity（下推数量追踪），允许任何状态，但禁止小于实际有效子任务数量总和
     if (pushed_quantity !== undefined && Object.keys(req.body).length === 1) {
       const currentQuantity = Number(plans[0].quantity) || 0;
       // pushed_quantity 为增量值时的目标值
       const targetPushed = Number(pushed_quantity);
-      if (targetPushed < 0) {
+      if (!Number.isFinite(targetPushed) || targetPushed < 0) {
         await connection.rollback();
         return ResponseHandler.error(res, '下推数量不能为负数', 'VALIDATION_ERROR', 400);
       }
@@ -697,6 +697,27 @@ exports.updateProductionPlan = async (req, res) => {
           res,
           `下推数量(${targetPushed})不能超过计划总数量(${currentQuantity})`,
           'EXCEEDED_QUANTITY',
+          400
+        );
+      }
+
+      const [activeTaskTotals] = await connection.query(
+        `SELECT COALESCE(SUM(quantity), 0) AS active_pushed
+           FROM production_tasks
+          WHERE plan_id = ?
+            AND deleted_at IS NULL
+            AND status <> 'cancelled'
+          FOR UPDATE`,
+        [id]
+      );
+      const activePushed =
+        Number(Array.isArray(activeTaskTotals) ? activeTaskTotals[0]?.active_pushed : 0) || 0;
+      if (targetPushed + 0.0001 < activePushed) {
+        await connection.rollback();
+        return ResponseHandler.error(
+          res,
+          `已下推数量(${targetPushed})不能小于当前有效子任务数量总和(${activePushed})`,
+          'VALIDATION_ERROR',
           400
         );
       }

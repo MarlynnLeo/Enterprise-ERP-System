@@ -1299,7 +1299,7 @@ const taxController = {
       }
       const [closedPeriods] = taxDates.length
         ? await connection.execute(
-            `SELECT id FROM gl_periods WHERE is_closed = 1 AND (${taxDates.map(() => '(start_date <= ? AND end_date >= ?)').join(' OR ')}) FOR UPDATE`,
+            `SELECT id FROM gl_periods WHERE (COALESCE(is_closed, 0) = 1 OR COALESCE(is_locked, 0) = 1) AND (${taxDates.map(() => '(start_date <= ? AND end_date >= ?)').join(' OR ')}) FOR UPDATE`,
             taxDates.flatMap((date) => [date, date])
           )
         : [[]];
@@ -1307,7 +1307,7 @@ const taxController = {
         await connection.rollback();
         return ResponseHandler.error(
           res,
-          '税票所属会计期间已关闭，不能作废',
+          '税票所属会计期间已关闭或已锁定，不能作废',
           'VALIDATION_ERROR',
           400
         );

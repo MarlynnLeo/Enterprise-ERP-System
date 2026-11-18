@@ -840,22 +840,36 @@ class TechnicalCommunicationController {
   }
 
   /**
-   * 删除评论
+   * 删除评论（须具备 system:tech-comm:delete 功能权限且对所属通讯具备可见访问权）
    */
   async deleteComment(req, res) {
     try {
       const { commentId } = req.params;
+      const parsedCommentId = Number(commentId);
+      if (!Number.isInteger(parsedCommentId) || parsedCommentId <= 0) {
+        return ResponseHandler.error(res, '评论 ID 无效', 'VALIDATION_ERROR', 400);
+      }
 
       const [comments] = await db.pool.query(
-        'SELECT id FROM technical_communication_comments WHERE id = ?',
-        [commentId]
+        'SELECT id, communication_id FROM technical_communication_comments WHERE id = ? LIMIT 1',
+        [parsedCommentId]
       );
 
       if (comments.length === 0) {
         return ResponseHandler.error(res, '评论不存在', 'NOT_FOUND', 404);
       }
 
-      await db.pool.query('DELETE FROM technical_communication_comments WHERE id = ?', [commentId]);
+      const comment = comments[0];
+      const hasVisiblePost =
+        Boolean(comment.communication_id) &&
+        (await this.canAccessCommunication({ id: comment.communication_id }, req, 'read'));
+      if (!hasVisiblePost) {
+        return ResponseHandler.forbidden(res, '无权删除此评论');
+      }
+
+      await db.pool.query('DELETE FROM technical_communication_comments WHERE id = ?', [
+        parsedCommentId,
+      ]);
 
       ResponseHandler.success(res, null, '删除评论成功');
     } catch (error) {

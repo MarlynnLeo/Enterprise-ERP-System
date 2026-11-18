@@ -434,7 +434,7 @@ import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Plus, Edit, List, Lock, Unlock, Refresh } from '@element-plus/icons-vue';
 import { useRouter } from 'vue-router';
 import { financeApi } from '@/api';
-import { buildApiUrl } from '@/config/app';
+import { downloadBlobResponse } from '@/utils/blobDownload';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { getApiErrorMessage } from '@/utils/errorHandler';
@@ -798,22 +798,30 @@ const searchTransactions = () => {
 };
 
 // 导出交易明细
-const exportTransactions = () => {
-  if (!transactionAccount.value.id || transactionsLoading.value) return;
+const exportingTransactions = ref(false);
+const exportTransactions = async () => {
+  if (!transactionAccount.value.id || transactionsLoading.value || exportingTransactions.value) return;
 
-  // 使用环境变量配置的API基础URL，默认为相对路径
-  const params = new URLSearchParams({ accountId: transactionAccount.value.id });
+  exportingTransactions.value = true;
+  try {
+    const params = { accountId: transactionAccount.value.id };
+    if (transactionSearchForm.dateRange && transactionSearchForm.dateRange.length === 2) {
+      params.startDate = transactionSearchForm.dateRange[0];
+      params.endDate = transactionSearchForm.dateRange[1];
+    }
+    if (transactionSearchForm.type) {
+      params.type = transactionSearchForm.type;
+    }
 
-  if (transactionSearchForm.dateRange && transactionSearchForm.dateRange.length === 2) {
-    params.set('startDate', transactionSearchForm.dateRange[0]);
-    params.set('endDate', transactionSearchForm.dateRange[1]);
+    const response = await financeApi.bankTransactions.export(params);
+    downloadBlobResponse(response, `银行账户交易明细_${formatLocalDate(new Date())}.xlsx`);
+    ElMessage.success('导出成功');
+  } catch (error) {
+    console.error('导出银行交易明细失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '导出银行交易明细失败'));
+  } finally {
+    exportingTransactions.value = false;
   }
-
-  if (transactionSearchForm.type) {
-    params.set('type', transactionSearchForm.type);
-  }
-
-  window.open(buildApiUrl(`/finance/bank-transactions/export?${params.toString()}`));
 };
 
 // 重置账户表单

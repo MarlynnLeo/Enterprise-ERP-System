@@ -6,7 +6,7 @@
 const { logger } = require('../../utils/logger');
 const db = require('../../config/db');
 const InventoryService = require('../InventoryService');
-const { resolveActorLabel } = require('../../utils/userUtils');
+const { resolveActorLabel, firstValidUserId } = require('../../utils/userUtils');
 
 class BatchManagementService {
   /**
@@ -79,6 +79,16 @@ class BatchManagementService {
         batchData.postStock === false;
 
       if (!skipStockPost) {
+        const actorLabel =
+          batchData.businessApprovedBy ||
+          batchData.business_approved_by ||
+          (await resolveActorLabel(connection, created_by));
+        const businessApprovedById =
+          firstValidUserId(
+            batchData.businessApprovedById,
+            batchData.business_approved_by_id,
+            created_by
+          ) || null;
         // 正式入库路径才记账；追溯登记可 skip，避免与生产入库单双入账
         await InventoryService.updateStock(
           {
@@ -89,7 +99,9 @@ class BatchManagementService {
             referenceNo: refNo,
             referenceType: refType,
             sourceId: hasPurchaseReceiptContext ? receipt_id : batchData.sourceId,
-            operator: await resolveActorLabel(connection, created_by),
+            operator: actorLabel,
+            businessApprovedById,
+            businessApprovedBy: actorLabel,
             remark: `批次入库: ${batch_number}`,
             unitId: unit ? await this._getUnitId(connection, unit) : null,
             batchNumber: batch_number,
@@ -337,6 +349,17 @@ class BatchManagementService {
       }
 
       const outboundRecords = [];
+      const fifoOperator =
+        outboundData.businessApprovedBy ||
+        outboundData.business_approved_by ||
+        (await resolveActorLabel(connection, outboundData.operator));
+      const fifoBusinessApprovedById =
+        firstValidUserId(
+          outboundData.businessApprovedById,
+          outboundData.business_approved_by_id,
+          outboundData.operator_id,
+          outboundData.operator
+        ) || null;
 
       // 2. 逐批次执行出库
       for (const batch of fifoResult.allocated_batches) {
@@ -349,7 +372,9 @@ class BatchManagementService {
             transactionType: outboundData.reference_type || 'fifo_outbound',
             referenceNo: outboundData.reference_no || '',
             referenceType: outboundData.reference_type || 'fifo_outbound',
-            operator: await resolveActorLabel(null, outboundData.operator),
+            operator: fifoOperator,
+            businessApprovedById: fifoBusinessApprovedById,
+            businessApprovedBy: fifoOperator,
             remark: `FIFO出库: 批次 ${batch.batch_number}, 数量 ${batch.allocated_quantity}${outboundData.remarks ? ' - ' + outboundData.remarks : ''}`,
             batchNumber: batch.batch_number,
             unitCost: batch.unit_cost || 0,

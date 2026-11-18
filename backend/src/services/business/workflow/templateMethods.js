@@ -8,6 +8,7 @@ const {
   softDelete,
   parsePagination,
   appendPaginationSQL,
+  PermissionService,
   releaseTransactionConnection,
   rollbackWorkflowTransaction,
 } = runtime;
@@ -71,9 +72,33 @@ module.exports = {
     return template;
   },
 
+  async _assertSelfApprovalAuthorized(data, userId) {
+    const hasSelfApprovalNode = Array.isArray(data?.nodes)
+      ? data.nodes.some(
+          (node) =>
+            (node.node_type || 'approval') === 'approval' &&
+            (node.approver_type === 'self' || Boolean(node.allow_self_approval))
+        )
+      : false;
+    if (!hasSelfApprovalNode) return;
+
+    const parsedUserId = Number(userId);
+    const isSuperAdmin =
+      Number.isInteger(parsedUserId) && parsedUserId > 0
+        ? await PermissionService.isAdmin(parsedUserId)
+        : false;
+    if (!isSuperAdmin) {
+      const err = new Error('仅超级管理员可启用发起人自审配置');
+      err.statusCode = 403;
+      err.errorCode = 'FORBIDDEN';
+      throw err;
+    }
+  },
+
   /** 创建模板 */
   async createTemplate(data, userId) {
     this._validateTemplateData(data);
+    await this._assertSelfApprovalAuthorized(data, userId);
     const conn = await pool.getConnection();
     let discardConnection = false;
     try {
@@ -125,6 +150,7 @@ module.exports = {
   /** 更新模板 */
   async updateTemplate(id, data, userId) {
     this._validateTemplateData(data, { requireCode: false });
+    await this._assertSelfApprovalAuthorized(data, userId);
     const conn = await pool.getConnection();
     let discardConnection = false;
     try {

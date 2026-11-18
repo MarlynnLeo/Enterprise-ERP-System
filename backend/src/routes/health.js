@@ -174,11 +174,10 @@ async function memoryHealthHandler(req, res) {
 router.get(['/memory', '/health/memory'], monitorAccess, memoryHealthHandler);
 
 /**
- * 就绪检查 - 用于Kubernetes readiness probe
+ * 就绪检查 - 用于Kubernetes readiness probe（未认证端点保持最小化，不暴露内部组件细节）
  */
 router.get('/ready', async (req, res) => {
   try {
-    // 检查关键组件
     const dbHealth = await healthCheckService.checkDatabase();
     const cacheHealth = await healthCheckService.checkCache();
 
@@ -187,17 +186,11 @@ router.get('/ready', async (req, res) => {
     if (isReady) {
       res.status(200).json({
         status: 'ready',
-        message: '服务已就绪',
         timestamp: new Date().toISOString(),
       });
     } else {
       res.status(503).json({
         status: 'not_ready',
-        message: '服务未就绪',
-        details: {
-          database: dbHealth.status,
-          cache: cacheHealth.status,
-        },
         timestamp: new Date().toISOString(),
       });
     }
@@ -205,21 +198,17 @@ router.get('/ready', async (req, res) => {
     logger.error('就绪检查失败:', error);
     res.status(503).json({
       status: 'not_ready',
-      message: '就绪检查失败',
       timestamp: new Date().toISOString(),
     });
   }
 });
 
 /**
- * 存活检查 - 用于Kubernetes liveness probe
+ * 存活检查 - 用于Kubernetes liveness probe（未认证端点不暴露进程 uptime）
  */
 router.get('/live', (req, res) => {
-  // 简单的存活检查，只要进程在运行就返回成功
   res.status(200).json({
     status: 'alive',
-    message: '服务存活',
-    uptime: `${Math.floor(process.uptime())} seconds`,
     timestamp: new Date().toISOString(),
   });
 });

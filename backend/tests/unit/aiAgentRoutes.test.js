@@ -420,6 +420,16 @@ test('history listing, clearing and import require authentication and use only t
   expect(imported.body.data).toEqual({ imported: 1, skipped: 0 });
   expect(imported.headers['cache-control']).toBe('no-store');
   expect(history.import.mock.calls[0][0].user.id).toBe(7);
+  expect(aiLimiter).toHaveBeenCalledTimes(1);
+  aiLimiter.mockImplementationOnce((_req, res) =>
+    res.status(429).json({ success: false, code: 'RATE_LIMIT_EXCEEDED' })
+  );
+  const throttled = await request(app)
+    .post('/ai-agent/history/import')
+    .set('x-test-user', '7')
+    .send({ sourceKey: 'legacy-7', messages: [] });
+  expect(throttled.status).toBe(429);
+  expect(history.import).toHaveBeenCalledTimes(1);
 });
 
 test('failed history synchronization never turns a committed business receipt into failure', async () => {

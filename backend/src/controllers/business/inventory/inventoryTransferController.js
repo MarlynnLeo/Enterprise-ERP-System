@@ -896,6 +896,8 @@ const updateTransferStatus = async (req, res) => {
               sourceId: id,
               sourceLineKey: `transfer:${id}:item:${item.id}`,
               operator: operatorName,
+              businessApprovedById: req.user?.id ?? null,
+              businessApprovedBy: operatorName,
               remark: `从 ${fromLocationName} 调拨至 ${toLocationName}`,
               unitId: item.unit_id,
             },

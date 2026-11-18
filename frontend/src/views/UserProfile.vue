@@ -84,6 +84,7 @@
             :user-form="userForm"
             :location-options="locationOptions"
             :is-editing="isEditing"
+            :saving="saving"
             @start-editing="isEditing = true"
             @cancel-editing="cancelEditing"
             @save-profile="saveProfile"
@@ -134,7 +135,7 @@
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
 import { ref, reactive, onMounted, computed, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { useAuthStore } from '../stores/auth'
 import { Clock, Lock, StarFilled, Tickets, TrendCharts, User } from '@element-plus/icons-vue'
@@ -156,11 +157,11 @@ import ActivityLog from './auth/components/ActivityLog.vue'
 import UserMetrics from './auth/components/UserMetrics.vue'
 import AvatarSelector from './auth/components/AvatarSelector.vue'
 const authStore = useAuthStore()
-const router = useRouter()
 const route = useRoute()
 // 状态
 const isLoading = ref(true)
 const isEditing = ref(false)
+const saving = ref(false)
 const activeTab = ref('basic')
 const currentAvatarFrame = ref(DEFAULT_AVATAR_FRAME)
 // 表单数据
@@ -343,45 +344,38 @@ const updateUserForm = (nextUserForm) => {
 }
 
 const cancelEditing = () => {
+  if (saving.value) return
   isEditing.value = false
   loadUserProfile() // 恢复原数据
 }
 const saveProfile = async () => {
+  if (saving.value) return
+  saving.value = true
   try {
-    // 调用后端API保存资料
-    const response = await userApi.updateProfile({
+    // 统一通过 authStore.updateUser 调用一次 updateProfile 并同步本地用户缓存
+    await authStore.updateUser({
       realName: userForm.name,
       email: userForm.email,
       phone: userForm.phone,
       bio: userForm.bio
     })
-
-    // 更新本地store
-    if (response.data) {
-      authStore.updateUser(response.data)
-    } else {
-      authStore.updateUser({
-        ...authStore.user,
-        realName: userForm.name,
-        email: userForm.email,
-        phone: userForm.phone,
-        bio: userForm.bio
-      })
-    }
+    await loadUserProfile()
 
     ElMessage.success('个人资料已更新')
     isEditing.value = false
   } catch (error) {
     console.error('Save profile error:', error)
     ElMessage.error('保存失败: ' + (getApiErrorMessage(error, '未知错误')))
+  } finally {
+    saving.value = false
   }
 }
 const changePassword = async (data, callback) => {
   try {
     await userApi.changePassword(data)
     ElMessage.success('密码修改成功，请重新登录')
-    authStore.logout()
-    router.push('/login')
+    await authStore.logout()
+    window.location.replace('/login')
   } catch (error) {
     ElMessage.error('密码修改失败：' + (getApiErrorMessage(error, '未知错误')))
   } finally {
@@ -410,7 +404,7 @@ const handleAvatarChange = async (file) => {
       }
     }
 
-    await authStore.fetchUserProfile(false)
+    await authStore.fetchUserProfile(false, true)
     userForm.avatar = authStore.user?.avatar || userForm.avatar
     window.dispatchEvent(new CustomEvent('erp:user-profile-updated', {
       detail: {

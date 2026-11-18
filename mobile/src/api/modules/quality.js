@@ -106,7 +106,7 @@ export const qualityApi = {
   },
 
   traceBatch(materialCode, batchNumber) {
-    return api.get(`/batch-traceability/chain`, { params: { materialCode, batchNumber } })
+    return api.get('/batch-traceability/unified', { params: { materialCode, batchNumber } })
   },
 
   // 不合格品处理
