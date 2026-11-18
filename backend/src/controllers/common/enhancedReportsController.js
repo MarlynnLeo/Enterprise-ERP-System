@@ -206,9 +206,10 @@ const enhancedReportsController = {
       const lastMonthEnd = new Date(startDateObj);
       lastMonthEnd.setDate(lastMonthEnd.getDate() - 1);
 
-      // 获取所有银行账户
+      // 获取所有银行账户（含币种）
       const [accounts] = await db.pool.execute(
-        `SELECT id, account_name, bank_name, current_balance, opening_balance
+        `SELECT id, account_name, bank_name, current_balance, opening_balance,
+                UPPER(COALESCE(NULLIF(TRIM(currency_code), ''), 'CNY')) AS currency_code
          FROM bank_accounts
          WHERE is_active = 1
          ORDER BY bank_name, account_name`
@@ -348,56 +349,92 @@ const enhancedReportsController = {
         const allPeriodNet = transferNetMap.has(account.id)
           ? transferNetMap.get(account.id)
           : currentIncome - currentExpense;
+        const internalTransferNet = allPeriodNet - (currentIncome - currentExpense);
         const currentBalance = lastBalance + allPeriodNet;
 
         reportData.push({
           id: account.id,
           name: `${account.bank_name} - ${account.account_name}`,
           type: 'account',
-          lastMonthBalance: lastBalance / unitValue,
-          currentMonthIncome: currentIncome / unitValue,
-          currentMonthExpense: currentExpense / unitValue,
-          currentMonthBalance: currentBalance / unitValue,
+          currencyCode: account.currency_code || 'CNY',
+          lastMonthBalance: Math.round((lastBalance / unitValue) * 100) / 100,
+          currentMonthIncome: Math.round((currentIncome / unitValue) * 100) / 100,
+          currentMonthExpense: Math.round((currentExpense / unitValue) * 100) / 100,
+          internalTransferNet: Math.round((internalTransferNet / unitValue) * 100) / 100,
+          currentMonthBalance: Math.round((currentBalance / unitValue) * 100) / 100,
         });
       }
+
+      const { accountingConfig } = require('../../config/accountingConfig');
+      await accountingConfig.loadFromDatabase(db);
+      const cashAccountCode = accountingConfig.getAccountCode('CASH') || '1001';
+      const [cashSeedRows] = await db.pool.execute(
+        `SELECT COALESCE(SUM(
+           CASE
+             WHEN opening_balance_date IS NULL OR opening_balance_date <= ?
+               THEN COALESCE(opening_debit, 0) - COALESCE(opening_credit, 0)
+             ELSE 0
+           END
+         ), 0) AS seed
+         FROM gl_accounts
+         WHERE account_code LIKE ? AND is_active = 1`,
+        [endDate, `${cashAccountCode}%`]
+      );
+      const cashGlSeed = parseFloat(cashSeedRows?.[0]?.seed || 0);
 
       const cashCurrentIncome = parseFloat(cashCurrentRow?.income || 0);
       const cashCurrentExpense = parseFloat(cashCurrentRow?.expense || 0);
       const cashOpeningBalance =
-        parseFloat(cashHistoryRow?.income || 0) - parseFloat(cashHistoryRow?.expense || 0);
+        cashGlSeed +
+        parseFloat(cashHistoryRow?.income || 0) -
+        parseFloat(cashHistoryRow?.expense || 0);
       const cashCurrentBalance = cashOpeningBalance + cashCurrentIncome - cashCurrentExpense;
       if (cashOpeningBalance !== 0 || cashCurrentIncome !== 0 || cashCurrentExpense !== 0) {
         reportData.push({
           id: 'cash',
           name: '库存现金',
           type: 'cash',
-          lastMonthBalance: cashOpeningBalance / unitValue,
-          currentMonthIncome: cashCurrentIncome / unitValue,
-          currentMonthExpense: cashCurrentExpense / unitValue,
-          currentMonthBalance: cashCurrentBalance / unitValue,
+          currencyCode: 'CNY',
+          lastMonthBalance: Math.round((cashOpeningBalance / unitValue) * 100) / 100,
+          currentMonthIncome: Math.round((cashCurrentIncome / unitValue) * 100) / 100,
+          currentMonthExpense: Math.round((cashCurrentExpense / unitValue) * 100) / 100,
+          internalTransferNet: 0,
+          currentMonthBalance: Math.round((cashCurrentBalance / unitValue) * 100) / 100,
         });
       }
 
-      // 添加合计行
-      const totals = reportData.reduce(
+      const cnyRows = reportData.filter((item) => (item.currencyCode || 'CNY') === 'CNY');
+      const hasMixedCurrencies = cnyRows.length !== reportData.length;
+
+      // 添加合计行（仅汇总人民币本位币账户，避免多币种原币硬加失真）
+      const totals = cnyRows.reduce(
         (acc, item) => ({
-          lastMonthBalance: acc.lastMonthBalance + (item.lastMonthBalance || 0),
-          currentMonthIncome: acc.currentMonthIncome + (item.currentMonthIncome || 0),
-          currentMonthExpense: acc.currentMonthExpense + (item.currentMonthExpense || 0),
-          currentMonthBalance: acc.currentMonthBalance + (item.currentMonthBalance || 0),
+          lastMonthBalance:
+            Math.round((acc.lastMonthBalance + (item.lastMonthBalance || 0)) * 100) / 100,
+          currentMonthIncome:
+            Math.round((acc.currentMonthIncome + (item.currentMonthIncome || 0)) * 100) / 100,
+          currentMonthExpense:
+            Math.round((acc.currentMonthExpense + (item.currentMonthExpense || 0)) * 100) / 100,
+          internalTransferNet:
+            Math.round((acc.internalTransferNet + (item.internalTransferNet || 0)) * 100) / 100,
+          currentMonthBalance:
+            Math.round((acc.currentMonthBalance + (item.currentMonthBalance || 0)) * 100) / 100,
         }),
         {
           lastMonthBalance: 0,
           currentMonthIncome: 0,
           currentMonthExpense: 0,
+          internalTransferNet: 0,
           currentMonthBalance: 0,
         }
       );
 
       reportData.push({
         id: 'total',
-        name: '合计',
+        name: hasMixedCurrencies ? '合计（人民币账户）' : '合计',
         type: 'total',
+        currencyCode: 'CNY',
+        hasMixedCurrencies,
         ...totals,
       });
 

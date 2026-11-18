@@ -12,7 +12,7 @@
       <div class="date-picker-card">
         <div class="date-range">
           <span class="date-label">期间</span>
-          <span class="date-value">{{ startDate }} ~ {{ endDate }}</span>
+          <span class="date-value" @click="showMonthPicker = true">{{ startDate }} ~ {{ endDate }}</span>
         </div>
       </div>
 
@@ -50,12 +50,22 @@
       </template>
       <Empty v-else :description="errorMessage || '暂无报表数据'"><Button plain type="primary" @click="loadReport">重新加载</Button></Empty>
     </div>
+
+    <Popup v-model:show="showMonthPicker" position="bottom" round>
+      <DatePicker
+        v-model="monthPickerValue"
+        title="选择核算月份"
+        :columns-type="['year', 'month']"
+        @confirm="onMonthConfirm"
+        @cancel="showMonthPicker = false"
+      />
+    </Popup>
   </div>
 </template>
 
 <script setup>
   import { ref, onMounted, onBeforeUnmount } from 'vue'
-  import { NavBar, Loading, Empty, Button } from 'vant'
+  import { NavBar, Loading, Empty, Button, Popup, DatePicker } from 'vant'
   import { financeApi } from '@/api'
   import { extractApiData } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -64,6 +74,8 @@
   const now = dayjs()
   const startDate = ref(now.startOf('month').format('YYYY-MM-DD'))
   const endDate = ref(now.format('YYYY-MM-DD'))
+  const monthPickerValue = ref([now.format('YYYY'), now.format('MM')])
+  const showMonthPicker = ref(false)
   const loading = ref(true)
   const reportData = ref([])
   const errorMessage = ref('')
@@ -103,6 +115,19 @@
     }
   }
 
+  const onMonthConfirm = ({ selectedValues }) => {
+    showMonthPicker.value = false
+    const [y, m] = selectedValues
+    const selectedMonth = dayjs(`${y}-${m}-01`)
+    startDate.value = selectedMonth.startOf('month').format('YYYY-MM-DD')
+    const current = dayjs()
+    endDate.value =
+      selectedMonth.format('YYYY-MM') === current.format('YYYY-MM')
+        ? current.format('YYYY-MM-DD')
+        : selectedMonth.endOf('month').format('YYYY-MM-DD')
+    loadReport()
+  }
+
   onMounted(loadReport)
 </script>
 
@@ -138,6 +163,7 @@
     font-weight: 600;
     color: var(--color-primary-text);
     font-family: var(--font-ui);
+    cursor: pointer;
   }
 
   .account-card {

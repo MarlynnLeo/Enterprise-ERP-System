@@ -96,6 +96,12 @@ class BankAccountModel {
         params.push(`%${filters.bank_name}%`);
       }
 
+      if (filters.search) {
+        const kw = `%${String(filters.search).trim()}%`;
+        whereClause += ' AND (account_number LIKE ? OR account_name LIKE ? OR bank_name LIKE ?)';
+        params.push(kw, kw, kw);
+      }
+
       if (filters.currency_code) {
         whereClause += ' AND currency_code = ?';
         params.push(filters.currency_code);
@@ -116,7 +122,7 @@ class BankAccountModel {
       // 如果提供了分页参数，使用数据库级分页
       if (filters.page && filters.pageSize) {
         const page = Math.max(1, parseInt(filters.page, 10) || 1);
-        const pageSize = Math.max(1, Math.min(100, parseInt(filters.pageSize, 10) || 10));
+        const pageSize = Math.max(1, Math.min(200, parseInt(filters.pageSize, 10) || 10));
         const offset = (page - 1) * pageSize;
 
         const [countResult] = await db.pool.execute(

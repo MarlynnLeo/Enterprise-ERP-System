@@ -116,6 +116,10 @@ class InventoryCostService {
       'manual_out',
       'adjustment_in',
       'adjustment_out',
+      'check_in',
+      'check_out',
+      'inventory_check',
+      'check',
     ]);
     return accountingTypes.has(transactionType)
       ? transactionType
@@ -534,15 +538,37 @@ class InventoryCostService {
    * 获取库存科目ID
    * @private
    */
-  static async getInventoryAccountId(connection, _materialId = null, referenceType = null) {
+  static async getInventoryAccountId(connection, materialId = null, referenceType = null) {
     // Purchase receipts and their returns use the same configured inventory
     // classification so a return reverses the account recognized at receipt.
     await accountingConfig.loadFromDatabase(db);
-    const accountKey = ['purchase_inbound', 'purchase_receipt', 'purchase_return'].includes(
+    let accountKey = ['purchase_inbound', 'purchase_receipt', 'purchase_return'].includes(
       referenceType
     )
       ? 'RAW_MATERIALS'
       : 'INVENTORY_GOODS';
+
+    // 盘点/手工调整类业务按物料主数据属性区分原材料与库存商品，避免原材料盘盈/盘亏误挂库存商品
+    if (
+      materialId &&
+      ['check', 'inventory_check', 'check_in', 'check_out', 'adjustment_in', 'adjustment_out', 'manual_in', 'manual_out'].includes(
+        referenceType
+      )
+    ) {
+      try {
+        const [matRows] = await connection.execute(
+          'SELECT material_type FROM materials WHERE id = ? LIMIT 1',
+          [materialId]
+        );
+        const matType = String(matRows?.[0]?.material_type || '').toLowerCase();
+        if (matType === 'raw' || matType === 'raw_material' || matType.includes('原')) {
+          accountKey = 'RAW_MATERIALS';
+        }
+      } catch {
+        // 保持默认科目兜底
+      }
+    }
+
     const accountCode = accountingConfig.getAccountCode(accountKey);
 
     const [accounts] = await connection.execute(
@@ -581,11 +607,15 @@ class InventoryCostService {
         accountKey = 'SALES_COST'; // 销售退货入库冲回主营业务成本
         break;
       case 'manual_in':
-      case 'adjustment_in': {
+      case 'adjustment_in':
+      case 'check':
+      case 'inventory_check':
+      case 'check_in': {
         const candidateKeys = [
           'INVENTORY_GAIN_LOSS',
           'MANUFACTURING_EXPENSE',
           'NON_OPERATING_INCOME',
+          'ADMIN_EXPENSE',
         ];
         for (const candidateKey of candidateKeys) {
           const candidateCode = accountingConfig.getAccountCode(candidateKey);
@@ -647,6 +677,28 @@ class InventoryCostService {
       case 'adjustment_out':
         accountKey = 'MANUFACTURING_EXPENSE'; // 制造费用
         break;
+      case 'check':
+      case 'inventory_check':
+      case 'check_out': {
+        const candidateKeys = [
+          'INVENTORY_GAIN_LOSS',
+          'ADMIN_EXPENSE',
+          'MANUFACTURING_EXPENSE',
+        ];
+        for (const candidateKey of candidateKeys) {
+          const candidateCode = accountingConfig.getAccountCode(candidateKey);
+          if (!candidateCode) continue;
+          const [matched] = await connection.execute(
+            'SELECT id FROM gl_accounts WHERE account_code = ? LIMIT 1',
+            [candidateCode]
+          );
+          if (matched.length > 0) {
+            return matched[0].id;
+          }
+        }
+        accountKey = 'MANUFACTURING_EXPENSE';
+        break;
+      }
       default:
         accountKey = 'SALES_COST'; // 默认销售成本
     }

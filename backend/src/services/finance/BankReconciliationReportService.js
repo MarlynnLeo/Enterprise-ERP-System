@@ -5,16 +5,79 @@
 
 const db = require('../../config/db');
 const { roundMoney } = require('../../utils/money');
+const { toLocalDateString } = require('../../utils/dateUtils');
+const {
+  BANK_INFLOW_TYPES,
+  BANK_OUTFLOW_TYPES,
+} = require('../../utils/finance/bankTransactionTypes');
+
+const INFLOW_SET = new Set(BANK_INFLOW_TYPES);
+const OUTFLOW_SET = new Set(BANK_OUTFLOW_TYPES);
 
 async function loadUnreconciled(accountId, asOfDate) {
   const [rows] = await db.pool.execute(
-    `SELECT id, transaction_date, transaction_type, amount, description, reference_number, status
-     FROM bank_transactions WHERE bank_account_id = ? AND transaction_date <= ?
-       AND COALESCE(is_reconciled, 0) = 0 AND status = 'approved'
+    `SELECT id, transaction_date, transaction_type, amount, description, reference_number, status, reconciliation_date
+     FROM bank_transactions
+     WHERE bank_account_id = ?
+       AND transaction_date <= ?
+       AND status = 'approved'
+       AND (COALESCE(is_reconciled, 0) = 0 OR reconciliation_date > ?)
      ORDER BY transaction_date, id`,
-    [accountId, asOfDate]
+    [accountId, asOfDate, asOfDate]
   );
   return rows;
+}
+
+async function loadBankUnmatched(accountId, asOfDate) {
+  try {
+    const [rows] = await db.pool.execute(
+      `SELECT si.id, si.transaction_date, si.transaction_type, si.amount, si.summary, si.reference_number, si.counterparty
+       FROM bank_statement_items si
+       WHERE si.bank_account_id = ?
+         AND si.transaction_date <= ?
+         AND (
+           si.status IS NULL
+           OR si.status = 'unmatched'
+           OR NOT EXISTS (
+             SELECT 1
+             FROM bank_reconciliation_matches m
+             JOIN bank_transactions bt ON bt.id = m.bank_transaction_id
+             WHERE m.statement_item_id = si.id
+               AND bt.transaction_date <= ?
+               AND bt.status = 'approved'
+           )
+         )
+       ORDER BY si.transaction_date, si.id`,
+      [accountId, asOfDate, asOfDate]
+    );
+    return rows || [];
+  } catch {
+    return [];
+  }
+}
+
+async function loadHistoricalBookBalance(account, asOfDate) {
+  if (account.opening_balance === undefined || account.opening_balance === null) {
+    return roundMoney(Number(account.current_balance || 0));
+  }
+  const inflowPlaceholders = BANK_INFLOW_TYPES.map(() => '?').join(', ');
+  const outflowPlaceholders = BANK_OUTFLOW_TYPES.map(() => '?').join(', ');
+  const [rows] = await db.pool.execute(
+    `SELECT COALESCE(SUM(
+       CASE
+         WHEN transaction_type IN (${inflowPlaceholders}) THEN amount
+         WHEN transaction_type IN (${outflowPlaceholders}) THEN -amount
+         ELSE 0
+       END
+     ), 0) AS net_movement
+     FROM bank_transactions
+     WHERE bank_account_id = ?
+       AND transaction_date <= ?
+       AND (status IS NULL OR status = 'approved')`,
+    [...BANK_INFLOW_TYPES, ...BANK_OUTFLOW_TYPES, account.id, asOfDate]
+  );
+  const movement = Number(rows?.[0]?.net_movement || 0);
+  return roundMoney(Number(account.opening_balance || 0) + movement);
 }
 
 async function loadStatementBalance(accountId, asOfDate) {
@@ -35,7 +98,7 @@ class BankReconciliationReportService {
    */
   static async getBalanceSheet(query = {}) {
     let accountId = parseInt(query.accountId, 10);
-    const asOfDate = query.asOfDate || new Date().toISOString().slice(0, 10);
+    const asOfDate = query.asOfDate || toLocalDateString(new Date());
 
     // 前端打开页时可能尚未选账户：默认取第一个启用账户，避免裸请求 500
     if (!Number.isFinite(accountId) || accountId <= 0) {
@@ -57,7 +120,7 @@ class BankReconciliationReportService {
     }
 
     const [accounts] = await db.pool.execute(
-      `SELECT id, account_name, account_number, bank_name, current_balance, currency_code
+      `SELECT id, account_name, account_number, bank_name, opening_balance, current_balance, currency_code
        FROM bank_accounts WHERE id = ? LIMIT 1`,
       [accountId]
     );
@@ -69,21 +132,45 @@ class BankReconciliationReportService {
     }
     const account = accounts[0];
 
-    const unreconciled = await loadUnreconciled(accountId, asOfDate);
-    const statementBalance = await loadStatementBalance(accountId, asOfDate);
+    const [unreconciled, bankUnmatched, statementBalance, bookBalance] = await Promise.all([
+      loadUnreconciled(accountId, asOfDate),
+      loadBankUnmatched(accountId, asOfDate),
+      loadStatementBalance(accountId, asOfDate),
+      loadHistoricalBookBalance(account, asOfDate),
+    ]);
 
-    const bookBalance = Number(account.current_balance || 0);
-    const outstanding = (unreconciled || []).map((r) => ({
-      id: r.id,
-      date: r.transaction_date,
-      type: r.transaction_type || null,
-      amount:
-        (['存款', '转入', '利息', 'income'].includes(r.transaction_type) ? 1 : -1) *
-        Number(r.amount || 0),
-      description: r.description,
-      reference: r.reference_number || null,
-    }));
+    const outstanding = (unreconciled || []).map((r) => {
+      const isInflow = INFLOW_SET.has(r.transaction_type);
+      const sign = isInflow ? 1 : OUTFLOW_SET.has(r.transaction_type) ? -1 : 0;
+      return {
+        id: r.id,
+        date: r.transaction_date,
+        type: r.transaction_type || null,
+        amount: roundMoney(sign * Number(r.amount || 0)),
+        description: r.description,
+        reference: r.reference_number || null,
+      };
+    });
     const outstandingSum = roundMoney(outstanding.reduce((s, r) => s + Number(r.amount || 0), 0));
+
+    const bankOutstandingItems = (bankUnmatched || []).map((r) => {
+      const sign = r.transaction_type === 'income' ? 1 : -1;
+      return {
+        id: r.id,
+        date: r.transaction_date,
+        type: r.transaction_type || null,
+        amount: roundMoney(sign * Number(r.amount || 0)),
+        description: r.summary || r.counterparty || '',
+        reference: r.reference_number || null,
+      };
+    });
+    const bankOutstandingSum = roundMoney(
+      bankOutstandingItems.reduce((s, r) => s + Number(r.amount || 0), 0)
+    );
+
+    const adjustedBookBalance = roundMoney(bookBalance + bankOutstandingSum);
+    const adjustedStatementBalance =
+      statementBalance == null ? null : roundMoney(statementBalance + outstandingSum);
 
     return {
       asOfDate,
@@ -98,12 +185,15 @@ class BankReconciliationReportService {
       statementBalance,
       outstandingItems: outstanding,
       outstandingSum,
-      adjustedBookBalance: roundMoney(bookBalance),
+      bankOutstandingItems,
+      bankOutstandingSum,
+      adjustedBookBalance,
+      adjustedStatementBalance,
       difference:
         statementBalance == null
           ? null
-          : roundMoney(bookBalance - statementBalance - outstandingSum),
-      note: '简化调节表：账面取账户余额；未达为未对账已审核流水。完整对账单导入后 statementBalance 更准。',
+          : roundMoney(adjustedBookBalance - adjustedStatementBalance),
+      note: '调节表按截止日还原历史账面余额、企已记银未记与银已记企未记未达账项（含次月才勾对的跨期未达项）。',
     };
   }
 }

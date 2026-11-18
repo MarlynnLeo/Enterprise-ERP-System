@@ -95,7 +95,6 @@ function fromInvoiceApi(body = {}, kind = 'ap') {
     source_id: pickApi(body, 'sourceId'),
     created_by: pickApi(body, 'createdBy'),
     updated_by: pickApi(body, 'updatedBy'),
-    skip_gl_entry: pickApi(body, 'skipGlEntry') === true,
   };
 
   if (kind === 'ap') {

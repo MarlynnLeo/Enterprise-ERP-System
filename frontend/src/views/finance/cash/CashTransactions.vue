@@ -1213,7 +1213,16 @@ const loadTransactions = async () => {
 // 加载统计数据
 const loadStats = async () => {
   try {
-    const response = await financeApi.cashTransactions.getStats();
+    const statsParams = {};
+    if (searchForm.dateRange && searchForm.dateRange.length === 2) {
+      statsParams.startDate = searchForm.dateRange[0];
+      statsParams.endDate = searchForm.dateRange[1];
+    }
+    if (searchForm.type) statsParams.type = searchForm.type;
+    if (searchForm.category) statsParams.category = searchForm.category;
+    const response = Object.keys(statsParams).length
+      ? await financeApi.cashTransactions.getStats(statsParams)
+      : await financeApi.cashTransactions.getStats();
     if (response.data) {
       Object.assign(transactionStats, response.data);
     }

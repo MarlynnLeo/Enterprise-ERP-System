@@ -95,12 +95,17 @@ function assertBankBalanceSufficient(balanceCents, cashCents) {
 /**
  * 收/付款后的发票状态
  */
-function invoiceStatusAfterSettlement(paidCents, totalCents) {
+function invoiceStatusAfterSettlement(paidCents, totalCents, options = {}) {
   if (totalCents < 0) {
     if (paidCents >= 0) return INVOICE_STATUS.CONFIRMED;
     return paidCents <= totalCents ? INVOICE_STATUS.PAID : INVOICE_STATUS.PARTIAL_PAID;
   }
   if (paidCents <= 0) {
+    const dueStr = options.dueDate ? String(options.dueDate).slice(0, 10) : '';
+    const asOfStr = options.asOfDate ? String(options.asOfDate).slice(0, 10) : '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dueStr) && /^\d{4}-\d{2}-\d{2}$/.test(asOfStr) && dueStr < asOfStr) {
+      return INVOICE_STATUS.OVERDUE;
+    }
     return INVOICE_STATUS.CONFIRMED;
   }
   if (totalCents - paidCents <= 0) {

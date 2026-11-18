@@ -561,6 +561,8 @@ export const financeApi = {
       api.post(`/finance/automation/period-end/manual-closing/${periodId}`),
     getFinanceYearEndStatus: (year) => api.get(`/finance/period/year-end-status/${year}`),
     executeFinanceYearEnd: (year) => api.post('/finance/period/year-end-transfer', { year }),
+    reverseFinanceYearEnd: (year, reason) =>
+      api.post('/finance/period/year-end-reverse', { year, reason }),
     getHistory: (params) => api.get('/finance/automation/history', { params }),
     getFailedJobs: (params) => api.get('/finance/automation/failed-jobs', { params }),
     retryFailedJobs: (data) => api.post('/finance/automation/failed-jobs/retry', data),

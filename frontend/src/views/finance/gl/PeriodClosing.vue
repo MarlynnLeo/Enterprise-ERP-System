@@ -213,11 +213,24 @@
         <el-result
           icon="success"
           title="期末结转完成"
-          sub-title="损益科目已结转至本年利润，会计期间已关闭"
+          :sub-title="isYearEndPeriodClosed ? '第12期损益已结转至本年利润并关账，请继续执行年度损益结转与下年度期间初始化' : '损益科目已结转至本年利润，会计期间已关闭'"
         >
           <template #extra>
             <el-button type="primary" @click="resetWizard">返回</el-button>
             <el-button @click="scrollToHistory">查看历史记录</el-button>
+            <el-button
+              v-if="isYearEndPeriodClosed"
+              type="warning"
+              @click="router.push('/finance/settings')"
+            >
+              前往年度结转
+            </el-button>
+            <el-button
+              v-if="isYearEndPeriodClosed"
+              @click="router.push('/finance/gl/periods')"
+            >
+              管理下年度期间
+            </el-button>
           </template>
         </el-result>
       </div>
@@ -628,6 +641,8 @@ const manualReconciledTransactions = ref([])
 const route = useRoute()
 const router = useRouter()
 
+const lastClosedPeriodName = ref('')
+const isYearEndPeriodClosed = computed(() => /-12$/.test(String(lastClosedPeriodName.value || '')))
 const openPeriods = computed(() => periods.value.filter(isOpenPeriod))
 const canExecuteClosing = computed(() => [true, 1].includes(previewData.value?.canClose) && !previewLoading.value && !closingLoading.value
   && String(previewPeriodId.value) === String(selectedPeriodId.value)
@@ -979,7 +994,9 @@ const executeClosing = async () => {
     )
 
     if (String(periodId) !== String(selectedPeriodId.value)) return
+    const closingTarget = periods.value.find(p => String(p.id) === String(periodId))
     const res = await financeApi.glClosing.execute(periodId)
+    lastClosedPeriodName.value = closingTarget?.periodName || previewData.value?.period?.periodName || ''
     ElMessage.success(res._message || '期末结转执行成功')
     activeStep.value = 3
 

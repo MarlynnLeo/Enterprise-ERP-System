@@ -37,7 +37,7 @@ function normalizeTransferData(data) {
 class FundTransferModel {
   static async getTransferRequests({ status = 'pending', page = 1, pageSize = 20 } = {}) {
     const safeStatus = String(status || 'pending').trim();
-    const allowedStatuses = new Set(['pending', 'approved', 'rejected']);
+    const allowedStatuses = new Set(['pending', 'approved', 'rejected', 'void']);
     if (!allowedStatuses.has(safeStatus)) {
       throw new BusinessError('资金调拨状态筛选条件无效');
     }
@@ -226,6 +226,135 @@ class FundTransferModel {
       return { request_id: request.id, status: 'rejected' };
     } catch (error) {
       await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  /**
+   * 作废已审核资金调拨：回滚双方账户余额、作废成对调拨流水并冲销关联凭证
+   */
+  static async voidApprovedTransfer(requestId, actorId, reason = '') {
+    const connection = await db.pool.getConnection();
+    const VoucherReversalService = require('../../services/finance/VoucherReversalService');
+    try {
+      await connection.beginTransaction();
+      const id = requirePositiveInteger(requestId, '调拨申请ID');
+      const voidedBy = requirePositiveInteger(actorId, 'voided_by');
+      const [[request]] = await connection.execute(
+        'SELECT id, transaction_number, from_account_id, to_account_id, amount, transaction_date, status, from_transaction_id, to_transaction_id, gl_entry_id FROM fund_transfer_requests WHERE id = ? FOR UPDATE',
+        [id]
+      );
+      if (!request) throw new BusinessError('资金调拨申请不存在', null, 'NOT_FOUND', 404);
+      if (request.status !== 'approved') {
+        throw new BusinessError(`当前调拨状态 ${request.status} 不允许作废冲销`);
+      }
+
+      const fromAccountId = Number(request.from_account_id);
+      const toAccountId = Number(request.to_account_id);
+      const amount = requirePositiveMoney(request.amount, '调拨金额');
+      const transactionDate = normalizeDateInput(request.transaction_date, '资金调拨日期');
+
+      // 校验原调拨日期所在期间未结账/未锁定
+      await getOpenAccountingPeriodId(connection, transactionDate);
+
+      // 按账户 ID 升序锁定，避免死锁
+      const orderedAccountIds = [fromAccountId, toAccountId].sort((a, b) => a - b);
+      const [lockedAccounts] = await connection.execute(
+        `SELECT id, account_name, current_balance, is_active
+           FROM bank_accounts
+          WHERE id IN (?, ?)
+          ORDER BY id
+          FOR UPDATE`,
+        orderedAccountIds
+      );
+      if (lockedAccounts.length !== 2) {
+        throw new BusinessError('源银行账户或目标银行账户不存在');
+      }
+      const accountMap = new Map(lockedAccounts.map((acc) => [Number(acc.id), acc]));
+      const sourceAccount = accountMap.get(fromAccountId);
+      const targetAccount = accountMap.get(toAccountId);
+      if (!isActiveFlag(sourceAccount.is_active) || !isActiveFlag(targetAccount.is_active)) {
+        throw new BusinessError('源银行账户或目标银行账户已停用，无法作废调拨');
+      }
+      if (roundMoney(targetAccount.current_balance) < amount) {
+        throw new BusinessError(
+          `目标账户 "${targetAccount.account_name}" 当前余额不足，无法回滚调拨金额`
+        );
+      }
+
+      const txIds = [request.from_transaction_id, request.to_transaction_id]
+        .map((v) => Number(v))
+        .filter((v) => Number.isInteger(v) && v > 0);
+      if (txIds.length > 0) {
+        const placeholders = txIds.map(() => '?').join(', ');
+        const [txRows] = await connection.execute(
+          `SELECT id, is_reconciled, status FROM bank_transactions WHERE id IN (${placeholders}) FOR UPDATE`,
+          txIds
+        );
+        if (txRows.some((t) => t.is_reconciled === 1 || t.is_reconciled === true || t.is_reconciled === '1')) {
+          throw new BusinessError('调拨生成的银行流水已完成对账，请先取消对账后再作废调拨');
+        }
+      }
+
+      let reversalInfo = null;
+      if (request.gl_entry_id) {
+        const results = await VoucherReversalService.reverseBusinessVouchers(connection, {
+          sourceType: DocType.BANK_TRANSFER,
+          sourceId: request.from_transaction_id || request.id,
+          documentNumber: request.transaction_number,
+          documentType: DOCUMENT_TYPE_MAPPING.BANK_TRANSFER,
+          voidedBy,
+          reason: String(reason || '').trim() || `作废资金调拨 ${request.transaction_number}`,
+          entryDate: transactionDate,
+        });
+        reversalInfo = results[0] || null;
+      }
+
+      await connection.execute(
+        'UPDATE bank_accounts SET current_balance = current_balance + ?, last_transaction_date = ? WHERE id = ?',
+        [amount, transactionDate, fromAccountId]
+      );
+      await connection.execute(
+        'UPDATE bank_accounts SET current_balance = current_balance - ?, last_transaction_date = ? WHERE id = ?',
+        [amount, transactionDate, toAccountId]
+      );
+
+      if (txIds.length > 0) {
+        const placeholders = txIds.map(() => '?').join(', ');
+        await connection.execute(
+          `UPDATE bank_transactions
+              SET status = 'void',
+                  reject_reason = ?,
+                  approved_by = ?,
+                  approved_at = NOW(),
+                  gl_entry_id = NULL
+            WHERE id IN (${placeholders})`,
+          [String(reason || '').trim() || '资金调拨作废冲销', voidedBy, ...txIds]
+        );
+      }
+
+      await connection.execute(
+        `UPDATE fund_transfer_requests
+            SET status = 'void',
+                reject_reason = ?,
+                gl_entry_id = NULL,
+                updated_at = NOW()
+          WHERE id = ? AND status = 'approved'`,
+        [String(reason || '').trim() || '资金调拨作废冲销', request.id]
+      );
+
+      await connection.commit();
+      return {
+        request_id: request.id,
+        status: 'void',
+        reversal_entry_id: reversalInfo?.entryId || null,
+        reversal_entry_number: reversalInfo?.entryNumber || null,
+      };
+    } catch (error) {
+      await connection.rollback();
+      logger.error('作废资金调拨失败，事务已回滚:', error);
       throw error;
     } finally {
       connection.release();

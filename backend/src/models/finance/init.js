@@ -26,6 +26,7 @@ module.exports = {
         { key: 'OTHER_MONETARY_ASSETS', name: '其他货币资金', type: '资产', isDebit: true },
         { key: 'ACCOUNTS_RECEIVABLE', name: '应收账款', type: '资产', isDebit: true },
         { key: 'PREPAYMENTS', name: '预付账款', type: '资产', isDebit: true },
+        { key: 'OTHER_RECEIVABLES', name: '其他应收款', type: '资产', isDebit: true },
         { key: 'MATERIAL_PURCHASE', name: '材料采购', type: '资产', isDebit: true },
         { key: 'RAW_MATERIALS', name: '原材料', type: '资产', isDebit: true },
         { key: 'INVENTORY_GOODS', name: '库存商品', type: '资产', isDebit: true },
@@ -46,8 +47,13 @@ module.exports = {
         { key: 'SHORT_TERM_LOANS', name: '短期借款', type: '负债', isDebit: false },
         { key: 'EMPLOYEE_PAYABLE', name: '应付职工薪酬', type: '负债', isDebit: false },
         { key: 'ACCOUNTS_PAYABLE', name: '应付账款', type: '负债', isDebit: false },
+        { key: 'GR_IR', name: '应付暂估', type: '负债', isDebit: false },
         { key: 'ADVANCE_RECEIPTS', name: '预收账款', type: '负债', isDebit: false },
         { key: 'TAX_PAYABLE', name: '应交税费', type: '负债', isDebit: false },
+        { key: 'VAT_PAYABLE', name: '应交增值税', type: '负债', isDebit: false },
+        { key: 'VAT_INPUT_TAX', name: '应交增值税-进项税额', type: '负债', isDebit: true },
+        { key: 'VAT_OUTPUT_TAX', name: '应交增值税-销项税额', type: '负债', isDebit: false },
+        { key: 'OTHER_PAYABLES', name: '其他应付款', type: '负债', isDebit: false },
         { key: 'LONG_TERM_LOANS', name: '长期借款', type: '负债', isDebit: false },
         { key: 'PAID_IN_CAPITAL', name: '实收资本', type: '所有者权益', isDebit: false },
         { key: 'CAPITAL_RESERVE', name: '资本公积', type: '所有者权益', isDebit: false },
@@ -102,16 +108,22 @@ module.exports = {
         }
       }
 
-      // 检查基本会计期间是否存在
-      const [existingPeriod] = await conn.execute('SELECT id FROM gl_periods WHERE id = ?', [1]);
+      // 检查基本会计期间是否存在；新账套默认按自然月创建全年 1~12 月期间，避免整年单期间阻断按月结账
+      const [[periodSummary]] = await conn.execute('SELECT COUNT(*) AS count FROM gl_periods');
 
-      if (existingPeriod.length === 0) {
+      if (Number(periodSummary?.count || 0) === 0) {
         const currentYear = new Date().getFullYear();
-        logger.info(`创建会计期间: ${currentYear}年`);
-        await conn.execute(
-          'INSERT INTO gl_periods (id, period_name, start_date, end_date, is_closed, fiscal_year) VALUES (?, ?, ?, ?, ?, ?)',
-          [1, `${currentYear}年`, `${currentYear}-01-01`, `${currentYear}-12-31`, 0, currentYear]
-        );
+        logger.info(`创建月度会计期间: ${currentYear}年01月-${currentYear}年12月`);
+        for (let month = 1; month <= 12; month++) {
+          const monthStr = String(month).padStart(2, '0');
+          const lastDay = new Date(currentYear, month, 0).getDate();
+          const startDate = `${currentYear}-${monthStr}-01`;
+          const endDate = `${currentYear}-${monthStr}-${String(lastDay).padStart(2, '0')}`;
+          await conn.execute(
+            'INSERT INTO gl_periods (period_name, start_date, end_date, is_closed, fiscal_year) VALUES (?, ?, ?, ?, ?)',
+            [`${currentYear}年${monthStr}月`, startDate, endDate, 0, currentYear]
+          );
+        }
       } else {
         logger.info('会计期间已存在');
       }
