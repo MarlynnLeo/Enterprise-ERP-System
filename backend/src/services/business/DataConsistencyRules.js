@@ -589,14 +589,14 @@ const consistencyRules = [
     sql: `
       SELECT t.id AS task_id,
              r.process_id,
-             COALESCE(pp.quantity, t.quantity) AS quantity,
+             COALESCE(pp.quantity, t.quantity) AS planned_quantity,
              COALESCE(SUM(r.completed_quantity), 0) AS reported_quantity
       FROM production_tasks t
       JOIN production_reports r ON r.task_id = t.id
       LEFT JOIN production_processes pp ON pp.id = r.process_id
       WHERE t.deleted_at IS NULL
       GROUP BY t.id, r.process_id, pp.quantity, t.quantity
-      HAVING reported_quantity - COALESCE(quantity, 0) > 0.000001
+      HAVING reported_quantity - COALESCE(planned_quantity, 0) > 0.000001
     `,
   },
   {
