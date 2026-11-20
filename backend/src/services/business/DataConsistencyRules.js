@@ -596,7 +596,7 @@ const consistencyRules = [
       LEFT JOIN production_processes pp ON pp.id = r.process_id
       WHERE t.deleted_at IS NULL
       GROUP BY t.id, r.process_id, pp.quantity, t.quantity
-      HAVING reported_quantity - COALESCE(pp.quantity, t.quantity, 0) > 0.000001
+      HAVING reported_quantity - COALESCE(quantity, 0) > 0.000001
     `,
   },
   {
