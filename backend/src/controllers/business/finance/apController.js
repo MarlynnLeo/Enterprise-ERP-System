@@ -974,8 +974,9 @@ const apController = {
         const params = [asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf];
 
         if (supplierType) {
-          whereClause += ' AND s.category = ?';
-          params.push(supplierType);
+          if (String(supplierType).trim() !== '供应商') {
+            whereClause += ' AND 1 = 0';
+          }
         }
         if (supplierName) {
           whereClause += ' AND s.name LIKE ?';
@@ -986,7 +987,7 @@ const apController = {
           SELECT
             s.id AS supplierId,
             s.name AS supplierName,
-            COALESCE(NULLIF(TRIM(s.category), ''), '供应商') AS supplierType,
+            '供应商' AS supplierType,
             COUNT(DISTINCT inv.currency_code) AS currencyCount,
             MAX(inv.currency_code) AS singleCurrencyCode,
             COALESCE(SUM(inv.base_balance), 0) AS totalAmount,
@@ -1058,7 +1059,7 @@ const apController = {
           WHERE
             s.status = 1 ${whereClause}
           GROUP BY
-            s.id, s.name, s.category, s.contact_person, s.contact_phone
+            s.id, s.name, s.contact_person, s.contact_phone
           HAVING
             ABS(totalAmount) > 0.005
           ORDER BY
@@ -1127,7 +1128,7 @@ const apController = {
           SELECT
             s.id AS supplierId,
             s.name AS supplierName,
-            COALESCE(NULLIF(TRIM(s.category), ''), '供应商') AS supplierType,
+            '供应商' AS supplierType,
             s.contact_person AS contactPerson,
             s.contact_phone AS contactPhone,
             COUNT(DISTINCT inv.currency_code) AS currencyCount,
@@ -1187,7 +1188,7 @@ const apController = {
               AND i.status NOT IN ('已取消', '草稿', 'void', '作废', 'cancelled')
           ) inv ON s.id = inv.supplier_id AND ABS(inv.base_balance) > 0.005
           WHERE s.id = ? AND s.status = 1
-          GROUP BY s.id, s.name, s.category, s.contact_person, s.contact_phone
+          GROUP BY s.id, s.name, s.contact_person, s.contact_phone
         `;
         let aging;
         try {

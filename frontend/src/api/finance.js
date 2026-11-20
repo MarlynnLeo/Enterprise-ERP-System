@@ -249,6 +249,8 @@ export const financeApi = {
       api.post(`/finance/integration/ar-invoice/${salesOrderId}`),
     generateAPInvoiceFromPurchaseOrder: (purchaseOrderId) =>
       api.post(`/finance/integration/ap-invoice-from-po/${purchaseOrderId}`),
+    generateAPInvoiceFromOutsourcedReceipt: (receiptId) =>
+      api.post(`/finance/integration/ap-invoice-from-outsourced-receipt/${receiptId}`),
   },
 
   // 收款记录

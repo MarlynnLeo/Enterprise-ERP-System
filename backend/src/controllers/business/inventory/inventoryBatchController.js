@@ -170,10 +170,11 @@ const getBatchInventory = async (req, res) => {
         'stock_balance' as source,
         m.name as material_name,
         m.code as material_code,
-        m.unit,
+        u.name as unit,
         l.name as location_name
       FROM stock_inventory s
       LEFT JOIN materials m ON s.material_id = m.id
+      LEFT JOIN units u ON m.unit_id = u.id
       LEFT JOIN locations l ON s.location_id = l.id
       ORDER BY material_id, location_id
     `;
@@ -199,7 +200,10 @@ const getBatchInventory = async (req, res) => {
     // 预取物料和库位名称信息（消除双层循环内 N+1 查询）
     const matPlaceholders = materialIdList.map(() => '?').join(',');
     const [allMaterialInfo] = await connection.execute(
-      `SELECT id, name, code FROM materials WHERE id IN (${matPlaceholders})`,
+      `SELECT m.id, m.name, m.code, u.name AS unit
+         FROM materials m
+         LEFT JOIN units u ON m.unit_id = u.id
+        WHERE m.id IN (${matPlaceholders})`,
       materialIdList
     );
     const materialNameMap = {};

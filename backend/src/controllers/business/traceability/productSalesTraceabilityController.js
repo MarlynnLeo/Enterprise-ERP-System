@@ -187,7 +187,7 @@ const productSalesTraceabilityController = {
             m2.code as product_code,
             m2.name as product_name,
             br.child_batch_number as product_batch,
-            target_vbs.production_date,
+            COALESCE(target_il.production_date, DATE(target_vbs.receipt_date)) as production_date,
             pst.customer_name,
             pst.outbound_no,
             pst.allocated_quantity,
@@ -197,12 +197,18 @@ const productSalesTraceabilityController = {
           LEFT JOIN v_batch_stock source_vbs ON br.parent_batch_number = source_vbs.batch_number
           LEFT JOIN materials m1 ON source_vbs.material_id = m1.id
           LEFT JOIN v_batch_stock target_vbs ON br.child_batch_number = target_vbs.batch_number
+          LEFT JOIN (
+            SELECT batch_number, MIN(production_date) AS production_date
+              FROM inventory_ledger
+             WHERE production_date IS NOT NULL
+             GROUP BY batch_number
+          ) target_il ON br.child_batch_number = target_il.batch_number
           LEFT JOIN materials m2 ON target_vbs.material_id = m2.id
           LEFT JOIN product_sales_traceability pst ON br.child_batch_number = pst.product_batch_number
           WHERE m1.code = ?
           AND br.parent_batch_number = ?
           AND br.relationship_type = 'consume'
-          ORDER BY target_vbs.production_date ASC, pst.delivery_date ASC
+          ORDER BY COALESCE(target_il.production_date, DATE(target_vbs.receipt_date)) ASC, pst.delivery_date ASC
         `,
           [materialCode, batchNumber]
         );

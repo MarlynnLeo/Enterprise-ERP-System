@@ -921,6 +921,83 @@ const batchConfirmSalary = async (req, res) => {
   }
 };
 
+// 发放单条已确认工资单（approved -> paid，生成银行付款总账凭证）
+const paySalary = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const [[salary]] = await pool.query(
+      'SELECT employee_id FROM hr_salary_records WHERE id = ? LIMIT 1',
+      [id]
+    );
+    if (!salary || !(await HrService.assertEmployeeAccess(req, salary.employee_id))) {
+      return ResponseHandler.forbidden(res, '无权发放该工资单');
+    }
+    const result = await SalaryService.paySalary(id, {
+      userId: req.user?.id || null,
+      bankAccountId: req.body?.bankAccountId ?? req.body?.bank_account_id ?? null,
+      paymentDate: req.body?.paymentDate ?? req.body?.payment_date ?? null,
+      remark: req.body?.remark || '',
+    });
+    return ResponseHandler.success(
+      res,
+      result,
+      result.skipped ? result.message : '工资单已发放并生成付款凭证'
+    );
+  } catch (error) {
+    logger.error('[HR] 发放工资单失败:', error);
+    const status = /不存在|仅已确认|大于0|无效|已结账|已锁定|停用/.test(error.message || '')
+      ? 400
+      : 500;
+    return ResponseHandler.error(
+      res,
+      error.message || '发放失败',
+      status === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR',
+      status,
+      error
+    );
+  }
+};
+
+// 批量发放当期所有已确认工资单
+const batchPaySalary = async (req, res) => {
+  try {
+    const { period } = req.body || {};
+    if (!period) return ResponseHandler.error(res, '缺少周期参数', 'VALIDATION_ERROR', 400);
+    const [salaryRows] = await pool.query(
+      "SELECT DISTINCT employee_id FROM hr_salary_records WHERE period = ? AND status = 'approved'",
+      [period]
+    );
+    for (const row of salaryRows) {
+      if (!(await HrService.assertEmployeeAccess(req, row.employee_id))) {
+        return ResponseHandler.forbidden(res, '工资周期包含无权操作的员工');
+      }
+    }
+    const result = await SalaryService.batchPaySalaries(period, {
+      userId: req.user?.id || null,
+      bankAccountId: req.body?.bankAccountId ?? req.body?.bank_account_id ?? null,
+      paymentDate: req.body?.paymentDate ?? req.body?.payment_date ?? null,
+      remark: req.body?.remark || '',
+    });
+    return ResponseHandler.success(
+      res,
+      { count: result.count, salaryIds: result.salaryIds },
+      `已批量发放 ${result.count} 条工资单并生成付款凭证`
+    );
+  } catch (error) {
+    logger.error('[HR] 批量发放失败:', error);
+    const status = /不存在|仅已确认|大于0|无效|已结账|已锁定|停用/.test(error.message || '')
+      ? 400
+      : 500;
+    return ResponseHandler.error(
+      res,
+      error.message || '批量发放失败',
+      status === 400 ? 'VALIDATION_ERROR' : 'OPERATION_ERROR',
+      status,
+      error
+    );
+  }
+};
+
 // 导出薪酬 Excel
 const exportSalary = async (req, res) => {
   try {
@@ -1115,6 +1192,8 @@ module.exports = {
   confirmSalary,
   unconfirmSalary,
   batchConfirmSalary,
+  paySalary,
+  batchPaySalary,
   exportSalary,
   getAttendanceRules,
   updateAttendanceRules,

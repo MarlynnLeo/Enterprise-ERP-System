@@ -347,14 +347,13 @@ class MonthEndAccrualService {
     try {
       const [rows] = await connection.execute(
         `SELECT inv.customer_id,
-                COALESCE(c.name, MAX(inv.customer_name), '未知客户') AS customer_name,
+                COALESCE(c.name, '未知客户') AS customer_name,
                 inv.currency_code,
                 ROUND(SUM(inv.open_foreign), 2) AS foreign_balance,
                 ROUND(SUM(inv.open_foreign * inv.exchange_rate), 2) AS invoice_base_cny
            FROM (
              SELECT i.id,
                     i.customer_id,
-                    i.customer_name,
                     UPPER(TRIM(i.currency_code)) AS currency_code,
                     COALESCE(NULLIF(i.exchange_rate, 0), 1) AS exchange_rate,
                     i.total_amount - COALESCE((
@@ -386,14 +385,13 @@ class MonthEndAccrualService {
     try {
       const [rows] = await connection.execute(
         `SELECT inv.supplier_id,
-                COALESCE(s.name, MAX(inv.supplier_name), '未知供应商') AS supplier_name,
+                COALESCE(s.name, '未知供应商') AS supplier_name,
                 inv.currency_code,
                 ROUND(SUM(inv.open_foreign), 2) AS foreign_balance,
                 ROUND(SUM(inv.open_foreign * inv.exchange_rate), 2) AS invoice_base_cny
            FROM (
              SELECT i.id,
                     i.supplier_id,
-                    i.supplier_name,
                     UPPER(TRIM(i.currency_code)) AS currency_code,
                     COALESCE(NULLIF(i.exchange_rate, 0), 1) AS exchange_rate,
                     i.total_amount - COALESCE((

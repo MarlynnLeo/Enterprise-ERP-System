@@ -149,6 +149,17 @@ router.post(
 );
 
 /**
+ * @route POST /api/finance/integration/ap-invoice-from-outsourced-receipt/:receiptId
+ * @desc 从委外入库单生成委外加工费应付发票 + 凭证（冲销暂估）
+ */
+router.post(
+  '/integration/ap-invoice-from-outsourced-receipt/:receiptId',
+  requirePermission('finance:ap:create'),
+  requirePermission(PRICE_UPDATE_PERMISSIONS),
+  FinanceEnhancementController.generateAPInvoiceFromOutsourcedReceipt
+);
+
+/**
  * @route POST /api/finance/integration/ar-invoice-from-outbound/:outboundId
  * @desc 从销售出库单生成应收发票 + 凭证（专业主路径）
  */

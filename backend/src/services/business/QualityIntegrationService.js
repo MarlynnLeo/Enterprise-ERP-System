@@ -441,7 +441,7 @@ class QualityIntegrationService {
       if (scrapRecord.ncp_id) {
         const [ncpRows] = await connection.query(
           `SELECT ncp.id, ncp.inspection_id, ncp.batch_no, ncp.current_location,
-                  qi.inspection_type, qi.reference_type
+                  qi.inspection_type, qi.source_type
              FROM nonconforming_products ncp
              LEFT JOIN quality_inspections qi
                ON qi.id = ncp.inspection_id AND qi.deleted_at IS NULL

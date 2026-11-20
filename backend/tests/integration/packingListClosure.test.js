@@ -21,8 +21,9 @@ beforeAll(async () => {
     const [customer] = await db.pool.query('INSERT INTO customers (code, name, status) VALUES (?, ?, 1)', [`${prefix}-${suffix}`, `${prefix}-${suffix}`]);
     fixture.customerIds.push(customer.insertId);
   }
-  const [order] = await db.pool.query('INSERT INTO sales_orders (order_no, customer_id, total_amount, created_by, status) VALUES (?, ?, 0, 1, ?)', [prefix, fixture.customerIds[0], 'draft']);
+  const [order] = await db.pool.query('INSERT INTO sales_orders (order_no, customer_id, total_amount, created_by, status) VALUES (?, ?, 0, 1, ?)', [prefix, fixture.customerIds[0], 'confirmed']);
   fixture.orderId = order.insertId;
+  await db.pool.query('INSERT INTO sales_order_items (order_id, material_id, quantity, unit_price, amount) VALUES (?, ?, 20, 1, 20)', [fixture.orderId, fixture.productId]);
   input = {
     customerId: fixture.customerIds[0], salesOrderId: fixture.orderId, packingDate: '2026-09-12',
     details: [2.5, 3.25].map((quantity, index) => ({ productId: fixture.productId, unitId: fixture.unitId, quantity, boxNo: `B${index + 1}`, weight: 1.2, volume: 0.4 })),
@@ -34,7 +35,10 @@ afterAll(async () => {
     await db.pool.query('DELETE d FROM packing_list_details d JOIN packing_lists p ON p.id = d.packing_list_id WHERE p.customer_id IN (?)', [fixture.customerIds]);
     await db.pool.query('DELETE FROM packing_lists WHERE customer_id IN (?)', [fixture.customerIds]);
   }
-  if (fixture.orderId) await db.pool.query('DELETE FROM sales_orders WHERE id = ?', [fixture.orderId]);
+  if (fixture.orderId) {
+    await db.pool.query('DELETE FROM sales_order_items WHERE order_id = ?', [fixture.orderId]);
+    await db.pool.query('DELETE FROM sales_orders WHERE id = ?', [fixture.orderId]);
+  }
   if (fixture.customerIds.length) await db.pool.query('DELETE FROM customers WHERE id IN (?)', [fixture.customerIds]);
   if (fixture.productId) await db.pool.query('DELETE FROM materials WHERE id = ?', [fixture.productId]);
   if (fixture.unitId) await db.pool.query('DELETE FROM units WHERE id = ?', [fixture.unitId]);
@@ -67,7 +71,7 @@ test('creation, editing and status transitions preserve packing quantities and l
 
 test('rejects a different customer’s order and invalid detail quantities before creating a document', async () => {
   expect((await api.post('/api/sales/packing-lists').send({ ...input, customerId: fixture.customerIds[1] })).status).toBe(400);
-  for (const quantity of [0, -1, 'not-a-number']) {
+  for (const quantity of [0, -1, 'not-a-number', 25]) {
     expect((await api.post('/api/sales/packing-lists').send({ ...input, details: [{ ...input.details[0], quantity }] })).status).toBe(400);
   }
 });

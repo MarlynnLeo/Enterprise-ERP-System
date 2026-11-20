@@ -501,26 +501,27 @@ class BatchManagementService {
 
       const reserveRecords = [];
 
-      // 逐批次执行预留 - 写入 inventory_reservations 表
+      // 逐批次执行预留 - 写入 inventory_reservations 表（严格对齐实表列定义）
       for (const batch of fifoResult.allocated_batches) {
-        // ✅ 单表架构: 写入预留记录到 inventory_reservations 表
         await connection.execute(
           `
           INSERT INTO inventory_reservations (
-            material_id, location_id, batch_number, reserved_quantity,
-            reference_type, reference_id, reference_no, operator, remarks, status
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
+            order_id, order_no, material_id, material_code, material_name,
+            location_id, reserved_quantity, status, created_by, remarks
+          )
+          SELECT ?, ?, ?, COALESCE(m.code, ''), COALESCE(m.name, ''), ?, ?, 'active', ?, ?
+            FROM (SELECT 1 AS dummy) _d
+            LEFT JOIN materials m ON m.id = ? AND m.deleted_at IS NULL
         `,
           [
+            reference_id || null,
+            reference_no || null,
             material_id,
             batch.location_id,
-            batch.batch_number,
             batch.allocated_quantity,
-            reference_type,
-            reference_id,
-            reference_no,
-            operator,
-            remarks || '批次预留',
+            operator || 'system',
+            `${remarks || '批次预留'}${batch.batch_number ? ` [批次:${batch.batch_number}]` : ''}${reference_type ? ` (${reference_type})` : ''}`,
+            material_id,
           ]
         );
 

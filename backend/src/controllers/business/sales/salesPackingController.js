@@ -15,8 +15,25 @@ const { DOCUMENT_LINK_TYPES: DocType } = require('../../../constants/documentLin
 
 const { CodeGenerators } = require('../../../utils/codeGenerator');
 const { resolveActorLabel, getRequestActorLabel } = require('../../../utils/userUtils');
+const { getAuthenticatedUserId } = require('../../../utils/authContext');
+const ScopeGuard = require('../../../authorization/ScopeGuard');
 const Precision = require('../../../utils/precision');
 const TaskRepository = require('../../../repositories/TaskRepository');
+
+async function assertPackingListWriteAccess(req, packingListId) {
+  const [[row]] = await db.pool.execute(
+    'SELECT id, sales_order_id, created_by_user_id FROM packing_lists WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+    [packingListId]
+  );
+  if (!row) return true;
+  if (row.created_by_user_id != null) {
+    return ScopeGuard.assertAccess(db.pool, req, 'packing_list', packingListId);
+  }
+  if (row.sales_order_id != null) {
+    return ScopeGuard.assertAccess(db.pool, req, 'sales_order', row.sales_order_id);
+  }
+  return ScopeGuard.assertAccess(db.pool, req, 'packing_list', packingListId);
+}
 
 async function generatePurchaseRequisitionNo(connection) {
   return await CodeGenerators.generatePurchaseRequisitionCode(connection);
@@ -205,7 +222,12 @@ exports.getPackingList = async (req, res) => {
 
 exports.createPackingList = async (req, res) => {
   try {
-    const result = await PackingListService.create(req.body, getRequestActorLabel(req));
+    const actorUserId = req.user ? getAuthenticatedUserId(req) : null;
+    const result = await PackingListService.create(
+      req.body,
+      getRequestActorLabel(req),
+      actorUserId
+    );
     return ResponseHandler.success(res, result, '装箱单创建成功', 201);
   } catch (error) {
     return BusinessError.handleError(res, error, '创建装箱单失败', ResponseHandler);
@@ -214,6 +236,9 @@ exports.createPackingList = async (req, res) => {
 
 exports.updatePackingList = async (req, res) => {
   try {
+    if (!(await assertPackingListWriteAccess(req, req.params.id))) {
+      return ResponseHandler.forbidden(res, '无权修改该装箱单');
+    }
     const result = await PackingListService.update(
       req.params.id,
       req.body,
@@ -227,6 +252,9 @@ exports.updatePackingList = async (req, res) => {
 
 exports.deletePackingList = async (req, res) => {
   try {
+    if (!(await assertPackingListWriteAccess(req, req.params.id))) {
+      return ResponseHandler.forbidden(res, '无权删除该装箱单');
+    }
     await PackingListService.delete(req.params.id);
     return ResponseHandler.success(res, null, '装箱单删除成功');
   } catch (error) {
@@ -236,6 +264,9 @@ exports.deletePackingList = async (req, res) => {
 
 exports.updatePackingListStatus = async (req, res) => {
   try {
+    if (!(await assertPackingListWriteAccess(req, req.params.id))) {
+      return ResponseHandler.forbidden(res, '无权变更该装箱单状态');
+    }
     const result = await PackingListService.changeStatus(
       req.params.id,
       req.body.status,
@@ -704,6 +735,10 @@ async function generateProductionAndPurchasePlans(
   VALUES(?, ?, ?, ?, ?, ?, ?, ?, NOW())
             `;
 
+            const roundedShortage = Math.max(
+              0.01,
+              Math.ceil((Number(shortage) || 0) * 100 - 1e-9) / 100
+            );
             await connection.execute(insertItemQuery, [
               requisitionId,
               material_id,
@@ -712,7 +747,7 @@ async function generateProductionAndPurchasePlans(
               matSnap[0]?.specs || '',
               matSnap[0]?.unit_name || '',
               matSnap[0]?.unit_id || null,
-              shortage,
+              roundedShortage,
             ]);
 
             logger.info(

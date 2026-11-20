@@ -125,6 +125,9 @@ class ProductionReportQuantityService {
         const prevId = scopeId(immediatePrev.id);
         const prevScope = context.scopes.get(prevId);
         const prevReported = Number(prevScope?.total_reported || 0);
+        if (prevReported <= 0 && immediatePrev.status !== 'completed') {
+          throw new BusinessError('请先完成前序工序', null, 'PREVIOUS_PROCESS_REQUIRED', 409);
+        }
         if (prevReported > 0 || immediatePrev.status !== 'completed') {
           const prevQualified = Number(prevScope?.qualified_quantity || 0);
           const prevReworkQualified = Number(context.reworkQualifiedByProcess?.get(prevId) || 0);

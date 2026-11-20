@@ -51,6 +51,13 @@ const RESOURCE_POLICIES = Object.freeze({
     deletedAtColumn: 'deleted_at',
     sharedRead: true,
   }),
+  packing_list: Object.freeze({
+    key: 'packing_list',
+    table: 'packing_lists',
+    ownerColumn: 'created_by_user_id',
+    deletedAtColumn: 'deleted_at',
+    sharedRead: true,
+  }),
   purchase_order: Object.freeze({
     key: 'purchase_order',
     table: 'purchase_orders',

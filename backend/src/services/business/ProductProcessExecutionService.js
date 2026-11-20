@@ -220,17 +220,6 @@ class ProductProcessExecutionService {
       patch.station_id = stationId;
     }
     if (changing && next === 'completed') {
-      const [reportTotals] = await connection.query(
-        'SELECT COALESCE(SUM(completed_quantity), 0) as total_reported FROM production_reports WHERE process_id = ? FOR UPDATE',
-        [processId]
-      );
-      const totalReported = Number(
-        Array.isArray(reportTotals) ? reportTotals[0]?.total_reported : 0
-      );
-      if (!(totalReported > 0)) {
-        fail('生产工序尚未报工，不能直接完成，请先提交工序报工', 'PROCESS_REPORT_REQUIRED', 400);
-      }
-
       const snapshot =
         typeof process.process_snapshot === 'string'
           ? JSON.parse(process.process_snapshot)
@@ -247,6 +236,17 @@ class ProductProcessExecutionService {
             `请先扫码验证物料 ${material.material_code || '所选物料'}`,
             'PROCESS_MATERIAL_SCAN_REQUIRED'
           );
+      }
+
+      const [reportTotals] = await connection.query(
+        'SELECT COALESCE(SUM(completed_quantity), 0) as total_reported FROM production_reports WHERE process_id = ? FOR UPDATE',
+        [processId]
+      );
+      const totalReported = Number(
+        Array.isArray(reportTotals) ? reportTotals[0]?.total_reported : 0
+      );
+      if (!(totalReported > 0)) {
+        fail('生产工序尚未报工，不能直接完成，请先提交工序报工', 'PROCESS_REPORT_REQUIRED', 400);
       }
     }
     if (Object.keys(patch).length)

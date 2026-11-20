@@ -644,6 +644,10 @@ class FinanceSubscriber {
         { ...outsourcedReceipts[0], created_by: financeActorId },
         items
       );
+      await FinanceIntegrationService.generateAPInvoiceFromOutsourcedReceipt(
+        { ...outsourcedReceipts[0], created_by: financeActorId },
+        financeActorId
+      );
       return;
     }
 

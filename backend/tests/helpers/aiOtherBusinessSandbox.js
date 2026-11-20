@@ -75,7 +75,7 @@ function createAiOtherBusinessSandbox() {
     production_task_id: 'INTEGER',
     reference_id: 'INTEGER',
     order_id: 'INTEGER',
-    ...columnTypes('reference_type source_task_ids status outbound_no'),
+    ...columnTypes('reference_type source_task_ids status outbound_no outbound_date'),
     ...auditFields,
   });
   schema('sales_outbound', { order_id: 'INTEGER', status: 'TEXT', ...auditFields });

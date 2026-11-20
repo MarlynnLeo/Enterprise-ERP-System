@@ -163,12 +163,12 @@ describe('BatchManagementService.reserveBatch FIFO connection', () => {
     expect(conn.execute).toHaveBeenNthCalledWith(
       1,
       expect.stringContaining('INSERT INTO inventory_reservations'),
-      [42, 1, 'B-1001', 10, 'sales_order', 999, 'SO-999', 'tester', '测试预留']
+      [999, 'SO-999', 42, 1, 10, 'tester', '测试预留 [批次:B-1001] (sales_order)', 42]
     );
     expect(conn.execute).toHaveBeenNthCalledWith(
       2,
       expect.stringContaining('INSERT INTO inventory_reservations'),
-      [42, 2, 'B-1002', 15, 'sales_order', 999, 'SO-999', 'tester', '测试预留']
+      [999, 'SO-999', 42, 2, 15, 'tester', '测试预留 [批次:B-1002] (sales_order)', 42]
     );
     expect(conn.commit).toHaveBeenCalled();
     spy.mockRestore();

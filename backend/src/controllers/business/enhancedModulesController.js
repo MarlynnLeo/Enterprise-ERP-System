@@ -764,13 +764,13 @@ function validateEcnBomValue(field, value, row) {
   const number = ecnNumber(value);
   if (field === 'quantity') {
     if (!Number.isFinite(number) || number <= 0) return `第${row}行BOM数量必须为有限正数`;
-    // bom_details.quantity 为 DECIMAL(10,2)，拒绝会被数据库舍入为0或截断的用量。
+    // bom_details.quantity 为 DECIMAL(12,4)，拒绝会被数据库舍入为0或截断的用量。
     if (
-      number < 0.01 ||
-      number > 99999999.99 ||
-      Math.abs(number * 100 - Math.round(number * 100)) > 0.000001
+      number < 0.0001 ||
+      number > 99999999.9999 ||
+      Math.abs(number * 10000 - Math.round(number * 10000)) > 0.000001
     ) {
-      return `第${row}行BOM数量须在0.01到99999999.99之间，最多两位小数`;
+      return `第${row}行BOM数量须在0.0001到99999999.9999之间，最多四位小数`;
     }
     return null;
   }

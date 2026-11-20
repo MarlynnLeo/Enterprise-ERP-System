@@ -207,17 +207,21 @@ afterAll(async () => {
       await expect(execution.update(connection, first.id, { status: 'completed' }, actor)).rejects.toMatchObject({ errorCode: 'PROCESS_MATERIAL_SCAN_REQUIRED' });
       const scan = await verification.verify({ taskId: fixture.taskId, processId: first.id, scannedBarcode: `${prefix}-material` }, 1, connection);
       expect(scan.result).toBe('pass');
+      await expect(execution.update(connection, first.id, { status: 'completed' }, actor)).rejects.toMatchObject({ errorCode: 'PROCESS_REPORT_REQUIRED' });
+      await labor.ensureTaskReport(connection, fixture.taskId, { scoped: true, processId: first.id, processName: first.process_name, quantity: 4 });
       await execution.update(connection, first.id, { status: 'completed' }, actor);
       await execution.update(connection, second.id, { status: 'in_progress' }, actor);
+      await labor.ensureTaskReport(connection, fixture.taskId, { scoped: true, processId: second.id, processName: second.process_name, quantity: 4 });
       const done = await execution.update(connection, second.id, { status: 'completed' }, actor);
       expect(done.allStepsCompleted).toBe(true);
       expect(done.warnings).toHaveLength(1);
-      const [[report]] = await connection.query('SELECT id, work_hours, report_quantity FROM production_reports WHERE task_id = ?', [fixture.taskId]);
-      expect(Number(report.work_hours)).toBe(1.2);
-      expect(Number(report.report_quantity)).toBe(4);
+      const [[reportSummary]] = await connection.query('SELECT COUNT(*) AS n, ROUND(SUM(work_hours), 4) AS work_hours, MAX(report_quantity) AS report_quantity FROM production_reports WHERE task_id = ?', [fixture.taskId]);
+      expect(Number(reportSummary.work_hours)).toBe(1.2);
+      expect(Number(reportSummary.report_quantity)).toBe(4);
+      expect(Number(reportSummary.n)).toBe(2);
       await labor.ensureTaskReport(connection, fixture.taskId);
       const [[reportCount]] = await connection.query('SELECT COUNT(*) n FROM production_reports WHERE task_id = ?', [fixture.taskId]);
-      expect(Number(reportCount.n)).toBe(1);
+      expect(Number(reportCount.n)).toBe(2);
 
       const passInspection = async inspection => {
         const [items] = await connection.query('SELECT * FROM quality_inspection_items WHERE inspection_id = ?', [inspection.id]);

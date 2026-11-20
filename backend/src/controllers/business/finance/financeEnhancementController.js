@@ -9,6 +9,7 @@ const { ResponseHandler } = require('../../../utils/responseHandler');
 const { logger } = require('../../../utils/logger');
 
 const ManualVoucherService = require('../../../services/finance/ManualVoucherService');
+const FinanceIntegrationService = require('../../../services/external/FinanceIntegrationService');
 const PeriodEndService = require('../../../services/business/PeriodEndService');
 const MonthEndAccrualService = require('../../../services/finance/MonthEndAccrualService');
 const CostAccountingService = require('../../../services/business/CostAccountingService');
@@ -339,6 +340,26 @@ class FinanceEnhancementController {
       );
     } catch (error) {
       return respondServiceError(res, error, '生成应付发票失败');
+    }
+  }
+
+  /** 主路径：委外入库 → 委外加工费应付发票（冲销暂估） */
+  static async generateAPInvoiceFromOutsourcedReceipt(req, res) {
+    try {
+      const receiptId = safeParseId(req.params.receiptId);
+      const result = await FinanceIntegrationService.generateAPInvoiceFromOutsourcedReceipt(
+        { id: receiptId },
+        req.user?.id,
+        { force: true }
+      );
+      return respondGenerateResult(
+        res,
+        result,
+        '委外应付发票与会计凭证生成成功',
+        result?.message || '该委外入库单已生成应付发票'
+      );
+    } catch (error) {
+      return respondServiceError(res, error, '生成委外应付发票失败');
     }
   }
 

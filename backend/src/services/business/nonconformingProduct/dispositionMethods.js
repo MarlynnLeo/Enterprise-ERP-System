@@ -277,7 +277,7 @@ module.exports = {
                     END,
                     actual_date = COALESCE(actual_date, CURDATE()),
                     inspector_id = COALESCE(inspector_id, ?),
-                    notes = CONCAT(COALESCE(notes, ''), ?),
+                    note = CONCAT(COALESCE(note, ''), ?),
                     updated_at = NOW()
               WHERE id = ?`,
             [inspectorActorId || null, releaseNote, ncp.inspection_id]

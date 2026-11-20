@@ -412,18 +412,23 @@ const consistencyRules = [
                  location_id,
                  batch_key,
                  SUM(COALESCE(quantity, 0)) AS ledger_quantity,
-                 SUM(CASE
-                   WHEN COALESCE(quantity, 0) < 0 THEN -ABS(COALESCE(total_value, 0))
-                   ELSE ABS(COALESCE(total_value, 0))
-                 END) AS ledger_value
+                 SUM(signed_total_value) AS ledger_value
           FROM (
-            SELECT material_id,
-                   location_id,
-                   COALESCE(NULLIF(batch_number, ''), '') COLLATE utf8mb4_unicode_ci AS batch_key,
-                   quantity,
-                   total_value
-            FROM inventory_ledger
-            WHERE material_id IS NOT NULL AND location_id IS NOT NULL
+            SELECT il.material_id,
+                   il.location_id,
+                   COALESCE(NULLIF(il.batch_number, ''), '') COLLATE utf8mb4_unicode_ci AS batch_key,
+                   il.quantity,
+                   CASE
+                     WHEN COALESCE(il.quantity, 0) < 0 THEN -ABS(COALESCE(il.total_value, 0))
+                     ELSE ABS(COALESCE(il.total_value, 0))
+                   END + COALESCE(va.value_delta, 0) AS signed_total_value
+            FROM inventory_ledger il
+            LEFT JOIN (
+              SELECT ledger_id, SUM(value_delta) AS value_delta
+                FROM inventory_valuation_adjustments
+               GROUP BY ledger_id
+            ) va ON va.ledger_id = il.id
+            WHERE il.material_id IS NOT NULL AND il.location_id IS NOT NULL
           ) ledger_source
           GROUP BY material_id, location_id, batch_key
         ) l
@@ -443,18 +448,23 @@ const consistencyRules = [
                  location_id,
                  batch_key,
                  SUM(COALESCE(quantity, 0)) AS ledger_quantity,
-                 SUM(CASE
-                   WHEN COALESCE(quantity, 0) < 0 THEN -ABS(COALESCE(total_value, 0))
-                   ELSE ABS(COALESCE(total_value, 0))
-                 END) AS ledger_value
+                 SUM(signed_total_value) AS ledger_value
           FROM (
-            SELECT material_id,
-                   location_id,
-                   COALESCE(NULLIF(batch_number, ''), '') COLLATE utf8mb4_unicode_ci AS batch_key,
-                   quantity,
-                   total_value
-            FROM inventory_ledger
-            WHERE material_id IS NOT NULL AND location_id IS NOT NULL
+            SELECT il.material_id,
+                   il.location_id,
+                   COALESCE(NULLIF(il.batch_number, ''), '') COLLATE utf8mb4_unicode_ci AS batch_key,
+                   il.quantity,
+                   CASE
+                     WHEN COALESCE(il.quantity, 0) < 0 THEN -ABS(COALESCE(il.total_value, 0))
+                     ELSE ABS(COALESCE(il.total_value, 0))
+                   END + COALESCE(va.value_delta, 0) AS signed_total_value
+            FROM inventory_ledger il
+            LEFT JOIN (
+              SELECT ledger_id, SUM(value_delta) AS value_delta
+                FROM inventory_valuation_adjustments
+               GROUP BY ledger_id
+            ) va ON va.ledger_id = il.id
+            WHERE il.material_id IS NOT NULL AND il.location_id IS NOT NULL
           ) ledger_source
           GROUP BY material_id, location_id, batch_key
         ) l
@@ -575,14 +585,18 @@ const consistencyRules = [
     id: 'production.reports_not_over_task_quantity',
     severity: 'high',
     closure: 'planToProduce',
-    description: 'Production report quantities must not exceed task quantity.',
+    description: 'Production report quantities per process (or task) must not exceed planned quantity.',
     sql: `
-      SELECT t.id AS task_id, t.quantity, COALESCE(SUM(r.completed_quantity), 0) AS reported_quantity
+      SELECT t.id AS task_id,
+             r.process_id,
+             COALESCE(pp.quantity, t.quantity) AS quantity,
+             COALESCE(SUM(r.completed_quantity), 0) AS reported_quantity
       FROM production_tasks t
-      LEFT JOIN production_reports r ON r.task_id = t.id
+      JOIN production_reports r ON r.task_id = t.id
+      LEFT JOIN production_processes pp ON pp.id = r.process_id
       WHERE t.deleted_at IS NULL
-      GROUP BY t.id, t.quantity
-      HAVING reported_quantity - COALESCE(t.quantity, 0) > 0.000001
+      GROUP BY t.id, r.process_id, pp.quantity, t.quantity
+      HAVING reported_quantity - COALESCE(pp.quantity, t.quantity, 0) > 0.000001
     `,
   },
   {

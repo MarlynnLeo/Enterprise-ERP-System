@@ -56,6 +56,12 @@ export const hrApi = {
   batchConfirmSalary(period) {
     return api.post('/hr/salary/batch-confirm', { period })
   },
+  paySalary(id, data = {}) {
+    return api.put(`/hr/salary/${id}/pay`, data)
+  },
+  batchPaySalary(period, data = {}) {
+    return api.post('/hr/salary/batch-pay', { period, ...data })
+  },
   exportSalary(period) {
     return api.get('/hr/salary/export', { params: { period }, responseType: 'blob' })
   }

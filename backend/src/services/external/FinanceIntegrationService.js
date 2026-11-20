@@ -1239,7 +1239,7 @@ class FinanceIntegrationService {
                 m.name as material_name, m.code as material_code, m.specs as specs, u.name AS unit_name
          FROM sales_order_items soi
          LEFT JOIN materials m ON soi.material_id = m.id
-         LEFT JOIN units u ON u.id = soi.unit_id
+         LEFT JOIN units u ON u.id = m.unit_id
          WHERE soi.order_id = ?`,
         [salesOrder.id]
       );
@@ -3394,6 +3394,243 @@ class FinanceIntegrationService {
       if (shouldManageTransaction) {
         connection.release();
       }
+    }
+  }
+
+  /**
+   * 从委外加工入库单生成应付发票（闭环：冲销委外加工费 GR/IR 暂估，挂供应商应付账款子账）
+   * 借：应付暂估 (GR_IR) / 贷：应付账款 (ACCOUNTS_PAYABLE, supplier_id)
+   */
+  static async generateAPInvoiceFromOutsourcedReceipt(
+    outsourcedReceipt,
+    userId = null,
+    options = {}
+  ) {
+    const autoGenerate =
+      options.force === true || (await SystemConfigService.get('auto_generate_ap_invoice', false));
+    if (!autoGenerate) {
+      return {
+        skipped: true,
+        message: '自动生成应付发票已关闭，请手工生成委外加工应付发票',
+      };
+    }
+
+    const isExternalConn = !!options.connection;
+    const connection = options.connection || (await db.pool.getConnection());
+    try {
+      if (!isExternalConn) await connection.beginTransaction();
+
+      const receiptId = Number(outsourcedReceipt?.id || outsourcedReceipt?.receipt_id || 0);
+      if (!Number.isInteger(receiptId) || receiptId <= 0) {
+        throw new Error('无效的委外入库单ID');
+      }
+
+      const [receiptRows] = await connection.execute(
+        `SELECT opr.id, opr.receipt_no, opr.processing_id, opr.processing_no,
+                COALESCE(opr.supplier_id, op.supplier_id) AS supplier_id,
+                COALESCE(opr.supplier_name, op.supplier_name) AS supplier_name,
+                opr.receipt_date, opr.operator, opr.status
+           FROM outsourced_processing_receipts opr
+           LEFT JOIN outsourced_processings op ON op.id = opr.processing_id
+          WHERE opr.id = ?
+          FOR UPDATE`,
+        [receiptId]
+      );
+      const receipt = receiptRows[0];
+      if (!receipt || String(receipt.status || '').trim() === 'cancelled') {
+        throw new Error('委外入库单不存在或已取消');
+      }
+      if (!['confirmed', 'completed'].includes(String(receipt.status || '').trim())) {
+        throw new Error(`委外入库单 ${receipt.receipt_no} 尚未确认入库，不能生成应付发票`);
+      }
+      if (!receipt.supplier_id) {
+        throw new Error(`委外入库单 ${receipt.receipt_no} 缺少有效供应商(委外商)，不能生成应付发票`);
+      }
+
+      await this.requireApprovedInventoryPosting(
+        connection,
+        'outsourced_processing_receipt',
+        receipt.receipt_no,
+        receipt.id
+      );
+
+      const [receiptItems] = await connection.execute(
+        `SELECT opri.id, opri.product_id, opri.product_code, opri.product_name,
+                opri.unit, opri.unit_id, opri.actual_quantity, opri.unit_price
+           FROM outsourced_processing_receipt_items opri
+          WHERE opri.receipt_id = ?`,
+        [receipt.id]
+      );
+      if (!receiptItems.length) {
+        throw new Error(`委外入库单 ${receipt.receipt_no} 没有成品明细，不能生成应付发票`);
+      }
+
+      const costAllocation = await this.getOutsourcedReceiptCostAllocation(
+        connection,
+        receipt,
+        receiptItems
+      );
+      const subtotalAmount = roundMoney(costAllocation.processingFee || 0);
+      if (!(subtotalAmount > 0)) {
+        if (!isExternalConn) await connection.commit();
+        return {
+          skipped: true,
+          amount: 0,
+          message: `委外入库单 ${receipt.receipt_no} 加工费为0，无需生成应付发票`,
+        };
+      }
+
+      const existingInvoice = await this.findExistingInvoiceBySource(
+        connection,
+        'ap_invoices',
+        DocType.OUTSOURCED_RECEIPT,
+        receipt.id
+      );
+      if (existingInvoice) {
+        this.assertMoneyMatches(existingInvoice.total_amount, subtotalAmount, '委外应付发票');
+        await DocumentLinkService.tryAutoLink(
+          DocType.OUTSOURCED_RECEIPT,
+          receipt.id,
+          receipt.receipt_no,
+          DocType.AP_INVOICE,
+          existingInvoice.id,
+          existingInvoice.invoice_number,
+          userId || null,
+          connection
+        );
+        await connection
+          .execute(
+            "UPDATE outsourced_processing_receipts SET invoice_status = 'invoiced', updated_at = NOW() WHERE id = ?",
+            [receipt.id]
+          )
+          .catch(() => {});
+        if (!isExternalConn) await connection.commit();
+        return {
+          skipped: true,
+          invoiceId: existingInvoice.id,
+          invoiceNumber: existingInvoice.invoice_number,
+          amount: existingInvoice.total_amount,
+          message: '委外应付发票已存在',
+        };
+      }
+
+      await this.releaseStaleInactiveSource(
+        connection,
+        'ap_invoices',
+        DocType.OUTSOURCED_RECEIPT,
+        receipt.id
+      );
+
+      const accountIds = await this.resolveAccountIds(['ACCOUNTS_PAYABLE', 'GR_IR']);
+      await this.loadConfigurations();
+      const invoiceNumber = await this.generateInvoiceNumber('AP', connection);
+      const invoiceDateStr = toLocalDateString(
+        options.invoiceDate || receipt.receipt_date || currentDateString()
+      );
+      const currentPeriod = await this.getCurrentPeriod(connection, invoiceDateStr);
+      const createdBy = await resolveActorUserId(
+        connection,
+        userId,
+        receipt.operator,
+        financeConfig.get('system.defaultCreator', null)
+      );
+      const paymentTermDays = await this.resolvePartyPaymentTermDays(connection, {
+        supplierId: receipt.supplier_id,
+      });
+      const dueDateStr = addDaysToDateString(invoiceDateStr, paymentTermDays);
+
+      const invoiceItems = receiptItems
+        .map((item) => {
+          const qty = parseFloat(item.actual_quantity) || 0;
+          const unitPrice = parseFloat(item.unit_price) || 0;
+          const amount = roundMoney(qty * unitPrice);
+          return {
+            material_id: item.product_id || null,
+            material_name: item.product_name || item.product_code || '委外加工成品',
+            description: `委外加工费 - ${item.product_name || item.product_code || receipt.receipt_no}`,
+            quantity: qty,
+            unit_name: item.unit || null,
+            price: unitPrice,
+            unit_price: unitPrice,
+            amount,
+          };
+        })
+        .filter((item) => item.amount > 0);
+
+      const invoiceData = {
+        invoice_number: invoiceNumber,
+        supplier_id: receipt.supplier_id,
+        invoice_date: invoiceDateStr,
+        due_date: dueDateStr,
+        total_amount: subtotalAmount,
+        amount_excluding_tax: subtotalAmount,
+        subtotal: subtotalAmount,
+        tax_amount: 0,
+        tax_rate: 0,
+        currency_code: 'CNY',
+        exchange_rate: 1.0,
+        status: '已确认',
+        terms: this.formatPaymentTermsText(paymentTermDays),
+        notes: `由委外入库单 ${receipt.receipt_no} 生成委外加工费应付发票`,
+        source_type: DocType.OUTSOURCED_RECEIPT,
+        source_id: receipt.id,
+        supplier_name: receipt.supplier_name || null,
+        created_by: createdBy,
+        skip_gl_entry: options.skipGlEntry === true,
+        gl_entry: {
+          period_id: currentPeriod?.id ?? null,
+          payable_account_id: accountIds.ACCOUNTS_PAYABLE,
+          purchase_cost_account_id: accountIds.GR_IR,
+          created_by: createdBy,
+        },
+        items:
+          invoiceItems.length > 0
+            ? invoiceItems
+            : [
+                {
+                  material_id: null,
+                  material_name: `委外加工费(${receipt.receipt_no})`,
+                  description: `委外加工费 - ${receipt.receipt_no}`,
+                  quantity: 1,
+                  unit_name: '批',
+                  price: subtotalAmount,
+                  unit_price: subtotalAmount,
+                  amount: subtotalAmount,
+                },
+              ],
+      };
+
+      const invoiceId = await apModel.createInvoice(invoiceData, connection);
+      await DocumentLinkService.tryAutoLink(
+        DocType.OUTSOURCED_RECEIPT,
+        receipt.id,
+        receipt.receipt_no,
+        DocType.AP_INVOICE,
+        invoiceId,
+        invoiceNumber,
+        createdBy,
+        connection
+      );
+      await connection
+        .execute(
+          "UPDATE outsourced_processing_receipts SET invoice_status = 'invoiced', updated_at = NOW() WHERE id = ?",
+          [receipt.id]
+        )
+        .catch(() => {});
+
+      if (!isExternalConn) await connection.commit();
+      return {
+        invoiceId,
+        invoiceNumber,
+        amount: subtotalAmount,
+        currencyCode: 'CNY',
+        exchangeRate: 1,
+      };
+    } catch (error) {
+      if (!isExternalConn) await connection.rollback();
+      throw error;
+    } finally {
+      if (!isExternalConn) connection.release();
     }
   }
 }

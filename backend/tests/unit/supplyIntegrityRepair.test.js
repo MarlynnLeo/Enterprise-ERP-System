@@ -339,8 +339,8 @@ function ecnFixture(items = [change()], options = {}) {
 }
 
 describe('SC-02 ECN BOM validation', () => {
-  test.each([-5, 0, '0', 'NaN', 'Infinity', '2parts', null, '', ' ', true, [], {}, 0.0001, 1e12, 1.234])(
-    'rejects non-positive/non-numeric quantity %j and keeps approved BOM untouched', async (value) => {
+  test.each([-5, 0, '0', 'NaN', 'Infinity', '2parts', null, '', ' ', true, [], {}, 0.00001, 1e12, 1.23456])(
+    'rejects non-positive/non-numeric or >4-decimal quantity %j and keeps approved BOM untouched', async (value) => {
       const fixture = ecnFixture([change('quantity', value)]);
       expect((await fixture.implement()).status).toBe(400);
       expect(fixture.state.order.status).toBe('approved');
@@ -349,6 +349,12 @@ describe('SC-02 ECN BOM validation', () => {
       expect(fixture.events).not.toContain('commit');
     }
   );
+
+  test('accepts 4-decimal BOM quantity matching DECIMAL(12,4) schema', async () => {
+    const fixture = ecnFixture([change('quantity', 0.0025)]);
+    expect((await fixture.implement()).status).toBe(200);
+    expect(fixture.state.details[0].quantity).toBe(0.0025);
+  });
 
   test.each([['unit_id', 0], ['unit_id', 1.2], ['unit_id', 99], ['level', 0], ['level', 1.5], ['level', 2], ['parent_id', -1], ['parent_id', 101], ['parent_id', 201], ['remark', {}]])(
     'rejects invalid type or reference %s=%j', async (field, value) => {

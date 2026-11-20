@@ -58,10 +58,12 @@ describe('workspace theme persistence', () => {
     }));
   });
 
-  test('retains dormant definitions but disables all other presets', () => {
+  test('retains dormant definitions and enables only curated presets', () => {
     expect(THEME_PRESETS.premium.primaryColor).toBe('#E4E4E7');
-    expect(ENABLED_THEME_PRESET_IDS).toEqual(['workspace']);
-    for (const preset of Object.keys(THEME_PRESETS)) expect(isThemePreset(preset)).toBe(preset === 'workspace');
+    expect(ENABLED_THEME_PRESET_IDS).toEqual(['workspace', 'kacon', 'dark']);
+    for (const preset of Object.keys(THEME_PRESETS)) {
+      expect(isThemePreset(preset)).toBe(ENABLED_THEME_PRESET_IDS.includes(preset));
+    }
     expect(normalizeThemeSettings({ preset: 'premium', primaryColor: '#FFFFFF', fontSize: 14 })).toEqual({
       preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 14,
     });
@@ -84,11 +86,19 @@ describe('workspace theme persistence', () => {
     expect(validateThemeSettings([])).toHaveProperty('themeSettings');
   });
 
-  test.each(Object.keys(THEME_PRESETS))('old preset %s cannot be written through the API', async preset => {
+  test.each(Object.keys(THEME_PRESETS))('preset %s persists only when enabled or falls back to workspace', async preset => {
     const response = createResponse();
     await saveUserTheme({ user: { id: 7 }, body: { preset, theme: 'dark', primaryColor: '#000000', fontSize: 18 } }, response);
     const saved = ThemeService.saveUserThemeSettings.mock.calls.at(-1)[1];
-    expect(JSON.parse(saved)).toEqual({ preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 18 });
+    const expectedPreset = ENABLED_THEME_PRESET_IDS.includes(preset)
+      ? THEME_PRESETS[preset]
+      : THEME_PRESETS.workspace;
+    expect(JSON.parse(saved)).toEqual({
+      preset: expectedPreset.id,
+      theme: expectedPreset.mode,
+      primaryColor: expectedPreset.primaryColor,
+      fontSize: 18,
+    });
   });
 
   test('legacy stored choices and out-of-range sizes normalize on read', async () => {

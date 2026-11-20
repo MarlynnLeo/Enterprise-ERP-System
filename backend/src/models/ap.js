@@ -187,15 +187,31 @@ const resolvePurchaseInvoiceAccounts = async (connection, invoice) => {
   }
 
   await accountingConfig.loadFromDatabase(db);
-  // 专业默认：借 GR/IR（暂估应付），与入库集成路径一致；无 GR/IR 再回退采购成本
+  // 仅关联入库/委外入库单的应付发票默认借 GR/IR（冲销入库暂估）；
+  // 手工直录或无入库暂估来源的应付发票默认借采购成本，避免污染 220201 暂估余额。
+  const normalizedSourceType = String(invoice.source_type || '').trim();
+  const isReceiptBacked = [
+    'purchase_receipt',
+    'inbound',
+    'outsourced_processing_receipt',
+    'outsourced_receipt',
+  ].includes(normalizedSourceType);
   let debitAccountId;
-  try {
-    debitAccountId = await getAccountIdByCode(
-      connection,
-      accountingConfig.getAccountCode('GR_IR'),
-      'GR/IR暂估'
-    );
-  } catch {
+  if (isReceiptBacked) {
+    try {
+      debitAccountId = await getAccountIdByCode(
+        connection,
+        accountingConfig.getAccountCode('GR_IR'),
+        'GR/IR暂估'
+      );
+    } catch {
+      debitAccountId = await getAccountIdByCode(
+        connection,
+        accountingConfig.getAccountCode('PURCHASE_COST'),
+        '采购成本'
+      );
+    }
+  } else {
     debitAccountId = await getAccountIdByCode(
       connection,
       accountingConfig.getAccountCode('PURCHASE_COST'),

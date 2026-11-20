@@ -103,6 +103,18 @@ router.post(
   requirePermission('finance:salary:approve'),
   hrController.batchConfirmSalary
 );
+router.put(
+  '/salary/:id/pay',
+  authenticateToken,
+  requirePermission('finance:salary:approve'),
+  hrController.paySalary
+);
+router.post(
+  '/salary/batch-pay',
+  authenticateToken,
+  requirePermission('finance:salary:approve'),
+  hrController.batchPaySalary
+);
 router.get(
   '/salary/export',
   authenticateToken,

@@ -739,6 +739,200 @@ class SalaryService {
       connection.release();
     }
   }
+
+  /**
+   * 发放已确认的工资单并生成付款凭证（闭环：借 2211 应付职工薪酬 / 贷 1002 银行存款）
+   */
+  static async paySalary(salaryId, options = {}, externalConnection = null) {
+    const ownsTransaction = !externalConnection;
+    const connection = externalConnection || (await pool.getConnection());
+    try {
+      if (ownsTransaction) await connection.beginTransaction();
+
+      const [rows] = await connection.execute(
+        `SELECT s.*, e.name AS employee_name, e.employee_no, e.department_id AS employee_department_id
+         FROM hr_salary_records s
+         LEFT JOIN hr_employees e ON e.id = s.employee_id
+         WHERE s.id = ?
+         FOR UPDATE`,
+        [salaryId]
+      );
+      if (rows.length === 0) {
+        throw new Error('工资单不存在');
+      }
+      const salary = rows[0];
+      if (salary.status === 'paid') {
+        if (ownsTransaction) await connection.commit();
+        return {
+          salaryId: Number(salaryId),
+          status: 'paid',
+          skipped: true,
+          paymentGlEntryId: salary.payment_gl_entry_id || null,
+          message: '工资单已完成发放',
+        };
+      }
+      if (salary.status !== 'approved') {
+        throw new Error('仅已确认（approved）状态的工资单允许执行发放');
+      }
+
+      const payerId = await resolveActorUserId(connection, options.userId || null);
+      if (!payerId) {
+        throw new Error('缺少有效的薪资发放经办人');
+      }
+
+      const netPay = Number(salary.net_salary);
+      if (!Number.isFinite(netPay) || netPay <= 0) {
+        throw new Error('实发工资必须大于0，不能生成薪资发放凭证');
+      }
+
+      const bankAccountId =
+        options.bankAccountId != null && options.bankAccountId !== ''
+          ? Number(options.bankAccountId)
+          : null;
+      if (bankAccountId !== null) {
+        if (!Number.isInteger(bankAccountId) || bankAccountId <= 0) {
+          throw new Error('无效的银行账户ID');
+        }
+        const [bankRows] = await connection.execute(
+          'SELECT id, account_name, is_active FROM bank_accounts WHERE id = ? LIMIT 1',
+          [bankAccountId]
+        );
+        if (!bankRows.length || Number(bankRows[0].is_active) === 0) {
+          throw new Error('所选付款银行账户不存在或已停用');
+        }
+      }
+
+      const FinanceIntegrationService = require('../../external/FinanceIntegrationService');
+      const financeModel = require('../../../models/finance');
+      const { currentDateString } = require('../../../utils/dateUtils');
+
+      const docNumber = `SALPAY-${salary.id}`;
+      const [existing] = await connection.execute(
+        `SELECT id, entry_number FROM gl_entries
+          WHERE document_number = ? AND COALESCE(is_reversed, 0) = 0
+          LIMIT 1 FOR UPDATE`,
+        [docNumber]
+      );
+
+      let paymentGlEntryId = existing[0]?.id || null;
+      if (!paymentGlEntryId) {
+        const accountIds = await FinanceIntegrationService.resolveAccountIds([
+          'EMPLOYEE_PAYABLE',
+          'BANK_DEPOSIT',
+        ]);
+        const paymentDate =
+          options.paymentDate && /^\d{4}-\d{2}-\d{2}$/.test(String(options.paymentDate).trim())
+            ? String(options.paymentDate).trim()
+            : currentDateString();
+
+        const GLService = require('../../finance/GLService');
+        let resolvedPeriodId = null;
+        try {
+          resolvedPeriodId = await GLService.getPeriodIdByDate(paymentDate);
+        } catch (periodError) {
+          if (/(已结账|已关闭|已锁定|年度结转|closed|locked)/i.test(periodError?.message || '')) {
+            throw periodError;
+          }
+          resolvedPeriodId = null;
+        }
+
+        const remarkSuffix = options.remark ? `（${String(options.remark).trim()}）` : '';
+        const entryData = {
+          period_id: resolvedPeriodId,
+          entry_date: paymentDate,
+          posting_date: paymentDate,
+          document_type: 'payment',
+          document_number: docNumber,
+          transaction_type: 'salary_payment',
+          transaction_id: salary.id,
+          description: `工资发放 ${salary.period || ''} ${salary.employee_name || salary.employee_id}${remarkSuffix}`,
+          created_by: payerId,
+          is_posted: 1,
+          status: 'posted',
+        };
+        const entryItems = [
+          {
+            account_id: accountIds.EMPLOYEE_PAYABLE,
+            debit_amount: netPay,
+            credit_amount: 0,
+            employee_id: salary.employee_id,
+            employee_source: 'hr',
+            department_id: salary.employee_department_id || null,
+            description: `发放应付职工薪酬-${salary.employee_name || salary.employee_id}`,
+          },
+          {
+            account_id: accountIds.BANK_DEPOSIT,
+            debit_amount: 0,
+            credit_amount: netPay,
+            employee_id: salary.employee_id,
+            employee_source: 'hr',
+            department_id: salary.employee_department_id || null,
+            description: `银行代发工资-${salary.employee_name || salary.employee_id}`,
+          },
+        ];
+
+        paymentGlEntryId = await financeModel.createEntry(entryData, entryItems, connection);
+      }
+
+      await connection.execute(
+        `UPDATE hr_salary_records
+            SET status = 'paid',
+                payment_gl_entry_id = ?,
+                paid_by = ?,
+                paid_at = NOW(),
+                bank_account_id = ?,
+                updated_at = NOW()
+          WHERE id = ? AND status = 'approved'`,
+        [paymentGlEntryId, payerId, bankAccountId, salaryId]
+      );
+
+      if (ownsTransaction) await connection.commit();
+      if (ownsTransaction) {
+        logger.info(`[薪酬] 工资单 ${salaryId} 已发放并生成付款凭证 entryId=${paymentGlEntryId}`);
+      }
+      return {
+        salaryId: Number(salaryId),
+        status: 'paid',
+        paymentGlEntryId,
+        documentNumber: docNumber,
+        amount: netPay,
+      };
+    } catch (error) {
+      if (ownsTransaction) await connection.rollback();
+      throw error;
+    } finally {
+      if (ownsTransaction) connection.release();
+    }
+  }
+
+  /**
+   * 批量发放当期所有已确认（approved）工资单
+   */
+  static async batchPaySalaries(period, options = {}) {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [approvedRows] = await connection.execute(
+        "SELECT id FROM hr_salary_records WHERE period = ? AND status = 'approved' ORDER BY id FOR UPDATE",
+        [period]
+      );
+      const results = [];
+      for (const row of approvedRows) {
+        results.push(await this.paySalary(row.id, options, connection));
+      }
+      await connection.commit();
+      return {
+        count: results.length,
+        salaryIds: approvedRows.map((row) => row.id),
+        results,
+      };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
 }
 
 module.exports = SalaryService;

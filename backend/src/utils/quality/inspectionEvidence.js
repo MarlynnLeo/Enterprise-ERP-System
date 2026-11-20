@@ -12,14 +12,33 @@ const decimalOrNull = (value) => {
   return number;
 };
 
-function fixedMeasurements(item) {
+const QUALITATIVE_SYMBOL_RE = /^[√✓×✗]$/;
+
+function hasExplicitQualitativeMetadata(item = {}) {
+  if (!item || typeof item !== 'object') return false;
+  const standardText = [
+    item.standard,
+    item.criteria,
+    item.requirement,
+    item.inspectionStandard,
+    item.inspection_standard,
+  ].some((v) => v != null && String(v).trim() !== '');
+  const itemType = String(item.type ?? item.itemType ?? item.item_type ?? '').trim();
+  return standardText || Boolean(itemType);
+}
+
+function fixedMeasurements(item = {}) {
   const { isNumericInspectionItem } = require('./inspectionMeasurement');
-  if (!isNumericInspectionItem(item)) {
+  if (hasExplicitQualitativeMetadata(item) && !isNumericInspectionItem(item)) {
     return [null, null, null, null, null, null];
   }
-  return Array.from({ length: 6 }, (_, index) =>
-    decimalOrNull(item[`measure_${index + 1}`] ?? item[`measure${index + 1}`])
-  );
+  return Array.from({ length: 6 }, (_, index) => {
+    const raw = item[`measure_${index + 1}`] ?? item[`measure${index + 1}`];
+    if (typeof raw === 'string' && QUALITATIVE_SYMBOL_RE.test(raw.trim())) {
+      return null;
+    }
+    return decimalOrNull(raw);
+  });
 }
 
 function parseActualSummaryNumbers(actual) {
@@ -53,7 +72,7 @@ function assertMeasurementVerdict(item, fail) {
     ),
   ].filter((value) => value != null);
   const actual = item.actual_value ?? item.actualValue;
-  if (values.length === 0 && actual != null && String(actual).trim() !== '') {
+  if (actual != null && String(actual).trim() !== '') {
     values.push(...parseActualSummaryNumbers(actual));
   }
   if (!values.length) {
