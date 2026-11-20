@@ -103,4 +103,16 @@ describe('material shortage source quantities', () => {
     await vm.confirmSubmitRequisition()
     expect(mocks.create).toHaveBeenCalledTimes(2)
   })
+
+  test('normalizes decimal shortages without floating-point tails before requisition submission', async () => {
+    const vm = await open()
+    vm.selectedShortages = [
+      shortage(1, 9390.6 - 6501),
+      shortage(2, 0.083333)
+    ]
+    vm.handleBatchCreateRequisition()
+    expect(vm.confirmMaterialList.map(row => row.editQuantity)).toEqual([2889.6, 0.09])
+    await vm.confirmSubmitRequisition()
+    expect(mocks.create.mock.calls.map(([payload]) => payload.materials[0].quantity)).toEqual([2889.6, 0.09])
+  })
 })

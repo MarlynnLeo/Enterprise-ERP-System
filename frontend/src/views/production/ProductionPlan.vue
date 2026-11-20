@@ -22,7 +22,12 @@ import { loadDepartmentOptions } from '@/utils/optionLoaders'
 import { useAuthStore } from '@/stores/auth'
 import { bomApi } from '@/api/bom'
 import { Download, Plus } from '@element-plus/icons-vue'
-import { parseQuantity, formatQuantity } from '@/utils/helpers/quantity'
+import {
+  parseQuantity,
+  formatQuantity,
+  compareQuantities,
+  calculatePurchaseRequestQuantity
+} from '@/utils/helpers/quantity'
 import { SEARCH_CONFIG, searchMaterials, mapMaterialData } from '@/utils/searchConfig'
 import { parseDataObject, parseListData } from '@/utils/responseParser'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -858,7 +863,7 @@ const viewPlanDetail = async (row) => {
           const stockQty = material.stockQuantity || 0;
           return {
             ...formatMaterialForDisplay(material),
-            stockStatus: stockQty >= reqQty ? 'sufficient' : 'shortage'
+            stockStatus: compareQuantities(stockQty, reqQty, '>=') ? 'sufficient' : 'shortage'
           };
         });
       } else {
@@ -874,7 +879,7 @@ const viewPlanDetail = async (row) => {
                 ...formatMaterialForDisplay(material),
                 substitutionInfo: material.substitutionInfo,
                 availableQuantity: material.availableQuantity,
-                stockStatus: stockQty >= reqQty ? 'sufficient' : 'shortage'
+                stockStatus: compareQuantities(stockQty, reqQty, '>=') ? 'sufficient' : 'shortage'
               };
             });
           }
@@ -887,7 +892,7 @@ const viewPlanDetail = async (row) => {
             const stockQty = material.stockQuantity || 0;
             return {
               ...formatMaterialForDisplay(material),
-              stockStatus: stockQty >= reqQty ? 'sufficient' : 'shortage'
+              stockStatus: compareQuantities(stockQty, reqQty, '>=') ? 'sufficient' : 'shortage'
             };
           });
         }
@@ -1392,8 +1397,8 @@ const createPurchaseRequestForMaterial = async (material, context) => {
   const specification = getSpecification(material);
   const unit = material.unitName || material.unit || '';
   const unitId = material.unitId || null;
-  const stockQty = parseQuantity(material.stockQuantity || 0);
-  const requiredQty = parseQuantity(material.requiredQuantity || material.shortage || 0);
+  const stockQty = parseQuantity(material.stockQuantity || 0) ?? 0;
+  const requiredQty = parseQuantity(material.requiredQuantity || material.shortage || 0) ?? 0;
   if (getMaterialRequestStatus(material)) {
     ElMessage.warning(`物料 [${materialCode}] ${materialName} 已申请采购，请勿重复操作`);
     return;
@@ -1407,7 +1412,7 @@ const createPurchaseRequestForMaterial = async (material, context) => {
       // 使用统一解析方式获取物料数据
       const materialData = parseDataObject(materialDetailResponse, { enableLog: false });
       if (materialData && typeof materialData.minStock !== 'undefined') {
-        minStock = parseQuantity(materialData.minStock);
+        minStock = parseQuantity(materialData.minStock) ?? 0;
       } else {
       }
     } catch (detailError) {
@@ -1420,13 +1425,11 @@ const createPurchaseRequestForMaterial = async (material, context) => {
     // 计算需要采购的数量：
     // 1. 首先满足生产需求的不足量
     // 2. 如果库存低于最小库存，补充到最小库存
-    let needQty = requiredQty - stockQty > 0 ? requiredQty - stockQty : 0;
-
-    // 如果当前库存量加上已确定的采购量仍然低于最小库存，增加采购量
-    if ((stockQty + needQty) < minStock) {
-      const additionalQty = minStock - (stockQty + needQty);
-      needQty += additionalQty;
-      }
+    const needQty = calculatePurchaseRequestQuantity({
+      requiredQty,
+      stockQty,
+      minStock
+    });
 
     // 如果没有需要采购的数量，给出提示
     if (needQty <= 0) {
@@ -1522,9 +1525,9 @@ const getMaterialRequestStatus = (material) => {
 // 判断是否应该显示采购按钮
 const shouldShowPurchaseButton = (material) => {
   // 如果物料库存不足，显示采购按钮
-  const stockQty = parseQuantity(material.stockQuantity || 0);
-  const requiredQty = parseQuantity(material.requiredQuantity || 0);
-  if (stockQty < requiredQty) {
+  const stockQty = parseQuantity(material.stockQuantity || 0) ?? 0;
+  const requiredQty = parseQuantity(material.requiredQuantity || 0) ?? 0;
+  if (compareQuantities(stockQty, requiredQty, '<')) {
     return true;
   }
   // 如果有缺料的子物料，也显示采购按钮
@@ -2088,7 +2091,7 @@ onBeforeUnmount(() => {
           <el-table-column prop="unit" label="单位" width="55" />
           <el-table-column label="当前库存" width="110">
             <template #default="scope">
-              <span :class="{ 'text-danger': (scope.row.stockQuantity || 0) < (scope.row.requiredQuantity || 0) }">
+              <span :class="{ 'text-danger': compareQuantities(scope.row.stockQuantity || 0, scope.row.requiredQuantity || 0, '<') }">
                 {{ formatQuantity(scope.row.stockQuantity || 0) }}
               </span>
             </template>

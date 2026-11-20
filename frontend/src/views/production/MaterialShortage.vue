@@ -17,7 +17,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { getProductionStatusText, getProductionStatusColor } from '@/constants/systemConstants'
 import { productionApi, purchaseApi } from '@/api'
-import { formatQuantity } from '@/utils/helpers/quantity'
+import { formatQuantity, calculatePurchaseRequestQuantity } from '@/utils/helpers/quantity'
 import { parseApiResponse } from '@/utils/responseParser'
 import dayjs from 'dayjs'
 import { formatDate } from '@/utils/helpers/dateUtils'
@@ -177,7 +177,7 @@ const handleBatchCreateRequisition = () => {
     confirmMaterialList.value = rows.map(item => ({
       ...item,
       plans: [{ planCode: item.planCode, planName: item.planName }],
-      editQuantity: Number(item.shortageQuantity),
+      editQuantity: calculatePurchaseRequestQuantity({ requiredQty: item.shortageQuantity }),
       result: 'pending',
       message: ''
     }))

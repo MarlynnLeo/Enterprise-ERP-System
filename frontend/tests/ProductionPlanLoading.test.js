@@ -708,4 +708,33 @@ describe('production plan detail navigation', () => {
     expect(wrapper.vm.purchaseRequestStatus).toEqual({})
     expect(messageError).not.toHaveBeenCalled()
   })
+
+  test.each([
+    { label: '9390.6 - 6501 float tail', materialId: 13238, code: '3006001018', requiredQuantity: 9390.6, stockQuantity: 6501, minStock: null, expectedQty: 2889.6 },
+    { label: '339.66 - 300 float tail', materialId: 16209, code: '4001002002', requiredQuantity: 339.66, stockQuantity: 300, minStock: 0, expectedQty: 39.66 },
+    { label: 'minStock decimal top-up', materialId: 17001, code: 'MAT-MIN', requiredQuantity: 10, stockQuantity: 8.12, minStock: 10.3, expectedQty: 2.18 },
+    { label: 'BOM >2 decimal shortage', materialId: 17002, code: 'MAT-BOM', requiredQuantity: 0.083333, stockQuantity: 0, minStock: 0, expectedQty: 0.09 }
+  ])('procurement submits exact <=2 decimal quantity for $label', async ({ materialId, code, requiredQuantity, stockQuantity, minStock, expectedQty }) => {
+    const { ElTable, ElTableColumn } = await vi.importActual('element-plus/es/components/table/index')
+    const decimalPlan = {
+      ...plan(10),
+      status: 'draft',
+      materials: [{ materialId, code, name: '小数物料', requiredQuantity, stockQuantity }]
+    }
+    getPlan.mockResolvedValue({ data: decimalPlan })
+    getMaterial.mockResolvedValue({ data: { minStock } })
+    await openDetailPage([decimalPlan], { ElTable, ElTableColumn })
+    await wrapper.findAll('.business-journal td').find(cell => cell.text() === 'PLAN-10').trigger('dblclick')
+    await flushPromises()
+    await detailButton('采购').trigger('click')
+    await flushPromises()
+    expect(createRequisition).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      sourceType: 'production_plan',
+      sourceId: 10,
+      sourceMaterialId: materialId,
+      remarks: expect.stringContaining(`考虑最小库存${minStock ?? 0}`),
+      materials: [expect.objectContaining({ materialId, quantity: expectedQty })]
+    }))
+    expect(messageError).not.toHaveBeenCalled()
+  })
 })

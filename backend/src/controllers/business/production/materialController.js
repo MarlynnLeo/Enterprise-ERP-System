@@ -15,6 +15,8 @@ const {
 const BomExplosionService = require('../../../services/BomExplosionService');
 const { PRODUCTION_STATUS_KEYS } = require('../../../constants/systemConstants');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const Precision = require('../../../utils/precision');
+const { roundQuantity } = require('../../../utils/quantity');
 
 // 采购状态常量
 const PURCHASE_PENDING = 'pending';
@@ -268,15 +270,18 @@ exports.getMaterialShortageSummary = async (req, res) => {
     for (const item of rows) {
       const materialId = item.material_id;
       if (!stockCursor.has(materialId)) {
-        stockCursor.set(materialId, parseFloat(item.current_stock_quantity) || 0);
+        stockCursor.set(materialId, roundQuantity(parseFloat(item.current_stock_quantity) || 0));
       }
 
-      const requiredQuantity = parseFloat(item.required_quantity) || 0;
-      const remainingStock = stockCursor.get(materialId) || 0;
+      const requiredQuantity = roundQuantity(parseFloat(item.required_quantity) || 0);
+      const remainingStock = roundQuantity(stockCursor.get(materialId) || 0);
       const allocatedStock = Math.min(requiredQuantity, Math.max(remainingStock, 0));
-      const shortageQuantity = Math.max(requiredQuantity - allocatedStock, 0);
+      const shortageQuantity = Math.max(
+        roundQuantity(Precision.sub(requiredQuantity, allocatedStock)),
+        0
+      );
 
-      stockCursor.set(materialId, remainingStock - allocatedStock);
+      stockCursor.set(materialId, roundQuantity(Precision.sub(remainingStock, allocatedStock)));
       if (shortageQuantity <= 0) continue;
 
       const row = {
@@ -303,8 +308,8 @@ exports.getMaterialShortageSummary = async (req, res) => {
 
         required_quantity: requiredQuantity,
         stock_quantity: allocatedStock,
-        current_stock_quantity: parseFloat(item.current_stock_quantity) || 0,
-        pending_receipt_quantity: parseFloat(item.pending_receipt_quantity) || 0,
+        current_stock_quantity: roundQuantity(parseFloat(item.current_stock_quantity) || 0),
+        pending_receipt_quantity: roundQuantity(parseFloat(item.pending_receipt_quantity) || 0),
         shortage_quantity: shortageQuantity,
 
         purchase_status: item.purchase_status || PURCHASE_PENDING,
@@ -327,7 +332,9 @@ exports.getMaterialShortageSummary = async (req, res) => {
     const statistics = {
       affectedPlans: new Set(calculatedRows.map((item) => item.plan_id)).size,
       shortageMaterials: new Set(calculatedRows.map((item) => item.material_id)).size,
-      totalShortage: calculatedRows.reduce((sum, item) => sum + item.shortage_quantity, 0),
+      totalShortage: roundQuantity(
+        calculatedRows.reduce((sum, item) => Precision.add(sum, item.shortage_quantity), 0)
+      ),
     };
 
     ResponseHandler.success(

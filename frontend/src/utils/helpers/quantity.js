@@ -101,24 +101,42 @@ export const getQuantityFromRelatedItem = (items, id, idField = 'id', quantityFi
   return parseQuantity(relatedItem[quantityField]);
 };
 
+const QUANTITY_MICRO_SCALE = 1_000_000;
+const PURCHASE_STEP_IN_MICRO = 10_000; // 10^(6-2)：采购申请数量最多支持 2 位小数
+const MICRO_SAFE_ABS_LIMIT = 1_000_000_000;
+
+const toSafeQuantityNumber = (value) => {
+  const parsed = parseQuantity(value);
+  return parsed !== null && Number.isFinite(parsed) ? parsed : 0;
+};
+
+const toMicroQuantity = (value) => {
+  const num = toSafeQuantityNumber(value);
+  if (Math.abs(num) > MICRO_SAFE_ABS_LIMIT) return null;
+  return Math.round(num * QUANTITY_MICRO_SCALE);
+};
+
 /**
  * 安全地比较两个数量，解决浮点数精度问题
  * @param {*} a - 第一个数量值
  * @param {*} b - 第二个数量值
  * @param {string} operator - 比较操作符，支持: '>', '<', '>=', '<=', '=='
+ * @param {number} decimals - 比较精度小数位数，默认6位（与后端物料需求精度对齐）
  * @returns {boolean} - 比较结果
  */
-export const compareQuantities = (a, b, operator = '>=') => {
-  // 将输入转换为数字
-  const numA = parseQuantity(a) || 0;
-  const numB = parseQuantity(b) || 0;
+export const compareQuantities = (a, b, operator = '>=', decimals = 6) => {
+  const numA = toSafeQuantityNumber(a);
+  const numB = toSafeQuantityNumber(b);
+  const canScale =
+    Number.isInteger(decimals) &&
+    decimals >= 0 &&
+    decimals <= 6 &&
+    Math.abs(numA) <= MICRO_SAFE_ABS_LIMIT &&
+    Math.abs(numB) <= MICRO_SAFE_ABS_LIMIT;
+  const factor = canScale ? 10 ** decimals : 1;
+  const preciseA = canScale ? Math.round(numA * factor) : numA;
+  const preciseB = canScale ? Math.round(numB * factor) : numB;
 
-  // 为了防止浮点数精度问题，将数字乘以100并取整
-  // 这样可以在比较时处理最多两位小数的精度
-  const preciseA = Math.round(numA * 100);
-  const preciseB = Math.round(numB * 100);
-
-  // 根据操作符执行比较
   switch (operator) {
     case '>': return preciseA > preciseB;
     case '<': return preciseA < preciseB;
@@ -127,4 +145,36 @@ export const compareQuantities = (a, b, operator = '>=') => {
     case '==': return preciseA === preciseB;
     default: return false;
   }
+};
+
+/**
+ * 计算采购申请数量，消除 JS 浮点减法/加法尾差并规整到采购申请支持的 2 位小数。
+ * 若真实缺口包含 2 位以后小数（如 BOM 折算或 3 位小数库存），按 0.01 向上取整以足额覆盖需求。
+ * @param {Object} params
+ * @param {*} [params.requiredQty=0] - 需求数量
+ * @param {*} [params.stockQty=0] - 当前库存数量
+ * @param {*} [params.minStock=0] - 最小库存数量
+ * @returns {number} - 规范化后的采购数量（最多 2 位小数，无缺口返回 0）
+ */
+export const calculatePurchaseRequestQuantity = ({
+  requiredQty = 0,
+  stockQty = 0,
+  minStock = 0,
+} = {}) => {
+  const reqMicro = toMicroQuantity(requiredQty);
+  const stockMicro = toMicroQuantity(stockQty);
+  const minMicro = toMicroQuantity(minStock);
+
+  if (reqMicro !== null && stockMicro !== null && minMicro !== null) {
+    const targetMicro = Math.max(reqMicro, minMicro);
+    const needMicro = Math.max(0, targetMicro - stockMicro);
+    if (needMicro <= 0) return 0;
+    const needCents = Math.floor((needMicro + PURCHASE_STEP_IN_MICRO - 1) / PURCHASE_STEP_IN_MICRO);
+    return needCents / 100;
+  }
+
+  const target = Math.max(toSafeQuantityNumber(requiredQty), toSafeQuantityNumber(minStock));
+  const need = Math.max(0, target - toSafeQuantityNumber(stockQty));
+  if (need <= 0) return 0;
+  return Math.ceil(need * 100) / 100;
 };
