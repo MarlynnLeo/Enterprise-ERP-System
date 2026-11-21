@@ -437,6 +437,9 @@ class HrService {
     if (period) {
       sql += ` WHERE s.period = ?${scopeClause.sql}`;
       params.unshift(period);
+    } else if (req?.dataYear?.startMonth && req?.dataYear?.endMonth) {
+      sql += ` WHERE s.period >= ? AND s.period <= ?${scopeClause.sql}`;
+      params.unshift(req.dataYear.startMonth, req.dataYear.endMonth);
     } else {
       sql += ` WHERE 1=1${scopeClause.sql}`;
     }
@@ -490,6 +493,18 @@ class HrService {
       )`);
       const keyword = `%${search}%`;
       params.push(keyword, keyword, keyword, keyword, keyword, keyword);
+    }
+
+    const { buildDateRangeSql } = require('../../middleware/dataYearScope');
+    const dateRange = buildDateRangeSql(
+      `${alias}.created_at`,
+      query.startDate || query.start_date,
+      query.endDate || query.end_date,
+      { isDateTime: true }
+    );
+    if (dateRange.sql) {
+      conditions.push(dateRange.sql.replace(/^\s*AND\s*/, ''));
+      params.push(...dateRange.params);
     }
 
     const whereClause = `WHERE ${conditions.join(' AND ')}`;

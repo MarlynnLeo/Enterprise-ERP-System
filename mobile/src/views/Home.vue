@@ -26,6 +26,7 @@
         </div>
       </div>
       <div class="header-right">
+        <DataYearPicker compact />
         <button class="header-icon-btn" @click="handleNotification">
           <BellIcon class="hi-header" />
           <span v-if="notificationCount" class="header-badge"></span>
@@ -132,6 +133,8 @@
   import { inventoryApi, productionApi, salesApi, systemApi } from '@/api'
   import { extractApiData } from '@/utils/apiHelper'
   import { SCAN_PERMISSIONS } from '@/constants/systemConstants'
+  import { selectedDataYear } from '@/utils/dataYear'
+  import DataYearPicker from '@/components/common/DataYearPicker.vue'
 
   import {
     BellIcon,
@@ -162,7 +165,8 @@
     authStore.isAuthenticated,
     authStore.getSessionGeneration(),
     authStore.permissionsLoaded,
-    [...authStore.permissions].sort()
+    [...authStore.permissions].sort(),
+    selectedDataYear.value
   ]))
   onBeforeUnmount(() => { disposed = true; statisticsRevision++ })
 
@@ -444,7 +448,7 @@
   .header-right {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 10px;
     flex-shrink: 0;
   }
 

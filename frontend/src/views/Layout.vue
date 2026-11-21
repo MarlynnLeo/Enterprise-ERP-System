@@ -99,6 +99,8 @@
           <breadcrumb v-if="!isWorkspace" />
         </div>
         <div class="header-right">
+          <!-- 全局数据年度筛选 -->
+          <DataYearSelector />
           <!-- 菜单搜索 -->
           <MenuSearch />
           <!-- 主题选择器 -->
@@ -238,6 +240,7 @@ import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import ElFocusTrap from 'element-plus/es/components/focus-trap/index'
 import ThemeSelector from '../components/common/ThemeSelector.vue'
+import DataYearSelector from '../components/common/DataYearSelector.vue'
 import NotificationCenter from '../components/NotificationCenter.vue'
 import MenuSearch from '../components/common/MenuSearch.vue'
 import SidebarMenu from '../components/layout/SidebarMenu.vue'
@@ -254,6 +257,7 @@ import { userApi } from '../api/user'
 import { useWorkspaceMenus } from '../composables/useWorkspaceMenus'
 import { resolveMenuNavigationState } from '../utils/menuTree'
 import { DEFAULT_AVATAR_FRAME, getAvatarFrameConfig } from '../utils/avatarFrames'
+import { resetDataYearToCurrent } from '../utils/dataYear'
 import {
   KOPILOT_TOGGLE_EVENT,
   PET_CATALOG,
@@ -418,6 +422,7 @@ const handleLogout = () => {
     cancelButtonText: t('common.cancel'),
     type: 'warning'
   }).then(async () => {
+    resetDataYearToCurrent()
     try {
       await authStore.logout()
     } finally {

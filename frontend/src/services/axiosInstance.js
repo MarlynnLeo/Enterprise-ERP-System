@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { API_CONFIG, normalizeApiRequestUrl } from '@/config/app';
 import { applyRequestOptimizer, clearAllRequestCaches } from '@/utils/requestOptimizer';
+import { getActiveDataYearHeader } from '@/utils/dataYear';
 import { requestWithRetry } from '@/utils/requestRetry';
 import { getApiErrorMessage } from '@/utils/errorHandler';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -452,7 +453,13 @@ const setupInterceptors = (apiInstance) => {
 
         if (!isTrustedApiRequest) {
             config.headers.delete('X-CSRF-Token');
+            config.headers.delete('X-Data-Year');
             if (isCrossOriginRequest(config)) config.withCredentials = false;
+        } else if (
+            String(config.method || 'get').toLowerCase() === 'get' &&
+            !config.headers.has('X-Data-Year')
+        ) {
+            config.headers.set('X-Data-Year', getActiveDataYearHeader());
         }
 
         if (shouldAttachCsrfToken(config, isTrustedApiRequest)) {

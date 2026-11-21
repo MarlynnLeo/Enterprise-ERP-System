@@ -198,10 +198,17 @@ exports.getSalesQuotationStatistics = async (req, res) => {
     const monthlyCount = monthlyData[0].count || 0;
     const convertedCount = convertedData[0].count || 0;
     const conversionRate = monthlyCount > 0 ? convertedCount / monthlyCount : 0;
+    const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
+    const statusDateRange = buildDateRangeSql(
+      'q.created_at',
+      req.query?.startDate,
+      req.query?.endDate,
+      { isDateTime: true }
+    );
     const [statusCounts] = await conn.query(
       `SELECT q.status, COUNT(*) AS count FROM sales_quotations q ${scopeClause.join}
-       WHERE q.deleted_at IS NULL ${scopeClause.where} GROUP BY q.status`,
-      scopeClause.params
+       WHERE q.deleted_at IS NULL ${scopeClause.where}${statusDateRange.sql} GROUP BY q.status`,
+      [...scopeClause.params, ...statusDateRange.params]
     );
     const counts = Object.fromEntries(statusCounts.map((row) => [row.status, Number(row.count)]));
 

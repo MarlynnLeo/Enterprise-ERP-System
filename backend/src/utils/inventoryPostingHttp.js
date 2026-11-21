@@ -56,10 +56,20 @@ function parsePostingSource(query = {}) {
 }
 
 function parsePostingQuery(query = {}) {
+  const startDate = readText(readAlias(query, 'startDate', 'start_date'), '开始日期', 32);
+  const endDate = readText(readAlias(query, 'endDate', 'end_date'), '结束日期', 32);
+  if (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+    throw invalidInput('开始日期格式无效');
+  }
+  if (endDate && !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    throw invalidInput('结束日期格式无效');
+  }
   const result = {
     sourceType: parseSourceType(readAlias(query, 'sourceType', 'source_type')),
     financeStatus: readText(readAlias(query, 'financeStatus', 'finance_status'), '审核状态', 20),
     keyword: readText(query.keyword, '搜索关键字', 100),
+    startDate,
+    endDate,
   };
   if (
     result.financeStatus &&

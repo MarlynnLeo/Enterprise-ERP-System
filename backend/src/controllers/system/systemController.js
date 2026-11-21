@@ -1526,16 +1526,20 @@ const systemController = {
 
   async getSystemLogs(req, res) {
     try {
-      const { limit = 100, offset = 0 } = req.query;
+      const { buildDateRangeSql } = require('../../middleware/dataYearScope');
+      const { limit = 100, offset = 0, startDate, endDate } = req.query;
       // MySQL 的 LIMIT/OFFSET 不支持 prepared statement 参数绑定，
       // 因此直接拼入 SQL，但已通过 parseInt + Math.min/Math.max 做了安全校验
       const actualLimit = Math.min(Math.max(parseInt(limit) || 100, 1), 100);
       const actualOffset = Math.max(parseInt(offset) || 0, 0);
+      const dateRange = buildDateRangeSql('created_at', startDate, endDate, { isDateTime: true });
+      const whereSql = dateRange.sql ? `WHERE 1 = 1${dateRange.sql}` : '';
       const [logs] = await pool.query(
         `SELECT id, user_id, username, module, action, entity_type, entity_id,
                 request_id, method, path, old_value, new_value, field_diff,
                 request_body, response_status, response_body, ip_address, created_at
-         FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT ${actualLimit} OFFSET ${actualOffset}`
+         FROM audit_logs ${whereSql} ORDER BY created_at DESC, id DESC LIMIT ${actualLimit} OFFSET ${actualOffset}`,
+        dateRange.params
       );
       return ResponseHandler.success(res, logs, '获取系统日志成功');
     } catch (error) {

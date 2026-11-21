@@ -17,7 +17,26 @@ const ScopeGuard = require('../../../authorization/ScopeGuard');
  */
 exports.getDashboardStatistics = async (req, res) => {
   try {
+    const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
     const today = new Date().toISOString().split('T')[0];
+    const planDateRange = buildDateRangeSql(
+      'pp.created_at',
+      req.query?.startDate,
+      req.query?.endDate,
+      { isDateTime: true }
+    );
+    const taskDateRange = buildDateRangeSql(
+      'pt.created_at',
+      req.query?.startDate,
+      req.query?.endDate,
+      { isDateTime: true }
+    );
+    const reportDateRange = buildDateRangeSql(
+      'pr.created_at',
+      req.query?.startDate,
+      req.query?.endDate,
+      { isDateTime: true }
+    );
     const planScope = await ScopeGuard.applyListScope(req, 'production_plan', {
       tableAlias: 'pp',
       ownerAlias: 'production_dashboard_plan_owner_scope',
@@ -28,7 +47,7 @@ exports.getDashboardStatistics = async (req, res) => {
       accessMode: 'read',
     });
 
-    // 生产计划统计 - 查询所有记录的总计，不限制为今天创建
+    // 生产计划统计
     const [planRows] = await pool.query(
       `
       SELECT
@@ -39,12 +58,12 @@ exports.getDashboardStatistics = async (req, res) => {
         SUM(CASE WHEN status = '${PRODUCTION_STATUS_KEYS.DRAFT}' THEN 1 ELSE 0 END) as draft
       FROM production_plans pp
       ${planScope.join || ''}
-      WHERE pp.deleted_at IS NULL${planScope.where || ''}
+      WHERE pp.deleted_at IS NULL${planScope.where || ''}${planDateRange.sql}
     `,
-      planScope.params || []
+      [...(planScope.params || []), ...planDateRange.params]
     );
 
-    // 生产任务统计 - 查询所有记录的总计
+    // 生产任务统计
     const [taskRows] = await pool.query(
       `
       SELECT
@@ -54,9 +73,9 @@ exports.getDashboardStatistics = async (req, res) => {
         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.PENDING}' THEN 1 ELSE 0 END) as pending
       FROM production_tasks pt
       ${taskScope.join}
-      WHERE pt.deleted_at IS NULL${taskScope.where}
+      WHERE pt.deleted_at IS NULL${taskScope.where}${taskDateRange.sql}
     `,
-      taskScope.params
+      [...taskScope.params, ...taskDateRange.params]
     );
 
     // 工序完成统计 - 本月完成的工序数
@@ -82,9 +101,9 @@ exports.getDashboardStatistics = async (req, res) => {
       FROM production_reports pr
       JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
       ${taskScope.join}
-      WHERE 1 = 1${taskScope.where}
+      WHERE 1 = 1${taskScope.where}${reportDateRange.sql}
     `,
-      [today, ...taskScope.params]
+      [today, ...taskScope.params, ...reportDateRange.params]
     );
 
     // 今日生产量（用于质量率计算）

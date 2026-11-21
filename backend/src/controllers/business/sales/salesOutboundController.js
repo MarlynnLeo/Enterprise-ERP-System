@@ -329,8 +329,13 @@ exports.getSalesOutbound = async (req, res) => {
 exports.getSalesOutboundStatistics = async (req, res) => {
   let connection;
   try {
+    const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
+    const dateRange = buildDateRangeSql('created_at', req.query?.startDate, req.query?.endDate, {
+      isDateTime: true,
+    });
     connection = await db.pool.getConnection();
-    const [rows] = await connection.query(`
+    const [rows] = await connection.query(
+      `
       SELECT
         COUNT(*) as total,
         SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) as draft,
@@ -338,8 +343,10 @@ exports.getSalesOutboundStatistics = async (req, res) => {
         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed,
         SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) as cancelled
       FROM sales_outbound
-      WHERE deleted_at IS NULL
-    `);
+      WHERE deleted_at IS NULL${dateRange.sql}
+    `,
+      dateRange.params
+    );
     const stats = rows[0] || {};
     ResponseHandler.success(
       res,

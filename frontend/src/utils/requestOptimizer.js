@@ -147,6 +147,7 @@ export const applyRequestOptimizer = (apiInstance, axios, options = {}) => {
 
   const getRequestKey = (config) => {
     const method = String(config.method || 'get').toLowerCase()
+    const dataYear = String(getHeader(config.headers, 'X-Data-Year') || '')
     return [
       method,
       config.baseURL || '',
@@ -154,6 +155,7 @@ export const applyRequestOptimizer = (apiInstance, axios, options = {}) => {
       stableSerialize(config.params),
       stableSerialize(config.data),
       getAuthCacheKey(config.headers, config),
+      dataYear ? `year:${dataYear}` : '',
     ].join('::')
   }
 

@@ -16,6 +16,24 @@ const { getConnection } = require('./salesShared');
 exports.getSalesStatistics = async (req, res) => {
   const connection = await getConnection();
   try {
+    const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
+    const orderDateRange = buildDateRangeSql(
+      'so.created_at',
+      req.query?.startDate,
+      req.query?.endDate,
+      { isDateTime: true }
+    );
+    const returnDateRange = buildDateRangeSql(
+      'sr.created_at',
+      req.query?.startDate,
+      req.query?.endDate,
+      { isDateTime: true }
+    );
+    const arDateRange = buildDateRangeSql(
+      'invoice_date',
+      req.query?.startDate,
+      req.query?.endDate
+    );
     const orderScope = await ScopeGuard.applyListScope(req, 'sales_order', {
       tableAlias: 'so',
       ownerAlias: 'sales_stats_order_owner_scope',
@@ -38,9 +56,9 @@ exports.getSalesStatistics = async (req, res) => {
         COALESCE(AVG(so.total_amount), 0) as avg_order_amount
       FROM sales_orders so
       ${orderScope.join}
-      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}
+      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}${orderDateRange.sql}
     `,
-      orderScope.params
+      [...orderScope.params, ...orderDateRange.params]
     );
 
     // 2. 获取当月销售统计
@@ -87,19 +105,27 @@ exports.getSalesStatistics = async (req, res) => {
       ) soi ON soi.order_id = sr.order_id AND soi.material_id = sri.product_id
       LEFT JOIN materials m ON m.id = sri.product_id
       ${returnScope.join}
-      WHERE sr.deleted_at IS NULL ${returnScope.where}
+      WHERE sr.deleted_at IS NULL ${returnScope.where}${returnDateRange.sql}
     `,
-      [SALES_STATUS_KEYS.COMPLETED, SALES_STATUS_KEYS.COMPLETED, ...returnScope.params]
+      [
+        SALES_STATUS_KEYS.COMPLETED,
+        SALES_STATUS_KEYS.COMPLETED,
+        ...returnScope.params,
+        ...returnDateRange.params,
+      ]
     );
 
     // 4. 获取应收账款统计（汇总有效发票 paid_amount 与未结清 balance_amount，排除已取消发票）
-    const [receivableStats] = await connection.query(`
+    const [receivableStats] = await connection.query(
+      `
       SELECT
         COALESCE(SUM(paid_amount), 0) as collected_amount,
         COALESCE(SUM(CASE WHEN status != 'paid' THEN balance_amount ELSE 0 END), 0) as pending_amount
       FROM ar_invoices
-      WHERE status IS NULL OR status != 'cancelled'
-    `);
+      WHERE (status IS NULL OR status != 'cancelled')${arDateRange.sql}
+    `,
+      arDateRange.params
+    );
 
     // 5. 获取Top5客户销售排名
     const [topCustomers] = await connection.query(
@@ -110,13 +136,13 @@ exports.getSalesStatistics = async (req, res) => {
       FROM sales_orders so
       LEFT JOIN customers c ON so.customer_id = c.id
       ${orderScope.join}
-      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}
+      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}${orderDateRange.sql}
       GROUP BY so.customer_id, c.name
       HAVING sales > 0
       ORDER BY sales DESC
       LIMIT 5
     `,
-      orderScope.params
+      [...orderScope.params, ...orderDateRange.params]
     );
 
     // 6. 获取Top5产品销售排名（通过订单明细）

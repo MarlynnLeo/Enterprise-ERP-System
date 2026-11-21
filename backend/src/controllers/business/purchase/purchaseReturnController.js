@@ -1052,6 +1052,8 @@ const getReturnById = async (id) => {
 // 获取采购退货统计信息
 const getReturnStats = async (req, res) => {
   try {
+    const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
+    const dateRange = buildDateRangeSql('return_date', req.query?.startDate, req.query?.endDate);
     const statsQuery = `
       SELECT
         COUNT(*) as total_count,
@@ -1061,10 +1063,10 @@ const getReturnStats = async (req, res) => {
         COUNT(CASE WHEN status = '${STATUS.PURCHASE_RETURN.CANCELLED}' THEN 1 ELSE NULL END) as cancelled_count,
         IFNULL(SUM(CASE WHEN status <> 'cancelled' THEN total_amount ELSE 0 END), 0) as total_amount
       FROM purchase_returns
-      WHERE deleted_at IS NULL
+      WHERE deleted_at IS NULL${dateRange.sql}
     `;
 
-    const [statsResult] = await pool.query(statsQuery);
+    const [statsResult] = await pool.query(statsQuery, dateRange.params);
 
     // 计算本月和上月的退货总额
     const currentMonthQuery = `

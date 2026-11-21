@@ -406,6 +406,14 @@ class InventoryPostingService {
       baseWhere.push('(d.posting_no LIKE ? OR d.source_no LIKE ?)');
       baseParams.push(`%${query.keyword}%`, `%${query.keyword}%`);
     }
+    if (query.startDate) {
+      baseWhere.push('d.transaction_date >= ?');
+      baseParams.push(query.startDate);
+    }
+    if (query.endDate) {
+      baseWhere.push('d.transaction_date <= ?');
+      baseParams.push(query.endDate);
+    }
     const baseWhereSql = baseWhere.length ? `WHERE ${baseWhere.join(' AND ')}` : '';
 
     const [[statsRow]] = await connection.execute(

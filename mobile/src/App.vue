@@ -12,7 +12,7 @@
       <main class="app-main" role="main">
         <RouterView v-slot="{ Component, route: viewRoute }">
           <KeepAlive :key="pageSessionKey" :include="keepAlivePages">
-            <component :is="Component" :key="viewRoute.path" />
+            <component :is="Component" :key="`${viewRoute.path}:${selectedDataYear}`" />
           </KeepAlive>
         </RouterView>
       </main>
@@ -52,6 +52,7 @@
   import { useKeyboardScroll } from './composables/useKeyboardScroll'
   import { getPwaViewportState, onPwaViewportChange } from './utils/pwaViewport'
   import { SCAN_PERMISSIONS } from './constants/systemConstants'
+  import { selectedDataYear } from './utils/dataYear'
   import ErrorBoundary from './components/ErrorBoundary.vue'
   import AiChatDialog from './components/AiChatDialog.vue'
 
@@ -71,7 +72,8 @@
     authStore.isAuthenticated,
     authStore.getSessionGeneration(),
     authStore.permissionsLoaded,
-    [...authStore.permissions].sort()
+    [...authStore.permissions].sort(),
+    selectedDataYear.value
   ]))
   watch(pageSessionKey, () => { aiChatVisible.value = false }, { flush: 'sync' })
 

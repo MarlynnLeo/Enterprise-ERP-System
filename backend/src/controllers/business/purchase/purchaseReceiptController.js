@@ -1766,14 +1766,20 @@ function isValidStatusTransition(currentStatus, newStatus) {
 const getReceiptStats = async (req, res) => {
   try {
     const ScopeGuard = require('../../../authorization/ScopeGuard');
+    const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
     const scope = await ScopeGuard.applyListScope(req, 'purchase_receipt', {
       tableAlias: 'pr',
       ownerAlias: 'purchase_receipt_stats_owner',
       accessMode: 'read',
     });
+    const dateRange = buildDateRangeSql(
+      'pr.receipt_date',
+      req.query?.startDate,
+      req.query?.endDate
+    );
     const scopedReceipts = `FROM purchase_receipts pr ${scope.join || ''}
-      WHERE pr.deleted_at IS NULL ${scope.where || ''}`;
-    const scopeParams = scope.params || [];
+      WHERE pr.deleted_at IS NULL ${scope.where || ''}${dateRange.sql}`;
+    const scopeParams = [...(scope.params || []), ...dateRange.params];
     // 获取基本统计数据（从明细表计算总金额）
     const statsQuery = `
       SELECT

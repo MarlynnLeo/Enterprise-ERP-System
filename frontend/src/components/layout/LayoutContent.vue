@@ -1,6 +1,6 @@
 <template>
   <el-main id="workspace-page" class="main-content" :role="tabbed ? 'tabpanel' : undefined" :aria-labelledby="tabbed ? activeTabId : undefined" :aria-label="t('workspaceNavigation.pageContent')" tabindex="-1">
-    <router-view />
+    <router-view :key="selectedDataYear" />
   </el-main>
 </template>
 
@@ -9,6 +9,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { normalizeRoutePath } from '@/utils/menuTree'
+import { selectedDataYear } from '@/utils/dataYear'
 
 defineProps({ tabbed: { type: Boolean, default: false } })
 const { t } = useI18n()

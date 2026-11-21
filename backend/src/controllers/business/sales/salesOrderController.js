@@ -402,8 +402,13 @@ exports.getSalesOrders = async (req, res) => {
 exports.getSalesOrderStatistics = async (req, res) => {
   let connection;
   try {
+    const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
+    const dateRange = buildDateRangeSql('created_at', req.query?.startDate, req.query?.endDate, {
+      isDateTime: true,
+    });
     connection = await db.pool.getConnection();
-    const [rows] = await connection.query(`
+    const [rows] = await connection.query(
+      `
       SELECT
         COUNT(*) as total,
         SUM(CASE WHEN status IN ('pending', 'draft') THEN 1 ELSE 0 END) as pending,
@@ -413,8 +418,10 @@ exports.getSalesOrderStatistics = async (req, res) => {
         SUM(CASE WHEN status IN ('shipped', 'completed', 'delivered') THEN 1 ELSE 0 END) as shipped,
         SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) as cancelled
       FROM sales_orders
-      WHERE deleted_at IS NULL
-    `);
+      WHERE deleted_at IS NULL${dateRange.sql}
+    `,
+      dateRange.params
+    );
 
     const stats = rows[0] || {};
     ResponseHandler.success(

@@ -993,10 +993,16 @@ const updateTransferStatus = async (req, res) => {
 
 const getTransferStatistics = async (req, res) => {
   try {
+    const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
     const scopeClause = await ScopeGuard.applyListScope(req, 'inventory_transfer', {
       tableAlias: 't',
       ownerAlias: 'inventory_transfer_stats_owner_scope',
     });
+    const dateRange = buildDateRangeSql(
+      't.transfer_date',
+      req.query?.startDate || req.query?.start_date,
+      req.query?.endDate || req.query?.end_date
+    );
     const [results] = await db.pool.execute(
       `
       SELECT
@@ -1008,9 +1014,9 @@ const getTransferStatistics = async (req, res) => {
         SUM(CASE WHEN t.status = 'cancelled' THEN 1 ELSE 0 END) as cancelledCount
       FROM inventory_transfers t
       ${scopeClause.join || ''}
-      WHERE t.deleted_at IS NULL${scopeClause.where || ''}
+      WHERE t.deleted_at IS NULL${scopeClause.where || ''}${dateRange.sql}
     `,
-      scopeClause.params || []
+      [...(scopeClause.params || []), ...dateRange.params]
     );
 
     ResponseHandler.success(res, results[0], '获取调拨单统计信息成功');

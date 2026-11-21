@@ -111,6 +111,7 @@ const {
   csrfErrorHandler,
   getCsrfToken: getCsrfTokenEnhanced,
 } = require('./middleware/csrfEnhanced');
+const { dataYearScopeMiddleware } = require('./middleware/dataYearScope');
 
 // 导入安全配置
 
@@ -409,6 +410,9 @@ if (isProductionRuntime && process.env.ENABLE_CSRF === 'false') {
 if (process.env.ENABLE_CSRF !== 'false') {
   app.use(conditionalCsrfProtection);
 }
+
+// 全局数据年度作用域（仅对显式白名单内的业务单据/统计 GET 接口生效）
+app.use(dataYearScopeMiddleware);
 
 // 性能统计端点（已移至 /api/monitoring 路由）
 

@@ -1005,6 +1005,8 @@ const batchUpdateOrderStatus = async (req, res) => {
 // 获取采购统计数据
 const getStatistics = async (req, res) => {
   try {
+    const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
+    const dateRange = buildDateRangeSql('order_date', req.query?.startDate, req.query?.endDate);
     // 获取订单数量统计
     const ordersCountQuery = `
       SELECT
@@ -1015,9 +1017,9 @@ const getStatistics = async (req, res) => {
         COUNT(CASE WHEN status = '${PURCHASE_STATUS.COMPLETED}' THEN 1 END) as completed_orders,
         COUNT(CASE WHEN status = '${PURCHASE_STATUS.CANCELLED}' THEN 1 END) as cancelled_orders
       FROM purchase_orders
-      WHERE deleted_at IS NULL
+      WHERE deleted_at IS NULL${dateRange.sql}
     `;
-    const [countRows] = await pool.query(ordersCountQuery);
+    const [countRows] = await pool.query(ordersCountQuery, dateRange.params);
 
     // 获取本月订单金额
     const currentDate = new Date();
@@ -1039,12 +1041,12 @@ const getStatistics = async (req, res) => {
       SELECT supplier_id, supplier_name, COUNT(*) as order_count, SUM(total_amount) as total_spent
       FROM purchase_orders
       WHERE deleted_at IS NULL
-        AND status IN ('${PURCHASE_STATUS.APPROVED}', '${PURCHASE_STATUS.COMPLETED}')
+        AND status IN ('${PURCHASE_STATUS.APPROVED}', '${PURCHASE_STATUS.COMPLETED}')${dateRange.sql}
       GROUP BY supplier_id, supplier_name
       ORDER BY total_spent DESC
       LIMIT 5
     `;
-    const [supplierRows] = await pool.query(topSuppliersQuery);
+    const [supplierRows] = await pool.query(topSuppliersQuery, dateRange.params);
 
     return ResponseHandler.success(res, {
       counts: countRows[0],

@@ -16,6 +16,7 @@ import { clearMaterialRequestSession } from '@/utils/materialRequestSession'
 import { clearAiOperationSession } from '@/utils/aiOperationSession'
 import { clearInventoryCreateSession } from '@/utils/inventoryCreateSession'
 import { clearSessionStorageNamespace } from '@/utils/sessionStorageCleanup'
+import { resetDataYearToCurrent } from '@/utils/dataYear'
 import { disconnectSocket } from '@/composables/useSocket'
 
 // 存储键名
@@ -193,6 +194,7 @@ export const useAuthStore = defineStore('auth', () => {
     resetCsrfToken()
 
     resetThemeForSession()
+    resetDataYearToCurrent()
     clearMaterialRequestSession()
     clearAiOperationSession()
     clearInventoryCreateSession()

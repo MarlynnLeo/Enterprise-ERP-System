@@ -49,10 +49,16 @@ const SIMPLE_STOCK_SUBQUERY = STOCK_SUBQUERY;
 const getCheckStatistics = async (req, res) => {
   try {
     const ScopeGuard = require('../../../authorization/ScopeGuard');
+    const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
     const scopeClause = await ScopeGuard.applyListScope(req, 'inventory_check', {
       tableAlias: 'c',
       ownerAlias: 'inventory_check_stats_owner_scope',
     });
+    const dateRange = buildDateRangeSql(
+      'c.check_date',
+      req.query?.startDate || req.query?.start_date,
+      req.query?.endDate || req.query?.end_date
+    );
     const [results] = await db.pool.execute(
       `
       SELECT
@@ -64,9 +70,9 @@ const getCheckStatistics = async (req, res) => {
         SUM(CASE WHEN c.status = 'cancelled' THEN 1 ELSE 0 END) as cancelledCount
       FROM inventory_checks c
       ${scopeClause.join || ''}
-      WHERE c.deleted_at IS NULL${scopeClause.where || ''}
+      WHERE c.deleted_at IS NULL${scopeClause.where || ''}${dateRange.sql}
     `,
-      scopeClause.params || []
+      [...(scopeClause.params || []), ...dateRange.params]
     );
 
     ResponseHandler.success(res, results[0], '获取库存盘点统计信息成功');

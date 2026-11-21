@@ -10,6 +10,7 @@ import { getActivePinia } from 'pinia'
 import { showToast } from 'vant'
 import { API_CONFIG, normalizeApiRequestUrl } from '@/config/app'
 import { normalizeApiError } from '@/utils/errorHandler'
+import { getActiveDataYearHeader, resetDataYearToCurrent } from '@/utils/dataYear'
 
 // ==================== 创建 Axios 实例 ====================
 
@@ -64,6 +65,7 @@ const clearLegacyTokenStorage = () => removeStorageItems([
 
 const clearClientAuthState = () => {
   resetCsrfToken()
+  resetDataYearToCurrent()
   // Revoke the existing memory session synchronously. Creating a store here
   // could read unavailable storage or revive cached data during a 401 response.
   const auth = getActivePinia()?._s.get('auth')
@@ -142,6 +144,12 @@ api.interceptors.request.use(
     config.url = normalizeApiRequestUrl(config.url)
     const method = (config.method || 'get').toLowerCase()
     const url = config.url || ''
+    if (method === 'get') {
+      config.headers = config.headers || {}
+      if (!config.headers['X-Data-Year'] && !config.headers['x-data-year']) {
+        config.headers['X-Data-Year'] = getActiveDataYearHeader()
+      }
+    }
     const isAuthBootstrapRequest =
       url.includes('/csrf-token') ||
       url.includes('/auth/login')

@@ -42,9 +42,16 @@
         </template>
       </div>
 
-      <!-- 搜索栏 -->
-      <div v-if="config.searchPlaceholder || showFilter" class="search-section">
-        <Search v-model="searchValue" :placeholder="config.searchPlaceholder || '搜索...'" />
+      <!-- 搜索与数据年度栏 -->
+      <div v-if="config.searchPlaceholder || showFilter || showDataYearPicker" class="search-section">
+        <Search
+          v-if="config.searchPlaceholder || showFilter"
+          v-model="searchValue"
+          class="search-section__input"
+          :placeholder="config.searchPlaceholder || '搜索...'"
+        />
+        <div v-else class="search-section__spacer"></div>
+        <DataYearPicker v-if="showDataYearPicker" compact />
       </div>
 
       <!-- 横向滑动筛选标签 -->
@@ -170,6 +177,7 @@
   import { useRouter } from 'vue-router'
   import { NavBar, Search, PullRefresh, List, Empty, BackTop } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
+  import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import dayjs from 'dayjs'
   import { useDebouncedRef } from '@/composables/useDebounce'
   import { usePagination } from '@/composables/usePagination'
@@ -206,6 +214,7 @@
 
   // 筛选标签 — 优先使用 config.filterTabs，其次 config.tags
   const filterTabs = computed(() => props.config.filterTabs || props.config.tags || [])
+  const showDataYearPicker = computed(() => props.config.showDataYear !== false)
   const showDefaultAdd = computed(() => props.showAdd ?? Boolean(instance?.vnode?.props?.onAdd))
   const hasItemClickListener = computed(() => Boolean(instance?.vnode?.props?.onItemClick))
 
@@ -614,7 +623,21 @@
 
   // ========== 搜索 ==========
   .search-section {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 4px 0;
+
+    .search-section__input {
+      flex: 1;
+      min-width: 0;
+      padding-left: 0;
+      padding-right: 0;
+    }
+
+    .search-section__spacer {
+      flex: 1;
+    }
   }
 
   // ========== 横向滑动筛选 ==========
