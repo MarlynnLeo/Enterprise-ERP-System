@@ -23,8 +23,20 @@ const { isOriginAllowed } = require('../config/cors');
 const isProduction = process.env.NODE_ENV === 'production';
 const isTest = process.env.NODE_ENV === 'test';
 
-if (isProduction && !process.env.CSRF_SECRET) {
-  throw new Error('CSRF_SECRET environment variable is required in production.');
+const PLACEHOLDER_CSRF_SECRET_PATTERN =
+  /change_?me|your_.*_(?:secret|key|password)|replace_?me|example_?secret|default_?secret/i;
+
+if (isProduction) {
+  const csrfSecret = String(process.env.CSRF_SECRET || '').trim();
+  if (!csrfSecret) {
+    throw new Error('CSRF_SECRET environment variable is required in production.');
+  }
+  if (Buffer.byteLength(csrfSecret, 'utf8') < 32) {
+    throw new Error('CSRF_SECRET must be at least 32 bytes in production.');
+  }
+  if (PLACEHOLDER_CSRF_SECRET_PATTERN.test(csrfSecret)) {
+    throw new Error('CSRF_SECRET must not use a placeholder value in production.');
+  }
 }
 
 const developmentCsrfSecret = process.env.CSRF_SECRET || crypto.randomBytes(32).toString('hex');

@@ -9,6 +9,7 @@ const path = require('path');
 
 const { authenticateToken } = require('../middleware/authEnhanced');
 const { requirePermission } = require('../middleware/requirePermission');
+const { uploadLimiter } = require('../middleware/rateLimiter');
 const { FileUploadMiddlewares } = require('../middleware/unifiedFileUpload');
 const FileAccessService = require('../services/FileAccessService');
 const { logger } = require('../utils/logger');
@@ -77,6 +78,7 @@ const UPLOAD_PERMISSIONS = [
 router.post(
   '/file',
   authenticateToken,
+  uploadLimiter,
   requirePermission(UPLOAD_PERMISSIONS),
   FileUploadMiddlewares.attachmentFile,
   async (req, res) => {
@@ -139,6 +141,7 @@ router.post(
 router.post(
   '/files',
   authenticateToken,
+  uploadLimiter,
   requirePermission(UPLOAD_PERMISSIONS),
   FileUploadMiddlewares.attachmentFiles,
   async (req, res) => {

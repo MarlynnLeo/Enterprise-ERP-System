@@ -188,13 +188,20 @@ describe('Shard 1 security hardening controls', () => {
     expect(revokeUserSockets).toHaveBeenCalledWith(9, 'user_logout');
   });
 
-  test('authController.changePassword enforces 6..72 UTF-8 byte boundary while permitting 123456', async () => {
+  test('authController.changePassword enforces 8..72 UTF-8 byte & complexity policy', async () => {
     const resShort = createRes();
     await authController.changePassword(
       { user: { id: 7 }, body: { currentPassword: 'old', newPassword: '123' } },
       resShort
     );
     expect(resShort.status).toHaveBeenCalledWith(400);
+
+    const resWeak = createRes();
+    await authController.changePassword(
+      { user: { id: 7 }, body: { currentPassword: 'old', newPassword: '123456' } },
+      resWeak
+    );
+    expect(resWeak.status).toHaveBeenCalledWith(400);
 
     const resTooLong = createRes();
     await authController.changePassword(
@@ -209,7 +216,7 @@ describe('Shard 1 security hardening controls', () => {
     jest.spyOn(AuthService, 'updatePassword').mockResolvedValueOnce(true);
     const resValid = createRes();
     await authController.changePassword(
-      { user: { id: 7 }, body: { currentPassword: 'old', newPassword: '123456' }, headers: {} },
+      { user: { id: 7 }, body: { currentPassword: 'old', newPassword: 'Kacon2026!' }, headers: {} },
       resValid
     );
     expect(resValid.status).toHaveBeenCalledWith(200);

@@ -34,20 +34,58 @@ async function cleanupExpiredNotifications(retentionDays = 90) {
   }
 }
 
+let notificationCleanupTask = null;
+let isRunning = false;
+
 /**
  * 启动通知清理定时任务
- * 每天凌晨 2:30 执行
+ * 每天凌晨 2:30 执行（东八区业务时区）
  */
 function startNotificationCleanupJob() {
-  cron.schedule('30 2 * * *', async () => {
-    logger.info('[定时任务] 开始执行通知清理任务...');
-    await cleanupExpiredNotifications(90);
-  });
+  if (notificationCleanupTask) {
+    stopNotificationCleanupJob();
+  }
+
+  notificationCleanupTask = cron.schedule(
+    '30 2 * * *',
+    async () => {
+      if (isRunning) {
+        logger.warn('[定时任务] 上一轮通知清理任务仍在运行，跳过本次触发');
+        return;
+      }
+      isRunning = true;
+      try {
+        logger.info('[定时任务] 开始执行通知清理任务...');
+        await cleanupExpiredNotifications(90);
+      } finally {
+        isRunning = false;
+      }
+    },
+    { timezone: 'Asia/Shanghai' }
+  );
 
   logger.info('[定时任务] 通知清理任务已启动（每日凌晨 2:30 执行）');
+  return notificationCleanupTask;
+}
+
+/**
+ * 停止通知清理定时任务
+ */
+function stopNotificationCleanupJob() {
+  if (!notificationCleanupTask) return;
+  try {
+    notificationCleanupTask.stop();
+    if (typeof notificationCleanupTask.destroy === 'function') {
+      notificationCleanupTask.destroy();
+    }
+  } catch (error) {
+    logger.warn('[定时任务] 停止通知清理任务失败:', error.message);
+  }
+  notificationCleanupTask = null;
 }
 
 module.exports = {
   cleanupExpiredNotifications,
   startNotificationCleanupJob,
+  stopNotificationCleanupJob,
 };

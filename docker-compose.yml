@@ -1,12 +1,22 @@
 name: kacon-erp
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    mem_limit: 512m
+    logging: *default-logging
     command: >
       sh -c "redis-server
       --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
       --requirepass \"$${REDIS_PASSWORD:?REDIS_PASSWORD is required}\""
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
@@ -27,6 +37,9 @@ services:
     # containers from a possibly edited server directory.
     image: kacon-erp-backend:${ERP_RELEASE_TAG:?ERP_RELEASE_TAG is required}
     restart: unless-stopped
+    mem_limit: 2g
+    stop_grace_period: 60s
+    logging: *default-logging
     ports:
       # Bind to loopback only. Expose LAN/public access via 1Panel reverse
       # proxy / tunnel — do not publish the API on 0.0.0.0.
@@ -43,9 +56,11 @@ services:
       - DB_USER=${DB_USER:-erp_app}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME:-mes}
-      - DB_CONNECTION_LIMIT=10
-      - DB_QUEUE_LIMIT=20
+      - DB_CONNECTION_LIMIT=${DB_CONNECTION_LIMIT:-25}
+      - DB_QUEUE_LIMIT=${DB_QUEUE_LIMIT:-50}
       - DB_CONNECT_TIMEOUT=60000
+      - AUTO_BACKUP_ENABLED=${AUTO_BACKUP_ENABLED:-true}
+      - AUTO_BACKUP_CRON=${AUTO_BACKUP_CRON:-0 4 * * *}
       - JWT_SECRET=${JWT_SECRET}
       - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET}
       - JWT_ISSUER=${JWT_ISSUER:-erp-system}
@@ -111,6 +126,8 @@ services:
   frontend:
     image: kacon-erp-frontend:${ERP_FRONTEND_RELEASE_TAG:-${ERP_RELEASE_TAG:?ERP_RELEASE_TAG is required}}
     restart: unless-stopped
+    mem_limit: 256m
+    logging: *default-logging
     ports:
       # LAN ERP UI (internal). Prefer fronting with 1Panel/nginx TLS in production.
       - "18081:80"
@@ -129,6 +146,8 @@ services:
   mobile:
     image: kacon-erp-mobile:${ERP_RELEASE_TAG:?ERP_RELEASE_TAG is required}
     restart: unless-stopped
+    mem_limit: 256m
+    logging: *default-logging
     ports:
       # Internal mobile UI; prefer reverse-proxy TLS in production.
       - "18082:80"

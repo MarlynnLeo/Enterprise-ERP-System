@@ -40,13 +40,33 @@ if (!ALLOWED_JWT_ALGORITHMS.includes(String(process.env.JWT_ALGORITHM || 'HS256'
   );
 }
 
+const PLACEHOLDER_SECRET_PATTERN =
+  /change_?me|your_.*_(?:secret|key|password)|replace_?me|example_?secret|default_?secret/i;
+
+function assertProductionSecretStrength(name, value) {
+  const text = String(value || '').trim();
+  if (Buffer.byteLength(text, 'utf8') < 32) {
+    throw new Error(`${name} must be at least 32 bytes in production`);
+  }
+  if (PLACEHOLDER_SECRET_PATTERN.test(text)) {
+    throw new Error(`${name} must not use a placeholder value in production`);
+  }
+}
+
 for (const [name, value] of Object.entries({
   JWT_SECRET: process.env.JWT_SECRET,
   JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET,
 })) {
-  if (process.env.NODE_ENV === 'production' && Buffer.byteLength(String(value), 'utf8') < 32) {
-    throw new Error(`${name} must be at least 32 bytes in production`);
+  if (process.env.NODE_ENV === 'production') {
+    assertProductionSecretStrength(name, value);
   }
+}
+
+if (
+  process.env.NODE_ENV === 'production' &&
+  String(process.env.JWT_SECRET).trim() === String(process.env.JWT_REFRESH_SECRET || '').trim()
+) {
+  throw new Error('JWT_REFRESH_SECRET must differ from JWT_SECRET in production');
 }
 
 // JWT配置

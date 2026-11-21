@@ -303,7 +303,18 @@ function getStaticUploadPath(filePath) {
   return normalizeUploadRequestPath(relativePath);
 }
 
+const INLINE_PREVIEW_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.bmp',
+  '.pdf',
+]);
+
 function setUploadStaticHeaders(res, filePath) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   const staticPath = getStaticUploadPath(filePath);
   const isPublicDir = PUBLIC_UPLOAD_DIRS.some((dir) => isUploadPathInDir(staticPath, dir));
   if (isPublicDir) {
@@ -311,6 +322,11 @@ function setUploadStaticHeaders(res, filePath) {
     return;
   }
   res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
+  const ext = path.extname(filePath || '').toLowerCase();
+  if (!INLINE_PREVIEW_EXTENSIONS.has(ext)) {
+    const safeName = path.basename(filePath || 'download').replace(/["\\\r\n]/g, '_');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+  }
 }
 const uploadObjectAccessPermission = createUploadFileAccessMiddleware(permissionForUploadPath);
 
@@ -541,6 +557,7 @@ app.use(notFoundHandler);
 app.use(unifiedErrorHandler);
 
 const isTestRuntime = process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID;
+let scheduledTaskStartupTimer = null;
 
 if (!isTestRuntime) {
   // 缓存管理器由 index.js startServer() 统一初始化，此处不再重复
@@ -554,15 +571,34 @@ if (!isTestRuntime) {
   // 启动财务自动化定时任务（DISABLE_CRON=true 时跳过）
   if (process.env.DISABLE_CRON !== 'true') {
     const ScheduledTaskService = require('./services/business/ScheduledTaskService');
-    const scheduledTaskTimer = setTimeout(() => {
+    scheduledTaskStartupTimer = setTimeout(() => {
+      scheduledTaskStartupTimer = null;
       try {
         ScheduledTaskService.startAllTasks();
       } catch (error) {
         logger.warn('Finance automation scheduled tasks failed to start:', error.message);
       }
     }, 5000);
-    scheduledTaskTimer.unref?.();
+    scheduledTaskStartupTimer.unref?.();
   }
 }
+
+app.stopBackgroundJobs = () => {
+  if (scheduledTaskStartupTimer) {
+    clearTimeout(scheduledTaskStartupTimer);
+    scheduledTaskStartupTimer = null;
+  }
+  try {
+    DLQService.stopRetryWorker();
+  } catch (error) {
+    logger.warn('Failed to stop DLQ retry worker:', error.message);
+  }
+  try {
+    const ScheduledTaskService = require('./services/business/ScheduledTaskService');
+    ScheduledTaskService.stopAllTasks();
+  } catch (error) {
+    logger.warn('Failed to stop ScheduledTaskService:', error.message);
+  }
+};
 
 module.exports = app;

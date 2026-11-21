@@ -835,27 +835,57 @@ class DingtalkService {
    * 注意：钉钉API限制每月5000次调用
    */
   startPollingSync() {
+    this.stopPollingSync();
     const cron = require('node-cron');
 
-    // 每天0点执行一次（减少API调用次数）
-    cron.schedule('0 0 * * *', async () => {
-      try {
-        logger.info('[Dingtalk] 每日定时同步任务开始');
+    // 每天0点执行一次（减少API调用次数，显式指定东八区时区与防重入锁）
+    this.pollingTask = cron.schedule(
+      '0 0 * * *',
+      async () => {
+        if (this.isPollingSyncRunning) {
+          logger.warn('[Dingtalk] 上一轮定时同步仍在运行，跳过本次触发');
+          return;
+        }
+        this.isPollingSyncRunning = true;
+        try {
+          logger.info('[Dingtalk] 每日定时同步任务开始');
 
-        // 从钉钉拉取最近3天的审批（包括新增和状态更新）
-        const now = Date.now();
-        const startTime = now - 3 * 24 * 60 * 60 * 1000; // 最近3天
+          // 从钉钉拉取最近3天的审批（包括新增和状态更新）
+          const now = Date.now();
+          const startTime = now - 3 * 24 * 60 * 60 * 1000; // 最近3天
 
-        const result = await this.syncFromDingtalk({ startTime, endTime: now });
-        logger.info(
-          `[Dingtalk] 每日定时同步完成: 新增${result.imported}, 更新${result.updated}, 跳过${result.skipped}`
-        );
-      } catch (error) {
-        logger.error('[Dingtalk] 每日定时同步失败:', error.message);
-      }
-    });
+          const result = await this.syncFromDingtalk({ startTime, endTime: now });
+          logger.info(
+            `[Dingtalk] 每日定时同步完成: 新增${result.imported}, 更新${result.updated}, 跳过${result.skipped}`
+          );
+        } catch (error) {
+          logger.error('[Dingtalk] 每日定时同步失败:', error.message);
+        } finally {
+          this.isPollingSyncRunning = false;
+        }
+      },
+      { timezone: 'Asia/Shanghai' }
+    );
 
     logger.info('[Dingtalk] 定时同步任务已启动 (每天0点执行，拉取最近3天审批)');
+  }
+
+  stopPollingSync() {
+    if (this.pollingStartTimer) {
+      clearTimeout(this.pollingStartTimer);
+      this.pollingStartTimer = null;
+    }
+    if (this.pollingTask) {
+      try {
+        this.pollingTask.stop();
+        if (typeof this.pollingTask.destroy === 'function') {
+          this.pollingTask.destroy();
+        }
+      } catch (error) {
+        logger.warn('[Dingtalk] 停止定时同步任务失败:', error.message);
+      }
+      this.pollingTask = null;
+    }
   }
 }
 
@@ -870,10 +900,11 @@ const shouldStartPollingSync =
   dingtalkConfig.appKey; // 未配置钉钉 AppKey 时不注册无效 cron
 
 if (shouldStartPollingSync) {
-  const dingtalkPollingTimer = setTimeout(() => {
+  dingtalkService.pollingStartTimer = setTimeout(() => {
+    dingtalkService.pollingStartTimer = null;
     dingtalkService.startPollingSync();
   }, 10000);
-  dingtalkPollingTimer.unref?.();
+  dingtalkService.pollingStartTimer.unref?.();
 }
 
 module.exports = dingtalkService;

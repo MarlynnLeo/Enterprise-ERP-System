@@ -46,13 +46,17 @@ function getOrCreateSocket() {
 
   const url = getSocketUrl()
   socketSessionGeneration = sessionGeneration
+  let authRefreshAttempted = false
+  let authRefreshInFlight = false
   const client = socketInstance = io(url, {
     path: '/socket.io',
     transports: ['websocket', 'polling'],
     withCredentials: true, // 发送 HttpOnly cookie（accessToken）
     reconnection: true,
-    reconnectionAttempts: 10,
-    reconnectionDelay: 3000,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 2000,
+    reconnectionDelayMax: 30000,
+    randomizationFactor: 0.5,
     timeout: 10000,
     autoConnect: false,
   })
@@ -60,6 +64,8 @@ function getOrCreateSocket() {
 
   client.on('connect', () => {
     if (!isCurrentSession()) return
+    authRefreshAttempted = false
+    authRefreshInFlight = false
     connectionStates.forEach(state => { state.value = true })
     if (isDev) console.log('[Socket] 已连接')
   })
@@ -71,7 +77,28 @@ function getOrCreateSocket() {
   client.on('connect_error', (error) => {
     if (!isCurrentSession()) return
     connectionStates.forEach(state => { state.value = false })
-    if (error.data?.code === 'AUTHENTICATION_ERROR') client.disconnect()
+    if (error.data?.code === 'AUTHENTICATION_ERROR') {
+      // 先立即断开停止用过期 Cookie 盲目重连；随后若当前仍处于登录态则尝试静默刷新一次令牌再续连
+      client.disconnect()
+      if (authStore.isAuthenticated && !authRefreshAttempted && !authRefreshInFlight) {
+        authRefreshAttempted = true
+        authRefreshInFlight = true
+        import('@/services/axiosInstance')
+          .then((mod) => {
+            if (typeof mod?.refreshSessionOnce !== 'function') return false
+            return mod.refreshSessionOnce().then(() => true)
+          })
+          .then((refreshed) => {
+            if (refreshed && isCurrentSession() && authStore.isAuthenticated) {
+              client.connect()
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            authRefreshInFlight = false
+          })
+      }
+    }
     if (isDev) console.warn('[Socket] 连接失败:', error.message)
   })
   client.on('notification:new', data => {

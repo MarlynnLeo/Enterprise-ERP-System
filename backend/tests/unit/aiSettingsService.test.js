@@ -109,14 +109,22 @@ test('model requests from different deployments use the same saved Top P', async
   }
 });
 
-test('save locks and reads within the transaction, persists atomically and keeps an omitted key', async () => {
+test('save locks and reads within the transaction, encrypts api key at rest, and keeps an omitted key', async () => {
   const result = await Settings.saveConfig({ temperature: 0.2 });
   expect(pool.query).not.toHaveBeenCalled();
   expect(connection.query.mock.calls[0][0]).toContain('FOR UPDATE');
   expect(connection.beginTransaction.mock.invocationCallOrder[0]).toBeLessThan(
     connection.query.mock.invocationCallOrder[0]
   );
-  expect(connection.query.mock.calls[1][1]).toContain('test-secret-key');
+  const persistedParams = connection.query.mock.calls[1][1];
+  const savedKeyValue = persistedParams[persistedParams.indexOf('ai_api_key') + 1];
+  expect(savedKeyValue).toMatch(/^enc:v1:[a-f0-9]{24}:[a-f0-9]{32}:[a-f0-9]+$/);
+  expect(savedKeyValue).not.toContain('test-secret-key');
+  // Encrypted key round-trips back to plaintext in getRuntimeConfig
+  pool.query.mockResolvedValueOnce([
+    rows().map((row) => (row.key === 'ai_api_key' ? { ...row, value: savedKeyValue } : row)),
+  ]);
+  expect((await Settings.getRuntimeConfig()).apiKey).toBe('test-secret-key');
   expect(connection.commit).toHaveBeenCalledTimes(1);
   expect(connection.release).toHaveBeenCalledTimes(1);
   expect(result.data).not.toHaveProperty('apiKey');

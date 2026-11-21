@@ -32,12 +32,13 @@ async function getRedisClient() {
       client = redis.createClient({
         url,
         socket: {
+          // 取消固定次数放弃重连上限，采用有界退避（最高 10s）持续重连，确保 Redis 重启或网络闪断后自动恢复
           reconnectStrategy: (retries) => {
-            if (retries > 10) {
-              logger.error('Redis 重连失败次数过多，停止重连');
-              return new Error('Redis max retries');
+            const delayMs = Math.min(Math.max(retries, 1) * 500, 10000);
+            if (retries === 1 || retries % 10 === 0) {
+              logger.warn(`Redis 断连重连中 (第 ${retries} 次，下次退避 ${delayMs}ms)`);
             }
-            return Math.min(retries * 200, 5000);
+            return delayMs;
           },
         },
       });

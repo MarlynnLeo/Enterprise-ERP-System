@@ -7,6 +7,7 @@ const request = require('supertest');
 
 const originalNodeEnv = process.env.NODE_ENV;
 const originalAllowedOrigins = process.env.ALLOWED_ORIGINS;
+const originalAllowPrivateInProd = process.env.CORS_ALLOW_PRIVATE_NETWORK_ORIGINS;
 
 describe('cors config', () => {
   afterEach(() => {
@@ -15,6 +16,11 @@ describe('cors config', () => {
       delete process.env.ALLOWED_ORIGINS;
     } else {
       process.env.ALLOWED_ORIGINS = originalAllowedOrigins;
+    }
+    if (originalAllowPrivateInProd === undefined) {
+      delete process.env.CORS_ALLOW_PRIVATE_NETWORK_ORIGINS;
+    } else {
+      process.env.CORS_ALLOW_PRIVATE_NETWORK_ORIGINS = originalAllowPrivateInProd;
     }
   });
 
@@ -63,10 +69,35 @@ describe('cors config', () => {
     expect(isOriginAllowed('https://any.example.com')).toBe(false);
   });
 
-  describe.each(['production', 'development'])('%s private network origins', (environment) => {
+  describe('production strict origin policy vs opt-in private network origins', () => {
+    beforeEach(() => {
+      process.env.NODE_ENV = 'production';
+      process.env.ALLOWED_ORIGINS = 'https://erp.example.com,http://192.168.1.251:18081';
+      delete process.env.CORS_ALLOW_PRIVATE_NETWORK_ORIGINS;
+    });
+
+    test('allows explicitly listed LAN origin and rejects unlisted RFC1918 origins by default', () => {
+      expect(isOriginAllowed('http://192.168.1.251:18081')).toBe(true);
+      expect(isOriginAllowed('https://10.0.0.2')).toBe(false);
+      expect(isOriginAllowed('http://172.16.0.1:8080')).toBe(false);
+      expect(isOriginAllowed('http://172.31.255.254')).toBe(false);
+    });
+
+    test('allows RFC1918 origins in production only when CORS_ALLOW_PRIVATE_NETWORK_ORIGINS=true', () => {
+      process.env.CORS_ALLOW_PRIVATE_NETWORK_ORIGINS = 'true';
+      expect(isOriginAllowed('https://10.0.0.2')).toBe(true);
+      expect(isOriginAllowed('http://172.16.0.1:8080')).toBe(true);
+      expect(isOriginAllowed('http://172.31.255.254')).toBe(true);
+      expect(isOriginAllowed('http://127.0.0.1:5173')).toBe(false);
+      expect(isOriginAllowed('https://192.168.evil.example')).toBe(false);
+    });
+  });
+
+  describe.each(['production', 'development'])('%s private network spoof protection', (environment) => {
     beforeEach(() => {
       process.env.NODE_ENV = environment;
       process.env.ALLOWED_ORIGINS = 'https://erp.example.com';
+      delete process.env.CORS_ALLOW_PRIVATE_NETWORK_ORIGINS;
     });
 
     test.each([
@@ -74,8 +105,8 @@ describe('cors config', () => {
       'https://10.0.0.2',
       'http://172.16.0.1:8080',
       'http://172.31.255.254',
-    ])('preserves valid LAN origins: %s', (origin) => {
-      expect(isOriginAllowed(origin)).toBe(true);
+    ])('allows valid LAN origin %s in development and blocks unlisted ones in production', (origin) => {
+      expect(isOriginAllowed(origin)).toBe(environment !== 'production');
     });
 
     test.each(['http://127.0.0.1:5173', 'http://localhost:5173'])(

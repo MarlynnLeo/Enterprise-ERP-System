@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { pool } = require('../../config/db');
 const {
   getAIConfig,
@@ -10,6 +11,67 @@ const {
 const { httpGet, httpPost } = require('../../utils/httpClient');
 const { releaseTransactionConnection } = require('../../utils/transactionConnection');
 const { logger } = require('../../utils/logger');
+
+const ENCRYPTED_KEY_PREFIX = 'enc:v1:';
+const NON_PROD_FALLBACK_KEY_SEED = 'erp-dev-ai-settings-encryption-key-not-for-production';
+
+function deriveAiSettingsEncryptionKey() {
+  const secret =
+    process.env.AI_SETTINGS_ENCRYPTION_KEY ||
+    process.env.BACKUP_ENCRYPTION_KEY ||
+    process.env.JWT_SECRET ||
+    '';
+  if (!secret.trim()) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        'Production requires AI_SETTINGS_ENCRYPTION_KEY, BACKUP_ENCRYPTION_KEY, or JWT_SECRET to encrypt AI API keys at rest'
+      );
+    }
+    return crypto.createHash('sha256').update(NON_PROD_FALLBACK_KEY_SEED, 'utf8').digest();
+  }
+  return crypto.createHash('sha256').update(secret.trim(), 'utf8').digest();
+}
+
+function encryptStoredApiKey(plaintext) {
+  if (!plaintext) return '';
+  if (String(plaintext).startsWith(ENCRYPTED_KEY_PREFIX)) return String(plaintext);
+  const key = deriveAiSettingsEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(String(plaintext), 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `${ENCRYPTED_KEY_PREFIX}${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+function decryptStoredApiKey(stored) {
+  if (stored === undefined || stored === null || stored === '') return '';
+  const text = String(stored);
+  if (!text.startsWith(ENCRYPTED_KEY_PREFIX)) {
+    // 兼容历史明文存储的密钥；下次保存时会自动升级为密文
+    return text;
+  }
+  const parts = text.slice(ENCRYPTED_KEY_PREFIX.length).split(':');
+  if (parts.length !== 3) {
+    logger.warn('AI API 密钥密文格式异常，已忽略');
+    return '';
+  }
+  try {
+    const [ivHex, tagHex, dataHex] = parts;
+    const key = deriveAiSettingsEncryptionKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(dataHex, 'hex')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf8');
+  } catch (error) {
+    logger.warn('AI API 密钥解密失败，请核查加密密钥配置或重新保存 AI 密钥', {
+      code: error.code || 'DECRYPT_FAILED',
+    });
+    return '';
+  }
+}
 
 const SETTINGS = Object.freeze({
   ai_provider: 'AI_PROVIDER',
@@ -188,8 +250,12 @@ class AiSettingsService {
       keys
     );
     const overrides = {};
-    for (const row of rows)
-      if (Object.hasOwn(SETTINGS, row.key)) overrides[SETTINGS[row.key]] = row.value;
+    for (const row of rows) {
+      if (Object.hasOwn(SETTINGS, row.key)) {
+        overrides[SETTINGS[row.key]] =
+          row.key === 'ai_api_key' ? decryptStoredApiKey(row.value) : row.value;
+      }
+    }
     return getAIConfig(overrides);
   }
 
@@ -204,10 +270,11 @@ class AiSettingsService {
     try {
       await connection.beginTransaction();
       config = mergeConfig(await this.getRuntimeConfig(connection, true), payload);
+      const encryptedApiKey = config.apiKey ? encryptStoredApiKey(config.apiKey) : '';
       const values = [
         config.provider,
         config.apiUrl,
-        config.apiKey,
+        encryptedApiKey,
         config.model,
         String(config.temperature),
         String(config.topP),

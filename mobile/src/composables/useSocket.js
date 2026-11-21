@@ -29,17 +29,23 @@ export function getSocket() {
   socketSessionGeneration = sessionGeneration
 
   connectionError.value = null
+  let authRefreshAttempted = false
+  let authRefreshInFlight = false
   const client = socket = io(baseUrl, {
     withCredentials: true,
     transports: ['websocket', 'polling'],
     reconnection: true,
-    reconnectionAttempts: 5,
-    reconnectionDelay: 2000
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 2000,
+    reconnectionDelayMax: 30000,
+    randomizationFactor: 0.5
   })
   const isCurrentSession = () => socket === client && authStore.getSessionGeneration() === sessionGeneration
 
   client.on('connect', () => {
     if (!isCurrentSession()) return
+    authRefreshAttempted = false
+    authRefreshInFlight = false
     isConnected.value = true
     connectionError.value = null
   })
@@ -64,8 +70,26 @@ export function getSocket() {
     isConnected.value = false
 
     if (err.data?.code === 'AUTHENTICATION_ERROR') {
-      console.warn('[socket] 认证失败，停止重连。请重新登录后再尝试连接。')
+      // 先立即断开停止用过期 Cookie 重连，再尝试静默刷新令牌一次后自动续连
       client.disconnect()
+      if (authStore.isAuthenticated && !authRefreshAttempted && !authRefreshInFlight) {
+        authRefreshAttempted = true
+        authRefreshInFlight = true
+        import('@/api/client')
+          .then((mod) => {
+            if (typeof mod?.refreshSessionOnce !== 'function') return false
+            return mod.refreshSessionOnce()
+          })
+          .then((refreshed) => {
+            if (refreshed && isCurrentSession() && authStore.isAuthenticated) {
+              client.connect?.()
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            authRefreshInFlight = false
+          })
+      }
     }
   })
 

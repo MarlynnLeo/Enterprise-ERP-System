@@ -5,6 +5,14 @@ services:
   gateway:
     image: nginx:1.28-alpine
     restart: unless-stopped
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "18083:80"
     volumes:

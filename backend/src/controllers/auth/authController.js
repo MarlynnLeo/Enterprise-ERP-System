@@ -370,11 +370,14 @@ const changePassword = async (req, res) => {
     if (typeof newPassword !== 'string' || !newPassword.trim()) {
       return ResponseHandler.error(res, '新密码不能为空', 'VALIDATION_ERROR', 400);
     }
-    if (newPassword.length < 6) {
-      return ResponseHandler.error(res, '新密码长度不能少于 6 个字符', 'VALIDATION_ERROR', 400);
-    }
-    if (Buffer.byteLength(newPassword, 'utf8') > 72) {
-      return ResponseHandler.error(res, '新密码长度不能超过 72 字节', 'VALIDATION_ERROR', 400);
+    const strengthCheck = PasswordSecurity.validatePasswordStrength(newPassword);
+    if (!strengthCheck.isValid) {
+      return ResponseHandler.error(
+        res,
+        strengthCheck.errors[0] || '新密码不符合安全强度要求',
+        'VALIDATION_ERROR',
+        400
+      );
     }
 
     // 获取当前用户密码哈希

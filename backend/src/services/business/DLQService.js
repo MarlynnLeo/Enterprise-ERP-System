@@ -462,6 +462,11 @@ class DLQService {
     );
 
     const run = async () => {
+      if (this.isRetrying) {
+        logger.warn('[DLQ] Previous retry batch is still running; skipping overlapping tick');
+        return;
+      }
+      this.isRetrying = true;
       try {
         const result = await this.retryPendingJobs(options);
         if (result.retried > 0) {
@@ -471,6 +476,8 @@ class DLQService {
         }
       } catch (error) {
         logger.error(`[DLQ] Retry worker failed: ${error.message}`, error);
+      } finally {
+        this.isRetrying = false;
       }
     };
 
@@ -482,14 +489,21 @@ class DLQService {
       5000,
       intervalMs
     );
-    const initialTimer = setTimeout(run, initialDelayMs);
-    initialTimer.unref?.();
+    this.initialRetryTimer = setTimeout(() => {
+      this.initialRetryTimer = null;
+      run();
+    }, initialDelayMs);
+    this.initialRetryTimer.unref?.();
 
     logger.info(`[DLQ] Retry worker started, interval=${intervalMs}ms`);
     return this.retryTimer;
   }
 
   static stopRetryWorker() {
+    if (this.initialRetryTimer) {
+      clearTimeout(this.initialRetryTimer);
+      this.initialRetryTimer = null;
+    }
     if (this.retryTimer) {
       clearInterval(this.retryTimer);
       this.retryTimer = null;
@@ -502,6 +516,11 @@ class DLQService {
    * the registered retry worker when a handler exists for the task name.
    */
   static runWithRetry(taskName, payload, taskFn, maxRetries = 3) {
+    if (!this.handlers.has(taskName)) {
+      logger.warn(
+        `[DLQ] runWithRetry called with unregistered taskName="${taskName}"; register a static handler so failed jobs can replay`
+      );
+    }
     setImmediate(async () => {
       let retries = maxRetries;
       while (retries > 0) {

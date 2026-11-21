@@ -387,7 +387,7 @@ const waitForCrossTabRefresh = async () => {
  * Single-flight refresh across tabs. Concurrent tabs either wait for the
  * lock holder or perform one refresh themselves.
  */
-const refreshSessionOnce = async () => {
+export const refreshSessionOnce = async () => {
     if (sharedRefreshPromise) return sharedRefreshPromise;
 
     sharedRefreshPromise = (async () => {

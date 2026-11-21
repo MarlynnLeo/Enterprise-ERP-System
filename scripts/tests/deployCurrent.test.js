@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { main, parseArguments } = require('../deploy_to_server');
+const { main, parseArguments, connectionOptions } = require('../deploy_to_server');
 
 function fixture({ changed = true } = {}) {
   const events = [];
@@ -122,4 +122,22 @@ test('current-source options cannot select a stale parent or partial service set
     ['--working-tree', '--parent-ref=HEAD'], ['--verify-only'],
     ['--working-tree', '--verify-only', '--maintenance']
   ]) assert.throws(() => parseArguments(args));
+});
+
+test('connectionOptions pins SSH host fingerprint when DEPLOY_SSH_HOST_FINGERPRINT is configured', () => {
+  const saved = { ...process.env };
+  try {
+    process.env.DEPLOY_SERVER_HOST = '192.168.1.251';
+    process.env.DEPLOY_SERVER_USER = 'deployer';
+    process.env.DEPLOY_SERVER_PASSWORD = 'test-only-password';
+    const rawHashHex = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    process.env.DEPLOY_SSH_HOST_FINGERPRINT = 'SHA256:' + Buffer.from(rawHashHex, 'hex').toString('base64').replace(/=+$/, '');
+    const opts = connectionOptions();
+    assert.equal(opts.hostHash, 'sha256');
+    assert.equal(typeof opts.hostVerifier, 'function');
+    assert.equal(opts.hostVerifier(rawHashHex), true);
+    assert.equal(opts.hostVerifier('f'.repeat(64)), false);
+  } finally {
+    process.env = saved;
+  }
 });

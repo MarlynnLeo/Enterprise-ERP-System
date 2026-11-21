@@ -10,14 +10,26 @@ const {
 } = require('../utils/invoiceStatusUpdater');
 const { logger } = require('../utils/logger');
 
+let invoiceStatusTask = null;
+let isRunning = false;
+
 /**
  * 启动发票状态定时任务
  */
 function startInvoiceStatusJob() {
+  if (invoiceStatusTask) {
+    stopInvoiceStatusJob();
+  }
+
   // 每日凌晨1点执行（东八区业务时区）
-  cron.schedule(
+  invoiceStatusTask = cron.schedule(
     '0 1 * * *',
     async () => {
+      if (isRunning) {
+        logger.warn('[定时任务] 上一轮发票状态更新任务仍在运行，跳过本次触发');
+        return;
+      }
+      isRunning = true;
       logger.info('[定时任务] 开始执行发票状态更新任务...');
 
       try {
@@ -31,12 +43,31 @@ function startInvoiceStatusJob() {
         logger.info(`  - 应付逾期: ${stats.ap.count}条, 金额: ¥${stats.ap.totalAmount.toFixed(2)}`);
       } catch (error) {
         logger.error('[定时任务] 发票状态更新失败:', error);
+      } finally {
+        isRunning = false;
       }
     },
     { timezone: 'Asia/Shanghai' }
   );
 
   logger.info('[定时任务] 发票状态更新任务已启动 (每日凌晨1点执行)');
+  return invoiceStatusTask;
+}
+
+/**
+ * 停止发票状态定时任务
+ */
+function stopInvoiceStatusJob() {
+  if (!invoiceStatusTask) return;
+  try {
+    invoiceStatusTask.stop();
+    if (typeof invoiceStatusTask.destroy === 'function') {
+      invoiceStatusTask.destroy();
+    }
+  } catch (error) {
+    logger.warn('[定时任务] 停止发票状态更新任务失败:', error.message);
+  }
+  invoiceStatusTask = null;
 }
 
 /**
@@ -64,5 +95,6 @@ async function runInvoiceStatusUpdateNow() {
 
 module.exports = {
   startInvoiceStatusJob,
+  stopInvoiceStatusJob,
   runInvoiceStatusUpdateNow,
 };

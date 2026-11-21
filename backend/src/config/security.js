@@ -11,12 +11,13 @@ const {
   ATTACHMENT_EXTENSIONS,
 } = require('./fileUploadPolicy');
 
-// 密码策略配置
+// 密码策略配置（生产/公网暴露基线：至少 8 位且包含至少两类字符，禁止常见弱口令）
 const PASSWORD_POLICY = {
-  minLength: 1,
+  minLength: 8,
   maxLength: 128,
   maxBcryptBytes: 72,
-  minUniqueChars: 1,
+  minUniqueChars: 3,
+  minCharClasses: 2,
   requireUppercase: false,
   requireLowercase: false,
   requireNumbers: false,

@@ -231,6 +231,10 @@ const consoleOutput = (level, message) => {
   process.stdout.write(`${color}${message}${reset}\n`);
 };
 
+// 生产环境控制台输出阈值（默认 WARN 及以上写入 stdout/stderr，避免 docker logs 盲区）
+const prodStdoutLevelName = String(process.env.LOG_STDOUT_LEVEL || 'WARN').toUpperCase();
+const prodStdoutLevel = LOG_LEVELS[prodStdoutLevelName] ?? LOG_LEVELS.WARN;
+
 // 日志记录函数
 const log = (level, message, meta = {}) => {
   if (LOG_LEVELS[level] > currentLogLevel) {
@@ -239,13 +243,48 @@ const log = (level, message, meta = {}) => {
 
   const formattedMessage = formatMessage(level, message, meta);
 
-  // 输出到控制台
-  if (process.env.NODE_ENV !== 'production' && process.env.LOG_CONSOLE !== 'false') {
-    consoleOutput(level, formattedMessage);
+  // 输出到控制台：开发/测试彩色输出；生产默认输出 WARN/ERROR 结构化 JSON 供 docker logs 采集
+  if (process.env.LOG_CONSOLE !== 'false') {
+    if (process.env.NODE_ENV !== 'production') {
+      consoleOutput(level, formattedMessage);
+    } else if (LOG_LEVELS[level] <= prodStdoutLevel) {
+      const stream = level === 'ERROR' ? process.stderr : process.stdout;
+      stream.write(`${formattedMessage}\n`);
+    }
   }
 
   // 写入文件
   writeToFile(level, formattedMessage);
+};
+
+// 优雅关闭时刷盘并关闭全部日志文件流
+const flushLogs = (timeoutMs = 3000) => {
+  const streams = Array.from(_streams.values());
+  _streams.clear();
+  if (streams.length === 0) return Promise.resolve();
+
+  const closeAll = Promise.all(
+    streams.map(
+      (stream) =>
+        new Promise((resolve) => {
+          if (stream.writableEnded || stream.closed || stream.destroyed) {
+            return resolve();
+          }
+          stream.once('finish', resolve);
+          stream.once('close', resolve);
+          stream.once('error', resolve);
+          stream.end();
+        })
+    )
+  );
+
+  return Promise.race([
+    closeAll,
+    new Promise((resolve) => {
+      const timer = setTimeout(resolve, timeoutMs);
+      timer.unref?.();
+    }),
+  ]);
 };
 
 // 导出的日志方法
@@ -254,6 +293,7 @@ const logger = {
   warn: (message, meta = {}) => log('WARN', message, meta),
   info: (message, meta = {}) => log('INFO', message, meta),
   debug: (message, meta = {}) => log('DEBUG', message, meta),
+  flush: flushLogs,
 
   // 性能日志
   performance: (operation, duration, meta = {}) => {

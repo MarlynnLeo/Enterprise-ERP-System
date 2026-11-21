@@ -128,17 +128,17 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
-    esbuild: {
-      // 生产构建时移除 console 和 debugger
-      drop: mode === 'production' ? ['console', 'debugger'] : [],
-    },
     build: {
       outDir: 'dist',
       assetsDir: 'assets',
       sourcemap: false,
       minify: true,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
+          // Vite 8 使用 Rolldown/Oxc 压缩器，需通过 output.minify.compress 剥离生产 console/debugger
+          minify: mode === 'production'
+            ? { compress: { dropConsole: true, dropDebugger: true } }
+            : false,
           manualChunks(id) {
             if (!id.includes('node_modules')) {
               return undefined;

@@ -20,6 +20,40 @@ const { EVENT_TYPES } = require('../../events/NotificationEventRegistry');
  */
 class ScheduledTaskService {
   static tasks = new Map();
+  static runningTasks = new Set();
+
+  /**
+   * 按本地时区格式化 YYYY-MM（避免 UTC+8 环境下 toISOString 倒退 8 小时导致错月）
+   */
+  static formatLocalYearMonth(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    return `${year}-${month}`;
+  }
+
+  /**
+   * 计算指定时间（默认当前本地时间）的上一个自然月 YYYY-MM
+   */
+  static getPreviousYearMonth(referenceDate = new Date()) {
+    const lastMonth = new Date(referenceDate.getFullYear(), referenceDate.getMonth() - 1, 1);
+    return this.formatLocalYearMonth(lastMonth);
+  }
+
+  /**
+   * 任务防重入锁：同一任务上一轮尚未完成时跳过本轮触发，防止重叠执行与连接池耗尽
+   */
+  static async runExclusive(taskName, fn) {
+    if (this.runningTasks.has(taskName)) {
+      logger.warn(`[ScheduledTask] 上一轮任务仍在运行，跳过本次触发: ${taskName}`);
+      return;
+    }
+    this.runningTasks.add(taskName);
+    try {
+      await fn();
+    } finally {
+      this.runningTasks.delete(taskName);
+    }
+  }
 
   /**
    * 启动所有定时任务
@@ -38,6 +72,11 @@ class ScheduledTaskService {
     // 每天凌晨3点执行库存数据一致性检查
     this.scheduleInventoryConsistencyCheck();
 
+    // 每天凌晨4点执行数据库加密自动备份（AUTO_BACKUP_ENABLED=false 时跳过）
+    if (process.env.AUTO_BACKUP_ENABLED !== 'false') {
+      this.scheduleDailyDatabaseBackup();
+    }
+
     // 每天上午9点执行库存预警检查并自动生成采购申请
     this.scheduleLowStockAlertCheck();
 
@@ -54,7 +93,7 @@ class ScheduledTaskService {
     this.scheduleDomainEventDispatch();
 
     logger.info(
-      `Scheduled finance, inventory, and alert tasks started: taskCount=${this.tasks.size}`
+      `Scheduled finance, inventory, backup, and alert tasks started: taskCount=${this.tasks.size}`
     );
   }
 
@@ -74,6 +113,46 @@ class ScheduledTaskService {
     });
 
     this.tasks.clear();
+    this.runningTasks.clear();
+  }
+
+  /**
+   * 调度每日数据库全量一致性加密备份任务
+   * 默认每天凌晨 4:00 执行（可通过 AUTO_BACKUP_CRON 覆盖）
+   */
+  static scheduleDailyDatabaseBackup() {
+    const expression = String(process.env.AUTO_BACKUP_CRON || '0 4 * * *').trim();
+    if (!cron.validate(expression)) {
+      logger.warn(`[ScheduledTask] AUTO_BACKUP_CRON 无效 (${expression})，回退为 0 4 * * *`);
+    }
+    const scheduleExpr = cron.validate(expression) ? expression : '0 4 * * *';
+
+    const task = cron.schedule(
+      scheduleExpr,
+      () =>
+        this.runExclusive('dailyDatabaseBackup', async () => {
+          try {
+            logger.info('[ScheduledTask] 开始执行每日数据库自动备份...');
+            const BackupService = require('../system/BackupService');
+            const result = await BackupService.createBackup(null);
+            logger.info('[ScheduledTask] 每日数据库自动备份完成', {
+              filename: result.filename,
+              size: result.file_size,
+              encrypted: result.encrypted,
+            });
+          } catch (error) {
+            logger.error('[ScheduledTask] 每日数据库自动备份失败:', error);
+            await this.sendErrorNotification('每日数据库自动备份失败', error.message);
+          }
+        }),
+      {
+        scheduled: false,
+        timezone: 'Asia/Shanghai',
+      }
+    );
+
+    task.start();
+    this.tasks.set('dailyDatabaseBackup', task);
   }
 
   /**
@@ -83,24 +162,23 @@ class ScheduledTaskService {
   static scheduleMonthlyDepreciation() {
     const task = cron.schedule(
       '0 2 1 * *',
-      async () => {
-        try {
-          const currentDate = new Date();
-          const lastMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1);
-          const periodMonth = lastMonth.toISOString().slice(0, 7); // YYYY-MM
+      () =>
+        this.runExclusive('monthlyDepreciation', async () => {
+          try {
+            const periodMonth = this.getPreviousYearMonth(new Date());
 
-          const result = await DepreciationService.calculateMonthlyDepreciation(periodMonth);
+            const result = await DepreciationService.calculateMonthlyDepreciation(periodMonth);
 
-          // 可以在这里添加通知逻辑，比如发送邮件或系统通知
-          await this.sendNotification(
-            '月度折旧计提',
-            `${periodMonth} 月度折旧计提完成，共计提 ${result.assetCount} 项资产，总金额: ${result.totalDepreciation}`
-          );
-        } catch (error) {
-          logger.error('月度折旧计提任务失败:', error);
-          await this.sendErrorNotification('月度折旧计提失败', error.message);
-        }
-      },
+            // 可以在这里添加通知逻辑，比如发送邮件或系统通知
+            await this.sendNotification(
+              '月度折旧计提',
+              `${periodMonth} 月度折旧计提完成，共计提 ${result.assetCount} 项资产，总金额: ${result.totalDepreciation}`
+            );
+          } catch (error) {
+            logger.error('月度折旧计提任务失败:', error);
+            await this.sendErrorNotification('月度折旧计提失败', error.message);
+          }
+        }),
       {
         scheduled: false,
         timezone: 'Asia/Shanghai',
@@ -118,17 +196,18 @@ class ScheduledTaskService {
   static scheduleDomainEventDispatch() {
     const task = cron.schedule(
       '* * * * *',
-      async () => {
-        try {
-          const DomainEventService = require('./DomainEventService');
-          const count = await DomainEventService.dispatchPending(5);
-          if (count > 0) {
-            logger.info(`[ScheduledTask] Domain event backlog dispatched: ${count}`);
+      () =>
+        this.runExclusive('domainEventDispatch', async () => {
+          try {
+            const DomainEventService = require('./DomainEventService');
+            const count = await DomainEventService.dispatchPending(5);
+            if (count > 0) {
+              logger.info(`[ScheduledTask] Domain event backlog dispatched: ${count}`);
+            }
+          } catch (error) {
+            logger.warn('[ScheduledTask] Domain event dispatch failed:', error.message);
           }
-        } catch (error) {
-          logger.warn('[ScheduledTask] Domain event dispatch failed:', error.message);
-        }
-      },
+        }),
       {
         scheduled: false,
         timezone: 'Asia/Shanghai',
@@ -146,25 +225,26 @@ class ScheduledTaskService {
   static schedulePeriodEndReminder() {
     const task = cron.schedule(
       '0 20 28-31 * *',
-      async () => {
-        try {
-          const today = new Date();
-          const tomorrow = new Date(today);
-          tomorrow.setDate(today.getDate() + 1);
+      () =>
+        this.runExclusive('periodEndReminder', async () => {
+          try {
+            const today = new Date();
+            const tomorrow = new Date(today);
+            tomorrow.setDate(today.getDate() + 1);
 
-          // 检查明天是否是下个月（即今天是月末）
-          if (tomorrow.getMonth() !== today.getMonth()) {
-            const currentMonth = today.toISOString().slice(0, 7);
+            // 检查明天是否是下个月（即今天是月末）
+            if (tomorrow.getMonth() !== today.getMonth()) {
+              const currentMonth = this.formatLocalYearMonth(today);
 
-            await this.sendNotification(
-              '期末结转提醒',
-              `${currentMonth} 月即将结束，请及时进行期末结转操作。`
-            );
+              await this.sendNotification(
+                '期末结转提醒',
+                `${currentMonth} 月即将结束，请及时进行期末结转操作。`
+              );
+            }
+          } catch (error) {
+            logger.error('期末结转提醒任务失败:', error);
           }
-        } catch (error) {
-          logger.error('期末结转提醒任务失败:', error);
-        }
-      },
+        }),
       {
         scheduled: false,
         timezone: 'Asia/Shanghai',
@@ -182,44 +262,45 @@ class ScheduledTaskService {
   static scheduleInventoryConsistencyCheck() {
     const task = cron.schedule(
       '0 3 * * *',
-      async () => {
-        try {
-          logger.info('开始执行库存数据一致性检查...');
+      () =>
+        this.runExclusive('inventoryConsistencyCheck', async () => {
+          try {
+            logger.info('开始执行库存数据一致性检查...');
 
-          const report = await InventoryConsistencyService.runFullConsistencyCheck();
+            const report = await InventoryConsistencyService.runFullConsistencyCheck();
 
-          // 如果发现问题，发送通知
-          if (report.overallStatus === 'ISSUES_FOUND') {
-            const issues = [];
+            // 如果发现问题，发送通知
+            if (report.overallStatus === 'ISSUES_FOUND') {
+              const issues = [];
 
-            if (report.negativeStock.count > 0) {
-              issues.push(`发现 ${report.negativeStock.count} 个负库存记录`);
-            }
-
-            if (report.quantityConsistency.issueCount > 0) {
-              issues.push(`发现 ${report.quantityConsistency.issueCount} 条数量不一致的记录`);
-
-              // 自动修复数量不一致问题
-              try {
-                const fixResult = await InventoryConsistencyService.fixQuantityConsistency();
-                issues.push(`已自动修复 ${fixResult.fixedCount} 条数量不一致记录`);
-              } catch (fixError) {
-                issues.push(`自动修复失败: ${fixError.message}`);
+              if (report.negativeStock.count > 0) {
+                issues.push(`发现 ${report.negativeStock.count} 个负库存记录`);
               }
-            }
 
-            await this.sendNotification(
-              '库存数据一致性检查报告',
-              `检查时间: ${report.checkTime}\n问题详情:\n${issues.join('\n')}`
-            );
-          } else {
-            logger.info('库存数据一致性检查完成，未发现问题');
+              if (report.quantityConsistency.issueCount > 0) {
+                issues.push(`发现 ${report.quantityConsistency.issueCount} 条数量不一致的记录`);
+
+                // 自动修复数量不一致问题
+                try {
+                  const fixResult = await InventoryConsistencyService.fixQuantityConsistency();
+                  issues.push(`已自动修复 ${fixResult.fixedCount} 条数量不一致记录`);
+                } catch (fixError) {
+                  issues.push(`自动修复失败: ${fixError.message}`);
+                }
+              }
+
+              await this.sendNotification(
+                '库存数据一致性检查报告',
+                `检查时间: ${report.checkTime}\n问题详情:\n${issues.join('\n')}`
+              );
+            } else {
+              logger.info('库存数据一致性检查完成，未发现问题');
+            }
+          } catch (error) {
+            logger.error('库存数据一致性检查任务失败:', error);
+            await this.sendErrorNotification('库存数据一致性检查失败', error.message);
           }
-        } catch (error) {
-          logger.error('库存数据一致性检查任务失败:', error);
-          await this.sendErrorNotification('库存数据一致性检查失败', error.message);
-        }
-      },
+        }),
       {
         scheduled: false,
         timezone: 'Asia/Shanghai',
@@ -237,22 +318,23 @@ class ScheduledTaskService {
   static scheduleLowStockAlertCheck() {
     const task = cron.schedule(
       '0 9 * * *',
-      async () => {
-        try {
-          logger.info('开始执行低库存预警检查...');
+      () =>
+        this.runExclusive('lowStockAlertCheck', async () => {
+          try {
+            logger.info('开始执行低库存预警检查...');
 
-          const { resolveActorLabel } = require('../../utils/userUtils');
-          const result = await InventoryAlertService.checkLowStockAndCreateRequisition({
-            autoCreate: true,
-            operator: await resolveActorLabel(null),
-          });
+            const { resolveActorLabel } = require('../../utils/userUtils');
+            const result = await InventoryAlertService.checkLowStockAndCreateRequisition({
+              autoCreate: true,
+              operator: await resolveActorLabel(null),
+            });
 
-          logger.info(`低库存预警检查完成: ${result.message}`);
-        } catch (error) {
-          logger.error('低库存预警检查任务失败:', error);
-          await this.sendErrorNotification('低库存预警检查失败', error.message);
-        }
-      },
+            logger.info(`低库存预警检查完成: ${result.message}`);
+          } catch (error) {
+            logger.error('低库存预警检查任务失败:', error);
+            await this.sendErrorNotification('低库存预警检查失败', error.message);
+          }
+        }),
       {
         scheduled: false,
         timezone: 'Asia/Shanghai',
@@ -270,25 +352,26 @@ class ScheduledTaskService {
   static scheduleBatchExpiryCheck() {
     const task = cron.schedule(
       '0 9 * * 1',
-      async () => {
-        try {
-          logger.info('开始执行批次过期预警检查...');
+      () =>
+        this.runExclusive('batchExpiryCheck', async () => {
+          try {
+            logger.info('开始执行批次过期预警检查...');
 
-          const result = await InventoryAlertService.checkBatchExpiry(30); // 提前30天预警
+            const result = await InventoryAlertService.checkBatchExpiry(30); // 提前30天预警
 
-          if (result.expiringCount > 0) {
-            await this.sendNotification(
-              '批次过期预警',
-              `发现 ${result.expired?.length || 0} 个已过期批次, ${result.expiringSoon?.length || 0} 个即将过期批次`
-            );
+            if (result.expiringCount > 0) {
+              await this.sendNotification(
+                '批次过期预警',
+                `发现 ${result.expired?.length || 0} 个已过期批次, ${result.expiringSoon?.length || 0} 个即将过期批次`
+              );
+            }
+
+            logger.info(`批次过期预警检查完成: ${result.message}`);
+          } catch (error) {
+            logger.error('批次过期预警检查任务失败:', error);
+            await this.sendErrorNotification('批次过期预警检查失败', error.message);
           }
-
-          logger.info(`批次过期预警检查完成: ${result.message}`);
-        } catch (error) {
-          logger.error('批次过期预警检查任务失败:', error);
-          await this.sendErrorNotification('批次过期预警检查失败', error.message);
-        }
-      },
+        }),
       {
         scheduled: false,
         timezone: 'Asia/Shanghai',
@@ -307,27 +390,28 @@ class ScheduledTaskService {
     const { runOverdueCheck } = require('../overdueCheckService');
     const task = cron.schedule(
       '30 9 * * *',
-      async () => {
-        try {
-          logger.info('开始执行逾期发票检查...');
-          const result = await runOverdueCheck();
+      () =>
+        this.runExclusive('overdueInvoiceCheck', async () => {
+          try {
+            logger.info('开始执行逾期发票检查...');
+            const result = await runOverdueCheck();
 
-          if (result.success) {
-            const arCount = result.ar?.count || 0;
-            const apCount = result.ap?.count || 0;
-            if (arCount > 0 || apCount > 0) {
-              await this.sendNotification(
-                '逾期发票检查',
-                `发现 ${arCount} 张逾期应收发票, ${apCount} 张逾期应付发票`
-              );
+            if (result.success) {
+              const arCount = result.ar?.count || 0;
+              const apCount = result.ap?.count || 0;
+              if (arCount > 0 || apCount > 0) {
+                await this.sendNotification(
+                  '逾期发票检查',
+                  `发现 ${arCount} 张逾期应收发票, ${apCount} 张逾期应付发票`
+                );
+              }
+              logger.info(`逾期发票检查完成: AR=${arCount}, AP=${apCount}`);
             }
-            logger.info(`逾期发票检查完成: AR=${arCount}, AP=${apCount}`);
+          } catch (error) {
+            logger.error('逾期发票检查任务失败:', error);
+            await this.sendErrorNotification('逾期发票检查失败', error.message);
           }
-        } catch (error) {
-          logger.error('逾期发票检查任务失败:', error);
-          await this.sendErrorNotification('逾期发票检查失败', error.message);
-        }
-      },
+        }),
       {
         scheduled: false,
         timezone: 'Asia/Shanghai',
@@ -345,13 +429,14 @@ class ScheduledTaskService {
   static scheduleBusinessAlertCheck() {
     const task = cron.schedule(
       '*/30 * * * *',
-      async () => {
-        try {
-          await this.executeBusinessAlertCheck();
-        } catch (error) {
-          logger.error('业务告警检查任务失败:', error);
-        }
-      },
+      () =>
+        this.runExclusive('businessAlertCheck', async () => {
+          try {
+            await this.executeBusinessAlertCheck();
+          } catch (error) {
+            logger.error('业务告警检查任务失败:', error);
+          }
+        }),
       { scheduled: false, timezone: 'Asia/Shanghai' }
     );
     task.start();

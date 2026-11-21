@@ -36,13 +36,18 @@ function parseAllowedOrigins(raw = process.env.ALLOWED_ORIGINS || '') {
 function isOriginAllowed(origin) {
   const isProd = process.env.NODE_ENV === 'production';
   const allowedOrigins = parseAllowedOrigins();
+  const allowPrivateInProd = process.env.CORS_ALLOW_PRIVATE_NETWORK_ORIGINS === 'true';
 
   if (isProd) {
     if (allowedOrigins.length === 0) {
       return false;
     }
     if (!origin) return true;
-    return allowedOrigins.includes(origin) || isPrivateNetworkOrigin(origin);
+    // 生产环境严格按 ALLOWED_ORIGINS 白名单放行（与 .env.example 约定一致）；
+    // 仅在显式开启 CORS_ALLOW_PRIVATE_NETWORK_ORIGINS=true 时额外放行 RFC1918 私网来源。
+    return (
+      allowedOrigins.includes(origin) || (allowPrivateInProd && isPrivateNetworkOrigin(origin))
+    );
   }
 
   if (!origin) return true;

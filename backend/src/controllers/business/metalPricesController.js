@@ -487,6 +487,10 @@ const updatePrice = async (req, res) => {
   }
 };
 
+let metalPriceCronTask = null;
+let metalPriceStartupTimer = null;
+let metalPriceRefreshing = false;
+
 // 自动更新价格（优先使用 API，失败则降级）
 const initScheduledUpdate = () => {
   if (process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID) {
@@ -497,21 +501,55 @@ const initScheduledUpdate = () => {
     return;
   }
 
+  stopScheduledUpdate();
+
   const cron = require('node-cron');
 
-  cron.schedule(MARKET_PRICE_CONFIG.refreshCron, async () => {
-    logger.info('触发定时任务: 更新金属价格');
-    await fetchRealMetalPrices();
-    logger.info('定时任务完成');
-  });
+  metalPriceCronTask = cron.schedule(
+    MARKET_PRICE_CONFIG.refreshCron,
+    async () => {
+      if (metalPriceRefreshing) {
+        logger.warn('上一轮金属价格刷新任务仍在运行，跳过本次触发');
+        return;
+      }
+      metalPriceRefreshing = true;
+      try {
+        logger.info('触发定时任务: 更新金属价格');
+        await fetchRealMetalPrices();
+        logger.info('定时任务完成');
+      } finally {
+        metalPriceRefreshing = false;
+      }
+    },
+    { timezone: 'Asia/Shanghai' }
+  );
 
-  const startupUpdateTimer = setTimeout(() => {
+  metalPriceStartupTimer = setTimeout(() => {
+    metalPriceStartupTimer = null;
     logger.info('服务启动: 首次尝试刷新金属参考价格');
     fetchRealMetalPrices();
   }, MARKET_PRICE_CONFIG.startupDelayMs);
-  startupUpdateTimer.unref?.();
+  metalPriceStartupTimer.unref?.();
 
   logger.info(`金属价格定时更新任务已初始化: ${MARKET_PRICE_CONFIG.refreshCron}`);
+};
+
+const stopScheduledUpdate = () => {
+  if (metalPriceStartupTimer) {
+    clearTimeout(metalPriceStartupTimer);
+    metalPriceStartupTimer = null;
+  }
+  if (metalPriceCronTask) {
+    try {
+      metalPriceCronTask.stop();
+      if (typeof metalPriceCronTask.destroy === 'function') {
+        metalPriceCronTask.destroy();
+      }
+    } catch (error) {
+      logger.warn('停止金属价格定时任务失败:', error.message);
+    }
+    metalPriceCronTask = null;
+  }
 };
 
 const _resetMetalPricesTestState = () => {
@@ -534,6 +572,7 @@ module.exports = {
   getMetalPrice,
   updatePrice,
   fetchRealMetalPrices,
+  stopScheduledUpdate,
   REFRESH_COOLDOWN_MS,
   _resetMetalPricesTestState,
 };

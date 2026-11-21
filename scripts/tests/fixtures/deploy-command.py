@@ -156,6 +156,11 @@ elif args[:2] == ['image', 'inspect']:
             output(found['id'])
         else:
             output(found['labels'][fmt.split('"')[1]])
+elif args[:2] == ['image', 'ls']:
+    repo = args[-1] if args and not args[-1].startswith('-') else ''
+    for ref in list(state['images'].keys()):
+        if not repo or ref.startswith(repo + ':'):
+            output(ref)
 elif args[:2] == ['image', 'rm']:
     state['images'].pop(args[-1], None)
     save()

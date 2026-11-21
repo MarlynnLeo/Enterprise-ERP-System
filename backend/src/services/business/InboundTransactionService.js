@@ -428,13 +428,11 @@ class InboundTransactionService {
         operator,
       };
 
-      // 采用死信队列包裹器处理
-      DLQService.runWithRetry(`CreateTraceability_${item.material_id}`, tracePayload, async () => {
-        logger.info(
-          `Traceability build scheduled: inboundNo=${inboundData.inbound_no}, type=${traceTriggerType}`
-        );
-        await AsyncTaskService.createTraceabilityAsync(traceTriggerType, tracePayload);
-      });
+      // 采用死信队列包裹器处理（固定注册任务名，动态参数存入 payload 供 DLQ Worker 重放）
+      const traceabilityJobPayload = { traceTriggerType, tracePayload };
+      DLQService.runWithRetry('Inventory:CreateTraceability', traceabilityJobPayload, () =>
+        this.runCreateTraceability(traceabilityJobPayload)
+      );
     }
 
     await this.syncProductionCompletion(connection, inboundInfo[0], inboundItems, inspection_id);
@@ -711,6 +709,172 @@ class InboundTransactionService {
   }
 
   /**
+   * 执行入库追溯任务（供实时调用与 DLQ 重放共用）
+   */
+  static async runCreateTraceability({ traceTriggerType, tracePayload }) {
+    logger.info(
+      `Traceability build scheduled: inboundNo=${tracePayload?.inbound_no}, type=${traceTriggerType}`
+    );
+    await AsyncTaskService.createTraceabilityAsync(traceTriggerType, tracePayload);
+  }
+
+  /**
+   * 写入质检单追溯批次号（供实时调用与 DLQ 重放共用）
+   */
+  static async runInboundInspectionTraceability({ inboundData, inboundItems = [], inspection_id }) {
+    try {
+      for (const item of inboundItems) {
+        try {
+          let productCode = item.material_code;
+          let productName = item.material_name;
+
+          if (!productCode || !productName) {
+            const conn = await db.pool.getConnection();
+            try {
+              const [materialInfo] = await conn.execute(
+                'SELECT code, name FROM materials WHERE id = ? AND deleted_at IS NULL',
+                [item.material_id]
+              );
+              if (materialInfo.length > 0) {
+                productCode = materialInfo[0].code;
+                productName = materialInfo[0].name;
+              } else {
+                continue;
+              }
+            } finally {
+              conn.release();
+            }
+          }
+
+          if (!item.batch_number) {
+            throw new Error(
+              `产品入库追溯缺少批次号：入库单 ${inboundData?.inbound_no}，物料“${productCode || '所选物料'}”`
+            );
+          }
+          const batchNumber = item.batch_number;
+
+          if (inspection_id) {
+            const conn = await db.pool.getConnection();
+            try {
+              await conn.execute(
+                'UPDATE quality_inspections SET traceability_batch = ? WHERE id = ? AND deleted_at IS NULL',
+                [batchNumber, inspection_id]
+              );
+            } finally {
+              conn.release();
+            }
+          }
+        } catch (itemTraceError) {
+          logger.error(`为物料 ${item.material_id} 创建入库追溯记录失败:`, itemTraceError);
+          throw itemTraceError;
+        }
+      }
+    } catch (traceError) {
+      logger.error('异步创建产品入库追溯记录失败:', traceError);
+      throw traceError;
+    }
+  }
+
+  /**
+   * 退料不良自动登记 NCP 不合格品单（供实时调用与 DLQ 重放共用）
+   */
+  static async runDefectiveReturnCreateNcp({ inboundData, inboundItems = [], operator = null }) {
+    const connection = await db.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      for (const item of inboundItems) {
+        const ncpNo = await NonconformingProduct.generateNcpNo();
+        let unitName = 'pcs';
+        if (item.unit_id) {
+          const [unitRows] = await connection.execute(
+            'SELECT name FROM units WHERE id = ? AND deleted_at IS NULL',
+            [item.unit_id]
+          );
+          if (unitRows.length > 0 && unitRows[0].name) unitName = unitRows[0].name;
+        }
+
+        let locationName = '隔离区';
+        if (inboundData?.location_id) {
+          const [locRows] = await connection.execute(
+            'SELECT name FROM locations WHERE id = ? AND deleted_at IS NULL',
+            [inboundData.location_id]
+          );
+          if (locRows.length > 0) locationName = locRows[0].name;
+        }
+
+        let supplierId = null;
+        let supplierName = null;
+        try {
+          const [supplierRows] = await connection.query(
+            `
+          SELECT r.supplier_id, COALESCE(s.name, r.supplier_name) AS supplier_name
+          FROM purchase_receipts r
+          JOIN purchase_receipt_items ri ON r.id = ri.receipt_id
+          LEFT JOIN suppliers s ON r.supplier_id = s.id
+          WHERE ri.material_id = ?
+          ORDER BY r.created_at DESC
+          LIMIT 1
+        `,
+            [item.material_id]
+          );
+          if (supplierRows.length > 0) {
+            supplierId = supplierRows[0].supplier_id;
+            supplierName = supplierRows[0].supplier_name;
+          }
+        } catch (err) {
+          logger.error('查询供应商信息失败:', err);
+          throw err;
+        }
+
+        await connection.query(
+          `
+        INSERT INTO nonconforming_products (
+          ncp_no, inspection_id, inspection_no, material_id, material_code, material_name,
+          batch_no, quantity, unit, defect_type, defect_description, severity,
+          supplier_id, supplier_name, disposition, current_location, isolation_area,
+          responsible_party, note, created_by, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+          [
+            ncpNo,
+            null,
+            null,
+            item.material_id,
+            item.material_code || '',
+            item.material_name || '',
+            null,
+            item.quantity,
+            unitName,
+            'incoming_defect',
+            `【自动登记】产线退回来料不良。退库单 ${inboundData?.inbound_no}，原始流: ${inboundData?.reference_no || '无'}`,
+            'minor',
+            supplierId,
+            supplierName,
+            'pending',
+            locationName,
+            locationName,
+            supplierId ? 'supplier' : 'unknown',
+            `退料不良自动单-入库: ${inboundData?.inbound_no}`,
+            await resolveActorLabel(null, inboundData?.operator, operator),
+            'pending',
+          ]
+        );
+
+        logger.info(
+          `Nonconforming product record generated from return inbound: inboundNo=${inboundData?.inbound_no}, ncpNo=${ncpNo}`
+        );
+      }
+      await connection.commit();
+    } catch (e) {
+      await connection.rollback();
+      logger.error(`退料入库单生成NCP失败:`, e);
+      throw e;
+    } finally {
+      connection.release();
+    }
+  }
+
+  /**
    * 异步处理周边的副作用：如追溯链创建，及不良品NCP单自动生成
    */
   static _handleSideEffects(inboundId, inboundData, inboundItems, inspection_id, operator = null) {
@@ -721,62 +885,9 @@ class InboundTransactionService {
       inboundItems[0].material_id;
 
     if (shouldCreateTrace) {
-      DLQService.runWithRetry(
-        `产品入库追溯记录创建-${inboundData.inbound_no}`,
-        { inboundId, inboundData, inspection_id },
-        async () => {
-          try {
-            for (const item of inboundItems) {
-              try {
-                let productCode = item.material_code;
-                let productName = item.material_name;
-
-                if (!productCode || !productName) {
-                  const conn = await db.pool.getConnection();
-                  try {
-                    const [materialInfo] = await conn.execute(
-                      'SELECT code, name FROM materials WHERE id = ? AND deleted_at IS NULL',
-                      [item.material_id]
-                    );
-                    if (materialInfo.length > 0) {
-                      productCode = materialInfo[0].code;
-                      productName = materialInfo[0].name;
-                    } else {
-                      continue;
-                    }
-                  } finally {
-                    conn.release();
-                  }
-                }
-
-                if (!item.batch_number) {
-                  throw new Error(
-                    `产品入库追溯缺少批次号：入库单 ${inboundData.inbound_no}，物料“${productCode || '所选物料'}”`
-                  );
-                }
-                const batchNumber = item.batch_number;
-
-                if (inspection_id) {
-                  const conn = await db.pool.getConnection();
-                  try {
-                    await conn.execute(
-                      'UPDATE quality_inspections SET traceability_batch = ? WHERE id = ? AND deleted_at IS NULL',
-                      [batchNumber, inspection_id]
-                    );
-                  } finally {
-                    conn.release();
-                  }
-                }
-              } catch (itemTraceError) {
-                logger.error(`为物料 ${item.material_id} 创建入库追溯记录失败:`, itemTraceError);
-                throw itemTraceError;
-              }
-            }
-          } catch (traceError) {
-            logger.error('异步创建产品入库追溯记录失败:', traceError);
-            throw traceError;
-          }
-        }
+      const inspectionTracePayload = { inboundId, inboundData, inboundItems, inspection_id };
+      DLQService.runWithRetry('Inventory:InboundInspectionTraceability', inspectionTracePayload, () =>
+        this.runInboundInspectionTraceability(inspectionTracePayload)
       );
     }
 
@@ -791,104 +902,15 @@ class InboundTransactionService {
 
     // 处理缺陷退货直接生成NCP
     if (inboundData.inbound_type === 'defective_return') {
-      DLQService.runWithRetry(
-        `生成退料不良NCP单-${inboundData.inbound_no}`,
-        { inboundItems, inbound_no: inboundData.inbound_no },
-        async () => {
-          const connection = await db.pool.getConnection();
-          try {
-            await connection.beginTransaction();
-            for (const item of inboundItems) {
-              const ncpNo = await NonconformingProduct.generateNcpNo();
-              let unitName = 'pcs';
-              if (item.unit_id) {
-                const [unitRows] = await connection.execute(
-                  'SELECT name FROM units WHERE id = ? AND deleted_at IS NULL',
-                  [item.unit_id]
-                );
-                if (unitRows.length > 0 && unitRows[0].name) unitName = unitRows[0].name;
-              }
-
-              let locationName = '隔离区';
-              if (inboundData.location_id) {
-                const [locRows] = await connection.execute(
-                  'SELECT name FROM locations WHERE id = ? AND deleted_at IS NULL',
-                  [inboundData.location_id]
-                );
-                if (locRows.length > 0) locationName = locRows[0].name;
-              }
-
-              let supplierId = null;
-              let supplierName = null;
-              try {
-                const [supplierRows] = await connection.query(
-                  `
-                SELECT r.supplier_id, COALESCE(s.name, r.supplier_name) AS supplier_name
-                FROM purchase_receipts r
-                JOIN purchase_receipt_items ri ON r.id = ri.receipt_id
-                LEFT JOIN suppliers s ON r.supplier_id = s.id
-                WHERE ri.material_id = ?
-                ORDER BY r.created_at DESC
-                LIMIT 1
-              `,
-                  [item.material_id]
-                );
-                if (supplierRows.length > 0) {
-                  supplierId = supplierRows[0].supplier_id;
-                  supplierName = supplierRows[0].supplier_name;
-                }
-              } catch (err) {
-                logger.error('查询供应商信息失败:', err);
-                throw err;
-              }
-
-              await connection.query(
-                `
-              INSERT INTO nonconforming_products (
-                ncp_no, inspection_id, inspection_no, material_id, material_code, material_name,
-                batch_no, quantity, unit, defect_type, defect_description, severity,
-                supplier_id, supplier_name, disposition, current_location, isolation_area,
-                responsible_party, note, created_by, status
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `,
-                [
-                  ncpNo,
-                  null,
-                  null,
-                  item.material_id,
-                  item.material_code || '',
-                  item.material_name || '',
-                  null,
-                  item.quantity,
-                  unitName,
-                  'incoming_defect',
-                  `【自动登记】产线退回来料不良。退库单 ${inboundData.inbound_no}，原始流: ${inboundData.reference_no || '无'}`,
-                  'minor',
-                  supplierId,
-                  supplierName,
-                  'pending',
-                  locationName,
-                  locationName,
-                  supplierId ? 'supplier' : 'unknown',
-                  `退料不良自动单-入库: ${inboundData.inbound_no}`,
-                  await resolveActorLabel(null, inboundData.operator, operator),
-                  'pending',
-                ]
-              );
-
-              logger.info(
-                `Nonconforming product record generated from return inbound: inboundNo=${inboundData.inbound_no}, ncpNo=${ncpNo}`
-              );
-            }
-            await connection.commit();
-          } catch (e) {
-            await connection.rollback();
-            logger.error(`退料入库单生成NCP失败:`, e);
-            throw e;
-          } finally {
-            connection.release();
-          }
-        }
+      const ncpPayload = {
+        inboundId,
+        inboundData,
+        inboundItems,
+        inbound_no: inboundData.inbound_no,
+        operator,
+      };
+      DLQService.runWithRetry('Inventory:DefectiveReturnCreateNcp', ncpPayload, () =>
+        this.runDefectiveReturnCreateNcp(ncpPayload)
       );
     }
 
@@ -897,8 +919,17 @@ class InboundTransactionService {
   }
 }
 
+DLQService.registerHandler('Inventory:CreateTraceability', (payload) =>
+  InboundTransactionService.runCreateTraceability(payload)
+);
+DLQService.registerHandler('Inventory:InboundInspectionTraceability', (payload) =>
+  InboundTransactionService.runInboundInspectionTraceability(payload)
+);
 DLQService.registerHandler('Inventory:ProductionBatchRelationships', ({ inboundId, operator }) =>
   InboundTransactionService.createProductionBatchRelationships(inboundId, operator)
+);
+DLQService.registerHandler('Inventory:DefectiveReturnCreateNcp', (payload) =>
+  InboundTransactionService.runDefectiveReturnCreateNcp(payload)
 );
 
 module.exports = InboundTransactionService;

@@ -367,4 +367,22 @@ api.interceptors.response.use(
   }
 )
 
+let sharedSessionRefreshPromise = null
+
+export const refreshSessionOnce = async () => {
+  if (sharedSessionRefreshPromise) return sharedSessionRefreshPromise
+  const generation = authGeneration
+  sharedSessionRefreshPromise = (async () => {
+    await api.post('/auth/refresh', {}, { _retry: true })
+    if (generation !== authGeneration) {
+      throw new axios.CanceledError('登录状态已变更，请重新登录')
+    }
+    resetCsrfToken({ sessionChanged: false })
+    return true
+  })().finally(() => {
+    sharedSessionRefreshPromise = null
+  })
+  return sharedSessionRefreshPromise
+}
+
 export default api

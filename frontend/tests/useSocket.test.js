@@ -78,12 +78,22 @@ describe('shared notification socket lifecycle', () => {
     expect(ElNotification).toHaveBeenCalledTimes(1)
   })
 
-  test('a machine-readable authentication failure stops reconnecting', () => {
+  test('a machine-readable authentication failure stops reconnecting and can silently refresh once', async () => {
+    const axiosMod = await import('@/services/axiosInstance')
+    const refreshMock = vi.fn().mockResolvedValue(undefined)
+    axiosMod.refreshSessionOnce = refreshMock
+
     const session = consumer()
     session.connection.connect()
+    expect(io.mock.calls[0][1].reconnectionAttempts).toBe(Infinity)
+
     clients[0].emit('connect_error', { message: '认证失败', data: { code: 'AUTHENTICATION_ERROR' } })
     expect(clients[0].disconnect).toHaveBeenCalledTimes(1)
     expect(session.connection.connected.value).toBe(false)
+
+    await vi.waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(clients[0].connect).toHaveBeenCalledTimes(2))
+    delete axiosMod.refreshSessionOnce
   })
 
   test('shares an in-flight connection and propagates connection state to every consumer', () => {

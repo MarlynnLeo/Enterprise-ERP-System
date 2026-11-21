@@ -66,6 +66,15 @@ async function validateReleaseSource(sourceDir) {
   if (errors.length) throw new Error('Release source validation failed:\n' + errors.join('\n'));
 }
 
+function normalizeSshFingerprint(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('SHA256:')) {
+    return Buffer.from(raw.slice(7), 'base64').toString('hex').toLowerCase();
+  }
+  return raw.replace(/:/g, '').toLowerCase();
+}
+
 function connectionOptions() {
   const options = {
     host: process.env.DEPLOY_SERVER_HOST,
@@ -74,6 +83,14 @@ function connectionOptions() {
     readyTimeout: 30_000,
     keepaliveInterval: 10_000
   };
+  const expectedFingerprint = normalizeSshFingerprint(process.env.DEPLOY_SSH_HOST_FINGERPRINT);
+  if (expectedFingerprint) {
+    options.hostHash = 'sha256';
+    options.hostVerifier = (hashedKey) => {
+      const actual = normalizeSshFingerprint(hashedKey);
+      return Boolean(actual) && actual === expectedFingerprint;
+    };
+  }
   const keyPath = process.env.DEPLOY_SSH_KEY_PATH;
   const privateKey = process.env.DEPLOY_SSH_PRIVATE_KEY || (keyPath && fs.readFileSync(keyPath, 'utf8'));
   if (privateKey) options.privateKey = privateKey;
@@ -275,7 +292,7 @@ async function main(args = process.argv.slice(2), overrides = {}) {
   }
 }
 
-module.exports = { parseArguments, createRemoteScript, createRemoteVerificationScript, loadDeploymentEnvironment, shellQuote, main };
+module.exports = { parseArguments, connectionOptions, normalizeSshFingerprint, createRemoteScript, createRemoteVerificationScript, loadDeploymentEnvironment, shellQuote, main };
 if (require.main === module) {
   main().catch((error) => {
     console.error(error.stack || error.message || error);

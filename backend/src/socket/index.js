@@ -385,5 +385,23 @@ function getOnlineUsers() {
   return Array.from(onlineUsers.keys());
 }
 
-module.exports = { initSocket, getIO, getOnlineUsers, disconnectUserSockets };
+/**
+ * 优雅关闭 Socket.IO 服务
+ */
+async function closeSocket() {
+  if (!io) return;
+  const activeIo = io;
+  io = null;
+  onlineUsers.clear();
+  await new Promise((resolve) => {
+    try {
+      activeIo.close(() => resolve());
+    } catch {
+      resolve();
+    }
+  });
+  logger.info('[Socket] Socket.IO 服务已关闭');
+}
+
+module.exports = { initSocket, closeSocket, getIO, getOnlineUsers, disconnectUserSockets };
 module.exports.getSocketConnectionKey = getSocketConnectionKey;

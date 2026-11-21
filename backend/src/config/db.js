@@ -78,37 +78,60 @@ const closeLoadedSequelize = async () => {
   }
 };
 
-// 优雅关闭处理
-const gracefulShutdown = async (signal) => {
-  logger.info(`收到${signal}信号,开始优雅关闭...`);
+let resourcesClosed = false;
+let customShutdownHandler = null;
+
+/**
+ * 统一关闭 Redis、Sequelize 与 MySQL 连接池（幂等，供 index.js 优雅停机在排空请求后调用）
+ */
+const closeDatabaseResources = async () => {
+  if (resourcesClosed) return;
+  resourcesClosed = true;
 
   try {
-    // 关闭 Redis 连接
-    try {
-      const { closeRedis } = require('./redisClient');
-      await closeRedis();
-    } catch {
-      /* Redis 可能未启用 */
-    }
+    const { closeRedis } = require('./redisClient');
+    await closeRedis();
+  } catch {
+    /* Redis 可能未启用 */
+  }
 
-    await closeLoadedSequelize();
-    await poolFactory.closeAll();
-    logger.info('All database connection pools closed');
+  await closeLoadedSequelize();
+  await poolFactory.closeAll();
+  logger.info('All database connection pools closed');
+};
+
+/**
+ * 注册应用级优雅停机处理器（由 index.js 接管 SIGTERM/SIGINT 停机顺序）
+ */
+const registerShutdownHandler = (handler) => {
+  customShutdownHandler = typeof handler === 'function' ? handler : null;
+};
+
+// 兜底信号处理：HTTP 服务启动后由 index.js 接管，CLI/脚本独立运行时仍保证正常释放连接池
+const handleProcessSignal = async (signal) => {
+  if (customShutdownHandler) {
+    return customShutdownHandler(signal);
+  }
+
+  logger.info(`收到${signal}信号,开始优雅关闭数据库连接...`);
+  try {
+    await closeDatabaseResources();
+    await logger.flush?.();
     process.exit(0);
   } catch (error) {
     logger.error('关闭数据库连接池失败:', error);
+    await logger.flush?.();
     process.exit(1);
   }
 };
 
-process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => handleProcessSignal('SIGTERM'));
+process.on('SIGINT', () => handleProcessSignal('SIGINT'));
 process.once('SIGUSR2', async () => {
   logger.info(`收到 SIGUSR2 信号(nodemon),开始优雅关闭...`);
   try {
-    await closeLoadedSequelize();
-    await poolFactory.closeAll();
-    logger.info('All database connection pools closed');
+    await closeDatabaseResources();
+    await logger.flush?.();
     process.kill(process.pid, 'SIGUSR2');
   } catch (error) {
     logger.error('关闭数据库连接池失败:', error);
@@ -194,4 +217,6 @@ module.exports = {
   getClient,
   getConnection,
   ensureNumber,
+  closeDatabaseResources,
+  registerShutdownHandler,
 };

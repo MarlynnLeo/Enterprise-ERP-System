@@ -35,10 +35,19 @@ test('cookie authentication does not send a duplicate cached user identity', () 
   expect(io.mock.calls[0][1].auth).toBeUndefined()
 })
 
-test('machine-readable authentication failures stop reconnecting', () => {
+test('machine-readable authentication failures stop reconnecting and attempt one silent refresh', async () => {
+  const clientMod = await import('@/api/client')
+  const refreshMock = vi.fn().mockResolvedValue(true)
+  clientMod.refreshSessionOnce = refreshMock
+  client.connect = vi.fn()
+
   getSocket()
+  expect(io.mock.calls[0][1].reconnectionAttempts).toBe(Infinity)
   client.emit('connect_error', { message: '认证失败', data: { code: 'AUTHENTICATION_ERROR' } })
   expect(client.disconnect).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1))
+  await vi.waitFor(() => expect(client.connect).toHaveBeenCalledTimes(1))
+  delete clientMod.refreshSessionOnce
 })
 
 test('old connection callbacks cannot change the new session state', () => {

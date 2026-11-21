@@ -186,7 +186,14 @@ finish() {
       docker image rm "kacon-erp-$service:candidate-$RUN_ID" >/dev/null 2>&1 || true
     done
   fi
-  if [ "$code" -eq 0 ]; then rm -rf -- "$BACKUP_DIR"; fi
+  if [ "$code" -eq 0 ]; then
+    # 发布成功后同时清理本次及历次失败遗留的临时备份目录（含历史明文 .env 备份）
+    rm -rf -- "$BACKUP_DIR"
+    find "$TARGET/.deploy-backups" -mindepth 1 -maxdepth 1 -type d -exec rm -rf -- {} + 2>/dev/null || true
+  elif [ "$forward_recovery" -eq 0 ]; then
+    # 非前向恢复失败时无需保留候选/容器环境变量副本；保留 mode 0600 的 rollback env 供排障
+    rm -f -- "$BACKUP_DIR/candidate-env" "$BACKUP_DIR/backend-container.env"
+  fi
   exit "$code"
 }
 trap finish EXIT
@@ -308,9 +315,11 @@ done
 # Validate the candidate against the current database before any live write.
 # A database migrated by other ongoing work must not trigger a container
 # restart or be silently downgraded by this release.
+PENDING_MIGRATIONS=0
 if [ "$RELEASE_SCOPE" = all ]; then
   PHASE=migration-preflight
   record_state running
+  preflight_output=""
   if [ "$MAINTENANCE_MODE" -eq 1 ]; then
     # Use the backend's resolved runtime environment, including Compose defaults,
     # without printing credentials or letting Compose start existing services.
@@ -325,19 +334,28 @@ with open(sys.argv[1], "x") as output:
     output.write("\n".join(environment) + "\n")
 print(next(iter(networks)))
 ' "$BACKUP_DIR/backend-container.env")
-    maintenance_backend_run node -e '
+    preflight_output=$(maintenance_backend_run node -e '
       const knex = require("knex")(require("./knexfile")["production"]);
-      knex.migrate.list().then(() => knex.destroy()).catch(async error => {
+      knex.migrate.list().then(([, pending]) => {
+        console.log("PENDING_MIGRATIONS=" + (Array.isArray(pending) ? pending.length : 0));
+        return knex.destroy();
+      }).catch(async error => {
         console.error(error.message); await knex.destroy(); process.exitCode = 1;
       });
-    '
+    ')
   else
-    ERP_RELEASE_TAG="$RELEASE_TAG" compose run -T --interactive=false --rm --no-deps backend node -e '
+    preflight_output=$(ERP_RELEASE_TAG="$RELEASE_TAG" compose run -T --interactive=false --rm --no-deps backend node -e '
     const knex = require("knex")(require("./knexfile")["production"]);
-    knex.migrate.list().then(() => knex.destroy()).catch(async error => {
+    knex.migrate.list().then(([, pending]) => {
+      console.log("PENDING_MIGRATIONS=" + (Array.isArray(pending) ? pending.length : 0));
+      return knex.destroy();
+    }).catch(async error => {
       console.error(error.message); await knex.destroy(); process.exitCode = 1;
     });
-  ' </dev/null
+  ' </dev/null)
+  fi
+  if printf '%s\n' "$preflight_output" | grep -Eq '^PENDING_MIGRATIONS=[0-9]+$'; then
+    PENDING_MIGRATIONS=$(printf '%s\n' "$preflight_output" | grep -E '^PENDING_MIGRATIONS=[0-9]+$' | tail -n 1 | cut -d= -f2)
   fi
 fi
 
@@ -391,6 +409,29 @@ if [ "$RELEASE_SCOPE" = all ]; then
   if [ "$MAINTENANCE_MODE" -eq 1 ]; then
     assert_backend_stopped
   fi
+  if [ "$PENDING_MIGRATIONS" -gt 0 ] && [ "${SKIP_PRE_MIGRATION_BACKUP:-0}" != "1" ]; then
+    PHASE=pre-migration-backup
+    record_state running
+    echo "Detected $PENDING_MIGRATIONS pending database migration(s); creating encrypted pre-migration backup..."
+    if [ "$MAINTENANCE_MODE" -eq 1 ]; then
+      maintenance_backend_run node -e '
+        const BackupService = require("./src/services/system/BackupService");
+        const { closeDatabaseResources } = require("./src/config/db");
+        BackupService.createBackup(null)
+          .then(res => { console.log("Pre-migration backup created:", res.filename); return closeDatabaseResources(); })
+          .catch(async err => { console.error(err.message); await closeDatabaseResources(); process.exitCode = 1; });
+      '
+    else
+      compose run -T --interactive=false --rm --no-deps backend node -e '
+        const BackupService = require("./src/services/system/BackupService");
+        const { closeDatabaseResources } = require("./src/config/db");
+        BackupService.createBackup(null)
+          .then(res => { console.log("Pre-migration backup created:", res.filename); return closeDatabaseResources(); })
+          .catch(async err => { console.error(err.message); await closeDatabaseResources(); process.exitCode = 1; });
+      ' </dev/null
+    fi
+  fi
+  PHASE=migration
   MIGRATION_STARTED=1
   record_state running
   # The orchestrator streams this script over SSH stdin. Never let the one-off
@@ -476,5 +517,34 @@ mv -- "$TARGET/.deployed-release.json.tmp-$RUN_ID" "$TARGET/.deployed-release.js
 PHASE=complete
 record_state succeeded
 SWITCH_STARTED=0
+
+# 发布成功后自动清理陈旧 release-* 历史镜像（保留当前运行镜像、上一版本镜像及最近 3 个发布镜像）
+prune_old_release_images() {
+  local keep_count="${KEEP_RELEASE_IMAGES:-3}"
+  local service old_ref current_ref idx ref
+  for service in backend frontend mobile; do
+    current_ref="kacon-erp-$service:$RELEASE_TAG"
+    case "$service" in
+      backend) old_ref="$OLD_BACKEND_REF" ;;
+      frontend) old_ref="$OLD_FRONTEND_REF" ;;
+      mobile) old_ref="$OLD_MOBILE_REF" ;;
+    esac
+    idx=0
+    while IFS= read -r ref; do
+      [ -n "$ref" ] || continue
+      case "$ref" in
+        "kacon-erp-$service:release-"*) ;;
+        *) continue ;;
+      esac
+      idx=$((idx + 1))
+      if [ "$ref" = "$current_ref" ] || [ "$ref" = "$old_ref" ] || [ "$idx" -le "$keep_count" ]; then
+        continue
+      fi
+      docker image rm "$ref" >/dev/null 2>&1 || true
+    done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "kacon-erp-$service" 2>/dev/null || true)
+  done
+}
+prune_old_release_images || true
+
 compose ps
 echo "Deployed and verified ERP release: $RELEASE_ID"

@@ -7,6 +7,33 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { PASSWORD_POLICY } = require('../config/security');
 
+const COMMON_WEAK_PASSWORDS = new Set([
+  '123456',
+  '1234567',
+  '12345678',
+  '123456789',
+  '1234567890',
+  '00000000',
+  '11111111',
+  '88888888',
+  'password',
+  'password1',
+  'password123',
+  'passw0rd',
+  'admin',
+  'admin123',
+  'admin1234',
+  'admin@123',
+  'root1234',
+  'qwerty',
+  'qwerty123',
+  'abc12345',
+  'abc123456',
+  'a1234567',
+  'a12345678',
+  'iloveyou',
+]);
+
 class PasswordSecurity {
   constructor() {
     this.config = {
@@ -16,7 +43,8 @@ class PasswordSecurity {
   }
 
   /**
-   * 验证密码强度（已解除所有复杂度限制，允许任意非空密码）
+   * 验证密码强度（至少 8 位、不超过 bcrypt 72 字节上限、至少包含 2 类字符、拒绝常见弱口令）
+   * 仅作用于新增账号与修改/重置密码，不影响存量账号正常登录校验。
    */
   validatePasswordStrength(password) {
     if (typeof password !== 'string') {
@@ -34,10 +62,41 @@ class PasswordSecurity {
       };
     }
 
+    const errors = [];
+    const minLength = this.config.minLength || 8;
+    const maxBcryptBytes = this.config.maxBcryptBytes || 72;
+    const minUniqueChars = this.config.minUniqueChars || 3;
+    const minCharClasses = this.config.minCharClasses || 2;
+
+    if (password.length < minLength) {
+      errors.push(`密码长度不能少于 ${minLength} 位`);
+    }
+    if (Buffer.byteLength(password, 'utf8') > maxBcryptBytes) {
+      errors.push(`密码长度不能超过 ${maxBcryptBytes} 字节`);
+    }
+    if (COMMON_WEAK_PASSWORDS.has(password.trim().toLowerCase())) {
+      errors.push('密码过于简单，请勿使用常见弱口令');
+    }
+    if (new Set(password).size < minUniqueChars) {
+      errors.push(`密码至少需要包含 ${minUniqueChars} 个不同字符`);
+    }
+
+    const charClasses = [
+      /[A-Z]/.test(password),
+      /[a-z]/.test(password),
+      /\d/.test(password),
+      /[^A-Za-z0-9]/.test(password),
+    ].filter(Boolean).length;
+
+    if (charClasses < minCharClasses) {
+      errors.push('密码必须至少包含大写字母、小写字母、数字、特殊符号中的两类');
+    }
+
+    const strength = this.calculatePasswordStrength(password);
     return {
-      isValid: true,
-      errors: [],
-      strength: { level: 'strong', score: 100, text: '强' },
+      isValid: errors.length === 0,
+      errors,
+      strength,
     };
   }
 
@@ -45,20 +104,42 @@ class PasswordSecurity {
    * 计算密码强度
    */
   calculatePasswordStrength(password) {
-    if (!password) return { level: 'weak', score: 0, text: '弱' };
-    return { level: 'strong', score: 100, text: '强' };
+    if (!password || typeof password !== 'string') return { level: 'weak', score: 0, text: '弱' };
+    let score = 0;
+    if (password.length >= 8) score += 25;
+    if (password.length >= 12) score += 15;
+    if (/[a-z]/.test(password)) score += 15;
+    if (/[A-Z]/.test(password)) score += 15;
+    if (/\d/.test(password)) score += 15;
+    if (/[^A-Za-z0-9]/.test(password)) score += 15;
+    if (COMMON_WEAK_PASSWORDS.has(password.trim().toLowerCase())) score = Math.min(score, 20);
+    if (score >= 80) return { level: 'strong', score, text: '强' };
+    if (score >= 55) return { level: 'medium', score, text: '中' };
+    return { level: 'weak', score, text: '弱' };
   }
 
   /**
-   * 生成安全密码
+   * 生成安全密码（确保满足长度与多字符类别要求）
    */
-  generateSecurePassword(length = 8) {
-    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    let password = '';
-    for (let i = 0; i < length; i++) {
-      password += chars[crypto.randomInt(0, chars.length)];
+  generateSecurePassword(length = 12) {
+    const targetLength = Math.max(length, this.config.minLength || 8);
+    const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const lower = 'abcdefghijklmnopqrstuvwxyz';
+    const digits = '0123456789';
+    const all = upper + lower + digits;
+    const chars = [
+      this.getRandomChar(upper),
+      this.getRandomChar(lower),
+      this.getRandomChar(digits),
+    ];
+    while (chars.length < targetLength) {
+      chars.push(this.getRandomChar(all));
     }
-    return password;
+    for (let i = chars.length - 1; i > 0; i -= 1) {
+      const j = crypto.randomInt(0, i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
   }
 
   /**
