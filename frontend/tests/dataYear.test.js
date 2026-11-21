@@ -3,6 +3,7 @@ import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: { error: vi.fn() } }))
 vi.mock('element-plus/es/components/message/style/css', () => ({}))
 
@@ -71,11 +72,28 @@ describe('PC global dataYear state, axios header, cache key, and view remount', 
     expect(adapter.mock.calls[2][0].headers.has('X-Data-Year')).toBe(false)
   })
 
-  test('isolates request optimizer cache keys by X-Data-Year header', async () => {
-    const { getRequestKey } = await import('@/utils/requestOptimizer')
-    const k2026 = getRequestKey({ method: 'get', url: '/purchase/orders', headers: { 'X-Data-Year': '2026' } })
-    const k2025 = getRequestKey({ method: 'get', url: '/purchase/orders', headers: { 'X-Data-Year': '2025' } })
-    expect(k2026).not.toBe(k2025)
+  test('isolates request optimizer cache entries by X-Data-Year header', async () => {
+    const axios = (await import('axios')).default
+    const { attachRequestOptimizer } = await import('@/utils/requestOptimizer')
+    const client = axios.create({ baseURL: '/api' })
+    const adapter = vi.fn(async (config) => ({
+      config,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      data: { year: config.headers.get('X-Data-Year') },
+    }))
+    client.defaults.adapter = adapter
+    attachRequestOptimizer(client, { defaultCacheTtl: 60000 })
+
+    const r1 = await client.get('/purchase/orders', { headers: { 'X-Data-Year': '2026' } })
+    const r2 = await client.get('/purchase/orders', { headers: { 'X-Data-Year': '2026' } })
+    const r3 = await client.get('/purchase/orders', { headers: { 'X-Data-Year': '2025' } })
+
+    expect(r1.data.year).toBe('2026')
+    expect(r2.data.year).toBe('2026')
+    expect(r3.data.year).toBe('2025')
+    expect(adapter).toHaveBeenCalledTimes(2)
   })
 
   test('LayoutContent remounts active route component when selectedDataYear changes', async () => {
