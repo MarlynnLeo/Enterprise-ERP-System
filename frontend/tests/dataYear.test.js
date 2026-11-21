@@ -74,7 +74,7 @@ describe('PC global dataYear state, axios header, cache key, and view remount', 
 
   test('isolates request optimizer cache entries by X-Data-Year header', async () => {
     const axios = (await import('axios')).default
-    const { attachRequestOptimizer } = await import('@/utils/requestOptimizer')
+    const { applyRequestOptimizer } = await import('@/utils/requestOptimizer')
     const client = axios.create({ baseURL: '/api' })
     const adapter = vi.fn(async (config) => ({
       config,
@@ -84,7 +84,7 @@ describe('PC global dataYear state, axios header, cache key, and view remount', 
       data: { year: config.headers.get('X-Data-Year') },
     }))
     client.defaults.adapter = adapter
-    attachRequestOptimizer(client, { defaultCacheTtl: 60000 })
+    applyRequestOptimizer(client, axios, { defaultCacheTtl: 60000 })
 
     const r1 = await client.get('/purchase/orders', { headers: { 'X-Data-Year': '2026' } })
     const r2 = await client.get('/purchase/orders', { headers: { 'X-Data-Year': '2026' } })
