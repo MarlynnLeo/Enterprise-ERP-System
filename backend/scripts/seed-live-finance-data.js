@@ -507,6 +507,43 @@ async function seedLiveFinanceData() {
       [ap2Id]
     );
 
+    const vAp2ConfirmId = await entriesModel.createEntry(
+      {
+        entry_date: '2026-10-21',
+        period_id: periodId,
+        voucher_word: '转',
+        voucher_number: 105,
+        document_type: 'purchase_invoice',
+        document_number: 'AP-INV-202610-002',
+        created_by: 1,
+        description: '采购发票入账 - 浙江利尔德继电器有限公司 AP-INV-202610-002',
+      },
+      [
+        {
+          account_id: invAccountId,
+          debit_amount: 10000.0,
+          credit_amount: 0.0,
+          description: '原材料采购入库',
+        },
+        {
+          account_id: vatInAccountId,
+          debit_amount: 1300.0,
+          credit_amount: 0.0,
+          description: '应交增值税-进项税额',
+        },
+        {
+          account_id: apAccountId,
+          debit_amount: 0.0,
+          credit_amount: 11300.0,
+          supplier_id: 1,
+          description: '应付供应商款项',
+        },
+      ],
+      conn
+    );
+    await entriesModel.batchApproveEntries([vAp2ConfirmId], '朱月双', conn);
+    await entriesModel.batchPostEntries([vAp2ConfirmId], 16, conn);
+
     const vAp2Id = await entriesModel.createEntry(
       {
         entry_date: '2026-10-21',
@@ -538,7 +575,7 @@ async function seedLiveFinanceData() {
     await entriesModel.batchApproveEntries([vAp2Id], '朱月双', conn);
     await entriesModel.batchPostEntries([vAp2Id], 16, conn);
     console.log(
-      `  ✅ 采购发票 2 (AP-INV-202610-002, 已付款, 11300元) 创建成功，关联凭证 ID: ${vAp2Id}`
+      `  ✅ 采购发票 2 (AP-INV-202610-002, 已付款, 11300元) 创建成功，关联凭证 ID: ${vAp2ConfirmId}, ${vAp2Id}`
     );
 
     // ------------------------------------------------------------------------

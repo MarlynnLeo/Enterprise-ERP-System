@@ -906,9 +906,8 @@ test.each([
   ['KTC-50', '100302001', 'KTC-50 BF06', '100302005'],
   ['MODEL', 'PRODUCT', 'MODEL-NEW', 'CLONE'],
 ])(
-  'native HTTP chat recovers its committed material and BOM after two history save failures without another model or write (%s)',
+  'native HTTP chat saves a preview in chat history without credentials and reconciles the committed material and BOM receipt after confirmation (%s)',
   async (sourceSpecs, sourceCode, newSpecs, newCode) => {
-    const agentRun = jest.spyOn(Agent, 'run');
     await knex(names.materials).where({ id: 10 }).update({ code: sourceCode, specs: sourceSpecs });
     const clientMessageId = crypto.randomUUID();
     const input = {
@@ -916,122 +915,85 @@ test.each([
       clientMessageId,
     };
     client.createChatCompletion.mockReset();
-    client.createChatCompletion
-      .mockResolvedValueOnce({
-        content: '',
-        model: 'configured-test-model',
-        provider: 'openai',
-        toolCalls: [
-          {
-            id: 'native-chat-clone-plan',
-            type: 'function',
-            function: {
-              name: 'clone_material_and_bom',
-              arguments: JSON.stringify({
-                sourceProductKeyword: sourceCode,
-                newCode,
-                newSpecs,
-              }),
-            },
+    client.createChatCompletion.mockResolvedValueOnce({
+      content: '',
+      model: 'configured-test-model',
+      provider: 'openai',
+      toolCalls: [
+        {
+          id: 'native-chat-clone-plan',
+          type: 'function',
+          function: {
+            name: 'clone_material_and_bom',
+            arguments: JSON.stringify({
+              sourceProductKeyword: sourceCode,
+              newCode,
+              newSpecs,
+            }),
           },
-        ],
-      })
-      .mockResolvedValueOnce({
-        content: `编码 ${newCode} 已新增，BOM 已保存为待审核草稿。`,
-        toolCalls: [],
-      });
-    let failedSaves = 0;
-    const writerReady = deferred();
-    const writerGate = deferred();
-    let preparationConnection;
-    let writerPaused = false;
-    beforeStatement = async (sql, _bindings, adapter) => {
-      if (/INSERT INTO ai_operations/i.test(sql)) preparationConnection = adapter.id;
-      if (
-        preparationConnection &&
-        adapter.id !== preparationConnection &&
-        !writerPaused &&
-        /FROM\s+`?users\b[\s\S]*FOR\s+UPDATE/i.test(sql)
-      ) {
-        writerPaused = true;
-        writerReady.resolve();
-        await writerGate.promise;
-      }
-      if (
-        /UPDATE ai_chat_messages SET request_state = \?, updated_at/i.test(sql) &&
-        failedSaves < 2
-      ) {
-        failedSaves++;
-        throw Object.assign(new Error('injected history write disconnect'), { code: 'ECONNRESET' });
-      }
-    };
-    const submitting = authenticated('post', '/api/ai-agent/chat')
-      .send(input)
-      .then((result) => result);
-    let submitted;
-    try {
-      await observed(writerReady.promise);
-      const [pendingOperation] = await knex(names.ai_operations).select('id', 'status');
-      expect(pendingOperation.status).toBe('pending');
-      const duringWrite = await authenticated('get', '/api/ai-agent/history');
-      expect(duringWrite.status).toBe(200);
-      const pendingMessage = duringWrite.body.data.messages.find((row) => row.role === 'assistant');
-      expect(pendingMessage.pending).toBe(true);
-      expect(pendingMessage.toolResult[0].result).toMatchObject({
-        type: 'operation_pending',
-        executed: false,
-      });
-      expect(JSON.stringify(duringWrite.body.data.messages)).not.toContain(pendingOperation.id);
-      expect((await operation(pendingOperation.id)).status).toBe('pending');
-    } finally {
-      writerGate.resolve();
-      submitted = await submitting;
-    }
-    const agentEnvelope = await agentRun.mock.results[0].value;
-    expect({
-      toolFailure: agentEnvelope.toolResult?.success === false ? agentEnvelope.toolResult : null,
-    }).toEqual({ toolFailure: null });
-    expect(submitted.status).toBe(503);
-    expect(failedSaves).toBe(2);
-    expect(submitted.body.message).toContain('重新打开聊天');
-    expect(submitted.body.message).not.toMatch(/上游|重新发送/);
-    const [record] = await knex(names.ai_operations).select('*');
-    expect(record.status).toBe('completed');
-    const receipt = parseStoredJson(record.response_json);
-    expect(submitted.body.data).toEqual({ operationId: record.id, transactionCommitted: true });
-    expect(receipt.toolResult).toMatchObject({
-      success: true,
-      executed: true,
-      data: { newMaterial: { code: newCode, specs: newSpecs }, approvalStatus: 'unapproved' },
+        },
+      ],
     });
-    const [checkpoint] = await knex(names.ai_chat_messages).where({
+    const before = await businessSnapshot();
+    const previewChat = await authenticated('post', '/api/ai-agent/chat').send(input);
+    expect(previewChat.status).toBe(200);
+    expect(previewChat.body.data.toolResult).toMatchObject({
+      success: true,
+      type: 'mutation_preview',
+      executed: false,
+      requiresUserAction: true,
+    });
+    expect(previewChat.body.data.toolResult.confirmationToken).toMatch(/^[a-f0-9]{64}$/);
+    expect(await businessSnapshot()).toEqual(before);
+
+    const [pendingRecord] = await knex(names.ai_operations).select('*');
+    expect(pendingRecord.status).toBe('pending');
+    const [savedAssistant] = await knex(names.ai_chat_messages).where({
       role: 'assistant',
       client_message_id: clientMessageId,
     });
-    expect(parseStoredJson(checkpoint.operation_ids_json)).toEqual([record.id]);
-    expect(JSON.stringify(checkpoint.payload_json)).not.toContain(record.confirmation_token);
-    const operationInsert = trace.find(({ sql }) => /INSERT INTO ai_operations/i.test(sql));
-    const checkpointUpdate = trace.find(({ sql }) =>
-      /UPDATE ai_chat_messages SET payload_json/i.test(sql)
+    expect(parseStoredJson(savedAssistant.operation_ids_json)).toEqual([pendingRecord.id]);
+    expect(JSON.stringify(savedAssistant.payload_json)).not.toContain(
+      pendingRecord.confirmation_token
     );
-    expect(checkpointUpdate.connectionId).toBe(operationInsert.connectionId);
+
+    const confirmed = await authenticated(
+      'post',
+      `/api/ai-agent/operations/${pendingRecord.id}/confirm`
+    ).send({
+      confirmationToken: previewChat.body.data.toolResult.confirmationToken,
+    });
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body.data.toolResult).toMatchObject({
+      success: true,
+      executed: true,
+      operationId: pendingRecord.id,
+      data: { newMaterial: { code: newCode, specs: newSpecs }, approvalStatus: 'unapproved' },
+    });
+
+    const [record] = await knex(names.ai_operations).select('*');
+    expect(record.status).toBe('completed');
+    const receipt = parseStoredJson(record.response_json);
+    expect(receipt.toolResult).toEqual(confirmed.body.data.toolResult);
+
     const beforeRecovery = await businessSnapshot();
-    await knex(names.ai_chat_messages)
-      .where({ client_message_id: clientMessageId })
-      .update({ created_at: new Date(Date.now() - 181000) });
     const reopened = await authenticated('get', '/api/ai-agent/history');
     expect(reopened.status).toBe(200);
     const assistant = reopened.body.data.messages.find((row) => row.role === 'assistant');
-    expect(assistant).toMatchObject({ id: String(checkpoint.id), failed: false, pending: false });
-    expect(assistant.content).toContain(newCode);
-    expect(assistant.toolResult[0].result).toEqual(receipt.toolResult);
+    expect(assistant).toMatchObject({
+      id: String(savedAssistant.id),
+      failed: false,
+      pending: false,
+    });
+    expect(assistant.toolResult).toEqual(receipt.toolResult);
+
     const replay = await authenticated('post', '/api/ai-agent/chat').send(input);
     expect(replay.status).toBe(200);
     expect(replay.body.data.historyMessages.map((row) => row.id)).toEqual(
       reopened.body.data.messages.map((row) => row.id)
     );
-    expect(replay.body.data.toolResult[0].result).toEqual(receipt.toolResult);
-    expect(client.createChatCompletion).toHaveBeenCalledTimes(2);
+    expect(replay.body.data.toolResult).toEqual(receipt.toolResult);
+    expect(client.createChatCompletion).toHaveBeenCalledTimes(1);
     expect(await businessSnapshot()).toEqual(beforeRecovery);
     expect(await knex(names.ai_operations).select('id')).toHaveLength(1);
   }

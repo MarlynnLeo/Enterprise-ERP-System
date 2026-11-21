@@ -344,5 +344,6 @@
   "20261116000100_remove_basedata_ai_agent_menu.js": "cac19de1e504ef6e2d4e0cf845f2292ede186557417037543fb10c89373e0b18",
   "20261118000100_align_finance_unique_indexes_and_decimal_precision.js": "47110bdf026d79dfe6a5ea87225f0b043428662f79e52f0e7dc969790f170d6c",
   "20261118000200_seed_ap_match_coding_rule_and_fix_ecn_template_name.js": "966139487ea2d4ec056d4e60a10418d4fbd2d0dbee12adcd7d26cabc230e592c",
-  "20261120000001_audit_closure_schema_fixes.js": "24ae36f1004d03fd18938c3a8a3fe452ceee895de01b791a5162cb108d23bcc2"
+  "20261120000001_audit_closure_schema_fixes.js": "24ae36f1004d03fd18938c3a8a3fe452ceee895de01b791a5162cb108d23bcc2",
+  "20261121000001_clean_audit_residual_data_and_roles.js": "f5623cd397c564cceda4a45fe31356b9dcff237555206ecc4ac333240b33f737"
 }
