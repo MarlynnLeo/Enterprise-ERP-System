@@ -109,6 +109,7 @@
   flex: 1 1 auto;
   min-height: var(--app-dialog-content-min-height, 180px);
   max-height: var(--app-dialog-modal-body-max-height);
+  background-color: inherit;
   overflow: auto;
   box-sizing: border-box;
 }
@@ -337,28 +338,4 @@
   .el-dialog.app-dialog--preview:not(.is-fullscreen) .el-dialog__body {
     min-height: 0;
   }
-}
-
-/* ---------- 对话框内分节分割线：彻底移除白底框，完美融入弹窗背景 ---------- */
-.el-dialog .el-divider--horizontal,
-.app-dialog .el-divider--horizontal,
-.order-view .el-divider--horizontal,
-.order-details .el-divider--horizontal {
-  background: transparent !important;
-  background-color: transparent !important;
-  margin: 18px 0 14px 0 !important;
-}
-
-.el-dialog .el-divider__text,
-.app-dialog .el-divider__text,
-.order-view .el-divider__text,
-.order-details .el-divider__text {
-  background: transparent !important;
-  background-color: transparent !important;
-  box-shadow: none !important;
-  border: none !important;
-  color: var(--color-text-primary, var(--el-text-color-primary, #334155)) !important;
-  font-weight: 600 !important;
-  font-size: var(--font-size-sm, 13px) !important;
-  padding: 0 12px !important;
 }

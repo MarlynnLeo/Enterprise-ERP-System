@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import { resolve } from 'node:path'
 import { defineComponent, h } from 'vue'
 import { mount } from '@vue/test-utils'
 import { describe, expect, test, vi } from 'vitest'
@@ -155,5 +157,45 @@ describe('FinanceQueryCard Enter search', () => {
 
     expect(wrapper.emitted('search')).toBeUndefined()
     expect(controlEnter).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('FinanceQueryCard advanced filter expansion rendering', () => {
+  test('does not keep permanent GPU compositing hints or transform on expanded advanced wrapper', () => {
+    const source = fs.readFileSync(
+      resolve(process.cwd(), 'src/components/common/FinanceQueryCard.vue'),
+      'utf8'
+    )
+    const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
+    expect(styleMatch).not.toBeNull()
+    const style = styleMatch[1]
+
+    expect(style).not.toMatch(/will-change\s*:/)
+    expect(source).not.toMatch(/style\.transform\s*=\s*['"]translateY/)
+
+    const wrapRule = style.match(/\.finance-query-card__advanced-wrap\s*\{([^}]*)\}/)
+    expect(wrapRule).not.toBeNull()
+    expect(wrapRule[1]).not.toMatch(/overflow\s*:\s*hidden/)
+  })
+
+  test('expanding and collapsing clears inline height, opacity and transform styles cleanly', async () => {
+    const wrapper = mountCard({
+      slots: {
+        basic: () => h('input', { type: 'text' }),
+        advanced: () => h('div', { class: 'advanced-filter-fields' }, '订单状态 操作人 日期范围')
+      }
+    })
+
+    const toggleButton = wrapper.get('.advanced-search-btn')
+    await toggleButton.trigger('click')
+
+    const wrap = wrapper.get('.finance-query-card__advanced-wrap').element
+    expect(wrap.classList.contains('is-transitioning')).toBe(false)
+    expect(wrap.style.height).toBe('')
+    expect(wrap.style.opacity).toBe('')
+    expect(wrap.style.transform).toBe('')
+
+    await toggleButton.trigger('click')
+    expect(wrapper.find('.finance-query-card__advanced-wrap').exists()).toBe(false)
   })
 })

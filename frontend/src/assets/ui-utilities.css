@@ -1,26 +1,14 @@
 /**
- * 全局 UI 工具类：语义色 / 表单宽度 / 表格辅助
- * 业务页优先用 class，避免行内 style 与硬编码 hex
+ * 全局 UI 业务辅助工具类：表单宽度 / 业务语义色别名 / 表格与复合布局辅助
+ * 通用原子工具类（颜色/间距/宽高/字号/文本对齐/居中/手型）已统一归口至 theme-utilities.css
  */
 
-/* 语义文本色（跟主题 token） */
-.text-success,
+/* 业务语义文本别名（通用 .text-primary/success/warning/danger/info/muted 见 theme-utilities.css） */
 .text-positive {
   color: var(--color-success-text) !important;
 }
-.text-danger,
 .text-negative {
   color: var(--color-danger-text) !important;
-}
-.text-warning {
-  color: var(--color-warning-text) !important;
-}
-.text-primary {
-  color: var(--color-primary-text) !important;
-}
-.text-info,
-.text-muted {
-  color: var(--color-text-secondary) !important;
 }
 .text-regular {
   color: var(--color-text-regular) !important;
@@ -33,9 +21,6 @@
 }
 
 /* 表单控件常用宽度 */
-.w-full {
-  width: 100% !important;
-}
 .form-control-xs {
   --form-control-width: 110px;
   width: 110px;
@@ -72,31 +57,10 @@
   max-width: 100%;
 }
 
-/* 间距工具（替代常见 margin 行内） */
-.mt-sm {
-  margin-top: 8px;
-}
-.mt-md {
-  margin-top: 16px;
-}
-.mb-sm {
-  margin-bottom: 8px;
-}
-.mb-md {
-  margin-bottom: 16px;
-}
-.ml-sm {
-  margin-left: 8px;
-}
-.gap-sm {
-  gap: 8px;
-}
+/* 复合弹性布局（原子间距与 .flex-center 见 theme-utilities.css） */
 .flex-row {
   display: flex;
   align-items: center;
-}
-.flex-center {
-  justify-content: center;
 }
 .flex-between {
   display: flex;
@@ -288,41 +252,14 @@
 .text-disabled {
   color: var(--color-text-disabled, var(--color-text-secondary)) !important;
 }
-.text-right {
-  text-align: right;
-}
-.text-sm {
-  font-size: 12px;
-}
 .text-md {
   font-size: 13px;
-}
-.mt-10 {
-  margin-top: 10px;
 }
 .mt-15 {
   margin-top: 15px;
 }
-.mt-20 {
-  margin-top: 20px;
-}
-.mt-4 {
-  margin-top: 4px;
-}
 .mt-50 {
   margin-top: 50px;
-}
-.mb-20 {
-  margin-bottom: 20px;
-}
-.mb-4 {
-  margin-bottom: 4px;
-}
-.mr-8 {
-  margin-right: 8px;
-}
-.ml-4 {
-  margin-left: 4px;
 }
 .p-10 {
   padding: 10px;
@@ -365,9 +302,6 @@
 .pagination-bar {
   margin-top: 20px;
   justify-content: flex-end;
-}
-.text-center {
-  text-align: center;
 }
 .qty-up {
   color: var(--color-success-text) !important;
@@ -465,14 +399,8 @@
   color: var(--color-primary-text);
   margin-top: 4px;
 }
-.cursor-pointer {
-  cursor: pointer;
-}
 .nowrap {
   white-space: nowrap;
-}
-.gap-10 {
-  gap: 10px;
 }
 .gap-12 {
   gap: 12px;
@@ -486,12 +414,6 @@
   max-width: 100%;
   width: 100%;
   box-sizing: border-box;
-}
-.mr-sm {
-  margin-right: 8px;
-}
-.mb-xs {
-  margin-bottom: 4px;
 }
 .mb-5 {
   margin-bottom: 5px;
@@ -518,18 +440,6 @@
 }
 .flex-shrink-0 {
   flex-shrink: 0;
-}
-.flex-col {
-  display: flex;
-  flex-direction: column;
-}
-.flex-center {
-  display: flex;
-  align-items: center;
-}
-.flex-end {
-  display: flex;
-  justify-content: flex-end;
 }
 .flex-between-center {
   display: flex;
@@ -566,21 +476,6 @@
 .mb-15 {
   margin-bottom: 15px;
 }
-.mb-20 {
-  margin-bottom: 20px;
-}
-.mt-20 {
-  margin-top: 20px;
-}
-.ml-10 {
-  margin-left: 10px;
-}
-.mr-10 {
-  margin-right: 10px;
-}
-.text-center {
-  text-align: center;
-}
 .text-lg-bold {
   font-size: 16px;
   font-weight: 700;
@@ -616,9 +511,6 @@
 }
 .line-height-loose {
   line-height: 1.8;
-}
-.text-lg {
-  font-size: 15px;
 }
 /* BOM 层级标签：L2 警告色、L3+ 混合强调色（type 之外的微调） */
 .level-tag-l2.el-tag {
@@ -802,9 +694,6 @@
   background: var(--color-success-light-9, color-mix(in srgb, var(--color-success) 8%, transparent));
   border-radius: var(--radius-sm, 4px);
 }
-.h-full {
-  height: 100%;
-}
 .iframe-full {
   width: 100%;
   height: 100%;
@@ -814,9 +703,6 @@
   margin-bottom: 10px;
   max-height: 200px;
   overflow-y: auto;
-}
-.mb-12 {
-  margin-bottom: 12px;
 }
 .return-hint {
   margin-top: 8px;
@@ -831,12 +717,6 @@
 .icon-warning-ml {
   color: var(--color-warning-text);
   margin-left: 4px;
-}
-.mt-8 {
-  margin-top: 8px;
-}
-.mt-12 {
-  margin-top: 12px;
 }
 .mb-6 {
   margin-bottom: 6px;

@@ -110,7 +110,13 @@
   --el-input-placeholder-color: var(--color-text-placeholder);
 }
 
-/* Select 使用另一组原生变量；限定在触发器，避免影响未传送到 body 的下拉面板。 */
+/* 移除 Element Plus 原生 translateZ(0) 强制 3D 合成层，避免弹窗居中或高 DPI 下输入框文字亚像素发糊。 */
+[data-theme] .el-input__wrapper {
+  transform: none;
+}
+
+/* Select 使用另一组原生变量；限定在触发器，避免影响未传送到 body 的下拉面板。
+ * 用 isolation: isolate 替代 translateZ(0) 维持 z-index: -1 占位层的层叠上下文，同时消除 3D 合成层模糊。 */
 [data-theme] .el-select__wrapper {
   --el-border-radius-base: var(--theme-input-radius);
   --el-fill-color-blank: var(--theme-input-bg);
@@ -118,6 +124,22 @@
   --el-border-color-hover: var(--theme-input-hover-border-color);
   --el-input-text-color: var(--color-text-primary);
   --el-select-multiple-input-color: var(--color-text-primary);
+  transform: none;
+  isolation: isolate;
+}
+
+/* 移除 Element Plus 的 top: 50% + translateY(-50%) 亚像素位移，避免 13px 行高下拉文字模糊。 */
+[data-theme] .el-select__placeholder {
+  top: 0;
+  bottom: 0;
+  height: fit-content;
+  margin-block: auto;
+  transform: none;
+}
+
+/* 移除折叠面板内容区常驻 will-change: height，防止内部文字降级为灰度抗锯齿。 */
+[data-theme] .el-collapse-item__wrap {
+  will-change: auto;
 }
 
 /* 数字控制钮与内部输入框是兄弟节点，同样通过变量保留各角的原生拼接。 */
@@ -132,7 +154,7 @@
 
 [data-theme] .el-select-dropdown__item.is-selected:not(.is-disabled) {
   color: var(--color-primary-text) !important;
-  font-weight: 600 !important;
+  font-weight: 500 !important;
   background-color: var(--color-primary-light-9, color-mix(in srgb, var(--color-primary) 12%, var(--color-bg-base))) !important;
 }
 
@@ -189,16 +211,7 @@
   background-color: color-mix(in srgb, var(--color-primary) 8%, transparent) !important;
 }
 
-/* ========== 标签形状；语义色与 light/dark/plain 状态在下方统一定义 ========== */
-[data-theme] .el-tag {
-  border-radius: var(--radius-round, 999px);
-  font-weight: 500;
-  padding: 0 10px;
-  height: 24px;
-  line-height: 22px;
-  border-width: 1px;
-}
-
+/* ========== 标签尺寸；形状与语义色在下方 .el-tag 区块统一定义 ========== */
 [data-theme] .el-tag--small {
   height: 20px;
   line-height: 18px;
@@ -468,13 +481,6 @@
   box-shadow: none !important;
 }
 
-[data-theme] .sidebar .app-menu-link .el-icon,
-[data-theme] .sidebar .app-menu-title .el-icon,
-[data-theme] .app-sidebar .app-menu-link .el-icon,
-[data-theme] .app-sidebar .app-menu-title .el-icon {
-  color: inherit !important;
-}
-
 [data-theme] .sidebar .app-menu-link:hover,
 [data-theme] .sidebar .app-menu-title:hover,
 [data-theme] .app-sidebar .app-menu-link:hover,
@@ -499,7 +505,7 @@
     )
   ) !important;
   color: var(--shell-sidebar-active-text, var(--color-on-primary, #fff)) !important;
-  font-weight: var(--shell-sidebar-active-weight, 600) !important;
+  font-weight: var(--shell-sidebar-active-weight, 500) !important;
   border-left-color: var(--shell-sidebar-accent, var(--color-primary)) !important;
   box-shadow: var(--shell-sidebar-active-shadow, none) !important;
 }
@@ -546,6 +552,7 @@
 [data-theme] .sidebar .app-menu-title .el-icon,
 [data-theme] .app-sidebar .app-menu-link .el-icon,
 [data-theme] .app-sidebar .app-menu-title .el-icon {
+  color: inherit !important;
   opacity: var(--shell-menu-icon-opacity, 0.55);
   font-size: var(--shell-menu-icon-size, 18px) !important;
 }
@@ -571,7 +578,7 @@
 [data-theme] .sidebar .app-menu-title.is-active-path,
 [data-theme] .app-sidebar .app-menu-title.is-active-path {
   color: var(--shell-sidebar-text, var(--color-text-primary)) !important;
-  font-weight: var(--shell-sidebar-active-weight, 600) !important;
+  font-weight: var(--shell-sidebar-active-weight, 500) !important;
 }
 
 [data-theme] .sidebar .app-menu-title.is-active-path span,
@@ -727,9 +734,9 @@
 }
 
 [data-theme] .el-form-item__label {
-  color: var(--color-text-secondary) !important;
-  font-weight: 600 !important;
-  font-size: var(--font-size-sm, 13px) !important;
+  color: var(--color-text-regular);
+  font-weight: 500;
+  font-size: var(--font-size-sm, 13px);
 }
 
 [data-theme] .el-date-picker .el-picker-panel__link-btn {
@@ -753,6 +760,7 @@
   background-color: var(--color-primary) !important;
 }
 
+[data-theme] .el-loading-spinner .path,
 [data-theme] .el-loading-spinner .circular .path {
   stroke: var(--color-primary) !important;
 }
@@ -828,10 +836,16 @@
 }
 
 [data-theme] .el-tag {
+  height: 24px;
+  line-height: 22px;
+  border-radius: var(--theme-status-radius, var(--radius-round, 999px)) !important;
+  border-width: var(--theme-status-border-width, 1px) !important;
+  box-shadow: var(--theme-status-shadow, none) !important;
+  font-weight: var(--theme-status-font-weight, 500) !important;
+  padding: var(--theme-status-padding, 0 10px) !important;
   background: var(--theme-tag-bg) !important;
   border-color: var(--theme-tag-border) !important;
   color: var(--theme-tag-color) !important;
-  font-weight: 600;
 }
 
 [data-theme] .el-tag.el-tag--dark {
@@ -894,21 +908,16 @@
   background: var(--color-border-lighter, var(--el-border-color-lighter, #e2e8f0)) !important;
 }
 
-/* 两侧自适应连接线 */
-.el-divider--horizontal:has(.el-divider__text)::before,
-.el-divider--horizontal:has(.el-divider__text)::after {
-  content: '';
-  height: 1px;
-  background: var(--color-border-lighter, var(--el-border-color-lighter, #e2e8f0));
-}
-
-/* 居中标题 */
+/* 居中标题与两侧自适应连接线 */
 .el-divider--horizontal:has(.el-divider__text) {
   justify-content: center;
 }
 .el-divider--horizontal:has(.el-divider__text)::before,
 .el-divider--horizontal:has(.el-divider__text)::after {
+  content: '';
   flex: 1;
+  height: 1px;
+  background: var(--color-border-lighter, var(--el-border-color-lighter, #e2e8f0));
 }
 
 /* 居左标题 */
@@ -936,7 +945,7 @@
   background-color: transparent !important;
   padding: 0 14px !important;
   font-size: var(--font-size-sm, 13px) !important;
-  font-weight: 600 !important;
+  font-weight: 500 !important;
   color: var(--color-text-primary, var(--el-text-color-primary, #334155)) !important;
   white-space: nowrap !important;
   box-shadow: none !important;

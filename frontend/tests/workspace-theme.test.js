@@ -187,4 +187,111 @@ describe('classic theme component contracts', () => {
     expect(violations).toEqual([])
   })
 
+  test('form controls, labels, table headers, dividers and scrollable dialog bodies avoid Windows text blur', () => {
+    const shared = readStyles('theme-components')
+    const dialog = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/assets/dialog-system.css'), 'utf8'))
+    const common = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/assets/common-styles.css'), 'utf8'))
+
+    expect(hasRuleDeclarations(shared, '[data-theme] .el-input__wrapper', {
+      transform: 'none'
+    })).toBe(true)
+    expect(hasRuleDeclarations(shared, '[data-theme] .el-select__wrapper', {
+      transform: 'none',
+      isolation: 'isolate'
+    })).toBe(true)
+    expect(hasRuleDeclarations(shared, '[data-theme] .el-select__placeholder', {
+      top: '0',
+      bottom: '0',
+      height: 'fit-content',
+      'margin-block': 'auto',
+      transform: 'none'
+    })).toBe(true)
+    expect(hasRuleDeclarations(shared, '[data-theme] .el-collapse-item__wrap', {
+      'will-change': 'auto'
+    })).toBe(true)
+
+    expect(hasRuleDeclarations(shared, '[data-theme] .el-form-item__label', {
+      color: 'var(--color-text-regular)',
+      'font-weight': '500',
+      'font-size': 'var(--font-size-sm, 13px)'
+    })).toBe(true)
+
+    const importantLabelDecls = []
+    shared.walkRules((rule) => {
+      if (!rule.selectors.includes('[data-theme] .el-form-item__label')) return
+      rule.walkDecls((decl) => {
+        if (decl.important) importantLabelDecls.push(decl.toString())
+      })
+    })
+    expect(importantLabelDecls).toEqual([])
+
+    expect(hasRuleDeclarations(shared, '.el-divider__text', { 'font-weight': '500' })).toBe(true)
+    expect(hasRuleDeclarations(common, ':is(.module-page, .business-table) .journal-table.el-table .el-table__header th.el-table__cell', {
+      'font-weight': '500'
+    })).toBe(true)
+    expect(hasRuleDeclarations(dialog, '.el-dialog.app-dialog--modal:not(.is-fullscreen) .el-dialog__body', {
+      'background-color': 'inherit'
+    })).toBe(true)
+  })
+
+  test('shared utility and theme component stylesheets maintain single ownership without fully shadowed duplicates', () => {
+    const collectTopLevelSelectors = (stylesheet) => {
+      const map = new Map()
+      stylesheet.walkRules((rule) => {
+        if (rule.parent.type === 'atrule') return
+        const decls = []
+        rule.walkDecls((decl) => decls.push({ prop: decl.prop, important: Boolean(decl.important) }))
+        for (const raw of postcss.list.comma(rule.selector)) {
+          const selector = raw.replace(/\s+/g, ' ').trim()
+          if (!map.has(selector)) map.set(selector, [])
+          map.get(selector).push(decls)
+        }
+      })
+      return map
+    }
+
+    const findFullyShadowed = (earlier, later) => {
+      const earlierMap = collectTopLevelSelectors(earlier)
+      const laterMap = collectTopLevelSelectors(later)
+      const shadowed = []
+      for (const [selector, blocks] of earlierMap.entries()) {
+        if (!laterMap.has(selector)) continue
+        const laterDecls = laterMap.get(selector).flat()
+        const laterImp = new Set(laterDecls.filter((d) => d.important).map((d) => d.prop))
+        const laterAll = new Set(laterDecls.map((d) => d.prop))
+        for (const decls of blocks) {
+          if (decls.length && decls.every((d) => laterAll.has(d.prop) && (!d.important || laterImp.has(d.prop)))) {
+            shadowed.push(selector)
+          }
+        }
+      }
+      return shadowed
+    }
+
+    const uiUtilities = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/assets/ui-utilities.css'), 'utf8'))
+    const themeUtilities = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/assets/theme-utilities.css'), 'utf8'))
+    const dialog = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/assets/dialog-system.css'), 'utf8'))
+    const common = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/assets/common-styles.css'), 'utf8'))
+    const compat = readStyles('theme-compat')
+    const shared = readStyles('theme-components')
+
+    expect(findFullyShadowed(uiUtilities, themeUtilities)).toEqual([])
+    expect(findFullyShadowed(compat, shared)).toEqual([])
+
+    const duplicateUiSelectors = [...collectTopLevelSelectors(uiUtilities).entries()]
+      .filter(([, blocks]) => blocks.length > 1)
+      .map(([selector]) => selector)
+    expect(duplicateUiSelectors).toEqual([])
+
+    const duplicateDividerOwners = []
+    for (const [name, stylesheet] of [['dialog-system.css', dialog], ['common-styles.css', common]]) {
+      stylesheet.walkRules((rule) => {
+        if (/\.el-divider(?:--horizontal|__text)\b/.test(rule.selector)) {
+          duplicateDividerOwners.push(`${name}: ${rule.selector}`)
+        }
+      })
+    }
+    expect(duplicateDividerOwners).toEqual([])
+  })
+
 })

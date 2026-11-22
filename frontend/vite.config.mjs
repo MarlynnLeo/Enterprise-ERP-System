@@ -40,10 +40,17 @@ const ELEMENT_PLUS_COMPONENT_ENTRY_OVERRIDES = {
 }
 
 // 直接指向单组件入口，避免 Element Plus 汇总入口进入动态页面。
-const resolveElementPlusComponent = (name) => {
+export const resolveElementPlusComponent = (name) => {
   if (!/^El[A-Z]/.test(name)) return undefined
 
   const component = toKebabCase(name.slice(2))
+  if (component === 'date-picker') {
+    return {
+      name: 'ErpDatePicker',
+      from: '@/components/ui/ErpDatePicker',
+      sideEffects: 'element-plus/es/components/date-picker/style/css'
+    }
+  }
   return {
     name,
     from: `element-plus/es/components/${ELEMENT_PLUS_COMPONENT_ENTRY_OVERRIDES[component] || component}/index`,

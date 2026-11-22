@@ -306,7 +306,7 @@
 .workspace-layout .workspace-panel__brand strong {
   font-size: var(--font-size-sm);
   line-height: 1.4;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--color-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;

@@ -842,7 +842,7 @@
 :is(.module-page, .business-table) .journal-table.el-table .el-table__header th.el-table__cell {
   padding: 6px 0 !important;
   font-size: 12px !important;
-  font-weight: 600 !important;
+  font-weight: 500 !important;
   color: var(--color-text-regular, var(--color-text-primary)) !important;
 }
 
@@ -1029,14 +1029,4 @@
   > .el-button
   + .el-button {
   margin-left: 0 !important;
-}
-
-/* ==================================================================
-   全局分割线标题白框清除（确保全站所有页面与弹窗无视觉瑕疵）
-   ================================================================== */
-.el-divider__text {
-  background: transparent !important;
-  background-color: transparent !important;
-  box-shadow: none !important;
-  border: none !important;
 }

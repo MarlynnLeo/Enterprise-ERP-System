@@ -28,12 +28,15 @@
     </el-form>
 
     <transition
-      name="finance-query-card-expand"
+      :css="false"
       @before-enter="beforeAdvancedEnter"
       @enter="advancedEnter"
       @after-enter="afterAdvancedEnter"
+      @enter-cancelled="onAdvancedEnterCancelled"
       @before-leave="beforeAdvancedLeave"
       @leave="advancedLeave"
+      @after-leave="afterAdvancedLeave"
+      @leave-cancelled="onAdvancedLeaveCancelled"
     >
       <div
         v-if="hasAdvanced && isExpanded"
@@ -54,7 +57,7 @@
 </template>
 
 <script setup>
-import { computed, getCurrentInstance, ref, useSlots } from 'vue';
+import { computed, getCurrentInstance, onBeforeUnmount, ref, useSlots } from 'vue';
 import { ArrowDown } from '@element-plus/icons-vue';
 
 const props = defineProps({
@@ -156,40 +159,64 @@ const setAdvancedHeight = (element, height) => {
   element.style.height = height;
 };
 
-const beforeAdvancedEnter = (element) => {
-  setAdvancedHeight(element, '0');
-  element.style.opacity = '0';
-  element.style.transform = 'translateY(-4px)';
+let activeTransitionCleanup = null;
+
+const cancelActiveTransition = () => {
+  if (!activeTransitionCleanup) return;
+  const cleanup = activeTransitionCleanup;
+  activeTransitionCleanup = null;
+  cleanup();
 };
 
-const advancedEnter = (element) => {
-  window.requestAnimationFrame(() => {
-    setAdvancedHeight(element, `${element.scrollHeight}px`);
-    element.style.opacity = '1';
-    element.style.transform = 'translateY(0)';
-  });
-};
-
-const afterAdvancedEnter = (element) => {
-  setAdvancedHeight(element, 'auto');
+const clearAdvancedTransitionState = (element) => {
+  if (!element) return;
+  element.classList.remove('is-transitioning');
+  element.style.height = '';
   element.style.opacity = '';
   element.style.transform = '';
 };
 
-const beforeAdvancedLeave = (element) => {
-  setAdvancedHeight(element, `${element.scrollHeight}px`);
-  element.style.opacity = '1';
-  element.style.transform = 'translateY(0)';
+const parseTransitionDurationMs = (element) => {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return 0;
+  const raw = window.getComputedStyle(element).transitionDuration || '';
+  return raw.split(',').reduce((maxMs, token) => {
+    const value = token.trim();
+    if (!value) return maxMs;
+    const numeric = Number.parseFloat(value);
+    if (!Number.isFinite(numeric) || numeric <= 0) return maxMs;
+    const ms = value.endsWith('ms') ? numeric : numeric * 1000;
+    return Math.max(maxMs, ms);
+  }, 0);
 };
 
-const advancedLeave = (element, done) => {
+const runAdvancedHeightTransition = (element, targetHeight, targetOpacity, done) => {
+  cancelActiveTransition();
+  element.classList.add('is-transitioning');
+  const durationMs = parseTransitionDurationMs(element);
+  if (durationMs <= 1) {
+    clearAdvancedTransitionState(element);
+    done();
+    return;
+  }
+
   let finished = false;
   let fallbackTimer = null;
+  const cleanupListeners = () => {
+    if (fallbackTimer) {
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+    element.removeEventListener('transitionend', onEnd);
+  };
+  const abort = () => {
+    finished = true;
+    cleanupListeners();
+  };
   const finish = () => {
     if (finished) return;
     finished = true;
-    if (fallbackTimer) window.clearTimeout(fallbackTimer);
-    element.removeEventListener('transitionend', onEnd);
+    cleanupListeners();
+    if (activeTransitionCleanup === abort) activeTransitionCleanup = null;
     done();
   };
   const onEnd = (event) => {
@@ -197,14 +224,62 @@ const advancedLeave = (element, done) => {
     finish();
   };
 
+  activeTransitionCleanup = abort;
   element.addEventListener('transitionend', onEnd);
-  fallbackTimer = window.setTimeout(finish, 320);
-  window.requestAnimationFrame(() => {
-    setAdvancedHeight(element, '0');
-    element.style.opacity = '0';
-    element.style.transform = 'translateY(-4px)';
-  });
+  fallbackTimer = window.setTimeout(finish, Math.ceil(durationMs) + 80);
+
+  // Force a synchronous reflow so initial height/opacity are committed before
+  // transitioning to the target values, avoiding delayed rAF races.
+  void element.offsetHeight;
+  setAdvancedHeight(element, targetHeight);
+  element.style.opacity = targetOpacity;
 };
+
+const beforeAdvancedEnter = (element) => {
+  cancelActiveTransition();
+  element.classList.add('is-transitioning');
+  setAdvancedHeight(element, '0px');
+  element.style.opacity = '0';
+};
+
+const advancedEnter = (element, done) => {
+  runAdvancedHeightTransition(element, `${element.scrollHeight}px`, '1', done);
+};
+
+const afterAdvancedEnter = (element) => {
+  cancelActiveTransition();
+  clearAdvancedTransitionState(element);
+};
+
+const onAdvancedEnterCancelled = (element) => {
+  cancelActiveTransition();
+  clearAdvancedTransitionState(element);
+};
+
+const beforeAdvancedLeave = (element) => {
+  cancelActiveTransition();
+  element.classList.add('is-transitioning');
+  setAdvancedHeight(element, `${element.scrollHeight}px`);
+  element.style.opacity = '1';
+};
+
+const advancedLeave = (element, done) => {
+  runAdvancedHeightTransition(element, '0px', '0', done);
+};
+
+const afterAdvancedLeave = (element) => {
+  cancelActiveTransition();
+  clearAdvancedTransitionState(element);
+};
+
+const onAdvancedLeaveCancelled = (element) => {
+  cancelActiveTransition();
+  clearAdvancedTransitionState(element);
+};
+
+onBeforeUnmount(() => {
+  cancelActiveTransition();
+});
 </script>
 
 <style scoped>
@@ -274,15 +349,13 @@ const advancedLeave = (element, done) => {
 }
 
 .finance-query-card__advanced-wrap {
-  overflow: hidden;
-  will-change: height, opacity, transform;
+  overflow: visible;
 }
 
-.finance-query-card-expand-enter-active,
-.finance-query-card-expand-leave-active {
+.finance-query-card__advanced-wrap.is-transitioning {
+  overflow: hidden;
   transition: height 0.22s cubic-bezier(0.2, 0, 0, 1),
-    opacity 0.16s ease,
-    transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+    opacity 0.16s ease;
 }
 
 .finance-query-card__advanced {
