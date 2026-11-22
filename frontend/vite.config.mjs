@@ -93,7 +93,7 @@ const releaseVersion = (buildId) => ({
 })
 
 const isHeavyDeferredChunk = (dependency) =>
-  /(?:excel|office|pdf|echarts)/i.test(dependency)
+  /(?:excel|office|pdf|echarts|chartjs-vendor)/i.test(dependency)
 
 const heavyDeferredChunkGroups = [
   {
@@ -111,6 +111,31 @@ const heavyDeferredChunkGroups = [
   {
     name: 'echarts-vendor',
     test: /node_modules[\\/](?:echarts|zrender)[\\/]/
+  },
+  {
+    name: 'chartjs-vendor',
+    test: /node_modules[\\/]chart\.js[\\/]/
+  }
+]
+
+// Consolidate tiny shared runtime modules (Vue core, Element Plus hooks/utils,
+// lodash-es, and network libraries) into stable chunks without pulling post-login shell chunks.
+const runtimeChunkGroups = [
+  {
+    name: 'vue-core',
+    test: /node_modules[\\/](?:vue|@vue|vue-router|pinia|vue-i18n|@intlify)[\\/]/
+  },
+  {
+    name: 'element-core',
+    test: /node_modules[\\/](?:element-plus[\\/]es[\\/](?:hooks|utils|locale|tokens|constants|directives)|@element-plus[\\/]icons-vue|@ctrl|async-validator|@floating-ui|@popperjs|normalize-wheel-es|lodash-es|lodash-unified|@babel[\\/]runtime|memoize-one)[\\/]/
+  },
+  {
+    name: 'axios-vendor',
+    test: /node_modules[\\/](?:axios|dayjs)[\\/]/
+  },
+  {
+    name: 'realtime-vendor',
+    test: /node_modules[\\/](?:socket\.io-client|engine\.io-client|socket\.io-parser)[\\/]/
   }
 ]
 
@@ -281,10 +306,9 @@ export default defineConfig(({ mode }) => {
           strictExecutionOrder: true,
           codeSplitting: {
             includeDependenciesRecursively: false,
-            // Only isolate genuinely deferred heavyweight features. Let
-            // Rolldown's automatic splitter keep the app/runtime graph in a
-            // smaller number of coherent chunks for old HTTP/1.1 clients.
-            groups: heavyDeferredChunkGroups
+            // Isolate deferred heavyweight libraries first, then coalesce the core
+            // runtime/helper subpaths into stable vendor chunks without merging route pages.
+            groups: [...heavyDeferredChunkGroups, ...runtimeChunkGroups]
           }
         }
       }

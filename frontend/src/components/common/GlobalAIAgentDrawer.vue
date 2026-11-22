@@ -10,6 +10,7 @@
 
     <!-- 2. 全站伴随抽屉 (OpenMuse 工业级 Copilot Side Drawer) -->
     <el-drawer
+      v-if="drawerEverOpened"
       v-model="drawerVisible"
       direction="rtl"
       size="660px"
@@ -236,14 +237,47 @@ import AiAgentToolReceipt from './AiAgentToolReceipt.vue';
 import CutePetCopilotTrigger from './CutePetCopilotTrigger.vue';
 import CutePetAvatar from './CutePetAvatar.vue';
 import { KOPILOT_TOGGLE_EVENT } from '@/utils/cutePets';
-import renderMarkdown from '@/utils/markdownRenderer';
 import { AI_QUICK_PROMPTS, resolveWebAiRoute } from '@/utils/aiAgentPresentation';
 import { isAiSessionRevoked } from '@/utils/aiOperationSession';
+import { escapeHtml } from '@/utils/htmlSecurity';
+
+let loadedMarkdownRenderer = null;
+let markdownLoadPromise = null;
+const markdownReady = ref(false);
+
+const ensureMarkdownRenderer = () => {
+  if (loadedMarkdownRenderer) return Promise.resolve(loadedMarkdownRenderer);
+  if (!markdownLoadPromise) {
+    markdownLoadPromise = import('@/utils/markdownRenderer')
+      .then((mod) => {
+        loadedMarkdownRenderer = mod.default;
+        markdownReady.value = true;
+        return loadedMarkdownRenderer;
+      })
+      .catch(() => null);
+  }
+  return markdownLoadPromise;
+};
+
+const renderMarkdown = (content) => {
+  if (!content) return '';
+  if (markdownReady.value && loadedMarkdownRenderer) {
+    return loadedMarkdownRenderer(content);
+  }
+  return `<p class="md-p">${escapeHtml(content).replace(/\r?\n/g, '<br/>')}</p>`;
+};
 
 const router = useRouter();
 const route = useRoute();
 const isAiWorkspace = computed(() => route.name === 'aiAgentAssistant');
 const drawerVisible = ref(false);
+const drawerEverOpened = ref(false);
+watch(drawerVisible, (visible) => {
+  if (visible) {
+    drawerEverOpened.value = true;
+    void ensureMarkdownRenderer();
+  }
+}, { flush: 'sync' });
 watch(isAiWorkspace, (active) => {
   if (active) drawerVisible.value = false;
 }, { flush: 'sync' });

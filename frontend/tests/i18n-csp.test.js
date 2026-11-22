@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, test, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
-import i18n from '../src/locales/index.js'
+import i18n, { ensureLocaleMessages } from '../src/locales/index.js'
 import zhCN from '../src/locales/zhCN.js'
 import en from '../src/locales/en.js'
 import ko from '../src/locales/ko.js'
@@ -16,7 +16,8 @@ function messageEntries(messages, prefix = '') {
 }
 
 describe('Vue I18n runtime under the production CSP', () => {
-  test.each(Object.keys(locales))('compiles every %s message without dynamic code evaluation', locale => {
+  test.each(Object.keys(locales))('compiles every %s message without dynamic code evaluation', async locale => {
+    await ensureLocaleMessages(locale)
     const blockedFunction = vi.spyOn(globalThis, 'Function').mockImplementation(() => {
       throw new EvalError('unsafe-eval blocked by CSP')
     })

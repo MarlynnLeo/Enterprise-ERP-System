@@ -78,13 +78,15 @@ export const extractApiPaginated = (res, options = {}) => {
   }
 }
 
-/** Load lookup pages without dropping records after the first server page. */
+/** Load lookup pages without dropping records after the first server page (bounded by maxPages). */
 export async function collectApiPages(fetchPage, params = {}, isCurrent = () => true) {
-  const pageSize = Number(params.pageSize) || 100
+  const { maxPages: rawMaxPages, ...queryParams } = params || {}
+  const maxPages = Math.max(1, Number(rawMaxPages) || 10)
+  const pageSize = Number(queryParams.pageSize) || 100
   const rows = []
   const seen = new Set()
-  for (let page = 1; isCurrent(); page++) {
-    const response = await fetchPage({ ...params, page, pageSize, limit: pageSize })
+  for (let page = 1; page <= maxPages && isCurrent(); page++) {
+    const response = await fetchPage({ ...queryParams, page, pageSize, limit: pageSize })
     if (!isCurrent()) return []
     const parsed = extractApiPaginated(response, { totalFallback: -1 })
     const additions = parsed.list.filter(item => {
@@ -98,5 +100,5 @@ export async function collectApiPages(fetchPage, params = {}, isCurrent = () => 
         ? rows.length >= parsed.total
         : parsed.list.length < (Number(parsed.pageSize) || pageSize))) return rows
   }
-  return []
+  return isCurrent() ? rows : []
 }

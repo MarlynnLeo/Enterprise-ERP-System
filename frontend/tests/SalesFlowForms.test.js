@@ -35,6 +35,7 @@ vi.mock('@/utils/requestOptimizer', async (importOriginal) => ({
 }))
 vi.mock('@/utils/optionLoaders', () => ({
   loadCustomerOptions: mocks.options, searchCustomerOptions: mocks.options,
+  loadCustomerPageOptions: mocks.options, searchCustomerPageOptions: mocks.options,
   loadMaterialPageOptions: mocks.materialOptions, searchMaterialPageOptions: mocks.materialSearch,
 }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: mocks.message }))

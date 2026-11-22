@@ -987,7 +987,12 @@ const loadSupplierOptions = async (query = '') => {
   try {
     const options = await searchSupplierOptions(query);
     if (!inSession() || searchId !== supplierSearchId) return;
-    supplierOptions.value = options;
+    const selected = supplierOptions.value.filter(
+      (item) => Number(item.id) === Number(invoiceForm.supplierId)
+    );
+    supplierOptions.value = [
+      ...new Map([...selected, ...options].map((item) => [Number(item.id), item])).values()
+    ];
   } catch (error) {
     if (inSession() && searchId === supplierSearchId) {
       ElMessage.error(getApiErrorMessage(error, '加载供应商失败'));

@@ -39,13 +39,13 @@
         </Tabbar>
       </footer>
     </ErrorBoundary>
-    <!-- 全局 AI 智能助理抽屉对话框 -->
-    <AiChatDialog v-model:visible="aiChatVisible" />
+    <!-- 全局 AI 智能助理抽屉对话框（首次打开后按需挂载，避免启动预下载 AI 与 Markdown 依赖） -->
+    <AiChatDialog v-if="aiEverOpened" v-model:visible="aiChatVisible" />
   </div>
 </template>
 
 <script setup>
-  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+  import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
   import { useRoute } from 'vue-router'
   import { Tabbar, TabbarItem } from 'vant'
   import { useAuthStore } from './stores/auth'
@@ -54,10 +54,12 @@
   import { SCAN_PERMISSIONS } from './constants/systemConstants'
   import { selectedDataYear } from './utils/dataYear'
   import ErrorBoundary from './components/ErrorBoundary.vue'
-  import AiChatDialog from './components/AiChatDialog.vue'
+  const AiChatDialog = defineAsyncComponent(() => import('./components/AiChatDialog.vue'))
 
+  const aiEverOpened = ref(false)
   const aiChatVisible = ref(false)
   const openAiChat = () => {
+    aiEverOpened.value = true
     aiChatVisible.value = true
   }
 

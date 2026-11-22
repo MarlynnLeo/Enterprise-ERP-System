@@ -54,6 +54,7 @@ import {
   loadCustomerOptions,
   loadMaterialOptions,
   loadSupplierOptions,
+  searchSupplierOptions,
   loadCustomerPageOptions,
   loadMaterialPageOptions,
   searchMaterialPageOptions,
@@ -422,5 +423,59 @@ describe('outsourced processing option loaders', () => {
     })
     expect(initial).toHaveLength(1)
     expect(searched[0]).toEqual(expect.objectContaining({ id: 8 }))
+  })
+
+  test('scoped erp:api-mutated invalidates only matching option domain and preserves unrelated master data caches', async () => {
+    baseDataApi.getMaterials
+      .mockReset()
+      .mockResolvedValueOnce(paginatedResponse([{ id: 1, code: 'M-1', name: '物料1' }]))
+    baseDataApi.getSuppliers
+      .mockReset()
+      .mockResolvedValueOnce(paginatedResponse([{ id: 10, code: 'S-10', name: '供应商10' }]))
+      .mockResolvedValueOnce(paginatedResponse([{ id: 10, code: 'S-10', name: '供应商10-更新' }]))
+
+    const mat1 = await loadMaterialOptions()
+    expect(mat1.map(x => x.name)).toEqual(['物料1'])
+    const sup1 = await searchSupplierOptions('S-10')
+    expect(sup1.map(x => x.name)).toEqual(['供应商10'])
+
+    // Operational notification / online-time / sales write must not blow away material or supplier options
+    window.dispatchEvent(new CustomEvent('erp:api-mutated', { detail: { url: '/api/sales/orders' } }))
+    window.dispatchEvent(new CustomEvent('erp:api-mutated', { detail: { url: '/api/user-activities/online-time' } }))
+    const mat2 = await loadMaterialOptions()
+    const sup2 = await searchSupplierOptions('S-10')
+    expect(mat2.map(x => x.name)).toEqual(['物料1'])
+    expect(sup2.map(x => x.name)).toEqual(['供应商10'])
+    expect(baseDataApi.getMaterials).toHaveBeenCalledTimes(1)
+    expect(baseDataApi.getSuppliers).toHaveBeenCalledTimes(1)
+
+    // Supplier mutation invalidates only supplier caches while keeping materials cached
+    window.dispatchEvent(new CustomEvent('erp:api-mutated', { detail: { url: '/api/base-data/suppliers/10' } }))
+    const mat3 = await loadMaterialOptions()
+    expect(baseDataApi.getMaterials).toHaveBeenCalledTimes(1)
+    expect(mat3.map(x => x.name)).toEqual(['物料1'])
+    const sup3 = await searchSupplierOptions('S-10')
+    expect(baseDataApi.getSuppliers).toHaveBeenCalledTimes(2)
+    expect(sup3.map(x => x.name)).toEqual(['供应商10-更新'])
+  })
+
+  test('searchSupplierOptions fetches a single search page instead of all supplier pages', async () => {
+    baseDataApi.getSuppliers.mockReset().mockResolvedValueOnce({
+      data: {
+        list: [{ id: 21, code: 'SUP-21', name: '华东精密' }],
+        total: 500,
+        page: 1,
+        pageSize: 50,
+      },
+    })
+
+    const rows = await searchSupplierOptions('华东', { pageSize: 50 })
+    expect(baseDataApi.getSuppliers).toHaveBeenCalledExactlyOnceWith({
+      page: 1,
+      pageSize: 50,
+      status: 1,
+      search: '华东',
+    })
+    expect(rows[0]).toMatchObject({ id: 21, code: 'SUP-21', name: '华东精密' })
   })
 })

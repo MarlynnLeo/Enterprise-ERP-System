@@ -186,13 +186,15 @@ app.component('PageHeader', defineAsyncComponent(() => import('./components/ui/P
 app.component('EmptyState', defineAsyncComponent(() => import('./components/ui/EmptyState.vue')))
 app.component('AppDialog', defineAsyncComponent(() => import('./components/ui/AppDialog.vue')))
 
-languageReady.catch((error) => {
-  console.error('Language initialization failed:', error)
-})
-
-themeReady
-  .catch((error) => {
-    console.error('Theme initialization failed:', error)
+Promise.allSettled([languageReady, themeReady])
+  .then((results) => {
+    const [langResult, themeResult] = results
+    if (langResult.status === 'rejected') {
+      console.error('Language initialization failed:', langResult.reason)
+    }
+    if (themeResult.status === 'rejected') {
+      console.error('Theme initialization failed:', themeResult.reason)
+    }
   })
   .finally(() => {
     app.mount('#app')

@@ -8,6 +8,7 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
 import { getPreferredLanguage } from '@/utils/language'
+import { ensureLocaleMessages } from '@/locales'
 
 // Chinese is the default locale. Other Element Plus locale bundles are only
 // downloaded when the user selects them.
@@ -64,7 +65,10 @@ export const useLanguageStore = defineStore('language', () => {
     if (!language) return false
 
     const request = ++languageRequest
-    const loadedLocale = await loadElementLocale(langCode)
+    const [loadedLocale] = await Promise.all([
+      loadElementLocale(langCode),
+      ensureLocaleMessages(langCode)
+    ])
     if (request !== languageRequest) return false
     elementLocale.value = loadedLocale
     currentLanguage.value = langCode

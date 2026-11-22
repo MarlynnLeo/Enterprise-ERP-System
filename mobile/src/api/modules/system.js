@@ -19,6 +19,9 @@ export const systemApi = {
   getRoles(params) {
     return api.get('/system/roles', { params })
   },
+  getRole(id) {
+    return api.get(`/system/roles/${id}`)
+  },
   getPermissions(params) {
     const query = { ...params, name: params?.name || params?.search || undefined }
     delete query.search

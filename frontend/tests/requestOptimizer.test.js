@@ -122,4 +122,20 @@ describe('request optimizer mutation consistency', () => {
     expect((await client.get('/inventory')).data.items[0].quantity).toBe(1)
     expect(adapter).toHaveBeenCalledTimes(1)
   })
+
+  test('does not wipe GET cache on online-time telemetry heartbeat while still dispatching mutation url detail', async () => {
+    const adapter = vi.fn(async (config) => responseFor(config, { ok: true }))
+    const client = createClient(adapter)
+    const dispatchSpy = vi.spyOn(window, 'dispatchEvent')
+
+    await client.get('/inventory')
+    await client.post('/user-activities/online-time', { activeSeconds: 10 })
+    await client.get('/inventory')
+
+    expect(adapter).toHaveBeenCalledTimes(2)
+    const mutationEvents = dispatchSpy.mock.calls
+      .map(([event]) => event)
+      .filter((event) => event.type === 'erp:api-mutated')
+    expect(mutationEvents[0].detail).toEqual({ url: '/user-activities/online-time' })
+  })
 })

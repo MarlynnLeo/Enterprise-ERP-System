@@ -438,9 +438,9 @@ import { baseDataApi, salesApi } from '@/api'
 import { Plus, Edit, Delete, Check, Right } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import {
-  loadCustomerOptions,
+  loadCustomerPageOptions,
   loadMaterialPageOptions,
-  searchCustomerOptions,
+  searchCustomerPageOptions,
   searchMaterialPageOptions,
 } from '@/utils/optionLoaders'
 // 销售报价功能 - 完善版
@@ -676,30 +676,42 @@ const normalizeProductOption = (product) => ({
 })
 
 // 获取客户数据
+let customerSearchSequence = 0
 const fetchCustomers = async () => {
+  const sequence = ++customerSearchSequence
   customerLoading.value = true
   try {
-    customers.value = (await loadCustomerOptions()).map(normalizeCustomerOption)
+    const list = (await loadCustomerPageOptions()).map(normalizeCustomerOption)
+    if (sequence !== customerSearchSequence) return
+    const selectedId = Number(quotationForm.value.customerId)
+    const selected = selectedId ? customers.value.filter(customer => Number(customer.id) === selectedId) : []
+    customers.value = [...new Map([...selected, ...list].map(customer => [Number(customer.id), customer])).values()]
   } catch (error) {
+    if (sequence !== customerSearchSequence) return
     console.error('获取客户数据失败:', error)
     ElMessage.error('获取客户数据失败')
     customers.value = []
   } finally {
-    customerLoading.value = false
+    if (sequence === customerSearchSequence) customerLoading.value = false
   }
 }
 
 const searchCustomers = async (query) => {
+  const sequence = ++customerSearchSequence
   const keyword = String(query || '').trim()
   customerLoading.value = true
   try {
-    const list = keyword ? await searchCustomerOptions(keyword) : await loadCustomerOptions()
-    customers.value = list.map(normalizeCustomerOption)
+    const list = keyword ? await searchCustomerPageOptions(keyword) : await loadCustomerPageOptions()
+    if (sequence !== customerSearchSequence) return
+    const selectedId = Number(quotationForm.value.customerId)
+    const selected = selectedId ? customers.value.filter(customer => Number(customer.id) === selectedId) : []
+    customers.value = [...new Map([...selected, ...list.map(normalizeCustomerOption)].map(customer => [Number(customer.id), customer])).values()]
   } catch (error) {
+    if (sequence !== customerSearchSequence) return
     console.error('搜索客户失败:', error)
     customers.value = []
   } finally {
-    customerLoading.value = false
+    if (sequence === customerSearchSequence) customerLoading.value = false
   }
 }
 
@@ -742,11 +754,9 @@ const handleProductChange = (index) => {
     }
   }
 }
-// 在组件挂载时获取数据
+// 在组件挂载时仅获取列表数据；客户与物料选项延迟至打开表单时按需加载
 onMounted(() => {
   fetchData()
-  fetchCustomers()
-  fetchProducts()
 })
 // 添加明细项
 const addItem = () => {
@@ -801,6 +811,8 @@ const showCreateDialog = () => {
     remarks: ''
   }
   dialogVisible.value = true
+  if (customers.value.length === 0) void fetchCustomers()
+  if (products.value.length === 0) void fetchProducts()
 }
 // 提交报价单
 const submitQuotation = async () => {
@@ -1002,6 +1014,8 @@ const handleEdit = async (row) => {
   dialogVisible.value = true
   dialogLoading.value = true
   selectedProductId.value = ''
+  if (customers.value.length === 0) void fetchCustomers()
+  if (products.value.length === 0) void fetchProducts()
 
   try {
     const response = await salesApi.getQuotation(row.id)

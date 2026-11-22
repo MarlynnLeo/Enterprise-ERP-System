@@ -5,7 +5,8 @@
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../../stores/auth'
-import { productionApi, baseDataApi } from '@/api'
+import { productionApi } from '@/api/production'
+import { baseDataApi } from '@/api/baseData'
 import { parseListData } from '@/utils/responseParser'
 import { ElMessage } from 'element-plus/es/components/message/index'
 

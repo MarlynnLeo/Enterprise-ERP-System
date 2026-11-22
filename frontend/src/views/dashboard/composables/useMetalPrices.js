@@ -3,7 +3,7 @@
  * @description 金属价格数据的组合式函数（从 Dashboard.vue 抽取）
  */
 import { ref, computed } from 'vue'
-import { metalPricesApi } from '@/api'
+import { metalPricesApi } from '@/api/common'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { observeChartTheme } from '../../../utils/chartThemeObserver'
 // 单位转换系数

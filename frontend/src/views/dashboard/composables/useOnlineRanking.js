@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
-import { userApi } from '@/api';
+import { userApi } from '@/api/user';
 import { useAuthStore } from '@/stores/auth';
 
 const RANKING_CACHE_DURATION = 60 * 1000;

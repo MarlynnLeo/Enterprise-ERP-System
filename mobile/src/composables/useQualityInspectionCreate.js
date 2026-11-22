@@ -92,7 +92,8 @@ export function useQualityInspectionCreate({
       if (!isCurrent()) return
       const tasks = [...extractApiList(response)]
       const total = extractApiTotal(response, tasks.length)
-      for (let page = 2; tasks.length < total; page++) {
+      const MAX_SOURCE_PAGES = 5
+      for (let page = 2; page <= MAX_SOURCE_PAGES && tasks.length < total; page++) {
         const nextResponse = await fetchSources({ pageSize: 100, page })
         if (!isCurrent()) return
         const next = extractApiList(nextResponse)

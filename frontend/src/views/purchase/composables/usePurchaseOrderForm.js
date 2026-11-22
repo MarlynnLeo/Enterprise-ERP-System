@@ -215,16 +215,17 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
   const requisitionPagination = reactive({ current: 1, size: 10, total: 0 })
 
   // ========== 供应商操作 ==========
-  const loadSuppliers = async () => {
+  const loadSuppliers = async (force = false) => {
+    if (!force && suppliers.value.length > 0) return
     try {
-      const res = await supplierApi.getSupplierOptions({ limit: 1000 })
+      const res = await supplierApi.getSupplierOptions({ limit: 100 })
       const list = parseListData(res, { enableLog: false })
       suppliers.value = list
       filteredSuppliers.value = [...list]
     } catch (error) {
       console.warn('获取供应商选项失败，降级调用 getSuppliers:', error)
       try {
-        const fallbackRes = await supplierApi.getSuppliers({ page: 1, pageSize: 1000 })
+        const fallbackRes = await supplierApi.getSuppliers({ page: 1, pageSize: 100 })
         const fallbackList = parseListData(fallbackRes, { enableLog: false })
         suppliers.value = fallbackList
         filteredSuppliers.value = [...fallbackList]
@@ -273,7 +274,7 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
     // 同时远端精准搜索补充
     supplierLoading.value = true
     try {
-      const res = await supplierApi.getSupplierOptions({ keyword: q, limit: 200 })
+      const res = await supplierApi.getSupplierOptions({ keyword: q, limit: 50 })
       const remoteResults = parseListData(res, { enableLog: false })
       if (remoteResults && remoteResults.length > 0) {
         const merged = [...filteredSuppliers.value]

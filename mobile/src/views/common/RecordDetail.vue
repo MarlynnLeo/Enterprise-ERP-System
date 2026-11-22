@@ -199,6 +199,7 @@
       icon: 'shield-o',
       titleField: 'name',
       subtitleField: 'code',
+      get: (id) => systemApi.getRole(id),
       list: (params) => systemApi.getRoles(params),
       fields: [
         { label: '角色编码', field: 'code' },
@@ -277,8 +278,9 @@
   }
 
   const findRecordFromList = async (id, currentConfig, request) => {
+    const MAX_LOOKUP_PAGES = 10
     const seen = new Set()
-    for (let page = 1; ; page++) {
+    for (let page = 1; page <= MAX_LOOKUP_PAGES; page++) {
       const response = await currentConfig.list({ page, pageSize: 100, limit: 100 })
       if (disposed || request !== requestId) return null
       const parsed = extractApiPaginated(response, { totalFallback: -1 })

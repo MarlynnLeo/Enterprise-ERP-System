@@ -17,7 +17,8 @@ import { clearAiOperationSession } from '@/utils/aiOperationSession'
 import { clearInventoryCreateSession } from '@/utils/inventoryCreateSession'
 import { clearSessionStorageNamespace } from '@/utils/sessionStorageCleanup'
 import { resetDataYearToCurrent } from '@/utils/dataYear'
-import { disconnectSocket } from '@/composables/useSocket'
+
+const PROFILE_CACHE_TTL_MS = 10_000
 
 // 存储键名
 const STORAGE_KEYS = {
@@ -115,6 +116,7 @@ export const useAuthStore = defineStore('auth', () => {
   let permissionsGeneration = 0
   let _profilePromise = null
   let _permissionsPromise = null
+  let lastProfileFetchedAt = 0
 
   // ==================== 计算属性 ====================
   // 与 PC 对齐：以 user 为准；探测完成前可短暂用登录标记触发 profile 拉取
@@ -157,6 +159,7 @@ export const useAuthStore = defineStore('auth', () => {
     if (userData) {
       user.value = userData
       profileLoaded.value = true
+      lastProfileFetchedAt = Date.now()
       // 完整用户资料仅放 sessionStorage；localStorage 仅存 id/username 便于会话恢复探测
       safeSaveJSON(STORAGE_KEYS.USER, userData)
       safeSaveJSON(
@@ -178,10 +181,12 @@ export const useAuthStore = defineStore('auth', () => {
   const clearAuthData = () => {
     // Revoke the current principal before any browser storage cleanup.
     authGeneration++
+    const clearedGeneration = authGeneration
     profileGeneration++
     permissionsGeneration++
     _profilePromise = null
     _permissionsPromise = null
+    lastProfileFetchedAt = 0
     sessionProbed.value = true
     token.value = ''
     user.value = null
@@ -199,11 +204,11 @@ export const useAuthStore = defineStore('auth', () => {
     clearAiOperationSession()
     clearInventoryCreateSession()
     clearSessionStorageNamespace('erp:chat:session', 'erp:chat:pending:')
-    try {
-      disconnectSocket?.()
-    } catch {
-      // ignore
-    }
+    void import('@/composables/useSocket')
+      .then(({ disconnectSocket }) => {
+        if (clearedGeneration === authGeneration) disconnectSocket?.()
+      })
+      .catch(() => {})
     getActivePinia()?._s.get('dictionary')?.clearSession?.()
 
     // 清除所有存储的认证数据
@@ -294,6 +299,14 @@ export const useAuthStore = defineStore('auth', () => {
    * @returns {Promise<boolean>} 是否成功
    */
   const fetchUserProfile = async (force = false) => {
+    if (
+      !force &&
+      profileLoaded.value &&
+      user.value?.id &&
+      Date.now() - lastProfileFetchedAt < PROFILE_CACHE_TTL_MS
+    ) {
+      return true
+    }
     if (_profilePromise && !force) return _profilePromise
     const generation = authGeneration
     const requestId = ++profileGeneration
@@ -312,6 +325,7 @@ export const useAuthStore = defineStore('auth', () => {
           }
           user.value = userData
           profileLoaded.value = true
+          lastProfileFetchedAt = Date.now()
           sessionProbed.value = true
           safeSaveJSON(STORAGE_KEYS.USER, userData)
           safeSaveJSON(

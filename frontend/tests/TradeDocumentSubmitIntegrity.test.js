@@ -22,6 +22,7 @@ vi.mock('@/components/inventory/InventoryApprovalPanel.vue', () => ({ default: {
 vi.mock('@/services/printService', () => ({ default: {} }))
 vi.mock('@/utils/optionLoaders', () => ({
   loadCustomerOptions: mocks.options, searchCustomerOptions: mocks.options,
+  loadCustomerPageOptions: mocks.options, searchCustomerPageOptions: mocks.options,
   loadMaterialPageOptions: mocks.options, searchMaterialPageOptions: mocks.options,
   loadOutsourcedMaterialOptions: mocks.options, loadOutsourcedSupplierOptions: mocks.options,
   searchOutsourcedMaterialOptions: mocks.options, searchOutsourcedSupplierOptions: mocks.options,

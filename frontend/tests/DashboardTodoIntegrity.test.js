@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { useTodos } from '@/views/dashboard/composables/useTodos'
 const state = vi.hoisted(() => ({ load: vi.fn(), authenticated: true, error: vi.fn() }))
-vi.mock('@/api', () => ({ todoApi: { getDashboardSummary: state.load } }))
+vi.mock('@/api/user', () => ({ todoApi: { getDashboardSummary: state.load } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ get isAuthenticated() { return state.authenticated } }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: { error: state.error } }))

@@ -15,8 +15,42 @@ const OPTION_MAX_PAGES = 50
 
 const cache = new Map()
 const inflight = new Map()
+const namespaceGenerations = new Map()
 let cacheGeneration = 0
 let sessionGeneration = 0
+
+const OPTION_MUTATION_RULES = [
+  [/\/(?:users|roles|hr\/employees)(?=\/|$)/, ['users', 'users-list', 'departments', 'departments-list']],
+  [/\/auth\/profile(?=\/|$)/, ['users', 'users-list']],
+  [/\/departments(?=\/|$)/, ['departments', 'departments-list', 'users', 'users-list']],
+  [/\/suppliers(?=\/|$)/, ['suppliers:all', 'suppliers:page', 'outsourced:suppliers']],
+  [/\/customers(?=\/|$)/, ['customers:all', 'customers:page']],
+  [/\/(?:locations|warehouses)(?=\/|$)/, ['locations', 'outsourced-receipts:warehouses']],
+  [/\/(?:materials|products)(?=\/|$)/, ['materials:all', 'materials:page', 'outsourced:materials', 'boms-options']],
+  [/\/boms(?=\/|$)/, ['boms-options']],
+  [/\/(?:production\/processes|processes|process-templates)(?=\/|$)/, ['production-processes']],
+  [/\/(?:quality\/templates|inspection-templates|quality-templates)(?=\/|$)/, ['quality-templates']],
+  [/\/purchase\/(?:orders|requisitions|receipts|contracts|price-requests)(?=\/|$)|\/purchase-orders(?=\/|$)/, ['purchase-orders', 'outsourced-receipts:processings']],
+  [/\/(?:outsourced|purchase\/outsourced)(?=\/|$)/, ['outsourced:suppliers', 'outsourced:materials', 'outsourced-receipts:warehouses', 'outsourced-receipts:processings']],
+]
+
+const NON_OPTION_MUTATION_RE =
+  /\/(?:user-activities|system\/notifications|notifications|todos|audit-logs|print|errors|auth\/(?:login|logout|refresh|password)|sales|inventory\/(?!warehouses|locations)[^/]+|finance|production\/(?:plans|tasks|reports|dashboard)|quality\/(?!templates)[^/]+|nonconforming|equipment)(?:$|\/)/
+
+const resolveAffectedOptionNamespaces = (url = '') => {
+  const path = String(url || '').trim().replace(/^https?:\/\/[^/]+/i, '').split(/[?#]/)[0].toLowerCase()
+  if (!path) return null
+
+  const matched = new Set()
+  for (const [pattern, namespaces] of OPTION_MUTATION_RULES) {
+    if (pattern.test(path)) {
+      namespaces.forEach((ns) => matched.add(ns))
+    }
+  }
+  if (matched.size > 0) return Array.from(matched)
+  if (NON_OPTION_MUTATION_RE.test(path)) return []
+  return null
+}
 
 const getSessionScope = () => JSON.stringify([
   sessionGeneration,
@@ -43,51 +77,75 @@ const normalizePagedParams = (params = {}, defaults = {}) => ({
   pageSize: clampPageSize(params.pageSize ?? params.limit ?? defaults.pageSize ?? defaults.limit),
 })
 
-const withOptionCache = async (key, loader, ttl = OPTION_CACHE_TTL_MS) => {
+const withOptionCache = async (namespace, subKey, loader, ttl = OPTION_CACHE_TTL_MS) => {
   const scope = getSessionScope()
-  key = `${scope}:${key}`
+  const key = `${scope}:${namespace}:${subKey}`
   const now = Date.now()
   const cached = cache.get(key)
   if (cached && cached.expiresAt > now) return cached.data
 
   const running = inflight.get(key)
-  if (running) return running
+  if (running) return running.promise
 
   const generation = cacheGeneration
+  const nsGeneration = namespaceGenerations.get(namespace) || 0
   const assertSession = () => {
     if (scope !== getSessionScope()) throw new Error('登录状态已变更，请重新加载选项')
   }
   const promise = loader(assertSession)
     .then(data => {
       assertSession()
-      if (generation === cacheGeneration) cache.set(key, { data, expiresAt: Date.now() + ttl })
+      if (generation === cacheGeneration && nsGeneration === (namespaceGenerations.get(namespace) || 0)) {
+        cache.set(key, { namespace, data, expiresAt: Date.now() + ttl })
+      }
       return data
     })
     .finally(() => {
-      if (inflight.get(key) === promise) inflight.delete(key)
+      const current = inflight.get(key)
+      if (current && current.promise === promise) inflight.delete(key)
     })
 
-  inflight.set(key, promise)
+  inflight.set(key, { namespace, promise })
   return promise
 }
 
 const loadCachedList = (namespace, request, params = {}, options = {}) => {
   const normalizedParams = options.rawParams ? { ...(params || {}) } : normalizePagedParams(params, options.defaults)
-  const key = `${namespace}:${stableSerialize(normalizedParams)}`
-  return withOptionCache(key, async () => {
+  return withOptionCache(namespace, stableSerialize(normalizedParams), async () => {
     const response = await request(normalizedParams)
     return parseListData(response, { enableLog: false })
   }, options.ttl)
 }
 
-export const clearOptionLoaderCache = () => {
-  cacheGeneration++
-  cache.clear()
-  inflight.clear()
+export const clearOptionLoaderCache = (namespaces = null) => {
+  if (!Array.isArray(namespaces)) {
+    cacheGeneration++
+    namespaceGenerations.clear()
+    cache.clear()
+    inflight.clear()
+    return
+  }
+  if (namespaces.length === 0) return
+
+  const targets = new Set(namespaces)
+  for (const ns of targets) {
+    namespaceGenerations.set(ns, (namespaceGenerations.get(ns) || 0) + 1)
+  }
+  for (const [key, entry] of cache.entries()) {
+    if (targets.has(entry.namespace)) cache.delete(key)
+  }
+  for (const [key, entry] of inflight.entries()) {
+    if (targets.has(entry.namespace)) inflight.delete(key)
+  }
+}
+
+const handleApiMutated = (event) => {
+  const namespaces = resolveAffectedOptionNamespaces(event?.detail?.url)
+  clearOptionLoaderCache(namespaces)
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('erp:api-mutated', clearOptionLoaderCache)
+  window.addEventListener('erp:api-mutated', handleApiMutated)
   window.addEventListener('erp:session-changed', () => {
     sessionGeneration++
     clearOptionLoaderCache()
@@ -229,20 +287,23 @@ export const loadSupplierOptions = (params = {}) => {
     ...rest,
     status: status !== undefined && status !== '' ? status : 1,
   }
-  const key = `suppliers:all:${stableSerialize(base)}`
-  return withOptionCache(key, async (assertSession) => {
+  return withOptionCache('suppliers:all', stableSerialize(base), async (assertSession) => {
     const suppliers = await fetchAllOptionPages(baseDataApi.getSuppliers, base, assertSession)
     return suppliers.map(normalizeSupplierOption)
   })
 }
 
-export const searchSupplierOptions = (keyword = '', params = {}) => {
-  const kw = String(keyword || '').trim()
-  return loadSupplierOptions({
+/** 供应商下拉的单页选项：表单远程搜索只请求当前页，避免键入搜索时拉全表 */
+export const loadSupplierPageOptions = (params = {}) =>
+  loadCachedList('suppliers:page', baseDataApi.getSuppliers, normalizeKeywordSearch(params), {
+    defaults: { status: 1 },
+  }).then((suppliers) => suppliers.map(normalizeSupplierOption))
+
+export const searchSupplierOptions = (keyword = '', params = {}) =>
+  loadSupplierPageOptions({
     ...params,
-    keyword: kw || undefined,
+    search: String(keyword || '').trim() || undefined,
   })
-}
 
 const loadSingleOptionPage = (namespace, request, params = {}) => {
   const normalizedParams = {
@@ -250,8 +311,7 @@ const loadSingleOptionPage = (namespace, request, params = {}) => {
     pageSize: OPTION_FETCH_PAGE_SIZE,
     ...(params || {}),
   }
-  const key = `${namespace}:${stableSerialize(normalizedParams)}`
-  return withOptionCache(key, async () => {
+  return withOptionCache(namespace, stableSerialize(normalizedParams), async () => {
     const response = await request(normalizedParams)
     return parseListData(response, { enableLog: false })
   })
@@ -291,8 +351,7 @@ export const loadCustomerOptions = (params = {}) => {
     ...rest,
     status: status !== undefined && status !== '' ? status : 1,
   }
-  const key = `customers:all:${stableSerialize(base)}`
-  return withOptionCache(key, (assertSession) => fetchAllOptionPages(baseDataApi.getCustomers, base, assertSession))
+  return withOptionCache('customers:all', stableSerialize(base), (assertSession) => fetchAllOptionPages(baseDataApi.getCustomers, base, assertSession))
 }
 
 export const searchCustomerOptions = (keyword = '', params = {}) => {
@@ -329,8 +388,7 @@ export const loadMaterialOptions = (params = {}) => {
     ...rest,
     status: status !== undefined && status !== '' ? status : 1,
   }
-  const key = `materials:all:${stableSerialize(base)}`
-  return withOptionCache(key, async (assertSession) => {
+  return withOptionCache('materials:all', stableSerialize(base), async (assertSession) => {
     const materials = await fetchAllOptionPages(baseDataApi.getMaterials, base, assertSession)
     return materials.map(normalizeMaterialOption)
   })

@@ -4,7 +4,8 @@
 <script setup>
 import { ref, onMounted, computed, onActivated, watch, onUnmounted, nextTick, provide } from 'vue'
 import { useAuthStore } from '../../stores/auth'
-import { systemApi, documentApi } from '@/api'
+import { systemApi } from '@/api/system'
+import { documentApi } from '@/api/enhanced'
 // 权限store
 const authStore = useAuthStore()
 import {

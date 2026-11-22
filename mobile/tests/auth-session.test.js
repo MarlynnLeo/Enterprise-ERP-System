@@ -447,10 +447,11 @@ describe('mobile authentication session isolation', () => {
     }
   )
 
-  test('clearClientSession purges erp:chat:pending:* session keys and disconnects socket', () => {
+  test('clearClientSession purges erp:chat:pending:* session keys and disconnects socket', async () => {
     sessionStorage.setItem('erp:chat:session', 'active-session')
     sessionStorage.setItem('erp:chat:pending:42', JSON.stringify({ draft: 'secret' }))
     auth.clearClientSession()
+    await flushPromises()
     expect(sessionStorage.getItem('erp:chat:session')).toBeNull()
     expect(sessionStorage.getItem('erp:chat:pending:42')).toBeNull()
     expect(disconnectSocket).toHaveBeenCalled()

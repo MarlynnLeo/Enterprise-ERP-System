@@ -174,6 +174,7 @@
           <Search
             v-model="supplierSearchValue"
             placeholder="搜索供应商名称或编码"
+            @update:model-value="scheduleSupplierSearch"
             @search="searchSuppliers"
           />
         </div>
@@ -283,6 +284,7 @@
           <Search
             v-model="materialSearchValue"
             placeholder="搜索物料名称或编码"
+            @update:model-value="scheduleMaterialSearch"
             @search="searchMaterials"
           />
         </div>
@@ -315,7 +317,7 @@
 <script setup>
 import { getBusinessDate } from '@/utils/format'
 
-  import { ref, reactive, computed, onMounted } from 'vue'
+  import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
   import {
     NavBar,
@@ -420,7 +422,10 @@ import { getBusinessDate } from '@/utils/format'
   }
 
   // 搜索供应商
+  let supplierSearchTimer = null
+  let supplierSearchRequest = 0
   const searchSuppliers = async () => {
+    const requestId = ++supplierSearchRequest
     try {
       const params = {
         page: 1,
@@ -428,17 +433,23 @@ import { getBusinessDate } from '@/utils/format'
         status: 1
       }
 
-      if (supplierSearchValue.value) {
-        params.name = supplierSearchValue.value
-        params.code = supplierSearchValue.value
+      const keyword = supplierSearchValue.value.trim()
+      if (keyword) {
+        params.keyword = keyword
       }
 
       const response = await baseDataApi.getSuppliers(params)
+      if (requestId !== supplierSearchRequest) return
       supplierList.value = extractApiList(response)
     } catch (error) {
+      if (requestId !== supplierSearchRequest) return
       console.error('搜索供应商失败:', error)
       showToast('搜索供应商失败')
     }
+  }
+  const scheduleSupplierSearch = () => {
+    clearTimeout(supplierSearchTimer)
+    supplierSearchTimer = setTimeout(() => { void searchSuppliers() }, 250)
   }
 
   // 选择供应商
@@ -484,7 +495,10 @@ import { getBusinessDate } from '@/utils/format'
   }
 
   // 搜索物料
+  let materialSearchTimer = null
+  let materialSearchRequest = 0
   const searchMaterials = async () => {
+    const requestId = ++materialSearchRequest
     try {
       const params = {
         page: 1,
@@ -492,23 +506,27 @@ import { getBusinessDate } from '@/utils/format'
         status: 1
       }
 
-      if (materialSearchValue.value) {
-        const keyword = materialSearchValue.value.trim()
-        params.name = keyword
-        params.code = keyword
-        params.specs = keyword
+      const keyword = materialSearchValue.value.trim()
+      if (keyword) {
+        params.keyword = keyword
       }
 
       const response = await baseDataApi.getMaterials(params)
+      if (requestId !== materialSearchRequest) return
       const materials = extractApiList(response)
       materialList.value = materials.map((material) => ({
         ...material,
         unit: material.unit || '件'
       }))
     } catch (error) {
+      if (requestId !== materialSearchRequest) return
       console.error('搜索物料失败:', error)
       showToast('搜索物料失败')
     }
+  }
+  const scheduleMaterialSearch = () => {
+    clearTimeout(materialSearchTimer)
+    materialSearchTimer = setTimeout(() => { void searchMaterials() }, 250)
   }
 
   // 选择物料
@@ -737,14 +755,27 @@ import { getBusinessDate } from '@/utils/format'
     router.back()
   }
 
-  onMounted(async () => {
-    await Promise.all([fetchSuppliers(), fetchMaterials()])
+  watch(showSupplierPicker, (visible) => {
+    if (visible && supplierList.value.length === 0) void fetchSuppliers()
+  })
 
+  watch(showMaterialPicker, (visible) => {
+    if (visible && materialList.value.length === 0) void fetchMaterials()
+  })
+
+  onMounted(async () => {
     // 设置默认订单日期为今天
     if (!isEdit.value) {
       orderForm.orderDate = getBusinessDate()
     }
     await loadOrder()
+  })
+
+  onBeforeUnmount(() => {
+    clearTimeout(supplierSearchTimer)
+    clearTimeout(materialSearchTimer)
+    supplierSearchRequest += 1
+    materialSearchRequest += 1
   })
 </script>
 

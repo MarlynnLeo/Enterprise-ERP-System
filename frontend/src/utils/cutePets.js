@@ -1,7 +1,35 @@
-import xiguaSheet from '@/assets/pets/xigua-sheet.webp'
-import hachiwareSheet from '@/assets/pets/hachiware-sheet.webp'
-import jiyiSheet from '@/assets/pets/jiyi-sheet.webp'
-import feibiSheet from '@/assets/pets/feibi-sheet.webp'
+// Load sprite sheets (~140-220 KB each) on demand instead of statically bundling all 4 (726 KB) on shell boot.
+const petSheetLoaders = {
+  xigua: () => import('@/assets/pets/xigua-sheet.webp'),
+  hachiware: () => import('@/assets/pets/hachiware-sheet.webp'),
+  jiyi: () => import('@/assets/pets/jiyi-sheet.webp'),
+  feibi: () => import('@/assets/pets/feibi-sheet.webp')
+}
+
+const resolvedPetSheets = new Map()
+const pendingPetSheets = new Map()
+
+export function getCachedPetSheet(petId) {
+  return resolvedPetSheets.get(petId) || ''
+}
+
+export async function loadPetSheet(petId) {
+  const id = petSheetLoaders[petId] ? petId : DEFAULT_PET_ID
+  if (resolvedPetSheets.has(id)) return resolvedPetSheets.get(id)
+  if (!pendingPetSheets.has(id)) {
+    const task = petSheetLoaders[id]()
+      .then((mod) => {
+        const url = mod?.default || mod || ''
+        if (url) resolvedPetSheets.set(id, url)
+        return url
+      })
+      .finally(() => {
+        pendingPetSheets.delete(id)
+      })
+    pendingPetSheets.set(id, task)
+  }
+  return pendingPetSheets.get(id)
+}
 
 export const PET_STORAGE_KEY = 'mes_kopilot_pet_id'
 export const PET_MODE_STORAGE_KEY = 'mes_kopilot_display_mode'
@@ -17,7 +45,6 @@ export const PET_CATALOG = [
     shortName: '西瓜（起司猫）',
     badgeName: '西瓜 · 助手',
     icon: '',
-    sheet: xiguaSheet,
     hoverGreeting: '点击展开制造协同助手，可检索 BOM 与工单',
     greetings: [
       '点击唤起智能制造助手',
@@ -32,7 +59,6 @@ export const PET_CATALOG = [
     shortName: '小八（Chiikawa）',
     badgeName: '小八 · 助手',
     icon: '',
-    sheet: hachiwareSheet,
     hoverGreeting: '点击查询 BOM、库存与排产齐套情况',
     greetings: [
       '点击查询 BOM 与实时库存',
@@ -47,7 +73,6 @@ export const PET_CATALOG = [
     shortName: '吉伊（Chiikawa）',
     badgeName: '吉伊 · 助手',
     icon: '',
-    sheet: jiyiSheet,
     hoverGreeting: '点击核对生产工单与质检记录',
     greetings: [
       '点击打开智能协同面板',
@@ -62,7 +87,6 @@ export const PET_CATALOG = [
     shortName: '菲比（Q版助手）',
     badgeName: '菲比 · 助手',
     icon: '',
-    sheet: feibiSheet,
     hoverGreeting: '随时检索 ERP 与 MES 实时单据数据',
     greetings: [
       '支持调阅 BOM、库存与财务单据',

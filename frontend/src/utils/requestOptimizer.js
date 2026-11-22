@@ -132,9 +132,23 @@ export const applyRequestOptimizer = (apiInstance, axios, options = {}) => {
 
   optimizerClearHandlers.add(clearCache)
 
-  const notifyMutation = () => {
+  const extractMutationUrl = (config = {}) => {
+    const baseUrl = String(config.baseURL || '')
+    const rawUrl = String(config.url || '')
+    if (!rawUrl) return ''
+    if (/^https?:\/\//i.test(rawUrl)) return rawUrl
+    return baseUrl && !rawUrl.startsWith(baseUrl)
+      ? `${baseUrl.replace(/\/$/, '')}/${rawUrl.replace(/^\//, '')}`
+      : rawUrl
+  }
+
+  const isTelemetryOnlyMutation = (url = '') =>
+    /(?:^|\/)(?:user-activities\/online-time|errors\/report)(?:$|[/?#])/i.test(url)
+
+  const notifyMutation = (config) => {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new CustomEvent('erp:api-mutated'))
+      const url = extractMutationUrl(config)
+      window.dispatchEvent(new CustomEvent('erp:api-mutated', url ? { detail: { url } } : undefined))
     }
   }
 
@@ -255,18 +269,24 @@ export const applyRequestOptimizer = (apiInstance, axios, options = {}) => {
     (response) => {
       const method = String(response.config?.method || '').toLowerCase()
       if (MUTATION_METHODS.has(method)) {
-        // 必须清空所有 axios 实例缓存：业务里常见 api 写 + fastApi 读，
-        // 若只清当前实例，列表/详情会继续命中旧 GET 缓存，操作后要点刷新才更新。
-        clearAllRequestCaches()
-        notifyMutation()
+        const url = extractMutationUrl(response.config)
+        if (!isTelemetryOnlyMutation(url)) {
+          // 必须清空所有 axios 实例缓存：业务里常见 api 写 + fastApi 读，
+          // 若只清当前实例，列表/详情会继续命中旧 GET 缓存，操作后要点刷新才更新。
+          clearAllRequestCaches()
+        }
+        notifyMutation(response.config)
       }
       return response
     },
     (error) => {
       const method = String(error.config?.method || '').toLowerCase()
       if (MUTATION_METHODS.has(method)) {
-        clearAllRequestCaches()
-        notifyMutation()
+        const url = extractMutationUrl(error.config)
+        if (!isTelemetryOnlyMutation(url)) {
+          clearAllRequestCaches()
+        }
+        notifyMutation(error.config)
       }
       return Promise.reject(error)
     }

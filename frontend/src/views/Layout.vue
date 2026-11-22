@@ -145,8 +145,8 @@
                   {{ $t('common.avatarEffect') }}
                 </el-dropdown-item>
                 <el-dropdown-item>
-                  <el-dropdown placement="left-start" trigger="hover" :persistent="false">
-                    <span class="language-trigger pet-selector-trigger">
+                  <el-dropdown placement="left-start" trigger="hover" :persistent="false" @visible-change="handlePetMenuVisible">
+                    <span class="language-trigger pet-selector-trigger" @mouseenter="petSubmenuOpened = true">
                       <el-icon><icon-magic-stick /></el-icon>
                       {{ $t('common.desktopPet') }}
                       <el-icon class="el-icon--right"><icon-arrow-right /></el-icon>
@@ -174,7 +174,7 @@
                         >
                           <span class="language-item pet-selector-item">
                             <span class="pet-selector-label">
-                              <CutePetAvatar :pet-id="pet.id" :size="20" :animated="true" class="pet-menu-avatar" />
+                              <CutePetAvatar v-if="petSubmenuOpened" :pet-id="pet.id" :size="20" :animated="true" class="pet-menu-avatar" />
                               <span>{{ pet.shortName }}</span>
                             </span>
                             <el-icon v-if="currentPetMode === 'pet' && currentPetId === pet.id" class="check-icon">
@@ -230,7 +230,7 @@
   </el-container>
 </template>
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
@@ -243,14 +243,14 @@ import ThemeSelector from '../components/common/ThemeSelector.vue'
 import DataYearSelector from '../components/common/DataYearSelector.vue'
 import NotificationCenter from '../components/NotificationCenter.vue'
 import MenuSearch from '../components/common/MenuSearch.vue'
-import SidebarMenu from '../components/layout/SidebarMenu.vue'
-import Breadcrumb from '../components/layout/Breadcrumb.vue'
 import LayoutContent from '../components/layout/LayoutContent.vue'
-import GlobalAIAgentDrawer from '../components/common/GlobalAIAgentDrawer.vue'
-import CutePetAvatar from '../components/common/CutePetAvatar.vue'
 import WorkspaceNavigation from '../components/layout/WorkspaceNavigation.vue'
 import NavigationTabs from '../components/layout/NavigationTabs.vue'
+import SidebarMenu from '../components/layout/SidebarMenu.vue'
+import Breadcrumb from '../components/layout/Breadcrumb.vue'
 import DecorativeAvatarFrame from './auth/components/DecorativeAvatarFrame.vue'
+const GlobalAIAgentDrawer = defineAsyncComponent(() => import('../components/common/GlobalAIAgentDrawer.vue'))
+const CutePetAvatar = defineAsyncComponent(() => import('../components/common/CutePetAvatar.vue'))
 import { usePermissionStore } from '../stores/permissionStore'
 import { isThemePreset } from '../config/themePresets'
 import { userApi } from '../api/user'
@@ -384,6 +384,10 @@ const handleAvatarFrame = () => {
 const petCatalog = PET_CATALOG
 const currentPetId = ref(getStoredPetId())
 const currentPetMode = ref(getStoredPetMode())
+const petSubmenuOpened = ref(false)
+const handlePetMenuVisible = (visible) => {
+  if (visible) petSubmenuOpened.value = true
+}
 const handleToggleAiCopilot = () => {
   window.dispatchEvent(new CustomEvent(KOPILOT_TOGGLE_EVENT))
 }

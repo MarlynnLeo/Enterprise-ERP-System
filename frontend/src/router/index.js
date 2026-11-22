@@ -206,13 +206,36 @@ router.beforeEach(async (to) => {
 
   // 检查用户是否登录。PC 端认证令牌在 HttpOnly Cookie 中。
   // 冷启动即使本地有 user 缓存，也定期/首次向后端探测会话，避免 Cookie 失效仍显示已登录。
-  if (to.meta.requiresAuth) {
-    const needSessionProbe =
-      !authStore.isAuthenticated ||
-      !authStore.user ||
-      !authStore.sessionProbed
+  const needSessionProbe = Boolean(
+    to.meta.requiresAuth && (!authStore.isAuthenticated || !authStore.user || !authStore.sessionProbed)
+  )
+  const needPermissions = Boolean(
+    to.path !== '/force-password' && to.meta.requiresAuth && !authStore.permissionsLoaded
+  )
 
-    if (needSessionProbe) {
+  if (needSessionProbe) {
+    const canParallelBootstrap = Boolean(authStore.isAuthenticated && authStore.user && needPermissions)
+    if (canParallelBootstrap) {
+      const [profileOutcome, permissionsOutcome] = await Promise.allSettled([
+        authStore.fetchUserProfile(false, false, true),
+        authStore.fetchUserPermissions()
+      ])
+      if (profileOutcome.status === 'rejected' || !authStore.isAuthenticated) {
+        return '/login'
+      }
+      if (permissionsOutcome.status === 'rejected') {
+        console.error('加载权限数据失败:', permissionsOutcome.reason)
+        ElMessage.error('权限数据加载失败，请重新登录')
+        try {
+          if (typeof authStore.clearClientSession === 'function') {
+            authStore.clearClientSession()
+          }
+        } catch {
+          // ignore
+        }
+        return '/login'
+      }
+    } else {
       try {
         // The guard handles an invalid session with an in-app redirect. Mark this
         // probe so the Axios fallback does not reload the entire application first.
@@ -220,11 +243,14 @@ router.beforeEach(async (to) => {
       } catch {
         return '/login'
       }
+      if (!authStore.isAuthenticated) {
+        return '/login'
+      }
     }
+  }
 
-    if (!authStore.isAuthenticated) {
-      return '/login'
-    }
+  if (to.meta.requiresAuth && !authStore.isAuthenticated) {
+    return '/login'
   }
 
   if (authStore.isAuthenticated && to.path === '/force-password') {

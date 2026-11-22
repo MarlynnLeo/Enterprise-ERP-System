@@ -793,7 +793,6 @@ onMounted(() => {
     fetchData()
   }
   fetchStatistics()
-  fetchSuppliers()
 })
 // 根据检验单ID获取不合格品
 const fetchNcpByInspection = async (inspectionId) => {

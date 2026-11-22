@@ -17,7 +17,7 @@
   >
     <div
       class="cute-pet-avatar-sprite"
-      :style="{ backgroundImage: `url(${activePetConfig.sheet})` }"
+      :style="sheetUrl ? { backgroundImage: `url(${sheetUrl})` } : undefined"
       role="img"
       aria-label="AI 萌宠头像"
     ></div>
@@ -25,12 +25,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import {
   DEFAULT_PET_ID,
   PET_CHANGE_EVENT,
+  getCachedPetSheet,
   getPetConfig,
-  getStoredPetId
+  getStoredPetId,
+  loadPetSheet
 } from '@/utils/cutePets'
 
 const props = defineProps({
@@ -53,6 +55,8 @@ const props = defineProps({
 })
 
 const syncedPetId = ref(DEFAULT_PET_ID)
+const sheetUrl = ref('')
+let loadRequest = 0
 
 const handlePetChange = (event) => {
   const nextId = event?.detail?.petId
@@ -67,6 +71,25 @@ const activePetConfig = computed(() => {
   }
   return getPetConfig(syncedPetId.value)
 })
+
+watch(
+  () => activePetConfig.value.id,
+  async (id) => {
+    const cached = getCachedPetSheet(id)
+    if (cached) {
+      sheetUrl.value = cached
+      return
+    }
+    const req = ++loadRequest
+    try {
+      const url = await loadPetSheet(id)
+      if (req === loadRequest) sheetUrl.value = url
+    } catch {
+      // Ignore transient image chunk errors in decorative avatar.
+    }
+  },
+  { immediate: true }
+)
 
 onMounted(() => {
   syncedPetId.value = getStoredPetId()

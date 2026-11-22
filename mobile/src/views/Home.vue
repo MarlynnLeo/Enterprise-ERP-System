@@ -276,8 +276,8 @@
     dashboardStats.value.forEach(stat => { stat.value = '--' })
   }
 
-  const loadHomeStats = async () => {
-    clearHomeStats()
+  const loadHomeStats = async ({ preserveValues = false } = {}) => {
+    if (!preserveValues) clearHomeStats()
     if (!authStore.isAuthenticated || !authStore.permissionsLoaded || disposed) return
     const revision = statisticsRevision
     const owner = statisticsOwner.value
@@ -325,7 +325,7 @@
 
   let activated = false
   onActivated(() => {
-    if (activated) void loadHomeStats()
+    if (activated) void loadHomeStats({ preserveValues: true })
     activated = true
   })
 
@@ -341,11 +341,10 @@
           console.warn('[Home] 加载权限失败:', e.message)
         }
       }
-      // 刷新用户信息（用 cookie 验证后端会话是否有效）
+      // 刷新用户信息已由路由守卫与 profile 缓存统一保障，避免首页挂载重复请求
       if (disposed || generation !== authStore.getSessionGeneration() ||
           userId !== authStore.user?.id || !authStore.isAuthenticated) return
       mounted = true
-      authStore.fetchUserProfile().catch(() => {})
       loadHomeStats()
     }
   })

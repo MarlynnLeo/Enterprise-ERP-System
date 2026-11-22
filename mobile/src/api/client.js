@@ -62,6 +62,7 @@ const clearLegacyTokenStorage = () => removeStorageItems([
   ['sessionStorage', 'token'],
   ['localStorage', 'refreshToken']
 ])
+if (typeof window !== 'undefined') clearLegacyTokenStorage()
 
 const clearClientAuthState = () => {
   resetCsrfToken()
@@ -140,7 +141,6 @@ api.interceptors.request.use(
   async (config) => {
     config._authGeneration ??= authGeneration
     assertRequestSession(config)
-    clearLegacyTokenStorage()
     config.url = normalizeApiRequestUrl(config.url)
     const method = (config.method || 'get').toLowerCase()
     const url = config.url || ''

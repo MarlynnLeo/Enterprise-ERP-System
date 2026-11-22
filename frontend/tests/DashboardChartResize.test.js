@@ -7,7 +7,7 @@ import { useMetalPrices } from '@/views/dashboard/composables/useMetalPrices'
 const mocks = vi.hoisted(() => ({ init: vi.fn(), rates: vi.fn(), metalPrices: vi.fn(), refreshMetalPrices: vi.fn(), success: vi.fn() }))
 vi.mock('@/utils/echartsCore', () => ({ echarts: { init: mocks.init } }))
 vi.mock('@/api/enhanced', () => ({ exchangeRateApi: { getLatest: mocks.rates } }))
-vi.mock('@/api', () => ({ metalPricesApi: { getRealTimePrices: mocks.metalPrices, refreshPrices: mocks.refreshMetalPrices } }))
+vi.mock('@/api/common', () => ({ metalPricesApi: { getRealTimePrices: mocks.metalPrices, refreshPrices: mocks.refreshMetalPrices } }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: { success: mocks.success, error: vi.fn() } }))
 
 let observers

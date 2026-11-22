@@ -88,7 +88,7 @@
           <span @click="confirmCustomer">确定</span>
         </div>
         <div class="picker-search">
-          <Search v-model="customerSearchValue" placeholder="搜索客户名称" @search="searchCustomers" />
+          <Search v-model="customerSearchValue" placeholder="搜索客户名称或编码" @update:model-value="scheduleCustomerSearch" @search="searchCustomers" />
         </div>
         <div class="picker-content">
           <div v-for="c in customerList" :key="c.id" class="picker-item" :class="{ active: tempCustomer?.id === c.id }" @click="tempCustomer = c">
@@ -128,7 +128,7 @@
           <span @click="confirmMaterial">确定</span>
         </div>
         <div class="picker-search">
-          <Search v-model="materialSearchValue" placeholder="搜索产品名称或编码" @search="searchMaterials" />
+          <Search v-model="materialSearchValue" placeholder="搜索产品名称或编码" @update:model-value="scheduleMaterialSearch" @search="searchMaterials" />
         </div>
         <div class="picker-content">
           <div v-for="m in materialList" :key="m.id" class="picker-item" :class="{ active: tempMaterial?.id === m.id }" @click="tempMaterial = m">
@@ -145,7 +145,7 @@
 <script setup>
 import { getBusinessDate } from '@/utils/format'
 
-  import { ref, reactive, computed, onMounted } from 'vue'
+  import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Button, Form, Field, Popup, Search, Empty, Icon as VanIcon, showToast, showLoadingToast, closeToast } from 'vant'
   import { salesApi, baseDataApi } from '@/api'
@@ -191,30 +191,66 @@ import { getBusinessDate } from '@/utils/format'
   const formatAmount = (v) => v ? parseFloat(v).toFixed(2) : '0.00'
 
   // 客户操作
+  let customerSearchTimer = null
+  let customerSearchRequest = 0
   const searchCustomers = async () => {
+    const requestId = ++customerSearchRequest
     try {
-      const res = await baseDataApi.getCustomers({ page: 1, pageSize: 100, name: customerSearchValue.value })
+      const keyword = customerSearchValue.value.trim()
+      const res = await baseDataApi.getCustomers({
+        page: 1,
+        pageSize: 50,
+        status: 1,
+        search: keyword || undefined
+      })
+      if (requestId !== customerSearchRequest) return
       customerList.value = res.data?.items || res.data?.list || res.data || []
-    } catch (e) { console.error(e) }
+    } catch (e) {
+      if (requestId === customerSearchRequest) console.error(e)
+    }
+  }
+  const scheduleCustomerSearch = () => {
+    clearTimeout(customerSearchTimer)
+    customerSearchTimer = setTimeout(() => { void searchCustomers() }, 250)
   }
   const confirmCustomer = () => {
     if (tempCustomer.value) {
       selectedCustomer.value = tempCustomer.value
       form.customerId = tempCustomer.value.id
-      if (tempCustomer.value.contact) form.contactPerson = tempCustomer.value.contact
-      if (tempCustomer.value.phone) form.contactPhone = tempCustomer.value.phone
+      if (tempCustomer.value.contactPerson || tempCustomer.value.contact) {
+        form.contactPerson = tempCustomer.value.contactPerson || tempCustomer.value.contact
+      }
+      if (tempCustomer.value.contactPhone || tempCustomer.value.phone) {
+        form.contactPhone = tempCustomer.value.contactPhone || tempCustomer.value.phone
+      }
       if (tempCustomer.value.address) form.address = tempCustomer.value.address
     }
     showCustomerPicker.value = false
   }
 
   // 产品操作
+  let materialSearchTimer = null
+  let materialSearchRequest = 0
   const searchMaterials = async () => {
+    const requestId = ++materialSearchRequest
     try {
-      const res = await baseDataApi.getMaterials({ page: 1, pageSize: 100, name: materialSearchValue.value })
+      const keyword = materialSearchValue.value.trim()
+      const res = await baseDataApi.getMaterials({
+        page: 1,
+        pageSize: 50,
+        status: 1,
+        search: keyword || undefined
+      })
+      if (requestId !== materialSearchRequest) return
       const d = res.data || res
       materialList.value = Array.isArray(d) ? d : d.list || d.items || []
-    } catch (e) { console.error(e) }
+    } catch (e) {
+      if (requestId === materialSearchRequest) console.error(e)
+    }
+  }
+  const scheduleMaterialSearch = () => {
+    clearTimeout(materialSearchTimer)
+    materialSearchTimer = setTimeout(() => { void searchMaterials() }, 250)
   }
   const confirmMaterial = () => {
     if (tempMaterial.value) {
@@ -296,9 +332,22 @@ import { getBusinessDate } from '@/utils/format'
     } finally { submitting.value = false }
   }
 
-  onMounted(async () => {
+  watch(showCustomerPicker, (visible) => {
+    if (visible && customerList.value.length === 0) void searchCustomers()
+  })
+  watch(showMaterialPicker, (visible) => {
+    if (visible && materialList.value.length === 0) void searchMaterials()
+  })
+
+  onMounted(() => {
     form.orderDate = getBusinessDate()
-    await Promise.all([searchCustomers(), searchMaterials()])
+  })
+
+  onBeforeUnmount(() => {
+    clearTimeout(customerSearchTimer)
+    clearTimeout(materialSearchTimer)
+    customerSearchRequest += 1
+    materialSearchRequest += 1
   })
 </script>
 

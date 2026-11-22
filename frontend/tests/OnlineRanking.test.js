@@ -1,7 +1,7 @@
 import { effectScope, reactive } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { userApi } from '@/api';
+import { userApi } from '@/api/user';
 import { useOnlineRanking } from '@/views/dashboard/composables/useOnlineRanking';
 import OnlineTimeRanking from '@/views/dashboard/components/OnlineTimeRanking.vue';
 import ClassicOnlineTimeRanking from '@/views/dashboard/components/classic/OnlineTimeRanking.vue';
@@ -9,7 +9,7 @@ import ClassicOnlineTimeRanking from '@/views/dashboard/components/classic/Onlin
 let auth, scope, wrapper;
 let generation = 0;
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }));
-vi.mock('@/api', () => ({ userApi: { getOnlineTimeRanking: vi.fn() } }));
+vi.mock('@/api/user', () => ({ userApi: { getOnlineTimeRanking: vi.fn() } }));
 vi.mock('@/views/auth/components/DecorativeAvatarFrame.vue', () => ({
   default: {
     props: ['avatar', 'name', 'frame', 'size', 'defaultAvatar'],
