@@ -89,7 +89,7 @@
 
 <script setup>
 
-import { ref, reactive, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, reactive, onMounted, onDeactivated, onUnmounted, nextTick, watch } from 'vue'
 import { parseResponseData } from '@/utils/responseParser'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -132,6 +132,12 @@ const handleResize = () => {
 let refreshTimer = null
 let requestVersion = 0
 let disposed = false
+const stopRefreshTimer = () => {
+  if (refreshTimer) {
+    clearInterval(refreshTimer)
+    refreshTimer = null
+  }
+}
 watch(() => props.initialData, async data => {
   if (!data) return
   requestVersion += 1
@@ -146,8 +152,7 @@ watch(() => props.active, active => {
   requestVersion += 1
   loading.value = false
   autoRefresh.value = false
-  clearInterval(refreshTimer)
-  refreshTimer = null
+  stopRefreshTimer()
 }, { flush: 'sync' })
 
 // 方法
@@ -269,15 +274,14 @@ const toggleAutoRefresh = () => {
   autoRefresh.value = !autoRefresh.value
 
   if (autoRefresh.value) {
+    stopRefreshTimer()
     refreshTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       fetchRealTimeData()
     }, 10000) // 10秒刷新一次
     ElMessage.success('已开启自动刷新')
   } else {
-    if (refreshTimer) {
-      clearInterval(refreshTimer)
-      refreshTimer = null
-    }
+    stopRefreshTimer()
     ElMessage.info('已停止自动刷新')
   }
 }
@@ -349,6 +353,11 @@ onMounted(() => {
   window.addEventListener('resize', handleResize)
 })
 
+onDeactivated(() => {
+  autoRefresh.value = false
+  stopRefreshTimer()
+})
+
 onUnmounted(() => {
   disposed = true
   requestVersion += 1
@@ -356,9 +365,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', handleResize)
 
   // 清理定时器
-  if (refreshTimer) {
-    clearInterval(refreshTimer)
-  }
+  stopRefreshTimer()
 
   // 销毁图表
   Object.values(charts).forEach(chart => {

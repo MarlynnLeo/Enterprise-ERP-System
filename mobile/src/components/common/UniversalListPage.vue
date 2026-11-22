@@ -87,7 +87,21 @@
         </div>
 
         <PullRefresh v-else v-model="refreshing" @refresh="onRefresh">
-          <Empty v-if="filteredItems.length === 0 && !loading && !error" description="暂无数据" />
+          <Empty
+            v-if="filteredItems.length === 0 && !loading && !error"
+            :description="emptyYearDescription"
+          >
+            <Button
+              v-if="showDataYearPicker && !isAllDataYears"
+              size="small"
+              plain
+              type="primary"
+              class="empty-year-action"
+              @click="handleViewAllYears"
+            >
+              查看全部年度
+            </Button>
+          </Empty>
 
           <List
             v-model:loading="loading"
@@ -175,9 +189,10 @@
 <script setup>
   import { ref, computed, watch, onMounted, getCurrentInstance } from 'vue'
   import { useRouter } from 'vue-router'
-  import { NavBar, Search, PullRefresh, List, Empty, BackTop } from 'vant'
+  import { NavBar, Search, PullRefresh, List, Empty, Button, BackTop } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import DataYearPicker from '@/components/common/DataYearPicker.vue'
+  import { ALL_DATA_YEARS, isAllDataYears, selectedDataYear, setDataYear } from '@/utils/dataYear'
   import dayjs from 'dayjs'
   import { useDebouncedRef } from '@/composables/useDebounce'
   import { usePagination } from '@/composables/usePagination'
@@ -215,6 +230,12 @@
   // 筛选标签 — 优先使用 config.filterTabs，其次 config.tags
   const filterTabs = computed(() => props.config.filterTabs || props.config.tags || [])
   const showDataYearPicker = computed(() => props.config.showDataYear !== false)
+  const emptyYearDescription = computed(() =>
+    showDataYearPicker.value && !isAllDataYears.value
+      ? `暂无 ${selectedDataYear.value} 年数据`
+      : '暂无数据'
+  )
+  const handleViewAllYears = () => setDataYear(ALL_DATA_YEARS)
   const showDefaultAdd = computed(() => props.showAdd ?? Boolean(instance?.vnode?.props?.onAdd))
   const hasItemClickListener = computed(() => Boolean(instance?.vnode?.props?.onItemClick))
 

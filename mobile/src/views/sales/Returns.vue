@@ -8,7 +8,11 @@
 -->
 <template>
   <div class="page-container">
-    <NavBar title="销售退货" left-arrow @click-left="onClickLeft" />
+    <NavBar title="销售退货" left-arrow @click-left="onClickLeft">
+      <template #right>
+        <DataYearPicker compact />
+      </template>
+    </NavBar>
 
     <div class="content-container">
       <!-- 搜索栏 -->
@@ -141,7 +145,9 @@
 </template>
 
 <script setup>
+  defineOptions({ name: 'SalesReturns' })
   import { computed, ref } from 'vue'
+  import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,

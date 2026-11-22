@@ -131,6 +131,17 @@ const events = [
     default_link: '/finance/settings?tab=automation',
     source_path: 'sourceId',
   },
+  {
+    event_type: 'SYSTEM_BACKUP_FAILED',
+    label: '每日数据库自动备份失败',
+    variables: ['title', 'message', 'sourceId'],
+    category: '系统管理',
+    responsibility_code: RESPONSIBILITY_CODES.SYSTEM,
+    default_title: '${title}',
+    default_content: '${message}',
+    default_link: '/system/backup',
+    source_path: 'sourceId',
+  },
 ].map((event) => Object.freeze(event));
 
 const EVENTS_BY_TYPE = new Map(events.map((event) => [event.event_type, event]));

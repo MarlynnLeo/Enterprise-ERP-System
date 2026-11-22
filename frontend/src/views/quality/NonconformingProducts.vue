@@ -307,19 +307,15 @@
           </el-select>
         </el-form-item>
         <el-form-item label="归属供应商" required v-if="disposeForm.responsible_party === 'supplier' || disposeForm.disposition === 'return' || disposeForm.disposition === 'replacement'">
-          <el-select
+          <MasterDataSelect
             v-model="disposeForm.supplierId"
             placeholder="请搜索并选择产生不良的供应商"
             class="w-full"
-            filterable
-            remote
-            reserve-keyword
-            :remote-method="fetchSuppliers"
-            :loading="supplierLoading"
-            @visible-change="visible => visible && fetchSuppliers()"
-          >
-            <el-option v-for="supplier in supplierList" :key="supplier.id" :label="supplier.name" :value="supplier.id" />
-          </el-select>
+            :selected-items="supplierList"
+            :label-formatter="supplier => supplier.name || supplier.code"
+            :fetch-options="fetchSupplierOptionsForSelect"
+            @options-loaded="mergeSuppliers"
+          />
         </el-form-item>
         <el-form-item label="处理人">
           <el-input v-model="disposeForm.disposition_by" placeholder="请输入处理人姓名" />
@@ -368,6 +364,7 @@ import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { useRoute } from 'vue-router'
 import { Plus } from '@element-plus/icons-vue'
 import ncpApi from '@/api/nonconformingProductApi'
+import MasterDataSelect from '@/components/common/MasterDataSelect.vue'
 import { searchSupplierOptions } from '@/utils/optionLoaders'
 import dayjs from 'dayjs'
 import { formatDate } from '@/utils/helpers/dateUtils'
@@ -382,8 +379,6 @@ const pageRequests = usePageRequestScope({
     applyConcessionDialogVisible.value = false
     approveConcessionDialogVisible.value = false
     currentNcp.value = null
-    supplierSearchId += 1
-    supplierLoading.value = false
   }
 })
 const loading = ref(false)
@@ -756,8 +751,6 @@ const getStatusLabel = (status) => {
   return getNonconformingStatusText(status)
 }
 const supplierList = ref([])
-const supplierLoading = ref(false)
-let supplierSearchId = 0
 const mergeSuppliers = (items = []) => {
   items.forEach(item => {
     if (item?.id && !supplierList.value.some(existing => Number(existing.id) === Number(item.id))) {
@@ -765,25 +758,9 @@ const mergeSuppliers = (items = []) => {
     }
   })
 }
-const fetchSuppliers = async (query = '') => {
-  const searchId = ++supplierSearchId
-  supplierLoading.value = true
-  try {
-    const suppliers = await searchSupplierOptions(query, { pageSize: 50 })
-    if (searchId === supplierSearchId) {
-      if (query) {
-        supplierList.value = suppliers
-      } else {
-        mergeSuppliers(suppliers)
-      }
-    }
-  } catch(error) {
-    console.error('Failed to fetch suppliers:', error)
-  } finally {
-    if (searchId === supplierSearchId) {
-      supplierLoading.value = false
-    }
-  }
+const fetchSupplierOptionsForSelect = async (query = '') => {
+  const suppliers = await searchSupplierOptions(query, { pageSize: 50 })
+  return suppliers
 }
 onMounted(() => {
   // 如果URL中有inspection_id参数,则自动筛选

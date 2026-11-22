@@ -10,6 +10,7 @@ const { parsePagination, appendPaginationSQL } = require('../../utils/safePagina
 const NotificationService = require('../../services/NotificationService');
 const NotificationRecipientService = require('../../services/NotificationRecipientService');
 const { AuditService, AuditAction, AuditModule } = require('../../services/AuditService');
+const workflowService = require('../../services/business/WorkflowService');
 const appCache = require('../../utils/appCache');
 
 class NotificationController {
@@ -102,24 +103,30 @@ class NotificationController {
   }
 
   /**
-   * 获取未读通知数量
+   * 获取未读通知数量（附带待我审批数量，避免移动端并发重复轮询）
    */
   async getUnreadCount(req, res) {
     try {
       const userId = req.user.id;
-      const count = await appCache.getOrSet(
-        `notifications:unread:${userId}`,
-        async () => {
-          const result = await db.query(
-            'SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND is_read = 0 AND is_suppressed = 0',
-            [userId]
-          );
-          return Number(result.rows[0]?.count) || 0;
-        },
-        30
-      );
+      const [count, pendingApprovals] = await Promise.all([
+        appCache.getOrSet(
+          `notifications:unread:${userId}`,
+          async () => {
+            const result = await db.query(
+              'SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND is_read = 0 AND is_suppressed = 0',
+              [userId]
+            );
+            return Number(result.rows[0]?.count) || 0;
+          },
+          30
+        ),
+        workflowService.getMyPendingCount(userId).catch((err) => {
+          logger.warn('获取待审批数量失败（降级为0）:', err?.message || err);
+          return 0;
+        }),
+      ]);
 
-      ResponseHandler.success(res, { count });
+      ResponseHandler.success(res, { count, pendingApprovals });
     } catch (error) {
       logger.error('获取未读通知数量失败:', error);
       ResponseHandler.error(res, '获取未读通知数量失败');

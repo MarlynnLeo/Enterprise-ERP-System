@@ -26,6 +26,7 @@ import { parseResponseData } from '@/utils/responseParser'
 import logger from '@/utils/logger'
 import DashboardLayout from './layouts/DashboardLayout.vue'
 import { DASHBOARD_CONTEXT } from './dashboardContext'
+import { useVisibilityInterval } from '@/composables/useVisibilityInterval'
 // ========== 解构组合式函数 ==========
 const { weather, fetchWeatherData } = useWeather()
 const {
@@ -150,8 +151,6 @@ const onPricePanelTabChange = async (tab) => {
   }
 }
 // 定时器管理
-let userDataTimer = null
-let exchangeRateTimer = null
 let dashboardRefreshPromise = null
 let secondaryDashboardPromise = null
 let idleInitHandle = null
@@ -341,33 +340,24 @@ onMounted(async () => {
     }, 1200)
   }, 1600)
 
-  // 设置定时刷新
-  userDataTimer = setInterval(() => {
-    refreshDashboardData()
-    refreshSecondaryDashboardData()
-  }, refreshInterval)
-
-  // 汇率数据定时刷新（每5分钟，降低老电脑后台压力）
-  exchangeRateTimer = setInterval(() => {
-    fetchExchangeRates()
-  }, 5 * 60 * 1000)
 })
 // 组件卸载时清除定时器和图表
 onUnmounted(() => {
   disposed = true
   window.removeEventListener('erp:user-profile-updated', handleUserProfileUpdated)
   cancelIdleInitialization()
-  if (userDataTimer) {
-    clearInterval(userDataTimer)
-    userDataTimer = null
-  }
-  if (exchangeRateTimer) {
-    clearInterval(exchangeRateTimer)
-    exchangeRateTimer = null
-  }
   disposeCharts()
   disposeMetalCharts()
 })
+
+useVisibilityInterval(() => {
+  refreshDashboardData()
+  refreshSecondaryDashboardData()
+}, refreshInterval, { pauseOnDeactivate: true, runOnVisible: false })
+
+useVisibilityInterval(() => {
+  fetchExchangeRates()
+}, 5 * 60 * 1000, { pauseOnDeactivate: true, runOnVisible: false })
 // 当页面被激活（如从其他页面返回）时重新加载用户数据
 onActivated(() => {
   refreshDashboardData(false)

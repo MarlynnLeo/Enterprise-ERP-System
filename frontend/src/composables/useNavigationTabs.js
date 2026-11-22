@@ -3,6 +3,11 @@ import { normalizeRoutePath } from '../utils/menuTree'
 
 // A tab represents a page, while its last fullPath retains deep links such as
 // an opened purchase order or a selected profile section.
+const dispatchTabsClosed = (paths = []) => {
+  if (typeof window === 'undefined' || !paths.length) return
+  window.dispatchEvent(new CustomEvent('erp:tabs-closed', { detail: { paths } }))
+}
+
 export function useNavigationTabs({ router, auth }) {
   const openedTabs = ref([])
   const pendingClose = ref(false)
@@ -81,6 +86,7 @@ export function useNavigationTabs({ router, auth }) {
     if (!tab || !canClose(tab) || pendingClose.value) return false
     if (path !== activePath.value) {
       openedTabs.value = openedTabs.value.filter((item) => item.path !== path)
+      dispatchTabsClosed([path])
       return true
     }
 
@@ -99,6 +105,7 @@ export function useNavigationTabs({ router, auth }) {
       const navigated = await navigate(destination)
       if (!navigated || startedGeneration !== generation || activePath.value === path) return false
       openedTabs.value = openedTabs.value.filter((item) => item.path !== path)
+      dispatchTabsClosed([path])
       return true
     } finally {
       if (startedGeneration === generation) pendingClose.value = false
@@ -106,7 +113,11 @@ export function useNavigationTabs({ router, auth }) {
   }
   const closeOtherTabs = () => {
     if (pendingClose.value) return
+    const removed = openedTabs.value
+      .filter((tab) => !tab.pinned && tab.path !== activePath.value)
+      .map((tab) => tab.path)
     openedTabs.value = openedTabs.value.filter((tab) => tab.pinned || tab.path === activePath.value)
+    dispatchTabsClosed(removed)
   }
 
   return { tabs, activePath, pendingClose, canClose, navigate, closeTab, closeOtherTabs }

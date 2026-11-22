@@ -24,6 +24,7 @@ const NOTIFICATION_PERMISSIONS = Object.freeze({
 
 const RESPONSIBILITY_CODES = Object.freeze({
   FINANCE: 'finance',
+  SYSTEM: 'system',
 });
 
 module.exports = {

@@ -10,7 +10,10 @@
   <div class="unified-page">
     <NavBar title="销售出库" left-arrow @click-left="onClickLeft">
       <template #right>
-        <Icon v-permission="'sales:outbound:create'" name="plus" size="18" @click="createOutbound" />
+        <div class="mobile-nav-actions">
+          <DataYearPicker compact />
+          <Icon v-permission="'sales:outbound:create'" name="plus" size="18" @click="createOutbound" />
+        </div>
       </template>
     </NavBar>
 
@@ -152,7 +155,9 @@
 </template>
 
 <script setup>
+  defineOptions({ name: 'SalesOutbound' })
   import { ref, computed } from 'vue'
+  import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,

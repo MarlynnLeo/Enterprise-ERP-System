@@ -1635,6 +1635,17 @@ const exportStockData = async (req, res) => {
     const [rows] = await db.pool.execute(mainSql, queryParams);
     logger.info(`导出查询到 ${rows.length} 条库存数据`);
 
+    const ExcelHelper = require('../../../utils/excelHelper');
+    const maxExportRows = ExcelHelper.getMaxExportRows();
+    if (rows.length > maxExportRows) {
+      return ResponseHandler.error(
+        res,
+        `导出数据超过最大限制 (${maxExportRows} 条)，请缩小筛选范围后重试`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
     // ========== 3. 批量流水查询（仅当 includeDetails=true）==========
     const recordsMap = {};
     if (filters.includeDetails && rows.length > 0) {
@@ -1660,10 +1671,22 @@ const exportStockData = async (req, res) => {
       logger.info(`批量查询流水完成，涉及 ${Object.keys(recordsMap).length} 种物料`);
     }
 
-    // ========== 4. ExcelJS 渲染 ==========
+    // ========== 4. ExcelJS WorkbookWriter 流式渲染 ==========
     const ExcelJS = require('exceljs');
-    const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet('库存明细及状态');
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', 'attachment; filename=stock_export.xlsx');
+
+    const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
+      stream: res,
+      useStyles: true,
+      useSharedStrings: true,
+    });
+    const worksheet = workbook.addWorksheet('库存明细及状态', {
+      views: [{ state: 'frozen', xSplit: 0, ySplit: 1 }],
+    });
 
     // 列定义
     worksheet.columns = [
@@ -1691,8 +1714,9 @@ const exportStockData = async (req, res) => {
         right: { style: 'thin' },
       };
     });
+    headerRow.commit();
 
-    // 遍历数据行
+    // 遍历数据行并逐行提交流式写入
     rows.forEach((item) => {
       const qty = parseFloat(item.quantity) || 0;
       const minStock = parseFloat(item.min_stock) || 0;
@@ -1700,17 +1724,19 @@ const exportStockData = async (req, res) => {
       if (qty <= 0) statusText = '缺货';
       else if (minStock > 0 && qty < minStock) statusText = '低库存';
 
-      const row = worksheet.addRow({
-        material_code: item.material_code,
-        material_name: item.material_name,
-        specification: item.specification,
-        location_name: item.location_name,
-        category_name: item.category_name,
-        quantity: qty,
-        unit_name: item.unit_name,
-        status: statusText,
-        updated_at: item.updated_at ? dayjs(item.updated_at).format('YYYY-MM-DD HH:mm:ss') : '-',
-      });
+      const row = worksheet.addRow(
+        ExcelHelper.sanitizeRowForExport({
+          material_code: item.material_code,
+          material_name: item.material_name,
+          specification: item.specification,
+          location_name: item.location_name,
+          category_name: item.category_name,
+          quantity: qty,
+          unit_name: item.unit_name,
+          status: statusText,
+          updated_at: item.updated_at ? dayjs(item.updated_at).format('YYYY-MM-DD HH:mm:ss') : '-',
+        })
+      );
 
       // 主行样式
       row.eachCell({ includeEmpty: true }, (cell) => {
@@ -1729,6 +1755,7 @@ const exportStockData = async (req, res) => {
         row.getCell('quantity').font = { color: { argb: 'FFF56C6C' }, bold: true };
         row.getCell('status').font = { color: { argb: 'FFF56C6C' }, bold: true };
       }
+      row.commit();
 
       // ---- 嵌入流水明细 ----
       const materialRecords = recordsMap[item.material_id];
@@ -1754,23 +1781,26 @@ const exportStockData = async (req, res) => {
           };
           cell.alignment = { vertical: 'middle' };
         });
+        subHeader.commit();
 
         // 流水数据行
         materialRecords.forEach((rec) => {
           const typeText =
             inventoryTypeMap[rec.transaction_type] ||
             getInventoryTransactionTypeText(rec.transaction_type);
-          const recRow = worksheet.addRow({
-            material_code: '',
-            material_name: '',
-            specification: rec.reference_no || '-',
-            location_name: typeText,
-            category_name: rec.batch_number || '-',
-            quantity: parseFloat(rec.quantity) || 0,
-            unit_name: parseFloat(rec.before_quantity) || 0,
-            status: parseFloat(rec.after_quantity) || 0,
-            updated_at: rec.created_at ? dayjs(rec.created_at).format('YYYY-MM-DD HH:mm:ss') : '-',
-          });
+          const recRow = worksheet.addRow(
+            ExcelHelper.sanitizeRowForExport({
+              material_code: '',
+              material_name: '',
+              specification: rec.reference_no || '-',
+              location_name: typeText,
+              category_name: rec.batch_number || '-',
+              quantity: parseFloat(rec.quantity) || 0,
+              unit_name: parseFloat(rec.before_quantity) || 0,
+              status: parseFloat(rec.after_quantity) || 0,
+              updated_at: rec.created_at ? dayjs(rec.created_at).format('YYYY-MM-DD HH:mm:ss') : '-',
+            })
+          );
 
           recRow.eachCell({ includeEmpty: true }, (cell) => {
             cell.font = { color: { argb: 'FF606266' } };
@@ -1788,23 +1818,25 @@ const exportStockData = async (req, res) => {
           } else if (rQty < 0) {
             recRow.getCell('quantity').font = { color: { argb: 'FFF56C6C' }, bold: true };
           }
+          recRow.commit();
         });
       }
     });
 
-    // ========== 6. 输出文件流 ==========
-    const excelBuffer = await workbook.xlsx.writeBuffer();
-    logger.info('库存导出完成，文件大小:', excelBuffer.length);
-
-    res.setHeader(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    );
-    res.setHeader('Content-Disposition', 'attachment; filename=stock_export.xlsx');
-    res.send(excelBuffer);
+    // ========== 6. 完成流式提交 ==========
+    worksheet.commit();
+    await workbook.commit();
+    if (!res.writableEnded) {
+      res.end();
+    }
+    logger.info(`库存流式导出完成，共 ${rows.length} 条主记录`);
   } catch (error) {
     logger.error('导出库存失败:', error);
-    ResponseHandler.error(res, '导出失败: ' + error.message, 'SERVER_ERROR', 500, error);
+    if (!res.headersSent) {
+      ResponseHandler.error(res, '导出失败: ' + error.message, 'SERVER_ERROR', 500, error);
+    } else if (typeof res.destroy === 'function') {
+      res.destroy(error);
+    }
   }
 };
 

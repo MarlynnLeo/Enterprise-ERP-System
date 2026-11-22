@@ -90,7 +90,7 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted } from 'vue';
+import { onBeforeUnmount, ref, watch, onMounted } from 'vue';
 import { loadDepartmentOptions, searchUserOptions } from '@/utils/optionLoaders';
 
 const normalizeUsers = (users = []) => users.map(user => ({
@@ -122,40 +122,50 @@ const formatUserOption = (user) => {
   return `${user.realName || '未命名'} - ${department}`;
 };
 
-const searchUsers = async (query) => {
-  if (!query) {
-    await loadUsers();
-    return;
-  }
+let userSearchTimer = null;
+let userSearchSeq = 0;
 
+const executeUserSearch = async (query, seq) => {
   loading.value = true;
   try {
     const users = await searchUserOptions(query, { pageSize: 50 });
+    if (seq !== userSearchSeq) return;
     userList.value = normalizeUsers(users);
   } catch (error) {
-    if (error.response?.status !== 403) {
+    if (seq === userSearchSeq && error.response?.status !== 403) {
       console.error('搜索用户失败:', error);
     }
-    userList.value = [];
+    if (seq === userSearchSeq) userList.value = [];
   } finally {
-    loading.value = false;
+    if (seq === userSearchSeq) loading.value = false;
   }
 };
 
-const loadUsers = async () => {
-  loading.value = true;
-  try {
-    const users = await searchUserOptions('', { pageSize: 50 });
-    userList.value = normalizeUsers(users);
-  } catch (error) {
-    if (error.response?.status !== 403) {
-      console.error('加载用户失败:', error);
-    }
-    userList.value = [];
-  } finally {
-    loading.value = false;
+const searchUsers = (query = '') => {
+  if (userSearchTimer) {
+    clearTimeout(userSearchTimer);
+    userSearchTimer = null;
   }
+  const keyword = String(query || '').trim();
+  const seq = ++userSearchSeq;
+  if (!keyword) {
+    return executeUserSearch('', seq);
+  }
+  userSearchTimer = setTimeout(() => {
+    userSearchTimer = null;
+    void executeUserSearch(keyword, seq);
+  }, 250);
 };
+
+const loadUsers = () => searchUsers('');
+
+onBeforeUnmount(() => {
+  if (userSearchTimer) {
+    clearTimeout(userSearchTimer);
+    userSearchTimer = null;
+  }
+  userSearchSeq += 1;
+});
 
 const loadDepartments = async () => {
   try {

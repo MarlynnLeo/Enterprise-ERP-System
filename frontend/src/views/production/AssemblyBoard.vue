@@ -169,6 +169,7 @@
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, computed, onMounted, onUnmounted, onBeforeUnmount, onDeactivated, watch, defineAsyncComponent } from 'vue'
+import { useVisibilityInterval } from '@/composables/useVisibilityInterval'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { productionApi } from '@/api/production'
 import { productionAssistApi } from '@/api/productionAssist'
@@ -348,15 +349,14 @@ const formatElapsed = (startedAt) => {
   return h > 0 ? `${h}h ${m}m` : `${m}m`
 }
 
-let timer = null
+useVisibilityInterval(loadBoard, 30000, { pauseOnDeactivate: true, runOnVisible: true })
+
 onMounted(() => {
   loadSelectableTasks()
   loadBoard()
-  timer = setInterval(loadBoard, 30000) // 每30秒刷新
 })
 onUnmounted(() => {
   stepsRequest++
-  if (timer) clearInterval(timer)
 })
 </script>
 

@@ -441,6 +441,8 @@ describe('销售换货页面回归', () => {
 
 describe('销售报价页面回归', () => {
   test('较晚完成的初始物料加载不会覆盖用户搜索结果，列表客户名不依赖下拉结果', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(new Date(2026, 8, 14, 12))
     let finishInitial
     mocks.materialOptions.mockReturnValue(new Promise(resolve => { finishInitial = resolve }))
     mocks.materialSearch.mockResolvedValue([{ id: 101, code: 'P-101', name: '搜索到的商品', price: 30.1234 }])
@@ -448,6 +450,7 @@ describe('销售报价页面回归', () => {
     expect(wrapper.find('[data-column="客户名称"]').text()).toContain('测试客户')
     await click('新增报价单')
     await wrapper.find('[data-column="产品"] input[aria-label="搜索选项"]').setValue('P-101')
+    await vi.advanceTimersByTimeAsync(250)
     await flushPromises()
     finishInitial([{ id: 100, name: '较早请求的商品' }])
     await flushPromises()

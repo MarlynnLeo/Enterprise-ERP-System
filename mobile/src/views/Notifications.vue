@@ -163,6 +163,7 @@ import {
 import { systemApi } from '@/api';
 import { navigateMobileDeepLink } from '@/utils/deepLink';
 import { usePagination } from '@/composables/usePagination';
+import { useNotificationSummary } from '@/composables/useNotificationSummary';
 import { extractApiPaginated } from '@/utils/apiHelper';
 
 const router = useRouter();
@@ -254,7 +255,7 @@ const viewMessage = async message => {
   if (batchBusy.value) return;
   batchBusy.value = true;
   try {
-    if (!message.read) { await systemApi.markNotificationRead(message.id); if (!disposed) message.read = true; }
+    if (!message.read) { await systemApi.markNotificationRead(message.id); if (!disposed) { message.read = true; void refreshNotificationSummary({ force: true }); } }
   } catch { if (!disposed) showToast('标记已读失败，可在详情中重试'); }
   finally { batchBusy.value = false; }
   if (!disposed) router.push(`/system/notifications/${message.id}`);
@@ -318,7 +319,10 @@ const handleAction = async (message, action) => {
         if (!message.read) {
           try {
             await systemApi.markNotificationRead(message.id);
-            if (!disposed) message.read = true;
+            if (!disposed) {
+              message.read = true;
+              void refreshNotificationSummary({ force: true });
+            }
           } catch {
             /* 忽略已读失败 */
           }
@@ -340,6 +344,8 @@ const handleAction = async (message, action) => {
   } catch { if (!disposed) showToast('操作失败，请重试'); }
 };
 
+const { refreshNotificationSummary } = useNotificationSummary();
+
 const markAsRead = async () => {
   if (batchBusy.value || !selectedMessages.value.length) return;
   const ids = [...selectedMessages.value];
@@ -349,6 +355,7 @@ const markAsRead = async () => {
     if (disposed) return;
     selectedMessages.value = []; selectAll.value = false;
     await loadMessages(true);
+    void refreshNotificationSummary({ force: true });
     if (!disposed) showToast('已标记为已读');
   } catch { if (!disposed) showToast('标记失败，请重试'); }
   finally { batchBusy.value = false; }
@@ -364,6 +371,7 @@ const deleteMessages = async () => {
     if (disposed) return;
     selectedMessages.value = []; selectAll.value = false;
     await loadMessages(true);
+    void refreshNotificationSummary({ force: true });
     if (!disposed) showToast('删除成功');
   } catch (error) { if (!disposed && !['cancel', 'close'].includes(error)) showToast('删除失败，请重试'); }
   finally { batchBusy.value = false; }

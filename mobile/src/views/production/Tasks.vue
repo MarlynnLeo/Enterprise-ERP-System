@@ -10,7 +10,10 @@
   <div class="tasks-page">
     <NavBar title="生产任务" left-arrow @click-left="$router.go(-1)">
       <template #right>
-        <Icon v-permission="'production:tasks:create'" name="plus" size="18" @click="createTask" />
+        <div class="mobile-nav-actions">
+          <DataYearPicker compact />
+          <Icon v-permission="'production:tasks:create'" name="plus" size="18" @click="createTask" />
+        </div>
       </template>
     </NavBar>
 
@@ -201,7 +204,9 @@
 </template>
 
 <script setup>
+  defineOptions({ name: 'ProductionTasks' })
   import { ref, computed, reactive, onMounted } from 'vue'
+  import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,

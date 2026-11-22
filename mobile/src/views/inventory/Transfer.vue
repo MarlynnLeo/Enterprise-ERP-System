@@ -10,7 +10,10 @@
   <div class="transfer-page">
     <NavBar title="库存调拨" left-arrow @click-left="router.back()">
       <template #right>
-        <Icon v-permission="'inventory:transfer:create'" name="plus" size="18" @click="router.push('/inventory/transfer/create')" />
+        <div class="mobile-nav-actions">
+          <DataYearPicker compact />
+          <Icon v-permission="'inventory:transfer:create'" name="plus" size="18" @click="router.push('/inventory/transfer/create')" />
+        </div>
       </template>
     </NavBar>
 
@@ -146,7 +149,9 @@
 </template>
 
 <script setup>
+  defineOptions({ name: 'InventoryTransfer' })
   import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+  import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,

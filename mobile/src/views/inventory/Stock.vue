@@ -174,6 +174,7 @@
 </template>
 
 <script setup>
+  defineOptions({ name: 'InventoryStock' })
   import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Search, Icon, Empty, PullRefresh, List, Popup, Picker, showToast } from 'vant'

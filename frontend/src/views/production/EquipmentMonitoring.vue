@@ -241,6 +241,7 @@ import { parsePaginatedData, parseResponseData } from '@/utils/responseParser';
 
 import { ref, reactive, onMounted, onUnmounted, onDeactivated, watch } from 'vue'
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
+import { useVisibilityInterval } from '@/composables/useVisibilityInterval'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -303,8 +304,7 @@ const pagination = reactive({
   total: 0
 })
 
-// 自动刷新定时器
-let refreshTimer = null
+// 并发防护序列号
 let listRequest = 0
 
 // 方法
@@ -477,21 +477,15 @@ const getEquipmentTypeTagType = (type) => {
   return typeMap[type] || ''
 }
 
+useVisibilityInterval(refreshData, 30000, { pauseOnDeactivate: true, runOnVisible: true })
+
 // 生命周期
 onMounted(() => {
   refreshData()
-
-  // 设置自动刷新
-  refreshTimer = setInterval(() => {
-    refreshData()
-  }, 30000) // 30秒刷新一次
 })
 
 onUnmounted(() => {
   listRequest++
-  if (refreshTimer) {
-    clearInterval(refreshTimer)
-  }
 })
 onDeactivated(() => { detailDialogVisible.value = false; realTimeDialogVisible.value = false })
 </script>

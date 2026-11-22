@@ -96,16 +96,20 @@
 </template>
 
 <script setup>
+defineOptions({ name: 'WorkflowApprovals' })
+
 import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showSuccessToast, showConfirmDialog } from 'vant'
 import { workflowApi } from '@/api/modules/workflow'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { useAuthStore } from '@/stores/auth'
+import { useNotificationSummary } from '@/composables/useNotificationSummary'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const { refreshNotificationSummary } = useNotificationSummary()
 
 const activeTab = ref('pending')
 const list = ref([])
@@ -331,6 +335,7 @@ async function onSubmitAction(action) {
     detail.value = null
     detailVis.value = false
     await fetchPage(true)
+    void refreshNotificationSummary({ force: true })
     return true
   } catch (e) {
     showToast(getApiErrorMessage(e, '提交失败'))
@@ -353,6 +358,7 @@ async function onWithdraw(row) {
     detail.value = null
     detailVis.value = false
     await fetchPage(true)
+    void refreshNotificationSummary({ force: true })
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') showToast(getApiErrorMessage(e, '撤回失败'))
   } finally {

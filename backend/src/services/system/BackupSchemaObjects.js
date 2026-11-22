@@ -102,8 +102,16 @@ async function captureSchemaObjects(connection, { lockViews = false } = {}) {
     );
     const original = row?.[DEFINITION_KEYS[definition.kind]];
     if (typeof original !== 'string' || !original.trim()) {
+      const privilegeHint =
+        definition.kind === 'FUNCTION' || definition.kind === 'PROCEDURE'
+          ? ' (check MySQL SHOW_ROUTINE or SELECT privilege for the backup user)'
+          : '';
       throw new Error(
-        'Cannot read complete ' + definition.kind + ' definition: ' + definition.object_name
+        'Cannot read complete ' +
+          definition.kind +
+          ' definition: ' +
+          definition.object_name +
+          privilegeHint
       );
     }
     const sqlMode = row.sql_mode ?? inventory.session.sql_mode ?? '';

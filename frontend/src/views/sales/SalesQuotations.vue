@@ -487,13 +487,31 @@ const viewDialogLoading = ref(false)
 let detailRequestSequence = 0
 let detailLoadedForSession = false
 let editRequestSequence = 0
+let customerSearchSequence = 0
+let customerSearchTimer = null
+let productSearchSequence = 0
+let productSearchTimer = null
+const cancelOptionSearches = () => {
+  if (customerSearchTimer) {
+    clearTimeout(customerSearchTimer)
+    customerSearchTimer = null
+  }
+  if (productSearchTimer) {
+    clearTimeout(productSearchTimer)
+    productSearchTimer = null
+  }
+  customerSearchSequence += 1
+  productSearchSequence += 1
+  customerLoading.value = false
+  productLoading.value = false
+}
 watch(viewDialogVisible, visible => {
   if (!visible) { detailLoadedForSession = false; detailRequestSequence += 1; viewDialogLoading.value = false }
 }, { flush: 'sync' })
 watch(dialogVisible, visible => {
-  if (!visible) { editRequestSequence += 1; dialogLoading.value = false }
+  if (!visible) { editRequestSequence += 1; dialogLoading.value = false; cancelOptionSearches() }
 }, { flush: 'sync' })
-const invalidateDialogs = () => { detailRequestSequence += 1; editRequestSequence += 1 }
+const invalidateDialogs = () => { detailRequestSequence += 1; editRequestSequence += 1; cancelOptionSearches() }
 onBeforeUnmount(invalidateDialogs)
 onDeactivated(() => { invalidateDialogs(); viewDialogVisible.value = false; dialogVisible.value = false })
 const currentQuotation = ref({
@@ -676,7 +694,6 @@ const normalizeProductOption = (product) => ({
 })
 
 // 获取客户数据
-let customerSearchSequence = 0
 const fetchCustomers = async () => {
   const sequence = ++customerSearchSequence
   customerLoading.value = true
@@ -696,9 +713,7 @@ const fetchCustomers = async () => {
   }
 }
 
-const searchCustomers = async (query) => {
-  const sequence = ++customerSearchSequence
-  const keyword = String(query || '').trim()
+const runCustomerSearch = async (keyword, sequence) => {
   customerLoading.value = true
   try {
     const list = keyword ? await searchCustomerPageOptions(keyword) : await loadCustomerPageOptions()
@@ -715,13 +730,26 @@ const searchCustomers = async (query) => {
   }
 }
 
+const searchCustomers = (query = '') => {
+  if (customerSearchTimer) {
+    clearTimeout(customerSearchTimer)
+    customerSearchTimer = null
+  }
+  const sequence = ++customerSearchSequence
+  const keyword = String(query || '').trim()
+  if (!keyword) {
+    return runCustomerSearch('', sequence)
+  }
+  customerSearchTimer = setTimeout(() => {
+    customerSearchTimer = null
+    void runCustomerSearch(keyword, sequence)
+  }, 250)
+}
+
 // 获取产品列表
 const fetchProducts = () => searchProducts('')
 
-let productSearchSequence = 0
-const searchProducts = async (query) => {
-  const sequence = ++productSearchSequence
-  const keyword = String(query || '').trim()
+const runProductSearch = async (keyword, sequence) => {
   productLoading.value = true
   try {
     const list = keyword ? await searchMaterialPageOptions(keyword) : await loadMaterialPageOptions()
@@ -736,6 +764,22 @@ const searchProducts = async (query) => {
   } finally {
     if (sequence === productSearchSequence) productLoading.value = false
   }
+}
+
+const searchProducts = (query = '') => {
+  if (productSearchTimer) {
+    clearTimeout(productSearchTimer)
+    productSearchTimer = null
+  }
+  const sequence = ++productSearchSequence
+  const keyword = String(query || '').trim()
+  if (!keyword) {
+    return runProductSearch('', sequence)
+  }
+  productSearchTimer = setTimeout(() => {
+    productSearchTimer = null
+    void runProductSearch(keyword, sequence)
+  }, 250)
 }
 // 根据产品ID获取产品信息
 const getProductById = (productId) => {

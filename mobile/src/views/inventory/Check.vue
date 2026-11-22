@@ -10,7 +10,8 @@
   <div class="check-page">
     <NavBar title="库存盘点" left-arrow @click-left="router.push('/inventory')">
       <template #right>
-        <div class="header-actions">
+        <div class="header-actions mobile-nav-actions">
+          <DataYearPicker compact />
           <Icon name="scan" size="18" @click="openScanner" class="action-icon" />
           <Icon v-permission="'inventory:check:create'" name="plus"
             size="18"
@@ -157,7 +158,9 @@
 </template>
 
 <script setup>
+  defineOptions({ name: 'InventoryCheck' })
   import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+  import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,

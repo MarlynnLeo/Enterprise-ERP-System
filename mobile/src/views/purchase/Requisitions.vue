@@ -10,7 +10,10 @@
   <div class="unified-page">
     <NavBar title="采购申请" left-arrow @click-left="onClickLeft">
       <template #right>
-        <Icon v-permission="'purchase:requisitions:create'" name="plus" size="18" @click="createRequisition" />
+        <div class="mobile-nav-actions">
+          <DataYearPicker compact />
+          <Icon v-permission="'purchase:requisitions:create'" name="plus" size="18" @click="createRequisition" />
+        </div>
       </template>
     </NavBar>
 
@@ -125,7 +128,9 @@
 </template>
 
 <script setup>
+  defineOptions({ name: 'PurchaseRequisitions' })
   import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+  import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,

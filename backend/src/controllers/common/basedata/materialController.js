@@ -915,8 +915,16 @@ const materialController = {
       ];
 
       const exportData = buildMaterialExportRows(result.data);
-
-      const workbook = ExcelHelper.exportData(exportData, columns, '物料列表');
+      const maxExportRows =
+        typeof ExcelHelper.getMaxExportRows === 'function' ? ExcelHelper.getMaxExportRows() : 50000;
+      if (exportData.length > maxExportRows) {
+        return ResponseHandler.error(
+          res,
+          `导出数据超过最大限制 (${maxExportRows} 条)，请缩小筛选范围后重试`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
 
       res.setHeader(
         'Content-Type',
@@ -924,11 +932,26 @@ const materialController = {
       );
       res.setHeader('Content-Disposition', `attachment; filename=materials_${Date.now()}.xlsx`);
 
+      if (typeof ExcelHelper.streamExport === 'function') {
+        await ExcelHelper.streamExport(res, exportData, columns, '物料列表', {
+          maxRows: maxExportRows,
+        });
+        if (typeof res.end === 'function' && !res.writableEnded) {
+          res.end();
+        }
+        return;
+      }
+
+      const workbook = ExcelHelper.exportData(exportData, columns, '物料列表');
       await workbook.xlsx.write(res);
       res.end();
     } catch (error) {
       logger.error('导出物料失败:', error);
-      ResponseHandler.error(res, error.message, 'SERVER_ERROR', 500, error);
+      if (!res.headersSent) {
+        ResponseHandler.error(res, error.message, 'SERVER_ERROR', error.statusCode || 500, error);
+      } else if (typeof res.destroy === 'function') {
+        res.destroy(error);
+      }
     }
   },
 

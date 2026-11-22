@@ -8,7 +8,11 @@
 -->
 <template>
   <div class="transaction-page">
-    <NavBar title="库存流水" left-arrow @click-left="router.back()" />
+    <NavBar title="库存流水" left-arrow @click-left="router.back()">
+      <template #right>
+        <DataYearPicker compact />
+      </template>
+    </NavBar>
 
     <div class="content-wrapper">
       <!-- 统计概览 -->
@@ -145,7 +149,9 @@
 </template>
 
 <script setup>
+  defineOptions({ name: 'InventoryTransaction' })
   import { ref, reactive, onMounted } from 'vue'
+  import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Search, Icon, Empty, PullRefresh, List } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'

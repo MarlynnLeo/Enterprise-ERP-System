@@ -147,7 +147,7 @@ class ScheduledTaskService {
             });
           } catch (error) {
             logger.error('[ScheduledTask] 每日数据库自动备份失败:', error);
-            await this.sendErrorNotification('每日数据库自动备份失败', error.message);
+            await this.sendSystemBackupFailureNotification('每日数据库自动备份失败', error.message);
           }
         }),
       {
@@ -816,6 +816,16 @@ class ScheduledTaskService {
     }
   }
 
+  static computeNotificationSourceId(title) {
+    return (
+      (String(title)
+        .split('')
+        .reduce((hash, ch) => (hash << 5) - hash + ch.charCodeAt(0), 0) >>>
+        0) %
+      2147483647
+    );
+  }
+
   /**
    * 发送通知
    * @param {string} title 通知标题
@@ -823,12 +833,7 @@ class ScheduledTaskService {
    */
   static async sendNotification(title, message) {
     try {
-      const sourceId =
-        (String(title)
-          .split('')
-          .reduce((hash, ch) => (hash << 5) - hash + ch.charCodeAt(0), 0) >>>
-          0) %
-        2147483647;
+      const sourceId = this.computeNotificationSourceId(title);
       const EventBus = require('../../events/EventBus');
       await EventBus.emitAsync(EVENT_TYPES.FINANCE_AUTOMATION_COMPLETED, {
         title,
@@ -851,12 +856,7 @@ class ScheduledTaskService {
   static async sendErrorNotification(title, error) {
     try {
       logger.error(`错误通知: ${title} - ${error}`);
-      const sourceId =
-        (String(title)
-          .split('')
-          .reduce((hash, ch) => (hash << 5) - hash + ch.charCodeAt(0), 0) >>>
-          0) %
-        2147483647;
+      const sourceId = this.computeNotificationSourceId(title);
       const EventBus = require('../../events/EventBus');
       await EventBus.emitAsync(EVENT_TYPES.FINANCE_AUTOMATION_FAILED, {
         title,
@@ -868,6 +868,53 @@ class ScheduledTaskService {
       });
     } catch (err) {
       logger.error('发送错误通知失败:', err);
+    }
+  }
+
+  /**
+   * 发送系统自动备份失败告警（路由至 SYSTEM_BACKUP_FAILED 事件并直接通知超级管理员，避免误投递到财务人员）
+   * @param {string} title 告警标题
+   * @param {string} error 错误详情
+   */
+  static async sendSystemBackupFailureNotification(title, error) {
+    try {
+      logger.error(`系统备份告警: ${title} - ${error}`);
+      const sourceId = this.computeNotificationSourceId(title);
+      const EventBus = require('../../events/EventBus');
+      await EventBus.emitAsync(EVENT_TYPES.SYSTEM_BACKUP_FAILED, {
+        title,
+        message: error,
+        sourceId,
+        notificationType: 'system_error',
+        notificationPriority: 2,
+        notificationDedupe: 'day',
+      });
+
+      const { pool } = require('../../config/db');
+      const [admins] = await pool.query(
+        `SELECT DISTINCT u.id
+           FROM users u
+           INNER JOIN roles r ON r.id = u.role_id
+          WHERE u.status = 'active' AND r.status = 'active' AND r.is_super_admin = 1`
+      );
+      const adminIds = admins.map((row) => Number(row.id)).filter((id) => Number.isInteger(id) && id > 0);
+      if (adminIds.length > 0) {
+        await NotificationService.notifyUsers(
+          adminIds,
+          {
+            type: 'system',
+            title,
+            content: error,
+            link: '/system/backup',
+            priority: 2,
+            sourceType: 'system_backup_failed',
+            sourceId,
+          },
+          { dedupeBySource: true }
+        );
+      }
+    } catch (err) {
+      logger.error('发送系统备份失败告警失败:', err);
     }
   }
 

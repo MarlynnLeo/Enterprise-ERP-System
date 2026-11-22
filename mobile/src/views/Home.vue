@@ -86,6 +86,7 @@
           >
             <div class="module-icon-box" :class="menu.colorClass">
               <component :is="menu.icon" class="hi-mod" />
+              <span v-if="menu.path === '/workflow/approvals' && pendingApprovalBadge" class="module-badge">{{ pendingApprovalBadge }}</span>
             </div>
             <span class="module-label">{{ menu.title }}</span>
           </button>
@@ -113,6 +114,7 @@
               </div>
             </div>
             <div class="monitor-right">
+              <span v-if="action.path === '/workflow/approvals' && pendingApprovalBadge" class="monitor-badge">{{ pendingApprovalBadge }}</span>
               <span class="monitor-id">{{ action.tag }}</span>
               <ChevronRightIcon class="hi-chevron" />
             </div>
@@ -130,10 +132,11 @@
   import { ref, computed, onMounted, onActivated, onBeforeUnmount, watch } from 'vue'
   import { useRouter } from 'vue-router'
   import { useAuthStore } from '@/stores/auth'
-  import { inventoryApi, productionApi, salesApi, systemApi } from '@/api'
+  import { inventoryApi, productionApi, salesApi } from '@/api'
   import { extractApiData } from '@/utils/apiHelper'
   import { SCAN_PERMISSIONS } from '@/constants/systemConstants'
   import { selectedDataYear } from '@/utils/dataYear'
+  import { useNotificationSummary } from '@/composables/useNotificationSummary'
   import DataYearPicker from '@/components/common/DataYearPicker.vue'
 
   import {
@@ -170,7 +173,12 @@
   ]))
   onBeforeUnmount(() => { disposed = true; statisticsRevision++ })
 
-  const notificationCount = ref(0)
+  const {
+    unreadCount: notificationCount,
+    pendingApprovalBadge,
+    refreshNotificationSummary,
+    resetNotificationSummary
+  } = useNotificationSummary()
   const showAllModules = ref(false)
 
   // 用户头像
@@ -272,7 +280,7 @@
 
   const clearHomeStats = () => {
     statisticsRevision++
-    notificationCount.value = 0
+    resetNotificationSummary()
     dashboardStats.value.forEach(stat => { stat.value = '--' })
   }
 
@@ -293,7 +301,7 @@
         canStock ? inventoryApi.getInventoryStock({ page: 1, pageSize: 1 }) : Promise.resolve(null),
         canProd ? productionApi.getDashboardStatistics() : Promise.resolve(null),
         canSales ? salesApi.getSalesStatistics() : Promise.resolve(null),
-        systemApi.getUnreadCount()
+        refreshNotificationSummary({ force: true })
       ])
       if (!isCurrent()) return
       if (canStock && results[0].status === 'fulfilled' && results[0].value) {
@@ -307,11 +315,6 @@
       if (canSales && results[2].status === 'fulfilled' && results[2].value) {
         const d = unwrapData(results[2].value)
         dashboardStats.value[2].value = String(firstNumber(d.pendingOrders, d.orders?.pending, d.pending))
-      }
-      if (results[3].status === 'fulfilled' && results[3].value) {
-        const data = unwrapData(results[3].value)
-        const count = Number(data.count ?? data)
-        notificationCount.value = Number.isFinite(count) ? count : 0
       }
     } catch {
       /* 静默 */
@@ -736,6 +739,7 @@
   }
 
   .module-icon-box {
+    position: relative;
     width: 52px;
     height: 52px;
     border-radius: var(--radius-lg);
@@ -746,6 +750,22 @@
     background: var(--bg-secondary);
     border: 1px solid var(--surface-border);
     color: var(--text-secondary);
+  }
+
+  .module-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--color-error, #ef4444);
+    color: #fff;
+    font-size: 0.625rem;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
   }
 
   .hi-mod {
@@ -858,6 +878,19 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+
+  .monitor-badge {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--color-error, #ef4444);
+    color: #fff;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 18px;
+    text-align: center;
   }
 
   .monitor-id {

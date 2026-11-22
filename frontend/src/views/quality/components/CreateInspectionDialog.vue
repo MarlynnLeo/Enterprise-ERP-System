@@ -21,28 +21,26 @@
   >
     <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
       <el-form-item label="采购单号" prop="purchaseOrderNo">
-        <el-select
+        <MasterDataSelect
           v-model="form.purchaseOrderNo"
-          placeholder="选择采购单号"
-          filterable
-          @change="handlePurchaseOrderChange"
-          :loading="loading"
+          placeholder="搜索并选择采购单号"
+          option-value-key="orderNo"
+          value-key="orderNo"
+          :clearable="false"
           :disabled="loadingOrderItems"
-          @focus="fetchPurchaseOrders"
+          :fetch-options="fetchPurchaseOrderSelectOptions"
+          :label-formatter="item => item.orderNo"
+          @options-loaded="purchaseOrderOptions = $event"
+          @change="handlePurchaseOrderChange"
         >
-          <el-option
-            v-for="order in purchaseOrderOptions"
-            :key="order.id"
-            :label="order.orderNo"
-            :value="order.orderNo"
-          >
-            <span>{{ order.orderNo }} - {{ order.supplierName }}</span>
-          </el-option>
+          <template #option="{ item }">
+            <span>{{ item.orderNo }} - {{ item.supplierName }}</span>
+          </template>
           <template #empty>
             <div v-if="loading">加载中...</div>
             <div v-else>暂无数据</div>
           </template>
-        </el-select>
+        </MasterDataSelect>
       </el-form-item>
 
       <el-form-item label="供应商" prop="supplierName">
@@ -114,6 +112,7 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { parseListData } from '@/utils/responseParser'
 import { generateBatchNumber as generateBatchNumberHelper } from '@/utils/inspectionHelpers'
 import dayjs from 'dayjs'
+import MasterDataSelect from '@/components/common/MasterDataSelect.vue'
 
 const props = defineProps({ visible: Boolean })
 const emit = defineEmits(['update:visible', 'success'])
@@ -170,16 +169,18 @@ const generateBatchNumber = async (supplierCode = '', supplierId = null) => {
   return generateBatchNumberHelper(supplierCode, supplierId, qualityApi)
 }
 
-// 获取采购单列表
-const fetchPurchaseOrders = async () => {
+// 采购单远程搜索选项（支持按单号搜索全量采购单，避免仅加载前50条截断）
+const fetchPurchaseOrderSelectOptions = async (query = '') => {
   loading.value = true
   try {
-    const response = await purchaseApi.getOrders({ pageSize: 50 })
+    const response = await purchaseApi.getOrders({
+      pageSize: 50,
+      orderNo: String(query || '').trim() || undefined
+    })
     const orders = parseListData(response, { enableLog: false })
-
     if (orders.length > 0) {
       const validStatuses = ['confirmed', 'approved', 'received', 'partial_received', 'inspecting', 'inspected', 'warehousing']
-      purchaseOrderOptions.value = orders
+      return orders
         .filter(item => validStatuses.includes(item.status))
         .map(item => ({
           id: item.id,
@@ -189,12 +190,11 @@ const fetchPurchaseOrders = async () => {
           supplierCode: item.supplier?.code || item.supplierCode || '',
           status: item.status
         }))
-    } else {
-      purchaseOrderOptions.value = []
     }
+    return []
   } catch (error) {
     ElMessage.error(`获取采购单失败：${getApiErrorMessage(error, '请稍后重试')}`)
-    purchaseOrderOptions.value = []
+    return []
   } finally {
     loading.value = false
   }

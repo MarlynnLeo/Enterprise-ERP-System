@@ -294,6 +294,7 @@
 </template>
 <script setup>
 import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { useVisibilityInterval } from '@/composables/useVisibilityInterval'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import {
   DataBoard, Clock, Loading, Document, List, Setting, CircleCheck,
@@ -308,7 +309,6 @@ const boardData = ref({})
 const updateTime = ref('')
 const hasLoaded = ref(false)
 const loadError = ref('')
-let refreshTimer = null
 let boardDataRequest = null
 let boardRequestSequence = 0
 let disposed = false
@@ -539,7 +539,7 @@ const startAutoScroll = () => {
     if (!scrollWrapper) return
     const rowHeight = 48 // 每行高度
     scrollTimer = setInterval(() => {
-      if (isPaused) return
+      if (isPaused || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return
       const scrollHeight = scrollWrapper.scrollHeight
       const clientHeight = scrollWrapper.clientHeight
       if (scrollHeight <= clientHeight) return // 内容不够滚动
@@ -575,6 +575,8 @@ watch(() => boardData.value.recentPlans, () => {
     scrollStartTimer = setTimeout(() => { scrollStartTimer = null; startAutoScroll() }, 500)
   }
 })
+useVisibilityInterval(fetchBoardData, 30000, { pauseOnDeactivate: true, runOnVisible: true })
+
 // 生命周期
 onMounted(() => {
   loadConfig() // 加载配置
@@ -585,8 +587,6 @@ onMounted(() => {
   tempScrollSpeed.value = scrollSpeed.value
   tempVisibleRows.value = visibleRows.value
   fetchBoardData()
-  // 每30秒自动刷新
-  refreshTimer = setInterval(fetchBoardData, 30000)
   // 启动自动滚动
   if (autoScroll.value) {
     nextTick(() => startAutoScroll())
@@ -596,9 +596,6 @@ onUnmounted(() => {
   disposed = true
   boardRequestSequence += 1
   boardDataRequest = null
-  if (refreshTimer) {
-    clearInterval(refreshTimer)
-  }
   stopAutoScroll()
 })
 </script>

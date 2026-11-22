@@ -3,6 +3,7 @@
  */
 
 const runtime = require('./runtime');
+const appCache = require('../../../utils/appCache');
 const {
   pool,
   logger,
@@ -12,6 +13,10 @@ const {
   releaseTransactionConnection,
   rollbackWorkflowTransaction,
 } = runtime;
+
+function invalidatePendingApprovalCountCache() {
+  return appCache.deleteByPrefix('workflow:pending_count:').catch(() => {});
+}
 
 module.exports = {
   /** 发起审批 */
@@ -175,7 +180,10 @@ module.exports = {
         toStatus: 'in_progress',
       });
 
-      if (ownsConnection) await conn.commit();
+      if (ownsConnection) {
+        await conn.commit();
+        await invalidatePendingApprovalCountCache();
+      }
       return { auto_approved: false, instance_id: instanceId, message: '审批流程已发起' };
     } catch (err) {
       if (ownsConnection) discardConnection = await rollbackWorkflowTransaction(conn);
@@ -426,6 +434,7 @@ module.exports = {
       }
 
       await conn.commit();
+      await invalidatePendingApprovalCountCache();
 
       // 返回实例最新状态
       return this.getInstanceById(instance_id);
@@ -483,6 +492,7 @@ module.exports = {
       });
 
       await conn.commit();
+      await invalidatePendingApprovalCountCache();
       return { success: true };
     } catch (err) {
       discardConnection = await rollbackWorkflowTransaction(conn);
@@ -592,12 +602,7 @@ module.exports = {
     return { list: rows, total, page: pagination.page, pageSize: pagination.pageSize };
   },
 
-  /** 查询我待审批的 */
-  async getMyPending(userId, params = {}) {
-    const { page = 1 } = params;
-    const pageSize = params.page_size ?? params.pageSize ?? 20;
-    const pagination = parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
-
+  _buildMyPendingBaseSql(userId) {
     const businessStatusSql = this._buildPendingBusinessStatusSql();
     const fromSql = `FROM workflow_instance_nodes win
          JOIN workflow_instances wi ON wi.id = win.instance_id
@@ -620,6 +625,31 @@ module.exports = {
          )
          ${businessStatusSql.filter}`;
     const values = [userId, userId, ...businessStatusSql.values];
+    return { fromSql, where, values };
+  },
+
+  /** 查询当前用户待审批数量（供角标聚合接口复用） */
+  async getMyPendingCount(userId) {
+    const normalizedUserId = Number(userId);
+    if (!Number.isInteger(normalizedUserId) || normalizedUserId <= 0) return 0;
+    return appCache.getOrSet(
+      `workflow:pending_count:${normalizedUserId}`,
+      async () => {
+        const { fromSql, where, values } = this._buildMyPendingBaseSql(normalizedUserId);
+        const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total ${fromSql} ${where}`, values);
+        return Number(total) || 0;
+      },
+      30
+    );
+  },
+
+  /** 查询我待审批的 */
+  async getMyPending(userId, params = {}) {
+    const { page = 1 } = params;
+    const pageSize = params.page_size ?? params.pageSize ?? 20;
+    const pagination = parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
+
+    const { fromSql, where, values } = this._buildMyPendingBaseSql(userId);
 
     const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total ${fromSql} ${where}`, values);
 

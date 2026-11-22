@@ -8,7 +8,11 @@
 -->
 <template>
   <div class="report-history-page">
-    <NavBar title="报工记录" left-arrow @click-left="goBack" />
+    <NavBar title="报工记录" left-arrow @click-left="goBack">
+      <template #right>
+        <DataYearPicker compact />
+      </template>
+    </NavBar>
     <div class="search-section">
       <Search v-model="searchValue" placeholder="搜索报工单、任务、产品或操作工" @search="onRefresh" @clear="onRefresh" />
     </div>
@@ -93,7 +97,9 @@
 </template>
 
 <script setup>
+defineOptions({ name: 'ProductionReportHistory' })
 import { ref, computed, onMounted, watch } from 'vue'
+import DataYearPicker from '@/components/common/DataYearPicker.vue'
 import { useRouter } from 'vue-router'
 import { Empty as VanEmpty, NavBar, Search, List, Popup } from 'vant'
 import dayjs from 'dayjs'

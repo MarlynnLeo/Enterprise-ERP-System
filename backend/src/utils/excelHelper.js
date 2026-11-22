@@ -10,6 +10,9 @@ const { logger } = require('./logger');
 const FORMULA_PREFIX_PATTERN = /^[=+\-@\t\r]/;
 const PURE_SIGNED_NUMBER_PATTERN = /^[+-]?\d+(?:\.\d+)?$/;
 const DEFAULT_MAX_IMPORT_ROWS = 20000;
+const parsedMaxExportRows = Number.parseInt(process.env.EXCEL_MAX_EXPORT_ROWS || '', 10);
+const DEFAULT_MAX_EXPORT_ROWS =
+  Number.isInteger(parsedMaxExportRows) && parsedMaxExportRows > 0 ? parsedMaxExportRows : 50000;
 
 function sanitizeSpreadsheetValue(value) {
   if (typeof value !== 'string') {
@@ -63,6 +66,14 @@ function extractExcelCellValue(rawValue) {
 class ExcelHelper {
   static sanitizeSpreadsheetValue(value) {
     return sanitizeSpreadsheetValue(value);
+  }
+
+  static sanitizeRowForExport(row) {
+    return sanitizeRowForExport(row);
+  }
+
+  static getMaxExportRows(override) {
+    return Number.isInteger(override) && override > 0 ? override : DEFAULT_MAX_EXPORT_ROWS;
   }
 
   /**
@@ -153,6 +164,63 @@ class ExcelHelper {
     // 冻结首行
     worksheet.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
 
+    return workbook;
+  }
+
+  /**
+   * 流式导出数据到 Excel（使用 ExcelJS.stream.xlsx.WorkbookWriter 直接写入响应/可写流，降低内存占用）
+   * @param {import('stream').Writable} stream
+   * @param {Array} data
+   * @param {Array} columns
+   * @param {String} sheetName
+   * @param {Object} options - { maxRows, zebraStripes }
+   */
+  static async streamExport(stream, data, columns, sheetName = 'Data', options = {}) {
+    const rows = Array.isArray(data) ? data : [];
+    const maxRows = ExcelHelper.getMaxExportRows(options?.maxRows);
+    if (rows.length > maxRows) {
+      const error = new Error(`导出数据行数超过最大限制 (${maxRows} 行)，请缩小筛选范围后重试`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
+      stream,
+      useStyles: true,
+      useSharedStrings: true,
+    });
+    const worksheet = workbook.addWorksheet(sheetName, {
+      views: [{ state: 'frozen', xSplit: 0, ySplit: 1 }],
+    });
+    worksheet.columns = columns;
+
+    const headerRow = worksheet.getRow(1);
+    headerRow.font = { bold: true, size: 12, color: { argb: 'FFFFFFFF' } };
+    headerRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF4472C4' },
+    };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
+    headerRow.height = 25;
+    headerRow.commit();
+
+    const zebraStripes = options?.zebraStripes !== false;
+    for (let i = 0; i < rows.length; i += 1) {
+      const safeRow = sanitizeRowForExport(rows[i]);
+      const row = worksheet.addRow(safeRow);
+      if (zebraStripes && i % 2 === 0) {
+        row.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFF9F9F9' },
+        };
+      }
+      row.commit();
+    }
+
+    worksheet.commit();
+    await workbook.commit();
     return workbook;
   }
 

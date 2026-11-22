@@ -9,10 +9,10 @@
     ]"
   >
     <ErrorBoundary class="app-boundary">
-      <main class="app-main" role="main">
+      <main ref="appMainRef" class="app-main" role="main">
         <RouterView v-slot="{ Component, route: viewRoute }">
-          <KeepAlive :key="pageSessionKey" :include="keepAlivePages">
-            <component :is="Component" :key="`${viewRoute.path}:${selectedDataYear}`" />
+          <KeepAlive :key="pageSessionKey" :include="keepAlivePages" :max="8">
+            <component :is="Component" :key="`${viewRoute.path}:${selectedDataYear}:${getRouteCacheVersion(viewRoute.path)}`" />
           </KeepAlive>
         </RouterView>
       </main>
@@ -34,7 +34,7 @@
             </template>
             <span class="ai-circle-text">AI</span>
           </TabbarItem>
-          <TabbarItem v-if="canViewNotifications" name="Notifications" to="/system/notifications" icon="bell" replace>通知</TabbarItem>
+          <TabbarItem v-if="canViewNotifications" name="Notifications" to="/system/notifications" icon="bell" replace :badge="notificationTabBadge">通知</TabbarItem>
           <TabbarItem name="Profile" to="/profile" icon="user-o" replace>我的</TabbarItem>
         </Tabbar>
       </footer>
@@ -45,11 +45,12 @@
 </template>
 
 <script setup>
-  import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-  import { useRoute } from 'vue-router'
+  import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+  import { useRoute, useRouter } from 'vue-router'
   import { Tabbar, TabbarItem } from 'vant'
   import { useAuthStore } from './stores/auth'
   import { useKeyboardScroll } from './composables/useKeyboardScroll'
+  import { useNotificationSummary } from './composables/useNotificationSummary'
   import { getPwaViewportState, onPwaViewportChange } from './utils/pwaViewport'
   import { SCAN_PERMISSIONS } from './constants/systemConstants'
   import { selectedDataYear } from './utils/dataYear'
@@ -67,7 +68,22 @@
   const authStore = useAuthStore()
   const pwaState = ref(getPwaViewportState())
 
-  const keepAlivePages = ['Home', 'Notifications']
+  const keepAlivePages = [
+    'Home',
+    'Notifications',
+    'InventoryCheck',
+    'InventoryReport',
+    'InventoryStock',
+    'InventoryTransaction',
+    'InventoryTransfer',
+    'ProductionTasks',
+    'ProductionReportHistory',
+    'PurchaseReceipts',
+    'PurchaseRequisitions',
+    'SalesOutbound',
+    'SalesReturns',
+    'WorkflowApprovals'
+  ]
   const tabbarRouteNames = new Set(['Home', 'Scan', 'Notifications', 'Profile'])
   const pageSessionKey = computed(() => JSON.stringify([
     authStore.user?.id,
@@ -97,7 +113,102 @@
     return tabbarRouteNames.has(route.name)
   })
 
+  const router = useRouter()
+  const appMainRef = ref(null)
+  const scrollPositions = new Map()
+  const routeCacheVersions = ref({})
+  const MUTATION_ROUTE_PATTERN = /(\/create|\/new|\/edit)(\/|$)/i
+  const {
+    notificationTabBadge,
+    refreshNotificationSummary,
+    resetNotificationSummary
+  } = useNotificationSummary()
+
   let stopViewportSync = null
+  let removeBeforeRouteHook = null
+  let removeAfterRouteHook = null
+  let socketInitTimer = null
+  let boundSocket = null
+  let disposed = false
+
+  const getRouteCacheVersion = (path) => routeCacheVersions.value[path] || 0
+  const invalidateMutationParentCache = (toRoute, fromRoute) => {
+    const fromPath = String(fromRoute?.path || '')
+    const toPath = String(toRoute?.path || '')
+    if (!fromPath || !toPath || !MUTATION_ROUTE_PATTERN.test(fromPath)) return
+    const next = { ...routeCacheVersions.value }
+    next[toPath] = (next[toPath] || 0) + 1
+    routeCacheVersions.value = next
+    scrollPositions.delete(`${toPath}:${selectedDataYear.value}`)
+  }
+
+  const getScrollKey = (targetRoute) => `${targetRoute?.path || ''}:${selectedDataYear.value}`
+  const findScrollableChild = () => appMainRef.value?.firstElementChild || null
+
+  const saveCurrentScroll = (fromRoute) => {
+    const key = getScrollKey(fromRoute)
+    const el = findScrollableChild()
+    if (key && el && typeof el.scrollTop === 'number') {
+      scrollPositions.set(key, el.scrollTop)
+    }
+  }
+
+  const restoreRouteScroll = async (toRoute) => {
+    const key = getScrollKey(toRoute)
+    const savedTop = scrollPositions.get(key)
+    if (typeof savedTop !== 'number' || savedTop <= 0) return
+    await nextTick()
+    if (disposed) return
+    const el = findScrollableChild()
+    if (el) el.scrollTop = savedTop
+  }
+
+  const handleRealtimeNotification = () => {
+    if (disposed || !authStore.isAuthenticated || !canViewNotifications.value) return
+    void refreshNotificationSummary({ force: true })
+  }
+
+  const clearRealtimeNotifications = () => {
+    if (socketInitTimer !== null) {
+      clearTimeout(socketInitTimer)
+      socketInitTimer = null
+    }
+    if (boundSocket) {
+      boundSocket.off?.('notification:new', handleRealtimeNotification)
+      boundSocket = null
+    }
+  }
+
+  const syncNotificationRealtime = () => {
+    clearRealtimeNotifications()
+    if (disposed || !authStore.isAuthenticated) {
+      resetNotificationSummary()
+      return
+    }
+    if (canViewNotifications.value || authStore.hasPermission('system:workflow:use')) {
+      void refreshNotificationSummary()
+    }
+    if (!canViewNotifications.value || typeof window === 'undefined') return
+    socketInitTimer = setTimeout(() => {
+      socketInitTimer = null
+      if (disposed || !authStore.isAuthenticated || !canViewNotifications.value) return
+      import('@/composables/useSocket')
+        .then(({ getSocket }) => {
+          if (disposed || !authStore.isAuthenticated || !canViewNotifications.value) return
+          const sock = getSocket()
+          boundSocket = sock
+          sock.off?.('notification:new', handleRealtimeNotification)
+          sock.on?.('notification:new', handleRealtimeNotification)
+        })
+        .catch(() => {})
+    }, 1500)
+  }
+
+  watch(pageSessionKey, () => {
+    scrollPositions.clear()
+    routeCacheVersions.value = {}
+    syncNotificationRealtime()
+  }, { flush: 'sync' })
 
   useKeyboardScroll()
 
@@ -105,10 +216,23 @@
     stopViewportSync = onPwaViewportChange((nextState) => {
       pwaState.value = nextState
     })
+    removeBeforeRouteHook = router?.beforeEach?.((to, from) => {
+      saveCurrentScroll(from)
+      invalidateMutationParentCache(to, from)
+    })
+    removeAfterRouteHook = router?.afterEach?.((to) => {
+      void restoreRouteScroll(to)
+    })
+    syncNotificationRealtime()
   })
 
   onBeforeUnmount(() => {
+    disposed = true
     stopViewportSync?.()
+    removeBeforeRouteHook?.()
+    removeAfterRouteHook?.()
+    clearRealtimeNotifications()
+    scrollPositions.clear()
   })
 </script>
 
@@ -638,6 +762,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
+  }
+
+  .mobile-nav-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
   }
 
 </style>

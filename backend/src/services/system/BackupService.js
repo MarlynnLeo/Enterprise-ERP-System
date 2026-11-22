@@ -99,15 +99,24 @@ async function dumpTable(connection, stream, tableName) {
   await writeLine(stream);
 
   // Generated columns are recreated by DDL and must not be present in INSERT statements.
-  // 分页流式查询：每次取 FETCH_SIZE 行，避免大表一次性加载导致 OOM
+  // 游标优先分页：单主键大表走主键 keyset（避免大 OFFSET 退化），复合/无主键回退 OFFSET
   const FETCH_SIZE = 1000;
   const INSERT_BATCH = 200;
+  const singlePkColumn = primary.length === 1 ? primary[0] : null;
+  const quotedSinglePk = singlePkColumn ? quoteIdentifier(singlePkColumn) : null;
   let offset = 0;
+  let lastPkCursor;
+  let useKeysetCursor = false;
 
   while (true) {
-    const [batch] = await connection.query(
-      `SELECT ${quotedColumns} FROM ${quotedTable} ORDER BY ${orderBy} LIMIT ${FETCH_SIZE} OFFSET ${offset}`
-    );
+    const [batch] = useKeysetCursor
+      ? await connection.query(
+          `SELECT ${quotedColumns} FROM ${quotedTable} WHERE ${quotedSinglePk} > ? ORDER BY ${orderBy} LIMIT ${FETCH_SIZE}`,
+          [lastPkCursor]
+        )
+      : await connection.query(
+          `SELECT ${quotedColumns} FROM ${quotedTable} ORDER BY ${orderBy} LIMIT ${FETCH_SIZE} OFFSET ${offset}`
+        );
 
     if (batch.length === 0) {
       // 首批即为空 → 空表
@@ -128,6 +137,15 @@ async function dumpTable(connection, stream, tableName) {
 
     offset += batch.length;
     if (batch.length < FETCH_SIZE) break; // 最后一批
+    if (singlePkColumn) {
+      const candidateCursor = batch[batch.length - 1]?.[singlePkColumn];
+      if (candidateCursor !== undefined && candidateCursor !== null) {
+        lastPkCursor = candidateCursor;
+        useKeysetCursor = true;
+      } else {
+        useKeysetCursor = false;
+      }
+    }
   }
 
   await writeLine(stream);

@@ -8,7 +8,11 @@
 -->
 <template>
   <div class="report-page">
-    <NavBar title="库存报表" left-arrow @click-left="router.back()" />
+    <NavBar title="库存报表" left-arrow @click-left="router.back()">
+      <template #right>
+        <DataYearPicker compact />
+      </template>
+    </NavBar>
 
     <div class="content-wrapper">
       <!-- 统计概览 -->
@@ -238,7 +242,9 @@
 </template>
 
 <script setup>
+  defineOptions({ name: 'InventoryReport' })
   import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+  import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Search, Empty, PullRefresh, List, showToast } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'

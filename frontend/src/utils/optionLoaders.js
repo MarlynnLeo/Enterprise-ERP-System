@@ -26,7 +26,7 @@ const OPTION_MUTATION_RULES = [
   [/\/suppliers(?=\/|$)/, ['suppliers:all', 'suppliers:page', 'outsourced:suppliers']],
   [/\/customers(?=\/|$)/, ['customers:all', 'customers:page']],
   [/\/(?:locations|warehouses)(?=\/|$)/, ['locations', 'outsourced-receipts:warehouses']],
-  [/\/(?:materials|products)(?=\/|$)/, ['materials:all', 'materials:page', 'outsourced:materials', 'boms-options']],
+  [/\/(?:materials|products)(?=\/|$)/, ['materials:all', 'materials:page', 'materials:options', 'outsourced:materials', 'boms-options']],
   [/\/boms(?=\/|$)/, ['boms-options']],
   [/\/(?:production\/processes|processes|process-templates)(?=\/|$)/, ['production-processes']],
   [/\/(?:quality\/templates|inspection-templates|quality-templates)(?=\/|$)/, ['quality-templates']],
@@ -410,6 +410,23 @@ export const loadMaterialPageOptions = (params = {}) =>
 
 export const searchMaterialPageOptions = (keyword = '', params = {}) =>
   loadMaterialPageOptions({ ...params, search: String(keyword || '').trim() || undefined })
+
+/** 轻量物料下拉（走单表缓存接口 /base-data/materials/options，供高频表单选择器使用） */
+export const loadLightweightMaterialOptions = (params = {}) => {
+  const fetcher = typeof baseDataApi.getMaterialOptions === 'function'
+    ? baseDataApi.getMaterialOptions
+    : baseDataApi.getMaterials
+  const namespace = typeof baseDataApi.getMaterialOptions === 'function' ? 'materials:options' : 'materials:page'
+  return loadCachedList(namespace, fetcher, normalizeKeywordSearch(params), {
+    defaults: { status: 1 },
+  }).then((materials) => materials.map(normalizeMaterialOption))
+}
+
+export const searchLightweightMaterialOptions = (keyword = '', params = {}) =>
+  loadLightweightMaterialOptions({
+    ...params,
+    keyword: String(keyword || '').trim() || undefined,
+  })
 
 /**
  * 委外发料/成品是单据行角色，不等同于物料主数据类型。

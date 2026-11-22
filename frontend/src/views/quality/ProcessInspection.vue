@@ -168,10 +168,13 @@
         <el-form-item label="生产工单" prop="productionOrderNo">
           <el-select
             v-model="form.productionOrderNo"
-            placeholder="选择生产工单"
+            placeholder="输入或选择生产工单"
             filterable
+            remote
+            reserve-keyword
             :loading="orderLoading"
-            :remote-method="fetchPurchaseOrders"
+            :remote-method="debouncedFetchPurchaseOrders"
+            @visible-change="visible => visible && purchaseOrderOptions.length === 0 && fetchPurchaseOrders('')"
             @change="handleOrderChange"
           >
             <el-option
@@ -335,7 +338,7 @@ const router = useRouter()
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, onMounted, defineAsyncComponent, computed, watch } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, defineAsyncComponent, computed, watch } from 'vue'
 import { Plus, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import dayjs from 'dayjs'
@@ -445,6 +448,14 @@ onMounted(() => {
   fetchPurchaseOrders()
 })
 
+onBeforeUnmount(() => {
+  if (purchaseOrderSearchTimer) {
+    clearTimeout(purchaseOrderSearchTimer)
+    purchaseOrderSearchTimer = null
+  }
+  purchaseOrderSearchSeq += 1
+})
+
 // 获取检验单列表
 const fetchData = async () => {
   const isCurrent = pageRequests.start('list')
@@ -506,16 +517,21 @@ const updateStats = async () => {
   }
 }
 
-// 获取生产工单选项与工序基础数据
+// 获取生产工单选项与工序基础数据（支持关键词检索与 250ms 防抖）
+let purchaseOrderSearchTimer = null
+let purchaseOrderSearchSeq = 0
+
 const fetchPurchaseOrders = async (query = '') => {
+  const seq = ++purchaseOrderSearchSeq
   orderLoading.value = true
   try {
     // 1. 获取生产任务列表
     const tasksResponse = await productionApi.getProductionTasks({
       pageSize: 50,
-      search: query,
+      search: String(query || '').trim() || undefined,
       status: 'in_progress' // 只获取进行中的任务
     })
+    if (seq !== purchaseOrderSearchSeq) return
 
     const tasksData = parseResponseData(tasksResponse, {})
     const tasksList = tasksData.list || tasksData.rows || tasksData.items || []
@@ -532,25 +548,47 @@ const fetchPurchaseOrders = async (query = '') => {
     }))
 
     // 2. 独立安全获取初始工序数据（解耦容错，避免工序异常影响工单）
-    try {
-      const processesResponse = await productionApi.getProductionProcesses({
-        pageSize: 50
-      })
-      const processesData = parseResponseData(processesResponse, {})
-      allProcesses.value = processesData.list || processesData.rows || processesData.items || []
-    } catch (procErr) {
-      console.warn('获取工序初始列表失败，将在选择工单时动态按需加载:', procErr)
-      allProcesses.value = []
+    if (allProcesses.value.length === 0) {
+      try {
+        const processesResponse = await productionApi.getProductionProcesses({
+          pageSize: 50
+        })
+        if (seq !== purchaseOrderSearchSeq) return
+        const processesData = parseResponseData(processesResponse, {})
+        allProcesses.value = processesData.list || processesData.rows || processesData.items || []
+      } catch (procErr) {
+        console.warn('获取工序初始列表失败，将在选择工单时动态按需加载:', procErr)
+        allProcesses.value = []
+      }
     }
   } catch (error) {
+    if (seq !== purchaseOrderSearchSeq) return
     console.error('获取生产工单列表失败:', error)
     if (error.response?.status !== 404 && error.response?.status !== 403) {
       ElMessage.error('获取生产工单列表失败')
     }
     purchaseOrderOptions.value = []
   } finally {
-    orderLoading.value = false
+    if (seq === purchaseOrderSearchSeq) {
+      orderLoading.value = false
+    }
   }
+}
+
+const debouncedFetchPurchaseOrders = (query = '') => {
+  if (purchaseOrderSearchTimer) {
+    clearTimeout(purchaseOrderSearchTimer)
+    purchaseOrderSearchTimer = null
+  }
+  const keyword = String(query || '').trim()
+  if (!keyword) {
+    void fetchPurchaseOrders('')
+    return
+  }
+  purchaseOrderSearchTimer = setTimeout(() => {
+    purchaseOrderSearchTimer = null
+    void fetchPurchaseOrders(keyword)
+  }, 250)
 }
 
 // 所有工序数据

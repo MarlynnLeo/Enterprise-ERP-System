@@ -255,26 +255,14 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
     } catch (error) { console.warn(`无法获取供应商详情 (ID: ${idNum}):`, error) }
   }
 
-  const searchSuppliers = async (query) => {
-    const q = String(query || '').trim().toLowerCase()
-    if (!q) {
-      filteredSuppliers.value = [...suppliers.value]
-      return
-    }
-    // 优先本地快速模糊匹配（编码、名称、联系人）
-    const localMatches = suppliers.value.filter(s =>
-      String(s.name || '').toLowerCase().includes(q) ||
-      String(s.code || '').toLowerCase().includes(q) ||
-       String(s.contactPerson || '').toLowerCase().includes(q)
-    )
-    if (localMatches.length > 0) {
-      filteredSuppliers.value = localMatches
-    }
+  let supplierSearchTimer = null
+  let supplierSearchSeq = 0
 
-    // 同时远端精准搜索补充
+  const runRemoteSupplierSearch = async (q, seq) => {
     supplierLoading.value = true
     try {
       const res = await supplierApi.getSupplierOptions({ keyword: q, limit: 50 })
+      if (seq !== supplierSearchSeq) return
       const remoteResults = parseListData(res, { enableLog: false })
       if (remoteResults && remoteResults.length > 0) {
         const merged = [...filteredSuppliers.value]
@@ -285,10 +273,39 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
         filteredSuppliers.value = merged
       }
     } catch (error) {
-      console.error('搜索供应商失败:', error)
+      if (seq === supplierSearchSeq) console.error('搜索供应商失败:', error)
     } finally {
-      supplierLoading.value = false
+      if (seq === supplierSearchSeq) supplierLoading.value = false
     }
+  }
+
+  const searchSuppliers = (query) => {
+    if (supplierSearchTimer) {
+      clearTimeout(supplierSearchTimer)
+      supplierSearchTimer = null
+    }
+    const seq = ++supplierSearchSeq
+    const q = String(query || '').trim().toLowerCase()
+    if (!q) {
+      filteredSuppliers.value = [...suppliers.value]
+      supplierLoading.value = false
+      return
+    }
+    // 优先本地快速模糊匹配（编码、名称、联系人）
+    const localMatches = suppliers.value.filter(s =>
+      String(s.name || '').toLowerCase().includes(q) ||
+      String(s.code || '').toLowerCase().includes(q) ||
+      String(s.contactPerson || '').toLowerCase().includes(q)
+    )
+    if (localMatches.length > 0) {
+      filteredSuppliers.value = localMatches
+    }
+
+    // 250ms 防抖后再发起远端补充查询
+    supplierSearchTimer = setTimeout(() => {
+      supplierSearchTimer = null
+      void runRemoteSupplierSearch(q, seq)
+    }, 250)
   }
 
   const handleSupplierFocus = async () => {

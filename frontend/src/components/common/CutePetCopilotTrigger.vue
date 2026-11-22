@@ -74,6 +74,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useVisibilityInterval } from '@/composables/useVisibilityInterval'
 import {
   PET_CHANGE_EVENT,
   getPetConfig,
@@ -107,7 +108,6 @@ const bubbleVisible = ref(true)
 const greetingIndex = ref(0)
 const modalOpen = ref(false)
 
-let greetingTimer = null
 let jumpTimer = null
 let modalObserver = null
 const syncModalVisibility = () => {
@@ -192,6 +192,14 @@ const dismissBubble = () => {
   userDismissed.value = true
 }
 
+useVisibilityInterval(
+  () => {
+    greetingIndex.value = (greetingIndex.value + 1) % 4
+  },
+  15000,
+  { pauseOnDeactivate: false }
+)
+
 onMounted(() => {
   activePetId.value = getStoredPetId()
   activeMode.value = getStoredPetMode()
@@ -199,20 +207,12 @@ onMounted(() => {
   syncModalVisibility()
   modalObserver = new MutationObserver(syncModalVisibility)
   modalObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] })
-
-  greetingTimer = setInterval(() => {
-    greetingIndex.value = (greetingIndex.value + 1) % 4
-  }, 15000)
 })
 
 onBeforeUnmount(() => {
   modalObserver?.disconnect()
   modalObserver = null
   window.removeEventListener(PET_CHANGE_EVENT, handleExternalPetChange)
-  if (greetingTimer) {
-    clearInterval(greetingTimer)
-    greetingTimer = null
-  }
   if (jumpTimer) {
     clearTimeout(jumpTimer)
     jumpTimer = null
