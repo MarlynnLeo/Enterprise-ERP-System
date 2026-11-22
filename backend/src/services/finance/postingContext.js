@@ -82,15 +82,17 @@ function invoiceVoucherJoinSql(side) {
   if (!['ar', 'ap'].includes(side)) throw new Error('Unsupported invoice side');
   const sourceType =
     side === 'ar' ? DOCUMENT_LINK_TYPES.AR_INVOICE : DOCUMENT_LINK_TYPES.AP_INVOICE;
-  return `LEFT JOIN (
-    SELECT e.id, e.voucher_word, e.voucher_number, e.entry_number, dl.source_id AS invoice_id,
-           ROW_NUMBER() OVER (PARTITION BY dl.source_id ORDER BY e.id DESC) AS rn
+  return `LEFT JOIN gl_entries gle ON gle.id = (
+    SELECT e.id
       FROM document_links dl
       JOIN gl_entries e ON e.id = dl.target_id
      WHERE dl.source_type = '${sourceType}'
+       AND dl.source_id = a.id
        AND dl.target_type = '${DOCUMENT_LINK_TYPES.FINANCE_VOUCHER}'
        AND COALESCE(e.is_reversed, 0) = 0
-  ) gle ON gle.invoice_id = a.id AND gle.rn = 1`;
+     ORDER BY e.id DESC
+     LIMIT 1
+  )`;
 }
 
 module.exports = {

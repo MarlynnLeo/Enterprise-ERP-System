@@ -93,19 +93,16 @@ router.get(
 // 来料检验
 router.get(
   '/inspections/incoming',
-  authenticateToken,
   requirePermission(['quality:inspections:view', 'purchase:receipts:view', 'purchase:orders:view']),
   inspectionCtrl.getIncomingInspections
 );
 router.get(
   '/inspections/incoming/stats',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   inspectionCtrl.getIncomingInspectionStats
 );
 router.post(
   '/inspections/incoming',
-  authenticateToken,
   requirePermission('quality:inspections:create'),
   inspectionCtrl.createInspection
 );
@@ -113,25 +110,21 @@ router.post(
 // 过程检验
 router.get(
   '/inspections/process',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   inspectionCtrl.getProcessInspections
 );
 router.get(
   '/inspections/process/stats',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   inspectionCtrl.getProcessInspectionStats
 );
 router.post(
   '/inspections/process',
-  authenticateToken,
   requirePermission('quality:inspections:create'),
   inspectionCtrl.createInspection
 );
 router.post(
   '/inspections/process/:id/punch',
-  authenticateToken,
   requirePermission('quality:inspections:update'),
   processInspCtrl.punchProcessInspection
 );
@@ -139,25 +132,21 @@ router.post(
 // 过程检验规则配置
 router.get(
   '/process-inspection/rules',
-  authenticateToken,
   requirePermission('quality:settings:view'),
   processInspCtrl.getProcessInspectionRules
 );
 router.post(
   '/process-inspection/rules',
-  authenticateToken,
   requirePermission('quality:settings:create'),
   processInspCtrl.createProcessInspectionRule
 );
 router.put(
   '/process-inspection/rules/:id',
-  authenticateToken,
   requirePermission('quality:settings:update'),
   processInspCtrl.updateProcessInspectionRule
 );
 router.delete(
   '/process-inspection/rules/:id',
-  authenticateToken,
   requirePermission('quality:settings:delete'),
   processInspCtrl.deleteProcessInspectionRule
 );
@@ -165,19 +154,16 @@ router.delete(
 // 过程检验打卡记录
 router.get(
   '/process-inspection/punch/today',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   processInspCtrl.getProcessInspectionPunchToday
 );
 router.get(
   '/process-inspection/punch/list',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   processInspCtrl.getProcessInspectionPunchList
 );
 router.post(
   '/process-inspection/punch',
-  authenticateToken,
   requirePermission('quality:inspections:create'),
   processInspCtrl.createProcessInspectionPunch
 );
@@ -185,19 +171,16 @@ router.post(
 // 成品检验
 router.get(
   '/inspections/final',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   inspectionCtrl.getFinalInspections
 );
 router.get(
   '/inspections/final/stats',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   inspectionCtrl.getFinalInspectionStats
 );
 router.post(
   '/inspections/final',
-  authenticateToken,
   requirePermission('quality:inspections:create'),
   inspectionCtrl.createInspection
 );
@@ -205,25 +188,21 @@ router.post(
 // 首检管理
 router.get(
   '/inspections/first-article',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   firstArticleCtrl.getFirstArticleInspections
 );
 router.get(
   '/inspections/first-article/stats',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   firstArticleCtrl.getFirstArticleStats
 );
 router.post(
   '/inspections/first-article',
-  authenticateToken,
   requirePermission('quality:inspections:create'),
   firstArticleCtrl.createFirstArticleInspection
 );
 router.put(
   '/inspections/first-article/:id/result',
-  authenticateToken,
   requirePermission('quality:inspections:update'),
   firstArticleCtrl.updateFirstArticleResult
 );
@@ -231,31 +210,26 @@ router.put(
 // 首检规则配置
 router.get(
   '/first-article-rules',
-  authenticateToken,
   requirePermission('quality:settings:view'),
   firstArticleCtrl.getFirstArticleRules
 );
 router.get(
   '/first-article-rules/:productId',
-  authenticateToken,
   requirePermission('quality:settings:view'),
   firstArticleCtrl.getFirstArticleRuleByProduct
 );
 router.post(
   '/first-article-rules',
-  authenticateToken,
   requirePermission('quality:settings:create'),
   firstArticleCtrl.createFirstArticleRule
 );
 router.put(
   '/first-article-rules/:id',
-  authenticateToken,
   requirePermission('quality:settings:update'),
   firstArticleCtrl.updateFirstArticleRule
 );
 router.delete(
   '/first-article-rules/:id',
-  authenticateToken,
   requirePermission('quality:settings:delete'),
   firstArticleCtrl.deleteFirstArticleRule
 );
@@ -263,7 +237,6 @@ router.delete(
 // 获取未关联到追溯记录的质检记录（静态路径必须在 :id 之前）
 router.get(
   '/inspections/unlinked',
-  authenticateToken,
   requirePermission('quality:traceability:view'),
   inspectionCtrl.getUnlinkedInspections
 );
@@ -271,7 +244,6 @@ router.get(
 // 根据批次号查询检验单（静态路径必须在 :id 之前）
 router.get(
   '/inspections/batch/:batchNo',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   inspectionCtrl.getInspectionByBatchNo
 );
@@ -279,7 +251,6 @@ router.get(
 // 获取检验单详情
 router.get(
   '/inspections/:id',
-  authenticateToken,
   requirePermission(['quality:inspections:view', 'purchase:receipts:view', 'purchase:orders:view']),
   inspectionCtrl.getInspectionById
 );
@@ -287,7 +258,6 @@ router.get(
 // 获取检验单项目
 router.get(
   '/inspections/:id/items',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   inspectionCtrl.getInspectionItems
 );
@@ -295,7 +265,6 @@ router.get(
 // 通用创建检验单接口
 router.post(
   '/inspections',
-  authenticateToken,
   requirePermission('quality:inspections:create'),
   inspectionCtrl.createInspection
 );
@@ -303,7 +272,6 @@ router.post(
 // 更新检验单
 router.put(
   '/inspections/:id',
-  authenticateToken,
   requirePermission('quality:inspections:update'),
   inspectionCtrl.updateInspection
 );
@@ -311,7 +279,6 @@ router.put(
 // 更新检验单状态并创建追溯记录
 router.put(
   '/inspections/:id/status-and-trace',
-  authenticateToken,
   requirePermission('quality:inspections:update'),
   inspectionCtrl.updateInspectionStatusAndTrace
 );
@@ -319,7 +286,6 @@ router.put(
 // 删除检验单
 router.delete(
   '/inspections/:id',
-  authenticateToken,
   requirePermission('quality:inspections:delete'),
   inspectionCtrl.deleteInspection
 );
@@ -327,7 +293,6 @@ router.delete(
 // 获取检验相关的引用数据
 router.get(
   '/reference-data/:type',
-  authenticateToken,
   requirePermission('quality:inspections:view'),
   inspectionCtrl.getReferenceData
 );
@@ -421,7 +386,6 @@ router.post(
 // 获取检验标准
 router.get(
   '/standards/:type/:targetId',
-  authenticateToken,
   requirePermission('quality:standards:view'),
   inspectionCtrl.getStandards
 );
@@ -431,37 +395,31 @@ router.get(
  */
 router.get(
   '/quality-standards',
-  authenticateToken,
   requirePermission('quality:standards:view'),
   standardCtrl.getAllStandards
 );
 router.get(
   '/quality-standards/:id',
-  authenticateToken,
   requirePermission('quality:standards:view'),
   standardCtrl.getStandardById
 );
 router.post(
   '/quality-standards',
-  authenticateToken,
   requirePermission('quality:standards:create'),
   standardCtrl.createStandard
 );
 router.put(
   '/quality-standards/:id',
-  authenticateToken,
   requirePermission('quality:standards:update'),
   standardCtrl.updateStandard
 );
 router.delete(
   '/quality-standards/:id',
-  authenticateToken,
   requirePermission('quality:standards:delete'),
   standardCtrl.deleteStandard
 );
 router.get(
   '/target-options/:targetType',
-  authenticateToken,
   requirePermission('quality:standards:view'),
   standardCtrl.getTargetOptions
 );
@@ -471,13 +429,11 @@ router.get(
  */
 router.post(
   '/ncp/:id/concession/apply',
-  authenticateToken,
   requirePermission('quality:nonconforming:update'),
   ncpController.applyConcession
 );
 router.post(
   '/ncp/:id/concession/approve',
-  authenticateToken,
   requirePermission('quality:nonconforming:update'),
   ncpController.approveConcession
 );
@@ -487,19 +443,16 @@ router.post(
  */
 router.get(
   '/statistics',
-  authenticateToken,
   requirePermission('quality:reports:view'),
   qualityStatCtrl.getQualityStatistics
 );
 router.get(
   '/defect-items',
-  authenticateToken,
   requirePermission('quality:reports:view'),
   qualityStatCtrl.getDefectItems
 );
 router.get(
   '/trends',
-  authenticateToken,
   requirePermission('quality:reports:view'),
   qualityStatCtrl.getQualityTrends
 );

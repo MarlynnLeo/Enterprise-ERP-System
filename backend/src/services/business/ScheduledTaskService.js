@@ -92,6 +92,11 @@ class ScheduledTaskService {
     // 每分钟小批量派发领域事件积压（避免业务操作时一次清空队列刷屏通知）
     this.scheduleDomainEventDispatch();
 
+    // 每天凌晨3:30按保留天数分批清理历史 ACTIVITY 心跳审计日志，防止 audit_logs 无限膨胀
+    if (process.env.AUDIT_LOG_RETENTION_ENABLED !== 'false') {
+      this.scheduleAuditLogRetention();
+    }
+
     logger.info(
       `Scheduled finance, inventory, backup, and alert tasks started: taskCount=${this.tasks.size}`
     );
@@ -216,6 +221,76 @@ class ScheduledTaskService {
 
     task.start();
     this.tasks.set('domainEventDispatch', task);
+  }
+
+  /**
+   * 调度审计心跳日志分批清理任务（每天凌晨 3:30）
+   * 仅清理超期的 ACTIVITY 心跳流水，保留业务变更审计日志
+   */
+  static scheduleAuditLogRetention() {
+    const task = cron.schedule(
+      '30 3 * * *',
+      () =>
+        this.runExclusive('auditLogRetention', async () => {
+          try {
+            await this.executeAuditLogRetention();
+          } catch (error) {
+            logger.error('[ScheduledTask] 审计心跳日志清理失败:', error);
+          }
+        }),
+      {
+        scheduled: false,
+        timezone: 'Asia/Shanghai',
+      }
+    );
+
+    task.start();
+    this.tasks.set('auditLogRetention', task);
+  }
+
+  /**
+   * 分批清理超过保留期的 ACTIVITY 审计心跳记录（单批 LIMIT 5000，避免长事务锁表）
+   * @param {number} [retentionDays]
+   * @param {number} [batchSize=5000]
+   * @param {number} [maxBatches=20]
+   * @returns {Promise<{ deletedTotal: number, batches: number, cutoffIso: string }>}
+   */
+  static async executeAuditLogRetention(
+    retentionDays = Number.parseInt(process.env.AUDIT_LOG_ACTIVITY_RETENTION_DAYS || '90', 10),
+    batchSize = 5000,
+    maxBatches = 20
+  ) {
+    const { pool } = require('../../config/db');
+    const safeDays = Number.isInteger(retentionDays) && retentionDays >= 7 ? retentionDays : 90;
+    const safeBatchSize = Math.min(Math.max(parseInt(batchSize, 10) || 5000, 100), 10000);
+    const safeMaxBatches = Math.min(Math.max(parseInt(maxBatches, 10) || 20, 1), 100);
+    const cutoffDate = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const cutoffStr = `${cutoffDate.getFullYear()}-${pad2(cutoffDate.getMonth() + 1)}-${pad2(cutoffDate.getDate())} ${pad2(cutoffDate.getHours())}:${pad2(cutoffDate.getMinutes())}:${pad2(cutoffDate.getSeconds())}`;
+
+    let deletedTotal = 0;
+    let batches = 0;
+    while (batches < safeMaxBatches) {
+      const [result] = await pool.execute(
+        `DELETE FROM audit_logs
+         WHERE action = 'ACTIVITY' AND created_at < ?
+         LIMIT ${safeBatchSize}`,
+        [cutoffStr]
+      );
+      const affected = Number(result?.affectedRows || 0);
+      deletedTotal += affected;
+      batches += 1;
+      if (affected < safeBatchSize) {
+        break;
+      }
+    }
+
+    if (deletedTotal > 0) {
+      logger.info(
+        `[ScheduledTask] 已清理历史 ACTIVITY 心跳日志: deleted=${deletedTotal}, batches=${batches}, cutoff=${cutoffStr}`
+      );
+    }
+    return { deletedTotal, batches, cutoffStr };
   }
 
   /**

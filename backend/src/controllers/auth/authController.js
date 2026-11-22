@@ -23,6 +23,7 @@ const RefreshTokenService = require('../../services/auth/RefreshTokenService');
 const { normalizeUsername } = require('../../utils/usernameSecurity');
 const { revokeUserSockets } = require('../../utils/sessionRevocation');
 const AuditLogService = require('../../services/system/AuditLogService');
+const appCache = require('../../utils/appCache');
 
 const PROFILE_AUTHORIZATION_FIELDS = new Set([
   'department_id',
@@ -641,13 +642,20 @@ const refreshToken = async (req, res) => {
 const getUserMenus = async (req, res) => {
   try {
     const userId = req.user.id;
-    const PermissionService = require('../../services/PermissionService');
+    const tokenVersion = Number(req.user?.tokenVersion ?? 0);
+    const cacheKey = `user_menus:${userId}:v${tokenVersion}`;
+    const cachedTree = await appCache.get(cacheKey);
+    if (Array.isArray(cachedTree)) {
+      return ResponseHandler.success(res, cachedTree, '获取菜单成功');
+    }
 
+    const PermissionService = require('../../services/PermissionService');
     const isAdmin = await PermissionService.isAdmin(userId);
     if (isAdmin) {
       const menus = await AuthService.getAllVisibleMenus();
       if (menus.length > 0) {
         const tree = AuthService.buildMenuTree(menus);
+        await appCache.set(cacheKey, tree, 300);
         return ResponseHandler.success(res, tree, '获取菜单成功');
       }
     }
@@ -659,8 +667,10 @@ const getUserMenus = async (req, res) => {
       if (isAdmin) {
         const allMenus = await AuthService.getAllVisibleMenus();
         const fallbackTree = AuthService.buildMenuTree(allMenus);
+        await appCache.set(cacheKey, fallbackTree, 300);
         return ResponseHandler.success(res, fallbackTree, '获取菜单成功');
       }
+      await appCache.set(cacheKey, [], 300);
       return ResponseHandler.success(res, [], '获取菜单成功');
     }
 
@@ -671,8 +681,10 @@ const getUserMenus = async (req, res) => {
       if (isAdmin) {
         const allMenus = await AuthService.getAllVisibleMenus();
         const fallbackTree = AuthService.buildMenuTree(allMenus);
+        await appCache.set(cacheKey, fallbackTree, 300);
         return ResponseHandler.success(res, fallbackTree, '获取菜单成功');
       }
+      await appCache.set(cacheKey, [], 300);
       return ResponseHandler.success(res, [], '获取菜单成功');
     }
 
@@ -681,6 +693,7 @@ const getUserMenus = async (req, res) => {
 
     // 4. 构建菜单树（使用公共函数）
     const tree = AuthService.buildMenuTree(menus);
+    await appCache.set(cacheKey, tree, 300);
 
     return ResponseHandler.success(res, tree, '获取菜单成功');
   } catch (error) {

@@ -163,6 +163,8 @@ class AuthService {
         WHERE id = ?`,
       [hashedPassword, userId]
     );
+    const cacheService = require('../cache/CacheManager');
+    await cacheService.delete(`auth_user:${Number(userId)}`);
   }
 
   /**
@@ -314,6 +316,8 @@ class AuthService {
    */
   static async incrementTokenVersion(userId) {
     await pool.execute('UPDATE users SET token_version = token_version + 1 WHERE id = ?', [userId]);
+    const cacheService = require('../cache/CacheManager');
+    await cacheService.delete(`auth_user:${Number(userId)}`);
   }
 
   // ========== 菜单相关 ==========

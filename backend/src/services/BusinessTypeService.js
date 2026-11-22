@@ -7,6 +7,7 @@
 
 const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
+const appCache = require('../utils/appCache');
 
 class BusinessTypeService {
   constructor() {
@@ -184,6 +185,7 @@ class BusinessTypeService {
       categoryMap: null,
       lastUpdate: null,
     };
+    appCache.del('dict:business_types:active').catch(() => {});
     logger.info('业务类型缓存已清除');
   }
 

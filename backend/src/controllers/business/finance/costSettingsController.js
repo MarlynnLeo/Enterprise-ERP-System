@@ -227,9 +227,7 @@ module.exports = {
         'SELECT COUNT(*) as total FROM cost_settings_history'
       );
 
-      ResponseHandler.paginated(res, rows, countResult[0].total, page, pageSize, undefined, {
-        items: rows,
-      });
+      ResponseHandler.paginated(res, rows, countResult[0].total, page, pageSize);
     } catch (error) {
       logger.error('获取费率历史失败:', error);
       ResponseHandler.error(res, '获取费率历史失败', 'SERVER_ERROR', 500);

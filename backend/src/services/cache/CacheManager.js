@@ -31,8 +31,8 @@ class CacheManager {
     }
 
     try {
-      // 检查是否启用 Redis
-      const redisEnabled = process.env.REDIS_ENABLED !== 'false';
+      // 与 redisClient.js 对齐：仅 REDIS_ENABLED === 'true' 时启用 Redis
+      const redisEnabled = process.env.REDIS_ENABLED === 'true';
 
       if (!redisEnabled) {
         this.useRedis = false;
@@ -290,13 +290,18 @@ const cacheManager = new CacheManager();
 
 const cacheMiddleware = (ttl = 300, keyGenerator = null) => {
   return async (req, res, next) => {
-    if (req.method !== 'GET') {
+    if (
+      req.method !== 'GET' ||
+      (process.env.NODE_ENV === 'test' && process.env.ENABLE_HTTP_CACHE_IN_TEST !== 'true')
+    ) {
       return next();
     }
 
+    const userId = req.user?.id || 'anon';
+    const dataYear = String(req.headers?.['x-data-year'] || 'all').trim() || 'all';
     const cacheKey = keyGenerator
       ? keyGenerator(req)
-      : `http:${req.originalUrl}:${JSON.stringify(req.query)}`;
+      : `http:u:${userId}:y:${dataYear}:${req.originalUrl}:${JSON.stringify(req.query)}`;
 
     try {
       const cachedResponse = await cacheManager.get(cacheKey);
@@ -306,9 +311,11 @@ const cacheMiddleware = (ttl = 300, keyGenerator = null) => {
 
       const originalJson = res.json.bind(res);
       res.json = function (data) {
-        cacheManager.set(cacheKey, data, ttl).catch((error) => {
-          logger.error('HTTP response cache write failed:', error);
-        });
+        if (res.statusCode >= 200 && res.statusCode < 300 && data?.success !== false) {
+          cacheManager.set(cacheKey, data, ttl).catch((error) => {
+            logger.error('HTTP response cache write failed:', error);
+          });
+        }
         return originalJson(data);
       };
 

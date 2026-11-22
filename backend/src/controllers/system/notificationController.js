@@ -10,6 +10,7 @@ const { parsePagination, appendPaginationSQL } = require('../../utils/safePagina
 const NotificationService = require('../../services/NotificationService');
 const NotificationRecipientService = require('../../services/NotificationRecipientService');
 const { AuditService, AuditAction, AuditModule } = require('../../services/AuditService');
+const appCache = require('../../utils/appCache');
 
 class NotificationController {
   /**
@@ -106,13 +107,19 @@ class NotificationController {
   async getUnreadCount(req, res) {
     try {
       const userId = req.user.id;
-
-      const result = await db.query(
-        'SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND is_read = 0 AND is_suppressed = 0',
-        [userId]
+      const count = await appCache.getOrSet(
+        `notifications:unread:${userId}`,
+        async () => {
+          const result = await db.query(
+            'SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND is_read = 0 AND is_suppressed = 0',
+            [userId]
+          );
+          return Number(result.rows[0]?.count) || 0;
+        },
+        30
       );
 
-      ResponseHandler.success(res, { count: result.rows[0].count });
+      ResponseHandler.success(res, { count });
     } catch (error) {
       logger.error('获取未读通知数量失败:', error);
       ResponseHandler.error(res, '获取未读通知数量失败');
@@ -135,6 +142,7 @@ class NotificationController {
         return ResponseHandler.notFound(res, '通知不存在');
       }
 
+      await NotificationService.invalidateUnreadCache([userId]);
       ResponseHandler.success(res, null, '标记成功');
     } catch (error) {
       logger.error('标记通知已读失败:', error);
@@ -167,6 +175,7 @@ class NotificationController {
         );
       }
 
+      await NotificationService.invalidateUnreadCache([userId]);
       ResponseHandler.success(res, null, '全部标记成功');
     } catch (error) {
       logger.error('批量标记已读失败:', error);
@@ -190,6 +199,7 @@ class NotificationController {
         return ResponseHandler.notFound(res, '通知不存在');
       }
 
+      await NotificationService.invalidateUnreadCache([userId]);
       ResponseHandler.success(res, null, '删除成功');
     } catch (error) {
       logger.error('删除通知失败:', error);
@@ -216,6 +226,7 @@ class NotificationController {
         [...targetIds, userId]
       );
 
+      await NotificationService.invalidateUnreadCache([userId]);
       ResponseHandler.success(
         res,
         { deleted: result.affectedRows },

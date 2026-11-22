@@ -657,8 +657,8 @@ async function desensitizeDataForUser(data, user, action = 'view', existingPermi
   return desensitizeData(data, caps);
 }
 
-async function hasFinancePermission(user) {
-  return hasPricePermission(user, 'view');
+async function hasFinancePermission(user, existingPermissions = null) {
+  return hasPricePermission(user, 'view', existingPermissions);
 }
 
 module.exports = {

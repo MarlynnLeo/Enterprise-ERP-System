@@ -38,45 +38,38 @@ router.use(requirePriceMutationPermission('update'));
 // 采购申请路由
 router.get(
   '/requisitions',
-  authenticateToken,
   requirePermission('purchase:requisitions:view'),
   purchaseRequisitionController.getRequisitions
 );
 router.get(
   '/requisitions/production-status',
-  authenticateToken,
   requirePermission('purchase:requisitions:view'),
   purchaseRequisitionController.getProductionPlanRequisitionStatus
 );
 router.get(
   '/requisitions/:id',
-  authenticateToken,
   requirePermission('purchase:requisitions:view'),
   purchaseRequisitionController.getRequisition
 );
 router.post(
   '/requisitions',
-  authenticateToken,
   requirePermission('purchase:requisitions:create'),
   requirePriceMutationPermission('update'),
   purchaseRequisitionController.createRequisition
 );
 router.put(
   '/requisitions/:id',
-  authenticateToken,
   requirePermission('purchase:requisitions:update'),
   requirePriceMutationPermission('update'),
   purchaseRequisitionController.updateRequisition
 );
 router.delete(
   '/requisitions/:id',
-  authenticateToken,
   requirePermission('purchase:requisitions:delete'),
   purchaseRequisitionController.deleteRequisition
 );
 router.put(
   '/requisitions/:id/status',
-  authenticateToken,
   requirePermission('purchase:requisitions:update'),
   purchaseRequisitionController.updateRequisitionStatus
 );
@@ -84,81 +77,68 @@ router.put(
 // 采购订单路由
 router.get(
   '/orders',
-  authenticateToken,
   requirePermission('purchase:orders:view'),
   purchaseOrderController.getOrders
 );
 router.get(
   '/orders/latest-price',
-  authenticateToken,
   requirePermission(PURCHASE_COST_VIEW_PERMISSIONS),
   purchaseOrderController.getLatestPrice
 );
 router.post(
   '/orders/latest-prices',
-  authenticateToken,
   requirePermission(PURCHASE_COST_VIEW_PERMISSIONS),
   purchaseOrderController.getLatestPrices
 );
 router.put(
   '/orders/batch-status',
-  authenticateToken,
   requireOrderStatusPermission,
   purchaseOrderController.batchUpdateOrderStatus
 );
 router.get(
   '/orders/statistics',
-  authenticateToken,
   requirePermission(['purchase:orders:view', 'purchase:reports:view']),
   purchaseOrderController.getStatistics
 );
 router.get(
   '/orders/:id',
-  authenticateToken,
   requirePermission('purchase:orders:view'),
   purchaseOrderController.getOrder
 );
 router.post(
   '/orders',
-  authenticateToken,
   requirePermission('purchase:orders:create'),
   requirePriceMutationPermission('update'),
   purchaseOrderController.createOrder
 );
 router.put(
   '/orders/:id',
-  authenticateToken,
   requirePermission('purchase:orders:update'),
   requirePriceMutationPermission('update'),
   purchaseOrderController.updateOrder
 );
 router.delete(
   '/orders/:id',
-  authenticateToken,
   requirePermission('purchase:orders:delete'),
   purchaseOrderController.deleteOrder
 );
 router.put(
   '/orders/:id/status',
-  authenticateToken,
   requireOrderStatusPermission,
   purchaseOrderController.updateOrderStatus
 );
 router.put(
   '/orders/:id/items-received',
-  authenticateToken,
   requirePermission(['purchase:orders:pushdown', 'purchase:orders:update']),
   purchaseOrderController.updateOrderItemsReceived
 );
 router.post(
   '/orders/:id/receive-with-inspection',
-  authenticateToken,
   requirePermission(['purchase:orders:pushdown', 'purchase:orders:update']),
   purchaseOrderController.receiveWithIncomingInspection
 );
 router.get(
   '/orders-statistics',
-  authenticateToken,
   requirePermission(['purchase:orders:view', 'purchase:reports:view']),
   purchaseOrderController.getStatistics
 );
@@ -166,7 +146,6 @@ router.get(
 // 采购综合统计数据（用于数据概览）
 router.get(
   '/dashboard-statistics',
-  authenticateToken,
   requirePermission('purchase:reports:view'),
   purchaseOrderController.getPurchaseDashboardStats
 );
@@ -174,13 +153,11 @@ router.get(
 // 采购订单关联申请单路由
 router.get(
   '/order-requisitions',
-  authenticateToken,
   requirePermission('purchase:requisitions:view'),
   purchaseOrderController.getRequisitions
 );
 router.get(
   '/order-requisitions/:id',
-  authenticateToken,
   requirePermission('purchase:requisitions:view'),
   purchaseOrderController.getRequisition
 );
@@ -188,7 +165,6 @@ router.get(
 // 供应商路由
 router.get(
   '/suppliers',
-  authenticateToken,
   requirePermission('basedata:suppliers:view'),
   purchaseOrderController.getSuppliers
 );
@@ -196,51 +172,43 @@ router.get(
 // 采购入库路由
 router.get(
   '/receipts/history-items',
-  authenticateToken,
   requirePermission('purchase:receipts:view'),
   purchaseReceiptController.getPurchaseHistoryItems
 );
 router.get(
   '/receipts',
-  authenticateToken,
   requirePermission('purchase:receipts:view'),
   purchaseReceiptController.getReceipts
 );
 router.get(
   '/receipts/material/:materialId',
-  authenticateToken,
   requirePermission('purchase:receipts:view'),
   purchaseReceiptController.getMaterialPurchaseHistory
 );
 router.get(
   '/receipts/:id',
-  authenticateToken,
   requirePermission('purchase:receipts:view'),
   purchaseReceiptController.getReceipt
 );
 router.post(
   '/receipts',
-  authenticateToken,
   requirePermission('purchase:receipts:create'),
   requirePriceMutationPermission('update'),
   purchaseReceiptController.createReceipt
 );
 router.put(
   '/receipts/:id',
-  authenticateToken,
   requirePermission('purchase:receipts:update'),
   requirePriceMutationPermission('update'),
   purchaseReceiptController.updateReceipt
 );
 router.put(
   '/receipts/:id/status',
-  authenticateToken,
   requirePermission('purchase:receipts:update'),
   purchaseReceiptController.updateReceiptStatus
 );
 router.get(
   '/receipts-statistics',
-  authenticateToken,
   requirePermission(['purchase:receipts:view', 'purchase:reports:view']),
   purchaseReceiptController.getReceiptStats
 );
@@ -248,45 +216,38 @@ router.get(
 // 采购退货路由
 router.get(
   '/returns',
-  authenticateToken,
   requirePermission('purchase:returns:view'),
   purchaseReturnController.getReturns
 );
 router.get(
   '/returns/:id',
-  authenticateToken,
   requirePermission('purchase:returns:view'),
   purchaseReturnController.getReturn
 );
 router.post(
   '/returns',
-  authenticateToken,
   requirePermission('purchase:returns:create'),
   requirePriceMutationPermission('update'),
   purchaseReturnController.createReturn
 );
 router.put(
   '/returns/:id',
-  authenticateToken,
   requirePermission('purchase:returns:update'),
   requirePriceMutationPermission('update'),
   purchaseReturnController.updateReturn
 );
 router.delete(
   '/returns/:id',
-  authenticateToken,
   requirePermission('purchase:returns:delete'),
   purchaseReturnController.deleteReturn
 );
 router.put(
   '/returns/:id/status',
-  authenticateToken,
   requirePermission('purchase:returns:update'),
   purchaseReturnController.updateReturnStatus
 );
 router.get(
   '/returns-statistics',
-  authenticateToken,
   requirePermission(['purchase:returns:view', 'purchase:reports:view']),
   purchaseReturnController.getReturnStats
 );
@@ -294,7 +255,6 @@ router.get(
 // 采购统计数据
 router.get(
   '/statistics',
-  authenticateToken,
   requirePermission('purchase:reports:view'),
   purchaseOrderController.getStatistics
 );
@@ -302,13 +262,11 @@ router.get(
 // 委外加工路由
 router.get(
   '/outsourced-processings',
-  authenticateToken,
   requirePermission('purchase:processing:view'),
   outsourcedProcessingController.getProcessings
 );
 router.get(
   '/outsourced-processings/options/suppliers',
-  authenticateToken,
   requirePermission([
     'purchase:processing:view',
     'purchase:processing:create',
@@ -318,7 +276,6 @@ router.get(
 );
 router.get(
   '/outsourced-processings/options/materials',
-  authenticateToken,
   requirePermission([
     'purchase:processing:view',
     'purchase:processing:create',
@@ -328,33 +285,28 @@ router.get(
 );
 router.get(
   '/outsourced-processings/:id',
-  authenticateToken,
   requirePermission('purchase:processing:view'),
   outsourcedProcessingController.getProcessing
 );
 router.post(
   '/outsourced-processings',
-  authenticateToken,
   requirePermission('purchase:processing:create'),
   requirePriceMutationPermission('update'),
   outsourcedProcessingController.createProcessing
 );
 router.put(
   '/outsourced-processings/:id',
-  authenticateToken,
   requirePermission('purchase:processing:update'),
   requirePriceMutationPermission('update'),
   outsourcedProcessingController.updateProcessing
 );
 router.delete(
   '/outsourced-processings/:id',
-  authenticateToken,
   requirePermission('purchase:processing:delete'),
   outsourcedProcessingController.deleteProcessing
 );
 router.put(
   '/outsourced-processings/:id/status',
-  authenticateToken,
   requirePermission('purchase:processing:update'),
   outsourcedProcessingController.updateProcessingStatus
 );
@@ -362,13 +314,11 @@ router.put(
 // 委外入库路由
 router.get(
   '/outsourced-receipts',
-  authenticateToken,
   requirePermission('purchase:processing-receipts:view'),
   outsourcedProcessingController.getReceipts
 );
 router.get(
   '/outsourced-receipts/options/warehouses',
-  authenticateToken,
   requirePermission([
     'purchase:processing-receipts:view',
     'purchase:processing-receipts:create',
@@ -378,7 +328,6 @@ router.get(
 );
 router.get(
   '/outsourced-receipts/options/processings',
-  authenticateToken,
   requirePermission([
     'purchase:processing-receipts:view',
     'purchase:processing-receipts:create',
@@ -388,7 +337,6 @@ router.get(
 );
 router.get(
   '/outsourced-receipts/options/processings/:processingId',
-  authenticateToken,
   requirePermission([
     'purchase:processing-receipts:view',
     'purchase:processing-receipts:create',
@@ -398,40 +346,34 @@ router.get(
 );
 router.get(
   '/outsourced-receipts/:id',
-  authenticateToken,
   requirePermission('purchase:processing-receipts:view'),
   outsourcedProcessingController.getReceipt
 );
 router.post(
   '/outsourced-receipts',
-  authenticateToken,
   requirePermission('purchase:processing-receipts:create'),
   requirePriceMutationPermission('update'),
   outsourcedProcessingController.createReceipt
 );
 router.put(
   '/outsourced-receipts/:id',
-  authenticateToken,
   requirePermission('purchase:processing-receipts:edit'),
   requirePriceMutationPermission('update'),
   outsourcedProcessingController.updateReceipt
 );
 router.put(
   '/outsourced-receipts/:id/status',
-  authenticateToken,
   requirePermission('purchase:processing-receipts:edit'),
   outsourcedProcessingController.updateReceiptStatus
 );
 router.post(
   '/outsourced-receipts/:id/receive-with-inspection',
-  authenticateToken,
   requirePermission('purchase:processing-receipts:edit'),
   outsourcedProcessingController.receiveReceiptWithInspection
 );
 // 兼容前端/第三方集成使用“到货”语义的别名。
 router.post(
   '/outsourced-receipts/:id/arrive',
-  authenticateToken,
   requirePermission('purchase:processing-receipts:edit'),
   outsourcedProcessingController.receiveReceiptWithInspection
 );

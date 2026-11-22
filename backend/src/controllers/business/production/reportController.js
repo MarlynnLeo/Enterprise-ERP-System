@@ -27,6 +27,25 @@ const {
   assertTaskQualityReleased,
 } = require('../../../services/business/ProductionQualityHoldService');
 
+const appendReportTimeRangeConditions = (conditions, params, startDate, endDate) => {
+  if (startDate) {
+    conditions.push('pr.report_time >= ?');
+    params.push(String(startDate).trim());
+  }
+  if (endDate) {
+    const trimmedEnd = String(endDate).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmedEnd)) {
+      const [y, m, d] = trimmedEnd.split('-').map(Number);
+      const nextDay = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+      conditions.push('pr.report_time < ?');
+      params.push(nextDay);
+    } else {
+      conditions.push('pr.report_time <= ?');
+      params.push(trimmedEnd);
+    }
+  }
+};
+
 // Old clients may send report_quantity or one of the two defect aliases.
 // Normalize once so create/update persist the same balanced quantities.
 const normalizeReportQuantities = (data) => {
@@ -86,15 +105,7 @@ exports.getReportSummary = async (req, res) => {
     const conditions = [];
     const params = [];
 
-    if (startDate) {
-      conditions.push('DATE(pr.report_time) >= ?');
-      params.push(startDate);
-    }
-
-    if (endDate) {
-      conditions.push('DATE(pr.report_time) <= ?');
-      params.push(endDate);
-    }
+    appendReportTimeRangeConditions(conditions, params, startDate, endDate);
 
     if (taskId) {
       if (
@@ -184,15 +195,7 @@ exports.getReportDetail = async (req, res) => {
       params.push(...Array(5).fill(`%${search}%`));
     }
 
-    if (startDate) {
-      conditions.push('DATE(pr.report_time) >= ?');
-      params.push(startDate);
-    }
-
-    if (endDate) {
-      conditions.push('DATE(pr.report_time) <= ?');
-      params.push(endDate);
-    }
+    appendReportTimeRangeConditions(conditions, params, startDate, endDate);
 
     const scope = await ScopeGuard.applyListScope(req, 'production_task', {
       tableAlias: 'pt',
@@ -266,15 +269,7 @@ exports.exportReport = async (req, res) => {
       params.push(taskId);
     }
 
-    if (startDate) {
-      conditions.push('DATE(pr.report_time) >= ?');
-      params.push(startDate);
-    }
-
-    if (endDate) {
-      conditions.push('DATE(pr.report_time) <= ?');
-      params.push(endDate);
-    }
+    appendReportTimeRangeConditions(conditions, params, startDate, endDate);
 
     const scope = await ScopeGuard.applyListScope(req, 'production_task', {
       tableAlias: 'pt',
@@ -827,15 +822,7 @@ exports.getReportStatistics = async (req, res) => {
     const conditions = [];
     const params = [];
 
-    if (startDate) {
-      conditions.push('DATE(pr.report_time) >= ?');
-      params.push(startDate);
-    }
-
-    if (endDate) {
-      conditions.push('DATE(pr.report_time) <= ?');
-      params.push(endDate);
-    }
+    appendReportTimeRangeConditions(conditions, params, startDate, endDate);
 
     if (taskId) {
       if (
@@ -857,44 +844,42 @@ exports.getReportStatistics = async (req, res) => {
     const whereClause = `WHERE ${conditions.length ? conditions.join(' AND ') : '1 = 1'}${scope.where || ''}`;
     params.push(...(scope.params || []));
 
-    // 获取总报工数
-    const [totalResult] = await pool.query(
-      `SELECT COUNT(*) as total
-       FROM production_reports pr
-       JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-       ${scope.join || ''}
-       ${whereClause}`,
-      params
-    );
-
-    // 获取完成数量和合格数量
-    const [quantityResult] = await pool.query(
-      `
-      SELECT
-        COALESCE(SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.completed_quantity ELSE 0 END), 0) as total_completed,
-        COALESCE(SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.qualified_quantity ELSE 0 END), 0) as total_qualified,
-        COALESCE(SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.defective_quantity ELSE 0 END), 0) as total_defective,
-        COUNT(DISTINCT CASE WHEN ${ProductionReportQuantityService.reportingConflictCondition()} THEN pt.id END) as conflict_tasks,
-        COALESCE(SUM(pr.work_hours), 0) as total_work_hours
-      FROM production_reports pr
-      JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-      ${scope.join || ''}
-      ${whereClause}
-    `,
-      params
-    );
-
-    // 获取有报工记录的任务数量
-    const [taskResult] = await pool.query(
-      `
-      SELECT COUNT(DISTINCT pr.task_id) as task_count
-      FROM production_reports pr
-      JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-      ${scope.join || ''}
-      ${whereClause}
-    `,
-      params
-    );
+    // 并行执行报工统计的三组聚合查询
+    const [[totalResult], [quantityResult], [taskResult]] = await Promise.all([
+      pool.query(
+        `SELECT COUNT(*) as total
+         FROM production_reports pr
+         JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
+         ${scope.join || ''}
+         ${whereClause}`,
+        params
+      ),
+      pool.query(
+        `
+        SELECT
+          COALESCE(SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.completed_quantity ELSE 0 END), 0) as total_completed,
+          COALESCE(SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.qualified_quantity ELSE 0 END), 0) as total_qualified,
+          COALESCE(SUM(CASE WHEN ${ProductionReportQuantityService.outputCondition()} THEN pr.defective_quantity ELSE 0 END), 0) as total_defective,
+          COUNT(DISTINCT CASE WHEN ${ProductionReportQuantityService.reportingConflictCondition()} THEN pt.id END) as conflict_tasks,
+          COALESCE(SUM(pr.work_hours), 0) as total_work_hours
+        FROM production_reports pr
+        JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
+        ${scope.join || ''}
+        ${whereClause}
+      `,
+        params
+      ),
+      pool.query(
+        `
+        SELECT COUNT(DISTINCT pr.task_id) as task_count
+        FROM production_reports pr
+        JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
+        ${scope.join || ''}
+        ${whereClause}
+      `,
+        params
+      ),
+    ]);
 
     const totalCompleted = parseFloat(quantityResult[0].total_completed) || 0;
     const totalQualified = parseFloat(quantityResult[0].total_qualified) || 0;

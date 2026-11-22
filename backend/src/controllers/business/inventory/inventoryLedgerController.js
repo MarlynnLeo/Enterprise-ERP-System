@@ -117,16 +117,14 @@ const _getStockStatistics = async (req, res) => {
     const ledgerScope = '';
     const ledgerScopeNoAlias = '';
     const materialScope = '';
-    const connection = await db.pool.getConnection();
-    try {
-      // 并行执行四组查询：基础统计、金额总计、分类金额 Top5、仓库金额
-      const [statsResult, valueResult, categoryValueResult, locationValueResult] =
-        await Promise.all([
-          // 1. 原有基础数量统计
-          connection.execute(`
+    // 并行执行四组查询：基础统计、金额总计、分类金额 Top5、仓库金额（直接走连接池并发 + 实时余额表）
+    const [statsResult, valueResult, categoryValueResult, locationValueResult] =
+      await Promise.all([
+        // 1. 基础数量统计
+        db.pool.execute(`
           SELECT
             (SELECT COUNT(id) FROM materials m WHERE 1 = 1${materialScope}) as total_items,
-            (SELECT COUNT(DISTINCT location_id) FROM inventory_ledger WHERE 1 = 1${ledgerScopeNoAlias}) as total_locations,
+            (SELECT COUNT(DISTINCT location_id) FROM inventory_stock_balances WHERE batch_number <> '__LOCATION_LOCK__'${ledgerScopeNoAlias}) as total_locations,
             SUM(CASE WHEN max_qty < safety_stock OR max_qty IS NULL THEN 1 ELSE 0 END) as low_stock,
             SUM(CASE WHEN max_qty IS NULL OR max_qty <= 0 THEN 1 ELSE 0 END) as out_of_stock
           FROM (
@@ -134,40 +132,43 @@ const _getStockStatistics = async (req, res) => {
             FROM materials m
             LEFT JOIN (
               SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
-              FROM inventory_ledger il
+              FROM inventory_stock_balances il
               JOIN materials mat ON il.material_id = mat.id
-              WHERE (mat.location_id IS NULL OR il.location_id = mat.location_id)${ledgerScope}
+              WHERE il.batch_number <> '__LOCATION_LOCK__'
+                AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${ledgerScope}
               GROUP BY il.material_id, il.location_id
             ) s ON m.id = s.material_id
             WHERE 1 = 1${materialScope}
             GROUP BY m.id, m.safety_stock
           ) AS stock_summary
         `),
-          // 2. 库存总金额
-          connection.execute(`
+        // 2. 库存总金额
+        db.pool.execute(`
           SELECT
             COALESCE(SUM(current_stock.quantity * IFNULL(m.cost_price, 0)), 0) as totalValue
           FROM (
             SELECT il.material_id, SUM(il.quantity) as quantity
-            FROM inventory_ledger il
+            FROM inventory_stock_balances il
             JOIN materials mat ON il.material_id = mat.id
-            WHERE (mat.location_id IS NULL OR il.location_id = mat.location_id)${ledgerScope}
+            WHERE il.batch_number <> '__LOCATION_LOCK__'
+              AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${ledgerScope}
             GROUP BY il.material_id
             HAVING SUM(il.quantity) > 0
           ) current_stock
           LEFT JOIN materials m ON current_stock.material_id = m.id
         `),
-          // 3. 按分类汇总金额 Top 5
-          connection.execute(`
+        // 3. 按分类汇总金额 Top 5
+        db.pool.execute(`
           SELECT
             COALESCE(c.name, '未分类') as category_name,
             COALESCE(SUM(current_stock.quantity * IFNULL(m.cost_price, 0)), 0) as total_value,
             COUNT(DISTINCT current_stock.material_id) as item_count
           FROM (
             SELECT il.material_id, SUM(il.quantity) as quantity
-            FROM inventory_ledger il
+            FROM inventory_stock_balances il
             JOIN materials mat ON il.material_id = mat.id
-            WHERE (mat.location_id IS NULL OR il.location_id = mat.location_id)${ledgerScope}
+            WHERE il.batch_number <> '__LOCATION_LOCK__'
+              AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${ledgerScope}
             GROUP BY il.material_id
             HAVING SUM(il.quantity) > 0
           ) current_stock
@@ -177,16 +178,16 @@ const _getStockStatistics = async (req, res) => {
           ORDER BY total_value DESC
           LIMIT 5
         `),
-          // 4. 按仓库汇总金额
-          connection.execute(`
+        // 4. 按仓库汇总金额
+        db.pool.execute(`
           SELECT
             COALESCE(l.name, '未分配库位') as location_name,
             COALESCE(SUM(current_stock.quantity * IFNULL(m.cost_price, 0)), 0) as total_value,
             COUNT(DISTINCT current_stock.material_id) as item_count
           FROM (
             SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
-            FROM inventory_ledger il
-            WHERE 1 = 1${ledgerScope}
+            FROM inventory_stock_balances il
+            WHERE il.batch_number <> '__LOCATION_LOCK__'${ledgerScope}
             GROUP BY il.material_id, il.location_id
             HAVING SUM(il.quantity) > 0
           ) current_stock
@@ -195,31 +196,28 @@ const _getStockStatistics = async (req, res) => {
           GROUP BY current_stock.location_id, l.name
           ORDER BY total_value DESC
         `),
-        ]);
+      ]);
 
-      const statistics = {
-        totalItems: statsResult[0][0].total_items || 0,
-        totalLocations: statsResult[0][0].total_locations || 0,
-        lowStock: statsResult[0][0].low_stock || 0,
-        outOfStock: statsResult[0][0].out_of_stock || 0,
-        // 金额统计
-        totalValue: parseFloat(valueResult[0][0].totalValue) || 0,
-        totalValueByCategory: categoryValueResult[0].map((row) => ({
-          name: row.category_name,
-          value: parseFloat(row.total_value) || 0,
-          itemCount: parseInt(row.item_count) || 0,
-        })),
-        totalValueByLocation: locationValueResult[0].map((row) => ({
-          name: row.location_name,
-          value: parseFloat(row.total_value) || 0,
-          itemCount: parseInt(row.item_count) || 0,
-        })),
-      };
+    const statistics = {
+      totalItems: statsResult[0][0].total_items || 0,
+      totalLocations: statsResult[0][0].total_locations || 0,
+      lowStock: statsResult[0][0].low_stock || 0,
+      outOfStock: statsResult[0][0].out_of_stock || 0,
+      // 金额统计
+      totalValue: parseFloat(valueResult[0][0].totalValue) || 0,
+      totalValueByCategory: categoryValueResult[0].map((row) => ({
+        name: row.category_name,
+        value: parseFloat(row.total_value) || 0,
+        itemCount: parseInt(row.item_count) || 0,
+      })),
+      totalValueByLocation: locationValueResult[0].map((row) => ({
+        name: row.location_name,
+        value: parseFloat(row.total_value) || 0,
+        itemCount: parseInt(row.item_count) || 0,
+      })),
+    };
 
-      ResponseHandler.success(res, statistics, '获取库存统计成功');
-    } finally {
-      connection.release();
-    }
+    ResponseHandler.success(res, statistics, '获取库存统计成功');
   } catch (error) {
     logger.error('获取库存统计数据失败:', error);
     ResponseHandler.error(res, '获取库存统计数据失败', 'SERVER_ERROR', 500, error);
@@ -300,9 +298,7 @@ const getTransactionList = async (req, res) => {
     const params = [];
 
     if (startDate && endDate) {
-      conditions.push(
-        'COALESCE(inventory_ledger.transaction_date, DATE(inventory_ledger.created_at)) BETWEEN ? AND ?'
-      );
+      conditions.push('inventory_ledger.transaction_date BETWEEN ? AND ?');
       params.push(startDate, endDate);
     }
 
@@ -435,7 +431,7 @@ const getTransactionList = async (req, res) => {
     const statsParams = [];
 
     if (startDate && endDate) {
-      statsConditions.push('COALESCE(transaction_date, DATE(created_at)) BETWEEN ? AND ?');
+      statsConditions.push('transaction_date BETWEEN ? AND ?');
       statsParams.push(startDate, endDate);
     }
 
@@ -596,7 +592,7 @@ const getTransactionStats = async (req, res) => {
     const params = [];
 
     if (startDate && endDate) {
-      conditions.push('COALESCE(t.transaction_date, DATE(t.created_at)) BETWEEN ? AND ?');
+      conditions.push('t.transaction_date BETWEEN ? AND ?');
       params.push(startDate, endDate);
     }
 
@@ -635,12 +631,12 @@ const getTransactionStats = async (req, res) => {
     // 2. 交易金额统计（按月分组）
     const [amountStats] = await connection.query(
       `SELECT
-         DATE_FORMAT(COALESCE(t.transaction_date, DATE(t.created_at)), '%Y-%m') as month,
+         DATE_FORMAT(t.transaction_date, '%Y-%m') as month,
          COALESCE(SUM(ABS(COALESCE(t.quantity, 0)) * COALESCE(t.unit_cost, 0)), 0) as amount
        FROM inventory_ledger t
        LEFT JOIN materials m ON t.material_id = m.id
        ${whereClause}
-       GROUP BY DATE_FORMAT(COALESCE(t.transaction_date, DATE(t.created_at)), '%Y-%m')
+       GROUP BY DATE_FORMAT(t.transaction_date, '%Y-%m')
        ORDER BY month`,
       params
     );
@@ -665,13 +661,13 @@ const getTransactionStats = async (req, res) => {
     // 按日期查询各类型的交易数量 - 使用新的单表架构
     const [trendData] = await connection.query(
       `SELECT
-         COALESCE(t.transaction_date, DATE(t.created_at)) as date,
+         t.transaction_date as date,
          t.transaction_type,
          COUNT(*) as count
        FROM inventory_ledger t
        LEFT JOIN materials m ON t.material_id = m.id
        ${whereClause}
-       GROUP BY COALESCE(t.transaction_date, DATE(t.created_at)), t.transaction_type
+       GROUP BY t.transaction_date, t.transaction_type
        ORDER BY date`,
       params
     );
@@ -1057,9 +1053,7 @@ const exportTransactionReport = async (req, res) => {
     const params = [];
 
     if (startDate && endDate) {
-      conditions.push(
-        'COALESCE(inventory_ledger.transaction_date, DATE(inventory_ledger.created_at)) BETWEEN ? AND ?'
-      );
+      conditions.push('inventory_ledger.transaction_date BETWEEN ? AND ?');
       params.push(startDate, endDate);
     }
 
@@ -1117,7 +1111,7 @@ const exportTransactionReport = async (req, res) => {
        LEFT JOIN units ON inventory_ledger.unit_id = units.id
        LEFT JOIN users ON inventory_ledger.operator = users.username
        ${whereClause}
-       ORDER BY COALESCE(inventory_ledger.transaction_date, DATE(inventory_ledger.created_at)) ASC, inventory_ledger.id ASC
+       ORDER BY inventory_ledger.transaction_date ASC, inventory_ledger.id ASC
        LIMIT 10000`,
       params
     );
@@ -1690,9 +1684,9 @@ const calculatePeriodInventory = async (
         COALESCE(after_quantity * (SELECT COALESCE(cost_price, price, 0) FROM materials WHERE id = ?), 0) as value
        FROM inventory_ledger
        WHERE material_id = ?
-       AND COALESCE(transaction_date, DATE(created_at)) < ?
+       AND transaction_date < ?
        ${locationCondition}
-       ORDER BY COALESCE(transaction_date, DATE(created_at)) DESC, id DESC
+       ORDER BY transaction_date DESC, id DESC
        LIMIT 1`,
       [materialId, materialId, defaultStartDate, ...locationParams]
     );
@@ -1708,7 +1702,7 @@ const calculatePeriodInventory = async (
         COALESCE(SUM(CASE WHEN quantity > 0 THEN COALESCE(NULLIF(total_value, 0), quantity * COALESCE(NULLIF(unit_cost, 0), (SELECT COALESCE(cost_price, price, 0) FROM materials WHERE id = ?), 0)) ELSE 0 END), 0) as value
        FROM inventory_ledger
        WHERE material_id = ?
-       AND COALESCE(transaction_date, DATE(created_at)) >= ? AND COALESCE(transaction_date, DATE(created_at)) <= ?
+       AND transaction_date >= ? AND transaction_date <= ?
        AND transaction_type IN ('inbound', 'purchase_inbound', 'production_inbound', 'outsourced_inbound', 'in', '入库', '采购入库', '生产入库', '委外入库')
        ${locationCondition}`,
       [materialId, materialId, defaultStartDate, defaultEndDate, ...locationParams]
@@ -1724,7 +1718,7 @@ const calculatePeriodInventory = async (
         COALESCE(SUM(CASE WHEN quantity < 0 THEN COALESCE(NULLIF(total_value, 0), ABS(quantity) * COALESCE(NULLIF(unit_cost, 0), (SELECT COALESCE(cost_price, price, 0) FROM materials WHERE id = ?), 0)) ELSE 0 END), 0) as value
        FROM inventory_ledger
        WHERE material_id = ?
-       AND COALESCE(transaction_date, DATE(created_at)) >= ? AND COALESCE(transaction_date, DATE(created_at)) <= ?
+       AND transaction_date >= ? AND transaction_date <= ?
        AND transaction_type IN ('outbound', 'production_outbound', 'sales_outbound', 'outsourced_outbound', 'out', '出库', '生产出库', '销售出库', '委外出库')
        ${locationCondition}`,
       [materialId, materialId, defaultStartDate, defaultEndDate, ...locationParams]
@@ -1812,11 +1806,11 @@ const calculatePeriodInventoryBatch = async (
           il.material_id,
           COALESCE(il.after_quantity, 0) as quantity,
           COALESCE(il.after_quantity * COALESCE(m.cost_price, 0), 0) as value,
-          ROW_NUMBER() OVER (PARTITION BY il.material_id ORDER BY COALESCE(il.transaction_date, DATE(il.created_at)) DESC, il.id DESC) as row_num
+          ROW_NUMBER() OVER (PARTITION BY il.material_id ORDER BY il.transaction_date DESC, il.id DESC) as row_num
         FROM inventory_ledger il
         LEFT JOIN materials m ON il.material_id = m.id
         WHERE il.material_id IN (?)
-          AND COALESCE(il.transaction_date, DATE(il.created_at)) < ?
+          AND il.transaction_date < ?
           ${locationCondition}
       ) latest_stock
       WHERE row_num = 1
@@ -1843,8 +1837,8 @@ const calculatePeriodInventoryBatch = async (
       FROM inventory_ledger il
       LEFT JOIN materials m ON il.material_id = m.id
       WHERE il.material_id IN (?)
-        AND COALESCE(il.transaction_date, DATE(il.created_at)) >= ?
-        AND COALESCE(il.transaction_date, DATE(il.created_at)) <= ?
+        AND il.transaction_date >= ?
+        AND il.transaction_date <= ?
         ${locationCondition}
       GROUP BY il.material_id
     `,
@@ -1950,8 +1944,7 @@ const getInventoryLedger = async (req, res) => {
     }
 
     // 构建查询条件
-    let whereClause =
-      'WHERE COALESCE(t.transaction_date, DATE(t.created_at)) >= ? AND COALESCE(t.transaction_date, DATE(t.created_at)) <= ?';
+    let whereClause = 'WHERE t.transaction_date >= ? AND t.transaction_date <= ?';
     const params = [defaultStartDate, defaultEndDate];
 
     if (materialId) {
@@ -2056,7 +2049,7 @@ const getInventoryLedger = async (req, res) => {
       LEFT JOIN locations l ON t.location_id = l.id
       LEFT JOIN units u ON m.unit_id = u.id
       ${whereClause}
-      ORDER BY COALESCE(t.transaction_date, DATE(t.created_at)) DESC, t.id DESC, m.code
+      ORDER BY t.transaction_date DESC, t.id DESC, m.code
       LIMIT ${limit} OFFSET ${offset}
     `;
 
@@ -2134,12 +2127,12 @@ const getMaterialLedger = async (req, res) => {
     const queryParams = [materialId];
 
     if (startDate) {
-      whereClause += ' AND COALESCE(l.transaction_date, DATE(l.created_at)) >= ?';
+      whereClause += ' AND l.transaction_date >= ?';
       queryParams.push(startDate);
     }
 
     if (endDate) {
-      whereClause += ' AND COALESCE(l.transaction_date, DATE(l.created_at)) <= ?';
+      whereClause += ' AND l.transaction_date <= ?';
       queryParams.push(endDate);
     }
 
@@ -2181,7 +2174,7 @@ const getMaterialLedger = async (req, res) => {
       LEFT JOIN units u ON l.unit_id = u.id
       LEFT JOIN locations loc ON l.location_id = loc.id
       ${whereClause}
-      ORDER BY COALESCE(l.transaction_date, DATE(l.created_at)) DESC, l.id DESC
+      ORDER BY l.transaction_date DESC, l.id DESC
       LIMIT ${pagination.limit} OFFSET ${pagination.offset}
     `;
 
@@ -2263,12 +2256,12 @@ const getMovements = async (req, res) => {
     }
 
     if (startDate) {
-      whereClause += ' AND COALESCE(l.transaction_date, DATE(l.created_at)) >= ?';
+      whereClause += ' AND l.transaction_date >= ?';
       queryParams.push(startDate);
     }
 
     if (endDate) {
-      whereClause += ' AND COALESCE(l.transaction_date, DATE(l.created_at)) <= ?';
+      whereClause += ' AND l.transaction_date <= ?';
       queryParams.push(endDate);
     }
 
@@ -2304,7 +2297,7 @@ const getMovements = async (req, res) => {
       LEFT JOIN units u ON l.unit_id = u.id
       LEFT JOIN locations loc ON l.location_id = loc.id
       ${whereClause}
-      ORDER BY COALESCE(l.transaction_date, DATE(l.created_at)) DESC, l.id DESC
+      ORDER BY l.transaction_date DESC, l.id DESC
       LIMIT ${pagination.limit} OFFSET ${pagination.offset}
     `;
 

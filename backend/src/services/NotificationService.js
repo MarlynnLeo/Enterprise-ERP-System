@@ -1,6 +1,7 @@
 const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
 const NotificationRecipientService = require('./NotificationRecipientService');
+const appCache = require('../utils/appCache');
 
 function normalizeIdList(values) {
   const list = Array.isArray(values) ? values : values ? [values] : [];
@@ -30,6 +31,12 @@ function buildNotificationValue(userId, notification, sourceType, sourceId) {
 }
 
 class NotificationService {
+  static async invalidateUnreadCache(userIds) {
+    const ids = normalizeIdList(userIds);
+    if (!ids.length) return;
+    await Promise.all(ids.map((id) => appCache.del(`notifications:unread:${id}`)));
+  }
+
   static async getUserIdsByPermissions(permissionCodes, { includeAdmins = false } = {}) {
     return NotificationRecipientService.getUserIdsByPermissions(permissionCodes, { includeAdmins });
   }
@@ -120,6 +127,10 @@ class NotificationService {
          VALUES ?`,
         [values]
       );
+    }
+
+    if (values.length || existingIds.length) {
+      await this.invalidateUnreadCache(targetUserIds);
     }
 
     return {
@@ -227,6 +238,7 @@ class NotificationService {
          VALUES ?`,
         [values]
       );
+      await this.invalidateUnreadCache(normalizedJobs.flatMap((job) => job.userIds));
     }
 
     return { inserted: values.length, skipped: skipped + inactiveSkipped, updated: 0 };

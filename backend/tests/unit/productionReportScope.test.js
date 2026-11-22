@@ -40,8 +40,8 @@ test.each([
   expect(pool.query).toHaveBeenCalledTimes(count);
   for (const [sql, params] of pool.query.mock.calls) {
     expect(sql).toContain(scope.join);
-    expect(sql).toContain('DATE(pr.report_time) >= ? AND DATE(pr.report_time) <= ? AND report_scope.id = ?');
-    expect(params).toEqual(['2026-10-01', '2026-10-14', 25]);
+    expect(sql).toContain('pr.report_time >= ? AND pr.report_time < ? AND report_scope.id = ?');
+    expect(params).toEqual(['2026-10-01', '2026-10-15', 25]);
   }
 });
 

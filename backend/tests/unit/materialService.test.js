@@ -255,6 +255,30 @@ describe('materialService', () => {
     });
   });
 
+  describe('getMaterialOptions', () => {
+    test('应使用单表轻量查询并支持关键词检索与上限限制', async () => {
+      pool.query.mockResolvedValueOnce([
+        [{ id: 9, code: '1001', name: '微动开关', specs: 'KW-1', unit_id: 2, price: 3.5 }],
+      ]);
+
+      const options = await materialService.getMaterialOptions({
+        search: ' KW ',
+        status: 1,
+        limit: 500,
+      });
+
+      const [sql, params] = pool.query.mock.calls[0];
+      expect(sql).toContain('FROM materials m');
+      expect(sql).not.toContain('LEFT JOIN');
+      expect(sql).not.toContain('inventory_ledger');
+      expect(sql).toContain('LIMIT 100');
+      expect(params).toEqual([1, '%KW%', '%KW%', '%KW%', '%KW%']);
+      expect(options).toEqual([
+        { id: 9, code: '1001', name: '微动开关', specs: 'KW-1', unit_id: 2, price: 3.5 },
+      ]);
+    });
+  });
+
   describe('别名兼容', () => {
     test('getAll 应代理到 getAllMaterials', () => {
       expect(typeof materialService.getAll).toBe('function');

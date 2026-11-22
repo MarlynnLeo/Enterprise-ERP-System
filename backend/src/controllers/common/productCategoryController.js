@@ -8,6 +8,7 @@
 const { ResponseHandler } = require('../../utils/responseHandler');
 const { logger } = require('../../utils/logger');
 const { parsePagination } = require('../../utils/safePagination');
+const appCache = require('../../utils/appCache');
 
 const productCategoryModel = require('../../models/productCategory');
 
@@ -96,6 +97,7 @@ const productCategoryController = {
       }
 
       const newCategory = await productCategoryModel.createProductCategory(categoryData);
+      await appCache.del('options:product_categories:all');
 
       ResponseHandler.success(
         res,
@@ -145,6 +147,7 @@ const productCategoryController = {
       }
 
       const updatedCategory = await productCategoryModel.updateProductCategory(id, categoryData);
+      await appCache.del('options:product_categories:all');
 
       ResponseHandler.success(res, updatedCategory, '更新产品大类成功');
     } catch (error) {
@@ -179,6 +182,7 @@ const productCategoryController = {
       }
 
       await productCategoryModel.deleteProductCategory(id);
+      await appCache.del('options:product_categories:all');
 
       ResponseHandler.success(res, null, '删除产品大类成功');
     } catch (error) {
@@ -198,7 +202,11 @@ const productCategoryController = {
    */
   async getProductCategoryOptions(req, res) {
     try {
-      const options = await productCategoryModel.getProductCategoryOptions();
+      const options = await appCache.getOrSet(
+        'options:product_categories:all',
+        () => productCategoryModel.getProductCategoryOptions(),
+        300
+      );
 
       ResponseHandler.success(res, options, '获取产品大类选项成功');
     } catch (error) {

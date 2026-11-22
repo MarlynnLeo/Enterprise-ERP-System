@@ -212,9 +212,7 @@ module.exports = {
         params
       );
 
-      ResponseHandler.paginated(res, rows, countResult[0].total, page, pageSize, undefined, {
-        items: rows,
-      });
+      ResponseHandler.paginated(res, rows, countResult[0].total, page, pageSize);
     } catch (error) {
       logger.error('获取标准成本列表失败:', error);
       ResponseHandler.error(res, '获取标准成本列表失败', 'SERVER_ERROR', 500);

@@ -16,6 +16,7 @@
 const { logger } = require('../utils/logger');
 const { pool } = require('../config/db');
 const cacheService = require('./cache/CacheManager');
+const { getVerifiedAuthUser } = require('../utils/requestAuthContext');
 const { getProfile, permissionAllowed } = require('../authorization/roleAccessProfiles');
 const { isSuperAdminRole } = require('../authorization/superAdmin');
 
@@ -227,13 +228,25 @@ class PermissionService {
       // Bind cached grants to the committed authorization version. A concurrent
       // pre-revocation read may refill its old key, but cannot affect a new login,
       // even when Redis invalidation fails or another process uses memory cache.
-      const [[user]] = await pool.execute(
-        'SELECT status, token_version FROM users WHERE id = ? LIMIT 1',
-        [userId]
-      );
-      if (!user || Number(user.status) !== 1) return [];
-      const tokenVersion = Number(user.token_version ?? 0);
-      if (!Number.isSafeInteger(tokenVersion) || tokenVersion < 0) return [];
+      // When invoked inside an active authenticateToken request (non-forced),
+      // reuse the tokenVersion verified microseconds earlier to avoid double querying users.
+      const verifiedAuth = !forceRefresh ? getVerifiedAuthUser(userId) : null;
+      let tokenVersion;
+      if (
+        verifiedAuth &&
+        Number.isSafeInteger(verifiedAuth.tokenVersion) &&
+        verifiedAuth.tokenVersion >= 0
+      ) {
+        tokenVersion = verifiedAuth.tokenVersion;
+      } else {
+        const [[user]] = await pool.execute(
+          'SELECT status, token_version FROM users WHERE id = ? LIMIT 1',
+          [userId]
+        );
+        if (!user || Number(user.status) !== 1) return [];
+        tokenVersion = Number(user.token_version ?? 0);
+        if (!Number.isSafeInteger(tokenVersion) || tokenVersion < 0) return [];
+      }
       const cacheKey = `${this.CACHE_CONFIG.PREFIX.USER_PERMISSIONS}${userId}:v${tokenVersion}`;
 
       // 如果不是强制刷新，尝试从缓存获取
@@ -391,12 +404,17 @@ class PermissionService {
    */
   static async clearUserPermissionsCache(userId = null) {
     if (userId) {
+      const normalizedId = Number(userId);
       const cacheKey = `${this.CACHE_CONFIG.PREFIX.USER_PERMISSIONS}${userId}`;
       await cacheService.delete(cacheKey);
       await cacheService.deleteByPrefix(`${cacheKey}:`);
+      await cacheService.delete(`auth_user:${normalizedId}`);
+      await cacheService.deleteByPrefix(`user_menus:${normalizedId}:`);
       logger.info(`User permission cache cleared: userId=${userId}`);
     } else {
       const count = await cacheService.deleteByPrefix(this.CACHE_CONFIG.PREFIX.USER_PERMISSIONS);
+      await cacheService.deleteByPrefix('auth_user:');
+      await cacheService.deleteByPrefix('user_menus:');
       logger.info(`All user permission caches cleared: count=${count}`);
     }
   }

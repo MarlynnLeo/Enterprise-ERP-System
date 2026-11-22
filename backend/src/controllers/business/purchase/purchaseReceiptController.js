@@ -191,7 +191,7 @@ const getReceipts = async (req, res) => {
         })
       );
 
-      const hasPerm = await hasFinancePermission(req.user);
+      const hasPerm = await hasFinancePermission(req.user, req.userPermissions);
       const desensitizedReceipts = desensitizeData(receipts, hasPerm);
 
       return ResponseHandler.paginated(
@@ -202,7 +202,6 @@ const getReceipts = async (req, res) => {
         actualPageSize,
         undefined,
         {
-          items: desensitizedReceipts,
           statistics: desensitizeData(countResult[0], hasPerm),
         }
       );
@@ -353,7 +352,7 @@ const getReceipt = async (req, res) => {
         }
       }
 
-      const hasPerm = await hasFinancePermission(req.user);
+      const hasPerm = await hasFinancePermission(req.user, req.userPermissions);
       const desensitizedResponse = desensitizeData(response, hasPerm);
 
       // 直接返回响应对象，不再嵌套在data中
@@ -1997,7 +1996,7 @@ const getMaterialPurchaseHistory = async (req, res) => {
           ? dataResult.rows
           : [];
 
-      desensitizeData(dataRows, await hasFinancePermission(req.user));
+      desensitizeData(dataRows, await hasFinancePermission(req.user, req.userPermissions));
       // 返回结果
       return ResponseHandler.paginated(
         res,
@@ -2141,7 +2140,7 @@ const getPurchaseHistoryItems = async (req, res) => {
           ? dataResult.rows
           : [];
 
-      desensitizeData(dataRows, await hasFinancePermission(req.user));
+      desensitizeData(dataRows, await hasFinancePermission(req.user, req.userPermissions));
       return ResponseHandler.paginated(
         res,
         dataRows,

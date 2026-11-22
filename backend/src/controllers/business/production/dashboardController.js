@@ -11,12 +11,18 @@ const { pool } = require('../../../config/db');
 const { handleError } = require('./shared/errorHandler');
 const { PRODUCTION_STATUS_KEYS } = require('../../../constants/systemConstants');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const appCache = require('../../../utils/appCache');
 
 /**
  * 获取仪表盘统计数据
  */
 exports.getDashboardStatistics = async (req, res) => {
   try {
+    const cacheKey = `dashboard:prod_stats:${req.user?.id || 'anon'}:${appCache.getRequestDataYear(req)}:${req.query?.startDate || ''}:${req.query?.endDate || ''}`;
+    const cached = await appCache.get(cacheKey);
+    if (cached) {
+      return ResponseHandler.success(res, cached);
+    }
     const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
     const today = new Date().toISOString().split('T')[0];
     const planDateRange = buildDateRangeSql(
@@ -78,48 +84,58 @@ exports.getDashboardStatistics = async (req, res) => {
       [...taskScope.params, ...taskDateRange.params]
     );
 
-    // 工序完成统计 - 本月完成的工序数
-    const [processRows] = await pool.query(
-      `
-      SELECT
-        COUNT(*) as total,
-        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END) as completed
-      FROM production_processes pp
-      JOIN production_tasks pt ON pp.task_id = pt.id AND pt.deleted_at IS NULL
-      ${taskScope.join}
-      WHERE YEAR(pp.created_at) = YEAR(CURDATE()) AND MONTH(pp.created_at) = MONTH(CURDATE())${taskScope.where}
-    `,
-      taskScope.params
+    const nowDate = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const tomorrow = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate() + 1
     );
+    const tomorrowStr = `${tomorrow.getFullYear()}-${pad2(tomorrow.getMonth() + 1)}-${pad2(tomorrow.getDate())}`;
+    const monthStartStr = `${nowDate.getFullYear()}-${pad2(nowDate.getMonth() + 1)}-01`;
+    const nextMonthDate = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1);
+    const nextMonthStartStr = `${nextMonthDate.getFullYear()}-${pad2(nextMonthDate.getMonth() + 1)}-01`;
 
-    // 生产报工统计 - 总数和今日报工
-    const [reportRows] = await pool.query(
-      `
-      SELECT
-        COUNT(*) as total,
-        SUM(CASE WHEN DATE(pr.report_time) = ? THEN 1 ELSE 0 END) as today
-      FROM production_reports pr
-      JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-      ${taskScope.join}
-      WHERE 1 = 1${taskScope.where}${reportDateRange.sql}
-    `,
-      [today, ...taskScope.params, ...reportDateRange.params]
-    );
-
-    // 今日生产量（用于质量率计算）
-    const [productionRows] = await pool.query(
-      `
-      SELECT
-        COALESCE(SUM(pr.completed_quantity), 0) as total_quantity,
-        COALESCE(SUM(pr.qualified_quantity), 0) as qualified_quantity,
-        COALESCE(SUM(pr.defective_quantity), 0) as defective_quantity
-      FROM production_reports pr
-      JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-      ${taskScope.join}
-      WHERE DATE(pr.report_time) = ?${taskScope.where}
-    `,
-      [today, ...taskScope.params]
-    );
+    // 并行执行工序、报工与今日产量查询，且均使用左闭右开时间范围以命中索引
+    const [[processRows], [reportRows], [productionRows]] = await Promise.all([
+      pool.query(
+        `
+        SELECT
+          COUNT(*) as total,
+          SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END) as completed
+        FROM production_processes pp
+        JOIN production_tasks pt ON pp.task_id = pt.id AND pt.deleted_at IS NULL
+        ${taskScope.join}
+        WHERE pp.created_at >= ? AND pp.created_at < ?${taskScope.where}
+      `,
+        [monthStartStr, nextMonthStartStr, ...taskScope.params]
+      ),
+      pool.query(
+        `
+        SELECT
+          COUNT(*) as total,
+          SUM(CASE WHEN pr.report_time >= ? AND pr.report_time < ? THEN 1 ELSE 0 END) as today
+        FROM production_reports pr
+        JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
+        ${taskScope.join}
+        WHERE 1 = 1${taskScope.where}${reportDateRange.sql}
+      `,
+        [today, tomorrowStr, ...taskScope.params, ...reportDateRange.params]
+      ),
+      pool.query(
+        `
+        SELECT
+          COALESCE(SUM(pr.completed_quantity), 0) as total_quantity,
+          COALESCE(SUM(pr.qualified_quantity), 0) as qualified_quantity,
+          COALESCE(SUM(pr.defective_quantity), 0) as defective_quantity
+        FROM production_reports pr
+        JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
+        ${taskScope.join}
+        WHERE pr.report_time >= ? AND pr.report_time < ?${taskScope.where}
+      `,
+        [today, tomorrowStr, ...taskScope.params]
+      ),
+    ]);
 
     const plans = planRows[0] || { total: 0, completed: 0, in_progress: 0, pending: 0, draft: 0 };
     const tasks = taskRows[0] || { total: 0, completed: 0, in_progress: 0, pending: 0 };
@@ -142,7 +158,7 @@ exports.getDashboardStatistics = async (req, res) => {
         ? `${((processData.completed / processData.total) * 100).toFixed(1)}%`
         : '0%';
 
-    ResponseHandler.success(res, {
+    const payload = {
       plans: {
         total: parseInt(plans.total) || 0,
         pending: parseInt(plans.pending) || 0,
@@ -169,7 +185,9 @@ exports.getDashboardStatistics = async (req, res) => {
         quality_rate: qualityRate,
       },
       date: today,
-    });
+    };
+    await appCache.set(cacheKey, payload, 30);
+    ResponseHandler.success(res, payload);
   } catch (error) {
     logger.error('获取仪表盘统计数据失败:', error);
     handleError(res, error);
@@ -212,7 +230,9 @@ exports.getDashboardTrends = async (req, res) => {
       const toDateStr = (d) =>
         new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0, 10);
       const startStr = toDateStr(rangeStart);
-      const endStr = toDateStr(rangeEnd);
+      const nextEndStr = toDateStr(
+        new Date(rangeEnd.getFullYear(), rangeEnd.getMonth(), rangeEnd.getDate() + 1)
+      );
 
       const query = `
         SELECT
@@ -223,12 +243,12 @@ exports.getDashboardTrends = async (req, res) => {
         FROM production_reports pr
         JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
         ${taskScope.join}
-        WHERE DATE(pr.report_time) BETWEEN ? AND ?${taskScope.where}
+        WHERE pr.report_time >= ? AND pr.report_time < ?${taskScope.where}
         GROUP BY DATE(pr.report_time)
         ORDER BY date ASC
       `;
 
-      const [rows] = await pool.query(query, [startStr, endStr, ...taskScope.params]);
+      const [rows] = await pool.query(query, [startStr, nextEndStr, ...taskScope.params]);
 
       // 将结果映射为字典，便于补零
       const map = new Map();
@@ -270,6 +290,9 @@ exports.getDashboardTrends = async (req, res) => {
       const year = today.getFullYear();
       const month = today.getMonth();
       const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const monthStartStr = `${year}-${String(month + 1).padStart(2, '0')}-01`;
+      const nextMonth = new Date(year, month + 1, 1);
+      const nextMonthStartStr = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, '0')}-01`;
 
       logger.info('[生产趋势] 当前年月:', { year, month: month + 1, daysInMonth });
 
@@ -279,36 +302,37 @@ exports.getDashboardTrends = async (req, res) => {
         days.push(dateStr);
       }
 
-      // 统计当月每天的生产计划数量
-      const [planRows] = await pool.query(
-        `
-        SELECT DATE(pp.created_at) AS day, COALESCE(SUM(pp.quantity), 0) AS planned
-        FROM production_plans pp
-        ${planScope.join || ''}
-        WHERE pp.deleted_at IS NULL AND YEAR(pp.created_at) = ? AND MONTH(pp.created_at) = ?${planScope.where || ''}
-        GROUP BY DATE(pp.created_at)
-        ORDER BY day ASC
-      `,
-        [year, month + 1, ...(planScope.params || [])]
-      );
+      // 并行统计当月每天的生产计划数量与报工完成数量（左闭右开时间范围命中索引）
+      const [[planRows], [completedRows]] = await Promise.all([
+        pool.query(
+          `
+          SELECT DATE(pp.created_at) AS day, COALESCE(SUM(pp.quantity), 0) AS planned
+          FROM production_plans pp
+          ${planScope.join || ''}
+          WHERE pp.deleted_at IS NULL AND pp.created_at >= ? AND pp.created_at < ?${planScope.where || ''}
+          GROUP BY DATE(pp.created_at)
+          ORDER BY day ASC
+        `,
+          [monthStartStr, nextMonthStartStr, ...(planScope.params || [])]
+        ),
+        pool.query(
+          `
+          SELECT DATE(pr.report_time) AS day, COALESCE(SUM(pr.completed_quantity), 0) AS completed
+          FROM production_reports pr
+          JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
+          ${taskScope.join}
+          WHERE pr.report_time >= ? AND pr.report_time < ?${taskScope.where}
+          GROUP BY DATE(pr.report_time)
+          ORDER BY day ASC
+        `,
+          [monthStartStr, nextMonthStartStr, ...taskScope.params]
+        ),
+      ]);
 
-      logger.info('[生产趋势] 计划数据行数:', planRows.length);
-
-      // 统计当月每天的完成数量
-      const [completedRows] = await pool.query(
-        `
-        SELECT DATE(pr.report_time) AS day, COALESCE(SUM(pr.completed_quantity), 0) AS completed
-        FROM production_reports pr
-        JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-        ${taskScope.join}
-        WHERE YEAR(pr.report_time) = ? AND MONTH(pr.report_time) = ?${taskScope.where}
-        GROUP BY DATE(pr.report_time)
-        ORDER BY day ASC
-      `,
-        [year, month + 1, ...taskScope.params]
-      );
-
-      logger.info('[生产趋势] 完成数据行数:', completedRows.length);
+      logger.info('[生产趋势] 计划与完成数据行数:', {
+        planned: planRows.length,
+        completed: completedRows.length,
+      });
 
       const planMap = new Map(
         planRows.map((r) => {
@@ -340,32 +364,32 @@ exports.getDashboardTrends = async (req, res) => {
         months.push(label);
       }
 
-      // 统计生产计划（按创建时间，合计计划数量）
-      const [planRows] = await pool.query(
-        `
-        SELECT DATE_FORMAT(pp.created_at, '%Y-%m') AS month, COALESCE(SUM(pp.quantity), 0) AS planned
-        FROM production_plans pp
-        ${planScope.join || ''}
-        WHERE pp.deleted_at IS NULL AND pp.created_at >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH)${planScope.where || ''}
-        GROUP BY DATE_FORMAT(pp.created_at, '%Y-%m')
-        ORDER BY month ASC
-      `,
-        planScope.params || []
-      );
-
-      // 统计完成数量（报工）
-      const [completedRows] = await pool.query(
-        `
-        SELECT DATE_FORMAT(pr.report_time, '%Y-%m') AS month, COALESCE(SUM(pr.completed_quantity), 0) AS completed
-        FROM production_reports pr
-        JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
-        ${taskScope.join}
-        WHERE pr.report_time >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH)${taskScope.where}
-        GROUP BY DATE_FORMAT(pr.report_time, '%Y-%m')
-        ORDER BY month ASC
-      `,
-        taskScope.params
-      );
+      // 并行统计近12个月计划数量与完成数量
+      const [[planRows], [completedRows]] = await Promise.all([
+        pool.query(
+          `
+          SELECT DATE_FORMAT(pp.created_at, '%Y-%m') AS month, COALESCE(SUM(pp.quantity), 0) AS planned
+          FROM production_plans pp
+          ${planScope.join || ''}
+          WHERE pp.deleted_at IS NULL AND pp.created_at >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH)${planScope.where || ''}
+          GROUP BY DATE_FORMAT(pp.created_at, '%Y-%m')
+          ORDER BY month ASC
+        `,
+          planScope.params || []
+        ),
+        pool.query(
+          `
+          SELECT DATE_FORMAT(pr.report_time, '%Y-%m') AS month, COALESCE(SUM(pr.completed_quantity), 0) AS completed
+          FROM production_reports pr
+          JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
+          ${taskScope.join}
+          WHERE pr.report_time >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH)${taskScope.where}
+          GROUP BY DATE_FORMAT(pr.report_time, '%Y-%m')
+          ORDER BY month ASC
+        `,
+          taskScope.params
+        ),
+      ]);
 
       const planMap = new Map(planRows.map((r) => [r.month, Number(r.planned) || 0]));
       const completedMap = new Map(completedRows.map((r) => [r.month, Number(r.completed) || 0]));

@@ -262,21 +262,31 @@ module.exports = {
     if (!allowSelf) {
       candidateIds = candidateIds.filter((id) => !excludedSelfIds.has(id));
     }
-    const authorizedIds = [];
-    for (const candidateId of candidateIds) {
-      const [[access]] = await conn.query(
-        `SELECT 1 AS allowed
+    let authorizedIds = [];
+    if (candidateIds.length > 0) {
+      const [accessRows] = await conn.query(
+        `SELECT 1 AS allowed, u.id
            FROM users u
            LEFT JOIN user_roles ur ON ur.user_id = u.id
            LEFT JOIN roles r ON r.id = ur.role_id AND r.status = 1
            LEFT JOIN role_permissions rp ON rp.role_id = r.id
            LEFT JOIN permissions p ON p.id = rp.permission_id AND p.status = 1
-           WHERE u.id = ? AND u.status = 1
+           WHERE u.id IN (?) AND u.status = 1
              AND (r.is_super_admin = 1 OR p.code IN ('*', 'system:workflow:*', 'system:workflow:use'))
-           LIMIT 1`,
-        [candidateId]
+           GROUP BY u.id`,
+        [candidateIds]
       );
-      if (access) authorizedIds.push(candidateId);
+      if (accessRows.length > 0) {
+        const allowedSet = new Set();
+        for (const row of accessRows) {
+          if (row.id !== undefined && row.id !== null) {
+            allowedSet.add(Number(row.id));
+          } else if (row.allowed && candidateIds.length === 1) {
+            allowedSet.add(candidateIds[0]);
+          }
+        }
+        authorizedIds = candidateIds.filter((id) => allowedSet.has(id));
+      }
     }
     candidateIds = authorizedIds;
 
@@ -323,13 +333,26 @@ module.exports = {
 
     const mode = templateNode.multi_approve_type || 'any';
     await conn.query('DELETE FROM workflow_node_approvers WHERE instance_node_id = ?', [nodeId]);
-    for (let index = 0; index < candidateIds.length; index += 1) {
-      const status = mode === 'sequential' && index > 0 ? 'waiting' : 'pending';
+    if (candidateIds.length === 1) {
       await conn.query(
         `INSERT INTO workflow_node_approvers
            (instance_node_id, approver_id, sequence, status, assigned_at)
            VALUES (?, ?, ?, ?, NOW())`,
-        [nodeId, candidateIds[index], index + 1, status]
+        [nodeId, candidateIds[0], 1, 'pending']
+      );
+    } else {
+      const valueTuples = candidateIds.map(() => '(?, ?, ?, ?, NOW())').join(', ');
+      const insertParams = candidateIds.flatMap((approverId, index) => [
+        nodeId,
+        approverId,
+        index + 1,
+        mode === 'sequential' && index > 0 ? 'waiting' : 'pending',
+      ]);
+      await conn.query(
+        `INSERT INTO workflow_node_approvers
+           (instance_node_id, approver_id, sequence, status, assigned_at)
+           VALUES ${valueTuples}`,
+        insertParams
       );
     }
     await conn.query(

@@ -10,6 +10,7 @@ const { logger } = require('../../utils/logger');
 
 const models = require('../../models');
 const { Op } = require('sequelize');
+const appCache = require('../../utils/appCache');
 
 const VALID_PRIORITIES = new Set([1, 2, 3]);
 
@@ -312,66 +313,75 @@ exports.getDashboardSummary = async (req, res) => {
 
     const year = hasRequestedMonth ? requestedYear : now.getFullYear();
     const month = hasRequestedMonth ? requestedMonth : now.getMonth() + 1;
-    const monthStart = new Date(year, month - 1, 1);
-    const nextMonthStart = new Date(year, month, 1);
-    const listAttributes = [
-      'id',
-      'title',
-      'deadline',
-      'priority',
-      'completed',
-      'createdAt',
-      'updatedAt',
-      'creatorId',
-    ];
+    const summaryCacheKey = `todo_dashboard:${userId}:${year}-${month}`;
+    const summaryPayload = await appCache.getOrSet(
+      summaryCacheKey,
+      async () => {
+        const monthStart = new Date(year, month - 1, 1);
+        const nextMonthStart = new Date(year, month, 1);
+        const listAttributes = [
+          'id',
+          'title',
+          'deadline',
+          'priority',
+          'completed',
+          'createdAt',
+          'updatedAt',
+          'creatorId',
+        ];
 
-    const [pending, completed, pendingCount, completedCount, calendar] = await Promise.all([
-      models.Todo.findAll({
-        where: { userId, completed: false },
-        attributes: listAttributes,
-        include: getDashboardTodoIncludes(),
-        order: [
-          ['deadline', 'ASC'],
-          ['id', 'DESC'],
-        ],
-        limit: DASHBOARD_TODO_LIMIT,
-      }),
-      models.Todo.findAll({
-        where: { userId, completed: true },
-        attributes: listAttributes,
-        include: getDashboardTodoIncludes(),
-        order: [
-          ['updatedAt', 'DESC'],
-          ['id', 'DESC'],
-        ],
-        limit: DASHBOARD_TODO_LIMIT,
-      }),
-      models.Todo.count({ where: { userId, completed: false } }),
-      models.Todo.count({ where: { userId, completed: true } }),
-      models.Todo.findAll({
-        where: {
-          userId,
-          deadline: {
-            [Op.gte]: monthStart,
-            [Op.lt]: nextMonthStart,
+        const [pending, completed, pendingCount, completedCount, calendar] = await Promise.all([
+          models.Todo.findAll({
+            where: { userId, completed: false },
+            attributes: listAttributes,
+            include: getDashboardTodoIncludes(),
+            order: [
+              ['deadline', 'ASC'],
+              ['id', 'DESC'],
+            ],
+            limit: DASHBOARD_TODO_LIMIT,
+          }),
+          models.Todo.findAll({
+            where: { userId, completed: true },
+            attributes: listAttributes,
+            include: getDashboardTodoIncludes(),
+            order: [
+              ['updatedAt', 'DESC'],
+              ['id', 'DESC'],
+            ],
+            limit: DASHBOARD_TODO_LIMIT,
+          }),
+          models.Todo.count({ where: { userId, completed: false } }),
+          models.Todo.count({ where: { userId, completed: true } }),
+          models.Todo.findAll({
+            where: {
+              userId,
+              deadline: {
+                [Op.gte]: monthStart,
+                [Op.lt]: nextMonthStart,
+              },
+            },
+            attributes: ['id', 'deadline'],
+            order: [['deadline', 'ASC']],
+            raw: true,
+          }),
+        ]);
+
+        return {
+          pending,
+          completed,
+          counts: {
+            pending: Number(pendingCount) || 0,
+            completed: Number(completedCount) || 0,
           },
-        },
-        attributes: ['id', 'deadline'],
-        order: [['deadline', 'ASC']],
-        raw: true,
-      }),
-    ]);
-
-    return ResponseHandler.success(res, {
-      pending,
-      completed,
-      counts: {
-        pending: Number(pendingCount) || 0,
-        completed: Number(completedCount) || 0,
+          calendar,
+          calendarMonth: `${year}-${String(month).padStart(2, '0')}`,
+        };
       },
-      calendar,
-      calendarMonth: `${year}-${String(month).padStart(2, '0')}`,
-    });
+      30
+    );
+
+    return ResponseHandler.success(res, summaryPayload);
   } catch (error) {
     logger.error('获取首页待办摘要失败:', error);
     return ResponseHandler.error(res, '获取首页待办摘要失败', 'SERVER_ERROR', 500, error);
@@ -459,6 +469,8 @@ exports.createTodo = async (req, res) => {
 
       return findTodoWithRelations(todo.id, transaction);
     });
+
+    await appCache.deleteByPrefix(isShared ? 'todo_dashboard:' : `todo_dashboard:${userId}:`);
 
     return ResponseHandler.success(
       res,
@@ -575,6 +587,8 @@ exports.updateTodo = async (req, res) => {
       return ResponseHandler.error(res, '协同派生待办不能维护协同人员', 'VALIDATION_ERROR', 400);
     }
 
+    await appCache.deleteByPrefix(`todo_dashboard:`);
+
     return ResponseHandler.success(res, updatedTodo, '待办事项更新成功');
   } catch (error) {
     logger.error('更新待办事项失败:', error);
@@ -602,6 +616,7 @@ exports.deleteTodo = async (req, res) => {
 
     // 删除待办事项
     await todo.destroy();
+    await appCache.deleteByPrefix(`todo_dashboard:${userId}:`);
 
     return ResponseHandler.success(res, null, '待办事项删除成功');
   } catch (error) {
@@ -656,6 +671,8 @@ exports.toggleTodoStatus = async (req, res) => {
       ...updatedTodo.get({ plain: true }),
       dispatchedCount,
     };
+
+    await appCache.deleteByPrefix(dispatchedCount > 0 ? 'todo_dashboard:' : `todo_dashboard:${userId}:`);
 
     return ResponseHandler.success(
       res,

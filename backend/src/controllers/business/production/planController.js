@@ -172,14 +172,7 @@ exports.getProductionPlans = async (req, res) => {
     const scopedParams = [...params, ...(scopeClause.params || [])];
 
     // 查询总数
-    const countQuery = `SELECT COUNT(*) as total FROM production_plans pp
-      LEFT JOIN materials m ON pp.product_id = m.id
-      ${scopeClause.join || ''}
-      ${scopedWhereClause}`;
-    const [countResult] = await pool.query(countQuery, scopedParams);
-    const total = countResult[0].total;
-
-    // 查询各状态的统计数据（基于搜索条件）
+    // 查询各状态的统计数据（复用 COUNT(*) as total，消除冗余 countQuery，并与主分页查询并行执行）
     const statsQuery = `
       SELECT
         COUNT(*) as total,
@@ -196,7 +189,37 @@ exports.getProductionPlans = async (req, res) => {
       ${scopeClause.join || ''}
       ${scopedWhereClause}
     `;
-    const [statsResult] = await pool.query(statsQuery, scopedParams);
+
+    // 先按当前页 LIMIT/OFFSET 获取基础计划行，避免全表预聚合 production_tasks 和 inventory_ledger
+    const baseQuery = appendPaginationSQL(
+      `
+      SELECT
+        pp.id, pp.code, pp.name, pp.start_date, pp.end_date, pp.delivery_date,
+        pp.quantity, pp.pushed_quantity, pp.status, pp.remark, pp.created_at, pp.updated_at,
+        pp.product_id, pp.contract_code, pp.bom_id, pp.bom_version,
+        pp.department_id,
+        d.name as department_name,
+        m.name as productName,
+        m.code as product_code,
+        m.specs as specification,
+        u.name as unit
+      FROM production_plans pp
+      LEFT JOIN materials m ON pp.product_id = m.id
+      LEFT JOIN units u ON m.unit_id = u.id
+      LEFT JOIN departments d ON d.id = pp.department_id
+      ${scopeClause.join || ''}
+      ${scopedWhereClause}
+      ORDER BY pp.code DESC
+    `,
+      pagination.limit,
+      pagination.offset
+    );
+
+    const [[statsResult], [plans]] = await Promise.all([
+      pool.query(statsQuery, scopedParams),
+      pool.query(baseQuery, scopedParams),
+    ]);
+
     const statistics = statsResult[0] || {
       total: 0,
       draft: 0,
@@ -208,83 +231,85 @@ exports.getProductionPlans = async (req, res) => {
       completed: 0,
       cancelled: 0,
     };
+    const total = Number(statistics.total) || 0;
 
-    // 查询数据（添加库存状态检查）
-    // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
-    const query = appendPaginationSQL(
-      `
-      SELECT
-        pp.id, pp.code, pp.name, pp.start_date, pp.end_date, pp.delivery_date,
-        pp.quantity, pp.pushed_quantity, pp.status, pp.remark, pp.created_at, pp.updated_at,
-        pp.product_id, pp.contract_code, pp.bom_id, pp.bom_version,
-        pp.department_id,
-        d.name as department_name,
-        COALESCE(ts.completed_quantity, 0) as completed_quantity,
-        COALESCE(ts.task_quantity, 0) as task_quantity,
-        COALESCE(ts.task_count, 0) as task_count,
-        CASE
-          WHEN pp.quantity > 0 THEN LEAST(100, ROUND((COALESCE(ts.completed_quantity, 0) / pp.quantity) * 100))
-          WHEN pp.status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 100
-          ELSE 0
-        END as progress,
-        m.name as productName,
-        m.code as product_code,
-        m.specs as specification,
-        u.name as unit,
-        ms.material_stock_status
-      FROM production_plans pp
-      LEFT JOIN (
-        SELECT
-          plan_id,
-          SUM(CASE WHEN status <> '${PRODUCTION_STATUS_KEYS.CANCELLED}' THEN quantity ELSE 0 END) as task_quantity,
-          SUM(CASE WHEN status <> '${PRODUCTION_STATUS_KEYS.CANCELLED}' THEN completed_quantity ELSE 0 END) as completed_quantity,
-          SUM(CASE WHEN status <> '${PRODUCTION_STATUS_KEYS.CANCELLED}' THEN 1 ELSE 0 END) as task_count
-        FROM production_tasks
-        WHERE deleted_at IS NULL
-        GROUP BY plan_id
-      ) ts ON ts.plan_id = pp.id
-      LEFT JOIN materials m ON pp.product_id = m.id
-      LEFT JOIN units u ON m.unit_id = u.id
-      LEFT JOIN departments d ON d.id = pp.department_id
-      LEFT JOIN (
-        SELECT
-          ppm.plan_id,
-          CASE
-            WHEN COUNT(ppm.id) = 0 THEN 'unknown'
-            WHEN SUM(CASE WHEN ppm.required_quantity > COALESCE(inv.stock_qty, 0) THEN 1 ELSE 0 END) > 0 THEN 'shortage'
-            ELSE 'sufficient'
-          END as material_stock_status
-        FROM production_plan_materials ppm
-        LEFT JOIN (
-          SELECT il.material_id, SUM(il.quantity) as stock_qty
-          FROM inventory_ledger il
-          JOIN materials mat ON il.material_id = mat.id
-          WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
-          GROUP BY il.material_id
-        ) inv ON inv.material_id = ppm.material_id
-        GROUP BY ppm.plan_id
-      ) ms ON ms.plan_id = pp.id
-      ${scopeClause.join || ''}
-      ${scopedWhereClause}
-      ORDER BY pp.code DESC
-    `,
-      pagination.limit,
-      pagination.offset
-    );
+    // 仅对当前页命中的 planIds 批量聚合任务进度与齐套库存（基于 inventory_stock_balances）
+    const taskStatsMap = new Map();
+    const stockStatusMap = new Map();
+    if (plans.length > 0) {
+      const planIds = plans.map((plan) => plan.id);
+      const [[taskStatsRows], [materialStatusRows]] = await Promise.all([
+        pool.query(
+          `SELECT
+             plan_id,
+             SUM(CASE WHEN status <> '${PRODUCTION_STATUS_KEYS.CANCELLED}' THEN quantity ELSE 0 END) as task_quantity,
+             SUM(CASE WHEN status <> '${PRODUCTION_STATUS_KEYS.CANCELLED}' THEN completed_quantity ELSE 0 END) as completed_quantity,
+             SUM(CASE WHEN status <> '${PRODUCTION_STATUS_KEYS.CANCELLED}' THEN 1 ELSE 0 END) as task_count
+           FROM production_tasks
+           WHERE deleted_at IS NULL AND plan_id IN (?)
+           GROUP BY plan_id`,
+          [planIds]
+        ),
+        pool.query(
+          `SELECT
+             ppm.plan_id,
+             CASE
+               WHEN COUNT(ppm.id) = 0 THEN 'unknown'
+               WHEN SUM(CASE WHEN ppm.required_quantity > COALESCE(inv.stock_qty, 0) THEN 1 ELSE 0 END) > 0 THEN 'shortage'
+               ELSE 'sufficient'
+             END as material_stock_status
+           FROM production_plan_materials ppm
+           LEFT JOIN (
+             SELECT il.material_id, SUM(il.quantity) as stock_qty
+             FROM inventory_stock_balances il
+             JOIN materials mat ON il.material_id = mat.id
+             WHERE il.batch_number <> '__LOCATION_LOCK__'
+               AND (mat.location_id IS NULL OR il.location_id = mat.location_id)
+             GROUP BY il.material_id
+           ) inv ON inv.material_id = ppm.material_id
+           WHERE ppm.plan_id IN (?)
+           GROUP BY ppm.plan_id`,
+          [planIds]
+        ),
+      ]);
 
-    // LIMIT/OFFSET 使用参数化查询
-    const [plans] = await pool.query(query, scopedParams);
+      for (const row of taskStatsRows) {
+        taskStatsMap.set(Number(row.plan_id), row);
+      }
+      for (const row of materialStatusRows) {
+        stockStatusMap.set(Number(row.plan_id), row.material_stock_status);
+      }
+    }
 
     // 处理数据格式
-    const formattedPlans = plans.map((plan) => ({
-      ...plan,
-      productName: plan.productName || '未知产品',
-      productCode: plan.product_code || '',
-      specification: plan.specification || '',
-      unit: plan.unit || '',
-      departmentId: plan.department_id || null,
-      departmentName: plan.department_name || '',
-    }));
+    const formattedPlans = plans.map((plan) => {
+      const ts = taskStatsMap.get(Number(plan.id));
+      const completedQuantity = Number(ts?.completed_quantity) || 0;
+      const taskQuantity = Number(ts?.task_quantity) || 0;
+      const taskCount = Number(ts?.task_count) || 0;
+      const planQty = Number(plan.quantity) || 0;
+      let progress = 0;
+      if (planQty > 0) {
+        progress = Math.min(100, Math.round((completedQuantity / planQty) * 100));
+      } else if (plan.status === PRODUCTION_STATUS_KEYS.COMPLETED) {
+        progress = 100;
+      }
+
+      return {
+        ...plan,
+        completed_quantity: completedQuantity,
+        task_quantity: taskQuantity,
+        task_count: taskCount,
+        progress,
+        material_stock_status: stockStatusMap.get(Number(plan.id)) ?? null,
+        productName: plan.productName || '未知产品',
+        productCode: plan.product_code || '',
+        specification: plan.specification || '',
+        unit: plan.unit || '',
+        departmentId: plan.department_id || null,
+        departmentName: plan.department_name || '',
+      };
+    });
 
     ResponseHandler.paginated(
       res,
@@ -347,8 +372,9 @@ exports.getPlanMaterials = async (req, res) => {
             ppm.required_quantity,
             COALESCE(
               (SELECT SUM(il.quantity)
-               FROM inventory_ledger il
+               FROM inventory_stock_balances il
                WHERE il.material_id = m.id
+                 AND il.batch_number <> '__LOCATION_LOCK__'
                  AND (m.location_id IS NULL OR il.location_id = m.location_id)
               ),
               0

@@ -5,6 +5,7 @@
  * the permission graph change. Socket disconnection happens only after commit.
  */
 const { logger } = require('./logger');
+const cacheService = require('../services/cache/CacheManager');
 
 function normalizePositiveIds(values) {
   const source = Array.isArray(values) ? values : [values];
@@ -31,7 +32,10 @@ function revokeUserSockets(userId, reason = 'authorization_revoked') {
 
 function disconnectUserSessions(userIds, reason = 'authorization_revoked') {
   const normalizedUserIds = normalizePositiveIds(userIds);
-  for (const userId of normalizedUserIds) revokeUserSockets(userId, reason);
+  for (const userId of normalizedUserIds) {
+    revokeUserSockets(userId, reason);
+    Promise.resolve(cacheService.delete(`auth_user:${userId}`)).catch(() => {});
+  }
   return normalizedUserIds.length;
 }
 

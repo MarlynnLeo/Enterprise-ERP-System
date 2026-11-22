@@ -1,10 +1,24 @@
 const db = require('../../../config/db');
 const { logger } = require('../../../utils/logger');
 const { ResponseHandler } = require('../../../utils/responseHandler');
+const appCache = require('../../../utils/appCache');
 
 const getDashboardSummary = async (req, res) => {
   try {
+    const cacheKey = `dashboard:inv_summary:${appCache.getRequestDataYear(req)}`;
+    const cachedSummary = await appCache.get(cacheKey);
+    if (cachedSummary) {
+      return ResponseHandler.success(res, cachedSummary);
+    }
     const stockLedgerFilter = { sql: '', params: [] };
+
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const monthStart = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-01`;
+    const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const nextMonthStart = `${nextMonth.getFullYear()}-${pad2(nextMonth.getMonth() + 1)}-01`;
+    const twelveMonthsAgo = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+    const twelveMonthsAgoDate = `${twelveMonthsAgo.getFullYear()}-${pad2(twelveMonthsAgo.getMonth() + 1)}-${pad2(twelveMonthsAgo.getDate())}`;
 
     // 1. 获取基础统计数据(总库存种类和总金额)
     const stockQuery = `
@@ -13,43 +27,42 @@ const getDashboardSummary = async (req, res) => {
         COALESCE(SUM(current_stock.quantity * COALESCE(m.cost_price, 0)), 0) as totalValue
       FROM (
         SELECT il.material_id, SUM(il.quantity) as quantity
-        FROM inventory_ledger il
+        FROM inventory_stock_balances il
         JOIN materials mat ON il.material_id = mat.id
-        WHERE (mat.location_id IS NULL OR il.location_id = mat.location_id)${stockLedgerFilter.sql}
+        WHERE il.batch_number <> '__LOCATION_LOCK__'
+          AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${stockLedgerFilter.sql}
         GROUP BY il.material_id
         HAVING SUM(il.quantity) > 0
       ) current_stock
       LEFT JOIN materials m ON current_stock.material_id = m.id
     `;
-    const [stockRes] = await db.pool.execute(stockQuery, stockLedgerFilter.params);
-    const totalItems = stockRes[0]?.totalItems || 0;
-    const totalValue = stockRes[0]?.totalValue || 0;
 
-    // 2. 本月入库与出库单据数、物料数量（基于真实入库单与出库单表）
-    const [thisMonthInboundRes] = await db.pool.execute(`
+    // 2. 本月入库与出库单据数、物料数量（基于真实入库单与出库单表，可走日期索引）
+    const thisMonthInboundQuery = `
       SELECT
         COUNT(DISTINCT ii.id) as inbound_count,
         COALESCE(SUM(iii.quantity), 0) as inbound_items_qty
       FROM inventory_inbound ii
       LEFT JOIN inventory_inbound_items iii ON ii.id = iii.inbound_id
-      WHERE DATE_FORMAT(COALESCE(ii.inbound_date, ii.created_at), '%Y-%m') = DATE_FORMAT(NOW(), '%Y-%m')
+      WHERE (
+        (ii.inbound_date >= ? AND ii.inbound_date < ?)
+        OR (ii.inbound_date IS NULL AND ii.created_at >= ? AND ii.created_at < ?)
+      )
         AND (ii.status IS NULL OR ii.status != 'cancelled')
-    `);
+    `;
 
-    const [thisMonthOutboundRes] = await db.pool.execute(`
+    const thisMonthOutboundQuery = `
       SELECT
         COUNT(DISTINCT io.id) as outbound_count,
         COALESCE(SUM(ioi.quantity), 0) as outbound_items_qty
       FROM inventory_outbound io
       LEFT JOIN inventory_outbound_items ioi ON io.id = ioi.outbound_id
-      WHERE DATE_FORMAT(COALESCE(io.outbound_date, io.created_at), '%Y-%m') = DATE_FORMAT(NOW(), '%Y-%m')
+      WHERE (
+        (io.outbound_date >= ? AND io.outbound_date < ?)
+        OR (io.outbound_date IS NULL AND io.created_at >= ? AND io.created_at < ?)
+      )
         AND (io.status IS NULL OR io.status != 'cancelled')
-    `);
-
-    const inboundCount = Number(thisMonthInboundRes[0]?.inbound_count) || 0;
-    const inboundItemsQty = Number(thisMonthInboundRes[0]?.inbound_items_qty) || 0;
-    const outboundCount = Number(thisMonthOutboundRes[0]?.outbound_count) || 0;
-    const outboundItemsQty = Number(thisMonthOutboundRes[0]?.outbound_items_qty) || 0;
+    `;
 
     // 3. 物料分类分布
     const categoryQuery = `
@@ -61,30 +74,92 @@ const getDashboardSummary = async (req, res) => {
       GROUP BY category_name
       ORDER BY item_count DESC
     `;
-    const [categoryRes] = await db.pool.execute(categoryQuery);
 
     // 4. 最近12个月的出入库趋势（聚合 inventory_inbound 与 inventory_outbound）
-    const [inboundTrendRes] = await db.pool.execute(`
+    const inboundTrendQuery = `
       SELECT
         DATE_FORMAT(COALESCE(ii.inbound_date, ii.created_at), '%Y-%m') as month,
         COALESCE(SUM(iii.quantity), 0) as inbound_qty
       FROM inventory_inbound ii
       LEFT JOIN inventory_inbound_items iii ON ii.id = iii.inbound_id
-      WHERE COALESCE(ii.inbound_date, ii.created_at) >= DATE_SUB(NOW(), INTERVAL 12 MONTH)
+      WHERE (
+        ii.inbound_date >= ?
+        OR (ii.inbound_date IS NULL AND ii.created_at >= ?)
+      )
         AND (ii.status IS NULL OR ii.status != 'cancelled')
       GROUP BY month
-    `);
+    `;
 
-    const [outboundTrendRes] = await db.pool.execute(`
+    const outboundTrendQuery = `
       SELECT
         DATE_FORMAT(COALESCE(io.outbound_date, io.created_at), '%Y-%m') as month,
         COALESCE(SUM(ioi.quantity), 0) as outbound_qty
       FROM inventory_outbound io
       LEFT JOIN inventory_outbound_items ioi ON io.id = ioi.outbound_id
-      WHERE COALESCE(io.outbound_date, io.created_at) >= DATE_SUB(NOW(), INTERVAL 12 MONTH)
+      WHERE (
+        io.outbound_date >= ?
+        OR (io.outbound_date IS NULL AND io.created_at >= ?)
+      )
         AND (io.status IS NULL OR io.status != 'cancelled')
       GROUP BY month
-    `);
+    `;
+
+    // 5. 预警清单 (分页拉一些足够展示)
+    const alertQuery = `
+      SELECT
+        m.id,
+        m.code,
+        m.name,
+        m.specs as specification,
+        u.name as unit,
+        COALESCE(m.min_stock, 0) as safetyStock,
+        COALESCE(m.max_stock, 0) as maxStock,
+        COALESCE(s.quantity, 0) as quantity,
+        COALESCE(l.name, '未分配库位') as location
+      FROM materials m
+      LEFT JOIN units u ON m.unit_id = u.id
+      LEFT JOIN locations l ON m.location_id = l.id
+      LEFT JOIN (
+        SELECT il.material_id, SUM(il.quantity) as quantity
+        FROM inventory_stock_balances il
+        JOIN materials mat ON il.material_id = mat.id
+        WHERE il.batch_number <> '__LOCATION_LOCK__'
+          AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${stockLedgerFilter.sql}
+        GROUP BY il.material_id
+      ) s ON m.id = s.material_id
+      WHERE (COALESCE(s.quantity, 0) <= COALESCE(m.min_stock, 0) AND COALESCE(m.min_stock, 0) > 0)
+         OR (COALESCE(s.quantity, 0) >= COALESCE(m.max_stock, 0) AND COALESCE(m.max_stock, 0) > 0)
+         OR (COALESCE(s.quantity, 0) <= 0)
+      LIMIT 200
+    `;
+
+    const monthParams = [monthStart, nextMonthStart, monthStart, nextMonthStart];
+    const trendParams = [twelveMonthsAgoDate, twelveMonthsAgoDate];
+    const [
+      [stockRes],
+      [thisMonthInboundRes],
+      [thisMonthOutboundRes],
+      [categoryRes],
+      [inboundTrendRes],
+      [outboundTrendRes],
+      [alertRes],
+    ] = await Promise.all([
+      db.pool.execute(stockQuery, stockLedgerFilter.params),
+      db.pool.execute(thisMonthInboundQuery, monthParams),
+      db.pool.execute(thisMonthOutboundQuery, monthParams),
+      db.pool.execute(categoryQuery),
+      db.pool.execute(inboundTrendQuery, trendParams),
+      db.pool.execute(outboundTrendQuery, trendParams),
+      db.pool.execute(alertQuery, stockLedgerFilter.params),
+    ]);
+
+    const totalItems = stockRes[0]?.totalItems || 0;
+    const totalValue = stockRes[0]?.totalValue || 0;
+
+    const inboundCount = Number(thisMonthInboundRes[0]?.inbound_count) || 0;
+    const inboundItemsQty = Number(thisMonthInboundRes[0]?.inbound_items_qty) || 0;
+    const outboundCount = Number(thisMonthOutboundRes[0]?.outbound_count) || 0;
+    const outboundItemsQty = Number(thisMonthOutboundRes[0]?.outbound_items_qty) || 0;
 
     const trendMap = new Map();
     for (const row of inboundTrendRes) {
@@ -113,35 +188,6 @@ const getDashboardSummary = async (req, res) => {
         inboundQty: item.inbound_qty,
         outboundQty: item.outbound_qty,
       }));
-
-    // 5. 预警清单 (分页拉一些足够展示)
-    const alertQuery = `
-      SELECT
-        m.id,
-        m.code,
-        m.name,
-        m.specs as specification,
-        u.name as unit,
-        COALESCE(m.min_stock, 0) as safetyStock,
-        COALESCE(m.max_stock, 0) as maxStock,
-        COALESCE(s.quantity, 0) as quantity,
-        COALESCE(l.name, '未分配库位') as location
-      FROM materials m
-      LEFT JOIN units u ON m.unit_id = u.id
-      LEFT JOIN locations l ON m.location_id = l.id
-      LEFT JOIN (
-        SELECT il.material_id, SUM(il.quantity) as quantity
-        FROM inventory_ledger il
-        JOIN materials mat ON il.material_id = mat.id
-        WHERE (mat.location_id IS NULL OR il.location_id = mat.location_id)${stockLedgerFilter.sql}
-        GROUP BY il.material_id
-      ) s ON m.id = s.material_id
-      WHERE (COALESCE(s.quantity, 0) <= COALESCE(m.min_stock, 0) AND COALESCE(m.min_stock, 0) > 0)
-         OR (COALESCE(s.quantity, 0) >= COALESCE(m.max_stock, 0) AND COALESCE(m.max_stock, 0) > 0)
-         OR (COALESCE(s.quantity, 0) <= 0)
-      LIMIT 200
-    `;
-    const [alertRes] = await db.pool.execute(alertQuery, stockLedgerFilter.params);
 
     // 数据编排结构化
     const alertsList = alertRes.map((item) => {
@@ -189,6 +235,7 @@ const getDashboardSummary = async (req, res) => {
       alertItems: alertsList,
     };
 
+    await appCache.set(cacheKey, summaryData, 30);
     ResponseHandler.success(res, summaryData);
   } catch (error) {
     logger.error('获取库存看板汇总数据失败:', error);

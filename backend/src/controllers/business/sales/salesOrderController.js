@@ -323,8 +323,9 @@ exports.getSalesOrders = async (req, res) => {
           soi.remark,
           COALESCE((
             SELECT SUM(quantity)
-            FROM inventory_ledger
+            FROM inventory_stock_balances
             WHERE material_id = soi.material_id
+              AND batch_number <> '__LOCATION_LOCK__'
           ), 0) as stock_quantity
         FROM sales_order_items soi
         LEFT JOIN materials m ON soi.material_id = m.id
@@ -492,9 +493,9 @@ exports.getSalesOrder = async (req, res) => {
           soi.remark,
           COALESCE((
             SELECT SUM(quantity)
-            FROM inventory_ledger
+            FROM inventory_stock_balances
             WHERE material_id = soi.material_id
-            GROUP BY material_id
+              AND batch_number <> '__LOCATION_LOCK__'
           ), 0) as resolved_stock_quantity
         FROM sales_order_items soi
         LEFT JOIN materials m ON soi.material_id = m.id
@@ -647,12 +648,15 @@ exports.updateOrderStatus = async (req, res) => {
             : [[]];
         const materialInfoMap = new Map(allMaterialInfo.map((m) => [m.id, m]));
 
-        // 批量查出所有物料库存（消除 N+1）
+        // 批量查出所有物料库存（消除 N+1，使用实时余额表）
         const [allStockInfo] =
           materialIds.length > 0
             ? await connection.execute(
                 `SELECT material_id, COALESCE(SUM(quantity), 0) as current_quantity
-               FROM inventory_ledger WHERE material_id IN (${matPh}) GROUP BY material_id`,
+               FROM inventory_stock_balances
+               WHERE material_id IN (${matPh})
+                 AND batch_number <> '__LOCATION_LOCK__'
+               GROUP BY material_id`,
                 materialIds
               )
             : [[]];

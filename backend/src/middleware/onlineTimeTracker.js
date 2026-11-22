@@ -9,9 +9,19 @@ const { logger } = require('../utils/logger');
 
 class OnlineTimeTracker {
   constructor() {
-    this.excludePaths = ['/api/ping', '/api/health', '/ping', '/health', '/api/auth/refresh'];
+    this.excludePaths = [
+      '/api/ping',
+      '/api/health',
+      '/ping',
+      '/health',
+      '/api/auth/refresh',
+      '/api/system/notifications/unread-count',
+      '/system/notifications/unread-count',
+      '/api/notifications/unread-count',
+      '/notifications/unread-count',
+    ];
     this.lastRecordTime = new Map();
-    this.minInterval = 10000;
+    this.minInterval = 60000;
   }
 
   createMiddleware() {

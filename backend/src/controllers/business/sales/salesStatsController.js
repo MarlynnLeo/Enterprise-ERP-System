@@ -10,10 +10,16 @@ const { logger } = require('../../../utils/logger');
 
 const { SALES_STATUS_KEYS } = require('../../../constants/systemConstants');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const appCache = require('../../../utils/appCache');
 
 const { getConnection } = require('./salesShared');
 
 exports.getSalesStatistics = async (req, res) => {
+  const cacheKey = `dashboard:sales_stats:${req.user?.id || 'anon'}:${appCache.getRequestDataYear(req)}:${req.query?.startDate || ''}:${req.query?.endDate || ''}`;
+  const cached = await appCache.get(cacheKey);
+  if (cached) {
+    return ResponseHandler.success(res, cached);
+  }
   const connection = await getConnection();
   try {
     const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
@@ -61,7 +67,13 @@ exports.getSalesStatistics = async (req, res) => {
       [...orderScope.params, ...orderDateRange.params]
     );
 
-    // 2. 获取当月销售统计
+    // 2. 获取当月销售统计（左闭右开时间范围命中 idx_so_deleted_created_id 索引）
+    const statsNow = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const monthStartStr = `${statsNow.getFullYear()}-${pad2(statsNow.getMonth() + 1)}-01`;
+    const nextMonthDate = new Date(statsNow.getFullYear(), statsNow.getMonth() + 1, 1);
+    const nextMonthStartStr = `${nextMonthDate.getFullYear()}-${pad2(nextMonthDate.getMonth() + 1)}-01`;
+
     const [monthlyStats] = await connection.query(
       `
       SELECT
@@ -72,10 +84,11 @@ exports.getSalesStatistics = async (req, res) => {
       ${orderScope.join}
       WHERE so.deleted_at IS NULL
         AND (so.status IS NULL OR so.status != 'cancelled')
-        AND DATE_FORMAT(so.created_at, '%Y-%m') = DATE_FORMAT(NOW(), '%Y-%m')
+        AND so.created_at >= ?
+        AND so.created_at < ?
         ${orderScope.where}
     `,
-      orderScope.params
+      [monthStartStr, nextMonthStartStr, ...orderScope.params]
     );
 
     // 3. 获取销售退货统计（订单明细按 order_id + material_id 预聚合，消除多行同物料 JOIN 金额翻倍）
@@ -176,7 +189,7 @@ exports.getSalesStatistics = async (req, res) => {
       returns_count: returns.returns_count,
     });
 
-    return ResponseHandler.success(res, {
+    const payload = {
       // 订单统计
       total_orders: parseInt(stats.total_orders || 0),
       total_sales: parseFloat(stats.total_sales_amount || 0),
@@ -205,7 +218,9 @@ exports.getSalesStatistics = async (req, res) => {
         name: item.name || '未知产品',
         sales: parseFloat(item.sales || 0),
       })),
-    });
+    };
+    await appCache.set(cacheKey, payload, 30);
+    return ResponseHandler.success(res, payload);
   } catch (error) {
     logger.error('Error getting sales statistics:', error);
     ResponseHandler.error(res, 'Error getting sales statistics', 'SERVER_ERROR', 500, error);

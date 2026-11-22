@@ -4,6 +4,7 @@ const ExcelJS = require('exceljs');
 const { softDelete } = require('../utils/softDelete');
 const { paymentTerm, simpleInput, status: enabledStatus } = require('./masterDataInput');
 const masterDataCodeTransaction = require('./masterDataCodeTransaction');
+const appCache = require('../utils/appCache');
 
 const supplierService = {
   async getAllSuppliers(page = 1, pageSize = 10, filters = {}) {
@@ -91,7 +92,7 @@ const supplierService = {
           ? paymentTerm(data.payment_term_days)
           : 30;
 
-      return await masterDataCodeTransaction(
+      const created = await masterDataCodeTransaction(
         {
           table: 'suppliers',
           prefix: `GYS${year}${month}`,
@@ -122,6 +123,8 @@ const supplierService = {
           };
         }
       );
+      await appCache.deleteByPrefix('options:suppliers:');
+      return created;
     } catch (error) {
       logger.error('创建供应商失败:', error);
       throw error;
@@ -188,6 +191,7 @@ const supplierService = {
         'SELECT id, code, name, contact_person, contact_phone, email, address, status, payment_term_days, remark, created_at, updated_at, deleted_at FROM suppliers WHERE id = ? AND deleted_at IS NULL',
         [id]
       );
+      await appCache.deleteByPrefix('options:suppliers:');
       return updatedSupplier[0];
     } catch (error) {
       logger.error('更新供应商失败:', error);
@@ -249,6 +253,7 @@ const supplierService = {
       // 如果没有关联数据,执行删除
       // ✅ 软删除替代硬删除
       await softDelete(pool, 'suppliers', 'id', id);
+      await appCache.deleteByPrefix('options:suppliers:');
       return true;
     } catch (error) {
       logger.error('删除供应商失败:', error);
@@ -356,6 +361,9 @@ const supplierService = {
       }
 
       await connection.commit();
+      if (results.success.length > 0) {
+        await appCache.deleteByPrefix('options:suppliers:');
+      }
 
       return {
         success: true,

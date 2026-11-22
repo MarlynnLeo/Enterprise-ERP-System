@@ -10,6 +10,7 @@ const { ResponseHandler } = require('../../utils/responseHandler');
 const { logger } = require('../../utils/logger');
 const { mapKeysToSnake } = require('../../utils/fieldMap');
 const BusinessTypeService = require('../../services/BusinessTypeService');
+const appCache = require('../../utils/appCache');
 
 const normalizeStatus = (status) => {
   if (status === true || status === 1 || status === '1') return 1;
@@ -64,11 +65,18 @@ const getAllBusinessTypes = async (req, res) => {
 /** Active display rules consumed by authenticated business pages. */
 const getActiveBusinessTypeDictionary = async (req, res) => {
   try {
-    const [types] = await pool.execute(
-      `SELECT code, name, category, group_code, description, icon, color, tag_type, sort_order
-       FROM business_types
-       WHERE status = 1
-       ORDER BY group_code, category, sort_order, id`
+    const types = await appCache.getOrSet(
+      'dict:business_types:active',
+      async () => {
+        const [rows] = await pool.execute(
+          `SELECT code, name, category, group_code, description, icon, color, tag_type, sort_order
+           FROM business_types
+           WHERE status = 1
+           ORDER BY group_code, category, sort_order, id`
+        );
+        return rows;
+      },
+      300
     );
     ResponseHandler.success(res, types, '获取业务字典成功');
   } catch (error) {

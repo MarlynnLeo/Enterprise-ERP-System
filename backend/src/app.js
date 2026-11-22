@@ -17,6 +17,8 @@ const cookieParser = require('cookie-parser');
 const { ResponseHandler } = require('./utils/responseHandler');
 
 const app = express();
+// 动态 JSON 响应含毫秒 timestamp，关闭默认 weak ETag 哈希计算（uploads 静态资源保留独立 etag）
+app.set('etag', false);
 
 // ==================== 信任代理配置 ====================
 // Never trust an arbitrary number of proxy hops.  The deployment must list

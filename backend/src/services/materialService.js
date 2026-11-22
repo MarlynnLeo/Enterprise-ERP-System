@@ -1,8 +1,16 @@
 const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
+const appCache = require('../utils/appCache');
 const deleteMaterialRecord = require('./materialRecordDeletion');
 const materialCodeService = require('./materialCodeService');
 const { materialInput, invalid, status: enabledStatus } = require('./masterDataInput');
+
+const clearMaterialCaches = async () => {
+  await Promise.all([
+    appCache.deleteByPrefix('options:materials:'),
+    appCache.del('stats:materials'),
+  ]);
+};
 
 // 合法 SQL 标识符（列名）白名单校验，防止物料字段被用作列名注入
 const SAFE_COLUMN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -190,6 +198,54 @@ const materialService = {
     }
   },
 
+  async getMaterialOptions({ search = '', status = 1, limit = 50 } = {}) {
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 100);
+    const searchTerm = typeof search === 'string' ? search.trim() : '';
+    const parsedStatus =
+      status === '' || status === undefined || status === null ? null : parseInt(status, 10);
+    const statusKey = Number.isInteger(parsedStatus) ? String(parsedStatus) : 'all';
+    const cacheKey = `options:materials:${statusKey}:${safeLimit}:${searchTerm}`;
+
+    return appCache.getOrSet(
+      cacheKey,
+      async () => {
+        const whereConditions = ['m.deleted_at IS NULL'];
+        const params = [];
+
+        if (Number.isInteger(parsedStatus)) {
+          whereConditions.push('m.status = ?');
+          params.push(parsedStatus);
+        }
+
+        if (searchTerm) {
+          const keywordParam = `%${searchTerm}%`;
+          whereConditions.push(
+            '(m.name LIKE ? OR m.code LIKE ? OR m.specs LIKE ? OR m.drawing_no LIKE ?)'
+          );
+          params.push(keywordParam, keywordParam, keywordParam, keywordParam);
+        }
+
+        const sql = `
+        SELECT m.id, m.code, m.name, m.specs, m.unit_id, m.price
+        FROM materials m
+        WHERE ${whereConditions.join(' AND ')}
+        ORDER BY CASE WHEN m.code REGEXP '^[0-9]' THEN 0 ELSE 1 END, m.code ASC, m.id ASC
+        LIMIT ${safeLimit}
+      `;
+        const [rows] = await pool.query(sql, params);
+        return rows.map((m) => ({
+          id: m.id,
+          code: m.code,
+          name: m.name,
+          specs: m.specs,
+          unit_id: m.unit_id,
+          price: m.price,
+        }));
+      },
+      60
+    );
+  },
+
   async getMaterialById(id) {
     try {
       const sql = `
@@ -199,8 +255,10 @@ const materialService = {
           m.supplier_id, m.location_id, m.production_group_id, m.manager_id, m.location_detail,
           m.price, m.cost_price, m.safety_stock, m.min_stock, m.max_stock, m.tax_rate,
           m.status, m.remark, m.created_at, m.updated_at,
-          COALESCE((SELECT SUM(il.quantity) FROM inventory_ledger il
-            WHERE il.material_id = m.id AND (m.location_id IS NULL OR il.location_id = m.location_id)), 0) AS stock_quantity,
+          COALESCE((SELECT SUM(sb.quantity) FROM inventory_stock_balances sb
+            WHERE sb.material_id = m.id
+              AND sb.batch_number <> '__LOCATION_LOCK__'
+              AND (m.location_id IS NULL OR sb.location_id = m.location_id)), 0) AS stock_quantity,
           c.name as category_name,
           pc.name as product_category_name,
           u.name as unit_name,
@@ -262,6 +320,7 @@ const materialService = {
       const sql = `INSERT INTO materials (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`;
       const [result] = await connection.execute(sql, values);
 
+      await clearMaterialCaches();
       return { id: result.insertId, ...materialData };
     } catch (error) {
       logger.error('createMaterial error:', error);
@@ -306,6 +365,7 @@ const materialService = {
       const sql = `UPDATE materials SET ${keys.map((key) => `${key} = ?`).join(', ')} WHERE id = ? AND deleted_at IS NULL`;
       await pool.execute(sql, [...values, id]);
 
+      await clearMaterialCaches();
       return { id, ...materialData };
     } catch (error) {
       logger.error('updateMaterial error:', error);
@@ -431,6 +491,7 @@ const materialService = {
       }
 
       await connection.commit();
+      await clearMaterialCaches();
       return results;
     } catch (error) {
       await connection.rollback();
@@ -513,6 +574,9 @@ const materialService = {
         'UPDATE materials SET status = ? WHERE id = ? AND deleted_at IS NULL',
         [enabledStatus(status), id]
       );
+      if (result.affectedRows > 0) {
+        await clearMaterialCaches();
+      }
       return result.affectedRows > 0;
     } catch (error) {
       logger.error('updateStatus error:', error);

@@ -27,8 +27,10 @@ function requirePermission(permissions, mode = 'any') {
       // ✅ 修复: 不再基于JWT快速检查管理员
       // 所有用户都需要从数据库获取权限,由PermissionService统一判断
 
-      // 2. 获取用户权限（包含管理员检查）
-      const userPermissions = await PermissionService.getUserPermissions(req.user.id);
+      // 2. 获取用户权限（包含管理员检查；同请求已附加权限时直接复用）
+      const userPermissions = Array.isArray(req.userPermissions)
+        ? req.userPermissions
+        : await PermissionService.getUserPermissions(req.user.id);
 
       // 3. 检查权限（管理员会有 '*' 通配符，自动通过所有检查）
       const permArray = Array.isArray(permissions) ? permissions : [permissions];

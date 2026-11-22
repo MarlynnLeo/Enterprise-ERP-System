@@ -1,4 +1,5 @@
 const { pool } = require('../config/db');
+const appCache = require('../utils/appCache');
 const { softDelete } = require('../utils/softDelete');
 const { invalid } = require('./masterDataInput');
 const REFERENCES = [
@@ -35,6 +36,10 @@ module.exports = async function deleteMaterialRecord(id) {
       [id]
     );
     await connection.commit();
+    await Promise.all([
+      appCache.deleteByPrefix('options:materials:'),
+      appCache.del('stats:materials'),
+    ]);
     return true;
   } catch (error) {
     await connection.rollback();

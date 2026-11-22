@@ -19,6 +19,29 @@ const {
   isTransientDatabaseError,
   retryTransientDatabaseRead,
 } = require('../utils/databaseAvailability');
+const cacheService = require('../services/cache/CacheManager');
+const { runWithVerifiedAuth } = require('../utils/requestAuthContext');
+
+const AUTH_USER_CACHE_PREFIX = 'auth_user:';
+const AUTH_USER_CACHE_TTL_SEC = Math.max(
+  0,
+  Number.parseInt(process.env.AUTH_USER_CACHE_TTL_SEC || '5', 10) || 0
+);
+
+function shouldUseAuthUserCache() {
+  return (
+    AUTH_USER_CACHE_TTL_SEC > 0 &&
+    (process.env.NODE_ENV !== 'test' || process.env.ENABLE_AUTH_USER_CACHE_IN_TEST === 'true')
+  );
+}
+
+async function clearVerifiedUserCache(userId = null) {
+  if (userId) {
+    await cacheService.delete(`${AUTH_USER_CACHE_PREFIX}${Number(userId)}`);
+    return;
+  }
+  await cacheService.deleteByPrefix(AUTH_USER_CACHE_PREFIX);
+}
 
 // 生产环境强制关闭遗留 token（无 tokenVersion 一律拒绝）
 const allowLegacyAccessTokens =
@@ -45,27 +68,58 @@ async function loadVerifiedAccessUser(decoded) {
     throw createAuthError('认证令牌用户无效', 'INVALID_TOKEN', 401);
   }
 
-  const [users] = await retryTransientDatabaseRead(
-    () =>
-      pool.execute(
-        `SELECT id, username, real_name, status, token_version,
-                 force_password_change, password_changed_at, password_expires_at
-         FROM users
-         WHERE id = ?
-         LIMIT 1`,
-        [userId]
-      ),
-    {
-      onRetry: (error, attempt, delayMs) => {
-        logger.warn('Authenticated user lookup will retry after a transient database error', {
-          attempt,
-          delayMs,
-          code: error.code,
-        });
-      },
+  const cacheKey = `${AUTH_USER_CACHE_PREFIX}${userId}`;
+  let user = null;
+  if (shouldUseAuthUserCache()) {
+    const cached = await cacheService.get(cacheKey);
+    // If the incoming token has a higher tokenVersion (fresh login), bypass cached stale version
+    if (
+      cached &&
+      !(
+        decoded.tokenVersion !== undefined &&
+        Number(decoded.tokenVersion) > Number(cached.token_version || 0)
+      )
+    ) {
+      user = cached;
     }
-  );
-  const user = users[0];
+  }
+
+  if (!user) {
+    const [users] = await retryTransientDatabaseRead(
+      () =>
+        pool.execute(
+          `SELECT id, username, real_name, status, token_version,
+                   force_password_change, password_changed_at, password_expires_at
+           FROM users
+           WHERE id = ?
+           LIMIT 1`,
+          [userId]
+        ),
+      {
+        onRetry: (error, attempt, delayMs) => {
+          logger.warn('Authenticated user lookup will retry after a transient database error', {
+            attempt,
+            delayMs,
+            code: error.code,
+          });
+        },
+      }
+    );
+    user = users[0] || null;
+    if (user && shouldUseAuthUserCache()) {
+      await cacheService.set(
+        cacheKey,
+        {
+          id: user.id,
+          username: user.username,
+          real_name: user.real_name,
+          status: user.status,
+          token_version: user.token_version,
+        },
+        AUTH_USER_CACHE_TTL_SEC
+      );
+    }
+  }
 
   if (!user) {
     throw createAuthError('用户不存在或已被删除', 'USER_NOT_FOUND', 401);
@@ -104,6 +158,9 @@ function enforcePasswordLifecycle(_req, _user) {
  * 认证中间件 - 支持Cookie和Authorization Header
  */
 const authenticateToken = async (req, res, next) => {
+  if (req._authVerified && req.user) {
+    return next();
+  }
   try {
     let token = null;
 
@@ -131,7 +188,8 @@ const authenticateToken = async (req, res, next) => {
     req.user = await loadVerifiedAccessUser(decoded);
     const lifecycleError = enforcePasswordLifecycle(req, req.user);
     if (lifecycleError) throw lifecycleError;
-    next();
+    req._authVerified = true;
+    return runWithVerifiedAuth(req.user, () => next());
   } catch (error) {
     logger.warn('Token验证失败:', { error: error.message, path: req.path });
 
@@ -295,4 +353,5 @@ module.exports = {
   authenticateToken,
   optionalAuth,
   authenticateRefreshToken,
+  clearVerifiedUserCache,
 };

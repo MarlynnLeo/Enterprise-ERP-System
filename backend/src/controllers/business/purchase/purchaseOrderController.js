@@ -201,25 +201,6 @@ const getOrders = async (req, res) => {
     // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
     const actualPageSize = pagination.limit;
     const actualOffset = pagination.offset;
-    const [statisticsRows] = await pool.query(
-      deadlineQuery.extended
-        ? purchaseOrderDeadlineStatisticsSql(query, deadlineQuery)
-        : `SELECT COUNT(*) AS total,
-        COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total_amount ELSE 0 END), 0) AS totalAmount,
-        COALESCE(SUM(o.status = 'pending'), 0) AS pendingCount,
-        COALESCE(SUM(o.status = 'approved'), 0) AS approvedCount,
-        COALESCE(SUM(o.status = 'completed'), 0) AS completedCount
-       ${query}`,
-      queryParams
-    );
-    const statistics = Object.fromEntries(
-      Object.entries(statisticsRows[0]).map(([key, value]) => [key, Number(value)])
-    );
-    const overdueSummary = deadlineQuery.extended
-      ? purchaseOrderOverdueSummary(statistics, deadlineQuery)
-      : null;
-    if (overdueSummary)
-      statistics.unknownFulfillmentOverdueCount = overdueSummary.unknownFulfillmentOverdueCount;
     const filteredQuery = deadlineQuery.overdue ? `${query} AND ${OVERDUE_ORDER_SQL}` : query;
     const columns = deadlineQuery.summary
       ? purchaseOrderSummaryColumnsSql()
@@ -229,11 +210,33 @@ const getOrders = async (req, res) => {
     const orderBy = deadlineQuery.overdue
       ? `${EFFECTIVE_DELIVERY_DATE_SQL} ASC, o.id DESC`
       : 'o.created_at DESC, o.id DESC';
-    const [rows] = await pool.query(
-      `SELECT ${columns} ${filteredQuery}
-       ORDER BY ${orderBy} LIMIT ${actualPageSize} OFFSET ${actualOffset}`,
-      queryParams
+
+    const [[statisticsRows], [rows]] = await Promise.all([
+      pool.query(
+        deadlineQuery.extended
+          ? purchaseOrderDeadlineStatisticsSql(query, deadlineQuery)
+          : `SELECT COUNT(*) AS total,
+          COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total_amount ELSE 0 END), 0) AS totalAmount,
+          COALESCE(SUM(o.status = 'pending'), 0) AS pendingCount,
+          COALESCE(SUM(o.status = 'approved'), 0) AS approvedCount,
+          COALESCE(SUM(o.status = 'completed'), 0) AS completedCount
+         ${query}`,
+        queryParams
+      ),
+      pool.query(
+        `SELECT ${columns} ${filteredQuery}
+         ORDER BY ${orderBy} LIMIT ${actualPageSize} OFFSET ${actualOffset}`,
+        queryParams
+      ),
+    ]);
+    const statistics = Object.fromEntries(
+      Object.entries(statisticsRows[0]).map(([key, value]) => [key, Number(value)])
     );
+    const overdueSummary = deadlineQuery.extended
+      ? purchaseOrderOverdueSummary(statistics, deadlineQuery)
+      : null;
+    if (overdueSummary)
+      statistics.unknownFulfillmentOverdueCount = overdueSummary.unknownFulfillmentOverdueCount;
 
     const items = [];
     if (!deadlineQuery.summary && rows.length > 0) {
@@ -1391,15 +1394,10 @@ const getRequisitions = async (req, res) => {
         WHERE ri.requisition_id IN (?)
         ORDER BY ri.id
       `;
-      const [itemRows] = await pool.query(itemsQuery, [requisitionIds]);
-      itemRows.forEach((item) => {
-        const grouped = itemsByRequisition.get(item.requisition_id) || [];
-        grouped.push(item);
-        itemsByRequisition.set(item.requisition_id, grouped);
-      });
-
-      // 获取已订购数量统计（按申请单+物料汇总后逐行扣减，避免重复物料行被全部误标为已下单）
-      const orderedQuery = `
+      const [[itemRows], [orderedRows]] = await Promise.all([
+        pool.query(itemsQuery, [requisitionIds]),
+        pool.query(
+          `
         SELECT po.requisition_id, poi.material_id, poi.material_code, SUM(poi.quantity) as ordered_qty
         FROM purchase_order_items poi
         JOIN purchase_orders po ON poi.order_id = po.id
@@ -1408,8 +1406,17 @@ const getRequisitions = async (req, res) => {
         AND po.deleted_at IS NULL
         AND po.status <> 'cancelled'
         GROUP BY po.requisition_id, poi.material_id, poi.material_code
-      `;
-      const [orderedRows] = await pool.query(orderedQuery, [requisitionIds]);
+      `,
+          [requisitionIds]
+        ),
+      ]);
+      itemRows.forEach((item) => {
+        const grouped = itemsByRequisition.get(item.requisition_id) || [];
+        grouped.push(item);
+        itemsByRequisition.set(item.requisition_id, grouped);
+      });
+
+      // 获取已订购数量统计（按申请单+物料汇总后逐行扣减，避免重复物料行被全部误标为已下单）
       const orderedRowsByReq = new Map();
       orderedRows.forEach((row) => {
         const list = orderedRowsByReq.get(row.requisition_id) || [];

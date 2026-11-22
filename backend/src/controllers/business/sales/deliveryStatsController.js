@@ -10,7 +10,7 @@ const { logger } = require('../../../utils/logger');
 const { parsePagination } = require('../../../utils/safePagination');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
 
-const { getConnection } = require('../../../config/db');
+const { getConnection, pool } = require('../../../config/db');
 
 // 按 (order_id, material_id) 精确汇总已发货数量：
 // 1. 不与未聚合的 sales_order_items 内连接，消除同订单同物料多行明细造成的 JOIN 翻倍；
@@ -55,8 +55,6 @@ const SHIPPED_SUMMARY_SUBQUERY = `
  * @description 查询销售订单中产品的发货状态，包括已发货和未发货的产品明细
  */
 exports.getDeliveryStats = async (req, res) => {
-  let connection;
-
   try {
     const {
       page = 1,
@@ -70,8 +68,6 @@ exports.getDeliveryStats = async (req, res) => {
     } = req.query;
 
     const pagination = parsePagination(page, pageSize, { defaultPageSize: 20, maxPageSize: 100 });
-
-    connection = await getConnection();
 
     const scopeClause = await ScopeGuard.applyListScope(req, 'sales_order', {
       tableAlias: 'so',
@@ -177,9 +173,10 @@ exports.getDeliveryStats = async (req, res) => {
         SELECT
           il.material_id,
           SUM(il.quantity) as quantity
-        FROM inventory_ledger il
+        FROM inventory_stock_balances il
         JOIN materials mat ON il.material_id = mat.id
-        WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
+        WHERE il.batch_number <> '__LOCATION_LOCK__'
+          AND (mat.location_id IS NULL OR il.location_id = mat.location_id)
         GROUP BY il.material_id
       ) inv ON m.id = inv.material_id
       LEFT JOIN (
@@ -211,17 +208,29 @@ exports.getDeliveryStats = async (req, res) => {
       statusFilter = ' HAVING delivery_status = "partial"';
     }
 
-    // 计算总数
-    const countQuery = `
+    // 计算总数、分页明细与状态统计并行执行（走 pool 并发连接，并在无 status 筛选时跳过 countQuery 里的重聚合 JOIN）
+    const lightweightCountSql = `
+      SELECT COUNT(*) as total
+      FROM sales_orders so
+      INNER JOIN customers c ON so.customer_id = c.id
+      INNER JOIN (
+        SELECT order_id, material_id
+        FROM sales_order_items
+        GROUP BY order_id, material_id
+      ) soi ON so.id = soi.order_id
+      INNER JOIN materials m ON soi.material_id = m.id
+      ${scopeClause.join}
+      WHERE 1=1 ${whereClause}
+    `;
+    const countQuery = statusFilter
+      ? `
       SELECT COUNT(*) as total
       FROM (
         ${mainQuery}
         ${statusFilter}
       ) as count_table
-    `;
-
-    const [countResult] = await connection.query(countQuery, params);
-    const total = countResult[0].total;
+    `
+      : lightweightCountSql;
 
     // 分页查询
     const dataQuery = `
@@ -231,21 +240,42 @@ exports.getDeliveryStats = async (req, res) => {
       LIMIT ${pagination.limit} OFFSET ${pagination.offset}
     `;
 
-    // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
-    const [results] = await connection.query(dataQuery, params);
-
-    // 统计各状态数量
+    // 统计各状态数量（仅依赖 shipped_summary，不需要关联 inv 与 pending_outbound）
     const statsQuery = `
       SELECT
         delivery_status,
         COUNT(*) as count
       FROM (
-        ${mainQuery.replace(whereClause, whereClause.replace(' AND so.status', ' AND so.status'))}
+        SELECT
+          CASE
+            WHEN COALESCE(shipped_summary.shipped_quantity, 0) = 0 THEN 'unshipped'
+            WHEN COALESCE(shipped_summary.shipped_quantity, 0) >= soi.ordered_quantity THEN 'shipped'
+            ELSE 'partial'
+          END as delivery_status
+        FROM sales_orders so
+        INNER JOIN customers c ON so.customer_id = c.id
+        INNER JOIN (
+          SELECT order_id, material_id, SUM(quantity) as ordered_quantity
+          FROM sales_order_items
+          GROUP BY order_id, material_id
+        ) soi ON so.id = soi.order_id
+        INNER JOIN materials m ON soi.material_id = m.id
+        LEFT JOIN (
+          ${SHIPPED_SUMMARY_SUBQUERY}
+        ) shipped_summary ON soi.order_id = shipped_summary.order_id
+          AND soi.material_id = shipped_summary.material_id
+        ${scopeClause.join}
+        WHERE 1=1 ${whereClause}
       ) as stats_table
       GROUP BY delivery_status
     `;
 
-    const [statsResult] = await connection.query(statsQuery, params);
+    const [[countResult], [results], [statsResult]] = await Promise.all([
+      pool.query(countQuery, params),
+      pool.query(dataQuery, params),
+      pool.query(statsQuery, params),
+    ]);
+    const total = countResult[0].total;
 
     const stats = {
       total: 0,
@@ -274,10 +304,6 @@ exports.getDeliveryStats = async (req, res) => {
   } catch (error) {
     logger.error('获取发货统计数据失败:', error);
     ResponseHandler.error(res, '获取发货统计数据失败', 'SERVER_ERROR', 500, error);
-  } finally {
-    if (connection) {
-      connection.release();
-    }
   }
 };
 

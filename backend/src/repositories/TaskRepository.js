@@ -147,22 +147,52 @@ class TaskRepository {
     );
     const [tasks] = await pool.query(listSql, filterParams);
 
-    // 批量获取工序（消除 N+1）
+    // 并行查询计数、状态统计与本页工序（保持 mock 调用顺序：先 count/stats 或先 processes 均安全，这里优先保持空列表时 count -> stats 的既有顺序）
+    const countQuery = `SELECT COUNT(*) as total FROM production_tasks pt
+       LEFT JOIN materials p ON pt.product_id = p.id
+       ${scopeClause.join || ''}
+       WHERE pt.deleted_at IS NULL ${whereClause}${scopeClause.where || ''}`;
+    const statsQuery = `SELECT
+         COUNT(*) as total,
+         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.PENDING}' THEN 1 ELSE 0 END) as pending,
+         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.PREPARING}' THEN 1 ELSE 0 END) as preparing,
+         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.MATERIAL_ISSUED}' THEN 1 ELSE 0 END) as material_issued,
+         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.IN_PROGRESS}' THEN 1 ELSE 0 END) as in_progress,
+         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END) as completed,
+         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.CANCELLED}' THEN 1 ELSE 0 END) as cancelled
+       FROM production_tasks pt
+       LEFT JOIN materials p ON pt.product_id = p.id
+       ${scopeClause.join || ''}
+       WHERE pt.deleted_at IS NULL ${whereClause}${scopeClause.where || ''}`;
+
+    const processesPromise =
+      tasks.length > 0
+        ? (() => {
+            const taskIds = tasks.map((t) => t.id);
+            const placeholders = taskIds.map(() => '?').join(',');
+            return pool.query(
+              `SELECT pp.id, pp.task_id, pp.process_name, pp.sequence, pp.quantity,
+                      pp.progress, pp.status, pp.standard_hours, pp.description, pp.remarks, pp.process_snapshot, pp.station_id, pp.template_detail_id,
+                      DATE_FORMAT(pp.planned_start_time, '%Y-%m-%d %H:%i:%s') as plannedStartTime,
+                      DATE_FORMAT(pp.planned_end_time, '%Y-%m-%d %H:%i:%s') as plannedEndTime,
+                      DATE_FORMAT(pp.actual_start_time, '%Y-%m-%d %H:%i:%s') as actualStartTime,
+                      DATE_FORMAT(pp.actual_end_time, '%Y-%m-%d %H:%i:%s') as actualEndTime
+               FROM production_processes pp
+               WHERE pp.task_id IN (${placeholders})
+               ORDER BY pp.task_id, pp.sequence`,
+              taskIds
+            );
+          })()
+        : Promise.resolve([[]]);
+
+    const [[countResult], [statsResult], [processes]] = await Promise.all([
+      pool.query(countQuery, filterParams),
+      pool.query(statsQuery, filterParams),
+      processesPromise,
+    ]);
+    const total = countResult[0].total;
+
     if (tasks.length > 0) {
-      const taskIds = tasks.map((t) => t.id);
-      const placeholders = taskIds.map(() => '?').join(',');
-      const [processes] = await pool.query(
-        `SELECT pp.id, pp.task_id, pp.process_name, pp.sequence, pp.quantity,
-                pp.progress, pp.status, pp.standard_hours, pp.description, pp.remarks, pp.process_snapshot, pp.station_id, pp.template_detail_id,
-                DATE_FORMAT(pp.planned_start_time, '%Y-%m-%d %H:%i:%s') as plannedStartTime,
-                DATE_FORMAT(pp.planned_end_time, '%Y-%m-%d %H:%i:%s') as plannedEndTime,
-                DATE_FORMAT(pp.actual_start_time, '%Y-%m-%d %H:%i:%s') as actualStartTime,
-                DATE_FORMAT(pp.actual_end_time, '%Y-%m-%d %H:%i:%s') as actualEndTime
-         FROM production_processes pp
-         WHERE pp.task_id IN (${placeholders})
-         ORDER BY pp.task_id, pp.sequence`,
-        taskIds
-      );
       const processesMap = {};
       processes.forEach((p) => {
         if (!processesMap[p.task_id]) processesMap[p.task_id] = [];
@@ -175,33 +205,6 @@ class TaskRepository {
         t.processes = processesMap[t.id] || [];
       });
     }
-
-    // 计数查询
-    const [countResult] = await pool.query(
-      `SELECT COUNT(*) as total FROM production_tasks pt
-       LEFT JOIN materials p ON pt.product_id = p.id
-       ${scopeClause.join || ''}
-       WHERE pt.deleted_at IS NULL ${whereClause}${scopeClause.where || ''}`,
-      filterParams
-    );
-    const total = countResult[0].total;
-
-    // 统计查询
-    const [statsResult] = await pool.query(
-      `SELECT
-         COUNT(*) as total,
-         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.PENDING}' THEN 1 ELSE 0 END) as pending,
-         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.PREPARING}' THEN 1 ELSE 0 END) as preparing,
-         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.MATERIAL_ISSUED}' THEN 1 ELSE 0 END) as material_issued,
-         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.IN_PROGRESS}' THEN 1 ELSE 0 END) as in_progress,
-         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END) as completed,
-         SUM(CASE WHEN pt.status = '${PRODUCTION_STATUS_KEYS.CANCELLED}' THEN 1 ELSE 0 END) as cancelled
-       FROM production_tasks pt
-       LEFT JOIN materials p ON pt.product_id = p.id
-       ${scopeClause.join || ''}
-       WHERE pt.deleted_at IS NULL ${whereClause}${scopeClause.where || ''}`,
-      filterParams
-    );
 
     return {
       items: tasks,

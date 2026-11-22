@@ -46,8 +46,8 @@ const DATA_SCOPE = {
 };
 
 const DATA_SCOPE_CACHE_TTL_MS = Math.min(
-  5000,
-  Math.max(0, Number.parseInt(process.env.DATA_SCOPE_CACHE_TTL_MS || '1000', 10) || 0)
+  300000,
+  Math.max(0, Number.parseInt(process.env.DATA_SCOPE_CACHE_TTL_MS || '60000', 10) || 0)
 );
 const MAX_DATA_SCOPE_CACHE_SIZE = 1000;
 const dataScopeCache = new Map();

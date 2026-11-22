@@ -9,6 +9,7 @@ const { ResponseHandler } = require('../../utils/responseHandler');
 const { logger } = require('../../utils/logger');
 const { parsePagination } = require('../../utils/safePagination');
 const { normalizeAvatarUrl } = require('../../utils/avatarUrl');
+const appCache = require('../../utils/appCache');
 
 function parseDateOnly(value) {
   if (!value) return null;
@@ -556,8 +557,18 @@ exports.getOnlineTimeRanking = async (req, res) => {
           400
         );
       }
+      const rankingCacheKey = `online_ranking:${String(date).trim()}`;
+      const cached = await appCache.get(rankingCacheKey);
+      if (cached) {
+        return ResponseHandler.success(res, cached);
+      }
       results = await queryRanking(targetDate);
     } else {
+      const rankingCacheKey = 'online_ranking:default';
+      const cached = await appCache.get(rankingCacheKey);
+      if (cached) {
+        return ResponseHandler.success(res, cached);
+      }
       // 默认查当天
       targetDate = new Date();
       results = await queryRanking(targetDate);
@@ -602,7 +613,9 @@ exports.getOnlineTimeRanking = async (req, res) => {
       displayTime: `${row.hours}小时${row.minutes}分钟`,
     }));
 
-    return ResponseHandler.success(res, { rankings, date: displayDate });
+    const payload = { rankings, date: displayDate };
+    await appCache.set(`online_ranking:${date ? String(date).trim() : 'default'}`, payload, 60);
+    return ResponseHandler.success(res, payload);
   } catch (error) {
     logger.error('获取在线时长排行榜失败:', error);
 

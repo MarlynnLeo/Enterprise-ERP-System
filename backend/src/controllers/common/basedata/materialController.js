@@ -282,18 +282,11 @@ const materialController = {
         Math.max(parseInt(req.query.limit || req.query.pageSize, 10) || 50, 1),
         100
       );
-      const result = await materialService.getAllMaterials(1, pageSize, {
+      const options = await materialService.getMaterialOptions({
         search: req.query.keyword || req.query.search || '',
         status: req.query.status ?? 1,
+        limit: pageSize,
       });
-      const options = result.data.map((m) => ({
-        id: m.id,
-        code: m.code,
-        name: m.name,
-        specs: m.specification || m.specs,
-        unit_id: m.unit_id,
-        price: m.price,
-      }));
       ResponseHandler.success(res, options, '获取物料选项成功');
     } catch (error) {
       logger.error('获取物料选项失败:', error);
@@ -339,18 +332,31 @@ const materialController = {
     try {
       const { pool: dbPool } = require('../../../config/db');
 
-      // ✅ 合并 4 次 SQL 为 1 次条件聚合查询
+      // ✅ 使用 inventory_stock_balances 汇总一次替代每行关联子查询全扫 inventory_ledger
       const [result] = await dbPool.query(`
+        WITH sb_loc AS (
+          SELECT material_id, location_id, SUM(quantity) AS qty
+          FROM inventory_stock_balances
+          WHERE batch_number <> '__LOCATION_LOCK__'
+          GROUP BY material_id, location_id
+        ),
+        sb_total AS (
+          SELECT material_id, SUM(qty) AS qty
+          FROM sb_loc
+          GROUP BY material_id
+        )
         SELECT
           COUNT(*) as total,
-          SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) as active,
-          SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END) as inactive,
-          SUM(CASE WHEN min_stock > 0 AND min_stock >= (
-            SELECT IFNULL(SUM(il.quantity), 0) FROM inventory_ledger il
-            WHERE il.material_id = materials.id
-            AND (materials.location_id IS NULL OR il.location_id = materials.location_id)
+          SUM(CASE WHEN m.status = 1 THEN 1 ELSE 0 END) as active,
+          SUM(CASE WHEN m.status = 0 THEN 1 ELSE 0 END) as inactive,
+          SUM(CASE WHEN m.min_stock > 0 AND m.min_stock >= COALESCE(
+            CASE WHEN m.location_id IS NULL THEN st.qty ELSE sl.qty END,
+            0
           ) THEN 1 ELSE 0 END) as lowStock
-        FROM materials
+        FROM materials m
+        LEFT JOIN sb_total st ON m.location_id IS NULL AND st.material_id = m.id
+        LEFT JOIN sb_loc sl ON m.location_id IS NOT NULL AND sl.material_id = m.id AND sl.location_id = m.location_id
+        WHERE m.deleted_at IS NULL
       `);
 
       ResponseHandler.success(res, result[0], '获取物料统计成功');
